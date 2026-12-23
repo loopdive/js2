@@ -20,7 +20,7 @@ import { BOOLEAN, F64 } from "./dynamic-value-types.js";
 
 /**
  * A receiver of OrdinaryToPrimitive with a hint (§7.1.1: `string` for ToString, `number` for ToNumber, `default` for
- * `+`). Without a symbol protocol, an ordinary object shares the numeric method order for default.
+ * `+`). Without a symbol protocol or (#8297) a Date, an ordinary object shares the numeric method order for default.
  * A custom method observes the exact hint. A function can also expose its source text, which ToNumber reads as NaN; the
  * relational operators and ToBigInt ask with hint `number` too, but read the text itself, so `order` is their
  * function's variant.
@@ -45,11 +45,14 @@ const VARIANTS: readonly ToPrimitiveVariant[] = [
 /** The hint a program's own conversion method is asked with under `hint`. */
 export const askedHint = (hint: ToPrimitiveHint) => (hint === "order" ? "number" : hint);
 
-/** The variant that converts a value of the object kind `kind` under `hint`. */
-export function toPrimitiveVariant(kind: CarrierKind, hint: ToPrimitiveHint, exotic = false): ToPrimitiveVariant {
+/**
+ * The variant that converts a value of the object kind `kind` under `hint`. `hintsDefault`: the program tells the
+ * default hint from the numeric one (a Symbol's `@@toPrimitive`, (#8297) a Date).
+ */
+export function toPrimitiveVariant(kind: CarrierKind, hint: ToPrimitiveHint, hintsDefault = false): ToPrimitiveVariant {
   if (kind === "function") return { receiver: "function", hint };
   const asked = askedHint(hint);
-  return { receiver: "object", hint: !exotic && asked === "default" ? "number" : asked };
+  return { receiver: "object", hint: !hintsDefault && asked === "default" ? "number" : asked };
 }
 
 /** The name of a variant's function. */

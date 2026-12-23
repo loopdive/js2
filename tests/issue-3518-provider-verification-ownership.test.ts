@@ -396,17 +396,22 @@ describe("canonical provider identities and catalogs", () => {
   ])("forwards every existing $name value by identity", ({ historical, canonical }) => {
     const names = Object.keys(historical).sort();
     expect(names.length).toBeGreaterThan(0);
-    const added =
-      historical === oldCallables
-        ? [
-            "REFERENCE_ERROR_RUNTIME_PROVIDERS",
-            "REFERENCE_ERROR_SIGNATURE",
-            "SEMANTIC_CALLABLE_RUNTIME_PROVIDERS",
-            "semanticCallablePolicyMismatch",
-            "semanticCallableProviderMismatch",
-          ]
-        : [];
-    expect([...names, ...added].sort()).toEqual(Object.keys(canonical).sort());
+    // What the canonical modules gained after the split; the historical paths do not grow.
+    const added = new Map<object, readonly string[]>([
+      [
+        oldCallables,
+        [
+          "REFERENCE_ERROR_RUNTIME_PROVIDERS",
+          "REFERENCE_ERROR_SIGNATURE",
+          "SEMANTIC_CALLABLE_RUNTIME_PROVIDERS",
+          "semanticCallablePolicyMismatch",
+          "semanticCallableProviderMismatch",
+        ],
+      ],
+      // #7886 and #8137: the native frames.
+      [oldPlan, ["PLAN_FUNC_KIND", "frameBindsResume", "frameEntries", "planSuspendOperand"]],
+    ]);
+    expect([...names, ...(added.get(historical) ?? [])].sort()).toEqual(Object.keys(canonical).sort());
     for (const name of names) {
       expect(Reflect.get(canonical, name)).toBeDefined();
       expect(Reflect.get(historical, name)).toBe(Reflect.get(canonical, name));
@@ -418,7 +423,7 @@ describe("canonical provider identities and catalogs", () => {
         manifest.RUNTIME_FEATURE_SIGNATURES["error.reference.construct"],
       );
       expect(NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(5);
-      expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(1);
+      expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(2);
       // The ordinary-object catalog grows with each object operation the IR admits (#7354 M1 onward), so its
       // providers' positions are read from the catalogs, not counted.
       expect(ORDINARY_OBJECT_RUNTIME_PROVIDERS.length).toBeGreaterThan(0);
@@ -453,7 +458,7 @@ describe("canonical provider identities and catalogs", () => {
         expect(semanticProviders).not.toContain(provider);
       for (const [provider, familyMismatch] of [
         [NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS[0]!, nativeAsyncProviderMismatch],
-        [VECTOR_CALLABLE_RUNTIME_PROVIDERS[0]!, vectorProviderMismatch],
+        [VECTOR_CALLABLE_RUNTIME_PROVIDERS[1]!, vectorProviderMismatch],
         [ORDINARY_OBJECT_RUNTIME_PROVIDERS[0]!, ordinaryObjectProviderMismatch],
       ] as const) {
         expect(callables.semanticCallableProviderMismatch(provider)).toBeUndefined();
@@ -632,12 +637,17 @@ describe("combined intrinsic verification", () => {
 });
 
 describe("manifest lifecycle and provider graph", () => {
-  it("retains provider-only trig closure, deterministic order and selected object identities", () => {
+  it("retains the dependency closure, deterministic order and selected object identities", () => {
     const builder = new manifest.RuntimeManifestBuilder(nativePolicy);
     addUse(builder);
+    addUse(builder, "math.sinh");
     const frozen = builder.freeze();
-    expect(frozen.features).toEqual(["math.reduce-trig", "math.sin"]);
-    expect(frozen.providers.map((provider) => provider.id)).toEqual(["selfhost.math.reduce-trig", "selfhost.math.sin"]);
+    expect(frozen.features).toEqual(["math.exp", "math.sin", "math.sinh"]);
+    expect(frozen.providers.map((provider) => provider.id)).toEqual([
+      "selfhost.math.exp",
+      "selfhost.math.sin",
+      "selfhost.math.sinh",
+    ]);
     expect(builder.manifest).toBe(frozen);
     expect(frozen.providers).toContain(builder.resolveProvider("math.sin"));
     expect(builder.resolveProvider("math.sin").signature).toBe(INTRINSIC_DEFINITIONS["math.sin"].signature);
@@ -679,13 +689,13 @@ describe("manifest lifecycle and provider graph", () => {
   it("retains declared-cycle ordering and refuses undeclared cycles", () => {
     const build = (cycle?: readonly manifest.RuntimeFeature[]) => {
       const builder = new manifest.RuntimeManifestBuilder(nativePolicy);
-      addUse(builder);
-      builder.addProviderDependency("math.reduce-trig", "math.sin");
+      addUse(builder, "math.sinh");
+      builder.addProviderDependency("math.exp", "math.sinh");
       if (cycle) builder.declareProviderCycle(cycle);
       return builder.freeze();
     };
     expect(() => build()).toThrow(invariant("undeclared-provider-cycle"));
-    expect(build(["math.sin", "math.reduce-trig"])).toEqual(build(["math.reduce-trig", "math.sin"]));
+    expect(build(["math.sinh", "math.exp"])).toEqual(build(["math.exp", "math.sinh"]));
   });
 
   it("retains unavailable-policy refusal and rejects mixed backend projection", () => {

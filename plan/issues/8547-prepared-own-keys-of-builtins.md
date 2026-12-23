@@ -62,8 +62,8 @@ Reuse: the pinning of values, the named aborts, the partial-receiver test and th
 
 The keys are those of ECMA-262 2026 with Annex B, strings before symbols (§10.1.11.1). The specification gives no order among
 a built-in's own strings, so the tests compare sets. Newer members than the engine beside it has (`Map.prototype.getOrInsert`,
-`Math.sumPrecise`, …) are listed. V8's own additions to `Error` (`captureStackTrace`, `stackTraceLimit`) are not:
-the Error rows stay as they are.
+`Math.sumPrecise`, …) are listed. V8's own additions to `Error` (`captureStackTrace`, `stackTraceLimit`) were left
+out here; #8804 lists them.
 
 ### Acceptance
 
@@ -79,7 +79,7 @@ Measured 2026-12-22 on this branch (base `7220feebbe`), Prepared path, against N
 
 - `Reflect.ownKeys` and the descriptors answer for every constructor, prototype and namespace with a catalog row,
   Function.prototype and Object.prototype included. The only differences to Node 22 are the newer specification members, and
-  `Error`, which lists 3 keys where V8 has 6 (see above).
+  `Error`, which listed 3 keys where V8 has 6 (all 6 since #8804).
 - A listed function without an algorithm (`Map.groupBy`, `RegExp.escape`, …) aborts when it is called, with "call through a
   value of a built-in the realm cannot call"; the text does not name the member.
 - The setters of the legacy RegExp statics (`$1`, `lastMatch`, …) are undefined here, as the proposal says, and functions
