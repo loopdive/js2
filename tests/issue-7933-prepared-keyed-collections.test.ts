@@ -65,9 +65,13 @@ out += "|" + t(function () { Map(); }) + t(function () { Set(); }) + t(function 
 );
 
 it(
-  "an iterable that is no realm array stops at the run-time abort instead of a wrong answer",
+  "takes the characters of a string, an iterable that is no realm array",
   async () => {
-    expect(await abortsAtRunTime(`var s = new Set("ab");`, runnerOptions())).toBeDefined();
+    await agreesWithNode(
+      `var s = new Set("aba"), out = [s.size, s.has("b"), s.has("ab")].join();`,
+      true,
+      runnerOptions(),
+    );
   },
   SLOW,
 );

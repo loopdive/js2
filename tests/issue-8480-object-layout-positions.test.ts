@@ -12,6 +12,7 @@ import { readRealmDateTime, writeRealmDateTime } from "../src/runtime/wasmgc/val
 import * as generators from "../src/runtime/wasmgc/values/realm-generator-bodies.js";
 import * as iterators from "../src/runtime/wasmgc/values/realm-iterator-bodies.js";
 import * as promises from "../src/runtime/wasmgc/values/realm-promise-bodies.js";
+import { NONE_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { derivedConstructorPrototype } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
 import { buildPrimitiveWrapperDataDefinition } from "../src/runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { buildLinkConstructorHeritageDefinition } from "../src/runtime/wasmgc/values/source-function-object-bodies.js";
@@ -134,11 +135,15 @@ function ofCarrier<T extends { readonly firstSlot: number }>(
   );
 }
 
-/** The body's instructions in order, with the ordinary fields' end `slot` taken off each slot access. */
+/**
+ * The body's instructions in order, with the ordinary fields' end `slot` taken off each slot access, and without the
+ * nulls of a new object's optional fields (#8385, #8482), one for each field it has more.
+ */
 function relative(body: Instr[], slot: number): { instructions: string[]; slots: number } {
   let slots = 0;
   const instructions: string[] = [];
   walkInstructions(body, (instr) => {
+    if (instr.op === "ref.null" && instr.typeIdx === NONE_HEAP_TYPE) return;
     const access = (instr.op === "struct.get" || instr.op === "struct.set") && instr.typeIdx === CARRIER;
     const offset = access ? instr.fieldIdx - slot : -1;
     if (offset >= 0) slots++;
@@ -149,10 +154,9 @@ function relative(body: Instr[], slot: number): { instructions: string[]; slots:
 
 describe("slot accesses follow the ordinary object's field count (#8480)", () => {
   it.each(Object.keys(BODIES))("%s", (name) => {
-    // From seven fields on, a new object also gets its empty list of private elements (#8385).
-    const [seven, nine] = [7, 9].map((slot) => relative(BODIES[name]!(slot), slot));
-    expect(seven!.slots).toBeGreaterThan(0);
-    expect(nine).toStrictEqual(seven);
+    const [fewest, most] = [6, 8].map((slot) => relative(BODIES[name]!(slot), slot));
+    expect(fewest!.slots).toBeGreaterThan(0);
+    expect(most).toStrictEqual(fewest);
   });
 
   it.each([6, 8])("the link of a derived constructor copies all %i ordinary fields of its bag", (count) => {
