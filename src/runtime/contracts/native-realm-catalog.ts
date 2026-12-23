@@ -230,7 +230,7 @@ export function isNativeNumberDecimalFormatMethod(name: string | undefined): nam
  */
 export const NATIVE_PROTOTYPE_METHODS = Object.freeze({
   "Object.prototype": NATIVE_OBJECT_PROTOTYPE_METHODS,
-  "Function.prototype": Object.freeze(["call", "apply", "bind"] as const),
+  "Function.prototype": Object.freeze(["call", "apply", "bind", "toString"] as const),
 });
 /**
  * (#7560) The methods of {@link NATIVE_PROTOTYPE_METHODS} a realm holds one by one, each where a key names it: a
