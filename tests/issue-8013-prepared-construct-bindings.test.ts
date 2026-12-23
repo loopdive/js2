@@ -98,7 +98,10 @@ it("guards the saved constructor and reads its current prototype after the argum
   const dispatcher = "__call_fn_method_2";
   expect(calls(guard)).toContain(dispatcher);
   expect(calls("shadow").some(guarded)).toBe(true);
-  expect(calls("shadow")).toContain(dispatcher);
+  // (#8585) The shadowed F is constructed by the shared `new`, which dispatches.
+  const sharedConstruct = "__construct:2";
+  expect(calls("shadow")).toContain(sharedConstruct);
+  expect(calls(sharedConstruct)).toContain(dispatcher);
   expect(calls("shadow")).not.toContain(guard);
 
   // Count only the two-argument construction. The subsequent new F(4) has its own dispatcher.
