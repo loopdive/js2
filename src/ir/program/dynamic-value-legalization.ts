@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
-import { proxiesOf } from "./dynamic-proxy.js";
+import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./dynamic-proxy.js";
 import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicKeyFunctionName, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
@@ -255,6 +255,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
   [JSON_SERIALIZE_HELPER, sharedJsonSerialize],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
+  ...OBJECT_OPERATION_ALGORITHMS,
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.

@@ -34,7 +34,7 @@ export const sharedConstruct = (symbol: string): SharedFunction | undefined => {
   const arity = taggedArity(symbol, CONSTRUCT_HELPER);
   if (arity === undefined) return undefined;
   const args = Array.from({ length: arity }, (_, index) => `argument${index}`);
-  return { name: `__construct:${arity}`, parameters: ["callee", ...args] };
+  return { name: `__construct:${arity}`, parameters: ["callee", ...args], resultType: CARRIER };
 };
 
 /** `instr` at its site. `candidate` is the direct entry of the source binding the callee is read from, if any. */

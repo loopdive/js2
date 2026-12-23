@@ -60,7 +60,6 @@ import {
   wrapperMethodId,
 } from "./builtin-prototype-keys.js";
 import {
-  isArray,
   isError,
   isView,
   jsonParse,
@@ -92,6 +91,7 @@ import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_SUM_PRECISE } from "../../shared/contracts/math-methods.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
+import { isArray } from "./dynamic-array-species.js";
 import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";

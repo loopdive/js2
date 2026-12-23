@@ -512,7 +512,8 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  if (listsOwnKeys) realmFamilies.add("array").add("symbol");
+  // A proxy's traps of [[Call]] and [[Construct]] get an argument list, the others the well-known symbols of a protocol.
+  if (listsOwnKeys || realmFamilies.has("proxy")) realmFamilies.add("array").add("symbol");
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
   if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists

@@ -1,17 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7777, #8455) A program's shared functions: one derived function of the entry's initializer per helper symbol a
- * site calls (a conversion of `program/to-primitive-variants.ts`, a built-in of `program/dynamic-builtin-call.ts`),
- * whose body the dynamic-value legalization writes as the algorithm. The functions are lifted once every unit is
- * lowered, from the calls the units hold: a symbol no site calls has no function, so it asks nothing of the program
- * (its algorithm may call through the dispatcher, which a program with a closure that is not dispatchable cannot hold).
+ * site calls (a conversion of `program/to-primitive-variants.ts`, an object operation of
+ * `program/dynamic-object-operations.ts`, a built-in of `program/dynamic-builtin-call.ts`), whose body the dynamic-value
+ * legalization writes as the algorithm. The functions are lifted once every unit is lowered, from the calls the units
+ * hold: a symbol no site calls has no function, so it asks nothing of the program (its algorithm may call through the
+ * dispatcher, which a program with a closure that is not dispatchable cannot hold).
  */
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";
 import { sharedConstruct } from "../program/dynamic-construct.js";
 import { sharedBuiltinFunction } from "../program/dynamic-realm-calls.js";
 import { retargetCalls } from "../program/retarget-calls.js";
-import { sharedConversionFunction } from "../program/to-primitive-variants.js";
+import { sharedFunction } from "../program/to-primitive-variants.js";
 
 /**
  * `functions` with each call of a shared function's helper symbol retargeted to that function, followed by those
@@ -27,12 +28,12 @@ export function liftSharedFunctions(
   const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
     if (binding.kind !== "runtime") return undefined;
     const { symbol } = binding;
-    const shared = sharedConversionFunction(symbol) ?? sharedBuiltinFunction(symbol) ?? sharedConstruct(symbol);
+    const shared = sharedFunction(symbol) ?? sharedBuiltinFunction(symbol) ?? sharedConstruct(symbol);
     if (shared === undefined) return undefined;
-    const { name, parameters, result } = shared;
+    const { name, parameters, resultType } = shared;
     let lifted = helpers.get(name);
     if (lifted === undefined) {
-      lifted = liftHelperFunction(host, name, binding.symbol, parameters, undefined, result);
+      lifted = liftHelperFunction(host, name, binding.symbol, parameters, undefined, resultType);
       helpers.set(name, lifted);
     }
     return lifted;

@@ -8,8 +8,9 @@
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { OBJECT_OPERATION_FUNCTIONS } from "./dynamic-object-operations.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
-import { F64 } from "./dynamic-value-types.js";
+import { CARRIER, F64 } from "./dynamic-value-types.js";
 
 /**
  * A receiver of OrdinaryToPrimitive with a hint (§7.1.1: `string` for ToString, `number` for ToNumber, `default` for
@@ -69,27 +70,30 @@ const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(v
 export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant | undefined =>
   VARIANT_OF_HELPER.get(symbol);
 
-/** A shared function (`src/ir/objects/shared-functions.ts`): its dynamic parameters, and its result unless dynamic. */
+/** A function the program holds once, whose body the legalization writes: its name, its operands and its answer. */
 export interface SharedFunction {
   readonly name: string;
   readonly parameters: readonly string[];
-  readonly result?: IrType;
+  readonly resultType: IrType;
 }
 
-const VALUE: readonly string[] = ["value"];
-const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
-  [NUMBER_FALLBACK_HELPER, { name: "__to_number_slow", parameters: VALUE, result: F64 }],
-  [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", parameters: VALUE }],
-  [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],
-  [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"] }],
-  ...VARIANTS.map((variant): [string, SharedFunction] => [
-    toPrimitiveHelper(variant),
-    { name: toPrimitiveName(variant), parameters: VALUE },
-  ]),
+const conversion = (name: string, resultType: IrType = CARRIER): SharedFunction => ({
+  name,
+  parameters: ["value"],
+  resultType,
+});
+
+const SHARED_FUNCTIONS: ReadonlyMap<string, SharedFunction> = new Map<string, SharedFunction>([
+  [NUMBER_FALLBACK_HELPER, conversion("__to_number_slow", F64)],
+  [ARRAY_TO_LOCALE_STRING_HELPER, conversion("__array_to_locale_string")],
+  [ARRAY_TO_STRING_HELPER, conversion("__array_to_string")],
+  [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"], resultType: CARRIER }],
+  ...VARIANTS.map((variant) => [toPrimitiveHelper(variant), conversion(toPrimitiveName(variant))] as const),
+  ...OBJECT_OPERATION_FUNCTIONS,
 ]);
 
-/** The shared conversion a helper symbol names, if it names one. ToNumber's slow arms answer a Number. */
-export const sharedConversionFunction = (symbol: string): SharedFunction | undefined => SHARED_CONVERSIONS.get(symbol);
+/** The shared function a helper symbol names, if it names one. */
+export const sharedFunction = (symbol: string): SharedFunction | undefined => SHARED_FUNCTIONS.get(symbol);
 
 /** A conversion site's call of the shared helper `symbol` on `args`, into `result` of `resultType`. */
 export function sharedConversionCall(

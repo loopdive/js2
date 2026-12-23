@@ -355,7 +355,9 @@ export const builtinOfHelper = (symbol: string): string | undefined =>
 
 export const sharedBuiltinFunction = (symbol: string): SharedFunction | undefined => {
   const key = builtinOfHelper(symbol);
-  return key === undefined ? undefined : { name: `__realm_builtin:${key}`, parameters: BUILTIN_CALL_PARAMETERS };
+  return key === undefined
+    ? undefined
+    : { name: `__realm_builtin:${key}`, parameters: BUILTIN_CALL_PARAMETERS, resultType: CARRIER };
 };
 
 /**
