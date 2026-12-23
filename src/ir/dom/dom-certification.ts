@@ -8,6 +8,7 @@
 // (`dom-operation-census.ts`) and storage provenance
 // (`dom-slot-provenance.ts`), never from source names.
 
+import { importedNames } from "../analysis/ast-scope.js";
 import { ts } from "../../ts-api.js";
 import { buildIrUnitInventory, terminalIrUnitsForSource } from "../identity.js";
 import {
@@ -49,15 +50,7 @@ function topLevelBindingNames(statement: ts.Statement): readonly string[] {
   if (ts.isVariableStatement(statement)) {
     return statement.declarationList.declarations.flatMap(({ name }) => boundIdentifiers(name).map(({ text }) => text));
   }
-  if (ts.isImportDeclaration(statement)) {
-    const clause = statement.importClause;
-    const bindings = clause?.namedBindings;
-    return [
-      ...(clause?.name ? [clause.name.text] : []),
-      ...(bindings && ts.isNamespaceImport(bindings) ? [bindings.name.text] : []),
-      ...(bindings && ts.isNamedImports(bindings) ? bindings.elements.map(({ name }) => name.text) : []),
-    ];
-  }
+  if (ts.isImportDeclaration(statement)) return importedNames(statement);
   if (
     ts.isFunctionDeclaration(statement) ||
     ts.isClassDeclaration(statement) ||

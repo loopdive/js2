@@ -94,20 +94,17 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
     buffer.method(["transfer", 0, ["ArrayBufferCopyAndDetach"]]),
     buffer.method(["transferToFixedLength", 0, ["ArrayBufferCopyAndDetach"]]),
   ],
-  "%DataView.prototype%": ["BigInt64", "BigUint64", "Float16"].flatMap((element) => [
-    dataView([`get${element}`, 1, ["GetViewValue"]]),
-    dataView([`set${element}`, 2, ["SetViewValue"]]),
-  ]),
+  "%DataView.prototype%": [
+    dataView(["getFloat16", 1, ["GetViewValue"]]),
+    dataView(["setFloat16", 2, ["SetViewValue"]]),
+  ],
   "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
   "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],
   "%RegExp%": [method("RegExp")(["escape", 1, ["EncodeForRegExpEscape"]])],
   "%RegExp.prototype%": [
     { ...compile, properties: compile.properties.map(legacyProperty) },
-    regexpSymbol("match", 1, ["RegExpExec"]),
     regexpSymbol("matchAll", 1, ["SpeciesConstructor", "CreateRegExpStringIterator"]),
-    regexpSymbol("replace", 2, ["RegExpExec", "GetSubstitution"]),
-    regexpSymbol("search", 1, ["RegExpExec"]),
   ],
   "%Symbol.prototype%": [symbolMethod("Symbol.prototype", false)("toPrimitive", 1, ["ThisSymbolValue"])],
 };

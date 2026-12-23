@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { expect, it } from "vitest";
+import { it } from "vitest";
 import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it("an object spread copies own enumerable properties in order and skips primitives", async () => {
@@ -154,7 +154,7 @@ it("an arguments object is a source in a program that holds Symbol", async () =>
   );
 }, 900000);
 
-it("a string source copies its indices from a String object, and an empty string nothing", async () => {
+it("a string source copies its indices, and an empty string nothing", async () => {
   await agreesWithNode(
     `
     var name = "";
@@ -165,13 +165,7 @@ it("a string source copies its indices from a String object, and an empty string
     runnerOptions(),
   );
   await agreesWithNode(`var none = { ..."" }; var out = String(Object.keys(none).length);`, true, runnerOptions());
-  await expect(
-    abortsAtRunTime(
-      `var o = { ..."ab" };`,
-      { ...runnerOptions(), deferTopLevelInit: true },
-      "CopyDataProperties of a string in a program without String objects",
-    ),
-  ).resolves.toBeDefined();
+  await agreesWithNode(`var o = { ..."ab" }; var out = Object.keys(o).join() + o[1];`, true, runnerOptions());
 }, 900000);
 
 it("a typed array's own keys abort, instead of answering an empty list: spread, rest and Reflect.ownKeys", async () => {

@@ -1250,6 +1250,7 @@ function materializePhysicalProgram(
           vectors: vectorTypes,
           vectorPlan: plan.vectors,
           ...(realm ? { substrate: realm.substrate } : {}),
+          builtinMethods: (record.nativeRealm?.description.intrinsics.length ?? 0) > 0,
         })
       : undefined;
   if (Boolean(invocationPack) !== Boolean(plan.nativeInvocation))
@@ -1258,7 +1259,9 @@ function materializePhysicalProgram(
   const kernel =
     realm && reserveNativeRealmKernel(reservations, realm, exceptionTag, sourceClosures?.types, invocationPack);
   const realmInventory = realm ? nativeRealmReservationInventory(reservations, realm) : undefined;
-  const inspection = reserveExceptionReader(reservations, realm, kernel, accepted.options.exceptionKindExport);
+  const inspection = accepted.options.exceptionKindExport
+    ? reserveExceptionReader(reservations, realm, kernel, exceptionTag)
+    : undefined;
   const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows], nativeFunctions, [
     ...invocationFunctions,
     ...(realmInventory?.functions ?? []),
@@ -1310,7 +1313,6 @@ function materializePhysicalProgram(
       invocationPack,
       nativeSourceClosureCallableBindings(reservations, sourceClosures, record.nativeInvocation),
       exceptionTag,
-      (record.nativeRealm?.description.intrinsics.length ?? 0) > 0,
     );
     const box = nativePack?.number?.booleanBoxes;
     const check = nativePack?.number?.dynamicValues?.toBoolean;
@@ -1367,8 +1369,7 @@ function materializePhysicalProgram(
   // 5. Startup adapter and ABI export aliases (by their planned index space).
   fillStartupAdapter(startAdapter, plan, slots, reservations);
   publishPhysicalExports(plan, abi, reconciliation);
-  inspection?.fill();
-  if (inspection && exceptionTag) reservations.defineExport("publication:exception", "__exn_tag", exceptionTag);
+  if (inspection) module.javaScriptExports = inspection.fill();
 
   if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
   if (linear) module.neutral = { recordRoles: stringTypes?.recordRoles ?? new Map() };
