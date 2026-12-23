@@ -23,8 +23,8 @@ import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
 export { yieldToRpc } from "./prepared-compile-after-rpc.js";
 
 /**
- * An `Object` static the realm catalogues without an algorithm, for the rows on what such a static does. Once
- * each has one, those rows have no point left and go.
+ * An `Object` static the realm catalogues without an algorithm, for the rows on what such a static does. A row that
+ * calls it passes `null` second, as `setPrototypeOf` needs in node. Once each has an algorithm, those rows go.
  */
 export function unbuiltObjectStatic(): string {
   const unbuilt = OBJECT_STATIC_NAMES.find((name) => !HELD_OBJECT_STATICS.includes(name));
