@@ -3,7 +3,8 @@
  * #8586: Promise.withResolvers, and await-dictionary's Promise.allKeyed and Promise.allSettledKeyed, on the Prepared
  * path. node has no keyed combinators, so its side runs the proposal's steps written in JavaScript.
  */
-import { afterEach, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -67,6 +68,7 @@ print(c.promise instanceof C); c.resolve("own");
   SLOW,
 );
 
+// `instanceof` in a program that names Symbol and lists own keys aborts until #8589 answers @@hasInstance.
 it(
   "Promise.allKeyed resolves with an object of the values under their keys, or rejects with the first reason",
   async () =>
@@ -84,7 +86,7 @@ Promise.allKeyed({}).then(function (v) { print("empty " + Object.keys(v).length)
 Promise.allKeyed({ a: 1, b: Promise.reject("no") }).then(null, function (e) { print("reason " + e); });
 Promise.allKeyed({ get a() { throw "getter"; } }).then(null, function (e) { print(e); });
 [undefined, null, 1, "ab", true].forEach(function (v) {
-  Promise.allKeyed(v).then(null, function (e) { print("no object " + (e instanceof TypeError)); });
+  Promise.allKeyed(v).then(null, function (e) { print("no object " + (e.constructor === TypeError)); });
 });
 print(Promise.allKeyed.name + Promise.allKeyed.length);`,
       KEYED_IN_NODE,
@@ -106,6 +108,16 @@ Promise.allSettledKeyed({ x: thenable(true), y: thenable(false) }).then(function
 print(Promise.allSettledKeyed.name + Promise.allSettledKeyed.length);`,
       KEYED_IN_NODE,
     ),
+  SLOW,
+);
+
+it(
+  "the elements of a TypedArray, whose index keys the realm does not list (#8174), are the run-time abort by name",
+  async () => {
+    const node = (body: string) => new Function(KEYED_IN_NODE + body)();
+    const frame = await abortsAtRunTime(`Promise.allKeyed(new Uint8Array([7, 8]));`, runnerOptions(), undefined, node);
+    expect(frame).toContain("typed-array-internal-method-the-realm-does-not-model");
+  },
   SLOW,
 );
 

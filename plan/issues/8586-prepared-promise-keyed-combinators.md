@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-22
 assignee: "ttraenkler/ir-promise-statics"
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 priority: medium
 horizon: s
 feasibility: medium
@@ -66,6 +66,9 @@ One combinator, one element record and one element function for all six; no arm 
 | the other Promise files that did not pass on main (105) | 38 | 49 | 52 |
 | control set of passing Promise files (165) | 165 | 165 | not run |
 
+2026-12-23, with PR 8447 at `d2b4b147eb` and main `a70f8de88f` merged in: 79 of the 89 keyed files pass, 75 of the
+other 105, and all of a control set of 75. No file that passed before is lost.
+
 Most keyed files include `asyncHelpers.js`, which asks whether the global object owns `$DONE`; that lookup is #8414.
 
 What the rest needs: `class … extends Promise` or `Error` (#8167), `Reflect.construct` of a built-in, a BigInt literal,
@@ -86,4 +89,6 @@ percent), the two new members of the Promise constructor, which is held whole.
   string (`Promise.all("ab")`). `Promise["all"]("ab")`, `Promise.all.call(Promise, "ab")` and an untyped parameter abort
   by name unless the program iterates a string elsewhere. In a program without another array, a method of the result
   (`v.join()`) aborts.
+- `v instanceof C` aborts in a program that names `Symbol` and a keyed combinator, as it does beside `Reflect.ownKeys` on
+  main since #8547: the realm then holds `Function.prototype[Symbol.hasInstance]`, which #8589 answers.
 - The keyed combinators are a proposal; the steps are those the test262 files quote.
