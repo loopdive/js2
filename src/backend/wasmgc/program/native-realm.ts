@@ -493,13 +493,17 @@ export function reserveNativeProgramFoundation(
 }
 
 /**
- * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: the source function bag, the ASCII method bag,
- * (#8167) a derived constructor's bag, Date's time value.
+ * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: (#8327) the source
+ * function bag, the ASCII method bag, (#8167) a derived constructor's bag, Date's time value.
+ *
+ * (#8834) The source function bag is `mutable` only to be a type of its own. `internalGcCarriers` turns every externref
+ * slot into an anyref one, and gives up on the whole program where two types it can test become one: immutable, the bag
+ * became the BigInt object's type, which a realm with any primitive wrapper reserves.
  */
 const ORDINARY_SLOT_SUBTYPES = {
   "source-function-bag": {
     name: "$SourceFunctionBag",
-    slot: { name: "[[SourceText]]", type: { kind: "anyref" }, mutable: false },
+    slot: { name: "[[SourceText]]", type: { kind: "anyref" }, mutable: true },
   },
   "ascii-method-bag": {
     name: "$AsciiMethodBag",
