@@ -5,9 +5,14 @@
 import { expect, it } from "vitest";
 import { compilePreparedBenchmark } from "../src/benchmarks/prepared-compile.js";
 
-async function run(body: string, argument: number): Promise<number> {
-  const files = { "entry.ts": `export function run(n: number): number { ${body} }` };
-  const build = await compilePreparedBenchmark({ files, entry: "entry.ts" }, { target: "standalone" });
+async function run(
+  body: string,
+  argument: number,
+  target: "standalone" | "linear" = "standalone",
+  beside = "",
+): Promise<number> {
+  const files = { "entry.ts": `${beside} export function run(n: number): number { ${body} }` };
+  const build = await compilePreparedBenchmark({ files, entry: "entry.ts" }, { target });
   if (!build.ok) throw new Error(build.error);
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(build.binary as BufferSource));
   return (exports.run as (n: number) => number)(argument);
@@ -22,3 +27,10 @@ it.each([
 ])("%s of a computed string in a program without a string literal", async (_label, body, argument, wanted) => {
   expect(await run(body, argument)).toBe(wanted);
 });
+
+it.each(["standalone", "linear"] as const)(
+  "%s compiles a program whose only string is the parameter of a function that nothing calls",
+  async (target) => {
+    expect(await run("return n;", 3, target, "function len(s: string): number { return s.length; }")).toBe(3);
+  },
+);
