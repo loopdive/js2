@@ -30,13 +30,15 @@ export interface PatternProperty<Pattern, Leaf> extends PatternElement<Pattern, 
 }
 
 /** A pattern's elements in source order: an array pattern's elisions are `undefined`, its rest element comes last. */
-export type PatternShape<Pattern, Leaf> =
-  | {
-      readonly kind: "array";
-      readonly elements: readonly (PatternElement<Pattern, Leaf> | undefined)[];
-      readonly rest: PatternTarget<Pattern, Leaf> | undefined;
-    }
-  | { readonly kind: "object"; readonly properties: readonly PatternProperty<Pattern, Leaf>[]; readonly rest: boolean };
+export type PatternShape<Pattern, Leaf> = { readonly rest: PatternTarget<Pattern, Leaf> | undefined } & (
+  | { readonly kind: "array"; readonly elements: readonly (PatternElement<Pattern, Leaf> | undefined)[] }
+  | { readonly kind: "object"; readonly properties: readonly PatternProperty<Pattern, Leaf>[] }
+);
+
+/** Whether `node` runs CopyDataProperties: a spread in an object literal or pattern, or an object pattern's rest. */
+export const copiesDataProperties = (node: ts.Node): boolean =>
+  ts.isSpreadAssignment(node) ||
+  (ts.isBindingElement(node) && node.dotDotDotToken !== undefined && ts.isObjectBindingPattern(node.parent));
 
 export function bindingPatternShape(pattern: ts.BindingPattern): PatternShape<ts.BindingPattern, BindingLeaf> {
   const all: readonly ts.ArrayBindingElement[] = pattern.elements;
@@ -55,7 +57,7 @@ export function bindingPatternShape(pattern: ts.BindingPattern): PatternShape<ts
           target: target(element),
           initializer: element.initializer,
         })),
-      rest: rest !== undefined,
+      rest: rest && target(rest),
     };
   return {
     kind: "array",
@@ -70,11 +72,11 @@ export function bindingPatternShape(pattern: ts.BindingPattern): PatternShape<ts
 
 export function assignmentPatternShape(pattern: AssignmentPattern): PatternShape<AssignmentPattern, ts.Expression> {
   if (ts.isObjectLiteralExpression(pattern)) {
-    const properties = pattern.properties.filter((property) => !ts.isSpreadAssignment(property));
+    const rest = pattern.properties.find(ts.isSpreadAssignment);
     return {
       kind: "object",
-      properties: properties.map(assignmentProperty),
-      rest: properties.length !== pattern.properties.length,
+      properties: pattern.properties.filter((property) => property !== rest).map(assignmentProperty),
+      rest: rest && assignmentTarget(rest.expression),
     };
   }
   const rest = pattern.elements.find(ts.isSpreadElement);

@@ -548,6 +548,20 @@ export function lowerDynamicInstanceOf(expr: ts.BinaryExpression, cx: FunctionOb
   return cx.builder.emitDynInstanceOf(value, target);
 }
 
+/** The [[Get]] of `access` on `receiver`, a dynamic value already evaluated; an element access's key runs after it. */
+export function dynamicMemberRead(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  receiver: IrValueId,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  return ts.isPropertyAccessExpression(access)
+    ? namedMemberRead(cx.builder, receiver, access.name.text)
+    : cx.builder.emitDynMemberGet(
+        receiver,
+        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
+      );
+}
+
 export function lowerFunctionObjectMemberCall(
   expr: ts.CallExpression,
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
@@ -577,12 +591,7 @@ export function lowerDynamicMemberCall(
   );
   const value = lowerReceiver();
   const receiver = createsFunctionObjects(cx) ? functionObjectDynamicValue(value, access.expression, cx) : value;
-  const callee = ts.isPropertyAccessExpression(access)
-    ? namedMemberRead(cx.builder, receiver, access.name.text)
-    : cx.builder.emitDynMemberGet(
-        receiver,
-        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
-      );
+  const callee = dynamicMemberRead(access, receiver, cx);
   if (!createsFunctionObjects(cx))
     return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
   const plan = planRegExpLineTerminatorRange(expr);
@@ -852,7 +861,7 @@ function applyDynamicCallee(
  * extra ones by the callee's arity, and throws its catchable TypeError for a value that is not a source closure. Its
  * result is a dynamic value whose kind only the callee knows.
  */
-function nativeClosureCall(
+export function nativeClosureCall(
   callee: IrValueId,
   receiver: IrValueId,
   argumentSources: readonly ts.Expression[],

@@ -331,17 +331,9 @@ export type IrBinop =
   // subtrees PROVEN to be built entirely from already-int32-range leaves
   // (i32-coerced locals, in-range literals, or nested bitwise/shift results,
   // which are ALWAYS int32-range by ECMA-262 spec regardless of their own
-  // operands). `i32.add`/`i32.sub` need no extra guard (f64 add/sub of two
-  // int32-range operands is exact, |a±b| < 2^32 < 2^53, so wrapping the exact
-  // sum mod 2^32 via native i32.add is bit-identical to ToInt32(a+b)). `i32.mul`
-  // additionally requires the `isI32MulSafe` guard (at least one operand a
-  // "small" literal, |n| < 2^21) to match legacy's OWN i32.mul guard
-  // (`src/codegen/binary-ops.ts`) — not for wrap correctness (native i32.mul
-  // always wraps exactly) but because JS `*` computes in f64 first: for large
-  // operands the true product can exceed 2^53 and round, so an EXACT native
-  // i32.mul can diverge from what JS's (lossy) float64 multiply then ToInt32
-  // would produce. The guard keeps native i32.mul's exact result aligned with
-  // JS's actual (here lossless) float64 semantics.
+  // operands), and in which no intermediate result can pass 2^53
+  // (`exactArithmeticMagnitude`): native i32 arithmetic is exact mod 2^32,
+  // while JS computes in f64 first, which rounds past 2^53 (#8485).
   //
   // (#3741) Also emitted by the i32-SLOT-PROMOTION lowering
   // (`emitPromotedI32Step` / `lowerAsI32` in `ir/from-ast.ts`) for the same
