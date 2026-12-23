@@ -1,17 +1,28 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8213) The global functions (`parseInt`, `eval`, …) as values: properties the realm seeds on its global object. */
+import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
 import { isNonReferenceName } from "../../shared/binding-writes.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { ts } from "../../ts-api.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 
-/** A candidate global function value. Direct calls, including parenthesized eval, have their own lowering. */
+/**
+ * A candidate global function value. Direct calls, including parenthesized eval, and an exact `(0, eval)(source)` have
+ * their own lowering (#8042): read as a value, a call the literal path does not serve would trap instead of refusing.
+ */
 export function isGlobalFunctionValueSite(expr: ts.Identifier): boolean {
   if (!GLOBAL_FUNCTION_IDS.has(expr.text)) return false;
-  let site: ts.Expression = expr;
+  const site = outermostParentheses(expr);
+  if (ts.isCallExpression(site.parent) && site.parent.expression === site) return false;
+  const call = ts.isBinaryExpression(site.parent) ? outermostParentheses(site.parent).parent : undefined;
+  return !call || !ts.isCallExpression(call) || exactGlobalEvalCall(call)?.evalIdentifier !== expr;
+}
+
+function outermostParentheses(expr: ts.Expression): ts.Expression {
+  let site = expr;
   while (ts.isParenthesizedExpression(site.parent)) site = site.parent;
-  return !ts.isCallExpression(site.parent) || site.parent.expression !== site;
+  return site;
 }
 
 /**
