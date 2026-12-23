@@ -18,11 +18,14 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
 import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { descriptorFlag } from "./dynamic-descriptor-objects.js";
 import {
   TO_OBJECT,
+  dataObject,
   namedKey,
   realmCall,
   typeErrorAnswer,
@@ -44,7 +47,7 @@ import {
   type conversionBuilders,
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
-import { unnamedAccessError } from "./dynamic-property-read-base.js";
+import { unnamedAccessError } from "./dynamic-property-errors.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import {
   ownKeyList,
@@ -482,7 +485,6 @@ function proxyStatic(
   operands: readonly IrValueId[],
   proxies: ProxyArms,
 ): Arm {
-  const falsish = `'${name}' on proxy: trap returned falsish`;
   switch (name) {
     case "getPrototypeOf":
       return (r) => proxies.internal(instr, name, proxy, [], r);
@@ -490,7 +492,7 @@ function proxyStatic(
       return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, name, proxy, [], s), r);
     case "preventExtensions":
       // §20.1.2.18 step 3: a `false` answer is the TypeError.
-      return orThrow(b, instr, falsish, proxy, (s) => proxies.internal(instr, name, proxy, [], s));
+      return orThrow(b, instr, falsish(name), proxy, (s) => proxies.internal(instr, name, proxy, [], s));
     case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.
@@ -503,14 +505,12 @@ function proxyStatic(
       // TypeError. The arguments are padded to the static's `length`, 3.
       const [operand, attributes] = operands as readonly [IrValueId, IrValueId];
       const key = b.fresh();
-      const define = orThrow(b, instr, falsish, proxy, (s) =>
-        proxies.internal(instr, name, proxy, [key, attributes, "throw"], s),
-      );
+      const define = defineOnProxy(b, instr, proxies, proxy, key, attributes);
       return (r) => [...toPropertyKey(b, instr, operand, key), ...define(r)];
     }
     case "setPrototypeOf": {
       const [proto] = operands as readonly [IrValueId];
-      const set = orThrow(b, instr, falsish, proxy, (s) => proxies.internal(instr, name, proxy, [proto], s));
+      const set = orThrow(b, instr, falsish(name), proxy, (s) => proxies.internal(instr, name, proxy, [proto], s));
       return withPrototype(b, instr, proto, set);
     }
     case "getOwnPropertyDescriptors": {
@@ -522,6 +522,57 @@ function proxyStatic(
     case "keys":
       return proxyKeyList(b, instr, proxies, proxy, ownKeyListOf("Object", name)!);
   }
+}
+
+/** The TypeError message of a proxy whose `trap` answers false. */
+const falsish = (trap: ObjectTrap): string => `'${trap}' on proxy: trap returned falsish`;
+
+/** DefinePropertyOrThrow(`proxy`, `key`, ToPropertyDescriptor(`attributes`)) (§7.3.8), then `proxy`. */
+const defineOnProxy = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  proxies: ProxyArms,
+  proxy: IrValueId,
+  key: IrValueId,
+  attributes: IrValueId,
+): Arm =>
+  orThrow(b, instr, falsish("defineProperty"), proxy, (r) =>
+    proxies.internal(instr, "defineProperty", proxy, [key, attributes, "throw"], r),
+  );
+
+/**
+ * (#8690) CreateDataPropertyOrThrow(`object`, `key`, `value`) (§7.3.7): a proxy's [[DefineOwnProperty]], else the
+ * realm's define, which throws its TypeError. `defineIndex` is the same step of an object known to be no proxy.
+ */
+export function createDataPropertyOrThrow(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  key: IrValueId,
+  value: IrValueId,
+): IrInstr[] {
+  const proxied =
+    (proxies: ProxyArms, proxy: IrValueId): Arm =>
+    (r) => {
+      const [set, attributes] = [b.fresh(), b.fresh()];
+      const flags = ["writable", "enumerable", "configurable"].map((name) => [name, set] as const);
+      return [
+        ...boxedBoolean(b, instr, (s) => [booleanConst(true, s)], set),
+        ...dataObject(b, [["value", value], ...flags], attributes, "js.object.create-null"),
+        ...defineOnProxy(b, instr, proxies, proxy, key, attributes)(r),
+      ];
+    };
+  const ordinary =
+    (target: IrValueId): Arm =>
+    (r) => {
+      const word = b.fresh();
+      return [
+        numberConst(FULL_DATA_DESCRIPTOR, word),
+        realmCall("js.object.define-data", [target, key, value, word]),
+        carried(target, r),
+      ];
+    };
+  return withProxies(b, instr, object, proxied, ordinary, CARRIER)(b.fresh());
 }
 
 /** The Boolean `done` of an internal method of `object`, then `object`, or the TypeError `message` where it is false. */
@@ -888,8 +939,8 @@ function ordinaryObjectStatic(
     }
     case "create":
       // The prototype must be an object or null: an ordinary object links (a function is no ordinary object, which the
-      // realm's creation takes: the abort), `null` ends the chain.
-      return b.kindChain(
+      // realm's creation takes: the abort), `null` ends the chain, (#8596) a proxy links by the proxy carrier.
+      return b.answeringProxies.kindChain(
         instr,
         first,
         result,
@@ -902,6 +953,15 @@ function ordinaryObjectStatic(
                 ? realmCall("js.object.create-null", [], object)
                 : undefined;
           if (create) return [create, ...defineAll(object, second, r, "none")];
+          if (kind === "proxy") {
+            const [target, handler] = [b.fresh(), b.fresh()];
+            return [
+              realmCall("js.object.create-null", [], object),
+              ...defineAll(object, second, target, "none"),
+              realmCall("js.object.create-null", [], handler),
+              realmCall("js.object.create-linked", [target, handler, first], r),
+            ];
+          }
           return served(kind)
             ? b.abort(instr, `Object.create with ${article(kind)} prototype`, r)
             : typeErrorAnswer(b, instr, NOT_A_PROTOTYPE, r);

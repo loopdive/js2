@@ -132,15 +132,14 @@ var o = Object.create(IP); Object.defineProperty(o, Symbol.toStringTag, { value:
   SLOW,
 );
 
-// Whoever makes this callable: a revoked proxy's IsArray throws, which `proxyTag` (dynamic-proxy.ts) does not do.
 it(
-  "ends at the run-time abort for a revocable proxy",
+  "reads a revocable proxy's tag through its target, and throws for a revoked one",
   async () =>
-    abortsAtRunTime(
-      "typeof Symbol; Object.prototype.toString.call(Proxy.revocable([], {}).proxy);",
-      runnerOptions(),
-      "call through a value of a built-in the realm cannot call",
-    ),
+    agrees(`typeof Symbol;
+var pair = Proxy.revocable([], {}), outer = new Proxy(pair.proxy, {});
+r.push(S.call(pair.proxy), S.call(outer));
+pair.revoke();
+for (var p of [pair.proxy, outer]) try { r.push(S.call(p)); } catch (e) { r.push(e instanceof TypeError); }`),
   SLOW,
 );
 

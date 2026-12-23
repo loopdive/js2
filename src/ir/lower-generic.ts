@@ -69,13 +69,12 @@ import {
   collectTerminatorUses,
   forEachNestedBuffer,
 } from "./nodes.js";
-// #2134 — the unified IR effect model (formerly the private `SchedFx` table
-// here plus `isSideEffecting` in passes/dead-code.ts; moved verbatim), plus
-// the slice-2 independent schedule verifier.
+// #2134 — what an instruction reads and writes, and the independent check of the emission schedule.
 import {
   effectsOf,
   effectsArePure,
   effectsConflict,
+  canRunInside,
   isSideEffecting,
   verifyEmissionSchedule,
   type IrEffects,
@@ -491,11 +490,11 @@ export function lowerIrFunctionBody<S, Slot>(
   //
   // Two values collapsing into the SAME emission point execute in tree
   // order. That matches def order only when one transitively consumes the
-  // other (operands emit before their consumer, and SSA guarantees the
-  // operand's def comes first). Unrelated siblings are conservatively
-  // conflict-checked: consumer operand order need not match def order
-  // (`select` emits its condition last; values defined by earlier
-  // statements are referenced in arbitrary operand positions).
+  // other: operands emit before their consumer, unless `canRunInside` says
+  // it reads before them, and SSA puts the operand's def first. Unrelated
+  // siblings are conservatively conflict-checked: consumer operand order need
+  // not match def order (`select` emits its condition last; values defined by
+  // earlier statements are referenced in arbitrary operand positions).
   //
   // Buffer-internal values (loop bodies, if arms, try) are exempt: their
   // uses are recorded against the synthetic -1 block, so any used value is
@@ -569,12 +568,12 @@ export function lowerIrFunctionBody<S, Slot>(
         const fx = effectsOf(instr, fxCache);
         let anchored = false;
         if (!effectsArePure(fx)) {
-          for (let k = i + 1; k < e && k < n; k++) {
+          for (let k = i + 1; k <= e && k < n; k++) {
             const ek = emissionIdx[k];
             if (ek === NEVER || ek > e) continue; // executes after our tree (or never) — def order preserved
             if (!effectsConflict(fx, effectsOf(instrs[k], fxCache))) continue;
-            // Same tree: operands emit before consumers. Asked last, since the answer walks the tree.
-            if (ek === e && treeConsumes(k, r)) continue;
+            // Same tree: operands mostly emit before consumers. Asked last, since the answer walks the tree.
+            if (ek === e && canRunInside(fx, instrs[k]) && treeConsumes(k, r)) continue;
             anchored = true;
             break;
           }
