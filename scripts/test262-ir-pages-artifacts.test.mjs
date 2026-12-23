@@ -873,7 +873,7 @@ test("IR shards keep the actual dynamic full-corpus harness and completion bound
     workflow.indexOf("  test262-ir-measurement-shard:"),
     workflow.indexOf("  merge-ir-measurement:"),
   );
-  const legacy = workflow.slice(workflow.indexOf("  test262-shard:"), workflow.indexOf("  merge-report:"));
+  const legacy = fs.readFileSync(join(workflowRoot, ".github/workflows/test262-legacy-shards.yml"), "utf8");
   const body = (block) =>
     block.slice(block.indexOf("      - name: Run shard"), block.indexOf("      - name: Upload shard artifacts")).trim();
   assert.equal(body(measurement), body(legacy));

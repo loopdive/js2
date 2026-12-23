@@ -64,10 +64,11 @@ var out = [known(1), known("1"), known("x"), known(true), known({}), known([1]),
   known(NaN), known({ valueOf: function () { return 1; } })].join(";");`,
     ],
     [
-      "BigInts beside each other, and Symbols beside anything",
+      "a BigInt beside a number, a string and an object, and Symbols beside anything",
       `function eq(a, b) { return a == b; }
 var s = Symbol("s");
-var out = [eq(1n, 1n), eq(1n, 2n), eq(1n, null), eq(s, s), eq(s, Symbol("s")), eq(s, 1), eq("s", s), eq({}, s)].join();`,
+var out = [eq(1n, 1n), eq(1n, 2n), eq(1n, null), eq(1n, 1), eq("2", 2n), eq(1.5, 1n), eq({}, 1n),
+  eq(s, s), eq(s, Symbol("s")), eq(s, 1), eq("s", s), eq({}, s)].join();`,
     ],
     [
       "a proxy is equal to itself alone",

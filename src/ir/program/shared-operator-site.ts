@@ -13,6 +13,8 @@ import { sharedConversionCall } from "./to-primitive-variants.js";
 
 /** The call the front end makes of a dynamic operator, whose arguments are the operands. */
 export type OperatorCall = Extract<IrInstr, { kind: "call" }>;
+/** What the call of an operator's helper is expanded to. */
+export type OperatorExpansion = (instr: OperatorCall) => IrInstr[];
 
 const NUMBER: readonly CarrierKind[] = ["number"];
 

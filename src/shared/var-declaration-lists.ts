@@ -12,6 +12,7 @@
 // script-level for-in or for-of head (`ScriptVarModel`).
 
 import { ts } from "../ts-api.js";
+import { ARRAY_UNSCOPABLES } from "./contracts/array-unscopables.js";
 
 /** A `var` list: not `let`, `const`, `using` or `await using`. */
 export function isVarDeclarationList(list: ts.VariableDeclarationList): boolean {
@@ -67,31 +68,13 @@ export function isLetOrConstDeclarationList(list: ts.VariableDeclarationList): b
  */
 export type ScriptVarModel = "statement-and-for-heads" | "with-for-in-of-heads";
 
-// The Prepared source realm cannot supply symbols as keys yet. The intrinsic
-// Array.prototype @@unscopables is the one built-in exception to a plain
-// HasProperty lookup. Refuse names it could mask until that property is modeled.
-const ARRAY_UNSCOPABLES = new Set([
-  "at",
-  "copyWithin",
-  "entries",
-  "fill",
-  "find",
-  "findIndex",
-  "findLast",
-  "findLastIndex",
-  "flat",
-  "flatMap",
-  "includes",
-  "keys",
-  "toReversed",
-  "toSorted",
-  "toSpliced",
-  "values",
-]);
+// Array.prototype @@unscopables is the one built-in exception to a plain HasProperty lookup: refuse the names it
+// can mask.
+const UNSCOPABLE_NAMES: ReadonlySet<string> = new Set(ARRAY_UNSCOPABLES);
 
 /** Names for which a native object-environment lookup can use HasProperty alone. */
 export function preparedWithBindingName(name: string): boolean {
-  return !ARRAY_UNSCOPABLES.has(name);
+  return !UNSCOPABLE_NAMES.has(name);
 }
 
 /**
