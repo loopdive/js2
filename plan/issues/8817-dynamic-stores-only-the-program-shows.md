@@ -87,15 +87,17 @@ Measured on main 179b35d1bd with this branch: `scripts/prepared-byte-identity.mt
 alone. richards, deltablue, crypto and splay compile to the same bytes before and after the review's changes, without an
 abort.
 
+The same comparison holds on main 2cd4ebd567 (row 41 alone). There, two tests of `issue-7687-local-storage-join` and two of
+`issue-8049-prepared-dynamic-widening` fail with and without this branch, with the same output: they read the names of
+locals that now share a slot (#8757), or expect a refusal of `super` that main no longer gives.
+
 ## Left open
 
 - A global function read as a value (`var p = parseInt`) is refused by from-ast ("identifier is not in scope"), whatever is
   done with it.
 
-- regexp does not run yet. `runBlock11` holds 417 `sum +=` statements, and each `s.replace(re, "")` on a dynamic receiver
-  is written in place, about 5 KB: the function gets 62,794 locals, over the engine's limit of 50,000. With PR 8712
-  (#8757, locals share slots) merged in locally, regexp's setup, one run and teardown complete. The compile still takes
-  almost three minutes.
+- regexp compiles without an abort and its setup, runs and teardown complete, now that locals share slots (#8757, on
+  main). The compile takes 176 s.
 - `n = s.charCodeAt(0)` with an annotated `s: string` is still refused by name: some lowerings answer it typed
   (`matchProvenCharRead`), so widening would box a number.
 - `n = num(1)` with an imported `num` whose result is a number is still refused by the flow rule: `callCarries` asked
