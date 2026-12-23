@@ -694,7 +694,7 @@ export {
 } from "./module-binding-value-kinds.js";
 // (#7108) Re-exported so the codegen driver reaches it over its existing edge to this module.
 export { makeIrArrayElementFamilyClassifier } from "../array-methods/element-family.js";
-// (#7439, #8266) Re-exported so ir modules that hold only a checker reach its oracle over this module's ir -> checker edge.
+// (#7439, #8266, #8369) Re-exported so ir modules that hold only a checker reach its oracle over this module's ir -> checker edge.
 export { checkerOracleOf } from "../../checker/oracle.js";
 
 /** A module binding's declaration: a top-level identifier declaration or (#7106 S5) a script `var` leaf. */
