@@ -77,6 +77,17 @@ describe("#8377 — BigInt shifts and bitwise operators read the two's complemen
         "if (~0n !== -1n || ~-1n !== 0n || ~e !== -18446744073709551616n) throw 1;",
       ["~-1n !== 0n", "~-1n !== 1n"],
     ],
+    [
+      "past the size limit a shift and a power are RangeErrors, and zero is zero",
+      "var c = '', huge = 1n << 40n, count = 0xFFFFFFFFn;\n" +
+        "function f(g) { try { g(); } catch (e) { c += e.name + ': ' + e.message + ';'; } }\n" +
+        "f(function () { 1n << huge; }); f(function () { -1n >> -huge; }); f(function () { 2n ** huge; });\n" +
+        "f(function () { 2n ** -1n; }); f(function () { 2n ** -huge; });\n" +
+        "var size = 'RangeError: Maximum BigInt size exceeded;', sign = 'RangeError: Exponent must be positive;';\n" +
+        "if (c !== size + size + size + sign + sign) throw c;\n" +
+        "if (0n << count !== 0n || 0n << huge !== 0n || 0n >> -huge !== 0n || 5n >> huge !== 0n) throw 1;",
+      ["0n << huge !== 0n", "0n << huge !== 1n"],
+    ],
     ["an unsigned shift is a TypeError", thrown("1n >>> 0n", "TypeError"), ["TypeError", "RangeError"]],
     ["a BigInt and a Number do not mix", thrown("1n << 1", "TypeError"), ["TypeError", "RangeError"]],
   ]);

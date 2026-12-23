@@ -18,12 +18,20 @@ export const BIGINT_ARITHMETIC = Object.freeze({
 } as const);
 export type BigIntArithmetic = keyof typeof BIGINT_ARITHMETIC;
 
+const DIVISION_BY_ZERO = { message: "Division by zero" };
+const TOO_LARGE = { message: "Maximum BigInt size exceeded" };
+
 /**
- * (#8377) The operations whose answer is null where the spec throws a RangeError, each with V8's message: the row
- * has no way to throw, so its caller does.
+ * (#8377) The operations whose answer is null where the spec, or an engine at its limit of size, throws a RangeError,
+ * each with V8's message, and the one it has instead for a negative right operand: the row has no way to throw, so its
+ * caller does.
  */
-export const BIGINT_ARITHMETIC_RANGE_ERRORS: Readonly<Partial<Record<BigIntArithmetic, string>>> = Object.freeze({
-  divide: "Division by zero",
-  remainder: "Division by zero",
-  exponentiate: "Exponent must be non-negative",
+export const BIGINT_ARITHMETIC_RANGE_ERRORS: Readonly<
+  Partial<Record<BigIntArithmetic, { readonly message: string; readonly ofNegative?: string }>>
+> = Object.freeze({
+  divide: DIVISION_BY_ZERO,
+  remainder: DIVISION_BY_ZERO,
+  exponentiate: { ...TOO_LARGE, ofNegative: "Exponent must be positive" },
+  shiftLeft: TOO_LARGE,
+  shiftRight: TOO_LARGE,
 });

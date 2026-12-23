@@ -8,6 +8,7 @@
 import type { Instr } from "../../../wasm/model/instructions.js";
 import {
   allocate,
+  beyondLonger,
   canonicalCarrier,
   I32,
   I64,
@@ -17,14 +18,14 @@ import {
   operandSlots,
   readOperands,
   storeAndCarry,
+  MAX_BIT_COUNT,
+  NO_ANSWER,
   type BigIntKernelDefinition,
 } from "./bigint-arithmetic-bodies.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { counterLoopInstrs, i32Const, i64Const, ifEmpty, localGet, localSet } from "./emit-idioms.js";
 
 const LIMB_MASK = i64Const(0xffff_ffffn);
-/** The left-shift count past which a value other than zero has no result this runtime can hold. */
-const MAX_SHIFT = 1 << 24;
 
 /** The shift's locals: the count as whole limbs `WORDS` and the `BITS` within one. */
 const shiftSlots = (types: BigIntCarrierTypes) =>
@@ -48,23 +49,26 @@ const shifted = (at: ShiftSlots, offset: number): Instr[] => [
   { op: "i32.add" },
 ];
 
-/** `OUT = |a| << count`. Past {@link MAX_SHIFT} it traps, as no memory holds the result. */
+/** `OUT = |a| << count`, no answer past {@link MAX_BIT_COUNT}. Zero is zero at any count, which it need not count. */
 function shiftLeft(types: BigIntCarrierTypes, at: ShiftSlots): Instr[] {
   const { a, b } = operandMagnitudes(at);
   const top: Instr[] = [localGet(at.LEN_A), localGet(at.WORDS), { op: "i32.add" }];
   return [
-    localGet(at.LEN_B),
-    i32Const(1),
-    { op: "i32.gt_u" },
-    ...limbOrZero(types, b, [i32Const(0)]),
-    i64Const(BigInt(MAX_SHIFT)),
-    { op: "i64.gt_u" },
-    { op: "i32.or" },
     localGet(at.LEN_A),
-    i32Const(0),
-    { op: "i32.ne" },
-    { op: "i32.and" },
-    ifEmpty([{ op: "unreachable" }]),
+    { op: "i32.eqz" },
+    ifEmpty(
+      [i32Const(0), localSet(at.WORDS)],
+      [
+        localGet(at.LEN_B),
+        i32Const(1),
+        { op: "i32.gt_u" },
+        ...limbOrZero(types, b, [i32Const(0)]),
+        i64Const(MAX_BIT_COUNT),
+        { op: "i64.gt_u" },
+        { op: "i32.or" },
+        ifEmpty(NO_ANSWER),
+      ],
+    ),
     ...allocate(types, at, [...top, i32Const(1), { op: "i32.add" }]),
     i64Const(0n),
     localSet(at.CARRY),
@@ -275,16 +279,7 @@ export function buildBigIntBitwiseDefinition(types: BigIntCarrierTypes): BigIntK
     locals,
     body: [
       ...readOperands(types, at, 0, 1),
-      ...allocate(types, at, [
-        localGet(at.LEN_A),
-        localGet(at.LEN_B),
-        localGet(at.LEN_A),
-        localGet(at.LEN_B),
-        { op: "i32.gt_u" },
-        { op: "select" },
-        i32Const(1),
-        { op: "i32.add" },
-      ]),
+      ...allocate(types, at, beyondLonger(a, b)),
       ...operator("i32", [localGet(at.NEG_A)], [localGet(at.NEG_B)]),
       localSet(at.NEG),
       localGet(at.NEG_A),
