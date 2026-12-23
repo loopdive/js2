@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { LocalDef, FuncHandle } from "../../../wasm/model/instructions.js";
+import type { LocalDef, FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
 import {
@@ -68,6 +68,7 @@ export interface BuiltinFunctionBodyOperands extends Pick<
   readonly objectPrototype: number;
   readonly state: number;
   readonly undefinedGlobal: number;
+  readonly boxedBooleanTypeIdx: TypeHandle;
   readonly initializer: FuncHandle;
   readonly match: FuncHandle;
   readonly callVector: FuncHandle;
