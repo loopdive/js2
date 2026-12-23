@@ -2,6 +2,7 @@
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { proxiesOf } from "./dynamic-proxy.js";
 import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
+import { proxyTag } from "./dynamic-proxy-tag.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
@@ -139,6 +140,8 @@ import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from 
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { drainJobs } from "./dynamic-promise-jobs.js";
+import { asyncFunctionStart } from "./dynamic-async-functions.js";
+import { IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
 import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
 import {
   CARRIER,
@@ -241,6 +244,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
+  [IR_DYN_ASYNC_START, asyncFunctionStart],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
   [COPY_SOURCE_HELPER, dynamicCopySource],
   [EVALUATED_KEY_HELPER, dynamicEvaluatedKey],
@@ -395,7 +399,7 @@ export function legalizeDynamicValues(
       typedArrayWrite: (...args: Parameters<NonNullable<MemberAccessBuilders["typedArrayWrite"]>>) =>
         typedArrayElementWrite(objectStatics, ...args),
     }),
-    ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics),
+    ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics, proxyTag),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
@@ -574,7 +578,7 @@ export function legalizeDynamicValues(
       case "coerce.to_externref": {
         const target = instr.resultType;
         const toCarrier = target?.kind === "dynamic" || (target?.kind === "val" && target.val.kind === "externref");
-        // (#8348) A frame's view of a cell or a closure is no value of the language, so no kind admits it.
+        // (#8348) A frame's view of a reference is no value of the language, so no kind admits it.
         return !toCarrier || instr.frameView || carrierKindOf(instr.value, types, definitions) !== undefined
           ? [instr]
           : gap(`coerce.to_externref of ${unadmittedValue(instr.value, types, definitions)}`);
