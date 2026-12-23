@@ -206,7 +206,6 @@ export function unheldSymbolKeyOwners(
         ...(holdsFamily(program, "symbol") ? [FAMILY_PRIMITIVES.symbol.prototype] : []),
       ],
     ],
-    ["matchAll", regexp],
   ]);
 }
 

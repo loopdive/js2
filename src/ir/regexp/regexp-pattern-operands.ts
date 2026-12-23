@@ -14,7 +14,7 @@ import { ts } from "../../ts-api.js";
 import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
 
 /** The String methods that construct a RegExp from an argument that is none. */
-export const REGEXP_STRING_METHODS: ReadonlySet<string> = new Set(["match", "search"]);
+export const REGEXP_STRING_METHODS: ReadonlySet<string> = new Set(["match", "search", "matchAll"]);
 
 /** The initializer of the `const` an identifier names, `undefined` for any other binding (`TypeOracle`). */
 export type ConstInitializerOf = (id: ts.Identifier) => ts.Expression | undefined;

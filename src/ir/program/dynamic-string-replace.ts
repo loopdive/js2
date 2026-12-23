@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * String.prototype.replace (§22.1.3.19): by its search value the @@replace of a RegExp ({@link replace}) or (#7931) a
- * string search ({@link stringReplace}).
+ * String.prototype.replace (§22.1.3.19) and (#8429) replaceAll (§22.1.3.20): by the search value the @@replace of a
+ * RegExp ({@link bySearchValue}) or (#7931) a string search (`string-search-replace.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { callbackCall, realmCall } from "./dynamic-realm-calls.js";
+import { realmCall } from "./dynamic-realm-calls.js";
 import {
   NO_EXEC_RESULT,
   OTHER_PROTOTYPE,
@@ -18,39 +18,55 @@ import {
   methodAbort,
   ownProtocol,
   requireRegExp,
+  unlessRecompiling,
   unlessRegExpHeir,
   unlessSubclassMade,
   type Unsupported,
 } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, holdsRegExpExec, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
-import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, numberConst } from "./dynamic-value-types.js";
 import { functionReplacement } from "./regexp-function-replace.js";
 import { replaceMatches } from "./regexp-symbol-replace.js";
-import { argumentString, argumentText, holdsLiteral } from "./string-operands.js";
-import { positions } from "./string-positions.js";
+import { requireGlobal } from "./is-regexp.js";
+import { argumentString } from "./string-operands.js";
+import { replaceEvery, replaceFirst } from "./string-search-replace.js";
 import { bySymbolMethod } from "./string-symbol-protocol.js";
 
-const METHOD = "String.prototype.replace";
+/** String.prototype.replace past RequireObjectCoercible. */
+export const replace = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] =>
+  bySearchValue(b, call, "String.prototype.replace", replaceFirst, result);
 
-/** (#7931) A string search's replacement of the match at the i32 `position`: a native string handed to `insert`, or an abort. */
-type StringReplacement = (position: IrValueId, insert: (text: IrValueId) => Arm) => Arm;
+/** String.prototype.replaceAll past RequireObjectCoercible: `replace`, but a RegExp must be global (step 2.b). */
+export function replaceAll(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const method = "String.prototype.replaceAll";
+  return [
+    ...requireGlobal(b, call.instr, method, call.args[0]),
+    ...bySearchValue(b, call, method, replaceEvery, result),
+  ];
+}
 
 /**
- * String.prototype.replace past RequireObjectCoercible. A program that cannot reach Symbol.replace has the realm's @@replace
- * alone: a realm RegExp's ({@link regexpReplace}); %RegExp.prototype% as the search and an heir of it are the abort;
- * any other search value is a string search. (#8395) One that can reads the method off the search value
- * ({@link bySymbolMethod}), but for a RegExp whose protocol is the realm's, which needs no lookup. A RegExp with
- * another prototype is the abort in the first and looks the method up in the second.
+ * What replaces in `call` to `method`, a string search being `searchString`. A program that cannot reach
+ * Symbol.replace has the realm's @@replace alone: a realm RegExp's ({@link regexpReplace}); %RegExp.prototype% as the
+ * search and an heir of it are the abort; any other search value is a string search. (#8395) One that can reads the
+ * method off the search value ({@link bySymbolMethod}), but for a RegExp whose protocol is the realm's, which needs
+ * no lookup. A RegExp with another prototype is the abort in the first and looks the method up in the second.
  */
-export function replace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+function bySearchValue(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  method: string,
+  searchString: typeof replaceFirst,
+  result: IrValueId,
+): IrInstr[] {
   const {
     instr,
     receiver,
     args: [search, replacement],
   } = call;
-  const unsupported = methodAbort(b, instr, METHOD);
-  const byString: Arm = (r) => stringReplace(b, call, unsupported, r);
+  const unsupported = methodAbort(b, instr, method);
+  const byString: Arm = (r) => searchString(b, call, method, r);
   if (search === undefined) return byString(result);
   const symbolic: Arm = (r) => bySymbolMethod(b, instr, "replace", search, [receiver, replacement], byString, r);
   const replaceable = mayReplaceSymbolMethod(b.program.objects, "replace");
@@ -76,7 +92,7 @@ export function replace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
     ];
     return [...object.instrs, b.branch(object.cond, heir, byString, r, CARRIER)];
   };
-  const regexp = regexpReplace(b, call, search, unsupported);
+  const regexp = regexpReplace(b, call, method, search, unsupported);
   /** `then` for a RegExp whose [[Prototype]] is the realm's, else `other`. */
   const branded = (other: Arm, then: Arm): Arm => unlessSubclassMade(b, instr, search, other, then);
   if (!replaceable)
@@ -94,7 +110,7 @@ export function replace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
  * whose `replace` calls may pass a function installs (`argumentLists`): elsewhere it is the abort.
  */
 const regexpReplace =
-  (b: ObjectStaticBuilders, call: BuiltinCall, regexp: IrValueId, unsupported: Unsupported): Arm =>
+  (b: ObjectStaticBuilders, call: BuiltinCall, method: string, regexp: IrValueId, unsupported: Unsupported): Arm =>
   (result) => {
     const {
       instr,
@@ -107,7 +123,9 @@ const regexpReplace =
       const start = b.fresh();
       return [numberConst(0, start), realmCall(contract, [regexp, subject, start, template], r)];
     };
-    const fromLastIndex: Arm = (r) => builtinExec(b, instr, regexp, subject, contract, [template], r);
+    // The realm's loop reads `global` off the matcher, the specification before it converts `lastIndex`.
+    const admit = (index: IrValueId, then: Arm) => unlessRecompiling(b, instr, index, unsupported, then);
+    const fromLastIndex: Arm = (r) => builtinExec(b, instr, regexp, subject, contract, [template], r, admit);
     const templated: Arm = (r) => [
       ...argumentString(b, instr, replacement, template),
       ...ownProtocol(b, regexp, unsupported, byGlobal(b, fromZero, fromLastIndex), r),
@@ -115,7 +133,7 @@ const regexpReplace =
     const functional = (replaceValue: IrValueId): Arm => {
       if (!b.program.objects.argumentLists) return unsupported("with a function replacement");
       if (!holdsRegExpExec(b.program.objects)) return unsupported(`with a function replacement, ${NO_EXEC_RESULT}`);
-      return replaceMatches(b, instr, regexp, subject, functionReplacement(b, instr, METHOD, replaceValue));
+      return replaceMatches(b, instr, regexp, subject, functionReplacement(b, instr, method, replaceValue));
     };
     const conversion = argumentString(b, instr, receiver, subject);
     if (replacement === undefined) return [...conversion, ...templated(result)];
@@ -128,96 +146,3 @@ const regexpReplace =
         : [...callable.instrs, b.branch(callable.cond, functional(replacement), templated, result, CARRIER)]),
     ];
   };
-
-/**
- * (#7931) String.prototype.replace with a search value that is not a RegExp (§22.1.3.19 steps 3–13): the first
- * occurrence of ToString(searchValue) in ToString(this) gives way to the replacement function's answer to
- * (matched, position, string), else to GetSubstitution of the template. A string search has no captures, so a template
- * without `$` is its own substitution; one with `$` (`$&`, `$$`, ...) is the run-time abort.
- */
-function stringReplace(
-  b: ObjectStaticBuilders,
-  call: BuiltinCall,
-  unsupported: Unsupported,
-  result: IrValueId,
-): IrInstr[] {
-  const {
-    instr,
-    receiver,
-    args: [search, replacement],
-  } = call;
-  const [text, needleText, subject, needle] = Array.from({ length: 4 }, b.fresh);
-  /** The string with its first occurrence of the needle replaced, else the string itself. */
-  const splice =
-    (replacement: StringReplacement): Arm =>
-    (r) => {
-      const body: IrInstr[] = [];
-      const p = positions(b.fresh, body);
-      const zero = p.constant(0);
-      const position = b.fresh();
-      body.push(realmCall("js.object.string-index-of", [subject, needle, zero], position));
-      const found = p.below(p.constant(-1), position);
-      const insert =
-        (inserted: IrValueId): Arm =>
-        (s) => {
-          const halves: IrInstr[] = [];
-          const q = positions(b.fresh, halves);
-          const [end, length] = [q.add(position, q.length(needleText)), q.length(text)];
-          const [before, after, beforeText, afterText, head, joined] = Array.from({ length: 6 }, b.fresh);
-          return [
-            ...halves,
-            realmCall("js.object.string-substring", [subject, zero, position], before),
-            realmCall("js.object.string-substring", [subject, end, length], after),
-            b.intrinsic(instr, "js.value.as_string", [before], beforeText),
-            b.intrinsic(instr, "js.value.as_string", [after], afterText),
-            b.concat(beforeText, inserted, head),
-            b.concat(head, afterText, joined),
-            carried(joined, s),
-          ];
-        };
-      return [...body, b.branch(found, replacement(position, insert), (s) => [carried(text, s)], r, CARRIER)];
-    };
-  const templated: Arm = (r) => {
-    const [template, templateRef] = [b.fresh(), b.fresh()];
-    const body: IrInstr[] = [...argumentText(b, instr, replacement, template), carried(template, templateRef)];
-    const special = holdsLiteral(b, body, templateRef, "$");
-    const substitute: StringReplacement = (_, insert) => (s) => [
-      b.branch(
-        special,
-        unsupported("with a string search and a replacement template that holds '$'"),
-        insert(template),
-        s,
-        CARRIER,
-      ),
-    ];
-    return [...body, ...splice(substitute)(r)];
-  };
-  const functional = (callback: IrValueId): Arm =>
-    splice((position, insert) => (s) => {
-      const body: IrInstr[] = [];
-      const number = positions(b.fresh, body).asNumber(position);
-      const [boxed, self, answer, answerText] = Array.from({ length: 4 }, b.fresh);
-      return [
-        ...body,
-        b.intrinsic(instr, "js.number.box", [number], boxed),
-        b.intrinsic(instr, "js.value.undefined", [], self),
-        ...callbackCall(b, instr, "String.prototype.replace", callback, self, [needle, boxed, subject], answer),
-        ...b.stringOf(instr, answer, answerText),
-        ...insert(answerText)(s),
-      ];
-    });
-  const conversions = [
-    ...argumentText(b, instr, receiver, text),
-    carried(text, subject),
-    ...argumentText(b, instr, search, needleText),
-    carried(needleText, needle),
-  ];
-  if (replacement === undefined) return [...conversions, ...templated(result)];
-  const callable = b.callable(instr, replacement);
-  return [
-    ...conversions,
-    ...(callable.known === false
-      ? templated(result)
-      : [...callable.instrs, b.branch(callable.cond, functional(replacement), templated, result, CARRIER)]),
-  ];
-}

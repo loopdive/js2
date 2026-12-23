@@ -350,6 +350,8 @@ export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
 export const REGEXP_EXEC_METHOD = "exec";
+/** (#8423) Annex B.2.4.1. */
+export const REGEXP_COMPILE_METHOD = "compile";
 /** (#7920) String.prototype.match: for a non-global RegExp its answer is `exec`'s match Array. */
 export const STRING_MATCH_METHOD = "match";
 /**
@@ -440,6 +442,8 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "startsWith",
   "endsWith",
   "repeat",
+  "matchAll",
+  "replaceAll",
   ...STRING_HTML_METHOD_NAMES,
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
@@ -510,7 +514,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   Symbol: SYMBOL_STATICS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
-  "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
+  "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
   ...Object.fromEntries(
     WEAK_HOLDERS.map(({ name, methods }) => [`${name}.prototype`, methods.map(([method]) => method)]),
@@ -526,10 +530,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   GeneratorPrototype: GENERATOR_METHODS,
   AsyncGeneratorPrototype: GENERATOR_METHODS,
   IteratorPrototype: EAGER_ITERATOR_HELPERS,
-  ArrayIteratorPrototype: ITERATOR_OBJECT_METHODS,
-  MapIteratorPrototype: ITERATOR_OBJECT_METHODS,
-  SetIteratorPrototype: ITERATOR_OBJECT_METHODS,
-  StringIteratorPrototype: ITERATOR_OBJECT_METHODS,
+  ...Object.fromEntries(Object.values(ITERATOR_OBJECTS).map((row) => [row.prototype, ITERATOR_OBJECT_METHODS])),
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
   [DISPOSABLE_STACK_PROTOTYPE]: DISPOSABLE_STACK_METHODS,
@@ -568,12 +569,15 @@ export const ASYNC_GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) =>
   realmMethodId("AsyncGeneratorPrototype", name),
 );
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
+export const REGEXP_COMPILE_ID = realmMethodId("RegExp.prototype", REGEXP_COMPILE_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 const regexpMethods: readonly Method[] = [
   [REGEXP_EXEC_METHOD, 1, ["ToString", "RegExpBuiltinExec"]],
   [REGEXP_TEST_METHOD, 1, ["ToString", "RegExpExec"]],
   ["toString", 0, ["ToString"]],
 ];
+/** (#8423) Annex B.2.4; its key stays last, so no literal of a program without it moves. */
+const regexpCompileMethod: Method = [REGEXP_COMPILE_METHOD, 2, ["RegExpInitialize"]];
 
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
 export const intrinsicId = (name: string) => `%${name}%`;
@@ -1467,7 +1471,8 @@ function regexpRows(): NativeRealmIntrinsic[] {
   const legacy = REGEXP_LEGACY_STATICS.map(([name, settable]) =>
     accessor(name, regexpLegacyId("get", name), settable ? regexpLegacyId("set", name) : undefined),
   );
-  const keys = ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS];
+  const keys = ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS, REGEXP_COMPILE_METHOD];
+  const methods = [...regexpMethods, regexpCompileMethod];
   return [
     { ...ctor, properties: [...ctor.properties, ...legacy] },
     ...REGEXP_LEGACY_STATICS.flatMap(([name, settable]) => [
@@ -1486,15 +1491,17 @@ function regexpRows(): NativeRealmIntrinsic[] {
         ...methodProperties("RegExp.prototype", regexpMethods),
         ...REGEXP_SYMBOL_METHODS.map(({ id, key }) => symbolKeyed(reference("", id), key)),
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
+        // Behind the accessors, as its own keys were listed before a program could call it.
+        ...methodProperties("RegExp.prototype", [regexpCompileMethod]).map(legacyProperty),
       ]),
       identityOnly: keys,
-      // (#7807) §22.2.6 and B.2.4 (`compile`): a string key outside this set is no own property, so a read of it
+      // (#7807) §22.2.6 and B.2.4: a string key outside this set is no own property, so a read of it
       // (`hasOwnProperty`) follows the real [[Prototype]] link to %Object.prototype%.
-      initialStringKeys: [...keys, "compile"],
+      initialStringKeys: keys,
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
       guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
-    ...members("RegExp.prototype", regexpMethods),
+    ...members("RegExp.prototype", methods),
     ...REGEXP_SYMBOL_METHODS.map((m) =>
       callable(m.id, `[${m.key}]`, m.length, `RegExp.prototype [ @@${m.name} ]`, m.operations),
     ),
@@ -1713,7 +1720,7 @@ function generatorRows(): NativeRealmIntrinsic[] {
 /**
  * (#8114) §23.1.5.2: %ArrayIteratorPrototype%, whose own properties are `next` and its @@toStringTag, and the row of
  * `next`, each held on its own; (#8126) §24.1.5.2, §24.2.5.2: %MapIteratorPrototype% and %SetIteratorPrototype% alike;
- * (#8129) §22.1.5.1: %StringIteratorPrototype% alike.
+ * (#8129) §22.1.5.1: %StringIteratorPrototype% alike; (#8411) §22.2.9.2: %RegExpStringIteratorPrototype% alike.
  */
 function iteratorObjectRows(kind: IteratorObjectKind): NativeRealmIntrinsic[] {
   const { prototype, tag } = ITERATOR_OBJECTS[kind];
@@ -2071,13 +2078,11 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...COLLECTION_ITERATOR_KINDS.flatMap((kind) => [iteratorPrototypeId(kind), iteratorNextId(kind)]),
   // (#8570) Beside the collections, whose carrier stores a weak holder.
   ...weakHolderRows().map(({ id }) => id),
-  // (#8129) Appended, so no earlier selector moves.
-  iteratorPrototypeId("String"),
-  iteratorNextId("String"),
+  // (#8129, #8411) Appended, so no earlier selector moves.
+  ...(["String", "RegExpString"] as const).flatMap((kind) => [iteratorPrototypeId(kind), iteratorNextId(kind)]),
   STRING_ITERATOR_ID,
-  // (#8130) Appended, so no earlier selector moves.
+  // (#8130, #8138) Appended, so no earlier selector moves.
   GENERATOR_FUNCTION_PROTOTYPE_ID,
-  // (#8138) Appended, so no earlier selector moves.
   GENERATOR_FUNCTION_ID,
   // (#8333, #8386) With the generator functions: only the selectors up to the second "%Object%" keep their place.
   ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),

@@ -9,7 +9,6 @@ import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 import {
   callable,
   data,
-  legacyProperty,
   realmMethodId,
   reference,
   symbolKeyed,
@@ -49,8 +48,6 @@ const globalFunction = (name: string, length: number): UnlistedMembers => ({
   rows: [heldAlone(callable(`%${name}%`, name, length, name, ["ToString"]))],
 });
 
-const regexpSymbol = symbolMethod("RegExp.prototype");
-const compile = method("RegExp.prototype")(["compile", 2, ["RegExpInitialize"]]);
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%Array%": [method("Array")(["fromAsync", 1, ["GetIterator", "Await"]])],
   "%ArrayBuffer.prototype%": [method("ArrayBuffer.prototype")(["resize", 1, ["ToIndex", "HostResizeArrayBuffer"]])],
@@ -66,10 +63,6 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
   "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],
   "%RegExp%": [method("RegExp")(["escape", 1, ["EncodeForRegExpEscape"]])],
-  "%RegExp.prototype%": [
-    { ...compile, properties: compile.properties.map(legacyProperty) },
-    regexpSymbol("matchAll", 1, ["SpeciesConstructor", "CreateRegExpStringIterator"]),
-  ],
   "%Symbol.prototype%": [symbolMethod("Symbol.prototype", false)("toPrimitive", 1, ["ThisSymbolValue"])],
 };
 

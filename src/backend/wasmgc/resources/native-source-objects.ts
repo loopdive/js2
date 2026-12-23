@@ -198,7 +198,11 @@ import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import { reserveStringCase, fillStringCase } from "./native-string-case.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
-import { type reserveNativeRealmRegExpMatch, type reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
+import {
+  adoptRegExpMatcher,
+  type reserveNativeRealmRegExpMatch,
+  type reserveNativeRealmRegExpResources,
+} from "./native-realm-regexp.js";
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import { elementKeyOf, withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
@@ -596,6 +600,10 @@ const ROWS = {
   "js.object.construct-regexp": {
     binds: ({ regexp }) => regexp?.construct ?? fail("missing RegExp construction"),
     literals: ["lastIndex", "SyntaxError", "Invalid regular expression"],
+  },
+  "js.object.regexp-adopt-matcher": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+    body: ({ regexp }) => adoptRegExpMatcher(regexp ?? fail("missing RegExp storage")),
   },
   "js.object.try-regexp-line-terminator-range": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },

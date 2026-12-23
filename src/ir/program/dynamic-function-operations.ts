@@ -235,7 +235,7 @@ export const whereFunction =
   (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
     if (!b.kinds.kindsOf(value).includes("function")) return otherwise(r);
-    const isFunction = b.holds(instr, value, ["function"]);
+    const isFunction = b.callable(instr, value);
     return [...isFunction.instrs, b.branch(isFunction.cond, then, otherwise, r, CARRIER)];
   };
 
@@ -622,7 +622,7 @@ const ERROR_WALK = "a function's [[Prototype]] walk for %Error%";
  * abort. No program object but a function is on a function's chain.
  */
 function heritageWalkTest(b: ChainBuilders, instr: IrInstr, prototype: IrValueId, no: Arm): BuiltinMethodTest {
-  const isFunction = b.holds(instr, prototype, ["function"]);
+  const isFunction = b.callable(instr, prototype);
   return {
     ...isFunction,
     answer: (s) => [...b.abort(instr, "a function's [[Prototype]] walk through a class heritage", b.fresh()), ...no(s)],

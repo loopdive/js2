@@ -76,6 +76,8 @@ export const NUMBER_FALLBACK_HELPER = "__ir_to_number_slow";
 export const ARRAY_TO_STRING_HELPER = "__ir_array_to_string";
 /** Locale conversion can re-enter itself through a nested array. */
 export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
+/** (#8424) RegExp.prototype.toString of an object, which every variant reaches in a program with a RegExp. */
+export const REGEXP_TO_STRING_HELPER = "__ir_regexp_to_string";
 /**
  * (#8363) §25.5.2.2 SerializeJSONProperty of a value under its key, with the serializer's stack of open containers
  * (`dynamic-json-stringify.ts`): a nested array or object re-enters it.
@@ -117,6 +119,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [NUMBER_FALLBACK_HELPER, { name: "__to_number_slow", parameters: VALUE, result: F64 }],
   [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", parameters: VALUE }],
   [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],
+  [REGEXP_TO_STRING_HELPER, { name: "__regexp_to_string", parameters: VALUE }],
   [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"] }],
   [ARRAY_FROM_HELPER, { name: "__array_from", parameters: FROM }],
   [TYPED_ARRAY_FROM_HELPER, { name: "__typed_array_from", parameters: FROM }],

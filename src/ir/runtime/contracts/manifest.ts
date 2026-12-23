@@ -626,6 +626,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-map-iterator",
   "js.object.create-set-iterator",
   "js.object.create-string-iterator",
+  "js.object.create-regexp-string-iterator",
   "js.object.iterator-object",
   "js.object.iterator-index",
   "js.object.iterator-kind",
@@ -657,6 +658,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.private-field-add",
   "js.object.private-field-read",
   "js.object.private-field-write",
+  "js.object.regexp-adopt-matcher",
   "js.object.bind-export",
   "js.object.math-random",
 ] as const);
@@ -871,6 +873,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-map-iterator",
   "native.js.object.create-set-iterator",
   "native.js.object.create-string-iterator",
+  "native.js.object.create-regexp-string-iterator",
   "native.js.object.iterator-object",
   "native.js.object.iterator-index",
   "native.js.object.iterator-kind",
@@ -902,6 +905,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.private-field-add",
   "native.js.object.private-field-read",
   "native.js.object.private-field-write",
+  "native.js.object.regexp-adopt-matcher",
   "native.js.object.bind-export",
   "native.js.object.math-random",
 ] as const);

@@ -77,6 +77,7 @@ import {
   REGEXP_PROTOTYPE_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_METHOD,
+  REGEXP_COMPILE_METHOD,
   FUNCTION_PROTOTYPE_ID,
   ASYNC_GENERATOR_FUNCTION_ID,
   ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
@@ -194,6 +195,8 @@ export const ERROR_TO_STRING_ID = realmMethodId("Error.prototype", "toString");
 export const ERROR_IS_ERROR_ID = realmMethodId("Error", ERROR_IS_ERROR);
 /** §23.1.3.36 Array.prototype.toString, a conversion method (`dynamic-builtin-methods.ts`). */
 export const ARRAY_TO_STRING_ID = realmMethodId("Array.prototype", "toString");
+/** (#8424) The catalog id of `RegExp.prototype.toString`. */
+export const REGEXP_TO_STRING_ID = realmMethodId("RegExp.prototype", "toString");
 /**
  * (#7354 G1) The keys V8 gives the Error constructor that the specification does not: `captureStackTrace`,
  * `stackTraceLimit`, `prepareStackTrace`. Where a value may be an error an access of one refuses by name or (#7692)
@@ -282,7 +285,8 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.
  * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
  * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
- * iterated. (#8333) `asyncFunction`: Await's closures', held where the program has an async function.
+ * iterated. (#8411) `regexpStringIterator`: %RegExpStringIteratorPrototype%'s, held where a program with RegExps names
+ * `matchAll`. (#8333) `asyncFunction`: Await's closures', held where the program has an async function.
  * (#8386) `asyncGenerator`: %AsyncGeneratorPrototype%'s, held where it has an async generator. (#8572)
  * `globalFunction`: the global functions held as values ({@link heldGlobalFunction}).
  */
@@ -340,6 +344,7 @@ export const ITERATOR_OBJECT_FAMILIES = {
   Map: "collectionIterator",
   Set: "collectionIterator",
   String: "stringIterator",
+  RegExpString: "regexpStringIterator",
 } as const satisfies Record<IteratorObjectKind, string>;
 type IteratorObjectFamily = (typeof ITERATOR_OBJECT_FAMILIES)[IteratorObjectKind];
 /**
@@ -414,6 +419,8 @@ export {
   SPELLED_SYMBOL_KEYED_VALUES,
   STRING_ITERATOR_ID,
   REGEXP_EXEC_ID,
+  REGEXP_COMPILE_ID,
+  REGEXP_COMPILE_METHOD,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
   REGEXP_TEST_METHOD,
@@ -796,8 +803,8 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
  * (#8358) with the iterator helpers every iterator inherits, (#8091) with the Promise statics, whose names (`all`,
- * `resolve`) are as common; (#8154) Date.prototype's field methods; (#8571) ArrayBuffer.prototype's members held by
- * name, its getters too, which a descriptor's `get` reads as values.
+ * `resolve`) are as common; (#8154) Date.prototype's field methods; (#8423) RegExp.prototype's; (#8571)
+ * ArrayBuffer.prototype's members held by name, its getters too, which a descriptor's `get` reads as values.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", [...GENERATOR_METHODS, ...EAGER_ITERATOR_HELPERS]],
@@ -810,7 +817,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["symbol", SYMBOL_STATICS],
   ["bigint", BIGINT_STATICS],
   ["date", DATE_FIELD_METHODS],
-  ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD]],
+  ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD]],
   ["globalFunction", HELD_STRING_FUNCTION_NAMES],
   ["buffer", [...BUFFER_TRANSFER_METHODS, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
   ["disposableStack", DISPOSABLE_STACK_METHODS],

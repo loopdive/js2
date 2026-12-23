@@ -217,6 +217,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-set-iterator": declaration("js.object.create-set-iterator", [EXTERNAL, I32], [EXTERNAL]),
   // (#8129) A new String iterator over a string.
   "js.object.create-string-iterator": declaration("js.object.create-string-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  // (#8411) A new RegExp String iterator over the Array of its RegExp, string and flags.
+  "js.object.create-regexp-string-iterator": declaration(
+    "js.object.create-regexp-string-iterator",
+    [EXTERNAL, I32],
+    [EXTERNAL],
+  ),
   "js.object.iterator-object": declaration("js.object.iterator-object", [EXTERNAL], [EXTERNAL]),
   "js.object.iterator-index": declaration("js.object.iterator-index", [EXTERNAL], [FLAGS]),
   "js.object.iterator-kind": declaration("js.object.iterator-kind", [EXTERNAL], [I32]),
@@ -456,6 +462,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7699) RegExpAlloc and RegExpInitialize of a pattern and flags already converted to strings: the realm RegExp, a
   // SyntaxError for invalid flags or an invalid pattern, or `null` for a pattern the run-time compiler does not model.
   "js.object.construct-regexp": declaration("js.object.construct-regexp", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#8423) The first RegExp takes the second's matcher, with its source and flags: RegExpInitialize of an object that
+  // exists. It answers the first.
+  "js.object.regexp-adopt-matcher": declaration("js.object.regexp-adopt-matcher", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.is-regexp": declaration("js.object.is-regexp", [EXTERNAL], [BOOLEAN]),
   // (#7700) Whether a RegExp is global, from its matcher, or -1 where an own property may shadow its flags.
   "js.object.regexp-global": declaration("js.object.regexp-global", [EXTERNAL], [I32]),

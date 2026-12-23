@@ -124,6 +124,8 @@ type SourcePolicy = Pick<RuntimeManifestPolicy, "backend" | "target" | "stringCo
 type LanePolicy = SourcePolicy & { readonly hostCalled: (declaration: ts.FunctionDeclaration) => boolean };
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
+/** The families whose own conversion to a primitive may re-enter ToPrimitive. */
+const REENTRANT_CONVERSION_FAMILIES = ["array", "regexp", "proxy", "json"] as const;
 /**
  * (#7377) The realm's for-in contracts: the key snapshot (EnumerateObjectProperties), its list, and HasProperty for
  * per-visit liveness.
@@ -717,12 +719,13 @@ export function programDynamicContracts(
     objects.realmFamilies.has("bigint"),
   );
   // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
-  // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters itself for a nested container, cycles only
-  // a lifted call breaks; (#8541) an object operation on a proxy has no in-place form; and the built-in caller, made by
-  // every module's initializer, calls shared functions alone. Other such programs still convert in place.
+  // require ToPrimitive, (#8424) so may the source and flags RegExp.toString reads, and (#8363) JSON.stringify's
+  // serializer re-enters itself for a nested container, cycles only a lifted call breaks; (#8541) an object operation on
+  // a proxy has no in-place form; and the built-in caller, made by every module's initializer, calls shared functions
+  // alone. Other such programs still convert in place.
   const sharedFunctionOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (builtinCaller || (["array", "proxy", "json"] as const).some((family) => objects.realmFamilies.has(family))
+    (builtinCaller || REENTRANT_CONVERSION_FAMILIES.some((family) => objects.realmFamilies.has(family))
       ? sharedFunctionFallback
       : undefined);
   const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(

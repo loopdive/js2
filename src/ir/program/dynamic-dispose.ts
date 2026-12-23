@@ -54,7 +54,7 @@ function disposeMethodOf(b: ObjectStaticBuilders, instr: IrInstr, value: IrValue
     b.kinds.learn(key, ["symbol"]);
     const site = { instr, recv: object, key, wellKnown: "dispose", mode: { kind: "read" } } as const;
     const read = computedMemberAccess(b.memberAccess, site, method);
-    const callable = b.holds(instr, method, ["function"]);
+    const callable = b.callable(instr, method);
     return [
       carried(value, object),
       ...wellKnownSymbol(b, "dispose", key),

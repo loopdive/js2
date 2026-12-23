@@ -23,7 +23,7 @@ import { argumentString, holdsLiteral, substringText } from "./string-operands.j
 import { positions, stringLength } from "./string-positions.js";
 
 /** The string S a replacement runs over: its carrier and its length, a Number. */
-interface Subject {
+export interface Subject {
   readonly subject: IrValueId;
   readonly length: IrValueId;
 }

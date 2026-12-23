@@ -433,7 +433,7 @@ export type RealmConstructionBuilders = ChainBuilders & {
  */
 export function unlessUndefined(
   b: ChainBuilders,
-  instr: RealmConstruction,
+  instr: IrInstr,
   value: IrValueId | undefined,
   arms: { readonly absent: Arm; readonly present: (value: IrValueId) => Arm },
   result: IrValueId,

@@ -92,6 +92,7 @@ import {
   OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
   isStringHtmlMethod,
+  REGEXP_COMPILE_METHOD,
   REGEXP_EXEC_METHOD,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
@@ -171,17 +172,20 @@ function methodNameSurvey(families: Set<RealmFamily>) {
   const ofPrototypes = new Set<string>();
   const stringStatics = new Set<NativeStringStatic>();
   let rawJson = false;
+  let recompilesRegExp = false;
   const ofRegExp = new Set<string>();
   return {
     ofPrototypes,
     stringStatics,
     rawJson: () => rawJson,
+    recompilesRegExp: () => recompilesRegExp,
     /** The String methods that make a RegExp of their argument, and `exec`. */
     ofRegExp,
     note(name: string) {
       if (PROTOTYPE_METHOD_NAMES.has(name) || isNativeNumberDecimalFormatMethod(name)) ofPrototypes.add(name);
       if (isNativeStringStatic(name)) stringStatics.add(name);
       rawJson ||= name === "rawJSON";
+      recompilesRegExp ||= name === REGEXP_COMPILE_METHOD;
       if (REGEXP_STRING_METHODS.has(name) || name === REGEXP_EXEC_METHOD) ofRegExp.add(name);
       if (name === "split") families.add("array"); // (#8500) its answer
       if (accessesBigIntElement(name)) families.add("bigint");
@@ -698,7 +702,7 @@ export function programObjects(
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);
-      replacesWithFunction ||= member === "replace" && mayReplaceWithFunction(memberRead);
+      replacesWithFunction ||= (member === "replace" || member === "replaceAll") && mayReplaceWithFunction(memberRead);
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, lane.declaresMember);
       if (!isFoldedTagName(memberKey) && readsConversion(memberRead, memberKey, lane.mayReadRoot))
         realmFamilies.add("object");
@@ -756,17 +760,24 @@ export function programObjects(
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
     methodValues.add("Object");
   methods.reserve(methodValues, realmFamilies, computedRead || withEnvironment);
-  // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
-  // concat's body needs. A read of the property alone still returns the builtin.
-  if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
   if (readsString) methodNames.stringStatics.forEach((name) => methodValues.add(name));
   if (needsPrimitiveWrappers(methodValues, realmFamilies.has("object")))
     PRIMITIVE_OBJECT_CONSTRUCTORS.forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
   if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
+  const symbolMethods = namesSymbol ? regexpSymbolMethods(sourceFiles) : undefined;
   const mayCallOnString = callsStringMethods || wrappers.has("String");
-  reserveRegExpFamilies(realmFamilies, methodNames.ofRegExp, mayCallOnString, regexpUnbuiltMatchParts);
+  reserveRegExpFamilies(realmFamilies, methodNames.ofRegExp, mayCallOnString, regexpUnbuiltMatchParts, symbolMethods);
+  // (#8411) Again, for a RegExp String iterator's `next` read as a value. The first call cannot wait until its family is
+  // reserved: a `valueOf` it adds holds the String wrapper, which may reserve the RegExp family above.
+  if (realmFamilies.has("regexpStringIterator"))
+    methods.reserve(methodValues, realmFamilies, computedRead || withEnvironment);
+  // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
+  // concat's body needs. A read of the property alone still returns the builtin.
+  if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
+  // (#8347) A RegExp replace's function replacement takes the captures as an argument list; without the RegExp family
+  // no search value is a RegExp.
   if (replacesWithFunction && realmFamilies.has("regexp")) argumentLists = true;
   reserveArrayWrappers(realmFamilies, wrappers, memberNames, methodValues);
   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
@@ -788,7 +799,8 @@ export function programObjects(
     LOOKUP_METHODS.some((m) => methodNames.ofPrototypes.has(m))
       ? { readsDescriptors: true as const }
       : {}),
-    ...(namesSymbol ? { regexpSymbolMethods: regexpSymbolMethods(sourceFiles) } : {}),
+    ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
+    ...(methodNames.recompilesRegExp() ? { recompilesRegExp: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(holdsIterators ? { holdsIterators: true as const } : {}),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
@@ -894,15 +906,22 @@ function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet
 const readsRegExpPattern = (names: ReadonlySet<string>): boolean =>
   [...names].some((name) => name !== REGEXP_EXEC_METHOD);
 
-/** What the RegExp methods `names` spells create: a String's pattern without a Symbol method, a match's Array. */
+/**
+ * What the RegExp methods `names` spells create: a String's pattern without a Symbol method, a match's Array; (#8411)
+ * both matchAll methods make a RegExp String iterator, which answers them, and (#8431) @@split an Array of the parts.
+ */
 function reserveRegExpFamilies(
   realmFamilies: Set<RealmFamily>,
   names: ReadonlySet<string>,
   mayCallOnString: boolean,
   regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>,
+  symbolMethods: ReadonlySet<string> | undefined,
 ): void {
   if (mayCallOnString && readsRegExpPattern(names)) realmFamilies.add("regexp");
-  if (names.size > 0 && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
+  if (!holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) return;
+  const matchesAll = names.has("matchAll") || symbolMethods?.has("matchAll");
+  if (names.size > 0 || matchesAll || symbolMethods?.has("split")) realmFamilies.add("array");
+  if (matchesAll) realmFamilies.add("regexpStringIterator");
 }
 
 /**

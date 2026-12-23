@@ -317,6 +317,8 @@ export interface ProgramObjects {
   readonly createsFromPrototype: boolean;
   /** (#8211) Object's or Reflect's `setPrototypeOf` may run: an object's [[Prototype]] may not be the one it was made with. */
   readonly setsPrototypeOf: boolean;
+  /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
+  readonly recompilesRegExp?: true;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
   /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
