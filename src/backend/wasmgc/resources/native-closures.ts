@@ -558,7 +558,7 @@ function* reserveClosureEngine(
 ): Generator<NativeClosureReservations, NativeClosureReservations, void> {
   const types = new Map(requirements.referenceTypes.map((token) => [token.key, token]));
   let cursor = 0;
-  const reserve = (key: string, self?: number): TypeReservation => {
+  const reserve = (key: string, { self, owner }: { self?: number; owner?: "program" } = {}): TypeReservation => {
     const step = plan.reservationSteps[cursor++];
     if (step?.kind !== "reserve" || step.resourceKey !== key) fail("closure recipe operation mismatch");
     const row = plan.declarations.find((entry) => entry.key === key);
@@ -566,6 +566,7 @@ function* reserveClosureEngine(
     const token = tx.reserveType(
       key,
       instantiateNativeDeclaredType(tx, row.shape, types, self === undefined ? undefined : { key, typeIndex: self }),
+      owner,
     );
     types.set(key, token);
     return token;
@@ -602,7 +603,7 @@ function* reserveClosureEngine(
         }
         const name = `__fn_wrap_${counter++}`;
         registrations.push({ kind: "counter", value: counter });
-        const type = reserve(plan.signatures[signatures.length]!.wrapperKey);
+        const type = reserve(plan.signatures[signatures.length]!.wrapperKey, { owner: "program" });
         registrations.push({ kind: "type", type });
         const params = request.params.map((type) => Object.freeze({ ...type }));
         const results = request.results.map((type) => Object.freeze({ ...type }));
@@ -642,7 +643,7 @@ function* reserveClosureEngine(
         // Preserve the donor's index-bearing name without allocating a dummy
         // type or mutating a descriptor already authenticated by the ledger.
         const typeIndex = nextTypeIndex;
-        const type = reserve(plan.metadata[metadata.length]!.typeKey, typeIndex);
+        const type = reserve(plan.metadata[metadata.length]!.typeKey, { self: typeIndex });
         if (type.typeIndex !== typeIndex) fail("unexpected metadata type coordinate");
         nextTypeIndex = type.typeIndex + 1;
         registrations.push({ kind: "type", type });

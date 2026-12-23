@@ -33,6 +33,7 @@
         "src/shared/contracts/linear-memory-layout.ts",
         "src/shared/contracts/f64-value-markers.ts",
         "src/shared/contracts/prepared-validation.ts",
+        "src/shared/contracts/text-digest.ts",
         "src/shared/contracts/provided-global-name.ts",
         "src/shared/contracts/descriptor-word.ts",
         "src/shared/contracts/function-constructor-kind.ts"
@@ -14275,6 +14276,14 @@
       "nextBoundary": "Reservation and fill of an accepted plan's async and native generator frames (#7874); moves with program-physical-plan.ts and program-consumer.ts into the backend/wasmgc program boundary."
     },
     {
+      "path": "src/ir/prepared-program/program-startup-adapter.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8710",
+      "nextBoundary": "Reservation and fill of the function that runs the startup units and the library's before them (#8710); moves with program-consumer.ts into the backend/wasmgc program boundary."
+    },
+    {
       "path": "src/ir/prepared-program/program-f64-leaves.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16102,6 +16111,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/text-digest.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/prepared-ir-program-errors.ts",
       "state": "clean",
       "layer": "foundation"
@@ -16330,6 +16344,11 @@
     },
     {
       "path": "src/wasm/physical/module-reservations.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
+      "path": "src/wasm/physical/module-prefix.ts",
       "state": "clean",
       "layer": "wasm-physical"
     },

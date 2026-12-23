@@ -431,6 +431,13 @@ export function verifyEmittedLayout(emitted: EmittedPreparedIrProgram): void {
   record.reservations.verifyLayout();
 }
 
+/** (#8710) The module of this emission as the beginning of another. */
+export function emittedModulePrefix(emitted: EmittedPreparedIrProgram): PhysicalModulePrefix {
+  const record = startupAdapters.get(emitted);
+  if (!record) programInvariant("invalid-transaction-capability", "emission was not produced by this consumer");
+  return record.reservations.prefix();
+}
+
 /** (#7354 O1) The completed realm slots of an authenticated emission, or `undefined` when it has no realm. */
 export function emittedNativeRealmSlots(emitted: EmittedPreparedIrProgram): EmittedNativeRealmSlots | undefined {
   const record = startupAdapters.get(emitted);
@@ -859,10 +866,12 @@ function reserveF64Leaves(
 ): void {
   const { reservations, functionsByKey, resourcesByBinding } = context;
   for (const resource of plan.f64Leaves) {
-    const token = reservations.reserveFunction(resource.entry.id, resource.symbol, {
-      params: [...resource.params],
-      results: [...resource.results],
-    });
+    const token = reservations.reserveFunction(
+      resource.entry.structuralReferenceKey,
+      resource.symbol,
+      { params: [...resource.params], results: [...resource.results] },
+      "program",
+    );
     if (functionsByKey.has(resource.entry.structuralReferenceKey) || resourcesByBinding.has(resource.entry.id))
       emissionFailed("f64 leaf has competing physical owners");
     functionsByKey.set(resource.entry.structuralReferenceKey, token);
@@ -1004,7 +1013,7 @@ function reservePhysicalProgramSlots(
 ) {
   const { reservations, globalsByKey, resourcesByBinding, functionsByKey } = context;
   for (const global of plan.definedGlobals) {
-    const reserved = reservations.reserveGlobal(global.bindingId, global.name, global.type, global.mutable);
+    const reserved = reservations.reserveGlobal(global.bindingId, global.name, global.type, global.mutable, "program");
     globalsByKey.set(global.referenceKey, reserved);
     resourcesByBinding.set(global.bindingId, reserved);
   }
@@ -1012,7 +1021,12 @@ function reservePhysicalProgramSlots(
   const slots = new Map<IrUnitId, FunctionReservation>();
   const slotOwners = new Map<WasmFunction, IrUnitId>();
   for (const declared of plan.functions) {
-    const reserved = reservations.reserveFunction(declared.bindingId, declared.name, physicalSignature(declared));
+    const reserved = reservations.reserveFunction(
+      declared.bindingId,
+      declared.name,
+      physicalSignature(declared),
+      "program",
+    );
     slots.set(declared.unitId, reserved);
     slotOwners.set(reserved.object, declared.unitId);
     functionsByKey.set(irCallableBindingKey({ kind: "unit", unitId: declared.unitId }), reserved);

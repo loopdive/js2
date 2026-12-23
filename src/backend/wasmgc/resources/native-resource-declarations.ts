@@ -351,7 +351,7 @@ export function executeNativeResourceRecipeWithSignatures(
         token = extensibleSelfRoot(row.shape)
           ? tx.reserveExtensibleSelfReferentialStructType(row.key, definition)
           : tx.reserveSelfReferentialStructType(row.key, definition);
-      } else token = tx.reserveType(row.key, instantiateNativeDeclaredType(tx, row.shape, types));
+      } else token = tx.reserveType(row.key, instantiateNativeDeclaredType(tx, row.shape, types), row.owner);
       types.set(row.key, token);
     } else if (row.space === "global")
       token = tx.reserveGlobal(
@@ -359,8 +359,15 @@ export function executeNativeResourceRecipeWithSignatures(
         row.name,
         instantiateNativeDeclaredValType(tx, row.valueType, types),
         row.mutable,
+        row.owner,
       );
-    else token = tx.reserveFunction(row.key, row.name, instantiateNativeDeclaredSignature(tx, row.signature, types));
+    else
+      token = tx.reserveFunction(
+        row.key,
+        row.name,
+        instantiateNativeDeclaredSignature(tx, row.signature, types),
+        row.owner,
+      );
     result.set(row.key, token);
   }
   return { reservations: result, signatures };

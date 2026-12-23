@@ -214,7 +214,12 @@ function f64LeafRows(
     return undefined;
   return leaves.map(({ ref, arity }) => {
     const bindingId = preparedIrRuntimeCallableBindingId(program.inventory, ref);
-    return { bindingId, key: bindingId, params: Array.from({ length: arity }, () => F64), results: [F64] };
+    return {
+      bindingId,
+      key: irCallableBindingKey(ref.binding),
+      params: Array.from({ length: arity }, () => F64),
+      results: [F64],
+    };
   });
 }
 

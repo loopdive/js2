@@ -44,6 +44,7 @@ export function declareNativeRegExpLiteralResources(
     {
       key: matcherKey(key, programs),
       role: ["regexp-literals", "matcher"],
+      owner: "program",
       space: "function",
       name: "__regexp_create_matcher",
       signature: { params: [{ kind: "i32" }], results: [{ kind: "ref", typeKey: carrierKey }] },
@@ -58,6 +59,7 @@ export function declareNativeRegExpLiteralResources(
       declarations.push({
         key: slotKey,
         role: ["regexp-literals", String(index), field],
+        owner: "program",
         space: "global",
         name: `__regexp_${field}_${index}`,
         valueType: { kind: "ref", typeKey: wordsKey },

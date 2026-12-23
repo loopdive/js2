@@ -165,6 +165,11 @@ export interface BuildIrUnitInventoryOptions {
    * the function-object lane's class value lowers each member from its own declaration (`class-values.ts`).
    */
   readonly nestedClassMemberUnits?: boolean;
+  /**
+   * (#8710) The directory the source keys are under. It keeps the identities of a separately compiled library apart
+   * from those of a program with a file of the same name.
+   */
+  readonly sourceKeyRoot?: string;
   /** Pre-transform ordinal anchors for same-span retained source units. */
   readonly canonicalUnitOrdinalAt?: (
     sourceFile: ts.SourceFile,
@@ -270,19 +275,9 @@ function pathParts(fileName: string): string[] {
 }
 
 function commonDirectoryLength(fileNames: readonly string[]): number {
-  if (fileNames.length === 0) return 0;
-  const directories = fileNames.map((name) => pathParts(name).slice(0, -1));
-  let length = directories[0]!.length;
-  for (const directory of directories.slice(1)) {
-    length = Math.min(length, directory.length);
-    for (let i = 0; i < length; i++) {
-      if (directories[0]![i] !== directory[i]) {
-        length = i;
-        break;
-      }
-    }
-  }
-  return length;
+  const [first = [], ...rest] = fileNames.map((name) => pathParts(name).slice(0, -1));
+  const differs = first.findIndex((part, index) => rest.some((directory) => directory[index] !== part));
+  return differs < 0 ? first.length : differs;
 }
 
 function minimalUniquePathSuffix(fileName: string, peers: readonly string[]): string {
@@ -316,7 +311,7 @@ function sourceKind(sourceFile: ts.SourceFile, entry: ts.SourceFile | string | u
 
 function sourceKeys(
   sourceFiles: readonly ts.SourceFile[],
-  entry: ts.SourceFile | string | undefined,
+  { entrySource: entry, sourceKeyRoot }: BuildIrUnitInventoryOptions,
 ): { sourceFile: ts.SourceFile; kind: IrSourceKind; sourceKey: string }[] {
   const classified = sourceFiles.map((sourceFile) => ({ sourceFile, kind: sourceKind(sourceFile, entry) }));
   const projectNames = classified
@@ -332,7 +327,7 @@ function sourceKeys(
         : isSyntheticFileName(sourceFile.fileName)
           ? normalizePathKey(sourceFile.fileName)
           : parts.slice(commonLength).join("/") || parts.at(-1) || normalizePathKey(sourceFile.fileName);
-    return { sourceFile, kind, sourceKey };
+    return { sourceFile, kind, sourceKey: sourceKeyRoot ? `${sourceKeyRoot}/${sourceKey}` : sourceKey };
   });
   const byKey = new Map<string, string>();
   for (const { sourceFile, sourceKey } of keyed) {
@@ -1389,7 +1384,7 @@ export function buildIrUnitInventory(
   sourceFiles: readonly ts.SourceFile[],
   options: BuildIrUnitInventoryOptions = {},
 ): IrUnitInventory {
-  const keyed = orderSourceKeys(sourceKeys(sourceFiles, options.entrySource), options);
+  const keyed = orderSourceKeys(sourceKeys(sourceFiles, options), options);
   const sources: IrSourceRecord[] = keyed.map(({ sourceFile, kind, sourceKey }, order) =>
     Object.freeze({
       id: createIrSourceId({ kind, order, sourceKey }),

@@ -30,7 +30,12 @@ export type NativeDeclaredType =
       readonly element: NativeDeclaredValType;
       readonly mutable: boolean;
     };
-export type NativeStringValueDeclaration = { readonly key: string; readonly role: readonly string[] } & (
+export type NativeStringValueDeclaration = {
+  readonly key: string;
+  readonly role: readonly string[];
+  /** (#8710) `ResourceOwner`: the key holds content of the program's text, so a library need not have it. */
+  readonly owner?: "program";
+} & (
   | { readonly space: "type"; readonly shape: NativeDeclaredType }
   | {
       readonly space: "global";

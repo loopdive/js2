@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { IrInvariantError } from "../ir/outcomes.js";
+import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
 import type {
   EmittedPreparedIrProgram,
   PreparedIrProgram,
@@ -18,6 +19,11 @@ export type IrProgramDriverResult =
       readonly phase: "preparation" | "acceptance";
       readonly failure: Extract<PreparedIrProgramFailure, { kind: "unsupported" }>;
     };
+
+/** (#8710) A compiled library, as what a program on top of it starts from. */
+export type IrLibraryDriverResult =
+  | { readonly kind: "library"; readonly prefix: PhysicalModulePrefix }
+  | Extract<IrProgramDriverResult, { kind: "unsupported" }>;
 
 /** A returned invariant is fatal too; retain its original located evidence. */
 export class IrProgramDriverInvariantError extends IrInvariantError {
