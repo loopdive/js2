@@ -210,6 +210,19 @@ add(Toolbox.Point.from(1));`);
 );
 
 it(
+  "leaves a block function and a with statement in a literal eval what they are without it",
+  async () => {
+    await yieldToRpc();
+    await agrees(`function own() { return 1; } var h = own, helper = 3;
+{ function slots() { return 8; } } { function helper() { return 7; } }
+add(slots()); add(helper()); add(h()); add(Toolbox.move(new Toolbox.Point(1), 2).x); slots = 2; add(this.slots);`);
+    await yieldToRpc();
+    await agrees(`var o = { x: 1 }; eval("with (o) { x = 2 }"); add(o.x); add(Toolbox.tag());`);
+  },
+  TIMEOUT,
+);
+
+it(
   "is not the var of a Module, and refuses a Script's declaration that has no storage in the realm",
   async () => {
     const moduleOptions = { ...options, fileName: "entry.mjs", scriptGoal: false, inferModuleStrictArguments: true };

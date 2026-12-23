@@ -237,6 +237,14 @@ Script's variables: such a `var` leaves the realm's constant, a library's global
 the list of keys the Script creates treats them alike. 41 test262 files that name no library key give the same bytes (26)
 or refusal (15) as `e9ab658788`.
 
+## Merge with main `6e143a4f4e` (2026-12-23)
+
+#8214's proof for a `with` store in a literal `eval` counts the program's own sources (`literalDynamicCodeSiteRefusal`):
+a library beside them made it refuse. #8403 collects no block function's name as a created property any more, so nothing
+has to be taken out again; a library's names stay in. Fixed on the way, wrong before the merge too: a Script with a
+block function (`{ function f() {} }`) beside a library stopped the compiler, which numbered the function's homes in the
+library's source.
+
 ## Found on the way
 
 - A function that returns a top-level string `const` stopped on main: #8769, which this change builds on.
