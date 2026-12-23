@@ -24,6 +24,7 @@
 import { forEachChild, ts } from "../../ts-api.js";
 import { collectPatternBindingNames, collectReferencedIdentifiers } from "./ast-scope.js";
 import {
+  directlyWrittenIdentifier,
   hasDynamicScope,
   identifierWritesOf,
   isBindingSiteName,
@@ -219,19 +220,8 @@ export function loopBodyMutatesStringReadInvariants(body: ts.Statement, indexNam
   let mutates = declaresEither(body, indexName, recvName);
   function visit(node: ts.Node): void {
     if (mutates) return;
-    if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
-      const lhs = node.left;
-      if (ts.isIdentifier(lhs) && (lhs.text === indexName || lhs.text === recvName)) {
-        mutates = true;
-        return;
-      }
-    }
-    if (
-      (ts.isPostfixUnaryExpression(node) || ts.isPrefixUnaryExpression(node)) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
-      ts.isIdentifier(node.operand) &&
-      (node.operand.text === indexName || node.operand.text === recvName)
-    ) {
+    const written = directlyWrittenIdentifier(node)?.text;
+    if (written !== undefined && (written === indexName || written === recvName)) {
       mutates = true;
       return;
     }
