@@ -39,8 +39,8 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
     result: IrValueId,
     resultType: IrType,
   ) => IrInstr;
-  /** Where the program creates function values: `js.value.is_function` of `value` into `result`. */
-  readonly isCallable: ((value: IrValueId, result: IrValueId) => IrInstr) | undefined;
+  /** Where the program creates function values: IsCallable(`value`). */
+  readonly isCallable: ((value: IrValueId) => { readonly instrs: IrInstr[]; readonly cond: IrValueId }) | undefined;
   /** Whether the carrier `value` holds a primitive (none of the program's object kinds), into `result`. */
   readonly isPrimitive: (value: IrValueId, result: IrValueId) => IrInstr[];
   /** (F1b) The hint's answer of a function's source text, into `result`. */
@@ -63,7 +63,7 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
   readonly functionMethod?: (callee: IrValueId, key: IrValueId, held: Arm, absent: Arm) => Arm;
   /**
    * (#7671) Where the root holds no `toString` and the program can leave an object's realm chain without the one
-   * "[object Object]" stands for (`ProgramObjects.deletes`, `createsFromPrototype`): Object.prototype.toString of
+   * "[object Object]" stands for (`ProgramObjects.deletes`, `createsFromPrototype`, `setsPrototypeOf`): Object.prototype.toString of
    * `object`, a carrier string into `result`, or the run-time abort where its chain may not end at the root.
    */
   readonly rootToString?: (object: IrValueId, result: IrValueId) => IrInstr[];
@@ -137,7 +137,8 @@ function callIfCallable(
   result: IrValueId,
 ): IrInstr[] {
   if (!b.isCallable) return next(result);
-  const [method, callable, value, primitive] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const [method, value, primitive] = [b.fresh(), b.fresh(), b.fresh()];
+  const callable = b.isCallable(method);
   const dispatch = (r: IrValueId): IrInstr[] =>
     b.builtinOnly
       ? b.builtinOnly(r)
@@ -154,8 +155,8 @@ function callIfCallable(
   const skip = (r: IrValueId): IrInstr[] => [carried(object, r)];
   return [
     realmCall("js.object.get", [object, key, object], method),
-    b.isCallable(method, callable),
-    b.branch(callable, call, skip, value, b.carrier),
+    ...callable.instrs,
+    b.branch(callable.cond, call, skip, value, b.carrier),
     ...b.isPrimitive(value, primitive),
     b.branch(primitive, (r) => [carried(value, r)], next, result, b.carrier),
   ];

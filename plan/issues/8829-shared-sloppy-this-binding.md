@@ -31,7 +31,7 @@ Octane's richards has 42 such functions, deltablue 69.
 
 | Module | Change |
 |---|---|
-| `src/ir/program/dynamic-this-binding.ts` | new: `dynamicCurrentThis` moves here from `dynamic-function-operations.ts`. The site asks `js.object.is-ordinary-carrier` (one `ref.test`, already there for property reads) and keeps the receiver where it holds. `sloppyThis` is the former chain, unchanged |
+| `src/ir/program/dynamic-this-binding.ts` | new: `dynamicCurrentThis` moves here from `dynamic-function-operations.ts`. The site asks `js.object.is-ordinary-carrier` (one `ref.test`, already there for property reads) and keeps the receiver where it holds. `sloppyThis` is the former chain, written as one `answeringProxies.kindChain` (`toObjectOf` keeps an object) |
 | `src/ir/program/to-primitive-variants.ts` | one row: the shared function `__bind_this`, lifted by the mechanism of #7777 |
 | `src/ir/program/dynamic-value-legalization.ts` | one row: its body is `sloppyThis` |
 
@@ -60,7 +60,10 @@ On main `63868a62c8`, which has that fix (13 rounds, crypto 7, a less quiet mach
 deltablue 9.87 (8.92) → 9.10 (7.79), crypto 322 (301) → 304 (298), splay no change; bytes 241,949 → 235,995,
 298,472 → 288,585, 638,409 → 621,890 and 213,243 → 210,447.
 
-`tests/issue-8829-shared-this-binding.test.ts` has 11 rows. Three fail on the base: the two that count the program's abort
-sites and the one that reads the sharing. `issue-7354-c2`, `issue-7737`, `issue-7732`, `issue-7934`, `issue-7844`, `issue-7609` and
-`issue-7777` pass. The others pin the behaviour and pass on both. A Symbol or BigInt receiver still
-ends at the run-time abort (#8752 gives them their object).
+`tests/issue-8829-shared-this-binding.test.ts` has 10 rows. The one that reads the sharing fails on the base; the others
+pin the behaviour and pass on both. `issue-7354-c2`, `issue-7737`, `issue-7732`, `issue-7934`, `issue-7844`, `issue-7609`,
+`issue-8602`, `issue-8752` and `issue-7777` pass. A Symbol or a BigInt receiver binds its object since #8752, so the
+binding has no run-time abort any more.
+
+On main `4457040f2b` the single chain in `sloppyThis` was compared with the former test for objects before it (7 rounds,
+minimum): richards 3.30 → 3.28, deltablue 7.27 → 7.30, splay 10.0 → 10.1, all within the noise; 22 bytes less.

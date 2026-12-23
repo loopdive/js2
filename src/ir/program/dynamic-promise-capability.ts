@@ -64,7 +64,7 @@ function constructedCapability(b: ObjectStaticBuilders, instr: IrInstr, ctor: Ir
   const [absent, record, executor, promise] = Array.from({ length: 4 }, b.fresh);
   const [resolve, reject] = [argumentOf(b, record, 0), argumentOf(b, record, 1)];
   const callable = (fn: IrValueId, then: Arm): Arm => {
-    const test = b.holds(instr, fn, ["function"]);
+    const test = b.callable(instr, fn);
     return (r) => [
       ...test.instrs,
       b.branch(

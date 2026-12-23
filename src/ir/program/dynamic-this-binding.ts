@@ -30,29 +30,19 @@ export function dynamicCurrentThis(b: FunctionOperationBuilders, instr: CurrentT
   ];
 }
 
-/** Steps 6.a and 6.b for sloppy code: the realm's global object for a nullish receiver, else ToObject of it. */
+/** Steps 6.a and 6.b for sloppy code: the realm's global object for a nullish receiver, else ToObject (an object: itself). */
 export function sloppyThis(
   b: FunctionOperationBuilders,
   instr: IrInstr,
   receiver: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const { instrs, cond } = b.holds(instr, receiver, b.objects);
-  const primitives = b.kinds.kindsOf(receiver).filter((kind) => !b.objects.includes(kind));
-  const toObject: Arm = (r) =>
-    b.kindChain(
-      instr,
-      receiver,
-      r,
-      (kind, out) => {
-        if (kind === "null" || kind === "undefined") return b.realmIntrinsic(GLOBAL_OBJECT_ID, out);
-        return (
-          toObjectOf(b, receiver, kind, out)?.instrs ??
-          b.abort(instr, "a sloppy-mode this primitive has no wrapper", out)
-        );
-      },
-      primitives,
-      CARRIER,
-    );
-  return [...instrs, b.branch(cond, (r) => [carried(receiver, r)], toObject, result, CARRIER)];
+  return b.answeringProxies.kindChain(
+    instr,
+    receiver,
+    result,
+    (kind, r) => toObjectOf(b, receiver, kind, r)?.instrs ?? b.realmIntrinsic(GLOBAL_OBJECT_ID, r),
+    b.kinds.kindsOf(receiver),
+    CARRIER,
+  );
 }
