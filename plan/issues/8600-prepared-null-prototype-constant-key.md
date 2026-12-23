@@ -48,7 +48,7 @@ Measured on main `dfa39cd247`, 2026-12-23. `Object.prototype` was held only wher
   that reads no old value does not (`isStoreOnlyTarget`); a `delete` of the name does, since it uncovers the method.
 - `src/ir/dynamic/source-member-owners.ts` (new, with `declaresMemberOf` out of the long contracts file): `mayReadRootOf`. A read may reach the root unless
   two things are proved: the receiver's value has its checked type (`holdsItsType`), and that type always has another member of the name
-  (`hasOwnMember`). Nothing checks JavaScript's values against the inferred types, so a binding that is written twice, a default parameter and a call's
+  (`hasOwnMember`). Nothing checks JavaScript's values against the inferred types, so a binding that is written or declared twice, a literal that spreads another value, a default parameter and a call's
   result prove nothing, and an optional or merely assigned member (`if (c) o.toString = f`) does not count as always there. Without any such rule
   100 of 118 control programs grew by 5.4 KB (median), because `assert.js` calls `message.toString()` behind `typeof message === "symbol"`.
 - `src/ir/program/dynamic-object-statics.ts`: `in` asks `js.object.has` and then main's proof of absence (#8574) for these keys too. The separate contract
@@ -60,7 +60,9 @@ Measured on main `dfa39cd247`, 2026-12-23. `Object.prototype` was held only wher
 ## Acceptance criteria
 
 - The rows above agree with node.
-- A program that does not read one of the three names keeps its bytes, and so does one that reads only a member it declares.
+- A program that does not read one of the three names keeps its bytes, except one with an assignment pattern over a method's name. So
+  does one that reads only a method a literal or a class declares. A method that is only assigned (`o.toString = f`,
+  `P.prototype.toString = f`) may not have run, so its program holds the root's.
 - No test262 file that passes is lost.
 
 ## Results
@@ -73,12 +75,28 @@ Measured on main `dfa39cd247`, 2026-12-23. `Object.prototype` was held only wher
 | 320 files that name one of the three methods and passed on `dfa39cd247` | not run again | 320 pass |
 | 118 control programs, binaries | | all 118 byte-identical |
 
-`print(({}).toString())`, which aborts on main, grows from 47,036 to 50,194 bytes: ten more functions with their types and names, once per program. A second call adds 178 bytes. A program that reads only its own `toString`, and `new Error("a").toString()`, keep their bytes.
+`print(({}).toString())`, which aborts on main, grows from 47,036 to 50,194 bytes: ten more functions with their types and names, once per program. A second call adds 178 bytes. A program that reads only the `toString` a literal or a class declares, and `new Error("a").toString()`, keep their bytes. Others grow (the review's figures, in bytes):
+
+| Program | main | This change |
+|---|---|---|
+| `var o = {}; o.toString = function () {…}; o.toString()` | 48,873 | 52,119 |
+| `P.prototype.toString = function () {…}; new P().toString()` | 48,934 | 52,176 |
+| `var { a, toString: t = 5 } = { a: 1, toString: 9 }` | 49,128 | 54,030 |
+| `Symbol("a").toString()` | 58,008 | 63,185 |
+| `({ map: a, keys: b } = { map: 1, keys: 2 })`, no root method read | | + 609 |
+
+The last row is the cost of reading a method's name in an assignment pattern as a read (`isCalledOrDefinedMember`); it makes
+`({ map: a } = [1]); a.call(…)` answer, which aborts on main.
 
 ## Limits
 
 - A name that no member access or pattern spells ends by name: `const k = "toString"; ({})[k]()`, `Reflect.get({}, "toString")`, and an own method
   uncovered by `delete o[k]` or `Reflect.deleteProperty`. So does the method of a class whose constructor returns another object.
+- A computed literal key in a pattern, `var { ["toString"]: a } = {}`, ends by name.
+- After `Object.setPrototypeOf(a, {})` on an array, a class instance or an error, `a.toString()` ends in a trap without a name, as on main.
+- `new Proxy({}, {}).toString()` and `.valueOf()` abort, and so does a conversion that a proxy's `get` trap answers from an object of its own; the latter lost its
+  name against main.
+- A global replaced through `this.o = {}` keeps the type of its declaration, so its read ends by name.
 - Where a guard narrowed a parameter and a call changes it after the guard, the call of the method ends by name.
 - `"toString" in f` for a function `f` ends by name once Object.prototype's is deleted: Function.prototype's own is not held.
 - `x.toString()` where `x` is a number, a string or a boolean at run time ends by name as before, unless the program holds the wrapper's prototype.

@@ -55,12 +55,15 @@ function hasOwnMember(checker: ts.TypeChecker, receiver: ts.Expression, name: ts
 /**
  * Whether the value of `expression` has the type the checker gives it: it is made right here, a guard or an assignment
  * narrowed an `any` to it, or its binding has a TypeScript annotation or holds nothing but such an initializer. A
- * binding's inferred type is no proof: `var x = [1]; x = {};` and a call `f({})` of `function f(x = 1) {}` both run.
+ * binding's inferred type is no proof: `var x = [1]; x = {};`, `var x = [1]; var x = {};` and a call `f({})` of
+ * `function f(x = 1) {}` all run. Neither is a literal's that spreads another value, whose type may be as wrong.
  */
 function holdsItsType(checker: ts.TypeChecker, expression: ts.Expression): boolean {
   const value = skipOuterExpressions(expression);
   if (!ts.isIdentifier(value))
-    return ts.isLiteralExpression(value) || ts.isTemplateExpression(value) || MAKES_ITS_VALUE.has(value.kind);
+    return ts.isObjectLiteralExpression(value)
+      ? !value.properties.some(ts.isSpreadAssignment)
+      : ts.isLiteralExpression(value) || ts.isTemplateExpression(value) || MAKES_ITS_VALUE.has(value.kind);
   const symbol = checker.getSymbolAtLocation(value);
   const declaration = symbol?.valueDeclaration;
   if (declaration === undefined) return false;
@@ -71,6 +74,7 @@ function holdsItsType(checker: ts.TypeChecker, expression: ts.Expression): boole
   return (
     ts.isVariableDeclaration(declaration) &&
     ts.isIdentifier(declaration.name) &&
+    symbol!.declarations!.length === 1 &&
     declaration.initializer !== undefined &&
     holdsItsType(checker, declaration.initializer) &&
     !preparedBindingRewritten(checker, declaration.name)
@@ -78,7 +82,6 @@ function holdsItsType(checker: ts.TypeChecker, expression: ts.Expression): boole
 }
 
 const MAKES_ITS_VALUE: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.ObjectLiteralExpression,
   ts.SyntaxKind.ArrayLiteralExpression,
   ts.SyntaxKind.NewExpression,
   ts.SyntaxKind.FunctionExpression,

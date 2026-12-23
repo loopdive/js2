@@ -54,6 +54,18 @@ function P() {} P.prototype.toString = function () { return "p"; }; P.prototype 
 function f(x = 5) { return x.toString(); } var out = a.toString() + b.toString() + new P().toString() + f({});`,
     ],
     [
+      "a value of another type than the first declaration's",
+      `var o = { toString() { return "a"; } }; var o = {}; var e = new Error("a"), out = o + e.toString(); var e = { b: 1 };
+function f() { var a = [1]; var a = {}; return a.toString(); }
+var p = { toString() { return "p"; } }; for (var p of [{}]); var q = [1]; var { q } = { q: {} };
+out += e.toString() + f() + p.toString() + q.toString();`,
+    ],
+    [
+      "a literal that spreads a value of another type than its binding's first",
+      `var x = { toString() { return "x"; } }; x = { a: 1 }; var y = { ...x }, z = { b: 2, ...x };
+var w = { ...(x.a ? {} : { toString() { return "w"; } }) }, out = y.toString() + z.toString() + w.toString();`,
+    ],
+    [
       "a name narrowed to a Symbol and then changed",
       `var m = Symbol("s"), out = ""; function change() { m = { a: 1 }; }
 if (typeof m === "symbol") { change(); out = m.toString(); }`,
@@ -78,6 +90,8 @@ var out = o.toString() + new Number(1).toString();`,
 it.each([
   ["a read", "export const o = { a: 1 }; export const v = o.toString();", true],
   ["an own method", 'export const o = { toString() { return "z"; } }; export const v = o.toString();', false],
+  ["a redeclared name", "export {}; var o = [1]; var o: any = {}; o.toString();", true],
+  ["a literal with a spread", "const x = { toString() {} }; export const v = { ...x }.toString();", true],
   ["an own property", "export const o = { toString: 5 }; export const v = o.toString;", false],
   ["an array's own method", "export const v = [1].toString();", false],
   ["a Symbol", 'export const f = (m: any) => (typeof m === "symbol" ? m.toString() : 1);', false],
