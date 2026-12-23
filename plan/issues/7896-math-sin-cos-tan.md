@@ -225,4 +225,6 @@ All on 2026-12-22, base against branch. The result files named here are local an
 - **Red before this change, corrected here** because this change edits the files: stale lists in
   `issue-3518-provider-verification-ownership`, `issue-3518-semantic-verification-ownership` and
   `issue-3520-compiler-support-abi`.
-- **Review**: the adversarial review with fresh context is outstanding.
+- **Review** (fresh context, 2026-12-22, of `ce72843d43`): no blocking finding; 8.9 million arguments agree with node
+  bit for bit. Three minor findings, fixed in `041d4bdba8`: the third-party notice, a bound that never holds, and a
+  library test that listed every disagreement.
