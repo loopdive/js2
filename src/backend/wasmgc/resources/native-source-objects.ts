@@ -44,6 +44,7 @@ import type {
 import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { WELL_KNOWN_SYMBOL_DESCRIPTIONS } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
 import type { NativeSymbolCarrierReservations } from "./native-symbol-carrier.js";
+import type { reserveNativeRealmSumPrecise } from "./native-realm-sum-precise.js";
 import type { reserveNativeRealmSymbols } from "./native-realm-symbols.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import {
@@ -124,6 +125,7 @@ import { buildStringAffixDefinition, type StringAffix } from "../../../runtime/w
 import { buildStringRepeatDefinition } from "../../../runtime/wasmgc/values/string-repeat-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
+import { buildStringEscapeQuoteDefinition } from "../../../runtime/wasmgc/values/string-html-escape-body.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import {
   buildParseFloatDefinition,
@@ -212,6 +214,8 @@ export interface NativeSourceObjectDependencies
   /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
   readonly symbols: NativeSymbolCarrierReservations;
   readonly realmSymbols: ReturnType<typeof reserveNativeRealmSymbols>;
+  /** (#8359) Where the program calls Math.sumPrecise: its exact sum. */
+  readonly sumPrecise?: NonNullable<ReturnType<typeof reserveNativeRealmSumPrecise>>;
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
   readonly scanner: NativeStringNumberReservations;
@@ -903,6 +907,14 @@ const ROWS = {
         flatten.flatten.handle,
       ),
   },
+  "js.object.string-escape-quote": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, flatten }, tx) =>
+      buildStringEscapeQuoteDefinition(
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten.flatten.handle,
+      ),
+  },
   "js.object.json-parse": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     literals: [...Object.values(JSON_PARSE_ERRORS), "", "source"],
@@ -1001,6 +1013,9 @@ const ROWS = {
   "js.object.symbol-create": { binds: ({ realmSymbols }) => realmSymbols.create ?? fail("missing Symbol creation") },
   "js.object.symbol-for": { binds: ({ realmSymbols }) => realmSymbols.symbolFor ?? fail("missing Symbol.for") },
   "js.object.symbol-key-for": { binds: ({ realmSymbols }) => realmSymbols.keyFor ?? fail("missing Symbol.keyFor") },
+  "js.object.sum-precise-new": { binds: ({ sumPrecise }) => sumPrecise?.create ?? fail("missing exact sum") },
+  "js.object.sum-precise-add": { binds: ({ sumPrecise }) => sumPrecise?.add ?? fail("missing exact sum") },
+  "js.object.sum-precise-result": { binds: ({ sumPrecise }) => sumPrecise?.result ?? fail("missing exact sum") },
   "js.object.symbol-description": {
     binds: ({ realmSymbols }) => realmSymbols.description ?? fail("missing Symbol description"),
     literals: WELL_KNOWN_SYMBOL_DESCRIPTIONS,
