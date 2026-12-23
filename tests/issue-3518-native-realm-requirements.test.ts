@@ -420,8 +420,6 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
-      // (#8361) Iterator.concat
-      "%Iterator.concat%",
       // (#8358) Iterator.prototype's eager helpers and its two accessors' getters
       "%IteratorPrototype.every%",
       "%IteratorPrototype.find%",
@@ -429,6 +427,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%IteratorPrototype.reduce%",
       "%IteratorPrototype.some%",
       "%IteratorPrototype.toArray%",
+      // (#8361) Iterator.concat
+      "%Iterator.concat%",
       "%get IteratorPrototype.constructor%",
       "%get IteratorPrototype.Symbol.toStringTag%",
       // (#8138) %GeneratorFunction%, held as an identity whose call refuses
