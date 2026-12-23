@@ -2,7 +2,7 @@
 import { isNonReferenceName, isPlainAssignmentTarget } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
-import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
+import { isAssignedByPatternOrForOfHead, isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import { moduleInitBindings } from "../modules/module-init-vars.js";
 import { STANDALONE_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
 
@@ -18,38 +18,59 @@ const CONDITIONAL_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.QuestionQuestionEqualsToken,
 ]);
 
+/** A node that runs whenever the one it belongs to does, or a list of nodes that may not. */
+type Step = ts.Node | readonly ts.Node[];
+
 /** Whether `node` is a loop over values the source lists, so its head stores one. */
-const loopsOverElements = (node: ts.Node): boolean =>
+const loopsOverElements = (node: ts.ForInOrOfStatement): boolean =>
   ts.isForOfStatement(node) &&
   ts.isArrayLiteralExpression(node.expression) &&
   node.expression.elements.some((element) => !ts.isSpreadElement(element));
 
-/** Whether code after `node` can run although a part of `node` did not. */
-const mayRunInPart = (node: ts.Node): boolean =>
+/** Whether any child of `node` may run without the others, or stop before its end. */
+const everyChildMayBeLeftOut = (node: ts.Node): boolean =>
   ts.isFunctionLike(node) ||
   ts.isClassLike(node) ||
-  ts.isIfStatement(node) ||
-  (ts.isIterationStatement(node, false) && !loopsOverElements(node)) ||
-  ts.isSwitchStatement(node) ||
   ts.isTryStatement(node) ||
+  ts.isDoStatement(node) ||
   ts.isLabeledStatement(node) ||
+  ts.isCaseBlock(node);
+
+/** Whether the first child of `node` decides if the others run. */
+const firstChildDecides = (node: ts.Node): boolean =>
+  ts.isIfStatement(node) ||
+  ts.isWhileStatement(node) ||
+  ts.isSwitchStatement(node) ||
   ts.isConditionalExpression(node) ||
   ts.isOptionalChain(node) ||
   (ts.isBinaryExpression(node) && CONDITIONAL_OPERATORS.has(node.operatorToken.kind));
 
 /** A stored value before the target it goes to, but a function after it: its body runs later. */
-const inOrder = (value: ts.Expression, target: ts.Node): readonly ts.Node[] =>
+const inOrder = (value: ts.Expression, target: ts.Node): readonly Step[] =>
   ts.isFunctionLike(value) ? [target, value] : [value, target];
 
+const isAccess = (node: ts.Node): boolean => ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+
 /** The children of `node` in the order they are evaluated in. */
-function evaluationOrder(node: ts.Node): readonly ts.Node[] {
-  if (ts.isBinaryExpression(node) && isPlainAssignmentTarget(node.left)) return inOrder(node.right, node.left);
+function evaluationOrder(node: ts.Node): readonly Step[] {
+  const present = (...nodes: readonly (ts.Node | undefined)[]): readonly ts.Node[] =>
+    nodes.filter((child) => child !== undefined);
+  if (ts.isBinaryExpression(node) && isPlainAssignmentTarget(node.left) && !isAccess(node.left))
+    return isAssignmentPatternPart(node) ? [[node.right], node.left] : inOrder(node.right, node.left);
   if (ts.isVariableDeclaration(node)) return node.initializer ? inOrder(node.initializer, node.name) : [node.name];
+  // A pattern's default runs only where the value is missing, and before the name is stored.
+  if (ts.isBindingElement(node)) return [...present(node.propertyName), present(node.initializer), node.name];
+  if (ts.isShorthandPropertyAssignment(node)) return [present(node.objectAssignmentInitializer), node.name];
   if (ts.isForInStatement(node) || ts.isForOfStatement(node))
-    return [node.expression, node.initializer, node.statement];
+    return loopsOverElements(node)
+      ? [node.expression, node.initializer, [node.statement]]
+      : [node.expression, [node.initializer, node.statement]];
+  if (ts.isForStatement(node))
+    return [...present(node.initializer, node.condition), [node.statement], present(node.incrementor)];
   const children: ts.Node[] = [];
   ts.forEachChild(node, (child) => void children.push(child));
-  return children;
+  const sure = everyChildMayBeLeftOut(node) ? 0 : firstChildDecides(node) ? 1 : children.length;
+  return children.map((child, index) => (index < sure ? child : [child]));
 }
 
 /** The `var`s of `scripts` whose name is a global of the realm, by name: the declarations that store a value. */
@@ -104,13 +125,12 @@ export function earlyGlobalVarReads(
           else if (!isNonReferenceName(node)) return node;
           continue;
         }
-        const known = ts.isFunctionDeclaration(node)
-          ? new Set<string>()
-          : mayRunInPart(node)
-            ? new Set(stored)
-            : stored;
-        const read = visit(evaluationOrder(node), known);
-        if (read) return read;
+        // A declared function can be called before any statement runs.
+        const known = ts.isFunctionDeclaration(node) ? new Set<string>() : stored;
+        for (const step of evaluationOrder(node)) {
+          const read = "kind" in step ? visit([step], known) : visit(step, new Set(known));
+          if (read) return read;
+        }
       }
       return undefined;
     };

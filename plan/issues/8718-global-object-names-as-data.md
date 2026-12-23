@@ -130,10 +130,14 @@ declaration leaves the realm's `parseInt` in place. The fault is older (`var par
 - Here a read of such a `var` that may run before the program has stored a value in it is refused by name, in every program. In a function the
   refusal is the function's: a program that never calls it runs (the test262 runner's own `evalScript` reads `eval`), one that calls it ends there.
   A `var` nobody reads, and a read after a store that always runs, work as before.
-- A read in a declared function counts as early, since the function can be called before the store: with
-  `var escape = 5; function f() { return escape; }` a call of `f` ends the program, although it answered rightly. #8729 ends that.
-- No test262 file is lost: none of the 28,066 script files that spell `var` and a global's name has an early read, and the 28 files that declare such a
-  `var` have the verdicts they had on main 83115f319d (18 pass).
+- Each part of a statement or expression that may not run is looked at on its own, so a store in one branch says nothing about the branch beside it
+  (found by the second look of the review: `if (t) escape = 1; else typeof escape`, the same with `?:`, `case`, `try` and in a function).
+- The check knows only the order of the source, so it also refuses programs that answered rightly before: a read in a declared function
+  (`var escape = 5; function f() { return escape; }`, a call of `f` ends the program), a read after a store in a called function
+  (`function f() { escape = 1; } f(); escape`) and after a store in a loop's body (`do escape = 1; while (false)`). #8729 ends that.
+- No test262 file is lost: of the 37,819 script files with a `var` or a `for` none has an early read, neither at the top level nor in a declared function
+  (544 more do not parse; the files alone, without the harness), and the 28 files that declare such a `var` have the verdicts they had on main
+  83115f319d (18 pass; run before the second look).
 - Whoever merges second, this change or issue 7672: the names that issue leaves without a home must be left out in `varsOfRealmGlobals`.
 
 **A Module** counted its own `var` among the keys of the global object: `var x = 1; globalThis.x` stopped. It is `undefined` now.

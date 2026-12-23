@@ -133,6 +133,23 @@ it.each([
   ["in its own initializer", `var parseInt = parseInt || 3; for (var k in this); var out = typeof parseInt;`],
   ["stored under a condition", `var escape; for (var k in this) if (k === "x") escape = 1; var out = typeof escape;`],
   ["in a function called before the store", `var out = f(); var isNaN = 5; function f() { return typeof isNaN; }`],
+  ["stored in the branch beside it", `var escape; var t = 0; var out; if (t) escape = 1; else out = typeof escape;`],
+  ["stored in the value beside it", `var escape; var t = 0; var out = t ? (escape = 1) : typeof escape;`],
+  [
+    "stored in the case above",
+    `var escape; var t = 1; var out; switch (t) { case 0: escape = 1; break; case 1: out = typeof escape; }`,
+  ],
+  [
+    "stored in the try block",
+    `var escape; var out; try { if (this) throw 1; escape = 1; } catch (e) { out = typeof escape; }`,
+  ],
+  [
+    "stored in a branch of a function",
+    `var parseInt; var out = f(0); function f(t) { if (t) parseInt = 1; else return parseInt("42px", 10); }`,
+  ],
+  ["stored after a break", `var escape; for (var i of [1]) { if (i) break; escape = 1; } var out = typeof escape;`],
+  ["in the default of its own pattern", `var escape; ({ escape = typeof escape } = {}); var out = escape;`],
+  ["in the key its value is stored under", `var o = {}; var escape; o[typeof escape] = escape = 1; var out = o;`],
 ])("refuses a var of a realm global read without a value: %s", async (_name, body) => {
   expect(await refusal(body, runnerOptions())).toMatch(/binds the global's existing/);
 });
@@ -158,7 +175,10 @@ it(
       `var escape; escape = 5; var isNaN = function (n) { return n === 0 || isNaN(n - 1); };
        var unescape; [unescape] = ["u"]; var decodeURI; for (decodeURI of [1]) out += decodeURI;
        for (var encodeURI in { a: 1 }) out += encodeURI;
+       for (var encodeURIComponent = 0; encodeURIComponent < 2; encodeURIComponent++) out += "i";
+       var decodeURIComponent; if ((decodeURIComponent = 1)) out += "s";
        out += escape + "," + isNaN(2) + "," + unescape + "," + decodeURI + "," + ("escape" in this);
+       out += encodeURIComponent + decodeURIComponent;
        var out = "" + out;`,
       true,
       runnerOptions(),
