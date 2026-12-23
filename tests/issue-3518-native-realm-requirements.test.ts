@@ -98,6 +98,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.prototype.toLocaleString%",
       "%Object.prototype.toString%",
       "%Object.prototype.valueOf%",
+      // (#8725) its legacy accessor methods
+      "%Object.prototype.__defineGetter__%",
+      "%Object.prototype.__defineSetter__%",
+      "%Object.prototype.__lookupGetter__%",
+      "%Object.prototype.__lookupSetter__%",
       "%Function.prototype.apply%",
       "%Function.prototype.bind%",
       "%Function.prototype.call%",
@@ -122,6 +127,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
       "%String.fromCharCode%",
+      "%String.fromCodePoint%",
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
       "%String.prototype.concat%",

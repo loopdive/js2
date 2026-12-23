@@ -7,8 +7,8 @@ import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { MUTABLE_OBJECT_SELECTOR, NATIVE_INTRINSIC_SELECTORS } from "../src/runtime/contracts/native-realm-catalog.js";
 
-const PINNED = 451;
-const SHA256 = "dbcd55a18c534884a096ba55ebc1b4cdc17bb99d22be7255f0e3ac2e95fee4c8";
+const PINNED = 456;
+const SHA256 = "2e5db1cddba82bfa6e4ac753e4fc294b82520aff6ac441e100abed202b648063";
 
 it("the selectors up to the second Object selector keep their place", () => {
   expect(MUTABLE_OBJECT_SELECTOR).toBe(PINNED - 1);

@@ -60,6 +60,7 @@ import {
   realmMethodId,
   REALM_OBJECT_ROWS,
   wrapperMethodId,
+  type NativeObjectPrototypeMethod,
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
@@ -134,6 +135,7 @@ import { arrayFlat, arrayFlatMap } from "./dynamic-array-flat.js";
 import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort, arrayToSorted } from "./dynamic-array-sort.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
 import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
 import {
   ERROR_STACK,
@@ -228,6 +230,13 @@ function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, { key: "native-getter" })];
 }
 
+const OBJECT_PROTOTYPE_ALGORITHMS: Readonly<Record<NativeObjectPrototypeMethod, Algorithm>> = {
+  hasOwnProperty: (b, call, r) => ownProperty(b, call, "hasOwnProperty", r),
+  isPrototypeOf: prototypeOf,
+  propertyIsEnumerable: (b, call, r) => ownProperty(b, call, "propertyIsEnumerable", r),
+  ...OBJECT_ACCESSOR_ALGORITHMS,
+};
+
 /** `slice` of either buffer that owns its bytes. */
 const bufferSliceRung = (name: ByteBuffer): BuiltinRung =>
   identityRung(realmMethodId(`${name}.prototype`, "slice"), (b, call, r) => bufferSlice(b, call, name, r), {
@@ -297,13 +306,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   return [
     ...BUILTIN_RUNG_NAMES.methods
       .filter((name) => objects.prototypeMethodNames.has(name))
-      .map((name) =>
-        identityRung(
-          objectPrototypeMethodId(name),
-          (b, call, r) => (name === "isPrototypeOf" ? prototypeOf(b, call, r) : ownProperty(b, call, name, r)),
-          { name },
-        ),
-      ),
+      .map((name) => identityRung(objectPrototypeMethodId(name), OBJECT_PROTOTYPE_ALGORITHMS[name], { name })),
     ...(holdsFamily(program, "wrapper")
       ? BUILTIN_RUNG_NAMES.numberPredicates.map((name) =>
           identityRung(realmMethodId("Number", name), (b, call, r) => numberPredicate(b, call, name, r), {

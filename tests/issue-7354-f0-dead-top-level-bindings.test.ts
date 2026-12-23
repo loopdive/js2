@@ -245,7 +245,7 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     expect(await run(KEPT_THROW)).toBe("threw");
   });
 
-  it("keeps the conversion of the Script global, which answers NaN", async () => {
+  it("keeps the conversion of the Script global, which answers as node", async () => {
     expect(elideDeadTopLevelBindings(COERCE_GLOBAL, ts.ScriptKind.JS).elided).toEqual(["r"]);
     for (const [test, verdict] of [
       ["x === x", "returned"],
@@ -296,7 +296,7 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
       expect(node(result.source)).toBe("returned");
       expect(node(source.replace("===17", "===18"))).toBe("threw");
     }
-  }, 120_000);
+  });
 
   // Even a lookup which misses can coexist with an unsupported retained initializer.
   it.each(REFLECTS)("refuses %s", async (_name, source, message) => {
@@ -355,10 +355,11 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     const result = await compile(source, options());
     if (!result.success) return;
     expect(requiredPreparedEmission(result)).toBeDefined();
-    // An empty program returns, which is the wrong answer; any other throws from its start function or `__module_init`.
-    expect(() =>
-      (instantiatePreparedArtifact(result).instance.exports.__module_init as (() => void) | undefined)?.(),
-    ).toThrow(WebAssembly.Exception);
+    // Top-level code that is no `__module_init` export runs when the module is instantiated. An empty program has
+    // neither: it returns, which is the wrong answer.
+    const run = () =>
+      (instantiatePreparedArtifact(result).instance.exports.__module_init as (() => void) | undefined)?.();
+    expect(run).toThrow(WebAssembly.Exception);
   });
 });
 
