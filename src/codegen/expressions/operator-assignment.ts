@@ -72,7 +72,6 @@ import {
   emitThrowTypeError,
   emitWebCompatCallAssignmentTarget,
   getFuncParamTypes,
-  getWasmFuncReturnType,
 } from "./helpers.js";
 import {
   emitAnyStrToExternrefSlot,
@@ -2629,10 +2628,6 @@ function compilePropertyCompoundAssignment(
       // Read current value via getter: obj.get_prop()
       fctx.body.push({ op: "local.get", index: objTmp });
       fctx.body.push({ op: "call", funcIdx: getterIdx });
-      // (#8524) A getter that may return another type than the checker inferred answers a dynamic value.
-      if (getWasmFuncReturnType(ctx, getterIdx)?.kind === "externref") {
-        coerceType(ctx, fctx, { kind: "externref" }, { kind: "f64" });
-      }
 
       // Compile RHS as f64
       const rhsType = compileExpression(ctx, fctx, rhs, { kind: "f64" });

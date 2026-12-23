@@ -1789,10 +1789,7 @@ export function collectClassDeclaration(
       if (sig) {
         const retType = ctx.checker.getReturnTypeOfSignature(sig);
         if (!isVoidType(retType)) {
-          getterResults = [
-            nativeTypeFromTypeNode(ctx.checker, member.type) ??
-              resultSlotOf(ctx, member, resolveWasmType(ctx, retType)),
-          ];
+          getterResults = [nativeTypeFromTypeNode(ctx.checker, member.type) ?? resolveWasmType(ctx, retType)];
         }
       }
 
@@ -3533,7 +3530,7 @@ function compileClassBodiesInner(
         params,
         locals: [],
         localMap: new Map(),
-        returnType: retType && !isVoidType(retType) ? resultSlotOf(ctx, member, resolveWasmType(ctx, retType)) : null,
+        returnType: retType && !isVoidType(retType) ? resolveWasmType(ctx, retType) : null,
         body: [],
         blockDepth: 0,
         breakStack: [],

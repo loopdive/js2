@@ -92,15 +92,15 @@ export function expressionHasWidenedStaticType(ctx: CodegenContext, expr: ts.Exp
   );
 }
 
-/** (#8524) The function whose result `expr` is: of a direct or method call, or of a getter read. */
+/** (#8524) The function whose result `expr` is: of a direct or method call. */
 function resultOwner(ctx: CodegenContext, expr: ts.Expression): ts.FunctionLikeDeclaration | undefined {
-  const read = ts.isCallExpression(expr) ? stripParens(expr.expression) : expr;
-  if (ts.isCallExpression(expr) && (ts.isFunctionExpression(read) || ts.isArrowFunction(read))) return read;
-  const name = ts.isPropertyAccessExpression(read) ? read.name : read;
+  if (!ts.isCallExpression(expr)) return undefined;
+  const callee = stripParens(expr.expression);
+  if (ts.isFunctionExpression(callee) || ts.isArrowFunction(callee)) return callee;
+  const name = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
   if (!ts.isIdentifier(name)) return undefined;
   const declaration = ctx.oracle.valueDeclarationOf(name);
   if (declaration === undefined) return undefined;
-  if (!ts.isCallExpression(expr)) return ts.isGetAccessorDeclaration(declaration) ? declaration : undefined;
   if (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) return declaration;
   const value =
     ts.isVariableDeclaration(declaration) || ts.isPropertyAssignment(declaration) ? declaration.initializer : undefined;
@@ -110,10 +110,11 @@ function resultOwner(ctx: CodegenContext, expr: ts.Expression): ts.FunctionLikeD
 
 /**
  * (#8524) Whether every call of `fn` is made through its own name, so that it expects the slot `fn` has. A closure that
- * is a value (`a.map(f)`, `f = c ? g : h`) is called with the slot of the checker's signature.
+ * is a value (`a.map(f)`, `f = c ? g : h`) is called with the slot of the checker's signature. A method may be one too:
+ * extracted, bound or passed, it answers what it does without the widening. A getter has too many readers.
  */
 function isOnlyCalledByName(ctx: CodegenContext, fn: ts.FunctionLikeDeclaration): boolean {
-  if (ts.isMethodDeclaration(fn) || ts.isGetAccessorDeclaration(fn)) return true;
+  if (ts.isMethodDeclaration(fn)) return true;
   if (ts.isFunctionDeclaration(fn)) return !bindingEscapesAsValue(ctx, fn);
   if (ts.isFunctionExpression(fn) && fn.name && bindingEscapesAsValue(ctx, fn)) return false;
   if (!ts.isFunctionExpression(fn) && !ts.isArrowFunction(fn)) return false;
@@ -136,12 +137,15 @@ export function primitiveResultIsRetyped(
   seen?: Set<ts.Node>,
 ): boolean {
   if (ctx.wasi || !functionReturnsWidenedValue(ctx, fn, seen) || !isOnlyCalledByName(ctx, fn)) return false;
-  const returns = ts.isGetAccessorDeclaration(fn) ? ctx.oracle.typeFactOf(fn) : ctx.oracle.signatureOf(fn)?.returns;
+  const returns = ctx.oracle.signatureOf(fn)?.returns;
   const tag = returns && jsTagOfFact(returns);
   return tag !== undefined && tag !== "object" && tag !== "function";
 }
 
-/** (#8524) Whether a call of `fn` may answer another type than the checker's. A top-level declaration always says so. */
+/**
+ * (#8524) Whether a call of `fn` may answer another type than the checker's. For a declaration that is so whatever its
+ * slot: a top-level one is always widened, and a nested one that keeps its slot answers a value the reader can take.
+ */
 export function resultIsWidened(ctx: CodegenContext, fn: ts.FunctionLikeDeclaration, seen?: Set<ts.Node>): boolean {
   return ts.isFunctionDeclaration(fn)
     ? functionReturnsWidenedValue(ctx, fn, seen)

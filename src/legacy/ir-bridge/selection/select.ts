@@ -1752,7 +1752,7 @@ function whyNotIrClaimable(
       isVoidReturn = returnResolved === "void";
       isDynamicReturn = returnResolved === "dynamic";
     } else if (!ts.isFunctionDeclaration(fn) && currentSelectionOptions?.resultWidensToDynamic?.(fn) === true) {
-      // (#8524) A widened method or getter has no override-map entry that could give it the carrier.
+      // (#8524) A widened method has no override-map entry that could give it the carrier.
       return "return-type-not-resolvable";
     } else {
       const returnResolved =

@@ -12,10 +12,8 @@ const STRING_RESULTS: Record<string, [declaration: string, read: string]> = {
   "function expression": [`var f = function () { ${RETYPED} };`, "f()"],
   "inline call": ["", `(function () { ${RETYPED} })()`],
   "object method": [`var o = { m() { ${RETYPED} } };`, "o.m()"],
-  "object getter": [`var o = { get m() { ${RETYPED} } };`, "o.m"],
   "class method": [`class A { m() { ${RETYPED} } }`, "new A().m()"],
   "static method": [`class A { static m() { ${RETYPED} } }`, "A.m()"],
-  "class getter": [`class A { get m() { ${RETYPED} } } const a = new A();`, "a.m"],
   "union store": [`function f(c) { let y = 1; y = c ? "one" : "two"; return y; }`, "f(true)"],
   "logical store": [`function f() { let y = 0; y = y || "one"; return y; }`, "f()"],
 };
@@ -55,11 +53,16 @@ const UNCHANGED: [program: string, expected: string][] = [
     `function g() { function h(x) { ${MAYBE} } const o = { h, k: h }; return o.h(2) + o.k(3); } console.log(g());`,
     "10",
   ],
+  [
+    `class A { get v() { let y = 4; if (this === 3) y = "big"; return y; } }
+     class B extends A { r() { return super.v; } } console.log(new B().r() * 2);`,
+    "8",
+  ],
   [`const f = function g(x) { const h = g; if (x === 1) return h(2); ${MAYBE} }; console.log(f(1) + 1);`, "5"],
   [
     `class A { get v() { let y = 4; if (this === 3) y = "big"; return y; } set v(x) { this.q = x; } }
-     const a = new A(); a.v += 2; console.log(a.q); a.v *= 3; console.log(a.q);`,
-    "6\n12",
+     const a = new A(); a.v += 2; console.log(a.q); ++a.v; console.log(a.q);`,
+    "6\n5",
   ],
 ];
 

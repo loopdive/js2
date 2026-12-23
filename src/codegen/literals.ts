@@ -4000,7 +4000,7 @@ export function compileObjectLiteralForStruct(
       if (sig) {
         const retType = ctx.checker.getReturnTypeOfSignature(sig);
         if (!isVoidType(retType)) {
-          getterResults = [resultSlotOf(ctx, prop, resolveWasmType(ctx, retType))];
+          getterResults = [resolveWasmType(ctx, retType)];
         }
       }
 

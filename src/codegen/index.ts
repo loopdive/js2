@@ -2079,7 +2079,7 @@ function buildIrClassShapes(
         if (!sig) continue;
         const retTs = ctx.checker.getReturnTypeOfSignature(sig);
         if (isVoidType(retTs)) continue; // void getter — degenerate, skip
-        const ir = primitiveResultIsRetyped(ctx, member) ? irDynamic() : tsTypeToClassPositionIr(ctx, retTs, lookup);
+        const ir = tsTypeToClassPositionIr(ctx, retTs, lookup);
         if (!ir) continue;
         const isStatic = hasStaticModifier(member);
         if (isStatic && !exactAccessorPlacement) continue;

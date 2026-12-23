@@ -1,5 +1,4 @@
 import { ensureNativeDelegatedResultHelpers } from "./generators-delegation-runtime.js";
-import { expressionHasWidenedStaticType } from "./strict-eq-stale-type.js";
 import { isAnonymousFunctionDefinition } from "../shared/named-evaluation.js";
 import { NATIVE_GENERATOR_FACTORY_PROTO } from "./generators-native-protocol.js";
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
@@ -4361,11 +4360,9 @@ export function finalizeStructAndDynamicMemberGet(
     accessType,
     widenBooleanDynamicAccess(accessType, resolveWasmType(ctx, accessType)),
   );
-  const widenedGetterResult = expressionHasWidenedStaticType(ctx, expr); // (#8524)
   const accessWasm: ValType =
     foreignReturnReceiver ||
     openObjectReceiver ||
-    widenedGetterResult ||
     (optionalScalarAccess && (staticAccessWasm.kind === "f64" || staticAccessWasm.kind === "i32"))
       ? { kind: "externref" }
       : staticAccessWasm;
@@ -4524,7 +4521,6 @@ export function finalizeStructAndDynamicMemberGet(
       const preserveDynamicResultCarrier =
         isEvalAccessorReceiver ||
         openObjectReceiver ||
-        widenedGetterResult ||
         // (#2071) same honesty rule for a foreign-return fnctor instance: a
         // same-named struct field's f64 vote must not re-narrow the read.
         foreignReturnReceiver ||

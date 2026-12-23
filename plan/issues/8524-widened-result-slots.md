@@ -17,7 +17,6 @@ loc-budget-allow:
   # 2026-12-22: each site asks the shared verdict (an import and one call), no logic of its own.
   - src/codegen/typeof-delete.ts
   - src/codegen/class-bodies.ts
-  - src/codegen/property-access-dispatch.ts
   - src/codegen/expressions/call-tail-dispatch.ts
   - src/codegen/literals.ts
   - src/codegen/statements/nested-declarations.ts
@@ -27,13 +26,10 @@ loc-budget-allow:
   - src/codegen/index.ts
   - src/codegen/expressions/calls-closures.ts
   - src/codegen/expressions/calls.ts
-  # 2026-12-23: converts the dynamic value of a getter, where the getter is called.
-  - src/codegen/expressions/operator-assignment.ts
 func-budget-allow:
   # 2026-12-22: the same calls, inside the function that decides the slot.
   - src/codegen/typeof-delete.ts::compileTypeofExpression
   - src/codegen/class-bodies.ts::collectClassDeclaration
-  - src/codegen/property-access-dispatch.ts::finalizeStructAndDynamicMemberGet
   - src/legacy/ir-bridge/selection/select.ts::whyNotIrClaimable
   - src/codegen/expressions/call-tail-dispatch.ts::compileTailDispatch
   - src/codegen/index.ts::buildIrClassShapes
@@ -66,7 +62,7 @@ specific disposition the freeze requires.
 One verdict stays in `src/codegen/strict-eq-stale-type.ts`; every site asks it.
 
 - `functionReturnsWidenedValue` takes any function form, `resultOwner` finds the
-  function whose result an expression reads (call, method call, getter).
+  function whose result an expression reads (call, method call).
 - `primitiveResultIsRetyped` limits it to results the checker types as primitive.
   The verdict also covers an object that only grows properties, whose struct
   slot is right (Moment's `positiveMomentsDifference`).
@@ -77,13 +73,13 @@ One verdict stays in `src/codegen/strict-eq-stale-type.ts`; every site asks it.
 - `mixed-assignment-carrier.ts`: a union store proves a crossing when a known
   part of the union is of another domain (`jsTagsOfFact`).
 - A result is widened only if every call goes through the function's own name
-  (`isOnlyCalledByName`), a method or a getter. A closure that is a value (a
+  (`isOnlyCalledByName`), or it is a method. A closure that is a value (a
   callback, an element, a property, a variable assigned twice) keeps the inferred
   slot: whoever calls it, or takes the array that `map` makes of its results, goes
   by the checker's signature. `bindingEscapesAsValue` moved out of
   `declarations.ts` for that question.
-- `a.v += 2` converts the dynamic value of a getter to a number, as `a.v` without
-  the widening is one.
+- A getter keeps its slot: `++a.v`, `a.v += 2` and `super.v` each call it with the
+  checker's type in mind.
 - On WASI no result is widened: its printer writes `[object]` for a dynamic value,
   also where the narrow slot was right.
 - `typeof` folds only when the operand's static type is not stale.
@@ -107,7 +103,7 @@ One verdict stays in `src/codegen/strict-eq-stale-type.ts`; every site asks it.
 - 1,006 programs (playground, benchmark suites, examples, equivalence tests)
   are byte-identical to main 4eaa544bc4.
 
-Not covered, unchanged from main: a function that is a value (in a property, an
+Not covered, unchanged from main: a getter; a function that is a value (in a property, an
 element, a callback, a variable assigned twice); every widened result on WASI; a
 retyped object field, array element or
 default parameter; an async function's retyped result; an object local later
