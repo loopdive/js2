@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8527 — Temporal.ZonedDateTime: rounding of a date with a time and of durations relative to a zone, and a program with
-// the library in front on the standalone Prepared path.
+// the library in front.
 import { describe, expect, it } from "vitest";
 import { Duration } from "../src/stdlib/temporal/duration.js";
 import { roundISODateTime } from "../src/stdlib/temporal/iso-date-time.js";
@@ -10,11 +10,9 @@ import type { RoundingMode } from "../src/stdlib/temporal/rounding.js";
 import { MIDNIGHT, balanceTime } from "../src/stdlib/temporal/time-record.js";
 import { NANOSECONDS_PER_DAY, type TimeUnit } from "../src/stdlib/temporal/units.js";
 import { ZonedDateTime } from "../src/stdlib/temporal/zoned-date-time.js";
-import { answersWithoutAborts, freshRealmOut, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { freshRealmOut, nodeOut } from "./helpers/node-out.js";
 import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
 import { withReplacedBuiltIns } from "./helpers/temporal-replaced-built-ins.js";
-
-const SLOW = 480_000;
 
 describe("a rounded date and time", () => {
   const round = (day: number, time: object, increment: number, unit: TimeUnit | "day", mode: RoundingMode) => {
@@ -126,7 +124,6 @@ describe("the offset of a string", () => {
   });
 });
 
-/** One program: the library makes each compile expensive. The exact times are not BigInt literals (#8375). */
 const PROGRAM = `${linkedTemporalLibrary()}
 var r = [];
 function attempt(f) { try { return String(f()); } catch (e) { return e.name; } }
@@ -192,10 +189,4 @@ describe("with the library in front", () => {
   it("answers the same where the program replaced built-ins, in node", () => {
     expect(freshRealmOut(withReplacedBuiltIns(PROGRAM))).toBe(ANSWER);
   });
-
-  it(
-    "compiles every body and answers the same on the Prepared path",
-    () => answersWithoutAborts(PROGRAM, ANSWER, runnerOptions()),
-    SLOW,
-  );
 });

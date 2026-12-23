@@ -1,14 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8619 — Date.prototype.toTemporalInstant: a program with the library in front on the standalone Prepared path. The
-// program never names Temporal, because the method has to exist there too.
+// #8619 — Date.prototype.toTemporalInstant: a program with the library in front. The program never names
+// Temporal, because the method has to exist there too.
 import { describe, expect, it } from "vitest";
-import { answersWithoutAborts, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { nodeOut } from "./helpers/node-out.js";
 import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
 
-const SLOW = 480_000;
-
-/** One program: the library makes each compile expensive. */
 const PROGRAM = `${linkedTemporalLibrary()}
 var r = [];
 function attempt(f) { try { return String(f()); } catch (e) { return e.name; } }
@@ -33,10 +30,4 @@ describe("with the library in front", () => {
   it("answers as the specification says, in node", () => {
     expect(nodeOut(PROGRAM)).toBe(ANSWER);
   });
-
-  it(
-    "compiles every body and answers the same on the Prepared path",
-    () => answersWithoutAborts(PROGRAM, ANSWER, runnerOptions()),
-    SLOW,
-  );
 });

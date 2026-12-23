@@ -32,17 +32,18 @@ const REPLACED: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** With Object.defineProperty, which therefore comes last: the Prepared path cannot assign to a function of Object. */
-const replacement = Object.entries(REPLACED).flatMap(([owner, names]) =>
+const definitions = Object.entries(REPLACED).flatMap(([owner, names]) =>
   names.map((name) => `Object.defineProperty(${owner}, "${name}", { value: replaced });`),
 );
+
+/** The source that replaces the built-ins. */
+export const REPLACEMENT = `function replaced() { throw new Error("a replaced built-in was called"); }
+Array.prototype[Symbol.iterator] = String.prototype[Symbol.iterator] = replaced;
+${definitions.join("\n")}`;
 
 /** `program`, which begins with the library, with the replacement right behind the library. */
 export function withReplacedBuiltIns(program: string): string {
   const library = linkedTemporalLibrary();
   if (!program.startsWith(library)) throw new Error("the program does not begin with the library");
-  return `${library}
-function replaced() { throw new Error("a replaced built-in was called"); }
-Array.prototype[Symbol.iterator] = String.prototype[Symbol.iterator] = replaced;
-${replacement.join("\n")}
-${program.slice(library.length)}`;
+  return `${library}\n${REPLACEMENT}\n${program.slice(library.length)}`;
 }

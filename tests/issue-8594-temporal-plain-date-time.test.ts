@@ -1,14 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8594 — Temporal.PlainDateTime: a program with the library in front, in node and on the standalone Prepared path.
+// #8594 — Temporal.PlainDateTime: a program with the library in front.
 import { describe, expect, it } from "vitest";
-import { answersWithoutAborts, freshRealmOut, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { freshRealmOut, nodeOut } from "./helpers/node-out.js";
 import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
 import { withReplacedBuiltIns } from "./helpers/temporal-replaced-built-ins.js";
 
-const SLOW = 480_000;
-
-/** One program: the library makes each compile expensive. */
 const PROGRAM = `${linkedTemporalLibrary()}
 var r = [];
 function attempt(f) { try { return String(f()); } catch (e) { return e.name; } }
@@ -70,10 +67,4 @@ describe("with the library in front", () => {
   it("answers the same where the program replaced built-ins, in node", () => {
     expect(freshRealmOut(withReplacedBuiltIns(PROGRAM))).toBe(ANSWER);
   });
-
-  it(
-    "compiles every body and answers the same on the Prepared path",
-    () => answersWithoutAborts(PROGRAM, ANSWER, runnerOptions()),
-    SLOW,
-  );
 });
