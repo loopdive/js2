@@ -43,6 +43,7 @@ import {
   identityOnlyKeyRefusal,
   nativeConstantStatic,
   nativeObjectStatic,
+  isTypedArrayFamily,
   realmConstructorId,
   WRAPPER_CONVERSIONS,
 } from "../program/builtin-prototype-keys.js";
@@ -411,7 +412,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
           family === "symbol" ||
           family === "promise" ||
           family === "buffer" ||
-          family === "typedArray"))
+          isTypedArrayFamily(family)))
     )
       return true;
   }

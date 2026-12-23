@@ -155,6 +155,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.typed-array-byte-offset": declaration("js.object.typed-array-byte-offset", [EXTERNAL, FLAGS], [FLAGS]),
   // (#8168) IsTypedArrayOutOfBounds: its buffer is detached.
   "js.object.typed-array-out-of-bounds": declaration("js.object.typed-array-out-of-bounds", [EXTERNAL], [BOOLEAN]),
+  // (#8653) `typed-array-set` of a value converted by the TypedArray's [[ContentType]]: a Number or a BigInt.
+  "js.object.typed-array-set-converted": declaration(
+    "js.object.typed-array-set-converted",
+    [EXTERNAL, FLAGS, EXTERNAL],
+    [],
+  ),
   // (#8332) A Uint8Array's text forms (`UINT8_ARRAY_TEXT_ALPHABETS`, `LAST_CHUNK_HANDLINGS`): the decoding of a String
   // under an alphabet and a last-chunk mode, as the count of its bytes below a maximum (-1 for a SyntaxError) and as
   // their write into a Uint8Array, answering the code units read; the encoding, with `omitPadding`.

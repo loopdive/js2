@@ -422,6 +422,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
+      "%BigInt64Array%",
+      "%BigUint64Array%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

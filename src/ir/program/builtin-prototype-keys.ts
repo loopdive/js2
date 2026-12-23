@@ -37,6 +37,7 @@ import {
   BUFFER_GETTER_IDS,
   REGEXP_GETTER_IDS,
   SYMBOL_DESCRIPTION_GETTER_ID,
+  BIGINT_ARRAY_CONSTRUCTORS,
   TYPED_ARRAY_CONSTRUCTORS,
   TYPED_ARRAY_GETTER_IDS,
   TYPED_ARRAY_METHODS,
@@ -79,6 +80,7 @@ import {
   realmMethodId,
   intrinsicId,
   type BufferConstructor,
+  type BigIntArrayConstructor,
   type TypedArrayConstructor,
   type NativeErrorConstructor,
   type NativeObjectPrototypeConversion,
@@ -199,6 +201,8 @@ interface RealmFamilyNames {
   readonly collection: KeyedCollectionName;
   readonly buffer: BufferConstructor;
   readonly typedArray: TypedArrayConstructor;
+  /** (#8653) The BigInt arrays, held with the TypedArrays and BigInt. */
+  readonly bigintArray: BigIntArrayConstructor;
   readonly symbol: "Symbol";
   readonly proxy: "Proxy";
   readonly promise: "Promise";
@@ -302,6 +306,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ),
   ...constructors("buffer", BUFFER_CONSTRUCTORS),
   ...constructors("typedArray", TYPED_ARRAY_CONSTRUCTORS),
+  ...constructors("bigintArray", BIGINT_ARRAY_CONSTRUCTORS),
   ...constructors("symbol", ["Symbol"]),
   ...constructors("proxy", ["Proxy"]),
   ...constructors("promise", ["Promise"]),
@@ -436,6 +441,11 @@ export { BUFFER_CONSTRUCTORS };
 export { NATIVE_WRAPPER_CONSTRUCTORS };
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
 export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
+/** (#8653) The constructors of the TypedArrays whose elements are BigInts. */
+export { BIGINT_ARRAY_CONSTRUCTORS, type BigIntArrayConstructor };
+/** (#8653) Whether `family` is of TypedArray constructors, of either content type. */
+export const isTypedArrayFamily = (family: RealmFamily | undefined): family is "typedArray" | "bigintArray" =>
+  family === "typedArray" || family === "bigintArray";
 /** (#8083) %TypedArray.prototype%, whose default `@@iterator` the realm omits. */
 export { TYPED_ARRAY_PROTOTYPE_ID };
 /** (#8098) %TypedArray%, whose [[Construct]] always throws. */
@@ -576,12 +586,17 @@ const STANDALONE_GLOBAL_NAMES = [
 
 /**
  * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one
- * of its globals, whose existing property the declaration binds without making it enumerable.
+ * of its globals, whose existing property the declaration binds without making it enumerable. (#8653) The BigInt
+ * arrays' names are among the hidden ones where the realm holds the arrays (`bigintArrays`): a program that names
+ * neither carries no text of theirs.
  */
-export function globalObjectEnumeration(declared: readonly string[]): GlobalObjectEnumeration | undefined {
-  return declared.some((name) => STANDALONE_GLOBAL_NAMES.includes(name))
-    ? undefined
-    : { declared, hidden: STANDALONE_GLOBAL_NAMES };
+export function globalObjectEnumeration(
+  declared: readonly string[],
+  bigintArrays: boolean,
+): GlobalObjectEnumeration | undefined {
+  if (declared.some((name) => STANDALONE_GLOBAL_NAMES.includes(name))) return undefined;
+  const unnamed: ReadonlySet<string> = new Set(bigintArrays ? [] : BIGINT_ARRAY_CONSTRUCTORS);
+  return { declared, hidden: STANDALONE_GLOBAL_NAMES.filter((name) => !unnamed.has(name)) };
 }
 
 /**

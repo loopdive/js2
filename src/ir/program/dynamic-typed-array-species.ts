@@ -15,6 +15,7 @@ import { unlessBuiltinSpecies } from "./dynamic-array-species.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
+import { requireSameContentType } from "./dynamic-typed-array-content.js";
 import { allocated, realmElementOf, fromBuffer, type Creation } from "./dynamic-typed-array-elements.js";
 import { type Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
@@ -101,7 +102,7 @@ export function typedArrayCreate(
 }
 
 /** Read constructor and @@species once in order, and default only for undefined
- * constructor or a nullish species. The realm holds Number element kinds only. */
+ * constructor or a nullish species. (#8653) The result's content type is the exemplar's, else the TypeError. */
 export function typedArraySpeciesCreate(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -110,6 +111,7 @@ export function typedArraySpeciesCreate(
   result: IrValueId,
 ): IrInstr[] {
   const [ctor, valid] = [b.fresh(), b.fresh()];
+  const sameContent = requireSameContentType(b, exemplar, result);
   const read = getNamed(b, exemplar, "constructor", ctor);
   const create = creation(b, instr, args);
   const fallback: Arm = (r) => {
@@ -160,5 +162,6 @@ export function typedArraySpeciesCreate(
       result,
       CARRIER,
     ),
+    ...sameContent,
   ];
 }

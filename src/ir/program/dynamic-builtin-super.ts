@@ -130,6 +130,7 @@ function constructed(b: ObjectStaticBuilders, operands: SuperOperands, ctor: Her
     case "regexp":
     case "buffer":
     case "typedArray":
+    case "bigintArray":
     case "promise":
       return linked(withArguments(3));
   }

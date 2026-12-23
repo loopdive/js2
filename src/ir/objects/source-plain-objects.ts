@@ -53,6 +53,7 @@ import {
   WRAPPER_OF_PRIMITIVE,
   isFamilyPrimitive,
   isHeritageConstructor,
+  isTypedArrayFamily,
   realmConstructorId,
   realmObjectOf,
   familiesOfMethodValue,
@@ -149,7 +150,7 @@ const iteratesValue = (node: ts.Node): boolean => {
   const ctor = argumentConstructor(node);
   if (ctor !== undefined) {
     const family = constructorFamily(ctor);
-    return family === "collection" || family === "typedArray";
+    return family === "collection" || isTypedArrayFamily(family);
   }
   return (
     ts.isForOfStatement(node) ||
@@ -180,8 +181,10 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
     const family =
-      ts.isPropertyAccessExpression(callee) && callee.name.text === "from" && constructorFamily(callee.expression);
-    return family === "array" || family === "typedArray" ? node.arguments[0] : undefined;
+      ts.isPropertyAccessExpression(callee) && callee.name.text === "from"
+        ? constructorFamily(callee.expression)
+        : undefined;
+    return family === "array" || isTypedArrayFamily(family) ? node.arguments[0] : undefined;
   }
   return ts.isElementAccessExpression(node) && iteratorKeyReceiver(node.argumentExpression) !== undefined
     ? node.expression
@@ -230,6 +233,13 @@ function readsDescriptor(
     objectStatic === DESCRIPTOR_READ ||
     (read?.object?.family === "reflect" && (read.member === undefined || read.member === DESCRIPTOR_READ))
   );
+}
+
+/** Adds the families that come with those of `families`: a value of one is, or reaches, a value of the others. */
+function addImpliedFamilies(families: Set<RealmFamily>): void {
+  if (families.has("bigintArray")) families.add("typedArray").add("bigint");
+  if (families.has("typedArray")) families.add("buffer").add("array");
+  if (families.has("proxy")) families.add("array"); // [[Call]] and [[Construct]] trap argument lists
 }
 
 /**
@@ -457,8 +467,7 @@ export function programObjects(
   };
   sourceFiles.forEach(visit);
   if (mathOwnProperties) realmFamilies.add("math");
-  if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
-  if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
+  addImpliedFamilies(realmFamilies);
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
   // @@iterator, which is their `values` read as a value.
   if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {

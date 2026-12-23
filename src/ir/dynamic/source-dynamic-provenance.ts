@@ -24,7 +24,7 @@
  */
 import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
-import { realmConstructorId } from "../program/builtin-prototype-keys.js";
+import { isTypedArrayFamily, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isAmbientThis } from "../functions/this-binding.js";
 import { preparedBindingRewritten, scriptVarWrites } from "../modules/module-binding-script-var.js";
@@ -161,7 +161,7 @@ export function sourceDynamicProvenance(
     if (readsScriptVarProperty?.(node)) return true;
     // A pristine TypedArray constructor is a realm function value. Preserve its carrier through local aliases
     // and conditional choices so new receives its arguments through the dispatcher, even with lib overloads.
-    if (dynamicCarrier && realmConstructorId(node.text)?.family === "typedArray" && pristine(node)) return true;
+    if (dynamicCarrier && isTypedArrayFamily(realmConstructorId(node.text)?.family) && pristine(node)) return true;
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     // A name without a declaration (`arguments`, an absent global) is the dynamic value, on both questions.
     if (declaration === undefined) return true;

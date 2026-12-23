@@ -9,11 +9,12 @@
  * program ({@link typedArrayElementWrite}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
+import { REALM_BRAND, type BigIntArrayConstructor, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
 import { indexKey, lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
 import { branded } from "./dynamic-builtin-methods.js";
 import { toIndex } from "./dynamic-buffer.js";
 import { iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
+import { ELEMENT_CONSTRUCTORS, requireContentType } from "./dynamic-typed-array-content.js";
 import {
   allocated,
   copyElements,
@@ -99,6 +100,7 @@ function fromObject(
     const [count, zero] = [b.fresh(), b.fresh()];
     return [
       ...requireInBounds(b, source),
+      ...requireContentType(b, source, element),
       realmCall("js.object.typed-array-count", [source], count),
       ...allocated(count)(element)(r),
       numberConst(0, zero),
@@ -171,7 +173,7 @@ function typedArrayConstruction(
 export function dynamicTypedArrayConstruction(
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
-  ctor: TypedArrayConstructor,
+  ctor: TypedArrayConstructor | BigIntArrayConstructor,
   args: readonly IrValueId[],
 ): IrInstr[] {
   const result = instr.result!;
@@ -179,13 +181,13 @@ export function dynamicTypedArrayConstruction(
   if (withoutNew) return withoutNew;
   const element = b.fresh();
   return [
-    i32Const(TYPED_ARRAY_CONSTRUCTORS.indexOf(ctor), element),
+    i32Const(ELEMENT_CONSTRUCTORS.indexOf(ctor), element),
     ...typedArrayConstruction(b, instr, element, args, result),
   ];
 }
 
 /**
- * `new callee(…)` where `callee` may be a TypedArray constructor passed as a value: one construction for the nine,
+ * `new callee(…)` where `callee` may be a TypedArray constructor passed as a value: one construction for them all,
  * with the element type `realmElementOf` finds, and `otherwise` (the ordinary [[Construct]]) for any other
  * callee.
  */
@@ -257,9 +259,9 @@ function reflectTypedArray(
 /**
  * (§10.4.5.5, IntegerIndexedElementSet) The [[Set]] of `value` under `key` on `object` into the Boolean `result`: where
  * `object` is a TypedArray and `key` a canonical numeric string (`js.object.typed-array-key` answers an index, -1 for
- * one past the elements), ToNumber of `value` first, then the element write, which ignores an invalid index; else
- * `ordinary`. The realm's `js.object.set` writes a Number to an element itself, so only a value that may be no Number
- * comes here.
+ * one past the elements), the conversion of `value` first, then the element write, which ignores an invalid index;
+ * else `ordinary`. The realm's `js.object.set` writes a Number to a Number element itself, so where every element is
+ * one a value that is a Number is `ordinary`'s.
  */
 export function typedArrayElementWrite(
   b: ObjectStaticBuilders,
@@ -268,6 +270,8 @@ export function typedArrayElementWrite(
   ordinary: Arm,
   result: IrValueId,
 ): IrInstr[] {
+  if (!holdsFamily(b.program, "bigintArray") && b.kinds.kindsOf(value).every((kind) => kind === "number"))
+    return ordinary(result);
   const [index, ordinaryKey, element] = [b.fresh(), b.fresh(), b.fresh()];
   const write: Arm = (r) => [...setTypedArrayElement(b, instr, object, index, value), booleanConst(true, r)];
   return [

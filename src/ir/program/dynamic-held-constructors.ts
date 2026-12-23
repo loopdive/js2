@@ -8,7 +8,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
-  TYPED_ARRAY_CONSTRUCTORS,
+  isTypedArrayFamily,
   NATIVE_WRAPPER_CONSTRUCTORS,
   realmConstructorId,
   type RealmConstructor,
@@ -19,6 +19,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { passedArgument } from "./dynamic-realm-calls.js";
+import { heldElementConstructors } from "./dynamic-typed-array-content.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -33,11 +34,13 @@ const heldConstructors = (program: LegalizationProgram): readonly RealmConstruct
 export const heldConstructorRungs = (program: LegalizationProgram): BuiltinRung[] =>
   [
     ...heldConstructors(program),
-    ...(holdsFamily(program, "typedArray") ? TYPED_ARRAY_CONSTRUCTORS.map((name) => realmConstructorId(name)!) : []),
+    ...(holdsFamily(program, "typedArray")
+      ? heldElementConstructors(program).map((name) => realmConstructorId(name)!)
+      : []),
   ].map((ctor) => ({
     // TypedArray constructors can arrive via an indexed read or an inherited
     // constructor property. Their [[Construct]] already dispatches by element.
-    ...(ctor.family === "typedArray" ? {} : { name: ctor.name }),
+    ...(isTypedArrayFamily(ctor.family) ? {} : { name: ctor.name }),
     thisless: true,
     constructible: true,
     ids: [ctor.id],
