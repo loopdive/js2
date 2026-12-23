@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7354 G1, #8353) §20.5: the names, selectors and tags of the realm's Error family, which the catalog
+ * (#7354 G1, #8353) §20.5: the names, parameters, selectors and tags of the realm's Error family, which the catalog
  * (`native-realm-catalog.ts`), the IR and the backend share. Semantic data only.
  */
 
@@ -15,13 +15,41 @@ export const ES5_ERROR_CONSTRUCTORS = [
   "URIError",
 ] as const;
 /**
- * The Error constructors, in `js.object.create-error`'s selector order: (#8096) AggregateError (§20.5.7.1) follows the
- * ES5 ones, so their selectors stay.
+ * The Error constructors, in `js.object.create-error`'s selector order: (#8096) AggregateError (§20.5.7.1) and (#8459)
+ * SuppressedError follow the ES5 ones, so their selectors stay.
  */
-export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([...ES5_ERROR_CONSTRUCTORS, "AggregateError"] as const);
+export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([
+  ...ES5_ERROR_CONSTRUCTORS,
+  "AggregateError",
+  "SuppressedError",
+] as const);
 export type NativeErrorConstructor = (typeof NATIVE_ERROR_CONSTRUCTORS)[number];
+const ERROR_REQUIRES = ["OrdinaryCreateFromConstructor", "ToString", "CreateNonEnumerableDataPropertyOrThrow"];
+/**
+ * The `length` of the Error constructor `name`, whose own operands come before `message`, and its abstract operations.
+ * SuppressedError takes no `options`.
+ */
+export function errorParameters(name: NativeErrorConstructor): { length: number; requires: readonly string[] } {
+  if (name === "SuppressedError") return { length: 3, requires: ERROR_REQUIRES };
+  const requires = [...ERROR_REQUIRES, "InstallErrorCause"];
+  return name === "AggregateError"
+    ? { length: 2, requires: [...requires, "IterableToList", "CreateArrayFromList"] }
+    : { length: 1, requires };
+}
 /** (#8353) Error's static (§20.5.2.1): whether its argument has an [[ErrorData]]. */
 export const ERROR_IS_ERROR = "isError";
+/** (#8686) The accessor property of Error.prototype (the error-stack-accessor proposal), and its functions' ids. */
+export const ERROR_STACK = "stack";
+export const ERROR_STACK_GETTER_ID = `%get Error.prototype.${ERROR_STACK}%`;
+export const ERROR_STACK_SETTER_ID = `%set Error.prototype.${ERROR_STACK}%`;
+/**
+ * (#8686) The accessor functions whose algorithms only the program can run, by half: a [[Get]] or [[Set]] of the realm
+ * calls one through the program's dispatcher, whose built-in caller answers it.
+ */
+export const PROGRAM_ACCESSOR_HALVES: Readonly<Record<string, "get" | "set">> = {
+  [ERROR_STACK_GETTER_ID]: "get",
+  [ERROR_STACK_SETTER_ID]: "set",
+};
 /**
  * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
  * no Error family: the one table, which `BUILTIN_TYPE_TAGS` (`src/codegen/builtin-tags.ts`) reads too.

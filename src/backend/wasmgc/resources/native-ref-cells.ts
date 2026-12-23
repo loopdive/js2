@@ -5,6 +5,8 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import type { NativeSourceClosureRequirements } from "../../../ir/program/native-source-closure-requirements.js";
 import { preparedIrDataMismatch, freezePreparedIrValue } from "../../../ir/program/data.js";
+import type { NativeRefCellScalar } from "../../../ir/program/native-ref-cell-requirements.js";
+import { declaredTypesKey } from "./native-resource-declarations.js";
 import { createRefCellType, refCellTypeKey } from "../../../runtime/wasmgc/values/ref-cell-layouts.js";
 
 export interface NativeRefCellReservations {
@@ -20,7 +22,9 @@ const owners = new WeakMap<NativeRefCellReservations, Owner>();
 function fail(detail: string): never {
   throw new Error(`native ref cells: ${detail}`);
 }
-const key = (requirements: NativeSourceClosureRequirements, id: string): string => `${requirements.key}:ref-cell:${id}`;
+/** The brand of the field is in the key (#8584): the id, which the source census compares, leaves it out. */
+const key = (requirements: NativeSourceClosureRequirements, inner: NativeRefCellScalar): string =>
+  `${requirements.key}:ref-cell:${declaredTypesKey([inner])}`;
 
 /** Type reservation only. Canonical IR lowering still owns each allocation, read and mutation. */
 export function reserveNativeRefCells(
@@ -30,11 +34,11 @@ export function reserveNativeRefCells(
   if (tx.state !== "reserving") fail("cell types require the reserving phase");
   if (requirements.gaps.length) fail(requirements.gaps.map((row) => row.detail).join("; "));
   const description = freezePreparedIrValue(requirements.refCells) as NativeSourceClosureRequirements["refCells"];
-  tx.assertReservationKeysAvailable(description.map((row) => key(requirements, row.id)));
+  tx.assertReservationKeysAvailable(description.map((row) => key(requirements, row.inner)));
   const types = description.map((row) =>
     Object.freeze({
       id: row.id,
-      type: tx.reserveType(key(requirements, row.id), createRefCellType(row.id, structuredClone(row.inner))),
+      type: tx.reserveType(key(requirements, row.inner), createRefCellType(row.id, structuredClone(row.inner))),
     }),
   );
   const result = Object.freeze({ requirements, types: Object.freeze(types) });
@@ -62,7 +66,7 @@ export function requireNativeRefCells(
     fail("changed cell type population");
   for (const [index, row] of pack.types.entries()) {
     const expected = owner.description[index]!;
-    if (row.id !== expected.id || row.type.key !== key(expectedRequirements, expected.id))
+    if (row.id !== expected.id || row.type.key !== key(expectedRequirements, expected.inner))
       fail("changed cell type association");
     if (tx.state === "reserving") tx.assertTypeReservation(row.type);
     else if (tx.physicalIndex(row.type) !== row.type.typeIndex) fail("changed cell type coordinate");

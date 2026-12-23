@@ -9,10 +9,11 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { ITERATION_KINDS, type TypedArrayMethod } from "./builtin-prototype-keys.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayCallback, callbackMethod } from "./dynamic-array-callback.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
-import { arrayJoin } from "./dynamic-array-join.js";
+import { arrayAt } from "./dynamic-array-at.js";
+import { arrayJoin, elementsToLocaleString } from "./dynamic-array-join.js";
 import {
   arrayLength,
   requireInBounds,
@@ -32,8 +33,6 @@ import { typedArrayFilter, typedArrayMap, typedArraySlice, typedArraySubarray } 
 import { typedArrayCopyWithin, typedArraySet } from "./dynamic-typed-array-set.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { carried, numberConst } from "./dynamic-value-types.js";
-
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 
 /**
  * %TypedArray.prototype%.fill (§23.2.3.9): ToNumber of the value once, the relative start and end, (#8168) the
@@ -74,6 +73,7 @@ const validated = checked(validateTypedArray);
 const required = checked(requireTypedArray);
 
 const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
+  ["at", arrayAt(typedArrayElements)],
   ["copyWithin", validated("copyWithin", typedArrayCopyWithin)],
   ["every", arrayCallback("every", typedArrayElements)],
   ["fill", validated("fill", fill)],
@@ -94,6 +94,7 @@ const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
   ["some", arrayCallback("some", typedArrayElements)],
   ["sort", typedArraySort(typedArrayElements)],
   ["subarray", required("subarray", typedArraySubarray)],
+  ["toLocaleString", elementsToLocaleString(typedArrayElements)],
   ...ITERATION_KINDS.map((kind): [TypedArrayMethod, Algorithm] => [
     kind,
     arrayIteratorMethod(kind, typedArrayElements),

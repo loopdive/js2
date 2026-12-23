@@ -19,7 +19,7 @@
  */
 import { ts } from "../../ts-api.js";
 import { isNonReferenceName, isTypePosition, outermostParenthesized } from "../../shared/binding-writes.js";
-import { ownArgumentsObjectUse } from "../analysis/ast-scope.js";
+import { ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { isMetaPropertyName, isNewTargetMeta } from "../../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
@@ -28,6 +28,7 @@ import { classDefinitionExpressions, type ClassDefinitionExpression } from "./cl
 import { evaluatedKey, isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
+import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
 import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
@@ -218,8 +219,7 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
  * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), a `super` reference (its
- * [[HomeObject]] comes with the extends work, #7488), an `arguments` use (a member's frame takes no entry count, so
- * `arguments.length` is refused with the rest, `arguments-object.ts`), and a direct `eval` (a program with a literal
+ * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a sync generator method with a supported entry frame, and a direct `eval` (a program with a literal
  * eval site is refused above, so any other has no eval provider).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
@@ -227,7 +227,7 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   if (parameter) return parameter;
   const derived = derivedConstructorRefusal(member);
   if (derived) return derived;
-  if (ownArgumentsObjectUse(member) !== "none") return "an `arguments` use";
+  if (ownArgumentsObjectUse(member) !== "none" && !readsOwnArgumentsEntry(member)) return "an `arguments` use";
   if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
   return undefined;
 }
@@ -305,12 +305,9 @@ function derivedConstructorRefusal(member: ClassMemberDeclaration): string | und
   return undefined;
 }
 
-/** The realm's `Object`: the one built-in heritage whose [[Construct]] for a derived new.target is the new object. */
-const OBJECT_HERITAGE = "Object";
-
 /**
  * (#8167) A heritage the class value does not take: one that makes a function (the inventory owns it by the class),
- * a realm built-in other than `Object` (its instances are no ordinary objects), and a program that reads `new.target`,
+ * (#8441) a realm global whose object `super(…)` does not make, and a program that reads `new.target`,
  * which a parent's [[Construct]] would answer as itself (the construct record names the callee alone). `undefined`
  * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time.
  */
@@ -324,7 +321,8 @@ function heritageRefusal(
   if (anyNode(heritage, (child) => ts.isFunctionLike(child) || ts.isClassLike(child)))
     return "has a heritage that makes a function, which no unit lifts (#8167)";
   if (heritage.kind === ts.SyntaxKind.NullKeyword) return undefined;
-  if (ts.isIdentifier(heritage) && heritage.text !== OBJECT_HERITAGE) {
+  const ctor = ts.isIdentifier(heritage) ? realmConstructorId(heritage.text) : undefined;
+  if (ts.isIdentifier(heritage) && !(ctor && isHeritageConstructor(ctor))) {
     const declarations = checker.getSymbolAtLocation(heritage)?.declarations ?? [];
     if (declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile))
       return `extends the realm global \`${heritage.text}\`, whose instances the Prepared path does not make (#8167)`;

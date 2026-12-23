@@ -22,6 +22,7 @@ import { planNativeSourceClosureRequirements } from "../../src/ir/program/native
 import { deriveNativeVectorResourcePlan } from "../../src/ir/program/native-vector-resources.js";
 import { deriveNativeValueResourcePlan } from "../../src/ir/program/native-value-resources.js";
 import { reserveNativeVectorTypes } from "../../src/backend/wasmgc/resources/native-vectors.js";
+import { reserveNativeRefCells } from "../../src/backend/wasmgc/resources/native-ref-cells.js";
 import {
   beginNativeSourceClosureEmission,
   bindNativeSourceClosureUnits,
@@ -165,7 +166,6 @@ export function realmSourceFixture(displaced = false, decoded = false) {
   if (!requirements || requirements.units.length !== 2 || requirements.gaps.length)
     throw new Error("lost genuine source control population");
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: deriveNativeValueResourcePlan(program, projection, "native-string").anchor,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
@@ -174,7 +174,8 @@ export function realmSourceFixture(displaced = false, decoded = false) {
     target: "standalone",
   });
   const vectors = reserveNativeVectorTypes(f.tx, vectorPlan),
-    carriers = { vectors, vectorPlan, realmState: f.pack };
+    // `makeCaptured`'s closure shares its numeric parameter in a cell (`sharesCell`).
+    carriers = { vectors, vectorPlan, realmState: f.pack, refCells: reserveNativeRefCells(f.tx, requirements) };
   const source = beginNativeSourceClosureEmission(f.tx, requirements, carriers);
   return { ...f, program, projection, requirements, vectorPlan, vectors, carriers, source };
 }
@@ -205,6 +206,12 @@ export function realmSourceRuntime(displaced = false, decoded = false) {
     return { fn, slot, name };
   });
   const controls = reserveRealmAnchorControls(f);
+  // The realm's kernel makes a closure a function object (PR 7382). This module has none: the control takes the operands
+  // of that call and does nothing, so each closure keeps the state its allocation gave it.
+  const initFunction = tx.reserveFunction("control:init-function", "controlInitFunction", {
+    params: [ext, ext, f64, i32, i32],
+    results: [],
+  });
   const call = tx.reserveFunction("control:call", "controlCall", { params: [ext, f64], results: [f64] });
   const readers = requirements.shapes.map((shape) => {
     const actual = source.types.shapes.find((row) => row.id === shape.id)!;
@@ -228,7 +235,13 @@ export function realmSourceRuntime(displaced = false, decoded = false) {
         const slot = slots.get(ref.binding.unitId);
         if (slot) return slot.handle;
       }
+      if (ref.name === "js.object.init-function") return initFunction.handle;
       throw new Error("unexpected control callable " + ref.name);
+    },
+    // The name of the closure, an operand of that call.
+    emitStringConst(value) {
+      if (value === "captured" || value === "empty") return [{ op: "ref.null.eq" }];
+      throw new Error("unexpected source string " + value);
     },
     resolveGlobal() {
       throw new Error("unexpected source global");
@@ -244,6 +257,7 @@ export function realmSourceRuntime(displaced = false, decoded = false) {
     const fn = f.projection.prepared.functions.find((row) => row.unitId === id)!;
     fillPreparedPrimaryUnit(tx, fn, slot, signatures.get(id)!, resolver, "wasmgc", source);
   }
+  tx.fillFunction(initFunction, { locals: [], body: [] });
   const binding = source.types.closures.signatures[0]!.binding;
   tx.fillFunction(call, {
     locals: [],
