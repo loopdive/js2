@@ -91,3 +91,21 @@ A review with fresh context found no wrong behaviour. It found this unexplained 
 what its record holds, and a conversion in two functions; all are fixed. `ToTemporalDate` and `ToTemporalDateTime` keep
 their own steps: unlike the two partial dates, they differ in what a string and an object with slots give, and a shared
 form would need a function for each of these steps.
+
+### Landing order on the Prepared path
+
+Measured on 2026-12-23 on one local tree with the pull requests below: 95 of the first 95 sample files pass when compiled
+(103 are drawn, the rest is still running). A Temporal test file that is compiled with the library from source needs, on
+top of main:
+
+| Order | Pull request | Gives |
+| --- | --- | --- |
+| 1 | 8397, 8408, 8431 | BigInt literals and operators |
+| 2 | 8634, then 8471 with the branch `claude/ir-8433-one-storage-rule` | one rule for what a binding stores |
+| 3 | 8469, then #8656 | operators over operands the checker does not type, `BigInt(v)` of any value |
+| 4 | 8502, then 8513 | a local a closure shares, the loop's `let` per iteration |
+| 5 | 8520, 8525, 8484, 8536 | `splice`, `Math` calls beside a read with an unknown key, spread in `new`, shared built-in functions |
+| 6 | 8617 | `Object.getOwnPropertyDescriptors` |
+
+8502 waits for 8471, and Session C lands it with 8469. Which file needs which row was not measured one by one: the tree
+holds all of them.
