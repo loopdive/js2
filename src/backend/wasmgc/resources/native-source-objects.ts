@@ -136,6 +136,7 @@ import {
   readBuiltinRealmGlobal,
 } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
+  heldPrototype,
   nativeBuiltinFunctionOperands,
   nativeBuiltinFunctionSingletonBinding,
   nativeBuiltinFunctionSingletonBindings,
@@ -169,7 +170,6 @@ import {
   buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
-  nativeArrayPrototypeGlobal,
   nativePartialOwnKeyReceivers,
   nativeRealmOwnKeyListDefinition,
   type NativeRealmArrays,
@@ -404,7 +404,7 @@ function arrayOperation(kind: "read" | "pop" | "shift" | "push" | "index" | "fie
     if (kind !== "push") return buildArrayTail(operands, arrays.indexKey.handle, { kind });
     return buildArrayTail(operands, arrays.indexKey.handle, {
       kind,
-      arrayPrototype: nativeArrayPrototypeGlobal(operands.objects),
+      arrayPrototype: heldPrototype(operands.objects, "%Array.prototype%"),
       objectPrototype: operands.objectPrototype,
       defineData: operands.defineDataBody,
     });

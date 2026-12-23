@@ -94,7 +94,7 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
     buffer.method(["transfer", 0, ["ArrayBufferCopyAndDetach"]]),
     buffer.method(["transferToFixedLength", 0, ["ArrayBufferCopyAndDetach"]]),
   ],
-  "%DataView.prototype%": ["BigInt64", "BigUint64", "Float16"].flatMap((element) => [
+  "%DataView.prototype%": ["BigInt64", "BigUint64"].flatMap((element) => [
     dataView([`get${element}`, 1, ["GetViewValue"]]),
     dataView([`set${element}`, 2, ["SetViewValue"]]),
   ]),

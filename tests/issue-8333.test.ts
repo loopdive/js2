@@ -155,20 +155,18 @@ r.then(function (v) { print(log.join(",")); print(v); });`),
 );
 
 it(
-  "what the frame does not run yet is refused by name: a parameter binding that can throw, and for await",
+  "what the frame does not run yet is refused by name: a parameter binding that can throw",
   async () => {
     const bodies = await abortBodies(
       `var d = async function (a = 1) { return a; };
 var p = async function ({ a }) { return a; };
-var loop = async function (xs) { var s = ""; for await (var x of xs) s = s + x; return s; };
 var plain = async function (a, b) { return a; };
-d(); p({}); loop([]); plain();`,
+d(); p({}); plain();`,
       runnerOptions(),
     );
     const refused = (text: string) => bodies.filter((body) => body.includes(text));
     // A throw of the binding must reject the promise (§27.7.5.1), which an entry that binds before the frame cannot.
     expect(refused("an async function whose parameter binding can throw must reject its promise")).toHaveLength(2);
-    expect(refused("for await")).toHaveLength(1);
   },
   SLOW,
 );

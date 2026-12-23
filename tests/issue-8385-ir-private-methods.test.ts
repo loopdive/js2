@@ -4,6 +4,7 @@
 // objects, and an object lists the records of the classes that initialized it (`private-element-bodies.ts`): nothing the
 // program can reach. The initializer unit adds the record before the fields. Each compile takes seconds, so the
 // sub-checks are batched.
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
@@ -310,8 +311,42 @@ var out = [kinds.length, before, first, given, twice, C.has({}), C.has([1])].joi
   SLOW,
 );
 
+// (#8364, #8386) An async private method answers a promise, an async private generator its object; both read the class's
+// private names, also after they were suspended.
+it(
+  "async private methods and generators, instance, static and in a function's class",
+  async () =>
+    printsAsNode(`class C {
+  #v = 2; static #s = 5;
+  async #m(a) { this.#v++; var x = await a; return this.#v + x; }
+  static async #sm(a) { return (await a) + C.#s; }
+  async *#g(a) { this.#v = 7; yield this.#v; yield a; }
+  static async *#sg() { yield await C.#s; }
+  run() { return this.#m(3); }
+  gen() { return this.#g(9); }
+  static run() { return C.#sm(Promise.resolve(1)); }
+  static gen() { return this.#sg(); }
+  names() { return [this.#m.name, this.#m.length, this.#g.name, C.#sm.name, "prototype" in this.#m, "prototype" in this.#g].join(); }
+  async *#d() { yield* [1, 2]; for await (this.#v of this.#g(4)) yield this.#v; }
+  async all() { var r = []; for await (var x of this.#d()) r.push(x); return r.join(); }
+  static other(o) { try { return o.#m(); } catch (e) { return e.name; } }
+  write() { try { this.#m = 1; } catch (e) { return e.name; } }
+}
+function f(k) { return new (class { async #m() { await 0; return k; } async *#g() { yield k + 1; } a() { return this.#m(); } b() { return this.#g().next(); } })(); }
+print(new C().names()); print(C.other({})); print(new C().write());
+new C().run().then((v) => print("m " + v)); C.run().then((v) => print("sm " + v));
+var g = new C().gen();
+g.next().then((a) => print("g " + a.value)); g.next().then((a) => print("g " + a.value)); g.next().then((a) => print("g " + a.done));
+new C().all().then((v) => print("d " + v));
+C.gen().next().then((a) => print("sg " + a.value));
+f(3).a().then((v) => print("fm " + v)); f(4).b().then((a) => print("fg " + a.value));
+print("sync");`),
+  SLOW,
+);
+
 it.each([
-  ["an async private method", "class C { async #m() {} }\nnew C();", "has an async method"],
+  // (#8386) The rules of a public async method hold for a private one.
+  ["an async private method's pattern", "class C { async #m({ a }) {} }\nnew C();", "parameter binding can throw"],
   [
     "a private name in a computed key",
     "class C { #m() {} static [#m in {}] = 1; }",

@@ -23,7 +23,7 @@ import { propertyKeyFunctionName } from "../../shared/named-evaluation.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { newTargetContract } from "../functions/this-binding.js";
-import { isClassGeneratorMethod } from "../async/generator-selection.js";
+import { isClassFrameMethod } from "../async/generator-selection.js";
 import {
   emitSourceCallableObject,
   type FunctionValueHost,
@@ -86,22 +86,21 @@ export function isMemberClosure(node: ts.Node): node is ClassMemberDeclaration {
  * (a constructor's object result replaces the new object, `dynamicConstruct`), else none: the trampoline answers
  * `undefined`. A setter has no result whatever it returns: its lowering discards the value ([[Set]] ignores it).
  * (#7844) A constructor that reads `new.target` leads with it (`newTargetContract`). (#8124) A generator method leads
- * with its function object and answers its generator object. (#8167) A derived class's constructor leads with its
- * frame and always answers its completion value, which its trampoline completes (`derived-constructors.ts`).
+ * with its function object and answers its generator object, (#8364) an async method its promise. (#8167) A derived
+ * class's constructor leads with its frame and always answers its completion value, which its trampoline completes
+ * (`derived-constructors.ts`).
  */
 export function classMemberContract(member: ClassMemberDeclaration, lane: boolean): IrDirectCallSignature {
-  const generator = isClassGeneratorMethod(member);
+  const framed = isClassFrameMethod(member);
   const result =
-    generator ||
-    isDerivedConstructor(member) ||
-    (!ts.isSetAccessor(member) && irFunctionBodyReturnsValue(member.body!));
+    framed || isDerivedConstructor(member) || (!ts.isSetAccessor(member) && irFunctionBodyReturnsValue(member.body!));
   return {
     params: member.parameters.map(() => DYNAMIC),
     returnType: result ? DYNAMIC : null,
     ...newTargetContract(member, lane),
     ...derivedConstructorContract(member),
     ...classRecordContract(member, lane),
-    ...(generator && { leadingFunctionObject: true as const }),
+    ...(framed && { leadingFunctionObject: true as const }),
   };
 }
 

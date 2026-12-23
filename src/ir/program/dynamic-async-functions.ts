@@ -8,7 +8,7 @@
  * coroutine that completes resolves the promise with its return value; one that throws rejects it.
  */
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
-import { AWAIT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
+import { AWAIT_FUNCTIONS, type AbstractFunction } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -28,15 +28,24 @@ const STATE = Object.freeze({ coroutine: 0, resolve: 1, reject: 2 } as const);
 /** The mode an Await closure resumes its coroutine in: a fulfilment is the `await`'s value, a rejection its throw. */
 const CLOSURE_MODE = Object.freeze({ awaitFulfilled: RESUME_MODE.next, awaitRejected: RESUME_MODE.throw } as const);
 
+/** A closure an Await reacts with: the anonymous built-in and the state it is bound over. */
+export type AwaitReaction = readonly [kind: AbstractFunction, state: readonly IrValueId[]];
+
 /**
- * Await(`value`) of the suspended coroutine of `state` (§27.7.5.3 steps 2-9): a throw of PromiseResolve (a
- * `constructor` getter's) is the `await`'s.
+ * Await(`value`) (§27.7.5.3 steps 2-9), reacting with the closures `fulfilled` and `rejected`: a throw of PromiseResolve
+ * (a `constructor` getter's) is the `await`'s.
  */
-function awaitValue(b: ObjectStaticBuilders, instr: IrInstr, state: IrValueId, value: IrValueId): IrInstr[] {
+export function awaitValue(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  fulfilled: AwaitReaction,
+  rejected: AwaitReaction,
+): IrInstr[] {
   const [ctor, promise, promiseState, absent, onFulfilled, onRejected, reaction] = Array.from({ length: 7 }, b.fresh);
   return [
-    ...promiseFunction(b, instr, AWAIT_FUNCTIONS.awaitFulfilled, [state], onFulfilled),
-    ...promiseFunction(b, instr, AWAIT_FUNCTIONS.awaitRejected, [state], onRejected),
+    ...promiseFunction(b, instr, ...fulfilled, onFulfilled),
+    ...promiseFunction(b, instr, ...rejected, onRejected),
     attempt(
       b,
       "await promise error",
@@ -72,7 +81,17 @@ function resume(b: ObjectStaticBuilders, instr: IrInstr, state: IrValueId, mode:
       [
         ...b.selectorCall("js.object.generator-resume", [coroutine!.value, sent], mode, value),
         realmCall("js.object.generator-done", [coroutine!.value], done),
-        statementIf(done, callWith(b, instr, resolve!.value, value), awaitValue(b, instr, state, value)),
+        statementIf(
+          done,
+          callWith(b, instr, resolve!.value, value),
+          awaitValue(
+            b,
+            instr,
+            value,
+            [AWAIT_FUNCTIONS.awaitFulfilled, [state]],
+            [AWAIT_FUNCTIONS.awaitRejected, [state]],
+          ),
+        ),
       ],
       (error) => callWith(b, instr, reject!.value, error),
     ),
