@@ -36,8 +36,8 @@ reason is not reported.
 ## Cause
 
 These algorithms read with `getNamed` (`src/ir/program/dynamic-realm-calls.ts`), a [[Get]] of an ordinary object.
-#8602 brought `getNamedOf` (`src/ir/program/dynamic-object-operations.ts`), which runs a proxy's `get` trap, and uses it
-in `bind` alone.
+#8602 brought `getNamedOf` (`src/ir/program/dynamic-object-operations.ts`), which runs a proxy's `get` trap. Several
+built-ins use it since, such as `bind`, the Promise functions and the array-likes; these three do not.
 
 ## Acceptance
 
