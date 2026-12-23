@@ -84,7 +84,7 @@ describe("#8381 one source on both backends", () => {
   it.each([
     ["concatenation", `const s = n > 1 ? "x" : "y"; return (s + "abc").length;`, /string\.concat/],
     ["charCodeAt", `return "abc".charCodeAt(n);`, /charCodeAt/],
-    ["an object", `const o = { x: n }; return o.x;`, /\.x/],
+    ["an object", `const o = { x: n }; return o.x;`, /js\.number\.unbox/],
     ["an array", `const a = [n]; return a[0];`, /array literal/],
   ])("linear refuses %s", async (_name, body, reason) => {
     const result = await compileFor("linear", `export function f(n: number): number { ${body} }`);
