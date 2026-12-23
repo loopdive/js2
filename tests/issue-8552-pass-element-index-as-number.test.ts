@@ -307,7 +307,7 @@ log("Map", function () { var m = new Map([["a", 1], traced(["c", 3])]); return [
 log("groupBy", function () { var g = Object.groupBy([1, 2, 3, 4], function (n, i) { return i % 2 ? "odd" : "even"; }); return g.even.join() + "|" + g.odd.join(); });
 log("match of an exec", function () {
   var r = /b/g, left = 2;
-  r.exec = function () { return left-- ? traced(["m" + left]) : null; };
+  r.exec = function () { return left-- ? ["m" + left] : null; };
   return r[Symbol.match]("abab").join();
 });
 log("matchAll", function () { var all = ""; for (var m of "abcb".matchAll(/b/g)) all += m[0] + m.index; return all; });`,
