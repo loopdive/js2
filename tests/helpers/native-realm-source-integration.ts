@@ -31,7 +31,7 @@ import {
   requireCompletedNativeSourceClosures,
 } from "../../src/ir/prepared-program/program-native-invocation.js";
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
-import { WasmGcEmitter } from "../../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../../src/ir/backend/neutral-emitter.js";
 import { emitBinary } from "../../src/emit/binary.js";
 import { IrFunctionBuilder } from "../../src/ir/builder.js";
 import { irIntrinsicFuncRef } from "../../src/ir/core/callable-bindings.js";
@@ -48,10 +48,13 @@ export const REALM_CALL_SOURCE = `export function run(): number {
 export const REALM_NO_SOURCE = `export function run(): number { return Number({}); }`;
 export const REALM_THROW_SOURCE = `export function run(message: string): number {
   const object = { get value(): number { throw message; } };
-  return object.value;
+  return Number(object.value);
 }`;
 /** Constructed typed-IR backend control. This does not attest frontend admission of Object.create. */
-export function prepareBackendRealmProgram(): PreparedIrProgram {
+/** A program of `operations` alone: `js.object.create-null`, or a number, the selector of a `js.object.intrinsic`. */
+export function prepareBackendRealmProgram(
+  operations: readonly ("js.object.create-null" | number)[] = ["js.object.create-null"],
+): PreparedIrProgram {
   const { packet } = sourcePacket({ "./entry.ts": "export function run(): number { return 7; }" });
   const original = packet.ir.functions.find((row) => row.name === "run")!;
   const builder = new IrFunctionBuilder(
@@ -60,7 +63,12 @@ export function prepareBackendRealmProgram(): PreparedIrProgram {
     original.exported,
   );
   builder.openBlock();
-  builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], { kind: "val", val: { kind: "externref" } });
+  for (const operation of operations) {
+    const selects = typeof operation === "number";
+    const args = selects ? [builder.emitConst({ kind: "i32", value: operation }, { kind: "val", val: i32 })] : [];
+    const target = irIntrinsicFuncRef(selects ? "js.object.intrinsic" : operation);
+    builder.emitCall(target, args, { kind: "val", val: ext });
+  }
   const result = builder.emitConst({ kind: "f64", value: 7 }, { kind: "val", val: { kind: "f64" } });
   builder.terminate({ kind: "return", values: [result] });
   const fn = builder.finish();
@@ -323,7 +331,7 @@ export function realmRuntime(f: RealmFixture, getter: "number" | "throw" | undef
         : shape.captures[0]?.kind !== "string")
     )
       throw Error("control lacks its actual canonical source capture");
-    const emitter = new WasmGcEmitter(resolver),
+    const emitter = new NeutralEmitter(resolver),
       body: Instr[] = [];
     emitter.emitFuncRef(f.slots.get(use.liftedUnitId)!.handle, body);
     emitter.emitClosureArityOperand(0, body);
