@@ -47,7 +47,7 @@ import {
   ITERATOR_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
-import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, STRING, carried, nullConst } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
@@ -228,10 +228,7 @@ export function symbolOf(
     {
       absent: (r) => {
         const none = b.fresh();
-        return [
-          { kind: "const", value: { kind: "null", ty: CARRIER }, result: none, resultType: CARRIER },
-          create(none, r),
-        ];
+        return [nullConst(none), create(none, r)];
       },
       present: (value) => (r) => {
         const [text, held] = [b.fresh(), b.fresh()];

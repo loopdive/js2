@@ -26,6 +26,8 @@ import {
   ITERATOR_OBJECT_FAMILIES,
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECTS,
+  LAZY_ITERATOR_OBJECTS,
+  lazyIteratorPrototypeId,
   ITERATOR_PROTOTYPE_ID,
   REALM_BRAND,
   TYPED_ARRAY_PROTOTYPE_ID,
@@ -78,6 +80,7 @@ const ITERATOR_TAGS: readonly (readonly [family: RealmFamily, id: string, tag: s
   ...ITERATOR_OBJECT_KINDS.map(
     (kind) => [ITERATOR_OBJECT_FAMILIES[kind], iteratorPrototypeId(kind), ITERATOR_OBJECTS[kind].tag] as const,
   ),
+  ["lazyIterator", lazyIteratorPrototypeId("helper"), LAZY_ITERATOR_OBJECTS.helper.tag],
 ];
 
 /** The tag of `value` (Object.prototype.toString's algorithm, called with `value` as `this`) into `result`. */

@@ -2,13 +2,24 @@
 /**
  * (#8358) §27.1.3-4: %Iterator% with its statics, and %IteratorPrototype%'s helpers and accessor properties, which the
  * catalog's rows (`native-realm-catalog.ts`, `generatorRows`) read. {@link EAGER_ITERATOR_HELPERS} have their algorithms
- * (`dynamic-iterator-helpers.ts`); a call of any other function here but a getter is the realm's run-time abort.
+ * (`dynamic-iterator-helpers.ts`), as {@link HELPER_OBJECT_KINDS} do; a call of any other function here but a getter is
+ * the realm's run-time abort.
  */
 import type { RealmMethod as Member } from "./realm-method.js";
 
 /** %Iterator%, `constructor` of %IteratorPrototype%. */
 export const ITERATOR_ID = "%Iterator%";
-export const ITERATOR_STATICS: readonly Member[] = [["from", 1, ["GetIteratorFlattenable", "OrdinaryHasInstance"]]];
+export const ITERATOR_STATICS: readonly Member[] = [
+  ["from", 1, ["GetIteratorFlattenable", "OrdinaryHasInstance"]],
+  ["concat", 0, ["GetMethod", "GetIteratorDirect"]],
+];
+
+/**
+ * (#8361) What makes an iterator helper object (`dynamic-lazy-iterators.ts`), by the name of the method; a kind's index
+ * is its selector.
+ */
+export const HELPER_OBJECT_KINDS = ["concat"] as const;
+export type HelperObjectKind = (typeof HELPER_OBJECT_KINDS)[number];
 
 /** The helpers that consume their iterator before they answer. */
 export const EAGER_ITERATOR_HELPERS = ["every", "find", "forEach", "reduce", "some", "toArray"] as const;
