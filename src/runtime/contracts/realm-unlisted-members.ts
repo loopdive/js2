@@ -10,7 +10,6 @@ import {
   accessor,
   callable,
   data,
-  legacyProperty,
   realmMethodId,
   reference,
   symbolKeyed,
@@ -82,8 +81,6 @@ const unscopables: UnlistedMembers = {
 
 const dataView = method("DataView.prototype");
 const buffer = { method: method("ArrayBuffer.prototype"), getter: getter("ArrayBuffer.prototype") };
-const regexpSymbol = symbolMethod("RegExp.prototype");
-const compile = method("RegExp.prototype")(["compile", 2, ["RegExpInitialize"]]);
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%Array%": [method("Array")(["fromAsync", 1, ["GetIterator", "Await"]])],
   "%Array.prototype%": [unscopables],
@@ -101,13 +98,6 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
   "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],
   "%RegExp%": [method("RegExp")(["escape", 1, ["EncodeForRegExpEscape"]])],
-  "%RegExp.prototype%": [
-    { ...compile, properties: compile.properties.map(legacyProperty) },
-    regexpSymbol("match", 1, ["RegExpExec"]),
-    regexpSymbol("matchAll", 1, ["SpeciesConstructor", "CreateRegExpStringIterator"]),
-    regexpSymbol("replace", 2, ["RegExpExec", "GetSubstitution"]),
-    regexpSymbol("search", 1, ["RegExpExec"]),
-  ],
   "%Symbol.prototype%": [symbolMethod("Symbol.prototype", false)("toPrimitive", 1, ["ThisSymbolValue"])],
 };
 
