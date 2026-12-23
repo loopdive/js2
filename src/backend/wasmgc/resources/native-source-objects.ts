@@ -95,12 +95,11 @@ import {
   buildOrdinaryFourCopies,
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
 import {
-  buildElementRead,
   buildFieldRead,
   buildFieldTailRead,
   buildPop,
   buildPush,
-} from "../../../runtime/wasmgc/values/array-tail-read-body.js";
+} from "../../../runtime/wasmgc/values/one-step-access-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import { denseArrayOperations, type NativeDenseArrays } from "./native-dense-arrays.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
@@ -829,15 +828,14 @@ const ROWS = {
   "js.object.string-split": {
     signature: { params: [EXTERNREF, EXTERNREF, F64], results: [EXTERNREF] },
     own: [{ name: "split-index-of", ...STRING_INDEX_OF, servedAs: "js.object.string-index-of" }],
-    body: ({ kernel, flatten, arrays, descriptors }, tx, _records, [indexOf]) => {
-      if (!arrays?.indexKey || indexOf === undefined) fail("missing String split operands");
+    body: ({ kernel, flatten, arrays }, tx, _records, [indexOf]) => {
+      if (!arrays || indexOf === undefined) fail("missing String split operands");
       return buildStringSplitDefinition(
         {
           strings: stringLayout(tx, kernel),
           flatten: flatten.flatten.handle,
           createArray: arrays.create.handle,
-          indexKey: arrays.indexKey.handle,
-          defineData: descriptors.defineData.handle,
+          arrays: denseArrayOperations(arrays.dense),
         },
         { indexOf },
       );
@@ -1099,7 +1097,6 @@ const ROWS = {
   "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>
     buildFieldTailRead(operands(), types),
   ),
-  "js.object.try-array-index-read": arrayOperation([EXTERNREF, F64], ({ types }) => buildElementRead(types)),
   "js.object.try-element-field-read": arrayOperation([EXTERNREF, EXTERNREF], (_, operands) =>
     buildFieldRead(operands()),
   ),

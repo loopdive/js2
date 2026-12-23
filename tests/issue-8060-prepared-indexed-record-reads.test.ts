@@ -101,18 +101,8 @@ function witness(row) {
 }
 `;
 
-// Every key exists. An out-of-range key must miss even when the ordinary
-// property has its own data descriptor. Distinct values expose truncation.
-const indices = [
-  ["0", true],
-  ["-0", true],
-  ["1", true],
-  ["0.5", false],
-  ["-1", false],
-  ["NaN", false],
-  ["4294967294", true],
-  ["4294967295", false],
-] as const;
+// Every key exists, those that are no index too. Distinct values expose truncation.
+const keys = ["0", "-0", "1", "0.5", "-1", "NaN", "4294967294", "4294967295"];
 
 const numbers = `
 function pick(a, start, count) {
@@ -138,14 +128,8 @@ function witness(start) {
 
 function instrument(captured: WasmModule, compact: boolean) {
   const mod = structuredClone(captured);
-  const index = mod.functions.find((fn) => fn.name.endsWith("js.object.try-array-index-read"));
   const field = mod.functions.find((fn) => fn.name.endsWith("js.object.try-element-field-read"));
-  if (!index || !field) throw new Error("Missing indexed or element field probe");
-  const success = index.body.find((op) => op.op === "block" && op.body.at(-1)?.op === "return");
-  if (success?.op !== "block" || index.body.at(-1)?.op !== "ref.null.eq") throw new Error("Missing probe exits");
-
-  success.body.splice(-1, 0, ...counter(mod, "hit"));
-  index.body.splice(-1, 0, ...counter(mod, "miss"));
+  if (!field) throw new Error("Missing element field probe");
   if (compact) {
     // All-fallback execution agrees with Node too. Require actual reads of compact value slots.
     const record = indexPhysicalTypes(mod.types).entries.find((t) => t.definition.name === "$CompactRecord");
@@ -201,7 +185,7 @@ async function checkRows(subject: string, cases: readonly string[], compact: boo
     if (!captured) throw new Error("Missing Wasm emission");
 
     const observed = instrument(captured, compact);
-    const counters = compact ? ["hit", "loads"] : ["hit", "miss", "small", "boxed"];
+    const counters = compact ? ["loads"] : ["small", "boxed"];
     for (const [i, key] of cases.entries()) {
       const expected = runInNewContext('"use strict";\n' + subject + "\n" + calls[i] + ";");
       for (const wasm of [binary, observed]) {
@@ -215,10 +199,7 @@ async function checkRows(subject: string, cases: readonly string[], compact: boo
         const delta = counters.map((name, j) => count(name) - before[j]!);
         if (compact) {
           if (i === 0) for (const value of delta) expect(value, key).toBeGreaterThan(0);
-        } else {
-          const valid = indices[i]![1];
-          expect(delta, key).toEqual([Number(valid), Number(!valid), Number(key !== "1"), Number(key === "1")]);
-        }
+        } else expect(delta, key).toEqual([Number(key !== "1"), Number(key === "1")]);
       }
     }
   } finally {
@@ -226,18 +207,9 @@ async function checkRows(subject: string, cases: readonly string[], compact: boo
   }
 }
 
+it("resumes each element field read on the evaluated receiver", () => checkRows(records, mutations, true), 120_000);
 it(
-  "resumes each indexed or element field read on the evaluated receiver",
-  () => checkRows(records, mutations, true),
-  120_000,
-);
-it(
-  "checks exact array indices and keeps numeric field reads unboxed without a constructor",
-  () =>
-    checkRows(
-      numbers,
-      indices.map(([key]) => key),
-      false,
-    ),
+  "reads elements by exact keys and keeps numeric field reads unboxed without a constructor",
+  () => checkRows(numbers, keys, false),
   120_000,
 );

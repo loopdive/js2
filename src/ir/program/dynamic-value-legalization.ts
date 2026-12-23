@@ -201,13 +201,13 @@ function valueUses(
   }
   // Only a profitability filter. Every probe checks the actual receiver,
   // index and descriptor again, including after callbacks and loop backedges.
-  const loopIndex = (key: IrValueId): IrValueId | undefined => {
+  const holdsArrays = holdsFamily(program, "array");
+  const isLoopIndex = (key: IrValueId): boolean => {
     const value = boxedNumber(key);
     const read = value === undefined ? undefined : definitions.get(value);
-    return read?.kind === "slot.read" && updatedSlots.has(read.slotIndex) ? value : undefined;
+    return holdsArrays && read?.kind === "slot.read" && updatedSlots.has(read.slotIndex);
   };
-  const indexOf = updatedSlots.size && holdsFamily(program, "array") ? loopIndex : undefined;
-  return { useCounts, sourceEntries, guardSourceEntries, indexOf };
+  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex };
 }
 
 /** The front end's helper calls whose algorithm one module writes with the legalization's builders, by symbol. */
@@ -373,7 +373,12 @@ export function legalizeDynamicValues(
     memberAccess,
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
-  const { useCounts, sourceEntries, guardSourceEntries, indexOf } = valueUses(fn, definitions, program, boxedNumber);
+  const { useCounts, sourceEntries, guardSourceEntries, isLoopIndex } = valueUses(
+    fn,
+    definitions,
+    program,
+    boxedNumber,
+  );
   const typeofs = typeofComparisons(fn, useCounts);
   /**
    * The carrier value of `kind` an entry (a box to the dynamic value, (#7354 Fa) the function-value projection) builds
@@ -572,7 +577,7 @@ export function legalizeDynamicValues(
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
     program.ownDataGroups
-      ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters, indexOf)
+      ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters, isLoopIndex)
       : run.flatMap(lower);
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, lowerRun);

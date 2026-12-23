@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * One-step reads and writes that need no property search on a dense array (`dense-array-bodies.ts`). Each answers null
- * where it does not apply, before it has changed anything, and the caller goes the ordinary way.
+ * Reads and writes in one step, for the simplest objects alone: an own data property of an ordinary object, and the end
+ * of a dense array without a hole there (`dense-array-bodies.ts`). Each answers null where it does not apply, before it
+ * has changed anything, and the caller goes the ordinary way. `index-operation-bodies.ts` reads an element at an index.
  */
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -118,34 +119,6 @@ export function buildFieldTailRead(d: ObjectOperands, arrays: DenseArrayTypes): 
 }
 
 const receiver: NeutralInstr[] = [get(0), { op: "value.to_object" }];
-
-/** `(array, index: f64) -> element`. */
-export function buildElementRead(d: DenseArrayTypes): Definition {
-  const { at, locals } = denseLocals(d, 2);
-  const index = at.elements + 1;
-  return {
-    locals: [...locals, { name: "index", type: { kind: "i32" } }],
-    body: orNull([
-      ...requireDense(d, receiver, at),
-      // Saturation cannot trap. Only an integer survives the round trip, and either zero means "0".
-      get(1),
-      { op: "i32.trunc_sat_f64_u" },
-      tee(index),
-      { op: "f64.convert_i32_u" },
-      get(1),
-      { op: "f64.ne" },
-      miss,
-      get(index),
-      get(at.array),
-      denseArrayField(d, "size"),
-      { op: "i32.ge_u" },
-      miss,
-      get(at.elements),
-      get(index),
-      { op: "sequence.get", type: d.elementsTypeIdx },
-    ]),
-  };
-}
 
 /** `(array) -> element`: Array.prototype.pop. A null element is a miss, as the answer could not tell it from one. */
 export function buildPop(d: DenseArrayTypes): Definition {

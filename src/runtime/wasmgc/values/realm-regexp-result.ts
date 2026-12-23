@@ -7,6 +7,7 @@
  */
 import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { appendToFreshArray, type FreshArrayAppend } from "./dense-array-bodies.js";
 import {
   counterLoopInstrs,
   i32Const as int,
@@ -25,10 +26,10 @@ export interface RegExpResultOperands extends Omit<RegExpBuiltinExecOperands, "s
   readonly undefinedValue: readonly NeutralInstr[];
   readonly key: (text: string) => readonly NeutralInstr[];
   readonly boxNumber: FuncHandle;
-  /** The realm's ArrayCreate `(f64) -> array`, its array define and its index key `(i32) -> key`. */
+  /** The realm's ArrayCreate `(f64) -> array` and its array define. */
   readonly createArray: FuncHandle;
   readonly defineArray: FuncHandle;
-  readonly indexKey: FuncHandle;
+  readonly arrays: FreshArrayAppend;
   readonly createNull: FuncHandle;
   readonly defineData: FuncHandle;
   readonly units: number;
@@ -97,7 +98,7 @@ export function regExpExecResult(
         ...counterLoopInstrs({
           i: group,
           bound: groups(),
-          body: define([get(group), { op: "call", funcIdx: d.indexKey }], capture),
+          body: appendToFreshArray(d.arrays, [get(array)], structuredClone(capture)),
         }),
         ...define(d.key("index"), [
           get(captures),

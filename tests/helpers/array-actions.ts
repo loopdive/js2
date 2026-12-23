@@ -134,17 +134,17 @@ const UNUSUAL: Actions = {
     const length = a.length, at = m % 2 ? 4294967294 : 1000000; a[at] = n;
     result = [a.length, a[at], Object.keys(a).length, a[at + 1]]; a.length = length;`,
   getter: `
-    const held = value(n); Object.defineProperty(a, m % (a.length + 2),
+    state.accessor = true; const held = value(n); Object.defineProperty(a, m % (a.length + 2),
     { get: function () { return held; }, enumerable: true, configurable: true });`,
   getterChange: `
-    Object.defineProperty(a, 0, { get: function () { a.length = 1; return n; }, enumerable: true,
+    state.accessor = true; Object.defineProperty(a, 0, { get: function () { a.length = 1; return n; }, enumerable: true,
     configurable: true });`,
   setter: `
-    Object.defineProperty(a, m % (a.length + 2),
+    state.accessor = true; Object.defineProperty(a, m % (a.length + 2),
     { get: function () { return n; }, set: function (each) { state.set = each; }, enumerable: true,
     configurable: true });`,
   setterOnly: `
-    Object.defineProperty(a, m % (a.length + 1),
+    state.accessor = true; Object.defineProperty(a, m % (a.length + 1),
     { set: function (each) { state.set = each; }, enumerable: true, configurable: true });`,
   redefine: `Object.defineProperty(a, m % (a.length + 2), { value: value(n) });`,
   readOnly: `
@@ -157,10 +157,10 @@ const UNUSUAL: Actions = {
     Object.defineProperty(a, m % (a.length + 2), { value: n, writable: true, enumerable: true, configurable: true });`,
   defineLength: `Object.defineProperty(a, "length", { value: m % (a.length + 2) });`,
   lockLength: `Object.defineProperty(a, "length", { writable: false });`,
-  freeze: `if (a.length) result = Object.freeze(a) === a;`,
-  seal: `if (a.length) result = Object.seal(a) === a;`,
-  preventExtensions: `if (a.length) result = Object.preventExtensions(a) === a;`,
-  isFrozen: `if (a.length) result = [Object.isFrozen(a), Object.isSealed(a), Object.isExtensible(a)];`,
+  freeze: `if (holdsData(a)) result = Object.freeze(a) === a;`,
+  seal: `if (holdsData(a)) result = Object.seal(a) === a;`,
+  preventExtensions: `if (holdsData(a)) result = Object.preventExtensions(a) === a;`,
+  isFrozen: `if (holdsData(a)) result = [Object.isFrozen(a), Object.isSealed(a), Object.isExtensible(a)];`,
   child: `state.child = Object.create(a);`,
   childWrite: `state.child[m % 5] = value(n);`,
   childLength: `state.child.length = m % 5;`,
@@ -191,13 +191,17 @@ const oneOf = (statements: readonly string[]): string =>
 /** What the bodies call, `kinds` being the ways `change` changes an array. */
 const helpers = (kinds: readonly string[]): string => `
   let first = [1, 2, 3], second = ["x", "y"], third = [];
-  const state = { last: undefined, set: undefined, key: undefined, child: {} };
+  const state = { last: undefined, set: undefined, key: undefined, accessor: false, child: {} };
   function put(n, a) { if (n % 3 === 0) first = a; else if (n % 3 === 1) second = a; else third = a; }
   function pick(n) {
     const a = n % 3 === 0 ? first : n % 3 === 1 ? second : third;
     if (a.length < 40) return a;
     put(n, [1, 2, 3]);
     return n % 3 === 0 ? first : n % 3 === 1 ? second : third;
+  }
+  function holdsData(a) {
+    if (!state.accessor) for (let i = 0; i < a.length && i < 40; i++) if (i in a) return true;
+    return false;
   }
   function numbers(m) { return m % 2 ? [5, 3, 9, 1, 7, 2, 8, m] : [2.5, -0, m, 0, -1, 2147483648]; }
   function callable() {}
@@ -283,10 +287,10 @@ const ORDINARY_CHANGES = [
 const UNUSUAL_CHANGES = [
   "delete a[1];",
   "delete a[a.length - 1];",
-  "if (a.length) Object.freeze(a);",
+  "if (holdsData(a)) Object.freeze(a);",
   "a.length = a.length + 2;",
   "a[a.length + 1] = m;",
-  "Object.defineProperty(a, 2, { get: function () { return m; }, configurable: true });",
+  "state.accessor = true; Object.defineProperty(a, 2, { get: function () { return m; }, configurable: true });",
 ];
 
 /** No plain "push": where the source names a built-in outside of a call, the compiler takes it for a use as a value. */

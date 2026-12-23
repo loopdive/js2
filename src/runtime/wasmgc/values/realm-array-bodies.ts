@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7354 A1) The realm's Array exotic object (§10.4.2): an ordinary object of the realm carrying the `arrayExotic`
- * brand of its flags, whose index properties and `length` are ordinary own data properties of its property map. Every
- * get, has, own-key walk and descriptor read is therefore the ordinary object's; only [[DefineOwnProperty]] differs
- * (§10.4.2.1), and it is the one function {@link buildArrayDefineDefinition}, which every realm define of an array
- * goes through: the descriptor pack's boundary defines (DefinePropertyOrThrow: the array and object literals,
- * `Object.defineProperty` / `defineProperties` / `create`) and OrdinarySet (`js.object.set`, which answers its
- * boolean). The kernel's own seeding defines (a function's `length` / `name`, a family object's properties) never target
- * an array but %Array.prototype%, whose own `length` they create.
+ * brand of its flags, whose `length` is an own data property of its property map. (#8536) Its elements lie in a sequence
+ * as long as the array is dense (`dense-array-bodies.ts`), and are own properties of the map from then on. Every get,
+ * has, own-key walk and descriptor read is the ordinary object's; only [[DefineOwnProperty]] differs (§10.4.2.1), and it
+ * is the one function {@link buildArrayDefineDefinition}, which every realm define of an array goes through: the
+ * descriptor pack's boundary defines (DefinePropertyOrThrow: `Object.defineProperty` / `defineProperties` / `create`) and
+ * OrdinarySet (`js.object.set`, which answers its boolean). Only what the runtime itself makes and no program has seen
+ * yet is filled without it (`appendToFreshArray`). The kernel's own seeding defines (a function's `length` / `name`, a
+ * family object's properties) never target an array but %Array.prototype%, whose own `length` they create.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { objectLength, type LengthConversion } from "./realm-array-length.js";
@@ -16,8 +17,10 @@ import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instr
 import { ifEmpty } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
 import {
+  appendToFreshArray,
   denseArrayField,
   type DenseArrayTypes,
+  type FreshArrayAppend,
   denseLocals,
   LARGEST_DENSE_LENGTH,
   newArray,
@@ -155,8 +158,7 @@ export function createArrayDataProperty(
 export function buildOwnKeyListDefinition(
   d: OwnKeyWalkOperands & {
     readonly createArray: FuncHandle;
-    readonly defineArray: FuncHandle;
-    readonly indexKey: FuncHandle;
+    readonly arrays: FreshArrayAppend;
     readonly anyStrTypeIdx: number;
     readonly sameValue: FuncHandle;
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
@@ -164,15 +166,9 @@ export function buildOwnKeyListDefinition(
     readonly keys: "strings" | "enumerable-strings" | "all";
   },
 ): Definition {
-  const [keys, array, index, key, outputIndex, word] = [1, 2, 3, 4, 5, 6];
+  const [keys, array, index, key, word] = [1, 2, 3, 4, 5];
   const enumerableOnly = d.keys === "enumerable-strings";
-  const append: NeutralInstr[] = [
-    ...createArrayDataProperty(d.defineArray, [get(array)], [get(outputIndex), call(d.indexKey)], [get(key)]),
-    get(outputIndex),
-    i32(1),
-    { op: "i32.add" },
-    set(outputIndex),
-  ];
+  const append = appendToFreshArray(d.arrays, [get(array)], [get(key)]);
   const enumerable: NeutralInstr[] = [
     get(word),
     i32(flags.enumerable),
@@ -185,7 +181,6 @@ export function buildOwnKeyListDefinition(
       { name: "array", type: { kind: "externref" } },
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
-      { name: "outputIndex", type: { kind: "i32" } },
       ...(enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
     ],
     body: [
@@ -283,7 +278,7 @@ const defineLength = (
   { op: "drop" },
 ];
 
-/** The define has an answer without the table where the array is dense and the property an element or the next one. */
+/** The define has an answer without the table where the array is dense and the property its next element. */
 const defineElement = (d: RealmArrayOperands): NeutralInstr => ({
   op: "block",
   blockType: empty,
@@ -293,53 +288,23 @@ const defineElement = (d: RealmArrayOperands): NeutralInstr => ({
     get(L.array),
     denseArrayField(d.dense, "size"),
     { op: "i64.extend_i32_u" },
+    { op: "i64.eq" },
+    get(L.index),
+    { op: "i64.const", value: BigInt(LARGEST_DENSE_LENGTH) },
     { op: "i64.lt_u" },
-    {
-      op: "if",
-      blockType: empty,
-      then: [
-        // A value alone keeps the attributes, and an element has them all.
-        get(L.word),
-        f64(FULL_DATA_DESCRIPTOR),
-        { op: "f64.eq" },
-        get(L.word),
-        f64(flags.hasValue),
-        { op: "f64.eq" },
-        { op: "i32.or" },
-        ifEmpty<NeutralInstr>([
-          get(L.elements),
-          get(L.index),
-          { op: "i32.wrap_i64" },
-          get(L.value),
-          { op: "sequence.set", type: d.dense.elementsTypeIdx },
-          i32(1),
-          { op: "return" },
-        ]),
-      ],
-      else: [
-        get(L.index),
-        get(L.array),
-        denseArrayField(d.dense, "size"),
-        { op: "i64.extend_i32_u" },
-        { op: "i64.eq" },
-        get(L.index),
-        { op: "i64.const", value: BigInt(LARGEST_DENSE_LENGTH) },
-        { op: "i64.lt_u" },
-        { op: "i32.and" },
-        get(L.word),
-        f64(FULL_DATA_DESCRIPTOR),
-        { op: "f64.eq" },
-        { op: "i32.and" },
-        ifEmpty<NeutralInstr>([
-          get(L.array),
-          { op: "object.non_null" },
-          get(L.value),
-          call(d.dense.append),
-          i32(1),
-          { op: "return" },
-        ]),
-      ],
-    },
+    { op: "i32.and" },
+    get(L.word),
+    f64(FULL_DATA_DESCRIPTOR),
+    { op: "f64.eq" },
+    { op: "i32.and" },
+    ifEmpty<NeutralInstr>([
+      get(L.array),
+      { op: "object.non_null" },
+      get(L.value),
+      call(d.dense.append),
+      i32(1),
+      { op: "return" },
+    ]),
     get(L.obj),
     call(d.dense.expose),
   ],
