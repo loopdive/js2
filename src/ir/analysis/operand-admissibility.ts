@@ -290,19 +290,20 @@ function isRelationalOperator(op: ts.SyntaxKind): boolean {
   );
 }
 
-/** `- * / %` — pure ToNumber operators (§13.7, §13.8.2). */
+/** `- * / % **` — pure ToNumber operators (§13.6, §13.7, §13.8.2). */
 function isNumericArithmeticOperator(op: ts.SyntaxKind): boolean {
   return (
     op === ts.SyntaxKind.MinusToken ||
     op === ts.SyntaxKind.AsteriskToken ||
     op === ts.SyntaxKind.SlashToken ||
-    op === ts.SyntaxKind.PercentToken
+    op === ts.SyntaxKind.PercentToken ||
+    op === ts.SyntaxKind.AsteriskAsteriskToken
   );
 }
 
 /**
- * The operators that read their operands through ToNumber (§13.7–§13.12): the
- * relationals, `- * / %` and the bitwise operators. `+` and the equalities
+ * The operators that read their operands through ToNumber (§13.6–§13.12): the
+ * relationals, `- * / % **` and the bitwise operators. `+` and the equalities
  * observe the value itself.
  */
 export function isNumericReaderOperator(op: ts.SyntaxKind): boolean {
@@ -323,7 +324,7 @@ export function isBitwiseOperator(op: ts.SyntaxKind): boolean {
 /**
  * The eagerly lowered binary operators `binaryOperandsAdmissible` judges: the
  * arithmetic, bitwise, relational and equality operators. `&&` `||` `??` `,`
- * `in` `instanceof` `**` and the assignments have their own lowerings.
+ * `in` `instanceof` and the assignments have their own lowerings.
  */
 export function isTypedBinaryOperator(op: ts.SyntaxKind): boolean {
   return (
@@ -352,7 +353,7 @@ function numberIfNullOrUndefined(family: OperandFamily): OperandFamily {
  * (#7282) ToNumber(boolean) is 0 / 1. A numeric reader reads a boolean as an
  * f64 beside an operand it ToNumbers too: a number, the `null` / `undefined`
  * it reads as one, or the dynamic carrier (`undefined` is one on the native
- * lanes); `- * / %` read a boolean pair as two f64s (bitwise and relational
+ * lanes); `- * / % **` read a boolean pair as two f64s (bitwise and relational
  * operators take that pair as i32s). from-ast's `lowerBinaryOperands`
  * converts each boolean operand, on the RAW lowered families (an f64
  * `undefined` sentinel, an f64 `null` +0), so this predicate normalizes them
@@ -397,7 +398,7 @@ function isI32Carrier(family: OperandFamily): boolean {
  * - a string operand: `+` converts each side as its `+` proof names, so the
  *   `+` rule decides which sides it takes (#7066); the equalities and the
  *   relationals need a string on both sides.
- * - otherwise one carrier on both sides: `+ - * / %` need f64; relational,
+ * - otherwise one carrier on both sides: `+ - * / % **` need f64; relational,
  *   equality and bitwise take f64 or i32.
  * - (#7106 lever B) else a numeric reader over primitives and the carrier
  *   boxes its boolean / string sides ({@link carrierNumericReaderOperands}).
@@ -611,14 +612,10 @@ export function laneReadsToNumber(
 
 /**
  * (#7375) A numeric compound reads a boolean or string right-hand side with ToNumber, as the binary form reads it
- * (`numericReaderOperandToF64`). Not `+=` (a string concatenates) or `**=` (exact-exponentiation operands).
+ * (`numericReaderOperandToF64`). Not `+=`: a string concatenates.
  */
 export function compoundRhsReadsToNumber(op: ts.SyntaxKind, value: OperandFamily): boolean {
-  return (
-    op !== ts.SyntaxKind.PlusEqualsToken &&
-    op !== ts.SyntaxKind.AsteriskAsteriskEqualsToken &&
-    (value === "boolean" || value === "string")
-  );
+  return op !== ts.SyntaxKind.PlusEqualsToken && (value === "boolean" || value === "string");
 }
 
 /**
@@ -644,11 +641,7 @@ export function compoundWriteAdmissible(
   if (!isNumberCompoundAssignOperator(op)) return false;
   const toNumbered = dynamicToNumber && compoundRhsReadsToNumber(op, value);
   // Dynamic numeric compounds use the same ToNumber path as binary arithmetic.
-  if (slot === "dynamic")
-    return (
-      op !== ts.SyntaxKind.AsteriskAsteriskEqualsToken &&
-      (value === "dynamic" || value === "number" || value === "undefined" || toNumbered)
-    );
+  if (slot === "dynamic") return value === "dynamic" || value === "number" || value === "undefined" || toNumbered;
   // ToNumber(undefined) is the NaN sentinel the number arithmetic reads.
   return slot === "number" && (value === "number" || value === "undefined" || toNumbered);
 }

@@ -33,7 +33,6 @@ import type { NativeResourceRecipe } from "../src/runtime/wasmgc/values/native-r
 
 function requests(cachedDelay = false): NativeClosureRequirements {
   return {
-    key: "staged:closures",
     startingClosureCounter: 4,
     referenceTypes: [],
     requests: [
@@ -61,7 +60,6 @@ function declaration(input: NativeClosureRequirements) {
     return type;
   };
   return declareNativeClosureResources({
-    key: input.key,
     startingClosureCounter: input.startingClosureCounter,
     requests: input.requests.map((request) =>
       request.kind === "metadata"
@@ -111,7 +109,6 @@ function prepare(replay: boolean) {
   );
   const projection = program.runtime[0]!;
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: program.inventory.sources.find((row) => row.kind === "entry")!.id,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy,
@@ -236,8 +233,8 @@ describe("one issued closure owner across genuine Promise reservations", () => {
           );
           expect(signature.info.minimumArgumentCount).toBe(0);
           const otherOperations = timing === "unrelated-first" ? 2 : 0;
-          expect(nativeClosureReservationStepEnd(plan, cut)).toBe((cached ? 5 : 3) + otherOperations);
-          expect(nativeClosureReservationStepEnd(plan, input.requests.length)).toBe(5 + otherOperations);
+          expect(nativeClosureReservationStepEnd(plan, cut)).toBe((cached ? 6 : 4) + otherOperations);
+          expect(nativeClosureReservationStepEnd(plan, input.requests.length)).toBe(6 + otherOperations);
           expect(nativeClosureReservationInventory(tx, closures, plan).map((row) => row.key)).toEqual(
             plan.declarations.map((row) => row.key),
           );
