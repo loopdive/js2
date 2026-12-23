@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { afterEach, it, vi } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, expect, it, vi } from "vitest";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -114,3 +114,71 @@ out += calls;
     ),
   180000,
 );
+
+it(
+  "takes a proxy where only its being an object counts",
+  () =>
+    agreesWithNode(
+      `
+var out = "", proxy = new Proxy({}, {}), seen;
+out += Object.setPrototypeOf(5, proxy);
+var p = new Proxy({}, { setPrototypeOf: function (t, v) { seen = v; return true; } });
+out += Reflect.setPrototypeOf(p, proxy);
+out += seen === proxy;
+`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  180000,
+);
+
+const ROOTLESS_CHAIN =
+  "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
+
+// What the path assumes of a prototype holds only while none changes: elsewhere it stops by name, it never guesses.
+it.each([
+  [
+    "a RegExp replaced with another prototype's exec",
+    `var p = Object.create(RegExp.prototype); p.exec = function () { return null; };
+var re = /a/; Object.setPrototypeOf(re, p);
+var out = "a".replace(re, "Z");`,
+    "String.prototype.replace on a RegExp whose prototype is not RegExp.prototype",
+  ],
+  [
+    "a function replacement for a RegExp with another prototype's exec",
+    `var p = Object.create(RegExp.prototype); p.exec = function () { return null; };
+var re = /a/; Object.setPrototypeOf(re, p);
+var out = "a".replace(re, function () { return "Z"; });`,
+    "String.prototype.replace on a RegExp whose prototype is not RegExp.prototype",
+  ],
+  [
+    "a split by a RegExp with an ordinary object as its prototype",
+    `var re = /b/g; Reflect.setPrototypeOf(re, {});
+var out = "abc".split(re).length;`,
+    "String.prototype.split on a RegExp whose prototype is not RegExp.prototype",
+  ],
+  [
+    "the text of an object without a prototype",
+    `var n = { a: 1 }; Object.setPrototypeOf(n, null);
+try { n + ""; } catch (e) {}`,
+    ROOTLESS_CHAIN,
+  ],
+  [
+    "the text of an object an aliased setPrototypeOf changed",
+    `var set = Reflect.setPrototypeOf, n = { a: 1 }; set(n, null);
+try { n + ""; } catch (e) {}`,
+    ROOTLESS_CHAIN,
+  ],
+])(
+  "stops by name at %s",
+  async (_label, source, reason) => {
+    await abortsAtRunTime(source, runnerOptions(), reason);
+  },
+  180000,
+);
+
+it("stops by name at a TypedArray as a prototype, whose elements an ordinary walk cannot see", async () => {
+  const source = "Object.setPrototypeOf({}, new Uint8Array([4, 5]));";
+  expect(await abortsAtRunTime(source, runnerOptions())).toContain("typed-array-internal-m");
+}, 180000);

@@ -160,16 +160,15 @@ export interface ProxyArms {
 /**
  * (#8158) The operands of an `Object` trap's internal method after the proxy: [[GetOwnProperty]]'s property key;
  * (#8166) [[DefineOwnProperty]]'s key and the attributes object of its descriptor, and what a `false` answer of the
- * target's own [[DefineOwnProperty]] is: the TypeError (`Object.defineProperty`) or the answer (Reflect's).
+ * target's own [[DefineOwnProperty]] is: the TypeError (`Object.defineProperty`) or the answer (Reflect's); (#8211) [[SetPrototypeOf]]'s new prototype.
  */
+interface TrapOperands {
+  readonly getOwnPropertyDescriptor: readonly [key: IrValueId];
+  readonly defineProperty: readonly [key: IrValueId, attributes: IrValueId, failure: DefineFailure];
+  readonly setPrototypeOf: readonly [prototype: IrValueId];
+}
 export type ObjectTrapOperands = {
-  readonly [T in ObjectTrap]: T extends "setPrototypeOf"
-    ? readonly [prototype: IrValueId]
-    : T extends "getOwnPropertyDescriptor"
-      ? readonly [key: IrValueId]
-      : T extends "defineProperty"
-        ? readonly [key: IrValueId, attributes: IrValueId, failure: DefineFailure]
-        : readonly [];
+  readonly [T in ObjectTrap]: T extends keyof TrapOperands ? TrapOperands[T] : readonly [];
 };
 
 /** (#8166) A [[DefineOwnProperty]]'s `false`: DefinePropertyOrThrow's TypeError, or Reflect.defineProperty's answer. */
@@ -354,6 +353,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     ctor?.family === "function" ||
     (ctor !== undefined && isFamilyPrimitive(ctor.family)) ||
     ctor?.family === "collection" ||
+    ctor?.family === "weakHolder" ||
     ctor?.family === "promise" ||
     (ctor?.family === "wrapper" && b.objects.wrappers.has(ctor.name));
   if (name === "prototype" && heldFamilyPrototype) return b.realmIntrinsic(`%${ctor.name}.prototype%`, result);

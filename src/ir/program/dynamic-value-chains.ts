@@ -413,7 +413,7 @@ const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Sy
 const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";
 const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
 const ROOTLESS_CHAIN =
-  "ToPrimitive of an object without a toString, in a program whose Object.create may leave a chain without the root";
+  "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may
@@ -483,12 +483,13 @@ export function conversionBuilders(
                 return [...partial.instrs, branch(partial.unmodelled, unknown, known, r, CARRIER)];
               },
           }
-        : program.objects.createsFromPrototype
+        : program.objects.createsFromPrototype || program.objects.setsPrototypeOf
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
           : program.objects.deletes ||
               program.objects.argumentsObjects ||
               holdsRealmObject(program) ||
               holdsFamily(program, "collection") ||
+              holdsFamily(program, "weakHolder") ||
               holdsFamily(program, "buffer") ||
               holdsFamily(program, "generator") ||
               holdsFamily(program, "promise")

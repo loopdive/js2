@@ -44,3 +44,15 @@ editions on the standalone IR path.
 Merged main 00ae084be9. `checkLockedPrototype` holds the invariant that the
 two prototype traps share. On that merge the 104 recorded files that name
 `setPrototypeOf` go from 10 to 46 passes on the standalone IR path, none lost.
+
+A fresh-context review of the merge (174 programs against Node) found three
+places that assumed a prototype never changes and answered silently wrong.
+They stop by name now:
+
+- `replace` and `split` of a RegExp with another prototype (`unlessSubclassMade`).
+- The text of an object that may have lost its root (`ProgramObjects.setsPrototypeOf`).
+- A TypedArray linked as a prototype (`prototype-unmodelled` in `realm-typed-array-access.ts`).
+
+The review's other findings are fixed too: a proxy passes the check of the new
+prototype, `orThrow` serves both the proxy's and the ordinary change, and the
+comments that said no prototype can change are corrected.

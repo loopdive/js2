@@ -94,6 +94,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.prototype.toLocaleString%",
       "%Object.prototype.toString%",
       "%Object.prototype.valueOf%",
+      // (#8725) its legacy accessor methods
+      "%Object.prototype.__defineGetter__%",
+      "%Object.prototype.__defineSetter__%",
+      "%Object.prototype.__lookupGetter__%",
+      "%Object.prototype.__lookupSetter__%",
       "%Function.prototype.apply%",
       "%Function.prototype.bind%",
       "%Function.prototype.call%",
@@ -118,6 +123,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
       "%String.fromCharCode%",
+      "%String.raw%",
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
       "%String.prototype.concat%",
@@ -235,6 +241,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMinutes%",
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
+      "%Date.prototype.toISOString%",
       // (#8621) the component setters
       "%Date.prototype.setDate%",
       "%Date.prototype.setMilliseconds%",
@@ -252,11 +259,27 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.setUTCHours%",
       "%Date.prototype.getYear%",
       "%Date.prototype.setYear%",
+      // (#8402) the Math members whose intrinsic is exact, and random
+      "%Math.abs%",
+      "%Math.sqrt%",
+      "%Math.floor%",
+      "%Math.fround%",
+      "%Math.ceil%",
+      "%Math.clz32%",
+      "%Math.imul%",
       "%Math.max%",
       "%Math.min%",
       "%Math.trunc%",
+      "%Math.asin%",
+      "%Math.acos%",
+      "%Math.atan%",
+      "%Math.round%",
+      "%Math.sign%",
+      "%Math.exp%",
+      "%Math.log%",
       "%Math.pow%",
       "%Math.atan2%",
+      "%Math.random%",
       // (#8359) Math.sumPrecise
       "%Math.sumPrecise%",
       "%console.log%",
@@ -491,6 +514,12 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Atomics.sub%",
       "%Atomics.wait%",
       "%Atomics.xor%",
+      // (#8570) the weak holders
+      "%WeakRef%",
+      "%WeakRef.prototype.deref%",
+      "%FinalizationRegistry%",
+      "%FinalizationRegistry.prototype.register%",
+      "%FinalizationRegistry.prototype.unregister%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

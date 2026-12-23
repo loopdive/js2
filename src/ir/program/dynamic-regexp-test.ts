@@ -110,21 +110,19 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
     ];
   };
   const fromLastIndex: Arm = (r) => builtinExec(b, instr, search, subject, contract, [template], r);
+  const gated = (global: Arm, nonGlobal: Arm): Arm =>
+    unlessSubclassMade(b, instr, search, unsupported, (r) =>
+      ownProtocol(b, search, unsupported, byGlobal(b, global, nonGlobal), r),
+    );
   const replaced: Arm = (r) => [
     ...argumentString(b, instr, replacement, template),
-    ...unlessSubclassMade(b, instr, search, unsupported, (s) =>
-      ownProtocol(b, search, unsupported, byGlobal(b, fromZero, fromLastIndex), s),
-    )(r),
+    ...gated(fromZero, fromLastIndex)(r),
   ];
   const exec: Arm = (r) => builtinExec(b, instr, search, subject, "js.object.regexp-exec", [], r);
   const functional = (replaceValue: IrValueId): Arm => {
     if (!b.program.objects.argumentLists) return unsupported("with a function replacement");
     if (!holdsRegExpExec(b.program.objects))
       return unsupported("with a function replacement, in a program whose RegExp literals may need indices");
-    const gated =
-      (global: Arm, nonGlobal: Arm): Arm =>
-      (r) =>
-        ownProtocol(b, search, unsupported, byGlobal(b, global, nonGlobal), r);
     return (r) => functionReplace(b, instr, search, subject, exec, replaceValue, gated, r);
   };
   const strings: Arm = (r) => {
@@ -203,8 +201,9 @@ export function ownProtocol(
 }
 
 /**
- * (#8441) `then` for a realm RegExp whose [[Prototype]] is %RegExp.prototype%, else the abort: a class that extends
- * RegExp makes one that inherits the class's `exec`, `constructor` and flags, which {@link ownProtocol} does not see.
+ * (#8441) `then` for a realm RegExp whose [[Prototype]] is %RegExp.prototype%, else the abort: one that a class that
+ * extends RegExp made, or (#8211) `setPrototypeOf` gave another prototype, inherits an `exec`, `constructor` and flags
+ * that {@link ownProtocol} does not see.
  */
 export function unlessSubclassMade(
   b: ObjectStaticBuilders,
@@ -213,15 +212,16 @@ export function unlessSubclassMade(
   unsupported: Unsupported,
   then: Arm,
 ): Arm {
-  const heritages = [...(b.program.objects.builtinHeritages ?? [])];
-  if (!heritages.some(({ family }) => family === "regexp")) return then;
+  const { builtinHeritages, setsPrototypeOf } = b.program.objects;
+  const subclassed = [...(builtinHeritages ?? [])].some(({ family }) => family === "regexp");
+  if (!subclassed && !setsPrototypeOf) return then;
   return (r) => {
     const prototype = b.fresh();
     const own = identityTest(b, instr, REGEXP_PROTOTYPE_ID, prototype, then);
     return [
       realmCall("js.object.get-prototype-of", [regexp], prototype),
       ...own.instrs,
-      b.branch(own.cond, own.answer, unsupported("on a RegExp made by a class that extends RegExp"), r, CARRIER),
+      b.branch(own.cond, own.answer, unsupported("on a RegExp whose prototype is not RegExp.prototype"), r, CARRIER),
     ];
   };
 }

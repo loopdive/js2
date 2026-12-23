@@ -1,20 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { orThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 
+/** The TypeError of a new prototype that is neither an object nor null. */
+export const NOT_A_PROTOTYPE = "Object prototype may only be an Object or null";
+
 /** Validate the new prototype before dispatch, including on a proxy and for primitive Object targets. */
 export function withPrototype(b: ObjectStaticBuilders, instr: IrInstr, proto: IrValueId, valid: Arm): Arm {
   return (r) =>
-    b.splitKinds(
+    b.answeringProxies.splitKinds(
       instr,
       proto,
       (k) => IS_OBJECT[k] || k === "null",
       valid,
-      () => (s) => typeErrorAnswer(b, instr, "Object prototype may only be an Object or null", s),
+      () => (s) => typeErrorAnswer(b, instr, NOT_A_PROTOTYPE, s),
       r,
       CARRIER,
     );
@@ -33,7 +36,7 @@ export function ordinarySetPrototype(
     (r) => [booleanConst(value, r)];
   const denied = answer(false);
   const unsupported: Arm = (r) =>
-    b.abortAs(instr, "Object.setPrototypeOf requires ordinary prototype links", r, BOOLEAN);
+    b.abortAs(instr, "a prototype change of or to an object that is no ordinary one", r, BOOLEAN);
   const guard =
     (
       condition:
@@ -102,13 +105,7 @@ export function objectSetPrototype(
   result: IrValueId,
 ): IrInstr[] {
   const answer: Arm = (r) => [carried(target, r)];
-  const set: Arm = (r) => {
-    const ok = b.fresh();
-    return [
-      ...ordinarySetPrototype(b, instr, target, proto)(ok),
-      b.branch(ok, answer, (s) => typeErrorAnswer(b, instr, "Cannot change prototype", s), r, CARRIER),
-    ];
-  };
+  const set = orThrow(b, instr, "Cannot change prototype", target, ordinarySetPrototype(b, instr, target, proto));
   const valid: Arm = (r) =>
     b.splitKinds(
       instr,

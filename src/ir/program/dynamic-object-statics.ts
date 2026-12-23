@@ -15,10 +15,10 @@ import type { IterationSlots } from "./dynamic-iterator-record.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { heldObjectOf, toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
-import { ownPropertyDescriptors } from "./own-key-loop.js";
+import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
+import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
-import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
-import { objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
+import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import {
   V8_ERROR_KEYS,
   WRAPPER_OF_PRIMITIVE,
@@ -403,10 +403,26 @@ export function paddedArguments(
   };
 }
 
+/** (#8158) The `Object` statics that answer a proxy as their first argument ({@link proxyStatic}). */
+const PROXY_ANSWERS = [
+  "getPrototypeOf",
+  "isExtensible",
+  "preventExtensions",
+  "getOwnPropertyDescriptor",
+  "defineProperty",
+  "setPrototypeOf",
+  "getOwnPropertyDescriptors",
+  "getOwnPropertyNames",
+  "getOwnPropertySymbols",
+  "keys",
+] as const satisfies readonly NativeObjectStatic[];
+type ProxyAnswer = (typeof PROXY_ANSWERS)[number];
+const answersProxy = (name: NativeObjectStatic): name is ProxyAnswer =>
+  (PROXY_ANSWERS as readonly NativeObjectStatic[]).includes(name);
+
 /**
- * The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). (#8158) A static
- * that runs the internal method of a trap on its first argument (`OBJECT_TRAPS`, named as the static) answers a proxy
- * by that trap ({@link proxyStatic}).
+ * The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). (#8158) A static of
+ * {@link PROXY_ANSWERS} runs the internal methods, and so the traps, of a proxy.
  */
 export function objectStatic(
   b: ObjectStaticBuilders,
@@ -415,75 +431,80 @@ export function objectStatic(
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  if (!OBJECT_TRAPS.includes(name as ObjectTrap)) return ordinaryObjectStatic(b, instr, name, args, result);
+  if (!answersProxy(name)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
   return withProxies(
     b,
     instr,
     first,
-    (proxies, proxy) => proxyStatic(b, instr, name as ObjectTrap, proxy, operands, proxies),
+    (proxies, proxy) => proxyStatic(b, instr, name, proxy, operands, proxies),
     (object) => (r) => ordinaryObjectStatic(b, instr, name, [object, ...operands], r),
     CARRIER,
   )(result);
 }
 
-/** (#8158) `Object.<trap>(proxy, …operands)`: the proxy's internal method, its answer the static's. */
+/** (#8158) `Object.<name>(proxy, …operands)`: the proxy's internal methods, their answer the static's. */
 function proxyStatic(
   b: ObjectStaticBuilders,
   instr: Call,
-  trap: ObjectTrap,
+  name: ProxyAnswer,
   proxy: IrValueId,
   operands: readonly IrValueId[],
   proxies: ProxyArms,
 ): Arm {
-  switch (trap) {
-    case "setPrototypeOf": {
-      const proto = operands[0]!;
-      return withPrototype(
-        b,
-        instr,
-        proto,
-        orThrow(b, instr, trap, proxy, (s) => proxies.internal(instr, trap, proxy, [proto], s)),
-      );
-    }
+  const falsish = `'${name}' on proxy: trap returned falsish`;
+  switch (name) {
     case "getPrototypeOf":
-      return (r) => proxies.internal(instr, trap, proxy, [], r);
+      return (r) => proxies.internal(instr, name, proxy, [], r);
     case "isExtensible":
-      return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, trap, proxy, [], s), r);
+      return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, name, proxy, [], s), r);
     case "preventExtensions":
       // §20.1.2.18 step 3: a `false` answer is the TypeError.
-      return orThrow(b, instr, trap, proxy, (s) => proxies.internal(instr, trap, proxy, [], s));
+      return orThrow(b, instr, falsish, proxy, (s) => proxies.internal(instr, name, proxy, [], s));
     case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.
         const [operand] = operands as readonly [IrValueId];
         const key = b.fresh();
-        return [...toPropertyKey(b, instr, operand, key), ...proxies.internal(instr, trap, proxy, [key], r)];
+        return [...toPropertyKey(b, instr, operand, key), ...proxies.internal(instr, name, proxy, [key], r)];
       };
     case "defineProperty": {
       // §20.1.2.4: ToPropertyKey, then the proxy's [[DefineOwnProperty]], a `false` answer DefinePropertyOrThrow's
       // TypeError. The arguments are padded to the static's `length`, 3.
       const [operand, attributes] = operands as readonly [IrValueId, IrValueId];
       const key = b.fresh();
-      const define = orThrow(b, instr, trap, proxy, (s) =>
-        proxies.internal(instr, trap, proxy, [key, attributes, "throw"], s),
+      const define = orThrow(b, instr, falsish, proxy, (s) =>
+        proxies.internal(instr, name, proxy, [key, attributes, "throw"], s),
       );
       return (r) => [...toPropertyKey(b, instr, operand, key), ...define(r)];
     }
+    case "setPrototypeOf": {
+      const [proto] = operands as readonly [IrValueId];
+      const set = orThrow(b, instr, falsish, proxy, (s) => proxies.internal(instr, name, proxy, [proto], s));
+      return withPrototype(b, instr, proto, set);
+    }
+    case "getOwnPropertyDescriptors": {
+      const list = proxyKeyList(b, instr, proxies, proxy, "js.object.own-keys");
+      return (r) => ownPropertyDescriptors(b, instr, list, proxyDescriptor(b, instr, proxies, proxy), r);
+    }
+    case "getOwnPropertyNames":
+    case "getOwnPropertySymbols":
+    case "keys":
+      return proxyKeyList(b, instr, proxies, proxy, ownKeyListOf("Object", name)!);
   }
 }
 
-/** The Boolean `done` of a proxy's internal method `trap`, then `proxy`, or the TypeError where it answers false. */
-const orThrow =
-  (b: ObjectStaticBuilders, instr: IrInstr, trap: ObjectTrap, proxy: IrValueId, done: Arm): Arm =>
+/** The Boolean `done` of an internal method of `object`, then `object`, or the TypeError `message` where it is false. */
+export const orThrow =
+  (b: ObjectStaticBuilders, instr: IrInstr, message: string, object: IrValueId, done: Arm): Arm =>
   (result) => {
     const answer = b.fresh();
     return [
       ...done(answer),
       b.branch(
         answer,
-        (s) => [carried(proxy, s)],
-        (s) => typeErrorAnswer(b, instr, `'${trap}' on proxy: trap returned falsish`, s),
+        (s) => [carried(object, s)],
+        (s) => typeErrorAnswer(b, instr, message, s),
         result,
         CARRIER,
       ),
@@ -732,7 +753,10 @@ function ordinaryObjectStatic(
     case "getOwnPropertyDescriptors":
       return byConverted(
         first,
-        (object) => (r) => ownPropertyDescriptors(b, instr, object, r),
+        (object) => (r) => {
+          const list = ownKeyList(b, instr, b.program, object, "js.object.own-keys");
+          return ownPropertyDescriptors(b, instr, list, ordinaryDescriptor(b, object), r);
+        },
         (kind, r) =>
           nullish(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : [realmCall("js.object.create-default", [], r)],
         result,
@@ -827,7 +851,7 @@ function ordinaryObjectStatic(
           if (create) return [create, ...defineAll(object, second, r, "none")];
           return served(kind)
             ? b.abort(instr, `Object.create with ${article(kind)} prototype`, r)
-            : typeErrorAnswer(b, instr, "Object prototype may only be an Object or null", r);
+            : typeErrorAnswer(b, instr, NOT_A_PROTOTYPE, r);
         },
         b.kinds.kindsOf(first),
         CARRIER,
