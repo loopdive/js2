@@ -31,8 +31,9 @@ merge queue runs the same files.
 1. **One test file compiles one program**, `tests/issue-8712-temporal-compiled-table.test.ts`: a table of every public function and
    getter, run once with the built-ins as they are and once after 45 of them are replaced.
 2. **The table is data** (`tests/helpers/temporal-answer-table.ts`): the source of an object, then the names of its getters and
-   calls, each beside its answer. The program has no function for a call, because each function costs compile time. The test
-   makes the program from the table, runs it in node, and compares both with the answers.
+   calls, each beside its answer. The program has a function for each object and none for each call, because a function costs
+   compile time. The test makes the program from the table, runs it in node, and compares both with the answers. The table does
+   not know how the library gets into the program: with the image of issue 8374, one constant of the test changes.
 3. **The compiler runs as a bundle in a process of its own** (`tests/helpers/bundled-compiler.ts`). It is the bundle that the
    test262 workers load, built by the same command, `pnpm run build:compiler-bundle`. CI builds it before the root tests. The push
    hook does not, so the test builds it when it is missing or older than a file of `src/`. When that build fails, the error says

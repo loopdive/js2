@@ -659,20 +659,6 @@ export const SUBJECTS: readonly Subject[] = [
   // Date.prototype.toTemporalInstant, also with a wrong receiver
   { name: "new Date(-1)", calls: [["toTemporalInstant", "", "1969-12-31T23:59:59.999Z"]] },
   { name: "new Date(NaN)", calls: [["toTemporalInstant", "", "RangeError"]] },
-  // An object with the prototype of a type and without its slots.
-  ...Object.entries({
-    Duration: "days",
-    Instant: "epochMilliseconds",
-    PlainDate: "year",
-    PlainDateTime: "year",
-    PlainMonthDay: "day",
-    PlainTime: "hour",
-    PlainYearMonth: "year",
-    ZonedDateTime: "year",
-  }).map(([type, getter]) => ({
-    name: `{ __proto__: Temporal.${type}.prototype }`,
-    getters: { [getter]: "TypeError" },
-  })),
   {
     name: "toInstant",
     make: 'Object.getOwnPropertyDescriptor(Date.prototype, "toTemporalInstant")',
@@ -695,6 +681,14 @@ export const SUBJECTS: readonly Subject[] = [
       ["apply", "toInstant.value, {}, []", "TypeError"],
       ["apply", "toInstant.value, Date.prototype, []", "TypeError"],
       ["apply", "Temporal.PlainTime, undefined, [12]", "TypeError"],
+      ["apply", "span.negated, date, []", "TypeError"],
+      ["apply", "instant.toString, zoned, []", "TypeError"],
+      ["apply", "date.toString, dateTime, []", "TypeError"],
+      ["apply", "dateTime.toString, date, []", "TypeError"],
+      ["apply", "monthDay.toString, yearMonth, []", "TypeError"],
+      ["apply", "time.toString, dateTime, []", "TypeError"],
+      ["apply", "yearMonth.toString, monthDay, []", "TypeError"],
+      ["apply", "zoned.toString, instant, []", "TypeError"],
     ],
   },
   // Temporal.Now. The clock differs between node and the Prepared path, where it stands still at 0 (#8154).
@@ -764,7 +758,10 @@ export const SUBJECTS: readonly Subject[] = [
   },
 ];
 
-/** The function `answers`. The table has few functions of its own, because each one costs compile time. */
+/**
+ * The function `answers`. Each subject has a function of its own: one function for all of them is so long that V8 takes over a
+ * gigabyte to load it. The objects are global, because a later subject uses the earlier ones.
+ */
 export const ANSWERS_SCRIPT = `var applied = Reflect.apply, constructed = Reflect.construct, results;
 function field(object, name) { try { return String(object[name]); } catch (error) { return error.name; } }
 function answer(object, name, list) {
@@ -773,12 +770,17 @@ function answer(object, name, list) {
 }
 function fields(object, names) { for (var i = 0; i < names.length; i++) results.push(field(object, names[i])); }
 function calls(object, table) { for (var i = 0; i < table.length; i += 2) results.push(answer(object, table[i], table[i + 1])); }
+${SUBJECTS.flatMap(({ name, make }) => (make ? [`var ${name};\nfunction make_${name}() { ${name} = ${make}; }`] : [])).join("\n")}
+${SUBJECTS.map(({ name, getters = {}, calls = [] }, index) => {
+  const table = calls.map(([method, argumentsList]) => `"${method}", [${argumentsList}]`);
+  return `function ask${index}() {
+fields(${name}, ${JSON.stringify(Object.keys(getters))});
+calls(${name}, [${table.join(", ")}]);
+}`;
+}).join("\n")}
 function answers() {
 results = [];
-${SUBJECTS.flatMap(({ name, make }) => (make ? [`var ${name} = ${make};`] : [])).join("\n")}
-${SUBJECTS.map(({ name, getters = {}, calls = [] }) => {
-  const table = calls.map(([method, argumentsList]) => `"${method}", [${argumentsList}]`);
-  return `fields(${name}, ${JSON.stringify(Object.keys(getters))}); calls(${name}, [${table.join(", ")}]);`;
-}).join("\n")}
+${SUBJECTS.flatMap(({ name, make }) => (make ? [`make_${name}();`] : [])).join("\n")}
+${SUBJECTS.map((_, index) => `ask${index}();`).join("\n")}
 return results;
 }`;
