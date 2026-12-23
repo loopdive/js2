@@ -78,15 +78,17 @@ target or held value that is not the token too stays collectable. A WeakRef keep
 | `WeakMap` and `WeakSet` without the `getOrInsert` files that did not pass (20) | 0 pass | 16 pass (PR 8399's part) |
 | control set: files that pass on main, of WeakMap, WeakSet, Map, Set, Symbol, Object, Reflect and classes (55) | 55 pass | 55 pass |
 
+2026-12-23, on main `b368d4b6dd` with the brand table of issue 8634: 66 of the 76 files pass. The three more read
+`Object.getOwnPropertySymbols`, which main has now. No file of the three groups that passed is lost.
+
 Programs without the two names: 32 control programs keep their size, and 13 of them differ by 1 to 16 bytes, since the
 selectors stand beside the collections.
 
-The 17 files that still do not pass need something outside this issue:
+The 14 files that still do not pass need something outside this issue:
 
 - 8: `prop-desc.js`, `weakmap.js`, `weakset.js` (an own property of the global object, #8414) and
   `proto-from-ctor-realm.js` (`$262.createRealm`).
 - 6: `Reflect.construct` of a built-in target with a `newTarget`.
-- 3: `Object.getOwnPropertySymbols` has no algorithm.
 
 ## Limits
 
