@@ -56,7 +56,7 @@ const numberOf = (
  * `left <operation> right` of two BigInts into `result`, or the operation's RangeError where the row has no answer;
  * the TypeError where BigInts have no such operation.
  */
-function arithmetic(
+export function bigintArithmetic(
   b: ChainBuilders,
   instr: IrInstr,
   operation: BigIntArithmetic | null,
@@ -108,7 +108,7 @@ export function bigintArithmeticOr(
       choose(
         b,
         both,
-        (s) => arithmetic(b, instr, operation, operands, s),
+        (s) => bigintArithmetic(b, instr, operation, operands, s),
         (s) => typeErrorAnswer(b, instr, MIXED_TYPES, s),
         r,
         CARRIER,
@@ -258,7 +258,7 @@ export function numericOperatorBuilders(builders: ChainBuilders, conversions: Re
       return [
         numberConst(constant, number),
         realmCall("js.object.bigint-from-number", [number], other),
-        ...arithmetic(builders, instr, operator.bigint, [primitive, other], r),
+        ...bigintArithmetic(builders, instr, operator.bigint, [primitive, other], r),
       ];
     };
     const ofNumber: Arm = (r) => {

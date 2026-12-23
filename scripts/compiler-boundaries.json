@@ -19423,6 +19423,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-bigint-width.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-bigint.ts",
       "state": "clean",
       "layer": "ir-program"

@@ -311,6 +311,12 @@ export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct
 /** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */
 export type RealmConstructionBuilders = ChainBuilders & {
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];
+  /** ToPrimitive of each once-evaluated value in turn (`conversionBuilders`). */
+  readonly primitivesOf: (
+    instr: IrInstr,
+    values: readonly IrValueId[],
+    hint?: "number" | "default",
+  ) => { readonly instrs: IrInstr[]; readonly values: readonly IrValueId[] };
 };
 
 /**

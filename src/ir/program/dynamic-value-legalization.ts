@@ -390,6 +390,7 @@ export function legalizeDynamicValues(
     ...builders,
     stringOf,
     keyTextOf,
+    primitivesOf: conversions.primitivesOf,
     toNumber,
     program,
     definitions,
