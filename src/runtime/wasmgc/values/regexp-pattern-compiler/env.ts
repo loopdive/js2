@@ -28,7 +28,7 @@ export const F_SOFF = 1; // pattern offset into F_SRC
 export const F_SLEN = 2; // pattern length
 export const F_POS = 3; // parse cursor
 export const F_FLAGS = 4; // RE_FLAG_* bits
-export const F_UMODE = 5; // 1 under the `u` flag
+export const F_UMODE = 5; // 1 under the `u` or `v` flag
 export const F_ERR = 6; // bail reason (ERR_*)
 export const F_NODES = 7; // (ref $i32arr) AST node records
 export const F_NCOUNT = 8; // number of nodes
@@ -66,7 +66,8 @@ export const NAME_START = 0; // its first code unit in F_NPOOL
 export const NAME_LENGTH = 1; // 0: the capture has no name
 export const NAME_TARGET = 2; // the capture the name reads: itself, a repeated name's alias, 0 in the name's later rows
 export const NAME_SEPARATED = 3; // alternatives that keep it apart from the parser's position
-export const NAME_WIDTH = 4;
+export const NAME_PLACE = 4; // where the name stands in the finished program's name table
+export const NAME_WIDTH = 5;
 
 // ---- AST node kinds (mirror regexp-compiler/parse.ts ReNode) ---------------
 export const K_CHAR = 0; // a = code point
@@ -135,6 +136,7 @@ export const RX_FN_NAMES = [
   "property",
   "propMask",
   "gcRanges",
+  "gcSpans",
   "sortMerge",
   "complementFrom",
   "classNode",
@@ -156,6 +158,9 @@ export const RX_FN_NAMES = [
   "namedCapture",
   "isIdentifier",
   "foldedBoundary",
+  "classSet",
+  "setOperand",
+  "intersectFrom",
 ] as const;
 
 export type RxFnName = (typeof RX_FN_NAMES)[number];

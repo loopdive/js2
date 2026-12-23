@@ -30,13 +30,7 @@ import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
-import {
-  holdsRegExpExec,
-  namesUnheldSymbol,
-  type ProgramObjects,
-  type RegExpMatchPart,
-} from "../program/dynamic-value-kinds.js";
-import { parseRegExpLiteralText } from "../../shared/regexp-static.js";
+import { holdsRegExpExec, namesUnheldSymbol, type ProgramObjects } from "../program/dynamic-value-kinds.js";
 import {
   nativeObjectStaticCall,
   objectTagCallReceiver,
@@ -89,10 +83,6 @@ import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-bindi
 import { classHeritage } from "../classes/derived-constructors.js";
 import { hasSpread } from "../functions/spread-arguments.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
-
-/** The realm's exec result still lacks the match indices requested by a literal's d flag. */
-const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
-  parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
 
 /** Unlike a normal member call, super passes the resolved value to a different receiver.
  * A computed key may select any method available on the realm root. */
@@ -451,7 +441,6 @@ export function programObjects(
   const familyPrototypes = new Set<FamilyPrimitive>();
   let deletes = false;
   let createsFromPrototype = false;
-  const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
   let namesRegExpStringMethod = false;
   let needsMatchArray = false;
   const realmObjects = new Set<RealmObject>();
@@ -554,8 +543,6 @@ export function programObjects(
     derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;
     const builtinHeritage = heritage && ts.isIdentifier(heritage) ? realmRead(heritage)?.ctor : undefined;
     if (builtinHeritage && isHeritageConstructor(builtinHeritage)) builtinHeritages.add(builtinHeritage);
-    if (ts.isRegularExpressionLiteral(node))
-      unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
     if (ctor !== undefined && use !== undefined) {
       if (ctor.family === "wrapper") wrappers.add(ctor.name);
@@ -669,7 +656,7 @@ export function programObjects(
   // Both match and search construct a RegExp when the argument has no corresponding symbol method.
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
   // RegExpBuiltinExec creates an Array for a successful exec, match or search.
-  if (needsMatchArray && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
+  if (needsMatchArray && holdsRegExpExec({ realmFamilies })) realmFamilies.add("array");
   if (replacesWithFunction && realmFamilies.has("regexp")) argumentLists = true;
   reserveArrayWrappers(realmFamilies, wrappers, memberNames, methodValues);
   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
@@ -715,7 +702,6 @@ export function programObjects(
     staticValues: heldStatics,
     deletes,
     createsFromPrototype,
-    regexpUnbuiltMatchParts,
   };
 }
 

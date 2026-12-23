@@ -7,7 +7,7 @@ import { getNamed, realmCall, unlessUndefined, type RealmConstruction } from "./
 import { isRegExp } from "./dynamic-regexp-test.js";
 import { gap } from "./dynamic-value-gap.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
+import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, STRING, booleanConst, carried } from "./dynamic-value-types.js";
 
 /** RegExpInitialize's ToString of `value` into the carrier `result`: "" where it is absent or `undefined`. */
@@ -35,23 +35,17 @@ export function dynamicRegExpConstruction(
   const [pattern, flags] = args;
   const finish = (source: IrValueId, flagText: IrValueId, r: IrValueId): IrInstr[] => {
     const made = b.fresh();
-    const built: Arm = (r) => [carried(made, r)];
-    // The realm returns its undefined sentinel for an unsupported indices result.
-    const answered: Arm = holdsFamily(b.program, "regexp")
-      ? (r) => {
-          const unbuilt = b.fresh();
-          const reason = "RegExp whose exec result needs indices (d flag)";
-          return [
-            ...b.anyKind(instr, ["undefined"], made, unbuilt),
-            b.branch(unbuilt, (s) => b.abort(instr, reason, s), built, r, CARRIER),
-          ];
-        }
-      : built;
     const outside = b.fresh();
     return [
       realmCall("js.object.construct-regexp", [source, flagText], made),
       { kind: "unary", op: "ref.is_null", rand: made, result: outside, resultType: BOOLEAN },
-      b.branch(outside, (s) => b.abort(instr, "RegExp pattern outside the run-time compiler", s), answered, r, CARRIER),
+      b.branch(
+        outside,
+        (s) => b.abort(instr, "RegExp pattern outside the run-time compiler", s),
+        (s) => [carried(made, s)],
+        r,
+        CARRIER,
+      ),
     ];
   };
   const initialize = (p: IrValueId | undefined, f: IrValueId | undefined, r: IrValueId): IrInstr[] => {

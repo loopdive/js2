@@ -48,6 +48,8 @@ export interface CompiledRegex {
    * index from `nGroups` on whose two slots lead the scratch slots.
    */
   groupNames: Map<string, number>;
+  /** (#8847) The name of each named group, by its number. */
+  nameOfGroup: ReadonlyMap<number, string>;
 }
 
 /** Parse a JS flags string into the bitfield. Throws on duplicate/unknown. */

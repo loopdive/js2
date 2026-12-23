@@ -312,17 +312,14 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
-  /** The source literals for which exec cannot yet materialize all requested match properties. */
-  readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
 }
-export type RegExpMatchPart = "indices";
 
 /**
- * (#7715) Whether the realm's `exec` answers in a program with these objects: it holds RegExp and builds every part
- * of its literals' matches. The `exec` rung and the Array family its result needs both follow it.
+ * (#7715) Whether the realm's `exec` answers in a program with these objects: it holds RegExp. The `exec` rung and the
+ * Array family its result needs both follow it.
  */
-export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">): boolean =>
-  objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts.has("indices");
+export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies">): boolean =>
+  objects.realmFamilies.has("regexp");
 
 /**
  * (#7693) Whether ToObject may box a primitive into `wrapper`'s objects in the program (`undefined`: an object, which
@@ -415,7 +412,6 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   methodValues: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
-  regexpUnbuiltMatchParts: new Set<RegExpMatchPart>(),
 });
 
 /**

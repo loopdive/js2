@@ -90,6 +90,8 @@ export interface ParsedRegex {
   /** Capture name → 1-based group index; a repeated name's alias ({@link GroupScan}), past the numbered groups. */
   groupNames: Map<string, number>;
   numAliases: number;
+  /** The name of each named group, by its number. */
+  nameOfGroup: ReadonlyMap<number, string>;
 }
 
 interface UnicodeStringTrieNode {
@@ -303,6 +305,7 @@ class Parser {
   /** Name → group index over the whole pattern (pre-scanned, forward refs ok). */
   readonly groupNames: Map<string, number>;
   readonly numAliases: number;
+  readonly nameOfGroup = new Map<number, string>();
   /** The disjunctions around the current position, outermost first. */
   private readonly branches: Branch[] = [];
   /** Where each group of a name stands. */
@@ -863,6 +866,7 @@ class Parser {
       throw new RegexUnsupportedError(`duplicate capture group name '${name}'`);
     }
     this.namePositions.set(name, [...earlier, position]);
+    this.nameOfGroup.set(this.numCaptures, name);
   }
 
   /** Parse `ims-ims:` after `(?` (regexp-modifiers proposal). The cursor sits
@@ -1251,5 +1255,6 @@ class Parser {
 export function parsePattern(pattern: string, flags = 0): ParsedRegex {
   const p = new Parser(pattern, flags);
   const root = p.parse();
-  return { root, numCaptures: p.numCaptures, groupNames: p.groupNames, numAliases: p.numAliases };
+  const { numCaptures, groupNames, numAliases, nameOfGroup } = p;
+  return { root, numCaptures, groupNames, numAliases, nameOfGroup };
 }

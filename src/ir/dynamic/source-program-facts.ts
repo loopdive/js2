@@ -43,7 +43,7 @@ import type { RealmGlobals } from "../realm/realm-static-call.js";
 interface ProgramFacts {
   /**
    * What the program's realm and objects hold: a consumer takes its library's. `ProgramObjects` also says what the
-   * sources do that the realm cannot serve (`regexpUnbuiltMatchParts`, a `Symbol` it does not hold): there a consumer
+   * sources do that the realm cannot serve (a `Symbol` it does not hold): there a consumer
    * answers for itself.
    */
   readonly held: ProgramObjects;

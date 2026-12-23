@@ -651,7 +651,6 @@ function reserveKernelRegExp(
           words: pack.strings.regexp.words,
           carrier: pack.strings.regexp.literals.carrier,
           flatten,
-          refusesUnbuiltMatchParts: regexpUses.exec || regexpUses.replace,
         })
       : undefined;
   const regexp = regexpLiterals
@@ -1072,7 +1071,7 @@ function fillRealmRegExp(
   const throwSyntax = () => realmThrow("SyntaxError", "Invalid regular expression");
   k.regexpCompiler?.fill({ exceptionTag: kernel.exceptionTag, throwSyntax });
   regexp.fill({
-    construction: { throwSyntax, undefinedValue: () => builtinUndefined(kernel) },
+    construction: { throwSyntax },
     prototype: prototype.global,
     initialize: k.kernel.functions.initialize,
     lastIndexKey: [...nativeStringLiteralInstrs(tx, pack.strings.strings, "lastIndex"), { op: "extern.convert_any" }],

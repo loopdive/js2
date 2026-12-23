@@ -161,10 +161,13 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
     defineRxFn(E, "isIdentifier", [I32, I32], [I32], () => [...unsupported(E), ...c(0)]);
     defineRxFn(E, "propMask", [I32, I32], [I32], () => c(0));
     defineRxFn(E, "gcRanges", [I32], [], () => []);
+    defineRxFn(E, "gcSpans", [], [{ kind: "ref", typeIdx: E.arr }], () => fixedArray(E, []));
     return;
   }
 
-  defineIsIdentifier(E, spans);
+  // gcSpans(st) -> the span table, which only this body holds.
+  defineRxFn(E, "gcSpans", [], [{ kind: "ref", typeIdx: E.arr }], () => fixedArray(E, spans));
+  defineIsIdentifier(E);
 
   // propMask(st, start, len) -> category mask (bit 30 = ASCII), 0 if unknown.
   defineRxFn(E, "propMask", [I32, I32], [I32], (L) => {
@@ -237,7 +240,7 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
       : sel(I32, hasNext, beforeNext, maxCodePoint);
     return [
       ...if_(ge(get(MASK), c(ASCII_BIT)), [...call(fn.range, ST, c(0), c(0x7f)), ...ret()]),
-      ...set(TAB, fixedArray(E, spans)),
+      ...set(TAB, call(fn.gcSpans, ST)),
       ...set(N, [...get(TAB), { op: "array.len" }]),
       ...set(S, sg(E, F_RLEN)),
       ...whileLoop("spans", lt(get(I), get(N)), [
@@ -281,7 +284,8 @@ const OTHER_PART: readonly (readonly [number, number])[] = [
 const VERTICAL_TILDE = 0x2e2f;
 
 /** isIdentifier(st, cp, first) (#8847): whether the non-ASCII `cp` may stand in a group name, as its first or later. */
-function defineIsIdentifier(E: RxEnv, spans: readonly number[]): void {
+function defineIsIdentifier(E: RxEnv): void {
+  const { fn } = E;
   defineRxFn(E, "isIdentifier", [I32, I32], [I32], (L) => {
     const [CP, FIRST] = [1, 2];
     const TAB = L.add("tab", { kind: "ref", typeIdx: E.arr });
@@ -294,7 +298,7 @@ function defineIsIdentifier(E: RxEnv, spans: readonly number[]): void {
       ...if_(eq(get(CP), c(VERTICAL_TILDE)), ret(c(0))),
       ...if_(inRanges(OTHER_START), ret(c(1))),
       ...if_(allOf(eqz(get(FIRST)), inRanges(OTHER_PART)), ret(c(1))),
-      ...set(TAB, fixedArray(E, spans)),
+      ...set(TAB, call(fn.gcSpans, ST)),
       // The span that holds `cp` is the last that does not start after it.
       ...set(HIGH, [...get(TAB), { op: "array.len" }]),
       ...whileLoop("search", gt(sub(get(HIGH), get(LOW)), c(1)), [

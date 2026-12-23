@@ -6,10 +6,18 @@
  * wraps the bytecode in an ordinary `$NativeRegExp`.
  *
  * Outcomes: a runnable regexp; `throwSyntax` for a definitely invalid pattern;
- * `null` for a pattern outside what the run-time compiler models (`v` mode and
- * every `ERR_UNSUPPORTED` bail), which the caller turns into its own refusal.
+ * `null` for a pattern outside what the run-time compiler models (every
+ * `ERR_UNSUPPORTED` bail), which the caller turns into its own refusal.
  */
-import { ReOp, RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_U, RE_FLAG_V } from "../../../contracts/regexp-bytecode.js";
+import {
+  ReOp,
+  RE_FLAG_D,
+  RE_FLAG_I,
+  RE_FLAG_M,
+  RE_FLAG_S,
+  RE_FLAG_U,
+  RE_FLAG_V,
+} from "../../../contracts/regexp-bytecode.js";
 import type { FuncHandle, Instr, TypeHandle } from "../../../../wasm/model/instructions.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
 import { indexPlainWordAlternatives } from "./indexed-alternatives.js";
@@ -73,6 +81,7 @@ import {
   STATE_FIELD_COUNT,
   F_NPOOL,
   NAME_LENGTH,
+  NAME_PLACE,
   NAME_START,
   NAME_TARGET,
   NAME_WIDTH,
@@ -134,7 +143,7 @@ export function buildRegExpPatternCompilerDriverBody(
   init[F_SOFF] = flat(1);
   init[F_SLEN] = flat(0);
   init[F_FLAGS] = get(FBITS);
-  init[F_UMODE] = flag(RE_FLAG_U);
+  init[F_UMODE] = flag(RE_FLAG_U | RE_FLAG_V);
   init[F_NODES] = newArr(96);
   init[F_RP] = newArr(32);
   init[F_NAMES] = newArr(2);
@@ -176,8 +185,6 @@ export function buildRegExpPatternCompilerDriverBody(
     ...helper("drain"),
   ];
   const body: X = [
-    // `v` mode (set notation, strings) is out of scope.
-    ...if_(flag(RE_FLAG_V), ret(nullResult)),
     ...set(FLAT, call(operands.flattenFuncIdx, get(PATTERN))),
     ...init.flat(),
     { op: "struct.new", typeIdx: E.st },
@@ -210,15 +217,18 @@ export function buildRegExpPatternCompilerDriverBody(
     { op: "ref.null.extern" },
     ...c(0),
     ...c(0),
-    ...(operands.preparedFields ? [...replacementNameTable(E, L, field), ...get(PATTERN)] : []),
+    ...(operands.preparedFields ? [...replacementNameTable(E, L, field, get(STATE)), ...get(PATTERN)] : []),
     { op: "struct.new", typeIdx: operands.regexpTypeIdx },
     ...operands.afterCreate,
   ];
   return { locals: L.defs, body: resolveLabels(body) };
 }
 
-/** Encode the parser's names in GetSubstitution's [count, (group, length, chars...)*] layout. */
-function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) => X): X {
+/**
+ * Encode the parser's names in the layout of `literal-table.ts`: `[count, (group, length, chars…)*]`, and (#8847) under
+ * `d` the place of each group's name.
+ */
+function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) => X, state: X): X {
   const table = locals.add("replacementNames", { kind: "ref", typeIdx: E.arr });
   const count = locals.add("replacementNameCount");
   const group = locals.add("replacementGroup");
@@ -226,14 +236,15 @@ function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) =
   const length = locals.add("replacementNameLength");
   const offset = locals.add("replacementNameOffset");
   const char = locals.add("replacementNameIndex");
-  const nameOf = (word: number) => ag(E, field(F_NAMES), add(mul(get(group), c(NAME_WIDTH)), c(word)));
+  const nameAt = (word: number) => add(mul(get(group), c(NAME_WIDTH)), c(word));
+  const nameOf = (word: number) => ag(E, field(F_NAMES), nameAt(word));
   const write = (value: X) => [...as(E, get(table), get(pos), value), ...inc(pos)];
   const capacity: X = [
     ...field(F_HASNAMES),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
-      then: add(c(1), add(mul(field(F_TCAP), c(2)), field(F_SLEN))),
+      then: add(c(1), add(mul(field(F_TCAP), c(3)), field(F_SLEN))),
       else: c(1),
     },
   ];
@@ -245,6 +256,7 @@ function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) =
       ...whileLoop("replacementGroups", le(get(group), field(F_TCAP)), [
         ...if_(nameOf(NAME_TARGET), [
           ...inc(count),
+          ...as(E, field(F_NAMES), nameAt(NAME_PLACE), get(pos)),
           ...write(nameOf(NAME_TARGET)),
           ...set(length, nameOf(NAME_LENGTH)),
           ...write(get(length)),
@@ -258,6 +270,20 @@ function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) =
         ...inc(group),
       ]),
       ...as(E, get(table), c(0), get(count)),
+      ...if_(and(field(F_FLAGS), c(RE_FLAG_D)), [
+        ...set(count, c(1)),
+        ...whileLoop("namePlaces", le(get(count), field(F_TCAP)), [
+          ...set(group, get(count)),
+          ...set(length, nameOf(NAME_LENGTH)),
+          // The place stands in the row of the first group of the name.
+          ...if_(
+            get(length),
+            set(group, call(E.fn.nameIndex, state, nameOf(NAME_START), get(length), get(count), c(0))),
+          ),
+          ...write(nameOf(NAME_PLACE)),
+          ...inc(count),
+        ]),
+      ]),
     ]),
     ...get(table),
   ];

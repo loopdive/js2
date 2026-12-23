@@ -6,11 +6,12 @@
  * Annex B.1.2) that builds the flat AST described in `env.ts`. Differences
  * from the compile-time parser are deliberate and all on the refusing side:
  * anything whose answer depends on Unicode data the runtime does not carry
- * (non-ASCII case folding, properties other than General_Category, `v` mode)
+ * (non-ASCII case folding, properties other than General_Category, strings in a class)
  * bails with ERR_UNSUPPORTED — a catchable TypeError on first use — never a
  * wrong match. ERR_SYNTAX is reserved for patterns the spec rejects outright.
  */
 import {
+  F_FLAGS,
   F_HASNAMES,
   F_NAMES,
   F_NCAP,
@@ -85,7 +86,8 @@ import {
   type X,
 } from "./dsl.js";
 import { isAsciiLetter, isDigit, kindOf, peek, peekAt, syntax, unsupported } from "./core.js";
-import { RE_FLAG_I, RE_FLAG_M, RE_FLAG_S } from "../../../contracts/regexp-bytecode.js";
+import { RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_V } from "../../../contracts/regexp-bytecode.js";
+import { defineClassSets } from "./class-sets.js";
 import { defineNames, separate } from "./names.js";
 
 const ch = (s: string): number => s.charCodeAt(0);
@@ -100,6 +102,7 @@ export function defineParser(E: RxEnv): void {
   defineFoldedBoundary(E);
   defineEscapeUnit(E);
   defineClass(E);
+  defineClassSets(E);
 }
 
 /** Disjunction / alternative / quantified term. */
@@ -600,9 +603,13 @@ function defineClass(E: RxEnv): void {
     const P = L.add("p");
     const dashRange: X = allOf(eq(peek(E), c(0x2d)), ne(peekAt(E, 1), c(0x5d)), ge(peekAt(E, 1), c(0)));
     return [
+      ...set(START, sg(E, F_RLEN)),
+      ...if_(and_(sg(E, F_FLAGS), c(RE_FLAG_V)), [
+        ...call(fn.classSet, ST),
+        ...ret(call(fn.classNode, ST, c(K_CPCLASS), get(START), c(0))),
+      ]),
       ...advance(E),
       ...if_(eq(peek(E), c(0x5e)), [...advance(E), ...set(NEG, c(1))]),
-      ...set(START, sg(E, F_RLEN)),
       ...whileLoop("members", c(1), [
         ...set(P, peek(E)),
         ...if_(lt(get(P), c(0)), syntax(E)),

@@ -713,6 +713,7 @@ export function compileParsed(parsed: ParsedRegex, flags: number): CompiledRegex
     // `$<name>` substitution. A fresh Map (not the parser's instance) keeps
     // CompiledRegex self-contained.
     groupNames: new Map(parsed.groupNames),
+    nameOfGroup: parsed.nameOfGroup,
   };
 }
 

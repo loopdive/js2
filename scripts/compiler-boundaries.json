@@ -20935,6 +20935,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/regexp-match-indices.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/regexp-named-substitution.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -20996,6 +21001,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/class-sets.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

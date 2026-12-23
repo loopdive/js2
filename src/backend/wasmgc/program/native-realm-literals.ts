@@ -35,6 +35,14 @@ const cache = new WeakMap<NativeRealmRequirements, Map<boolean, NativeRealmLiter
 function fail(detail: string): never {
   throw Error("native realm literals: " + detail);
 }
+/** (#8847) Whether `exec` builds the `d` flag's indices: a literal has the flag, or a RegExp is made at run time. */
+function buildsMatchIndices({ program, description: { features } }: NativeRealmRequirements): boolean {
+  return (
+    features.includes("js.object.regexp-exec") &&
+    (features.includes("js.object.construct-regexp") ||
+      program.runtimeSupport?.regexpLiterals?.rows.some(({ flags }) => flags.includes("d")) === true)
+  );
+}
 /** Authenticate before a cache hit; the cache does not grant currentness. */
 export function planNativeRealmLiterals(
   requirements: NativeRealmRequirements,
@@ -66,6 +74,7 @@ export function planNativeRealmLiterals(
       ...(heldRows.some((row) => row.id === TYPED_ARRAY_PROTOTYPE_ID) ? REALM_TYPED_ARRAY_LITERALS : []),
       // (#7739) The `source` getter's answer for %RegExp.prototype%.
       ...(heldRows.some((row) => row.id === regexpGetterId("source")) ? [REGEXP_PROTOTYPE_SOURCE] : []),
+      ...(buildsMatchIndices(requirements) ? ["indices"] : []),
       // (#7934) The `description` getter's answers for the well-known symbols.
       ...(holdsSymbolDescriptionGetter(requirements.description.intrinsics) ? WELL_KNOWN_SYMBOL_DESCRIPTIONS : []),
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.
