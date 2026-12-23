@@ -72,6 +72,12 @@ import {
   type UnheldKeys,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
+  ERROR_STACK,
+  ERROR_STACK_GETTER_ID,
+  ERROR_STACK_SETTER_ID,
+} from "../../runtime/contracts/realm-error-family.js";
+import { withErrorStack } from "../../runtime/contracts/realm-error-stack.js";
+import {
   ERROR_ID,
   ERROR_IS_ERROR_ID,
   ERROR_TO_STRING_ID,
@@ -494,7 +500,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // The Error family: the realm's own errors (`Error`, `TypeError`) and `Error.prototype.toString` come with any use,
   // and a bound caught value is one (the one way a realm error becomes a program value).
   {
-    members: [...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`), ERROR_TO_STRING_ID, ERROR_IS_ERROR_ID],
+    members: [
+      ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
+      ERROR_TO_STRING_ID,
+      ERROR_IS_ERROR_ID,
+      // (#8686) Held where the program's built-in caller answers them: the source names `stack`.
+      ERROR_STACK_GETTER_ID,
+      ERROR_STACK_SETTER_ID,
+    ],
     contracts: new Set(["js.object.create-error", "js.object.error-to-string", "js.object.json-parse"]),
     base: ["%Error%", "%TypeError%", ERROR_TO_STRING_ID],
     implied: bindsCaughtValue,
@@ -837,7 +850,8 @@ const usesSelector = (uses: readonly Use[], selector: number): boolean =>
 const heldRows = (description: NativeRealmDescription): readonly NativeRealmIntrinsic[] =>
   description.catalog.intrinsics.flatMap((row) => {
     if (row.heldWith !== undefined && !description.intrinsics.includes(row.heldWith)) return [];
-    return [description.completeRows?.includes(row.id) ? completeRow(row.id)! : modelledRow(row)];
+    if (description.completeRows?.includes(row.id)) return [completeRow(row.id)!];
+    return [withErrorStack(modelledRow(row), (id) => description.intrinsics.includes(id))];
   });
 /**
  * (#7692) The ids of the catalog rows whose value the realm `description` holds: a held row's, but a callable's of every
@@ -852,9 +866,9 @@ export function heldValueIds(description: NativeRealmDescription): ReadonlySet<s
     ),
   );
 }
-/** Whether `property` refers to no catalog row outside `ids`: any but a data property whose value is another row. */
+/** Whether `property` refers to no catalog row outside `ids`: neither its value nor an accessor's function. */
 export const refersWithin = (ids: ReadonlySet<string>, property: NativeRealmProperty): boolean =>
-  property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id);
+  propertyFunctions(property).every((id) => ids.has(id));
 /**
  * (#7692) The keys the realm left out (`UnheldKeys`, by catalog id), where its program asks for them: a computed key a
  * receiver's chain lacks may name one, which would answer the access in the realm's stead (`js.object.unheld`). A
@@ -873,16 +887,16 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
     if (identityOnly || id === MATH_ID || !values.has(id)) return [];
     const accessors = seedsAccessors({ callable, heldWith }, description);
     const seeded = (property: NativeRealmProperty): boolean =>
-      property.kind === "data"
-        ? refersWithin(values, property)
-        : accessors && values.has(property.get) && (property.set === undefined || values.has(property.set));
+      refersWithin(values, property) && (property.kind === "data" || accessors);
     const unheld = properties.filter((property) => property.key.kind === "string" && !seeded(property));
     if (unheld.length === 0) return [];
     const blocking = unheld.filter(blocksWrite);
     const keys = [...blocking, ...unheld.filter((property) => !blocksWrite(property))].map(({ key }) => key.value);
     return [{ object: id, keys, blocking: blocking.length }];
   });
-  return { anyReceiver: values.has(ERROR_ID) ? [...V8_ERROR_KEYS] : [], objects };
+  // (#8686) V8 gives every error an own `stack`: a key the realm answers only where it holds Error.prototype's.
+  const errorKeys = values.has(ERROR_STACK_GETTER_ID) ? [...V8_ERROR_KEYS] : [ERROR_STACK, ...V8_ERROR_KEYS];
+  return { anyReceiver: values.has(ERROR_ID) ? errorKeys : [], objects };
 }
 /**
  * Whether the kernel seeds the accessors of `row` whose functions the realm holds (`familyProperties`): (#7739) a family

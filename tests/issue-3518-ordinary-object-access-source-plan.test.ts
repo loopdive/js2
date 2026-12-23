@@ -8,6 +8,7 @@ import {
 } from "../src/frontend/builtins/prepare-ordinary-object-access.js";
 const lane: OrdinaryObjectAccessLane = {
   carries: () => false,
+  returnsDynamic: () => false,
   needsDynamicCarrier: () => false,
   realmOwnsLiterals: false,
 };
@@ -24,7 +25,7 @@ function prepare(source: string, extra: Record<string, string> = {}, name?: stri
   };
   visit(root);
   expect(sites.length).toBeGreaterThan(0);
-  return { ast, sites, resolver: prepareOrdinaryObjectAccessResolver(ast.checker, ast.sourceFiles, root, lane) };
+  return { ast, sites, resolver: prepareOrdinaryObjectAccessResolver(ast.checker, ast.sourceFiles, lane) };
 }
 const expected = { key: "value", resultType: { kind: "val", val: { kind: "f64" } } };
 describe("source-owned ordinary property reads", () => {
@@ -63,14 +64,15 @@ describe("source-owned ordinary property reads", () => {
   // (#7354 O1) Any other use of the binding may change a property after the literal stored it, or hands the object
   // to code that may: the reference scan refuses every read through it. Each program is the admitted one plus one
   // such use (none: the control).
-  const withUse = (use: string, binding = "const") =>
+  const withUse = (use: string, binding = "const", member = "value:7") =>
     prepare(
-      `function set(o:{value:number}){o.value=2;}export function run(){${binding} object={value:7};${use}return object.value;}`,
+      `function set(o:{value:number}){o.value=2;}export function run(){${binding} object={${member}};${use}return object.value;}`,
       {},
       "run",
     );
-  it("admits the program the refusals below extend", () => {
-    const p = withUse("");
+  const GETTER = "get value(){return 7;}";
+  it.each(["value:7", GETTER])("admits the program the refusals below extend: %s", (member) => {
+    const p = withUse("", "const", member);
     expect(p.sites.map(p.resolver.preparedOrdinaryPropertyRead)).toEqual([expected]);
   });
   it.each([
@@ -85,9 +87,11 @@ describe("source-owned ordinary property reads", () => {
     ["a shorthand member of another literal", "const outer={object};"],
     ["a spread into another literal", "const copy={...object};"],
     ["a closure capture that writes", "const write=()=>{object.value=2;};write();"],
-  ])("refuses a data-only literal whose binding has %s", (_label, use) => {
-    const p = withUse(use);
-    expect(p.sites.map(p.resolver.preparedOrdinaryPropertyRead)).toEqual(p.sites.map(() => undefined));
+  ])("refuses a literal whose binding has %s", (_label, use) => {
+    for (const member of ["value:7", GETTER]) {
+      const p = withUse(use, "const", member);
+      expect(p.sites.map(p.resolver.preparedOrdinaryPropertyRead)).toEqual(p.sites.map(() => undefined));
+    }
   });
   it("refuses a var-bound data-only literal that another literal holds by shorthand", () => {
     const p = withUse("var outer={object};", "var");
@@ -105,14 +109,10 @@ describe("source-owned ordinary property reads", () => {
       clone = prepare(source);
     expect(p.resolver.preparedOrdinaryPropertyRead(p.sites[0]!)).toEqual(expected);
     expect(p.resolver.preparedOrdinaryPropertyRead(clone.sites[0]!)).toBeUndefined();
-    const declaration = clone.ast.entryFile.statements.find(ts.isFunctionDeclaration)!;
     expect(
-      prepareOrdinaryObjectAccessResolver(
-        p.ast.checker,
-        p.ast.sourceFiles,
-        declaration,
-        lane,
-      ).preparedOrdinaryPropertyRead(clone.sites[0]!),
+      prepareOrdinaryObjectAccessResolver(p.ast.checker, p.ast.sourceFiles, lane).preparedOrdinaryPropertyRead(
+        clone.sites[0]!,
+      ),
     ).toBeUndefined();
   });
   it("accepts genuine module statements without making a synthetic source", () => {
@@ -125,9 +125,7 @@ describe("source-owned ordinary property reads", () => {
     const access = statement.declarationList.declarations[0]?.initializer;
     if (!access || !ts.isPropertyAccessExpression(access)) throw new Error("missing property read");
     expect(
-      prepareOrdinaryObjectAccessResolver(ast.checker, ast.sourceFiles, [statement], lane).preparedOrdinaryPropertyRead(
-        access,
-      ),
+      prepareOrdinaryObjectAccessResolver(ast.checker, ast.sourceFiles, lane).preparedOrdinaryPropertyRead(access),
     ).toEqual(expected);
   });
 });
