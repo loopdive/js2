@@ -9,10 +9,9 @@ import {
   builtinMethodChain,
   conversionMethodTests,
   functionMethodTest,
-  tagAnswer,
+  receiverTagAnswer,
   type BuiltinMethodBuilders,
 } from "./dynamic-builtin-methods.js";
-import { objectTagOf } from "./dynamic-object-tag.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
@@ -52,7 +51,6 @@ export function dynamicObjectTag(
   instr: Extract<IrInstr, { kind: "dyn.object_tag" }>,
 ): IrInstr[] {
   const root = holdsFamily(program, "object");
-  if (!root && !holdsFamily(program, "function")) return objectTagOf(b, program, instr, instr.value, instr.result!);
   const [holder, text, key, method, tag] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   // Every method of the table answers a string.
   b.kinds.learn(tag, ["string"]);
@@ -61,11 +59,12 @@ export function dynamicObjectTag(
     ...call(tag),
     ...b.stringOf(instr, tag, instr.result!),
   ];
-  if (!root)
-    return tagged(
-      b.realmIntrinsic(FUNCTION_PROTOTYPE_ID, holder),
-      throughRealmCall(b, instr, holder, tagAnswer(b, program, instr, instr.value)),
-    );
+  if (!root) {
+    const answer = receiverTagAnswer(b, program, instr, instr.value);
+    return holdsFamily(program, "function")
+      ? tagged(b.realmIntrinsic(FUNCTION_PROTOTYPE_ID, holder), throughRealmCall(b, instr, holder, answer))
+      : tagged([], answer);
+  }
   const call = { instr, method, receiver: instr.value };
   const tests = conversionMethodTests(b, program, "toString", call).map((test) => () => {
     const held = test();

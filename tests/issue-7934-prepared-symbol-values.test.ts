@@ -111,7 +111,7 @@ var out = [
 );
 
 it(
-  "honours @@toPrimitive and still refuses @@hasInstance",
+  "honours @@toPrimitive and still refuses unsupported protocols",
   async () => {
     await agreesWithNode(
       `var o = { valueOf: function () { return 1; } };
@@ -175,6 +175,12 @@ var out = [
       runnerOptions(),
     );
     await agreesWithNode(
+      `var s = Symbol(), heir = Object.create(BigInt.prototype);
+var out = Object.prototype.toString.call(heir);`,
+      true,
+      runnerOptions(),
+    );
+    await agreesWithNode(
       `function tag(v) { return Object.prototype.toString.call(v); }
 var heir = Object.create(BigInt.prototype), own = {}; own[Symbol.toStringTag] = "Own";
 var number = {}; number[Symbol.toStringTag] = 1;
@@ -192,11 +198,11 @@ var out = [tag(throws), tag(Object.create(throws)), tag(number), tag(Object.crea
       true,
       runnerOptions(),
     );
-    await abortsAtRunTime(
+    await agreesWithNode(
       `var lie = new Proxy({}, { get: function () { return "Lie"; } }), s = Symbol();
 var out = Object.prototype.toString.call(lie);`,
+      true,
       runnerOptions(),
-      "dyn.object_tag of a Proxy",
     );
   },
   SLOW,
