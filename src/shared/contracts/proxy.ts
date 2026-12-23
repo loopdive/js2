@@ -7,7 +7,9 @@
 export const PROXY_ID = "%Proxy%";
 /** §28.2.1.1 Proxy(target, handler): `length` 2, [[Construct]] only. */
 export const PROXY_LENGTH = 2;
-/** §28.2.2.1 Proxy.revocable: a function object without an algorithm yet (its call is the realm's named abort). */
+/** §28.2.2.1.1 The algorithm each revocation function binds its proxy to. */
+export const REVOKER_ID = "%Proxy.revoker%";
+/** §28.2.2.1 Proxy.revocable. */
 export const PROXY_STATICS = [["revocable", 2, ["ProxyCreate", "CreateBuiltinFunction"]]] as const;
 
 /** (#8158) The traps of the internal methods the `Object` statics and Reflect run on a proxy, (#8166) and Reflect's. */

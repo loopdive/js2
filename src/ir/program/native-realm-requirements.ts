@@ -644,6 +644,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.proxy-target",
       "js.object.proxy-handler",
       "js.object.proxy-callable",
+      "js.object.proxy-revoke",
     ]),
     base: familyIntrinsics(["Proxy"]),
     throws: ["%TypeError%"],

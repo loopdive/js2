@@ -36,6 +36,7 @@ import { I32, type Arm } from "./dynamic-value-chains.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import {
+  vectorOf,
   argumentCount,
   argumentOf,
   callSpliced,
@@ -385,5 +386,26 @@ export function functionMethodRungs(program: LegalizationProgram): CallerRung[] 
     ...method("call", call),
     ...method("apply", apply),
     ...method("bind", bind),
+  ];
+}
+
+/** Bind private state to a non-constructible realm algorithm with an anonymous public name. */
+export function anonymousBuiltin(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  { id, length }: { id: string; length: number },
+  state: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
+  const [absent, target, bindings, name, nameValue, count] = Array.from({ length: 6 }, b.fresh);
+  return [
+    b.intrinsic(instr, "js.value.undefined", [], absent),
+    ...b.realmIntrinsic(id, target),
+    ...vectorOf(b, [absent, ...state], bindings),
+    closureCall(IR_CLOSURE_BIND, [target, bindings], result),
+    b.text("", name),
+    carried(name, nameValue),
+    numberConst(length, count),
+    ...seedBoundFunction(b, result, nameValue, count),
   ];
 }

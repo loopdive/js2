@@ -16,10 +16,18 @@ import { objectOperation } from "./dynamic-object-operations.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { internalMethod } from "./dynamic-proxy.js";
+import { internalMethod, unlessRevoked } from "./dynamic-proxy.js";
 
-/** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
-export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
+/** The [[ProxyTarget]] of `proxy`. */
+const targetOf =
+  (proxy: IrValueId): Arm =>
+  (r) => [realmCall("js.object.proxy-target", [proxy], r)];
+
+/**
+ * Peel proxy layers without observing handlers, each by `peel`. Both internal capabilities are inherited from the
+ * ultimate target.
+ */
+export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, peel = targetOf) {
   const slot = b.slot("proxy base", VALUE);
   const object = b.fresh(),
     target = b.fresh(),
@@ -33,12 +41,16 @@ export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValu
     kind: "while.loop",
     cond: [readSlot(slot, object, CARRIER), ...b.kindTest(instr, "proxy", object, is, BOOLEAN)],
     condValue: is,
-    body: [realmCall("js.object.proxy-target", [object], target), writeSlot(slot, target)],
+    body: [...peel(object)(target), writeSlot(slot, target)],
     result: null,
     resultType: null,
   };
   return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
 }
+
+/** (#8254) The last target of `proxy` for `operation`, which throws where a proxy on the way is revoked. */
+export const liveProxyBase = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, operation: string) =>
+  proxyBase(b, instr, proxy, (layer) => unlessRevoked(b, instr, layer, operation, () => targetOf(layer), CARRIER));
 
 /**
  * §10.5.12 [[Call]] of `proxy` with `self` and the arguments of the caller vector `vector`: the `apply` trap's answer

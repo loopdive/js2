@@ -8,6 +8,8 @@ import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
+import { REVOKER_ID } from "../../shared/contracts/proxy.js";
+import { revocable, revokeProxy } from "./dynamic-proxy-revocable.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
@@ -425,6 +427,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     // (#8157) The native getters, held as values through a property descriptor's `get`.
     ...(objects.readsDescriptors ? nativeGetterRungs(program) : []),
+    ...(holdsFamily(program, "proxy")
+      ? [
+          identityRung(realmMethodId("Proxy", "revocable"), revocable, { name: "revocable", thisless: true }),
+          identityRung(REVOKER_ID, revokeProxy, {}),
+        ]
+      : []),
     // (#8071) `then` and `catch`, and the resolving functions' built-ins, which only the realm's caller reaches.
     ...(holdsFamily(program, "promise")
       ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))
