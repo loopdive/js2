@@ -25,7 +25,7 @@ import {
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
 import { IrUnsupportedError } from "../outcomes.js";
-import { type IrMathMethodPlan, IR_MATH_METHOD_TABLE, mathCallee } from "./math-method-table.js";
+import { type IrMathMethodPlan, IR_MATH_METHOD_TABLE, spelledMathCallee } from "./math-method-table.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
@@ -269,21 +269,15 @@ const RANDOM_PLAN = { contract: "js.object.math-random" } as const;
 
 /**
  * (#7564) `Math.<method>(…)` off the unchanged global `Math`, whose intrinsic converts each argument (ToNumber).
- * `mathCallee` also names a computed `Math["<method>"]`, but `foldsBuiltinMember` folds a dot member only, so on this
- * path the computed form stays refused (#7883's scope note).
+ * `spelledMathCallee` also names a computed `Math["<method>"]`, but `foldsBuiltinMember` folds a dot member only, so on
+ * this path the computed form stays refused (#7883's scope note).
  */
 export function realmMathPlan(
   call: ts.CallExpression,
   foldsBuiltinMember: (identifier: ts.Identifier) => boolean,
 ): IrMathMethodPlan | typeof RANDOM_PLAN | undefined {
-  const callee = mathCallee(call.expression);
-  if (
-    callee === undefined ||
-    !foldsBuiltinMember(callee.receiver) ||
-    call.questionDotToken ||
-    call.arguments.some(ts.isSpreadElement)
-  )
-    return undefined;
+  const callee = spelledMathCallee(call);
+  if (callee === undefined || !foldsBuiltinMember(callee.receiver)) return undefined;
   return callee.method === MATH_RANDOM ? RANDOM_PLAN : IR_MATH_METHOD_TABLE[callee.method];
 }
 

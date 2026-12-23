@@ -10,7 +10,7 @@ export interface IrClassInstanceInitializer {
   readonly sourceOrdinal: number;
 }
 
-function hasStaticModifier(node: ts.Node): boolean {
+export function hasStaticModifier(node: ts.Node): boolean {
   return (
     ts.canHaveModifiers(node) &&
     (ts.getModifiers(node)?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword) ?? false)

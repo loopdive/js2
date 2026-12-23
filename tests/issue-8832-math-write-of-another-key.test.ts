@@ -12,13 +12,13 @@ import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared
 const SLOW = 300_000;
 const SEEDED = "Math.random = function () { return 0.5; };\n";
 
-/** Whether `Math.floor(1);` after `source` is the built-in's direct call. */
-function foldsFloor(source: string): boolean {
-  const ast = analyzeMultiSource({ "./entry.js": `${source}\nMath.floor(1);` }, "./entry.js", undefined, {
+/** Whether `call` after `source` is the built-in's direct call. */
+function folds(source: string, call = "Math.floor(1)"): boolean {
+  const ast = analyzeMultiSource({ "./entry.js": `${source}\n${call};` }, "./entry.js", undefined, {
     allowJs: true,
   });
-  const call = (ast.entryFile.statements.at(-1) as ts.ExpressionStatement).expression as ts.CallExpression;
-  const callee = call.expression as ts.PropertyAccessExpression;
+  const last = (ast.entryFile.statements.at(-1) as ts.ExpressionStatement).expression as ts.CallExpression;
+  const callee = last.expression as ts.PropertyAccessExpression;
   return foldsBuiltinMember(ast.checker, ast.sourceFiles)(callee.expression as ts.Identifier);
 }
 
@@ -31,7 +31,7 @@ describe("#8832 — which writes leave Math.floor the built-in", () => {
     ["a destructuring target", "[Math.random] = [1];"],
     ["a for-in target", "for (Math.random in {a: 1});"],
   ])("another key: %s", (_label, source) => {
-    expect(foldsFloor(source)).toBe(true);
+    expect(folds(source)).toBe(true);
   });
 
   it.each([
@@ -50,8 +50,35 @@ describe("#8832 — which writes leave Math.floor the built-in", () => {
     ["a key no one spells", "Math.random = 1; function set(o, k, v) { o[k] = v; }"],
     ["a computed key of Math", 'Math.random = 1; Math["flo" + unknown] = 1;'],
     ["with", "Math.random = 1; with ({}) {}"],
+    // A derived constructor's `this` is whatever object its parent returns, `Math` too.
+    ["a field of a derived class", "Math.random = 1; class A extends B { floor = 1; }"],
+    ["a computed field of a derived class", "Math.random = 1; class A extends B { [unknown] = 1; }"],
   ])("not: %s", (_label, source) => {
-    expect(foldsFloor(source)).toBe(false);
+    expect(folds(source)).toBe(false);
+  });
+
+  it.each([
+    ["a base class's field", "class A { floor = 1; }"],
+    ["a static field", "class A extends B { static floor = 1; }"],
+    ["a private field", "class A extends B { #floor = 1; }"],
+    ["another field", "class A extends B { ceil = 1; }"],
+  ])("a class that writes no Math.floor: %s", (_label, source) => {
+    expect(folds(source)).toBe(true);
+  });
+
+  // The last column: the same call where the program writes no member of the built-in.
+  it.each([
+    ["random", "Math.floor = 1;", "Math.random()", true, true],
+    ["pow", "Math.random = 1;", "Math.pow(2, 3)", true, true],
+    ["a spread argument", "Math.random = 1;", "Math.max(...a)", false, true],
+    ["an optional call", "Math.random = 1;", "Math.floor?.(1)", false, true],
+    ["a method without a direct form", "Math.random = 1;", "Math.hypot(3, 4)", false, true],
+    ["a method whose direct form is not exact", "Math.random = 1;", "Math.sinh(x)", false, true],
+    ["an inherited method", "Math.random = 1;", 'Math.hasOwnProperty("floor")', false, true],
+    ["JSON", "JSON.parse = 1;", "JSON.stringify(x)", false, true],
+    ["Number", "Number.parseInt = 1;", "Number.isNaN(x)", false, true],
+  ])("the form of the call decides: %s", (_label, source, call, beside, alone) => {
+    expect([folds(source, call), folds("", call)]).toEqual([beside, alone]);
   });
 });
 
@@ -87,6 +114,41 @@ Math.hook = function () { return 11; };\nvar out = Math.floor(1.5);`,
     [
       "delete",
       `${SEEDED}delete Math.floor;\nvar out = 0;\ntry { Math.floor(1.5); } catch (e) { out = e instanceof TypeError ? 3 : 4; }`,
+    ],
+    // Calls the direct forms do not cover: the realm answers them, as it does on the base.
+    ["an inherited method", `${SEEDED}var out = Math.hasOwnProperty("floor");`],
+    [
+      "an inherited method in a function",
+      `${SEEDED}function has(k) { return Math.hasOwnProperty(k); }\nvar out = has("floor") + "," + has("nope");`,
+    ],
+    [
+      "a member Math does not have",
+      `${SEEDED}var out;\ntry { Math.nope(1); } catch (e) { out = e instanceof TypeError; }`,
+    ],
+    [
+      "a method without a direct form that never runs",
+      `${SEEDED}var far = false;\nif (far) Math.hypot(3, 4);\nvar out = Math.floor(1.5);`,
+    ],
+    [
+      "a spread that never runs",
+      `${SEEDED}var far = false, a = [1, 2];\nif (far) Math.max(...a);\nvar out = Math.floor(1.5);`,
+    ],
+    [
+      "a method whose direct form is refused, beside one that runs",
+      `${SEEDED}function f(x) { return x > 5 ? Math.sinh(x) : Math.floor(x); }\nvar out = f(1.5);`,
+    ],
+    [
+      "arguments that convert, in order",
+      `${SEEDED}var log = "";
+function v(n) { return { valueOf: function () { log += n; return n; } }; }
+function f(x) { return Math.floor(x) + "," + Math.max(x, 1) + ";"; }
+var out = Math.atan2(v(1), v(2)) + Math.max(v(3), v(4), v(5)) + Math.pow(v(2), v(3)) + Math.sqrt(v(4), v(9)) + log
+  + f([3]) + f("4") + f(undefined) + f(null) + f(true) + f(function () {});`,
+    ],
+    [
+      "JSON.stringify of a value without a representation",
+      `JSON.parse = function () { return 0; };\nfunction q(s) { return JSON.stringify(s); }
+var out = [q(undefined), q(function () {}), q({ toJSON: function () {} }), q({ a: [undefined] }), JSON.parse()].join(";");`,
     ],
   ])(
     "%s",

@@ -3,8 +3,8 @@
 // #7350 slice 1 — an expando statement binds nothing, and the escape rule. In a JavaScript file the binder records
 // `X.k = v;` and `Object.defineProperty(X, "k", d);` as declarations of `X`, merged into the lib symbol; the pristine
 // predicate (`builtin-global-binding.ts`) no longer counts them, so `X` stays the realm's. A writable member `X.k`
-// folds only where `X` never escapes as a value (every reference is a callee, the object of a dot member, a `typeof`
-// operand or the right side of `instanceof`) and no code writes the key `k` on any object (review RV-PR7549: a route that names no
+// folds only where `X` never escapes as a value (every reference is a callee, a member read, a `typeof` operand or the
+// right side of `instanceof`) and no code writes the key `k` on any object (review RV-PR7549: a route that names no
 // `X`, such as `(1).constructor` or `this` in an inherited method, still writes through a spelled key). A write of the
 // member (any spelling, through any alias) stops the fold, so the member is read through the realm or the program
 // refuses by name — never the folded built-in. Number's constants fold whatever `X` does: a write of one fails.
@@ -60,11 +60,11 @@ describe("#7350 slice 1 — the pristine and escape facts", () => {
   const NAMES = ["eval", "Object", "Error", "String", "Number", "Boolean"];
   it.each(
     NAMES.flatMap((name) => [
-      [`${name}.k = 1;`, name, true] as const,
-      [`Object.defineProperty(${name}, "k", {value: 1});`, name, false] as const,
+      [`${name}.k = 1;`, name] as const,
+      [`Object.defineProperty(${name}, "k", {value: 1});`, name] as const,
     ]),
-  )("an expando statement keeps the name pristine; only an operand lets it escape: %s", (source, name, fold) => {
-    expect(facts(source, name)).toEqual({ pristine: true, fold });
+  )("an expando statement keeps the name pristine and folds no other member: %s", (source, name) => {
+    expect(facts(source, name)).toEqual({ pristine: true, fold: false });
   });
 
   it.each([
@@ -84,6 +84,14 @@ describe("#7350 slice 1 — the pristine and escape facts", () => {
     ["an alias", "var N = Number; N.isNaN = 1;"],
     ["a parameter", "function w(x) { x.isNaN = 1; } w(Number);"],
     ["an element write", 'Number["isNaN"] = 1;'],
+    ["a shorthand property", "var o = {Number};"],
+    ["a comparison", "var same = Number === Number;"],
+  ])("lets the name escape: %s", (_label, source) => {
+    expect(facts(source, "Number")).toEqual({ pristine: true, fold: false });
+  });
+
+  // The name stays inside these: the key they write stops the fold.
+  it.each([
     ["a compound write", "Number.isNaN += 1;"],
     ["++", "Number.isNaN++;"],
     ["delete", "delete Number.isNaN;"],
@@ -92,9 +100,7 @@ describe("#7350 slice 1 — the pristine and escape facts", () => {
     ["a for-in target", "for (Number.isNaN in {a: 1});"],
     ["__defineGetter__", 'Number.__defineGetter__("isNaN", function () {});'],
     ["__defineSetter__", 'Number.__defineSetter__("isNaN", function () {});'],
-    ["a shorthand property", "var o = {Number};"],
-    ["a comparison", "var same = Number === Number;"],
-  ])("lets the name escape: %s", (_label, source) => {
+  ])("writes the key: %s", (_label, source) => {
     expect(facts(source, "Number")).toEqual({ pristine: true, fold: false });
   });
 

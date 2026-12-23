@@ -24,7 +24,13 @@ import {
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
-import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  isNonReferenceName,
+  occurrenceIsWriteTarget,
+  outermostParenthesized,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
+import { isExactMathCallee } from "./math-method-table.js";
 import {
   memberWrites,
   objectCreateCallee,
@@ -187,9 +193,9 @@ function isSelfAssignment(assignment: ts.BinaryExpression): boolean {
 
 /**
  * (#7350) `reference`, a reference to a name, keeps the value inside the name: it is a callee (`X(v)`, `new X(v)`), the
- * object of a dot member (`X.k`, `X.k(…)`, and a store or `delete` of `X.k`, which `memberWrites` counts by its key), a
- * `typeof` operand or the right side of `instanceof`. Anything else (an argument, an initializer, an element access, a
- * property value, an export) lets the value escape.
+ * object of a dot member (`X.k`, `X.k(…)`; a store or `delete` of `X.k` is {@link writesMember}'s), a `typeof` operand
+ * or the right side of `instanceof`. Anything else (an argument, an initializer, an element access, a property value, an
+ * export) lets the value escape.
  */
 function keepsValue(reference: ts.Identifier): boolean {
   const use = outermostParenthesized(reference);
@@ -201,12 +207,18 @@ function keepsValue(reference: ts.Identifier): boolean {
   return ts.isPropertyAccessExpression(parent);
 }
 
+/** (#8832) `reference` is the object of a dot member the program writes: `X.k = …`, `X.k++`, `delete X.k`, `[X.k] = …`. */
+function writesMember(reference: ts.Identifier): boolean {
+  const member = outermostParenthesized(reference).parent;
+  return ts.isPropertyAccessExpression(member) && occurrenceIsWriteTarget(member);
+}
+
 /**
  * One walk over `sourceFiles`: `bindings`, every binding and assignment of a name, by text ({@link declaredBinding},
  * the implicit `arguments` of every function that is no arrow function, assignments, `++` / `--`, `delete` and for-in /
  * for-of targets); `declarations`, per source, the declared names that can introduce a global binding
  * ({@link mayIntroduceGlobal}); `stores`, the writes that can; `escaped`, every name some reference of which lets its
- * value escape ({@link keepsValue});
+ * value escape ({@link keepsValue}); `written`, every name whose member some reference writes ({@link writesMember});
  * `writes`, the stores and definitions they make (`memberWrites`); `createCallees`, the `Object` of every
  * `Object.create(…)` call. A declaration in `repeated` binds nothing.
  */
@@ -218,6 +230,7 @@ function bindingFacts(
   readonly stores: ReadonlySet<string>;
   readonly declarations: ReadonlyMap<ts.SourceFile, ReadonlySet<string>>;
   readonly escaped: ReadonlySet<string>;
+  readonly written: ReadonlySet<string>;
   readonly writes: readonly MemberWrite[];
   readonly createCallees: readonly ts.Identifier[];
 } {
@@ -226,6 +239,7 @@ function bindingFacts(
   const declarations = new Map<ts.SourceFile, Set<string>>();
   let declared: Set<string>;
   const escaped = new Set<string>();
+  const written = new Set<string>();
   const writes: MemberWrite[] = [];
   const createCallees: ts.Identifier[] = [];
   const bind = (name: string, binding: NameBinding, introduces?: Set<string>): void => {
@@ -255,7 +269,10 @@ function bindingFacts(
     if (ts.isIdentifier(node)) {
       const binding = repeated.has(node.parent) ? undefined : declaredBinding(node);
       if (binding) bind(node.text, binding, mayIntroduceGlobal(node) ? declared : undefined);
-      if (!isNonReferenceName(node) && !keepsValue(node)) escaped.add(node.text);
+      if (!isNonReferenceName(node)) {
+        if (!keepsValue(node)) escaped.add(node.text);
+        else if (writesMember(node)) written.add(node.text);
+      }
     }
     memberWrites(node, (write) => writes.push(write));
     const createCallee = ts.isCallExpression(node) ? objectCreateCallee(node) : undefined;
@@ -286,7 +303,7 @@ function bindingFacts(
     declarations.set(file, declared);
     visit(file);
   }
-  return { bindings, stores, declarations, escaped, writes, createCallees };
+  return { bindings, stores, declarations, escaped, written, writes, createCallees };
 }
 
 /**
@@ -319,7 +336,7 @@ const programFacts = new WeakMap<readonly ts.SourceFile[], WeakMap<RepeatedGloba
  * The facts for the program of `sourceFiles`, built once per source list and set of repeated globals. An expando statement on the name
  * (`X.k = v;`, `Object.defineProperty(X, "k", d);`) binds nothing, so the name stays pristine
  * (`makeIrAmbientBindingPredicate`'s `"every-but-expando"`); it writes `k`, so `X.k` does not fold. The second passes
- * `X` as an argument, so no other member folds either.
+ * `X` as an argument, so no other member folds; the first leaves the exact Math calls (#8832).
  */
 function builtinGlobalFacts(
   checker: ts.TypeChecker,
@@ -332,7 +349,10 @@ function builtinGlobalFacts(
   const known = byRepeated.get(repeated);
   if (known) return known;
   const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando", repeated);
-  const { bindings, stores, declarations, escaped, writes, createCallees } = bindingFacts(sourceFiles, repeated);
+  const { bindings, stores, declarations, escaped, written, writes, createCallees } = bindingFacts(
+    sourceFiles,
+    repeated,
+  );
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
   // which `no-user` accepts. An `undefined` without a symbol is in a `with` body, whose object may hold the name.
   const noUser = makeIrAmbientBindingPredicate(checker, "no-user", repeated);
@@ -342,7 +362,7 @@ function builtinGlobalFacts(
   const pristine = (identifier: ts.Identifier) =>
     !bindings.has(identifier.text) && (libOnly(identifier) || (undeclaredByLib(identifier) && noUser(identifier)));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
-  const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
+  const createIsBuiltin = !escaped.has("Object") && !written.has("Object") && createCallees.every(pristine);
   const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
   const mayWriteKey = (name: string, closedSites: ReadonlySet<ts.Node>): boolean =>
     ambiguousGlobalReads ||
@@ -412,6 +432,7 @@ function builtinGlobalFacts(
         member.expression === identifier &&
         writtenKeys?.has(member.name.text) === false &&
         !escaped.has(identifier.text) &&
+        (!written.has(identifier.text) || isExactMathCallee(member)) &&
         pristine(identifier)
       );
     },
@@ -505,12 +526,15 @@ export function pristineBuiltinGlobal(
 /**
  * (#7350) The member rule, for the program of `sourceFiles`: `identifier`, the object of a member access `X.k`, is
  * pristine, no reference of `X` lets its value escape ({@link keepsValue}), and no write in the sources may store or
- * define the key `k` on a realm object (`realm-member-writes.ts`). The writes counted, by key unless their receiver is a
- * fresh value (a literal, a function or class expression, an `Object.create(…)` result while `create` folds) or a name
- * only ever bound to one:
+ * define the key `k` on a realm object (`realm-member-writes.ts`). (#8832) Where the program writes another member of `X`
+ * by a dot, only a call whose direct form covers every argument list folds ({@link isExactMathCallee}); any other
+ * (`Math.hypot(…)`, `JSON.stringify(v)`, whose direct form answers no `undefined`) goes through the realm, which runs
+ * calls the direct forms refuse. The writes counted, by key unless their receiver is a fresh value (a literal, a
+ * function or class expression, an `Object.create(…)` result while `create` folds) or a name only ever bound to one:
  * - a store target `o.k` / `o["k"]` (assignment, compound, `++` / `--`, `delete`, destructuring, for-in / for-of);
  * - a call of `defineProperty`, `defineProperties`, `assign`, `__defineGetter__` or `__defineSetter__` as a member, by
  *   its literal key operands (a computed one is every key);
+ * - (#8832) a field of a derived class, whose `this` is whatever object the parent constructor returns;
  * - a call of `getOwnPropertyDescriptors`, `values`, `entries`, or `getOwnPropertyDescriptor` by a key that is no
  *   literal, as a member: as every key of its operand (it hands out a key writer's value).
  * Counted as a write of every key on any object: any other spelling of those names (`var d = Object.defineProperty`,
