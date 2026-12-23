@@ -2,7 +2,8 @@
 /**
  * The status rule shared by value-only [[Get]] and the Error family's kernel reads.
  */
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** The status of a miss at the realm's incomplete Object.prototype. */
 export const ROOT_MISS = 2;
@@ -11,7 +12,7 @@ export const ROOT_MISS = 2;
  * Consume the status for a value-only result. Statuses 0–2 are absent, found, or a miss at the realm's
  * incomplete Object.prototype. An unknown carrier or any other status traps.
  */
-export function checkKernelGetStatus(): Instr[] {
+export function checkKernelGetStatus(): NeutralInstr[] {
   return [
     { op: "i32.const", value: ROOT_MISS },
     { op: "i32.gt_u" },
@@ -23,12 +24,17 @@ export function checkKernelGetStatus(): Instr[] {
  * Call the kernel's [[Get]] over object, key and receiver and keep its value in the local `value`, and its status in
  * `status` where the caller tells a miss at the incomplete Object.prototype from an absent property.
  */
-export function kernelGetInto(get: FuncHandle, operands: readonly Instr[], value: number, status?: number): Instr[] {
+export function kernelGetInto(
+  get: FuncHandle,
+  operands: readonly NeutralInstr[],
+  value: number,
+  status?: number,
+): NeutralInstr[] {
   return [
     ...operands,
     { op: "call", funcIdx: get },
     { op: "local.set", index: value },
-    ...(status === undefined ? [] : [{ op: "local.tee", index: status } satisfies Instr]),
+    ...(status === undefined ? [] : [{ op: "local.tee", index: status } satisfies NeutralInstr]),
     ...checkKernelGetStatus(),
   ];
 }

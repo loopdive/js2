@@ -7,51 +7,52 @@ import {
   walkChildren,
   walkInstructionDag,
 } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 
-type Choice = Extract<Instr, { op: "if" }>;
+type Choice = Extract<NeutralInstr, { op: "if" }>;
 interface Arm {
-  args: Instr[];
+  args: NeutralInstr[];
   params: ValType[];
-  body: Instr[];
+  body: NeutralInstr[];
 }
 interface Site {
   index: number;
   branch: Choice;
-  args: Instr[];
+  args: NeutralInstr[];
 }
 
 // A primitive fallback can initialize the realm and inspect a prototype before
 // throwing. Only locals, immutable messages and site numbers can move before
 // those effects. A typed, parameterless if arm has its own operand stack.
 function candidate(
-  mod: PhysicalModuleStorage,
-  fn: WasmFunction,
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  fn: WasmFunction<NeutralInstr>,
   sig: FuncTypeDef,
   uses: Map<number, number>,
-  arm: Instr[],
+  arm: NeutralInstr[],
 ): Arm | undefined {
   const params: ValType[] = [];
-  const args: Instr[] = [];
+  const args: NeutralInstr[] = [];
   const inputs = new Map<number, number>();
   const type = (i: number) => sig.params[i] ?? fn.locals[i - sig.params.length]?.type;
   let throws = 0,
     size = 0;
-  function input(op: Instr, t: ValType) {
+  function input(op: NeutralInstr, t: ValType) {
     args.push(op);
     return get(params.push(t) - 1);
   }
 
-  function lower(ops: Instr[], depth: number): Instr[] | undefined {
+  function lower(ops: NeutralInstr[], depth: number): NeutralInstr[] | undefined {
     if (depth > 12) return;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!,
         next = ops[i + 1];
-      if (++size > 192 || op.sourcePos !== undefined) return;
+      if (++size > 192 || "sourcePos" in op) return;
       switch (op.op) {
         case "if": {
           if (op.blockType.kind === "type") return;
@@ -65,8 +66,8 @@ function candidate(
           // The spill must be private even along exceptional exits and backedges.
           if (
             next?.op !== "local.get" ||
-            next.sourcePos !== undefined ||
             next.index !== op.index ||
+            next.sourcePos !== undefined ||
             uses.get(op.index) !== 2 ||
             type(op.index)?.kind !== "anyref"
           )
@@ -97,7 +98,7 @@ function candidate(
           out.push(op);
           break;
         case "call":
-        case "ref.is_null":
+        case "object.is_null":
         case "i32.ne":
         case "i32.eqz":
         case "unreachable":
@@ -115,9 +116,9 @@ function candidate(
 }
 
 // Preserve sharing and stack safety even if the original method is deeply nested.
-function replaceArms(fn: WasmFunction, sites: Map<Choice, Instr[]>): WasmFunction {
-  const lists = new Map<Instr[], Instr[]>();
-  function visit(ops: Instr[]) {
+function replaceArms(fn: WasmFunction<NeutralInstr>, sites: Map<Choice, NeutralInstr[]>): WasmFunction<NeutralInstr> {
+  const lists = new Map<NeutralInstr[], NeutralInstr[]>();
+  function visit(ops: NeutralInstr[]) {
     let dst = lists.get(ops);
     if (!dst) lists.set(ops, (dst = []));
     return dst;
@@ -133,7 +134,7 @@ function replaceArms(fn: WasmFunction, sites: Map<Choice, Instr[]>): WasmFunctio
   return { ...fn, body };
 }
 
-function collect(mod: PhysicalModuleStorage, entries: ReturnType<typeof indexPhysicalTypes>["entries"]) {
+function collect(mod: PhysicalModuleStorage<NeutralInstr>, entries: ReturnType<typeof indexPhysicalTypes>["entries"]) {
   const groups = new Map<string, { arm: Arm; sites: Site[] }>();
   for (const [index, fn] of mod.functions.entries()) {
     const sig = entries[fn.typeIdx]?.definition;
@@ -169,7 +170,7 @@ function collect(mod: PhysicalModuleStorage, entries: ReturnType<typeof indexPhy
 // Count only sites that survive replacement of outer arms. A shared subtree
 // can still be reached from another parent. If a group then drops below two
 // sites, conservatively leave its whole arm in place.
-function survivingSites(mod: PhysicalModuleStorage, groups: ReturnType<typeof collect>) {
+function survivingSites(mod: PhysicalModuleStorage<NeutralInstr>, groups: ReturnType<typeof collect>) {
   const pending = new Map<number, Map<Choice, Site>>();
   for (const { sites } of groups.values()) {
     if (sites.length < 2) continue;
@@ -197,12 +198,12 @@ function survivingSites(mod: PhysicalModuleStorage, groups: ReturnType<typeof co
 
 /** Share only repeated throw-heavy arms. The caller retains the original
  * conditional, success path and exception handler around each call. */
-export function outlineFailureArms<M extends PhysicalModuleStorage>(mod: M): M {
+export function outlineFailureArms<M extends PhysicalModuleStorage<NeutralInstr>>(mod: M): M {
   if (mod.imports.length) return mod;
   const entries = indexPhysicalTypes(mod.types).entries;
   const types = [...mod.types];
   const functions = [...mod.functions];
-  const edits = new Map<number, Map<Choice, Instr[]>>();
+  const edits = new Map<number, Map<Choice, NeutralInstr[]>>();
   let nextType = entries.length;
   const groups = collect(mod, entries);
   const live = survivingSites(mod, groups);
@@ -219,7 +220,7 @@ export function outlineFailureArms<M extends PhysicalModuleStorage>(mod: M): M {
       body: arm.body,
     });
     for (const { index, branch, args } of sites) {
-      const changes = edits.get(index) ?? new Map<Choice, Instr[]>();
+      const changes = edits.get(index) ?? new Map<Choice, NeutralInstr[]>();
       changes.set(branch, [...args, { op: "call", funcIdx }]);
       edits.set(index, changes);
     }

@@ -101,8 +101,10 @@ describe("native frame plans from source-owned prepared IR", () => {
       feature: "prepared-native-async-frame",
     });
   });
-  it("does not reinterpret Linear as WasmGC", () => {
-    expect(planPreparedNativeAsyncFrame({ ...input(), backend: "linear" })).toMatchObject({ kind: "unsupported" });
+  it("plans the same frame for linear memory", () => {
+    const plan = planPreparedNativeAsyncFrame(input());
+    expect(plan.kind).toBe("planned");
+    expect(planPreparedNativeAsyncFrame({ ...input(), backend: "linear" })).toEqual(plan);
   });
   it("rejects host callback publication and missing primary ABI", () => {
     const value = input();

@@ -7,8 +7,8 @@ import { preparedEntrySourceGoal } from "../compiler/prepared-code-strictness.js
 import { constantStringValue } from "../shared/literal-string-value.js";
 import { literalFunctionSiteTexts, rejectsLiteralEvalText } from "../ir/eval/literal-dynamic-code.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
-import { deadBindingElisionApplies, elideDeadTopLevelBindings, type LiteralDynamicTexts } from "../deadcode-elide.js";
-import type { CompileTargetProfile } from "../target-profile.js";
+import { elideDeadTopLevelBindings, type LiteralDynamicTexts } from "../deadcode-elide.js";
+import { type CompileTargetProfile, preparedBackendTarget } from "../target-profile.js";
 import { ts } from "../ts-api.js";
 
 type Analysis = ReturnType<typeof analyzeMultiSource>;
@@ -76,15 +76,16 @@ export function elideDeadBindings(
 ): Record<string, string> {
   const names = Object.keys(files);
   const source = analysis.entryFile;
-  if (names.length !== 1 || !source || !deadBindingElisionApplies(profile, options.standaloneScriptVarBindings))
-    return files;
+  // Context-owned Script vars stay observable from later Scripts, so their programs keep every binding.
+  if (names.length !== 1 || !source || options.standaloneScriptVarBindings) return files;
   const file = names[0]!;
   const scriptKind = multiFileScriptKind(normalizeMultiFileName(file));
   const pinned = frontendErrorOffsets(source, scriptKind, analysis, options);
   if (!pinned) return files;
   const goal = preparedEntrySourceGoal(options);
   const observeScriptVars =
-    profile.target === "standalone" && (goal === "script" || (goal !== "module" && !ts.isExternalModule(source)));
+    preparedBackendTarget(profile.target) === "standalone" &&
+    (goal === "script" || (goal !== "module" && !ts.isExternalModule(source)));
   const texts = foldsLiteralEvalAdditions(profile, options) ? PREPARED_LITERAL_TEXTS : undefined;
   const elided = elideDeadTopLevelBindings(files[file]!, scriptKind, pinned, observeScriptVars, texts);
   return elided.elided.length === 0 ? files : { [file]: elided.source };
@@ -111,8 +112,7 @@ const PREPARED_LITERAL_TEXTS: LiteralDynamicTexts = {
 function foldsLiteralEvalAdditions(profile: CompileTargetProfile, options: CompileOptions): boolean {
   return (
     options.allowJs === true &&
-    profile.backend === "wasmgc" &&
-    profile.target === "standalone" &&
+    preparedBackendTarget(profile.target) === "standalone" &&
     preparedEntrySourceGoal(options) === "script"
   );
 }
