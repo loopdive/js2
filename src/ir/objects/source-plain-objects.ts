@@ -56,9 +56,12 @@ import {
   isHeritageConstructor,
   realmConstructorId,
   realmObjectOf,
+  CONVERTING_CONSTRUCTOR_NAMES,
+  HELD_CONSTRUCTOR_NAMES,
   familiesOfMethodValue,
   type FamilyPrimitive,
   type HeritageConstructor,
+  type RealmConstructor,
   type RealmFamily,
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
@@ -124,15 +127,52 @@ function methodValueSurvey() {
   };
 }
 
+/** (#8142) `node` uses a constructor as a value (`[].map(String)`, `Date.bind(…)`), which may call or construct it. */
+const usesConstructorValue = (node: ts.Expression, member: string | undefined): boolean =>
+  !isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member);
+
 /**
- * How a read of a wrapper constructor obtains a wrapper of it: (#7561) `new X(…)` and `X.prototype` do; (#8142) so
- * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value. (#8659) Either
- * use reaches the prototype of BigInt and Symbol, whose wrappers no `new` makes.
+ * The program may obtain an object with the prototype of the constructor `node`, of which it reads `member`: (#7561)
+ * `new X(…)`, `X.prototype` or a use as a value. (#8659) Symbol and BigInt have no `new`; the other two reach theirs.
  */
-function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | "wrapper" | undefined {
-  if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
-  const access = node.parent;
-  return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "wrapper" : undefined;
+const reachesPrototype = (node: ts.Expression, member: string | undefined): boolean =>
+  usesConstructorValue(node, member) ||
+  member === "prototype" ||
+  (ts.isNewExpression(node.parent) && node.parent.expression === node);
+
+/** (#8689) `access`, a read of `constructor`, uses the constructor it finds as a value, calls it or constructs it. */
+function usesFoundConstructor(access: ts.PropertyAccessExpression | ts.ElementAccessExpression): boolean {
+  const user = outermostParenthesized(access).parent;
+  const member = ts.isPropertyAccessExpression(user) ? user.name.text : undefined;
+  return usesConstructorValue(access, member) || ts.isCallExpression(user) || ts.isNewExpression(user);
+}
+
+/** (#8142, #8689) The constructors a value may be, into `values`, and the wrappers the program may obtain. */
+function constructorSurvey(values: Set<string>, wrappers: Set<NativeWrapperConstructor>) {
+  const named = new Set<RealmConstructor>();
+  let findsConstructor = false;
+  const hold = (ctor: RealmConstructor): void => {
+    values.add(ctor.name);
+    if (ctor.family === "wrapper") wrappers.add(ctor.name);
+  };
+  return {
+    /** The global `node` names `ctor`, of which it reads `member`. */
+    note(node: ts.Identifier, ctor: RealmConstructor, member: string | undefined) {
+      if (!HELD_CONSTRUCTOR_NAMES.includes(ctor.name)) return;
+      named.add(ctor);
+      if (usesConstructorValue(node, member)) hold(ctor);
+      else if (ctor.family === "wrapper" && reachesPrototype(node, member)) wrappers.add(ctor.name);
+    },
+    noteRead(access: ts.PropertyAccessExpression | ts.ElementAccessExpression, member: string) {
+      findsConstructor ||= member === "constructor" && usesFoundConstructor(access);
+    },
+    /** `x.constructor` finds a constructor the source names, or that of a RegExp literal. */
+    reserve(families: ReadonlySet<RealmFamily>) {
+      if (!findsConstructor) return;
+      if (families.has("regexp")) named.add(realmConstructorId("RegExp")!);
+      named.forEach(hold);
+    },
+  };
 }
 
 /** The family of the realm constructor `callee` names, if it names one. */
@@ -370,6 +410,7 @@ export function programObjects(
   let readsNumberFormat = false;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
+  const constructors = constructorSurvey(methodValues, wrappers);
   // (#7354 G1) The realm constructor or (#7709) plain object `node` reads as the unchanged global (`identifier-read.ts`
   // reads it the same way, through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a
   // label or a binding of the same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`),
@@ -447,12 +488,8 @@ export function programObjects(
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     }
-    if (ctor?.family === "wrapper") {
-      const use = wrapperUse(node as ts.Identifier, read?.member);
-      if (use !== undefined) wrappers.add(ctor.name);
-      if (use === "value") methodValues.add(ctor.name);
-    }
-    if (ctor !== undefined && isFamilyPrimitive(ctor.family) && wrapperUse(node as ts.Identifier, read?.member))
+    if (ctor !== undefined) constructors.note(node as ts.Identifier, ctor, read?.member);
+    if (ctor !== undefined && isFamilyPrimitive(ctor.family) && reachesPrototype(node as ts.Identifier, read?.member))
       familyPrototypes.add(ctor.family);
     if (ctor?.family === "object") {
       readsObjectValue ||= !isInertIntrinsicUse(node as ts.Identifier);
@@ -486,6 +523,7 @@ export function programObjects(
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);
+      constructors.noteRead(memberRead, member);
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, declaresMember);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
@@ -539,10 +577,12 @@ export function programObjects(
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
     methodValues.add("Object");
+  constructors.reserve(realmFamilies);
   methods.reserve(methodValues, realmFamilies, computedRead || withEnvironment);
   // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
-  // concat's body needs. A read of the property alone still returns the builtin.
-  if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
+  // concat's body and (#8689) these constructors need. A read of the property alone still returns the builtin.
+  if (namesUnheldSymbol({ namesSymbol, realmFamilies }))
+    ["concat", ...CONVERTING_CONSTRUCTOR_NAMES].forEach((name) => methodValues.delete(name));
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   // Indirect Object(value) takes an arbitrary primitive too.

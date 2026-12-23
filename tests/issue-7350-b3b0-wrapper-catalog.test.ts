@@ -104,6 +104,7 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
               "%String.prototype.includes%",
               "%String.prototype.indexOf%",
               "%String.prototype.lastIndexOf%",
+              "%String.prototype.localeCompare%",
               "%String.prototype.match%",
               "%String.prototype.repeat%",
               "%String.prototype.replace%",

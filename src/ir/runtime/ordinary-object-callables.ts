@@ -366,6 +366,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-ends-with": declaration("js.object.string-ends-with", [EXTERNAL, EXTERNAL, I32], [BOOLEAN]),
   // (#8055) `count` copies of a string; the caller validated the count and the result length.
   "js.object.string-repeat": declaration("js.object.string-repeat", [EXTERNAL, I32], [EXTERNAL]),
+  // (#8689) The order of two strings in the root collation, whose weights are the third.
+  "js.object.string-locale-compare": declaration(
+    "js.object.string-locale-compare",
+    [EXTERNAL, EXTERNAL, EXTERNAL],
+    [I32],
+  ),
   "js.object.string-to-lower": declaration("js.object.string-to-lower", [EXTERNAL], [EXTERNAL]),
   "js.object.string-to-upper": declaration("js.object.string-to-upper", [EXTERNAL], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),

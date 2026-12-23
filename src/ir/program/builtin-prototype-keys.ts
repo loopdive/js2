@@ -432,8 +432,14 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
 /** (#7932) The buffer family's constructors, and what each DataView accessor does. */
 export { BUFFER_CONSTRUCTORS };
-/** (#8142) The wrapper constructors, which a value may hold (`dynamic-held-constructors.ts`). */
-export { NATIVE_WRAPPER_CONSTRUCTORS };
+/** (#8689) The held constructors whose every construction converts its arguments, by ToPrimitive of an object. */
+export const CONVERTING_CONSTRUCTOR_NAMES: readonly string[] = [...NATIVE_ERROR_CONSTRUCTORS, "RegExp", "Date"];
+/** (#8142, #8689) The constructors called and constructed through a value (`dynamic-held-constructors.ts`). */
+export const HELD_CONSTRUCTOR_NAMES: readonly string[] = [
+  ...NATIVE_WRAPPER_CONSTRUCTORS,
+  "Object",
+  ...CONVERTING_CONSTRUCTOR_NAMES,
+];
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
 export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
 /** (#8083) %TypedArray.prototype%, whose default `@@iterator` the realm omits. */

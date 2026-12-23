@@ -120,6 +120,7 @@ import { buildAdvanceAsciiPrefixDefinition } from "../../../runtime/wasmgc/value
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
 import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
+import { buildStringLocaleCompareDefinition } from "../../../runtime/wasmgc/values/string-locale-compare-body.js";
 import { buildStringPrimitiveIndexDefinition } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
 import { buildStringAffixDefinition, type StringAffix } from "../../../runtime/wasmgc/values/string-affix-body.js";
@@ -872,6 +873,14 @@ const ROWS = {
     signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) =>
       buildStringRepeatDefinition(
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten.flatten.handle,
+      ),
+  },
+  "js.object.string-locale-compare": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel, flatten }, tx) =>
+      buildStringLocaleCompareDefinition(
         nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
         flatten.flatten.handle,
       ),

@@ -120,6 +120,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.includes%",
       "%String.prototype.indexOf%",
       "%String.prototype.lastIndexOf%",
+      "%String.prototype.localeCompare%",
       "%String.prototype.match%",
       "%String.prototype.repeat%",
       "%String.prototype.replace%",

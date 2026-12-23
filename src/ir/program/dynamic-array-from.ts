@@ -2,8 +2,9 @@
 /**
  * (#8083) Array's constructor-generic statics, beside the Array constructor (`dynamic-array-constructors.ts`):
  * Array.from (§23.1.2.1) and Array.of (§23.1.2.3). The `this` C makes their result: %Array% itself and any value that
- * is no constructor make an Array (ArrayCreate), any other constructor is constructed (`constructOr`). Each element is
- * CreateDataPropertyOrThrow (the realm's define throws its TypeError), then `length` is Set.
+ * is no constructor make an Array (ArrayCreate), (#8689) a held realm constructor is constructed as by `new`, any other
+ * constructor by `constructOr`. Each element is CreateDataPropertyOrThrow (the realm's define throws its TypeError),
+ * then `length` is Set.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -13,6 +14,7 @@ import { ARRAY_ID, unlessProxyMade } from "./dynamic-array-species.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { byIterableKind, iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import { constructOr } from "./dynamic-function-operations.js";
+import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
 import { callArguments, indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -32,7 +34,13 @@ function created(b: ObjectStaticBuilders, call: BuiltinCall, args: readonly IrVa
   const result = builtinMethodChain(
     b,
     [() => identityTest(b, instr, ARRAY_ID, receiver, array)],
-    constructOr(b.functionOperations, instr, receiver, args, array),
+    constructHeldThroughValue(
+      b,
+      instr,
+      receiver,
+      args,
+      constructOr(b.functionOperations, instr, receiver, args, array),
+    ),
     CARRIER,
   );
   return unlessProxyMade(b, instr, result, "Array.from or Array.of");

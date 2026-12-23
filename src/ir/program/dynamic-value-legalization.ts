@@ -110,9 +110,9 @@ import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
 import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
-import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynamic-typed-array.js";
+import { typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
-import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
+import { constructBoundHeld, constructThroughValue } from "./dynamic-held-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
 import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic-class-heritage.js";
@@ -422,11 +422,12 @@ export function legalizeDynamicValues(
     program,
     objects: objectKinds(admitted),
     nonConstructors: heldNonConstructors(program),
+    constructBoundBuiltin: (instr: IrInstr) => constructBoundHeld(objectStatics, instr),
   };
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350
   // B3a) `dynamic-wrapper-constructors.ts`) is written with.
-  const objectStatics = {
+  const objectStatics: ObjectStaticBuilders = {
     ...builders,
     stringOf,
     keyTextOf,
@@ -527,15 +528,7 @@ export function legalizeDynamicValues(
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args);
         const candidate = guardSourceEntries ? sourceEntryCandidate(definitions.get(instr.callee)) : undefined;
         const ordinary = (r: IrValueId) => dynamicConstruct(functionOperations, { ...instr, result: r }, candidate);
-        // (#7978) A TypedArray constructor reached through a value is constructed as one named in the source, (#8142)
-        // and so is a held wrapper constructor.
-        return constructHeldThroughValue(
-          objectStatics,
-          instr,
-          holdsFamily(program, "typedArray") && kinds.kindsOf(instr.callee).includes("function")
-            ? (r) => constructTypedArrayThroughValue(objectStatics, { ...instr, result: r }, ordinary)
-            : ordinary,
-        );
+        return constructThroughValue(objectStatics, instr, ordinary);
       }
       case "dyn.instanceof":
         return dynamicInstanceOf(functionOperations, instr);

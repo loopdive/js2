@@ -5,8 +5,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isRegExp } from "./dynamic-regexp-test.js";
-import { gap } from "./dynamic-value-gap.js";
-import type { Arm } from "./dynamic-value-chains.js";
+import { type Arm, holdsObject } from "./dynamic-value-chains.js";
 import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, STRING, booleanConst, carried } from "./dynamic-value-types.js";
 
@@ -65,9 +64,15 @@ export function dynamicRegExpConstruction(
   const construct: Arm = (r) => initialize(pattern, flags, r);
   if (pattern === undefined || !b.kinds.kindsOf(pattern).some((kind) => IS_OBJECT[kind]))
     return construct(instr.result!);
-  // The realm does not expose a dynamically replaceable @@match. If it can
-  // be named, decline the operation before branching on any run-time value.
-  if (b.program.objects.namesSymbol) gap("RegExp construction with a possible Symbol.match override");
+  // The realm does not expose a dynamically replaceable @@match, which IsRegExp reads of an object only (§7.2.6).
+  if (b.program.objects.namesSymbol) {
+    const reason = "RegExp construction with a possible Symbol.match override";
+    const object = holdsObject(b, instr, pattern);
+    return [
+      ...object.instrs,
+      b.branch(object.cond, (r) => b.abort(instr, reason, r), construct, instr.result!, CARRIER),
+    ];
+  }
 
   const get = (name: string, value: IrValueId) => {
     const property = getNamed(b, pattern, name, value);

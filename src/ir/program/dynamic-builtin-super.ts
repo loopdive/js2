@@ -14,15 +14,13 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { OBJECT_PROTOTYPE_ID, realmConstructorId, type HeritageConstructor } from "./builtin-prototype-keys.js";
-import { argumentArray } from "./dynamic-array-like.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { dynamicCollectionConstruction } from "./dynamic-collections.js";
-import { dateOfArguments } from "./dynamic-date.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentCount, argumentOf, realmCall, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
+import { argumentOf, realmCall } from "./dynamic-realm-calls.js";
+import { constructOverList, constructionAt } from "./dynamic-realm-construction.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { CARRIER, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
 
 /** The operands of a `super(…)`: the parent, the new object new.target's `prototype` made, and the argument vector. */
 export interface SuperOperands {
@@ -61,15 +59,7 @@ function unlessDefaultPrototype(b: ObjectStaticBuilders, { instr, receiver }: Su
 
 /** `ctor`'s object with the [[Prototype]] of the new object; `Object`'s is the new object itself (§20.1.1.1 step 1). */
 function constructed(b: ObjectStaticBuilders, operands: SuperOperands, ctor: HeritageConstructor): Arm {
-  const { instr, receiver, list } = operands;
-  const construction = (result: IrValueId): RealmConstruction => ({
-    kind: "dyn.construct",
-    callee: operands.parent,
-    args: [],
-    result,
-    resultType: CARRIER,
-    ...(instr.site === undefined ? {} : { site: instr.site }),
-  });
+  const { instr, parent, receiver, list } = operands;
   const link = (object: IrValueId): IrInstr[] => {
     const prototype = b.fresh();
     return [
@@ -77,60 +67,23 @@ function constructed(b: ObjectStaticBuilders, operands: SuperOperands, ctor: Her
       realmCall("js.object.set-prototype-link", [object, prototype]),
     ];
   };
-  const withArguments =
-    (count: number): Arm =>
-    (r) => {
-      const read = Array.from({ length: count }, (_, index) => argumentOf(b, list, index));
-      const args = read.map(({ value }) => value);
-      return [...read.flatMap(({ instrs }) => instrs), ...dynamicRealmConstruction(b, construction(r), ctor, args)];
-    };
-  const linked =
-    (make: Arm): Arm =>
-    (r) => {
-      const object = b.fresh();
-      return [...make(object), ...link(object), carried(object, r)];
-    };
-  /** A missing argument is read as `undefined`, so only a constructor that tells the two apart asks the count. */
-  const wherePassed =
-    (count: number, then: Arm, otherwise: Arm): Arm =>
-    (r) => {
-      const [passed, wanted, test] = [b.fresh(), b.fresh(), b.fresh()];
-      return [
-        argumentCount(list, passed),
-        numberConst(count, wanted),
-        booleanOf("f64.eq", passed, wanted, test),
-        b.branch(test, then, otherwise, r, CARRIER),
-      ];
-    };
+  const construct = constructOverList(b, instr, parent, ctor, list);
   switch (ctor.family) {
     case "object":
       return (r) => [carried(receiver, r)];
-    case "wrapper":
-      return linked(wherePassed(0, withArguments(0), withArguments(1)));
-    case "date":
-      return linked(
-        wherePassed(
-          0,
-          withArguments(0),
-          wherePassed(1, withArguments(1), (r) => dateOfArguments(b, { instr, args: [], argumentVector: list }, r)),
-        ),
-      );
-    case "array":
-      return linked(wherePassed(1, withArguments(1), (r) => argumentArray(b, list, undefined, r)));
     case "collection":
       return (r) => {
         const { instrs, value } = argumentOf(b, list, 0);
-        return [...instrs, ...dynamicCollectionConstruction(b, construction(r), ctor, [value], link)];
+        return [...instrs, ...dynamicCollectionConstruction(b, constructionAt(instr, parent, r), ctor, [value], link)];
       };
     // Their `new` throws the TypeError.
     case "symbol":
     case "bigint":
-      return withArguments(0);
-    case "error":
-    case "regexp":
-    case "buffer":
-    case "typedArray":
-    case "promise":
-      return linked(withArguments(3));
+      return construct;
+    default:
+      return (r) => {
+        const object = b.fresh();
+        return [...construct(object), ...link(object), carried(object, r)];
+      };
   }
 }

@@ -10,8 +10,8 @@
  * ToString is the same; ToString(message) runs once and only for a message that is not `undefined` (the program's
  * `stringOf`: a message object's `toString` is called, and its throw is catchable); the realm's `js.object.create-error`
  * defines `message` (or none). A call and a construct answer alike (step 1: NewTarget is the active function). (#8108)
- * A second argument is `options`, whose `cause` InstallErrorCause defines ({@link installErrorCause}). Any other callee
- * holding the constructor (through a variable) reaches the dispatcher, whose built-in arm is the run-time abort.
+ * A second argument is `options`, whose `cause` InstallErrorCause defines ({@link installErrorCause}). (#8689) Through
+ * any other value the constructor is called and constructed by its identity (`dynamic-held-constructors.ts`).
  *
  * (#8096) AggregateError (§20.5.7.1.1) takes `errors`, `message` and `options`: after the message and its cause,
  * IterableToList of `errors` (the realm's iteration, `forEachIterated`: an iterable other than a realm array is its

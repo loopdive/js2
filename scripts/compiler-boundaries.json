@@ -35,7 +35,8 @@
         "src/shared/contracts/prepared-validation.ts",
         "src/shared/contracts/provided-global-name.ts",
         "src/shared/contracts/descriptor-word.ts",
-        "src/shared/contracts/function-constructor-kind.ts"
+        "src/shared/contracts/function-constructor-kind.ts",
+        "src/shared/contracts/root-collation.ts"
       ],
       "minModules": 12
     },
@@ -483,6 +484,7 @@
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
+        "src/runtime/wasmgc/values/string-locale-compare-body.ts",
         "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/scan-proven-trivia.ts",
@@ -16829,6 +16831,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-locale-compare-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-affix-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -19601,6 +19608,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/root-collation.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/function-constructor-kind.ts",
       "state": "clean",
       "layer": "foundation"
@@ -19712,6 +19724,11 @@
     },
     {
       "path": "src/ir/program/dynamic-string-html.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-string-locale-compare.ts",
       "state": "clean",
       "layer": "ir-program"
     },

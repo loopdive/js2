@@ -67,7 +67,11 @@ type Builders = ChainBuilders &
     readonly program: LegalizationProgram;
     readonly objects: readonly CarrierKind[];
     readonly nonConstructors: readonly string[];
+    /** (#8689) [[Construct]] of a bound function's built-in target at `instr`. */
+    readonly constructBoundBuiltin: (instr: IrInstr) => BuiltinConstruct;
   };
+/** Construct(target, list, newTarget) of a target that is no source function, over its unbound operands. */
+export type BuiltinConstruct = (target: IrValueId, list: IrValueId, newTarget: IrValueId) => Arm;
 /** (#7979) The builders, for the realm's other algorithms that run `new`'s steps (`ObjectStaticBuilders`). */
 export type FunctionOperationBuilders = Builders;
 
@@ -373,9 +377,8 @@ export function reflectConstruct(
 ): IrInstr[] {
   b.kinds.learn(result, b.objects);
   const typeError = notConstructor(b, instr);
-  const construct = withList((list) =>
-    constructList(b, instr, target, list, newTarget ?? target, "Reflect.construct of a built-in target"),
-  );
+  const builtin: BuiltinConstruct = () => (r) => b.abort(instr, "Reflect.construct of a built-in target", r);
+  const construct = withList((list) => constructList(b, instr, target, list, newTarget ?? target, builtin));
   const checked = newTarget === undefined ? construct : whereConstructor(b, instr, newTarget, construct, typeError);
   return whereConstructor(b, instr, target, checked, typeError)(result);
 }
@@ -387,7 +390,7 @@ function constructList(
   target: IrValueId,
   list: IrValueId,
   newTarget: IrValueId,
-  reason: string,
+  builtin: BuiltinConstruct,
   nonConstructor?: Arm,
 ): Arm {
   return (r) => {
@@ -402,7 +405,7 @@ function constructList(
       (callee, object, answer) => callWithList(callee, object)(args)(answer),
       nt,
     );
-    const invoke = whereSourceClosure(b, fn, construct, (s) => b.abort(instr, reason, s));
+    const invoke = whereSourceClosure(b, fn, construct, builtin(fn, args, nt));
     const valid = nonConstructor ? constructorBit(b, fn, invoke, nonConstructor) : invoke;
     return [...(walk?.instrs ?? []), ...valid(r)];
   };
@@ -419,7 +422,7 @@ function boundConstruct(
     const site = b.fresh();
     return [
       ...siteVector(b, args, site),
-      ...constructList(b, instr, callee, site, callee, "new on a bound built-in function", nonConstructor)(r),
+      ...constructList(b, instr, callee, site, callee, b.constructBoundBuiltin(instr), nonConstructor)(r),
     ];
   };
 }

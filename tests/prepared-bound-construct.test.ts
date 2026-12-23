@@ -58,9 +58,9 @@ it("validates a bound target and newTarget before reading the arguments", () =>
     out += count;
   `));
 
-it("new on a bound built-in function is the run-time abort", () =>
+it("new on a bound built-in function the program cannot construct through a value is the run-time abort", () =>
   abortsAtRunTime(
-    `var B = Function.prototype.bind.call(Object, null, 5); var out = new B();`,
+    `var B = Function.prototype.bind.call(Map, null, []); var out = new B();`,
     runnerOptions(),
     "new on a bound built-in function",
   ));

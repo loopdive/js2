@@ -112,11 +112,18 @@ it("reads source then flags from an inherited matcher before conversion", async 
   );
 }, 300_000);
 
-// A program that names Symbol could override @@match, which the realm does not model. Main already refused
-// such a program at the pattern's ToPrimitive; the construction now names the @@match reason first.
-it("refuses an object RegExp pattern in a program that names Symbol before emission", async () => {
+// A program that names Symbol could override @@match, which the realm does not model.
+it("aborts at an object RegExp pattern in a program that names the realm's Symbol, and constructs of a string", async () => {
+  const construct = (pattern: string) => `var y = typeof Symbol("s"); function f(x) { return new RegExp(x).test("a"); }
+    var out = f(${pattern}) + y;`;
+  await agreesWithNode(construct(`"a"`), true, runnerOptions(), freshRealmOut);
+  const reason = "RegExp construction with a possible Symbol.match override";
+  await abortsAtRunTime(construct(`{toString: function () { return "a"; }}`), runnerOptions(), reason);
+}, 300_000);
+
+it("refuses the ToPrimitive of an object RegExp pattern in a program with a Symbol of its own", async () => {
   const source = `var Symbol = 1; var y = Symbol + 1; function f(x) { return new RegExp(x).test("a"); }
     var out = String(f("a")) + f({toString: function () { return "a"; }}) + y;`;
   expect(freshRealmOut(source)).toBe("truetrue2");
-  expect(await refusal(source, runnerOptions())).toContain("RegExp construction with a possible Symbol.match override");
+  expect(await refusal(source, runnerOptions())).toContain("ToPrimitive of an object in a program that names 'Symbol'");
 }, 300_000);
