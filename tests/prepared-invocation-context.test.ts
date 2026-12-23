@@ -22,7 +22,7 @@ function example(partial = false) {
     { name: "argc", type: i32, mutable: true, init: [{ op: "i32.const", value: -1 }] },
     { name: "extras", type: { kind: "ref_null", typeIdx: 2 }, mutable: true, init: [{ op: "ref.null", typeIdx: 2 }] },
   );
-  m.invocationContext = { globals: [0, 1, 2], adapters: [2] };
+  m.invocationContext = { globals: [0, 1, 2], constructRecord: [], adapters: [2] };
   m.types.push({ kind: "func", params: [], results: [] });
   m.tags.push({ name: "private", typeIdx: 3 });
   const fields = partial ? [0] : [0, 1, 2];
@@ -209,14 +209,14 @@ it("leaves the module alone where the signature to keep distinct is an exception
       body: [{ op: "global.get", index: 0 }, { op: "drop" }],
     },
   ];
-  base.invocationContext = { globals: [0, 1, 2], adapters: [] };
+  base.invocationContext = { globals: [0, 1, 2], constructRecord: [], adapters: [] };
   base.exports = [];
   base.tags[0]!.typeIdx = 4;
   expect(liftInvocationContext(base)).toBe(base);
 });
 
 /** (#8782) `dispatch` records a constructor in the globals 3 and 4 and throws; `scope` clears them on its way out. */
-function constructScope(constructRecord?: readonly [number, number]) {
+function constructScope(constructRecord: readonly number[]) {
   const m = example();
   const eq: ValType = { kind: "eqref" };
   for (const name of ["target", "callee"])
@@ -258,12 +258,12 @@ it("lifts an adapter that clears the construct record on a throw, and keeps that
   expect([cleared(base), cleared(changed)]).toEqual([2, 2]);
 });
 it("leaves an adapter alone whose throw clears globals that the runtime did not state", () => {
-  for (const base of [constructScope(), constructScope([4, 3])]) expect(liftInvocationContext(base)).toBe(base);
+  for (const base of [constructScope([]), constructScope([4, 3])]) expect(liftInvocationContext(base)).toBe(base);
 });
 
 function argumentScope(observe: boolean) {
   const m = example();
-  m.invocationContext = { globals: [0, 1, 2], adapters: [2], argumentHelpers: [4] };
+  m.invocationContext = { globals: [0, 1, 2], constructRecord: [], adapters: [2], argumentHelpers: [4] };
   m.functions[4] = {
     name: "consume",
     typeIdx: 1,
