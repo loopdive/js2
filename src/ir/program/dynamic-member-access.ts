@@ -684,7 +684,7 @@ function ordinaryMemberDelete(
 /**
  * (#7579) A read, write or delete whose key is computed, over the key's kinds: a string is the key; any other value is the
  * program's ToString of it (ToPropertyKey: `"1"`, `"true"`, `"null"`, an object's ToPrimitive, which runs at the
- * access, so after a write's value; an array's aborts). (#8577) A compound's accesses take the key its reference
+ * access, so after a write's value). (#8577) A compound's accesses take the key its reference
  * converted once (`dynamicReferenceKey`). A primitive
  * receiver is the run-time abort but for (#7693) a string read by a Number or (#7350 B3c) a string key.
  *

@@ -6672,12 +6672,12 @@ function dynamicMember(
   const name = ts.isPropertyAccessExpression(lhs) ? lhs.name : undefined;
   if (name === undefined ? !dynamic : (!dynamic && !moduleVec) || !ts.isIdentifier(name)) return undefined;
   const target = moduleVec ? boxVecToDynamic(recv, cx) : memberCarrier(recv, lhs.expression, cx);
-  // (#7579) An element's key is evaluated after the receiver, as the dynamic value its access converts.
   const sloppy = moduleVec || !cx.functionCodeStrict;
   if (ts.isPropertyAccessExpression(lhs)) {
     const key = cx.builder.emitBox(cx.builder.emitStringConst(lhs.name.text), irDynamic(JS_TAG_IDS.String));
     return { target, key, convertsKey: false, sloppy };
   }
+  // (#7579) An element's key is evaluated after the receiver, as the dynamic value its access converts.
   const value = lowerExpr(lhs.argumentExpression, cx, irDynamic());
   const convertsKey = keyMayRunCode(lhs.argumentExpression, cx.builder.typeOf(value));
   return { target, key: boxDynamicStoreOperand(value, lhs.argumentExpression, cx), convertsKey, sloppy };
