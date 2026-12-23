@@ -19178,6 +19178,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-number-predicates.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-prototype-methods.ts",
       "state": "clean",
       "layer": "ir-program"
