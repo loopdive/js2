@@ -18,6 +18,13 @@ const agrees = (what: string, ...bodies: readonly string[]) =>
   it(what, async () => printsAsNode(functions(bodies)), SLOW);
 
 agrees(
+  "a logical assignment to a shared local or parameter",
+  "let k = 0, m = 1, n; const g = () => [k, m, n].join(); k ||= 5; m &&= 7; n ??= 9; return g();",
+  "let k = 0; const h = () => (k ||= 3); h(); k &&= k + 1; return h() + k;",
+  "const g = () => a + ',' + b; a &&= 0; b ??= 5; return g();",
+);
+
+agrees(
   "a written `let` a closure reads",
   "let k = 1; const g = () => k; k = 2; return g();",
   "let k = 1; k = 2; const g = () => k; return g();",
