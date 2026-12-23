@@ -82,6 +82,18 @@ describe("#2164 — standalone Date.parse of RFC2822 / toString forms", () => {
     expect(await parse("2023-11-14T22:13:20.500Z")).toBe(1700000000500);
   });
 
+  it("a time no Date has is NaN, and the last one is not (#8866)", async () => {
+    for (const s of [
+      "Jan 1 999999",
+      "Sep 13 275760 00:00:01",
+      "+275760-09-13T00:00:00.001Z",
+      "-271821-04-19T23:59:59Z",
+    ])
+      expect(await parse(s), s).toBeNaN();
+    expect(await parse("Sep 13 275760")).toBe(8.64e15);
+    expect(await parse("-271821-04-20T00:00:00Z")).toBe(-8.64e15);
+  });
+
   it("garbage / unsupported leading-letter strings are NaN, not a trap", async () => {
     expect(Number.isNaN(await parse("Hello world"))).toBe(true);
     expect(Number.isNaN(await parse("Xyz 99 2023"))).toBe(true);

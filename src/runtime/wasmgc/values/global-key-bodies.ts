@@ -5,7 +5,8 @@
 // other ones, and one compiled kernel serves every program.
 
 import type { DeclaredGlobalKey, GlobalObjectKeys } from "../../../shared/contracts/provided-global-name.js";
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import { type NeutralInstr, type PlainInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import {
   argumentVectorEach,
   argumentVectorElement,
@@ -22,16 +23,17 @@ const ENUMERABLE = 2;
 const STORED = 4;
 /** Nothing is known of the key: no other flag is set. */
 const UNDETERMINED = 8;
+/** (#8551) The storage holds a built-in the bare name reads without asking it. */
+const HELD = 16;
 const STATE: Readonly<Record<DeclaredGlobalKey["state"], number>> = {
   stored: PRESENT | ENUMERABLE | STORED,
   declared: PRESENT | ENUMERABLE,
   undetermined: UNDETERMINED,
 };
-/** The positions per key: its name, then its state as an `i31ref`. */
+/** The positions per key: its name, then its state as a small integer. */
 const ENTRY_LENGTH = 2;
-/** The table is a vector of parts, since an engine limits the operands of one `array.new_fixed` (V8: 10,000). */
+/** The table is a vector of parts, since an engine limits the operands of one `sequence.new_fixed` (V8: 10,000). */
 const KEYS_PER_PART = 4096;
-const I31 = -20;
 
 /** The realm's global object, where the realm holds it. */
 export interface GlobalObjectOperands {
@@ -41,32 +43,36 @@ export interface GlobalObjectOperands {
   readonly keys: number;
   /** {@link buildGlobalKeyStateDefinition}. */
   readonly keyState: FuncHandle;
+  /** (#8551) Whether its storage holds the built-ins by name (`GlobalObjectKeys.holdsNames`). */
+  readonly holdsNames: boolean;
 }
 type TableOperands = ArgumentVectorTypes & { readonly globalObject?: GlobalObjectOperands };
 type StateOperands = TableOperands & { readonly sameValue: FuncHandle };
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const when = (then: Instr[]): Instr => ({ op: "if", blockType: { kind: "empty" }, then });
-const has = (state: Instr[], flag: number): Instr[] => [...state, n(flag), { op: "i32.and" }];
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const when = (then: NeutralInstr[]): NeutralInstr => ({ op: "if", blockType: { kind: "empty" }, then });
+const has = (state: NeutralInstr[], flag: number): NeutralInstr[] => [...state, n(flag), { op: "i32.and" }];
 
 /**
  * The table of the global object's keys that the storage may lack, a constant expression: the declared ones, then the
  * realm's. An entry without a name stands for every other key; where the realm's names are not given, nothing is known
- * of those.
+ * of those. `held`: (#8551) the names of the built-ins the storage holds, where no write may replace one.
  */
 export function globalKeyTable(
   layout: ArgumentVectorLayout,
   { declared, realm }: GlobalObjectKeys,
-  text: (name: string) => Instr[],
-): Instr[] {
-  const entry = (name: Instr[], state: number): Instr[][] => [
+  held: readonly string[],
+  text: (name: string) => NeutralInstr[],
+): NeutralInstr[] {
+  const entry = (name: NeutralInstr[], state: number): NeutralInstr[][] => [
     name,
-    [n(state), { op: "ref.i31" }, { op: "extern.convert_any" }],
+    [n(state), { op: "integer.box" }, { op: "value.from_object" }],
   ];
   const entries = [
     ...declared.map(({ name, state }) => entry(text(name), STATE[state])),
-    ...(realm?.map((name) => entry(text(name), PRESENT)) ?? [entry([{ op: "ref.null.extern" }], UNDETERMINED)]),
+    ...held.map((name) => entry(text(name), PRESENT | HELD)),
+    ...(realm?.map((name) => entry(text(name), PRESENT)) ?? [entry([{ op: "value.null" }], UNDETERMINED)]),
   ];
   const parts = Array.from({ length: Math.ceil(entries.length / KEYS_PER_PART) }, (_, index) =>
     buildArgumentVector(layout, entries.slice(index * KEYS_PER_PART, (index + 1) * KEYS_PER_PART).flat()),
@@ -96,16 +102,16 @@ export const tableWalkFrom = (first: number): TableWalkLocals => ({
 function eachGlobalKey(
   d: TableOperands,
   { number, part, position }: TableWalkLocals,
-  body: (name: Instr[], state: Instr[]) => readonly Instr[],
-): Instr[] {
+  body: (name: NeutralInstr[], state: NeutralInstr[]) => readonly NeutralInstr[],
+): NeutralInstr[] {
   if (!d.globalObject) return [];
-  const table: Instr[] = [{ op: "global.get", index: d.globalObject.keys }];
+  const table: NeutralInstr[] = [{ op: "global.get", index: d.globalObject.keys }];
   const name = argumentVectorElement(d, [get(part)], [get(position)]);
-  const state: Instr[] = [
+  const state: NeutralInstr[] = [
     ...argumentVectorElement(d, [get(part)], [get(position), n(1), { op: "i32.add" }]),
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: I31 },
-    { op: "i31.get_s" },
+    { op: "value.to_object" },
+    { op: "object.as", type: SMALL_INTEGER },
+    { op: "integer.unbox" },
   ];
   return argumentVectorEach(d, table, number, 1, [
     ...argumentVectorElement(d, table, [get(number)]),
@@ -118,16 +124,16 @@ function eachGlobalKey(
 export const eachStoredGlobalKey = (
   d: TableOperands,
   locals: TableWalkLocals,
-  body: (name: Instr[]) => readonly Instr[],
-): Instr[] => eachGlobalKey(d, locals, (name, state) => [...has(state, STORED), when([...body(name)])]);
+  body: (name: NeutralInstr[]) => readonly NeutralInstr[],
+): NeutralInstr[] => eachGlobalKey(d, locals, (name, state) => [...has(state, STORED), when([...body(name)])]);
 
 /** `body` for each enumerable key, in creation order; `undetermined` where a key may be no property. */
 export const eachEnumerableGlobalKey = (
   d: TableOperands,
   locals: TableWalkLocals,
-  undetermined: Instr[],
-  body: (name: Instr[]) => readonly Instr[],
-): Instr[] =>
+  undetermined: NeutralInstr[],
+  body: (name: NeutralInstr[]) => readonly NeutralInstr[],
+): NeutralInstr[] =>
   eachGlobalKey(d, locals, (name, state) => [
     ...has(state, UNDETERMINED),
     when(undetermined),
@@ -136,7 +142,7 @@ export const eachEnumerableGlobalKey = (
   ]);
 
 /** `(key) -> state`: 0 for a key the global object has only if its storage holds it. */
-export function buildGlobalKeyStateDefinition(d: StateOperands): { locals: LocalDef[]; body: Instr[] } {
+export function buildGlobalKeyStateDefinition(d: StateOperands): { locals: LocalDef[]; body: NeutralInstr[] } {
   const key = 0;
   return {
     locals: [...TABLE_WALK_LOCALS],
@@ -146,7 +152,7 @@ export function buildGlobalKeyStateDefinition(d: StateOperands): { locals: Local
         ...name,
         { op: "call", funcIdx: d.sameValue },
         ...name,
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         { op: "i32.or" },
         when([...state, { op: "return" }]),
       ]),
@@ -156,22 +162,26 @@ export function buildGlobalKeyStateDefinition(d: StateOperands): { locals: Local
 }
 
 /** Whether the global object may have the key in the local `key` although its storage lacks it. */
-export const mayHaveUnstoredKey = ({ keyState }: GlobalObjectOperands, key: number): Instr[] => [
+export const mayHaveUnstoredKey = ({ keyState }: GlobalObjectOperands, key: number): NeutralInstr[] => [
   get(key),
   { op: "call", funcIdx: keyState },
 ];
+
+/** (#8551) Whether the key in the local `key` names a built-in the global object holds for a read by a computed name. */
+export const isHeldGlobalKey = (d: GlobalObjectOperands, key: number): NeutralInstr[] =>
+  has(mayHaveUnstoredKey(d, key), HELD);
 
 /**
  * (#8414) `then` where the object in local 0 is the global object and has the key in local 1 whatever its storage
  * says, with the key's state in the local `state`. No program changes the answer: a declaration's property is not
  * configurable, and a delete or define of a realm global's key the storage lacks aborts.
  */
-export function wherePresentGlobalKey(d: TableOperands, state: number, then: Instr[]): Instr[] {
+export function wherePresentGlobalKey(d: TableOperands, state: number, then: NeutralInstr[]): NeutralInstr[] {
   if (!d.globalObject) return [];
   return [
     ...asEq(get(0)),
     ...asEq({ op: "global.get", index: d.globalObject.object }),
-    { op: "ref.eq" },
+    { op: "object.same" },
     when([
       ...mayHaveUnstoredKey(d.globalObject, 1),
       { op: "local.tee", index: state },
@@ -180,7 +190,7 @@ export function wherePresentGlobalKey(d: TableOperands, state: number, then: Ins
     ]),
   ];
 }
-export const isEnumerableGlobalKey = (state: number): Instr[] => [
+export const isEnumerableGlobalKey = (state: number): NeutralInstr[] => [
   ...has([get(state)], ENUMERABLE),
   n(0),
   { op: "i32.ne" },

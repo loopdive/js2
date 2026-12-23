@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { calledIntrinsic } from "../core/node-questions.js";
 import type { IrFunction, IrInstr } from "../core/nodes.js";
 import {
   IR_STRING_COMPARE_FN,
@@ -22,12 +23,6 @@ const anyInstruction =
     let found = false;
     return { read: (instruction) => void (found ||= matches(instruction)), result: () => found };
   };
-
-/** The symbol of an intrinsic-bound call. */
-const calledIntrinsic = (instruction: IrInstr): string | undefined =>
-  instruction.kind === "call" && instruction.target.binding.kind === "intrinsic"
-    ? instruction.target.binding.symbol
-    : undefined;
 
 /** One demand alone, over any set of functions. */
 const demandOf =

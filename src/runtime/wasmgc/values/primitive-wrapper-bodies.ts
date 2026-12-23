@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { PrimitiveObjectConstructor } from "../../contracts/primitive-object-constructors.js";
+import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { WRAPPER_DATA, type NativeWrapperConstructor } from "../../contracts/native-realm-catalog.js";
 import { PRIMITIVE_WRAPPER_KINDS, type PrimitiveWrapperKind } from "./primitive-wrapper-layouts.js";
 import { ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
@@ -29,7 +31,7 @@ export interface PrimitiveWrapperBodyDefinition {
   readonly params: ValType[];
   readonly results: ValType[];
   readonly locals: LocalDef[];
-  readonly body: Instr[];
+  readonly body: NeutralInstr[];
 }
 
 function fail(detail: string): never {
@@ -133,15 +135,16 @@ export function buildPrimitiveWrapperAllocationDefinition(
     locals: [],
     body: [
       ...(d.realmState
-        ? [{ op: "ref.null", typeIdx: d.objectTypeIdx } as Instr]
+        ? [{ op: "object.null", type: d.objectTypeIdx } as NeutralInstr]
         : ([
             { op: "local.get", index: 0 },
-            { op: "any.convert_extern" },
-            { op: "ref.cast", typeIdx: d.objectTypeIdx },
-          ] as Instr[])),
+            { op: "value.to_object" },
+            { op: "object.as", type: d.objectTypeIdx },
+          ] as NeutralInstr[])),
       ...ordinaryObjectStorageFields(
         d.propMapTypeIdx,
         d.initialCapacity,
+        d.firstSlot,
         d.realmState ? ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype : 0,
       ),
       { op: "local.get", index: 1 },
@@ -149,12 +152,12 @@ export function buildPrimitiveWrapperAllocationDefinition(
         ? ([
             { op: "local.get", index: 0 },
             { op: "global.get", index: d.realmState.realmGlobalIdx },
-            { op: "ref.as_non_null" },
-            { op: "struct.new", typeIdx: d.realmState.stateTypeIdx },
-          ] as Instr[])
+            { op: "object.non_null" },
+            { op: "record.new", type: d.realmState.stateTypeIdx },
+          ] as NeutralInstr[])
         : []),
-      { op: "struct.new", typeIdx: d.wrapperTypeIdx },
-      { op: "extern.convert_any" },
+      { op: "record.new", type: d.wrapperTypeIdx },
+      { op: "value.from_object" },
     ],
   };
 }
@@ -170,9 +173,9 @@ export function buildPrimitiveWrapperDataDefinition(
     locals: [],
     body: [
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.wrapperTypeIdx },
-      { op: "struct.get", typeIdx: d.wrapperTypeIdx, fieldIdx: d.firstSlot },
+      { op: "value.to_object" },
+      { op: "object.as", type: d.wrapperTypeIdx },
+      { op: "record.get", type: d.wrapperTypeIdx, field: d.firstSlot },
     ],
   };
 }
@@ -184,35 +187,38 @@ export function buildPrimitiveWrapperDataDefinition(
 export interface WrapperRepresentation {
   readonly anyStrTypeIdx: number;
   readonly boxedBooleanTypeIdx: number;
+  readonly symbolTypeIdx: number;
   readonly boxNumber: FuncHandle;
   readonly unboxNumber: FuncHandle;
   readonly isNumber: FuncHandle;
 }
-/** A wrapper kind a realm holds: its selector (`NATIVE_WRAPPER_CONSTRUCTORS` index), layout and storage bodies. */
-export interface RealmWrapperKind {
-  readonly kind: NativeWrapperConstructor;
+/** A wrapper kind a realm holds: its selector (`PRIMITIVE_OBJECT_CONSTRUCTORS` index), layout and storage bodies. */
+export interface RealmWrapperKind<Kind extends PrimitiveObjectConstructor = PrimitiveObjectConstructor> {
+  readonly kind: Kind;
   readonly selector: number;
   readonly typeIdx: number;
   /** {@link buildPrimitiveWrapperAllocationDefinition} and {@link buildPrimitiveWrapperDataDefinition} of the kind. */
   readonly allocation: FuncHandle;
   readonly read: FuncHandle;
 }
-type Body = { locals: LocalDef[]; body: Instr[] };
-const local = (index: number): Instr => ({ op: "local.get", index });
-const asAny: Instr = { op: "any.convert_extern" };
-const asExtern: Instr = { op: "extern.convert_any" };
+type Body = { locals: LocalDef[]; body: NeutralInstr[] };
+const local = (index: number): PlainInstr => ({ op: "local.get", index });
+const asAny: NeutralInstr = { op: "value.to_object" };
+const asExtern: NeutralInstr = { op: "value.from_object" };
 
-/** Each kind's field from the carrier value on the stack, back to it, and whether a carrier value is its primitive. */
+type SlotAccess<Role extends string> = Readonly<Record<Role, (d: WrapperRepresentation) => NeutralInstr[]>>;
+/**
+ * Each kind's field from the carrier value on the stack and back to it, and, for the kinds {@link wrapperThisValue}
+ * reads, whether a carrier value is its primitive.
+ */
 const SLOT: Readonly<
-  Record<
-    NativeWrapperConstructor,
-    Readonly<Record<"fromCarrier" | "toCarrier" | "isPrimitive", (d: WrapperRepresentation) => Instr[]>>
-  >
+  Record<PrimitiveObjectConstructor, SlotAccess<"fromCarrier" | "toCarrier">> &
+    Record<NativeWrapperConstructor, SlotAccess<"isPrimitive">>
 > = {
   String: {
-    fromCarrier: (d) => [asAny, { op: "ref.cast", typeIdx: d.anyStrTypeIdx }],
+    fromCarrier: (d) => [asAny, { op: "object.as", type: d.anyStrTypeIdx }],
     toCarrier: () => [asExtern],
-    isPrimitive: (d) => [asAny, { op: "ref.test", typeIdx: d.anyStrTypeIdx }],
+    isPrimitive: (d) => [asAny, { op: "object.is", type: d.anyStrTypeIdx }],
   },
   Number: {
     fromCarrier: (d) => [{ op: "call", funcIdx: d.unboxNumber }],
@@ -222,12 +228,17 @@ const SLOT: Readonly<
   Boolean: {
     fromCarrier: (d) => [
       asAny,
-      { op: "ref.cast", typeIdx: d.boxedBooleanTypeIdx },
-      { op: "struct.get", typeIdx: d.boxedBooleanTypeIdx, fieldIdx: 0 },
+      { op: "object.as", type: d.boxedBooleanTypeIdx },
+      { op: "record.get", type: d.boxedBooleanTypeIdx, field: 0 },
     ],
-    toCarrier: (d) => [{ op: "struct.new", typeIdx: d.boxedBooleanTypeIdx }, asExtern],
-    isPrimitive: (d) => [asAny, { op: "ref.test", typeIdx: d.boxedBooleanTypeIdx }],
+    toCarrier: (d) => [{ op: "record.new", type: d.boxedBooleanTypeIdx }, asExtern],
+    isPrimitive: (d) => [asAny, { op: "object.is", type: d.boxedBooleanTypeIdx }],
   },
+  Symbol: {
+    fromCarrier: (d) => [asAny, { op: "object.as", type: d.symbolTypeIdx }],
+    toCarrier: () => [asExtern],
+  },
+  BigInt: { fromCarrier: () => [], toCarrier: () => [] },
 };
 
 /**
@@ -238,10 +249,10 @@ export function wrapperOfConstant(
   d: WrapperRepresentation,
   kind: RealmWrapperKind,
   primitive: string | number | boolean,
-  prototype: readonly Instr[],
-  text: (value: string) => Instr[],
-): Instr[] {
-  const carrier: Instr[] =
+  prototype: readonly NeutralInstr[],
+  text: (value: string) => NeutralInstr[],
+): NeutralInstr[] {
+  const carrier: NeutralInstr[] =
     typeof primitive === "string"
       ? text(primitive)
       : typeof primitive === "number"
@@ -254,9 +265,9 @@ export interface WrapperCreateOperands extends WrapperRepresentation {
   readonly kinds: readonly RealmWrapperKind[];
   readonly initializer: FuncHandle;
   /** Each held kind's prototype object, by selector. */
-  readonly prototypes: ReadonlyMap<number, readonly Instr[]>;
+  readonly prototypes: ReadonlyMap<number, readonly NeutralInstr[]>;
   readonly defineDataBody: FuncHandle;
-  readonly lengthKey: readonly Instr[];
+  readonly lengthKey: readonly NeutralInstr[];
 }
 
 /** A read-only, non-enumerable, non-configurable data property's descriptor word, every field present. */
@@ -273,12 +284,12 @@ const FIXED_DATA =
  */
 export function buildWrapperCreateDefinition(d: WrapperCreateOperands): Body {
   const wrapper = 2;
-  const length: Instr[] = [
+  const length: NeutralInstr[] = [
     local(wrapper),
     ...d.lengthKey,
     local(0),
     ...SLOT.String.fromCarrier(d),
-    { op: "struct.get", typeIdx: d.anyStrTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: d.anyStrTypeIdx, field: 0 },
     { op: "f64.convert_i32_u" },
     { op: "call", funcIdx: d.boxNumber },
     { op: "f64.const", value: FIXED_DATA },
@@ -289,7 +300,7 @@ export function buildWrapperCreateDefinition(d: WrapperCreateOperands): Body {
     locals: [{ name: "wrapper", type: { kind: "externref" } }],
     body: [
       { op: "call", funcIdx: d.initializer },
-      ...d.kinds.flatMap((kind): Instr[] => [
+      ...d.kinds.flatMap((kind): NeutralInstr[] => [
         local(1),
         { op: "i32.const", value: kind.selector },
         { op: "i32.eq" },
@@ -314,18 +325,25 @@ export function buildWrapperCreateDefinition(d: WrapperCreateOperands): Body {
 }
 
 /** A held kind with its prototype's `valueOf` and `toString`, in `WRAPPER_DATA` order. */
-export interface RealmWrapperMethodKind extends RealmWrapperKind {
+export interface RealmWrapperMethodKind extends RealmWrapperKind<NativeWrapperConstructor> {
   /** Each method's function value and the TypeError of a receiver that is no such value. */
-  readonly methods: readonly { readonly value: readonly Instr[]; readonly throwTypeError: readonly Instr[] }[];
+  readonly methods: readonly {
+    readonly value: readonly NeutralInstr[];
+    readonly throwTypeError: readonly NeutralInstr[];
+  }[];
 }
-export function wrapperThisValue(d: WrapperRepresentation, kind: RealmWrapperKind, failure: readonly Instr[]): Instr[] {
+export function wrapperThisValue(
+  d: WrapperRepresentation,
+  kind: RealmWrapperKind<NativeWrapperConstructor>,
+  failure: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [
     local(0),
     ...SLOT[kind.kind].isPrimitive(d),
     { op: "if", blockType: { kind: "empty" }, then: [local(0), { op: "return" }] },
     local(0),
     asAny,
-    { op: "ref.test", typeIdx: kind.typeIdx },
+    { op: "object.is", type: kind.typeIdx },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -337,7 +355,9 @@ export function wrapperThisValue(d: WrapperRepresentation, kind: RealmWrapperKin
 
 export interface WrapperDataOperands extends WrapperRepresentation {
   /** The kinds the realm holds; with none, no wrapper exists and every answer is "no wrapper". */
-  readonly kinds: readonly RealmWrapperMethodKind[];
+  readonly kinds: readonly RealmWrapperKind[];
+  /** Those of them whose `valueOf` and `toString` this answers. */
+  readonly methodKinds: readonly RealmWrapperMethodKind[];
   readonly undefinedGlobal: number;
   readonly sameValue: FuncHandle;
 }
@@ -350,25 +370,29 @@ export interface WrapperDataOperands extends WrapperRepresentation {
  * ToString.
  */
 export function buildWrapperDataDefinition(d: WrapperDataOperands): Body {
-  const data = (kind: RealmWrapperKind): Instr[] => [
+  const data = (kind: RealmWrapperKind): NeutralInstr[] => [
     local(0),
     { op: "call", funcIdx: kind.read },
     ...SLOT[kind.kind].toCarrier(d),
   ];
-  const isWrapper = (kind: RealmWrapperKind): Instr[] => [local(0), asAny, { op: "ref.test", typeIdx: kind.typeIdx }];
-  const answer = (test: readonly Instr[], value: readonly Instr[]): Instr[] => [
+  const isWrapper = (kind: RealmWrapperKind): NeutralInstr[] => [
+    local(0),
+    asAny,
+    { op: "object.is", type: kind.typeIdx },
+  ];
+  const answer = (test: readonly NeutralInstr[], value: readonly NeutralInstr[]): NeutralInstr[] => [
     ...test,
     { op: "if", blockType: { kind: "empty" }, then: [...value, { op: "return" }] },
   ];
-  const method = (selector: number): Instr[] =>
-    d.kinds.flatMap((kind) =>
+  const method = (selector: number): NeutralInstr[] =>
+    d.methodKinds.flatMap((kind) =>
       answer(
         [local(1), ...kind.methods[selector - 1]!.value, { op: "call", funcIdx: d.sameValue }],
         wrapperThisValue(d, kind, kind.methods[selector - 1]!.throwTypeError),
       ),
     );
   // A method that is no held one falls through to `null`.
-  const selected = (selector: number, then: Instr[]): Instr[] => [
+  const selected = (selector: number, then: NeutralInstr[]): NeutralInstr[] => [
     local(2),
     { op: "i32.const", value: selector },
     { op: "i32.eq" },
@@ -385,7 +409,7 @@ export function buildWrapperDataDefinition(d: WrapperDataOperands): Body {
       ]),
       ...selected(WRAPPER_DATA.valueOf, method(WRAPPER_DATA.valueOf)),
       ...selected(WRAPPER_DATA.toString, method(WRAPPER_DATA.toString)),
-      { op: "ref.null.extern" },
+      { op: "value.null" },
     ],
   };
 }

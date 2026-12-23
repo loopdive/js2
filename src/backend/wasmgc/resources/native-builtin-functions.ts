@@ -2,7 +2,8 @@
 import { absentSymbolIds } from "../../../runtime/contracts/absent-symbols.js";
 import { COLLECTION_SLOT } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { firstSlot } from "./native-slot-carriers.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PhysicalModuleReservations,
   FunctionReservation,
@@ -98,7 +99,7 @@ import {
 import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/realm-error-family.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
-import { realmWrapperKinds, realmWrapperRepresentation, type NativeRealmWrappers } from "./native-realm-wrappers.js";
+import { converting, realmWrapperOperands, type NativeRealmWrappers } from "./native-realm-wrappers.js";
 
 export { declareNativeBuiltinFunctionRequests as declareNativeBuiltinFunctionResources };
 export interface NativeBuiltinFunctionDependencies {
@@ -135,6 +136,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly iterator?: TypeReservation;
   /** (#8071) Where the realm holds promises: their carrier. */
   readonly promise?: TypeReservation;
+  /** (#8602) Where the realm holds proxies: their carrier, which an accessor half can be. */
+  readonly proxies?: TypeReservation;
   /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
   readonly algorithms?: Readonly<Record<string, FunctionReservation>>;
 }
@@ -249,6 +252,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           ...required,
           "errorCreate",
           "accessorCalls",
+          "proxies",
           "wrappers",
           "date",
           "regexp",
@@ -666,12 +670,15 @@ function completedDependencies(
   const vector = input.arguments;
   same(
     { locals: vector.newVector.object.locals, body: vector.newVector.object.body },
-    { locals: [], body: buildArgumentVectorNewBody(vector.layout) },
+    { locals: [], body: tx.storedBody(buildArgumentVectorNewBody(vector.layout)) },
     "noncanonical argument-vector new definition",
   );
   same(
     { locals: vector.push.object.locals, body: vector.push.object.body },
-    { locals: buildArgumentVectorPushLocals(vector.layout), body: buildArgumentVectorPushBody(vector.layout) },
+    {
+      locals: buildArgumentVectorPushLocals(vector.layout),
+      body: tx.storedBody(buildArgumentVectorPushBody(vector.layout)),
+    },
     "noncanonical argument-vector push definition",
   );
   const tag = tx.physicalIndex(pack.exception);
@@ -710,9 +717,9 @@ function operands(
     if (!metadataTypes.has(key)) metadataTypes.set(key, type.typeIndex);
     return metadataTypes.get(key)!;
   };
-  const literal = (text: string, external = true): Instr[] => [
+  const literal = (text: string, external = true): NeutralInstr[] => [
     ...nativeStringLiteralInstrs(tx, input.strings, text),
-    ...(external ? [{ op: "extern.convert_any" } as Instr] : []),
+    ...(external ? [{ op: "value.from_object" } as NeutralInstr] : []),
   ];
   return {
     rootTypeIdx: owner.dependencies.closures.root.typeIndex,
@@ -727,6 +734,7 @@ function operands(
         object: tx.physicalIndex(pack.objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!.global),
         keys: tx.physicalIndex(pack.globalKeys.table),
         keyState: pack.globalKeys.state.handle,
+        holdsNames: pack.requests.requirements.globalKeys!.holdsNames === true,
       },
     }),
     state: tx.physicalIndex(pack.globals.state),
@@ -829,16 +837,18 @@ function operands(
     sameValue: dd.sameValue.sameValue.handle,
     ...(pack.unmodelled && { unmodelled: pack.unmodelled.dispatch.handle }),
     ...(wrappers && {
-      wrapperAllocation: (id, primitiveData, prototype) =>
-        wrapperOfConstant(
-          realmWrapperRepresentation(values, input.strings.layout.anyStrTypeIdx),
-          realmWrapperKinds(tx, wrappers).find(({ kind }) => id === `%${kind}.prototype%`)!,
-          primitiveData,
-          prototype,
-          (text) => literal(text),
-        ),
+      wrapperAllocation: (id, primitiveData, prototype) => {
+        const operands = realmWrapperOperands(
+          tx,
+          { values, symbols: lookup.symbols, wrappers },
+          input.strings.layout.anyStrTypeIdx,
+        );
+        const kind = operands.kinds.find((row) => id === `%${row.kind}.prototype%`)!;
+        return wrapperOfConstant(operands, kind, primitiveData, prototype, (text) => literal(text));
+      },
     }),
     ...(calls && { accessorCalls: [calls.get.handle, calls.set.handle] as const }),
+    ...(owner.dependencies.proxies && { proxyTypeIdx: tx.physicalIndex(owner.dependencies.proxies) }),
     ...(owner.dependencies.derivedConstructor && {
       derivedConstructorBag: tx.physicalIndex(owner.dependencies.derivedConstructor),
     }),
@@ -864,6 +874,10 @@ export function nativeBuiltinFunctionOperands(
 ): BuiltinFunctionPrototypeOperands {
   return operands(tx, pack, current(tx, pack));
 }
+/** The global of the prototype `id`, which a realm that creates objects over it holds. */
+export function heldPrototype(objects: BuiltinFunctionPrototypeOperands["objects"], id: string): number {
+  return objects.find((object) => object.id === id)?.global ?? fail(`${id} is not held`);
+}
 /** (#7354 G1) Error creation's operands: each held constructor's prototype object, by its selector. */
 function errorCreateOperands(d: BuiltinFunctionPrototypeOperands): ErrorCreateOperands {
   return {
@@ -882,9 +896,13 @@ function fillGlobalKeys(
 ): void {
   const { layout } = nativeBuiltinFunctionRequestDependencies(tx, requests).arguments;
   const { globalKeys, objects = [] } = requests.requirements;
-  const stored = new Set(objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!.properties.map(({ key }) => key));
+  const { properties } = objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!;
+  const stored = new Set(properties.map(({ key }) => key));
   const realm = globalKeys!.realm?.filter((name) => !stored.has(name));
-  tx.fillGlobal(table, globalKeyTable(layout, { declared: globalKeys!.declared, realm }, d.text));
+  const held = globalKeys!.holdsNames
+    ? properties.flatMap(({ key, writable }) => (writable && typeof key === "string" ? [key] : []))
+    : [];
+  tx.fillGlobal(table, globalKeyTable(layout, { ...globalKeys!, realm }, held, d.text));
   tx.fillFunction(state, buildGlobalKeyStateDefinition(d));
 }
 export function fillNativeBuiltinFunctionResources(
@@ -896,36 +914,35 @@ export function fillNativeBuiltinFunctionResources(
   completedDependencies(tx, pack, owner);
   const d = operands(tx, pack, owner),
     lookup = owner.dependencies.descriptorDependencies.storageDependencies.lookupDependencies;
-  tx.fillGlobal(pack.globals.realm, [{ op: "ref.null", typeIdx: pack.realmType.typeIndex }]);
-  tx.fillGlobal(pack.globals.objectPrototype, [{ op: "ref.null.extern" }]);
+  tx.fillGlobal(pack.globals.realm, [{ op: "object.null", type: pack.realmType.typeIndex }]);
+  tx.fillGlobal(pack.globals.objectPrototype, [{ op: "value.null" }]);
   tx.fillGlobal(pack.globals.state, [{ op: "i32.const", value: 0 }]);
   tx.fillGlobal(pack.globals.realmReady, [{ op: "i32.const", value: 0 }]);
-  for (const { global } of pack.objects) tx.fillGlobal(global, [{ op: "ref.null.extern" }]);
+  for (const { global } of pack.objects) tx.fillGlobal(global, [{ op: "value.null" }]);
   for (const { abort } of pack.unmodelled?.rows ?? [])
     tx.fillFunction(abort, { locals: [], body: [{ op: "unreachable" }] });
   if (pack.globalKeys) fillGlobalKeys(tx, pack, pack.globalKeys, d);
   if (pack.errorCreate) tx.fillFunction(pack.errorCreate, buildErrorCreateDefinition(errorCreateOperands(d)));
   // Select by intrinsic identity only. Calling an overridden method still
   // goes through the normal lookup and source closure dispatcher.
-  const wrappers = owner.dependencies.wrappers;
-  const kinds = wrappers ? realmWrapperKinds(tx, wrappers) : [];
-  const representation =
-    wrappers &&
-    realmWrapperRepresentation(
-      owner.dependencies.descriptorDependencies.sameValueDependencies.values,
-      nativeBuiltinFunctionRequestDependencies(tx, pack.requests).strings.layout.anyStrTypeIdx,
-    );
+  const { values } = owner.dependencies.descriptorDependencies.sameValueDependencies;
+  const wrappers = realmWrapperOperands(
+    tx,
+    { values, symbols: lookup.symbols, wrappers: owner.dependencies.wrappers },
+    nativeBuiltinFunctionRequestDependencies(tx, pack.requests).strings.layout.anyStrTypeIdx,
+  );
+  const kinds = converting(wrappers.kinds);
   const accessorDispatcher = (half: "get" | "set") =>
     (owner.dependencies.accessorCalls ?? fail("an accessor function the program runs without its dispatchers"))[half]
       .handle;
   pack.entries.forEach((entry, index) => {
-    tx.fillGlobal(entry.singleton, [{ op: "ref.null", typeIdx: entry.type.typeIndex }]);
+    tx.fillGlobal(entry.singleton, [{ op: "object.null", type: entry.type.typeIndex }]);
     const half = PROGRAM_ACCESSOR_HALVES[entry.id];
     const wrapper = kinds.find((row) => entry.id === realmMethodId(row.kind + ".prototype", "valueOf"));
     tx.fillFunction(
       entry.algorithm,
-      wrapper && representation
-        ? { locals: [], body: wrapperThisValue(representation, wrapper, builtinFailure(d)) }
+      wrapper
+        ? { locals: [], body: wrapperThisValue(wrappers, wrapper, builtinFailure(d)) }
         : half
           ? buildProgramAccessorDefinition(d, {
               half,
@@ -957,7 +974,7 @@ export function fillNativeBuiltinFunctionResources(
   });
   fill("realmIdentity", {
     locals: [],
-    body: [...readBuiltinRealmGlobal(d, d.realm), { op: "ref.as_non_null" }, { op: "extern.convert_any" }],
+    body: [...readBuiltinRealmGlobal(d, d.realm), { op: "object.non_null" }, { op: "value.from_object" }],
   });
   if (pack.unmodelled) tx.fillFunction(pack.unmodelled.dispatch, buildUnmodelledDispatch(d));
   fill("findOwn", buildBuiltinFunctionFindOwn(d));

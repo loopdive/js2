@@ -126,6 +126,7 @@ import { nativeProtoParentBrands, nativeProtoSeedersByBrandOffset } from "./nati
 import { addFuncType } from "./registry/types.js";
 import { createToPrimitivePresenceOwner } from "./to-primitive-presence.js";
 import { spliceNativeProtoReparentArms } from "./object-model/native-proto-reparent.js"; // (#6651 V11)
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 export {
   protoIndexRecvGetMissInstrs,
   captureProtoIndexReadBinding,
@@ -775,14 +776,16 @@ function fillCompanionBody(ctx: CodegenContext, deps: ProtoIndexFillDeps): void 
     { name: "arr", type: arrRefNull },
     { name: "c", type: { kind: "externref" } },
   ];
-  fn.body = buildPrototypeCompanionBody({
-    tableGlobalIdx: deps.tableGlobalIdx,
-    tableArrTypeIdx: deps.tableArrTypeIdx,
-    newPlainObjectIdx: deps.newPlainObjectIdx,
-    brandCount: BUILTIN_BRAND_COUNT,
-    forceCreateOffsets: companionForceCreateOffsets(ctx),
-    seedCalls: companionSeedCalls(ctx),
-  });
+  fn.body = neutralToGc(
+    buildPrototypeCompanionBody({
+      tableGlobalIdx: deps.tableGlobalIdx,
+      tableArrTypeIdx: deps.tableArrTypeIdx,
+      newPlainObjectIdx: deps.newPlainObjectIdx,
+      brandCount: BUILTIN_BRAND_COUNT,
+      forceCreateOffsets: companionForceCreateOffsets(ctx),
+      seedCalls: companionSeedCalls(ctx),
+    }),
+  );
 }
 
 // Keep the two original late-resolution traversals separate and ordered.
@@ -822,13 +825,15 @@ function fillNormKeyBody(ctx: CodegenContext, deps: ProtoIndexFillDeps): void {
   const boxNumTypeIdx = ctx.nativeBoxNumberTypeIdx;
   const symbolTypeIdx = ctx.symbolTypeIdx;
   fn.locals = [{ name: "any", type: { kind: "anyref" } }];
-  fn.body = buildPrototypeKeyNormalizationBody({
-    anyStr,
-    boxNumTypeIdx,
-    symbolTypeIdx,
-    unboxNumberIdx: deps.unboxNumberIdx,
-    numberToStringIdx: deps.numberToStringIdx,
-  });
+  fn.body = neutralToGc(
+    buildPrototypeKeyNormalizationBody({
+      anyStr,
+      boxNumTypeIdx,
+      symbolTypeIdx,
+      unboxNumberIdx: deps.unboxNumberIdx,
+      numberToStringIdx: deps.numberToStringIdx,
+    }),
+  );
 }
 
 function prototypeReadResources(ctx: CodegenContext, deps: ProtoIndexFillDeps, getter = false): PrototypeReadResources {
@@ -876,7 +881,7 @@ function materializePrototypeRead(ctx: CodegenContext, recipe: PrototypeReadReci
       }
     }
   }
-  return step.value;
+  return neutralToGc(step.value);
 }
 
 /** Presence probes never acquire or invoke an accessor. */
@@ -1102,7 +1107,7 @@ function fillBrandOffBody(ctx: CodegenContext): void {
           });
   }
   fn.locals = step.value.locals;
-  fn.body = step.value.body;
+  fn.body = neutralToGc(step.value.body);
 }
 
 /** (#4176) `__protoidx_has_r` / `__protoidx_get_r` — receiver-aware consults. */
@@ -1112,9 +1117,11 @@ function fillRecvConsultBodies(ctx: CodegenContext): void {
   const getKIdx = ctx.funcMap.get(PROTOIDX_GET_K);
   if (brandOffIdx === undefined) return;
   const hasR = findFn(ctx, PROTOIDX_HAS_R);
-  if (hasR && hasKIdx !== undefined) hasR.body = buildPrototypeReceiverConsultBody("has", brandOffIdx, hasKIdx);
+  if (hasR && hasKIdx !== undefined)
+    hasR.body = neutralToGc(buildPrototypeReceiverConsultBody("has", brandOffIdx, hasKIdx));
   const getR = findFn(ctx, PROTOIDX_GET_R);
-  if (getR && getKIdx !== undefined) getR.body = buildPrototypeReceiverConsultBody("get", brandOffIdx, getKIdx);
+  if (getR && getKIdx !== undefined)
+    getR.body = neutralToGc(buildPrototypeReceiverConsultBody("get", brandOffIdx, getKIdx));
 }
 
 /**

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 export type RyuI32 = { kind: "i32" };
 export type RyuI64 = { kind: "i64" };
@@ -12,7 +13,7 @@ export type RyuDataReference =
   | { readonly kind: "ref"; readonly typeKey: string; readonly typeIdx?: never };
 export interface NativeRyuBody {
   readonly locals: LocalDef[];
-  readonly body: Instr[];
+  readonly body: NeutralInstr[];
 }
 export interface RyuDigitsResources {
   readonly mulShift: FuncHandle;

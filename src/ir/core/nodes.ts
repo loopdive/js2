@@ -15,7 +15,8 @@
 
 import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrAsyncPlan } from "./async-plan.js";
-import { bufferFields, isBufferList, operandFields, type BufferValue } from "./instruction-fields.js";
+import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
+import type { BufferValue, OperandValue } from "./instruction-fields.js";
 // #3954 phase 2 — the ECMAScript-specific instruction kinds. This is the ONE
 // sanctioned core->dialect import; `scripts/check-ir-dialect.mjs` fails the
 // build on any other. Type-only, so the core<->dialect cycle has no runtime edge.
@@ -345,6 +346,8 @@ export type IrBinop =
   | "i32.add"
   | "i32.sub"
   | "i32.mul"
+  // Only by a constant of at least 2, so it never traps.
+  | "i32.div_s"
   // Guarded JS Number remainder fast path. The AST-to-IR lowerer emits this
   // only after proving or checking that both f64 operands are exact signed-i64
   // integers, the divisor is non-zero, and INT64_MIN / -1 is excluded.
@@ -2080,9 +2083,17 @@ export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: readonly IrInst
  */
 export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): void {
   visit(instr);
+  // Most instructions hold no buffer, and every pass walks this way.
+  if (bufferFields(instr.kind).length === 0) return;
   forEachNestedBuffer(instr, (buffer) => {
     for (const sub of buffer) forEachInstrDeep(sub, visit);
   });
+}
+
+/** `values` with each one mapped; the same array when no value changed, so callers detect "no change" by `===`. */
+export function mapArray<T>(values: readonly T[], map: (value: T) => T): readonly T[] {
+  const mapped = values.map((value) => map(value));
+  return mapped.every((value, index) => value === values[index]) ? values : mapped;
 }
 
 /**
@@ -2091,49 +2102,36 @@ export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): v
  * (#1925) to fold / DCE *inside* control-flow buffers. Buffers are passed in the
  * same evaluation order `forEachNestedBuffer` yields them.
  *
- * Reference-equality preserving: when `mapBuffer` returns each buffer unchanged
- * (same array reference), the original `instr` is returned as-is, so callers can
- * detect "no change" by `===` and keep their fixpoint contract. A non-buffer
- * instr is always returned unchanged.
+ * As {@link mapArray}, it returns `instr` itself when every buffer comes back unchanged.
  */
 export function mapNestedBuffers(
   instr: IrInstr,
   mapBuffer: (buffer: readonly IrInstr[]) => readonly IrInstr[],
 ): IrInstr {
-  const mapField = (name: string, field: BufferValue): BufferValue => {
-    if (isBufferList(name, field)) {
-      const buffers = field.map((buffer) => mapBuffer(buffer));
-      return buffers.every((buffer, index) => buffer === field[index]) ? field : buffers;
-    }
+  return mapFields<BufferValue | undefined>(instr, bufferFields(instr.kind), (field, name) => {
+    if (field === undefined) return field;
+    if (isBufferList(name, field)) return mapArray(field, mapBuffer);
     if (!("body" in field)) return mapBuffer(field);
     const body = mapBuffer(field.body);
     return body === field.body ? field : { ...field, body };
-  };
-  let changed: Record<string, BufferValue> | undefined;
-  for (const name of bufferFields(instr.kind)) {
-    const field = (instr as unknown as FieldsOf<BufferValue | undefined>)[name];
-    const mapped = field && mapField(name, field);
-    if (mapped && mapped !== field) (changed ??= {})[name] = mapped;
-  }
-  return changed ? ({ ...instr, ...changed } as IrInstr) : instr;
+  });
 }
 
 /**
  * The direct SSA-value operands of `instr` — the values it reads at its own
- * level, NOT including operands buried in nested buffers. This is the canonical
- * single-count mapping used by the verifier and DCE (so e.g. `closure.call`'s
- * callee is counted once; the lowering use-counter's intentional double-count
- * for Wasm-local materialisation stays local to lower.ts).
+ * level, NOT including operands buried in nested buffers (`collectUses` with
+ * `{ deep: true }` surfaces those). Each operand is listed once; the lowering
+ * use-counter's intentional double-count for Wasm-local materialisation stays
+ * local to `lowering/buffer-walks.ts`.
  *
- * For buffer-bearing control-flow instrs, the operands surfaced here are only
- * the ones evaluated at the instr's own level: `if` → cond; `while/for` →
- * condValue; `forof.*` → the iterable/vec/str; `try` → none. Buffer-interior
- * uses are reached via `collectUses(instr, { deep: true })`.
+ * Three kinds list an operand that one of their own buffers defines: an `if`
+ * its `thenValue` and `elseValue`, a `while.loop` and a `for.loop` their
+ * `condValue`.
  */
 export function directUses(instr: IrInstr): readonly IrValueId[] {
   const uses: IrValueId[] = [];
   for (const name of operandFields(instr.kind)) {
-    const operand = (instr as unknown as FieldsOf<IrValueId | null | readonly IrValueId[]>)[name];
+    const operand = (instr as unknown as FieldsOf<OperandValue>)[name];
     if (typeof operand === "number") uses.push(operand);
     else if (operand) for (const use of operand) uses.push(use);
   }

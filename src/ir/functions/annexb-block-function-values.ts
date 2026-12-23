@@ -24,6 +24,7 @@
  */
 import { ts } from "../../ts-api.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
+import { opensVarScope } from "../../shared/var-scopes.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { irModuleGlobalBindingId } from "../abi-bindings.js";
@@ -291,7 +292,7 @@ function blockHomeName(name: string, index: number): string {
 function boundInEnclosingFunction(node: ts.Identifier): boolean {
   for (let scope = node.parent; !ts.isSourceFile(scope); scope = scope.parent) {
     if (
-      ts.isFunctionLike(scope) &&
+      opensVarScope(scope) &&
       (scopeBindsName(scope, node.text) ||
         annexBBlockFunctions(scope).some((entry) => entry.declaration.name.text === node.text))
     )
@@ -301,7 +302,7 @@ function boundInEnclosingFunction(node: ts.Identifier): boolean {
 }
 
 /**
- * The homes of the program's block functions, when it has any (its only source is a script), after refusing the
+ * The homes of the program's block functions, when it has any (its only own source is a script), after refusing the
  * unmodelled ones. The caller owns the refusals' diagnostics (the script's module-init).
  */
 export function scriptBlockFunctionHomes(
@@ -317,17 +318,18 @@ export function scriptBlockFunctionHomes(
   globals: ReadonlyMap<ts.Declaration, FunctionValueGlobal>,
 ): BlockFunctionHomes | undefined {
   const { blockFunctions } = contracts;
+  const source = sourceFiles[0]!;
   // A script binding's home by its name: a script `var`'s, or F1b's for a top-level function.
   const existing = (name: string) =>
     [...globals].find(
       ([declaration]) =>
+        declaration.getSourceFile() === source &&
         (ts.isVariableDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) &&
         declaration.name !== undefined &&
         ts.isIdentifier(declaration.name) &&
         declaration.name.text === name,
     )?.[1];
   if (blockFunctions.length === 0) return undefined;
-  const source = sourceFiles[0]!;
   refuseUnmodelled(
     checker,
     source,
@@ -342,7 +344,11 @@ export function scriptBlockFunctionHomes(
     blockFunctions,
     identity.sourceIdBySourceFile.get(source)!,
     identity.moduleInitUnitIdBySourceFile.get(source)!,
-    blockFunctionFirstOrdinal(source, contracts.declarationValues, "with-for-in-of-heads"),
+    blockFunctionFirstOrdinal(
+      source,
+      contracts.declarationValues.filter((value) => value.getSourceFile() === source),
+      "with-for-in-of-heads",
+    ),
     existing,
     (declaration) => contracts.scriptVarProperties?.owns(declaration) === true,
   );

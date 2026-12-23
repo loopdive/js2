@@ -8,6 +8,7 @@
  * test that rules out every other kind proves the last one (`complement`), and a chain over all kinds may leave the
  * last kind untested (`KIND_ORDER`).
  */
+import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrFunction, IrInstr, IrType, IrValueId } from "../core/nodes.js";
@@ -27,7 +28,6 @@ import {
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
-import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import type { WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 
@@ -244,6 +244,8 @@ export interface ProgramObjects {
   readonly regexpSymbolMethods?: ReadonlySet<string>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
   readonly iteratorKey?: true;
+  /** (#8358) The source may hold an iterator object: it has a generator, or names what answers one. */
+  readonly holdsIterators?: true;
   /**
    * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
    * `with` statement's HasBinding reads it (§9.1.1.2.1).
@@ -255,12 +257,20 @@ export interface ProgramObjects {
   readonly derivedClasses?: true;
   /** (#8360) The source names `rawJSON`, so a value may be a raw JSON object. */
   readonly rawJson?: true;
-  /** (#8441) The realm constructors a class names as its heritage, whose object a `super(…)` makes. */
-  readonly builtinHeritages?: ReadonlySet<HeritageConstructor>;
+  /**
+   * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
+   * heritage, whose object a `super(…)` makes, and (#8593) those a `Reflect.construct` names as its target.
+   */
+  readonly newTargetConstructors?: ReadonlySet<HeritageConstructor>;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;
   readonly globalObject: boolean;
+  /**
+   * (#8551) The source reads the global object by a key it does not spell (`globalThis[name]`), so a value may be any
+   * built-in a global names; {@link realmFamilies} then has the family of each.
+   */
+  readonly globalNames?: true;
   readonly argumentsObjects?: true;
   /**
    * The program may build a dispatcher argument list from an array-like, which the built-in caller's element read
@@ -280,12 +290,11 @@ export interface ProgramObjects {
    */
   readonly readsDescriptors?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
-  readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
   /**
-   * (#7732, #7934) The family primitives whose prototype the program reads (`BigInt.prototype`, `Symbol.prototype`),
-   * the one way to obtain (and change) it.
+   * The constructors whose prototype the program can obtain (and change), by reading it or from an object ToObject
+   * makes of a primitive.
    */
-  readonly familyPrototypes: ReadonlySet<FamilyPrimitive>;
+  readonly wrappers: ReadonlySet<PrimitiveObjectConstructor>;
   /**
    * (#7693) Whether a value of the program may be a String object, whose index keys are virtual (#7350 B3c): it obtains
    * String's wrappers. Holding String.prototype (`wrappers.has("String")`) does not tell: (#7661) the String methods the
@@ -309,11 +318,13 @@ export interface ProgramObjects {
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
    * taken to end in: it deletes a property (a held built-in prototype's `toString`, whose objects carry their own
-   * tag), calls the folded `Object.create`, or (#8462) holds a literal's `__proto__: value`, whose object's chain may
-   * not end at the root.
+   * tag), calls the folded `Object.create`, (#8462) holds a literal's `__proto__: value`, whose object's chain may
+   * not end at the root, or (#8211) changes one (`setsPrototypeOf`).
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
+  /** (#8211) Object's or Reflect's `setPrototypeOf` may run: an object's [[Prototype]] may not be the one it was made with. */
+  readonly setsPrototypeOf: boolean;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
 }
@@ -331,7 +342,7 @@ export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | 
  * ToObject does not box): a String object only where the program may hold String objects, since holding
  * String.prototype alone does not make one; any other wrapper where its prototype is held.
  */
-export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperConstructor | undefined): boolean =>
+export const canMakeWrapper = (objects: ProgramObjects, wrapper: PrimitiveObjectConstructor | undefined): boolean =>
   wrapper === undefined || (wrapper === "String" ? objects.mayHoldStringObjects : objects.wrappers.has(wrapper));
 
 /**
@@ -342,7 +353,8 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperCo
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
  * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
  * without `new` is the caller's named abort, or (#8347) may build an argument list from an array-like
- * (`argumentLists`), which the dispatcher's list loop reads through the caller.
+ * (`argumentLists`), which the dispatcher's list loop reads through the caller, or (#8602) names `Proxy`: the caller
+ * runs a proxy's [[Call]] and (#8254) a revocation function.
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
@@ -351,6 +363,7 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
   objects.realmFamilies.has("intl") ||
+  objects.realmFamilies.has("proxy") ||
   objects.argumentLists === true;
 
 /** Whether `families` hold iterator objects of any kind. */
@@ -409,14 +422,14 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   namesSymbol: false,
   globalObject: false,
   realmFamilies: new Set<RealmFamily>(),
-  wrappers: new Set<NativeWrapperConstructor>(),
-  familyPrototypes: new Set<FamilyPrimitive>(),
+  wrappers: new Set<PrimitiveObjectConstructor>(),
   mayHoldStringObjects: false,
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
+  setsPrototypeOf: false,
   regexpUnbuiltMatchParts: new Set<RegExpMatchPart>(),
 });
 
@@ -440,6 +453,12 @@ export const mayReplaceSymbolMethod = (
 export const readsSymbolKey = (objects: Pick<ProgramObjects, "symbolKeys">, name: WellKnownSymbolName): boolean =>
   objects.symbolKeys?.has(name) === true;
 
+/**
+ * (#8358) Whether a call of the program may reach %IteratorPrototype%'s own functions: it holds the object, and not only
+ * for the iterators the realm makes and drops itself (`new Set([1])`).
+ */
+export const reachesIteratorPrototype = (program: LegalizationProgram): boolean =>
+  program.objects.holdsIterators === true && holdsIteratorPrototype(program);
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
  * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.

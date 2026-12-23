@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 import type { NativeDeclaredType } from "./native-resource-declaration-types.js";
 import { createOpenObjectDeclaration } from "./object-layouts.js";
@@ -32,7 +33,7 @@ export function createRealmObjectStateDeclaration(identityKey: string): NativeDe
 
 /** Only the eventual population owner can certify an allocation as Object.prototype. */
 export function createRealmObjectPrototypeDeclaration(objectKey: string, mapKey: string): NativeDeclaredType {
-  const root = createOpenObjectDeclaration(objectKey, mapKey);
+  const root = createOpenObjectDeclaration({ object: objectKey, propMap: mapKey });
   if (root.kind !== "struct") throw new Error("realm object layouts: ordinary prefix is not a struct");
   return { ...root, name: "$RealmObjectPrototype", parent: { kind: "resource", typeKey: objectKey }, final: true };
 }
@@ -88,20 +89,20 @@ export function buildRealmSourceStateInitializer(binding: {
   readonly realmGlobal: number;
   readonly prototypeGlobal: number;
   readonly stateType: number;
-}): { locals: LocalDef[]; body: Instr[] } {
+}): { locals: LocalDef[]; body: NeutralInstr[] } {
   return {
     locals: [],
     body: [
       { op: "global.get", index: binding.realmGlobal },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
       { op: "global.get", index: binding.prototypeGlobal },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
       { op: "global.get", index: binding.prototypeGlobal },
       { op: "global.get", index: binding.realmGlobal },
-      { op: "ref.as_non_null" },
-      { op: "struct.new", typeIdx: binding.stateType },
+      { op: "object.non_null" },
+      { op: "record.new", type: binding.stateType },
     ],
   };
 }

@@ -11,7 +11,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall } from "./dynamic-realm-calls.js";
 import {
   NO_EXEC_RESULT,
-  SUBCLASS_MADE,
+  OTHER_PROTOTYPE,
   builtinExec,
   byGlobal,
   byProtocol,
@@ -40,8 +40,8 @@ type StringReplacement = (position: IrValueId, insert: (text: IrValueId) => Arm)
  * String.prototype.replace past RequireObjectCoercible. A program that cannot reach Symbol.replace has the realm's @@replace
  * alone: a realm RegExp's ({@link regexpReplace}); %RegExp.prototype% as the search and an heir of it are the abort;
  * any other search value is a string search. (#8395) One that can reads the method off the search value
- * ({@link bySymbolMethod}), but for a RegExp whose protocol is the realm's, which needs no lookup. A RegExp that a class
- * made is the abort in the first and looks the method up in the second.
+ * ({@link bySymbolMethod}), but for a RegExp whose protocol is the realm's, which needs no lookup. A RegExp with
+ * another prototype is the abort in the first and looks the method up in the second.
  */
 export function replace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const {
@@ -80,7 +80,7 @@ export function replace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
   /** `then` for a RegExp whose [[Prototype]] is the realm's, else `other`. */
   const branded = (other: Arm, then: Arm): Arm => unlessSubclassMade(b, instr, search, other, then);
   if (!replaceable)
-    return requireRegExp(b, instr, search, branded(unsupported(SUBCLASS_MADE), regexp), inherited, result);
+    return requireRegExp(b, instr, search, branded(unsupported(OTHER_PROTOTYPE), regexp), inherited, result);
   const guarded = branded(symbolic, (r) => byProtocol(b, search, symbolic, (_, s) => regexp(s), r));
   return requireRegExp(b, instr, search, guarded, symbolic, result);
 }
@@ -120,7 +120,7 @@ const regexpReplace =
     const conversion = argumentString(b, instr, receiver, subject);
     if (replacement === undefined) return [...conversion, ...templated(result)];
     // The kinds of a carried string literal cannot rule a function out: the arm it takes is the program's.
-    const callable = b.holds(instr, replacement, ["function"]);
+    const callable = b.callable(instr, replacement);
     return [
       ...conversion,
       ...(callable.known === false
@@ -213,7 +213,7 @@ function stringReplace(
     carried(needleText, needle),
   ];
   if (replacement === undefined) return [...conversions, ...templated(result)];
-  const callable = b.holds(instr, replacement, ["function"]);
+  const callable = b.callable(instr, replacement);
   return [
     ...conversions,
     ...(callable.known === false

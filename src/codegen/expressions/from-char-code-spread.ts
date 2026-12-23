@@ -27,6 +27,7 @@ import type { CodegenContext, FunctionContext } from "../context/types.js";
 import { hostStringRepr, nativeStringRepr, type StringRepr } from "../builtin-scaffold.js";
 import { emitThrowRangeError } from "../js-errors.js";
 import { buildSpreadArgList, hasSpreadArgument } from "../spread-arg-list.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 /** Options shared with the non-spread family lowering. */
 export interface FromCharCodeFamilyOpts {
@@ -42,7 +43,7 @@ export function needsFromCharCodeSpread(expr: ts.CallExpression): boolean {
 
 function toUint16Instrs(fctx: FunctionContext): Instr[] {
   const tmp = allocLocal(fctx, `__fccs_u16_${fctx.locals.length}`, { kind: "f64" });
-  return toUint16Body(tmp);
+  return neutralToGc(toUint16Body(tmp));
 }
 
 /**

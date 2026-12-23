@@ -10,7 +10,7 @@ import type { DeclaredTypes } from "./declared-types.js";
 import { get, I32, i32, op, tee, when } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
 import { HEADER_TYPE, load } from "./record-layout.js";
-import { hasTag, isInteger, isNull, unboxAddress } from "./value-code.js";
+import { hasTag, isInteger, isNull, PRIMITIVES, unboxAddress } from "./value-code.js";
 
 export class TypeTests {
   readonly #types: DeclaredTypes;
@@ -47,6 +47,8 @@ export class TypeTests {
     if (type === SMALL_INTEGER) return isInteger();
     if (type < 0) return [...isNull(), op("i32.eqz")];
     if (this.#types.role(type) === "string") return hasTag(JS_TAG.STRING, JS_TAG.STRING_ROPE);
+    const primitive = this.#types.primitive(type);
+    if (primitive) return PRIMITIVES[primitive].test();
     const tag = this.#types.tag(type);
     if (this.#decidedByTag(type)) return hasTag(tag);
     return [

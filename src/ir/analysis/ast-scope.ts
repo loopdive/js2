@@ -47,21 +47,9 @@ import {
 } from "../../shared/binding-writes.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
 import { isModuleSourceFile, isSimpleParameterList } from "../../shared/is-strict-function.js";
+import { isFunctionScopeBoundary, opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
-
-/** True for nodes that introduce a new function scope (params + body locals). */
-export function isFunctionScopeBoundary(node: ts.Node): boolean {
-  return (
-    ts.isFunctionDeclaration(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node) ||
-    ts.isSetAccessorDeclaration(node) ||
-    ts.isConstructorDeclaration(node)
-  );
-}
 
 /** Collect every identifier a binding pattern binds, at any depth, into `names`. */
 export function collectBindingPatternNames(pattern: ts.BindingPattern, names: Set<string>): void {
@@ -116,7 +104,7 @@ export function collectFunctionOwnLocals(
   out: Set<string>,
   stopsAt: (node: ts.Node) => boolean = isFunctionScopeBoundary,
 ): void {
-  if (!isFunctionScopeBoundary(funcLike) && !stopsAt(funcLike)) return;
+  if (!opensVarScope(funcLike)) return;
   const decl = funcLike as ts.SignatureDeclaration;
   // Params (including destructuring binding identifiers)
   for (const p of decl.parameters ?? []) addBindingNames(p.name, out);
@@ -482,12 +470,11 @@ export function resolvesInFunctionVarEnvironment(identifier: ts.Identifier): boo
 }
 
 /**
- * Whether `scope` is a function, or (#8660) a class static block, whose variable environment binds `name` for the code
- * in `child`, which must be its body.
+ * Whether `scope` is a function or static block whose variable environment binds `name` for the code in `child`, which
+ * must be its body.
  */
 export function functionBodyBinds(scope: ts.Node, child: ts.Node, name: string): boolean {
-  const fn = scope as ts.FunctionLikeDeclaration;
-  return opensVarScope(scope) && fn.body === child && functionVarEnvironment(fn).has(name);
+  return opensVarScope(scope) && scope.body === child && functionVarEnvironment(scope).has(name);
 }
 
 /**
@@ -534,14 +521,13 @@ function moduleEnvironment(module: ts.SourceFile): ReadonlySet<string> {
   return names;
 }
 
-const functionVarEnvironments = new WeakMap<ts.FunctionLikeDeclaration, ReadonlySet<string>>();
+/** The names the body of `scope` binds itself, by its variable environment or a lexical declaration at its top. */
+export const namesBoundInBody = (scope: VarScope): readonly string[] =>
+  scope.body ? [...functionVarEnvironment(scope), ...scopeNames(scope.body, false)] : [];
 
-/** A class static block owns its `var`s (§15.7.11), which {@link collectFunctionOwnLocals} keeps by default. */
-function opensVarScope(node: ts.Node): boolean {
-  return isFunctionScopeBoundary(node) || ts.isClassStaticBlockDeclaration(node);
-}
+const functionVarEnvironments = new WeakMap<VarScope, ReadonlySet<string>>();
 
-function functionVarEnvironment(fn: ts.FunctionLikeDeclaration): ReadonlySet<string> {
+function functionVarEnvironment(fn: VarScope): ReadonlySet<string> {
   let names = functionVarEnvironments.get(fn);
   if (!names) {
     const own = new Set<string>();
@@ -599,19 +585,15 @@ function collectScopeNames(scope: ts.Node, argumentsObject: boolean): ReadonlySe
   if (argumentsObject && ownsArgumentsObject(scope)) {
     for (const parameter of (scope as ts.SignatureDeclaration).parameters) addBindingNames(parameter.name, names);
   } else {
-    if (isFunctionScopeBoundary(scope)) collectFunctionOwnLocals(scope, names);
+    collectFunctionOwnLocals(scope, names);
     if ((ts.isFunctionExpression(scope) || ts.isClassExpression(scope)) && scope.name) names.add(scope.name.text);
   }
-  if (ts.isSourceFile(scope) || ts.isClassStaticBlockDeclaration(scope))
-    for (const statement of statementsOf(scope)) collectVarAndTopLevelDecls(statement, names, true);
+  if (ts.isSourceFile(scope))
+    for (const statement of scope.statements) collectVarAndTopLevelDecls(statement, names, true);
   for (const declaration of lexicalDeclarations(scope)) addLexicalNames(declaration, names);
-  if (isFunctionScopeBoundary(scope) || ts.isSourceFile(scope))
+  if (opensVarScope(scope) || ts.isSourceFile(scope))
     declaredFunctionNames(scope, names, ts.isSourceFile(scope) ? scope : undefined);
   return names;
-}
-
-function statementsOf(scope: ts.SourceFile | ts.ClassStaticBlockDeclaration): readonly ts.Statement[] {
-  return ts.isSourceFile(scope) ? scope.statements : scope.body.statements;
 }
 
 /** The declarations whose bindings belong to `scope` itself: a block's, a switch's, a loop head's, a catch's. */

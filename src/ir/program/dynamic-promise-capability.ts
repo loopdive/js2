@@ -7,22 +7,22 @@
  * A PromiseCapability record is an argument vector `[promise, resolve, reject]` ({@link CAPABILITY}). %Promise%'s is
  * made in place: a new promise and its resolving functions, which is what its [[Construct]] with the executor
  * yields. Any other constructor is [[Construct]]ed with the executor, a function of the anonymous built-in over the
- * record `[resolve, reject]` it fills; the construction is `new`'s (`constructOr`), whose run-time abort a built-in
+ * record `[resolve, reject]` it fills; the construction is `new`'s (`constructAnyOr`), whose run-time abort a built-in
  * constructor other than %Promise% is.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REGEXP_ID, realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { constructOr } from "./dynamic-function-operations.js";
 import { primitiveRead } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { constructAnyOr } from "./dynamic-proxy-invocation.js";
 import { createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
+import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
 import {
   TO_OBJECT,
   argumentOf,
   callbackCall,
-  getNamed,
   namedKey,
   realmCall,
   typeErrorAnswer,
@@ -64,7 +64,7 @@ function constructedCapability(b: ObjectStaticBuilders, instr: IrInstr, ctor: Ir
   const [absent, record, executor, promise] = Array.from({ length: 4 }, b.fresh);
   const [resolve, reject] = [argumentOf(b, record, 0), argumentOf(b, record, 1)];
   const callable = (fn: IrValueId, then: Arm): Arm => {
-    const test = b.holds(instr, fn, ["function"]);
+    const test = b.callable(instr, fn);
     return (r) => [
       ...test.instrs,
       b.branch(
@@ -83,7 +83,7 @@ function constructedCapability(b: ObjectStaticBuilders, instr: IrInstr, ctor: Ir
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...vectorOf(b, [absent, absent], record),
     ...promiseFunction(b, instr, "executor", [record], executor),
-    ...constructOr(b.functionOperations, instr, ctor, [executor], notConstructor)(promise),
+    ...constructAnyOr(b, instr, ctor, [executor], notConstructor)(promise),
     ...resolve.instrs,
     ...reject.instrs,
     ...callable(resolve.value, callable(reject.value, capability))(result),
@@ -167,7 +167,7 @@ export function invokeThen(
     ...object.instrs,
     b.branch(
       object.cond,
-      (r) => [realmCall("js.object.get", [receiver, key, receiver], r)],
+      (r) => [objectOperation(b, "get", [receiver, key, receiver], r)],
       (r) => b.kindChain(instr, receiver, r, primitive, primitives, CARRIER),
       then,
       CARRIER,
@@ -206,9 +206,10 @@ export function speciesConstructor(
   defaultId: string = PROMISE_ID,
 ): IrInstr[] {
   const ctor = b.fresh();
-  const read = getNamed(b, receiver, "constructor", ctor);
+  const read = getNamedOf(b, receiver, "constructor", ctor);
   const intrinsic: Arm = (r) => b.realmIntrinsic(defaultId, r);
-  const fromSpecies = readSpecies(b, instr, ctor, intrinsic, (species) => (r) => [carried(species, r)]);
+  const answeringProxies = { ...b, splitKinds: b.answeringProxies.splitKinds };
+  const fromSpecies = readSpecies(answeringProxies, instr, ctor, intrinsic, (species) => (r) => [carried(species, r)]);
   const absent = b.holds(instr, ctor, ["undefined"]);
   const object = holdsObject(b, instr, ctor);
   const defined: Arm = (r) => [

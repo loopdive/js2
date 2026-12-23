@@ -16,6 +16,7 @@ import type { Call } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, realmCall, syntaxErrorAnswer, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
+import { thisFamilyValue } from "./dynamic-object-constructors.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { ADD_ROLE, namesUnheldSymbol, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
@@ -165,38 +166,29 @@ export function bigintOf(
 }
 
 /**
- * (#7732) BigInt.prototype's `valueOf` / `toString` called on `receiver` (of `kinds`): thisBigIntValue (a BigInt is
- * itself, any other value the TypeError: no BigInt object exists on this path), then the value or its format in the
- * call's radix (absent: 10), classified as Number.prototype.toString classifies its own (`radixToString`).
+ * (#7732) BigInt.prototype's `valueOf` / `toString` called on `receiver` (of `kinds`): thisBigIntValue, then the
+ * value or its format in the call's radix (absent: 10), classified as Number.prototype.toString classifies its own
+ * (`radixToString`).
  */
 export function bigintMethodAnswer(
-  b: ChainBuilders,
+  b: ObjectStaticBuilders,
   instr: IrInstr,
   name: "toString" | "valueOf",
   receiver: IrValueId,
   kinds: readonly CarrierKind[],
   radix: RadixArgument | undefined,
 ): Arm {
+  const bigint = b.fresh();
   const formatted = (formatRadix: RadixArgument): Arm => {
-    if (typeof formatRadix !== "number") return (r) => [format(receiver, formatRadix.value, r)];
+    if (typeof formatRadix !== "number") return (r) => [format(bigint, formatRadix.value, r)];
     return (r) => {
       const held = b.fresh();
-      return [numberConst(formatRadix, held), format(receiver, held, r)];
+      return [numberConst(formatRadix, held), format(bigint, held, r)];
     };
   };
   const text = radixToString(b, instr, radix ?? 10, "BigInt.prototype.toString", formatted(10), formatted);
-  return (result) =>
-    b.answeringProxies.kindChain(
-      instr,
-      receiver,
-      result,
-      (kind, r) =>
-        kind !== "bigint"
-          ? typeErrorAnswer(b, instr, `BigInt.prototype.${name} requires that 'this' be a BigInt`, r)
-          : name === "valueOf"
-            ? [carried(receiver, r)]
-            : text(r),
-      kinds,
-      CARRIER,
-    );
+  return (r) => [
+    ...thisFamilyValue(b, instr, "bigint", name, receiver, kinds, bigint),
+    ...(name === "valueOf" ? [carried(bigint, r)] : text(r)),
+  ];
 }

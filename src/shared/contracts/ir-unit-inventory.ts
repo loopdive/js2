@@ -11,7 +11,8 @@ import type {
 import type { CompilerSourceProducer } from "./source-origin.js";
 import type { IrPreparationFailure } from "./ir-preparation-failure.js";
 
-export type IrSourceKind = "entry" | "source" | "library" | "synthetic";
+/** `library`: a declaration file. `realm-library` (#8373): a built-in written in JavaScript, which startup runs first. */
+export type IrSourceKind = "entry" | "source" | "library" | "realm-library" | "synthetic";
 
 /** Compiler-created class roles live in a namespace separate from source classes. */
 export type IrSyntheticClassRole = `compiler-class:${CompilerSourceProducer}:${string}`;
@@ -32,6 +33,10 @@ export type IrUnitKind =
   | "class-instance-field-initializer"
   | "class-static-field-initializer"
   | "class-static-block"
+  /** (#8336) The code that defines a class's instance fields on a new object, on the Prepared lane. */
+  | "class-instance-initializer"
+  /** (#8336) The code that defines a class's static fields on the class, on the Prepared lane. */
+  | "class-static-initializer"
   | "object-method"
   | "object-getter"
   | "object-setter"

@@ -20,6 +20,7 @@ import {
   ARRAY_TO_STRING_ID,
   BUILTIN_RUNG_NAMES,
   ERROR_TO_STRING_ID,
+  NATIVE_WRAPPER_CONSTRUCTORS,
   WRAPPER_DATA,
   WRAPPER_OF_PRIMITIVE,
   functionPrototypeMethodId,
@@ -202,7 +203,7 @@ export function requireCallable(
   whole: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const callable = b.holds(instr, value, ["function"]);
+  const callable = b.callable(instr, value);
   const invalid: Arm = (r) => typeErrorAnswer(b, instr, message, r);
   return [...callable.instrs, b.branch(callable.cond, whole, invalid, result, CARRIER)];
 }
@@ -389,7 +390,7 @@ export interface ConversionMethod {
  */
 export function conversionMethods(program: LegalizationProgram, name: string): ConversionMethod[] {
   if (name !== "valueOf" && name !== "toString") return [];
-  const wrappers = [...program.objects.wrappers];
+  const wrappers = NATIVE_WRAPPER_CONSTRUCTORS.filter((name) => program.objects.wrappers.has(name));
   return [
     ...(name === "toString" && holdsFamily(program, "error")
       ? [
@@ -496,10 +497,12 @@ export function boundFunctionTest(
 }
 /**
  * (#7560) Whether a value of the program may be a bound function: the source spells `bind`, or (#8071) it holds the
- * Promise family, whose resolving functions are bound functions.
+ * Promise or Proxy family, whose resolving functions and revokers use bound functions.
  */
 export const bindsFunctions = (program: LegalizationProgram): boolean =>
-  program.objects.prototypeMethodNames.has("bind") || program.objects.realmFamilies.has("promise");
+  program.objects.prototypeMethodNames.has("bind") ||
+  program.objects.realmFamilies.has("promise") ||
+  program.objects.realmFamilies.has("proxy");
 
 /** The tests in turn, each answering where it holds, else `otherwise`; into the arm's result, of `resultType`. */
 export function builtinMethodChain(

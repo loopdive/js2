@@ -11,7 +11,7 @@
  * - `unescape`: at a `%`, `%uXXXX` (four hex digits, when the string has them) or `%XX` (two) decodes to the one code
  *   unit they spell; otherwise the `%` is copied. Hex digits match in either case.
  */
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { equals, i32Const, i32Local, ifEmpty, increment, localGet, localSet, shifted } from "./emit-idioms.js";
 import { hexDigitCodeUnit, hexDigitValue } from "./string-number-grammar.js";
 import {
@@ -43,8 +43,9 @@ export function buildEscapeDefinition(bindings: StringScanBindings): StringScanD
   const scan = stringScan(bindings, {});
   const { c } = scan.at;
   /** The hex digit of `c`'s nibble `shift` bits up, as a code unit. */
-  const hex = (shift: number): Instr[] => hexDigitCodeUnit(shifted(c, shift, 0xf));
-  const percent = (...units: readonly Instr[][]): Instr[] => [[i32Const(PERCENT)], ...units].flatMap(scan.put);
+  const hex = (shift: number): NeutralInstr[] => hexDigitCodeUnit(shifted(c, shift, 0xf));
+  const percent = (...units: readonly NeutralInstr[][]): NeutralInstr[] =>
+    [[i32Const(PERCENT)], ...units].flatMap(scan.put);
   return {
     locals: scan.locals,
     body: [
@@ -78,7 +79,7 @@ export function buildUnescapeDefinition(bindings: StringScanBindings): StringSca
   const { c, i, end, ch, done } = scan.at;
   const digits = [scan.at.d0, scan.at.d1, scan.at.d2, scan.at.d3];
   /** The string has `units` code units from `i` on. */
-  const has = (units: number): Instr[] => [
+  const has = (units: number): NeutralInstr[] => [
     localGet(i),
     i32Const(units - 1),
     { op: "i32.add" },
@@ -89,21 +90,21 @@ export function buildUnescapeDefinition(bindings: StringScanBindings): StringSca
    * Reads the `count` code units from `i + first` as hex digits; when every one is, `c` becomes the code unit they
    * spell, `i` moves to the last of them, and `then` runs.
    */
-  const decode = (first: number, count: number, then: readonly Instr[]): Instr[] => {
+  const decode = (first: number, count: number, then: readonly NeutralInstr[]): NeutralInstr[] => {
     const used = digits.slice(0, count);
     return [
       ...used.flatMap((digit, k) => [...hexDigitValue(scan.unitAt(first + k), ch), localSet(digit)]),
       ...used.flatMap((digit, k) => [
         localGet(digit),
         i32Const(0),
-        { op: "i32.ge_s" } as Instr,
-        ...(k === 0 ? [] : [{ op: "i32.and" } as Instr]),
+        { op: "i32.ge_s" } as NeutralInstr,
+        ...(k === 0 ? [] : [{ op: "i32.and" } as NeutralInstr]),
       ]),
       ifEmpty([
         ...used.flatMap((digit, k) => [
           localGet(digit),
-          ...(k === count - 1 ? [] : [i32Const(4 * (count - 1 - k)), { op: "i32.shl" } as Instr]),
-          ...(k === 0 ? [] : [{ op: "i32.or" } as Instr]),
+          ...(k === count - 1 ? [] : [i32Const(4 * (count - 1 - k)), { op: "i32.shl" } as NeutralInstr]),
+          ...(k === 0 ? [] : [{ op: "i32.or" } as NeutralInstr]),
         ]),
         localSet(c),
         ...increment(i, first + count - 1),

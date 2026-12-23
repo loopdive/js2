@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import type { Test262CompileOptions } from "../../src/test262/test262-prepared-entry.js";
 import { compileAfterRpc, compileMultiAfterRpc } from "./prepared-compile-after-rpc.js";
 
-interface ProvingProgram {
+export interface ProvingProgram {
   compile: "compile" | "compileMulti";
   entryFile: string;
   files: Record<string, string>;

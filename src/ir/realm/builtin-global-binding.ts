@@ -16,6 +16,7 @@ import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import {
+  sourceComputedGlobalReads,
   sourceDirectEvalCallees,
   sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
@@ -46,6 +47,7 @@ import {
   realmGlobalMayHold,
   realmObjectOf,
 } from "../program/builtin-prototype-keys.js";
+import { libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
 /**
  * (#7608) `node` reads the global object through the unchanged `globalThis`, as a value: the read #7609's script-level
@@ -139,6 +141,8 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[], repeated: RepeatedG
       ts.forEachChild(node, visit);
     };
     visit(file);
+    // (#8551) A read by a computed name may answer any built-in.
+    if (sourceComputedGlobalReads(file).length) REALM_GLOBAL_NAMES.forEach((name) => escaped.add(name));
   };
   sourceFiles.forEach(visitFile);
   return { bindings, rebound, stores, declarations, escaped, writes, createCallees };
@@ -160,6 +164,7 @@ interface BuiltinGlobalFacts {
   readonly mayWriteKey: (name: string, closedSites: ReadonlySet<ts.Node>) => boolean;
   readonly unboundGlobal: (
     closedSites: ReadonlySet<ts.Node>,
+    created: readonly string[],
     lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
   ) => (identifier: ts.Identifier) => UnboundGlobalName | undefined;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
@@ -235,7 +240,7 @@ function builtinGlobalFacts(
     rebinds: (name) => rebound.has(name),
     pristine,
     mayWriteKey,
-    unboundGlobal: (closedSites, lexicalEvalSources) => {
+    unboundGlobal: (closedSites, created, lexicalEvalSources) => {
       // A discarded eval certified to bind names only lexically cannot publish any of its
       // declarations. Its stores and property writes still participate in the whole-program proof.
       const visible = new Set(stores);
@@ -262,7 +267,7 @@ function builtinGlobalFacts(
         // A compound or update write of a resolvable inherited name creates its own global property, so the
         // inherited answer also needs the name unbound and unassigned everywhere, as `pristine` does.
         if (inherited) return unwritten && !rebound.has(name) ? "object-prototype" : undefined;
-        if (unwritten) return "absent";
+        if (unwritten && !created.includes(name)) return "absent";
         return enclosingScopeMayBindUnseen(identifier, closedSites) ? undefined : "global-object";
       };
     },
@@ -283,7 +288,7 @@ function builtinGlobalFacts(
 
 /**
  * How a name nothing in the closed source graph binds resolves ({@link UnboundGlobalName}): absent where no code can
- * create it as a global property. `closedSites` are the callees of the literal dynamic-code sites whose texts are
+ * create it as a global property, (#8373) a realm library's included. `closedSites` are the callees of the literal dynamic-code sites whose texts are
  * sources of the graph (#7487): they run no code the graph does not hold.
  */
 export function unboundProgramGlobal(
@@ -292,7 +297,10 @@ export function unboundProgramGlobal(
   closedSites: ReadonlySet<ts.Node>,
   lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
 ): (identifier: ts.Identifier) => UnboundGlobalName | undefined {
-  return builtinGlobalFacts(checker, sourceFiles).unboundGlobal(closedSites, lexicalEvalSources);
+  const created = libraryGlobals(sourceFiles);
+  return perPart(sourceFiles, (part) =>
+    builtinGlobalFacts(checker, part).unboundGlobal(closedSites, created, lexicalEvalSources),
+  );
 }
 
 /**
@@ -328,7 +336,7 @@ export function mayWriteGlobalKey(
   name: string,
   closedSites: ReadonlySet<ts.Node>,
 ): boolean {
-  return builtinGlobalFacts(checker, sourceFiles).mayWriteKey(name, closedSites);
+  return builtinGlobalFacts(checker, ownSources(sourceFiles)).mayWriteKey(name, closedSites);
 }
 
 /**
@@ -357,7 +365,7 @@ export function pristineBuiltinGlobal(
   sourceFiles: readonly ts.SourceFile[],
   repeated?: RepeatedGlobals,
 ): (identifier: ts.Identifier) => boolean {
-  return builtinGlobalFacts(checker, sourceFiles, repeated).pristine;
+  return perPart(sourceFiles, (part) => builtinGlobalFacts(checker, part, repeated).pristine);
 }
 
 /**
@@ -390,7 +398,7 @@ export function foldsBuiltinMember(
   sourceFiles: readonly ts.SourceFile[],
   repeated?: RepeatedGlobals,
 ): (identifier: ts.Identifier) => boolean {
-  return builtinGlobalFacts(checker, sourceFiles, repeated).foldsBuiltinMember;
+  return perPart(sourceFiles, (part) => builtinGlobalFacts(checker, part, repeated).foldsBuiltinMember);
 }
 
 /**

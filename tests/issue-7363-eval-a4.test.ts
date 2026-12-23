@@ -297,13 +297,10 @@ describe("#7363 A4 — a failure with the texts falls back to the compile withou
   // The two-argument spelling is no site: its program is the compile without texts. A class static block refuses a
   // whole program; an unknown constructor only stops its own body.
   it.each([
+    ["a text that does not lower, never run", 'var x = 1;\ndo { break; eval("import(x)"); } while (false);'],
     [
-      "a text that does not lower, never run",
-      'var x = 1;\ndo { break; eval("new (class { static { x; } })()"); } while (false);',
-    ],
-    [
-      "a text that does not lower and reads an outer lexical binding",
-      'let y = 1;\ndo { break; eval("new (class { static { y; } })()"); } while (false);\nif (y !== 1) throw 1;',
+      "a text with an unsupported expression and an outer lexical binding",
+      'let y = 1;\ndo { break; eval("import(y)"); } while (false);\nif (y !== 1) throw 1;',
     ],
   ])("%s", async (_label, source) => {
     presentations.count = 0;
