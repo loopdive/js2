@@ -6,6 +6,7 @@
 import { F64, type LibraryFunction } from "../../../stdlib/library-function.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { PhysicalFunctionDefinition } from "../../../wasm/physical/module-reservations.js";
+import type { NativeSourceObjectOwnHelper, NativeSourceObjectRow } from "./native-source-objects.js";
 
 /** Compiles a library function; `calleeHandle` answers a callee by name. The frontend's, so the realm's owner passes it. */
 export type LowerLibraryFunction = (
@@ -24,18 +25,15 @@ const calleesOf =
     return handle;
   };
 
-export const libraryRow = (fn: LibraryFunction) => ({
+const libraryHelper = (fn: LibraryFunction): NativeSourceObjectOwnHelper => ({
+  name: fn.name,
   signature: signature(fn),
-  own: fn.callees.map((callee) => ({
-    name: callee.name,
-    signature: signature(callee),
-    body: (_dependencies: unknown, _tx: unknown, lower: LowerLibraryFunction) => lower(callee, calleesOf(callee, [])),
-  })),
-  body: (
-    _dependencies: unknown,
-    _tx: unknown,
-    _helpers: unknown,
-    own: readonly FuncHandle[],
-    lower: LowerLibraryFunction,
-  ) => lower(fn, calleesOf(fn, own)),
+  needs: fn.callees.map(libraryHelper),
+  body: (_dependencies, _tx, needs, lower) => lower(fn, calleesOf(fn, needs)),
+});
+
+export const libraryRow = (fn: LibraryFunction): NativeSourceObjectRow => ({
+  signature: signature(fn),
+  own: fn.callees.map(libraryHelper),
+  body: (_dependencies, _tx, _helpers, own, lower) => lower(fn, calleesOf(fn, own)),
 });

@@ -17,7 +17,7 @@ export interface LibrarySource extends LibrarySignature {
   readonly callees: readonly LibrarySignature[];
 }
 
-/** A realm function with the functions it calls, which call none. */
+/** A realm function with the functions it calls. */
 export interface LibraryFunction extends LibrarySource {
   readonly callees: readonly LibraryFunction[];
 }

@@ -15,6 +15,9 @@ area: ir, runtime
 language_feature: date
 goal: ir-full-coverage
 related: [7666, 7809, 8154, 8621]
+# 2026-12-23: four lines that pass the injected library lowering to the row and helper bodies the file already fills.
+loc-budget-allow:
+  - src/backend/wasmgc/resources/native-source-objects.ts
 ---
 
 # #8845 — Pilot: Date.UTC in JavaScript
@@ -33,7 +36,7 @@ only computes with numbers and booleans can use the same dialect; `js.object.dat
 | `src/stdlib/library-function.ts`, `src/stdlib/date/calendar.ts` | the shape of such a function, as data without an import of the compiler, and Date.UTC's source |
 | `src/backend/wasmgc/resources/native-library-rows.ts` | a realm row from a library function: signature, callees as the row's own helpers, body |
 | `src/ir/self-hosted-ir.ts` | the lowering written for Math takes any library function. The realm's owner (`program-consumer.ts`) passes it to the fill, so the backend does not import the frontend. The IR with its providers is cached per process, as the IR itself already was |
-| `src/runtime/wasmgc/values/date-calendar-bodies.ts` | the hand-written `buildDateUTC` goes. `buildDateDaysFromCivil` stays for the frozen direct compiler (`src/codegen/`) only |
+| `src/runtime/wasmgc/values/date-calendar-bodies.ts` | the hand-written `buildDateUTC` goes. `buildDateDaysFromCivil` stays for `Date.parse` and the frozen direct compiler (`src/codegen/`) |
 
 Acceptance: the same values as before on every input; a program cannot see or influence the library's source (`name`,
 `length`, no constructor, overwritten `Math` and prototypes); no slowdown, no larger program; one lowering for Math and

@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { libraryRow } from "../src/backend/wasmgc/resources/native-library-rows.js";
 import { lowerLibraryFunction } from "../src/ir/self-hosted-ir.js";
 import { DATE_UTC } from "../src/stdlib/date/calendar.js";
+import type { LibraryFunction } from "../src/stdlib/library-function.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 600_000;
@@ -82,9 +83,12 @@ var out = parts.join();`),
 
 it("refuses a source that calls a function it does not list", () => {
   const row = libraryRow({ ...DATE_UTC, callees: [] });
-  expect(() =>
-    row.body(undefined, undefined, undefined, [], (_fn, calleeHandle) => lowerLibraryFunction(DATE_UTC, calleeHandle)),
-  ).toThrow("library function Date_utc does not list its callee Date_daysFromCivil");
+  if (!("body" in row)) throw new Error("a library row has a body");
+  const lower = (_fn: LibraryFunction, calleeHandle: (name: string) => number) =>
+    lowerLibraryFunction(DATE_UTC, calleeHandle);
+  expect(() => row.body({} as never, {} as never, undefined, [], lower)).toThrow(
+    "library function Date_utc does not list its callee Date_daysFromCivil",
+  );
 });
 
 it("compiles a function once and gives every module its own body", () => {
