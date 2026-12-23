@@ -11,7 +11,7 @@ feasibility: easy
 task_type: bugfix
 area: ir
 goal: ir-full-coverage
-related: [8199, 8200, 8751]
+related: [8199, 8200, 8751, 8783, 8784]
 ---
 
 # #8758 — `list.length = {}`
@@ -48,11 +48,12 @@ property.
 ## Acceptance criteria
 
 - No object as a length has a wrong answer because the realm lacks a method: the programs above abort.
-- The programs that agree with node today keep their answer; no test262 file that sets a length loses its pass.
+- The programs that agree with node today keep their answer, with one exception. A program that sets such a length and
+  never looks at the error it catches was right by luck and aborts now, and so does one that deleted the root's
+  `toString` through `Object.getPrototypeOf({})`.
+- No test262 file that sets a length loses its pass.
 
-## Left for a later issue
+## Left for later issues
 
-The right answer for these objects. It needs the conversion that the rest of the program uses
-(`to-primitive-variants.ts`), called from the define, instead of a second one. `Number({})` after
-`delete Object.getPrototypeOf({}).toString` is a wrong NaN on main too: the delete of a method the realm does not hold
-succeeds without a word.
+- #8783: the right answer for these objects.
+- #8784: `Number({})` after `delete Object.getPrototypeOf({}).toString` is a wrong NaN on main too.

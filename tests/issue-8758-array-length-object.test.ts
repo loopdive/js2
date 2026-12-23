@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
@@ -14,16 +14,20 @@ const TRY = `
 `;
 
 describe("#8758 an array's length set to an object", () => {
+  // Written without `setLength`, whose text would make the realm hold `Array.prototype.toString`.
   it.each([
-    ["a plain object", "setLength({});"],
-    ["an array", "setLength([2]);"],
-    ["a child of an array", "setLength({ __proto__: [2] });"],
-    ["a valueOf that answers an object", "setLength({ valueOf: function () { return {}; } });"],
-    ["a deleted root toString", "delete Object.getPrototypeOf({}).toString; setLength({});"],
-    ["a define", 'try { Object.defineProperty([1], "length", { value: {} }); } catch (e) { out += e.name; }'],
+    ["a plain object", "list.length = {};"],
+    ["an array", "list.length = [2];"],
+    ["a child of an array", "list.length = Object.create([2]);"],
+    ["a valueOf that answers an object", "list.length = { valueOf: function () { return {}; } };"],
+    ["a deleted root toString", "delete Object.getPrototypeOf({}).toString; list.length = {};"],
+    ["a define", 'Object.defineProperty(list, "length", { value: {} });'],
   ])(
     "aborts where the realm does not hold the toString it needs: %s",
-    (_name, body) => abortsAtRunTime(TRY + body, runnerOptions(), undefined, freshRealmOut),
+    async (_name, write) => {
+      const program = `var out = "", list = [1, 2, 3]; try { ${write} } catch (e) { out = e.name; }`;
+      expect(await abortsAtRunTime(program, runnerOptions(), undefined, freshRealmOut)).toContain("array-define");
+    },
     SLOW,
   );
 
@@ -34,6 +38,7 @@ describe("#8758 an array's length set to an object", () => {
       agreesWithNode(
         `${TRY}
   setLength({ toString: function () { return "2"; } });
+  setLength({ toString: function () { return {}; } });
   setLength({ toString: 1 });
   setLength({ toString: undefined });
   setLength(Object.create(null));
