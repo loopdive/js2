@@ -17,7 +17,8 @@ import { annexBBlockFunctions, type AnnexBBlockFunction } from "../../shared/ann
 import { importsName } from "./module-declares.js";
 import { moduleBindingDeclarations, type IrModuleBindingDeclaration } from "./module-bindings.js";
 import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
-import { isBareFunctionVar, isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
+import { isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
+import { liveFunctionDeclaration, sharesFunctionBinding } from "./script-function-bindings.js";
 import type { ScriptVarModel } from "../../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
@@ -91,8 +92,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly createdProperties?: readonly string[];
   /** (#8045) The global object's properties the Script's declarations create, in creation order. */
   readonly declaredProperties?: readonly string[];
-  /** (#8143) Code may read a key of the global object neither property list names (`IrModuleInitPlan`). */
-  readonly readsUndeclaredKeys?: boolean;
+  /** (#8143) Code may read a key of the global object that its storage lacks (`IrModuleInitPlan`). */
+  readonly readsUnstoredKeys?: boolean;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
 }
@@ -200,7 +201,9 @@ function collectReassignedTopLevelFunctions(
     ) {
       const symbol = checker.getSymbolAtLocation(node.left);
       for (const declaration of symbol?.declarations ?? []) {
-        if (ts.isFunctionDeclaration(declaration) && declarationSet.has(declaration)) reassigned.add(declaration);
+        // (#8300) A Script's redeclared name has one binding, its live declaration's.
+        if (ts.isFunctionDeclaration(declaration) && declarationSet.has(declaration))
+          reassigned.add(liveFunctionDeclaration(declaration));
       }
     }
     ts.forEachChild(node, visit);
@@ -315,7 +318,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       const kind = declarationKind(statement.declarationList);
       const statementBindingIds: IrBindingId[] = [];
       for (const declaration of statement.declarationList.declarations) {
-        if (scriptVarModel === "with-for-in-of-heads" && !input.evalVarProperty && isBareFunctionVar(declaration)) {
+        if (scriptVarModel === "with-for-in-of-heads" && !input.evalVarProperty && sharesFunctionBinding(declaration)) {
           declarationOrdinal++;
           continue;
         }
@@ -565,7 +568,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     gaps: Object.freeze(gaps),
     ...(input.createdProperties?.length ? { createdProperties: Object.freeze([...input.createdProperties]) } : {}),
     ...(input.declaredProperties?.length ? { declaredProperties: Object.freeze([...input.declaredProperties]) } : {}),
-    ...(input.readsUndeclaredKeys && input.declaredProperties?.length ? { readsUndeclaredKeys: true as const } : {}),
+    ...(input.readsUnstoredKeys && input.declaredProperties?.length ? { readsUnstoredKeys: true as const } : {}),
   });
   verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
   return plan;

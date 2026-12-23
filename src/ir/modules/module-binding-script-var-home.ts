@@ -29,7 +29,8 @@
  * so a common core would either change legacy's answer or inherit its zero.
  */
 import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
-import { isBareFunctionVar, moduleBindingLexicalFlags } from "./module-init-vars.js";
+import { moduleBindingLexicalFlags } from "./module-init-vars.js";
+import { sharesFunctionBinding } from "./script-function-bindings.js";
 import { GLOBAL_CONSTANTS } from "../../shared/ambient-intrinsics.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
@@ -54,7 +55,8 @@ import type { ModuleExports } from "./module-export-resolution.js";
  * file to be the program's only startup source: a read in another script or module that runs first would otherwise
  * go unseen. The dynamic home needs it too: each script's module-init stores the hoisted `undefined` into its own
  * globals, so a script that runs first would read the carrier's null. (#7715, #7685, #8569) The bindings of
- * a module that `initializesBeforeItsReaders` meet both rules (`ownsStartup`). A called eval source declares nothing; a `Function` source declares only its function, under a synthesized name no other code
+ * a module that `initializesBeforeItsReaders` meet both rules (`ownsStartup`). A called eval source declares nothing;
+ * a `Function` source declares only its function, under a synthesized name no other code
  * spells. Neither stores into an identifier (a text that does is no site, `literal-dynamic-code.ts`: the write walks
  * see only the declaring file), so neither stores a hoisted `undefined`, owns a binding asked about here or writes
  * one. An eval source runs only from its site, after the startup source's prologue; a function source's body only
@@ -96,9 +98,10 @@ export function irOwnedScriptVarHome(
         (leaf || (declaration.type === undefined && holdsUntypedValue(checker, declaration)))
         ? "dynamic"
         : undefined;
-    if (storesDynamic && isBareFunctionVar(declaration)) return undefined;
-    // (#7354 Fa, N1) The var's home would not hold the hoisted function, and a direct call of the name binds the
-    // declaration: a var sharing its name with a function declaration has no sound home.
+    // (#8232, #8300) A Script `var` of a function's name stores into the function's home.
+    if (storesDynamic && sharesFunctionBinding(declaration)) return undefined;
+    // (#7354 Fa, N1) Any other var sharing its name with a function declaration (a pattern, a loop head, a nested
+    // `var`) would need its own store into the function's home: it has no sound home.
     if (moduleDeclares(declaration.getSourceFile(), declaration.name.text, true))
       throw new IrUnsupportedError(
         "type-resolution-unsupported",

@@ -205,10 +205,7 @@ describe("#7685 internal leaf module var exports", () => {
     for (const [entry, refusal] of [
       [`export { TokenType as PublicType } from "./leaf.mjs";`, storageRefusal],
       [`export * from "./leaf.mjs";`, storageRefusal],
-      [
-        `import * as leaf from "./leaf.mjs"; export { leaf };`,
-        "export leaf has no local binding the Prepared path plans",
-      ],
+      [`import * as leaf from "./leaf.mjs"; export { leaf };`, storageRefusal],
     ] as const) {
       const result = await program(entry, `${leafConstructor} export { TokenType };`);
       expect(result.errors.map((error) => error.message)).toContain(refusal);

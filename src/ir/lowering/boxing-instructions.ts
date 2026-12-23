@@ -1,14 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Tagged-union and externref carriers: `box` a concrete value, `unbox` it, test its tag (`tag.test`), and
- * `coerce.to_externref`.
+ * the crossings `coerce.to_externref` and `coerce.from_externref`.
  */
 import { type IrInstr, asVal } from "../nodes.js";
 import { jsTagOf } from "../js-tag-domain.js";
 import { type IrBodyLoweringContext, unhandledInstruction } from "./body-context.js";
 import { lowerIrTypeToValType, memberValType } from "./value-types.js";
 
-type BoxingInstr = Extract<IrInstr, { kind: "box" | "unbox" | "tag.test" | "coerce.to_externref" }>;
+type BoxingInstr = Extract<
+  IrInstr,
+  { kind: "box" | "unbox" | "tag.test" | "coerce.to_externref" | "coerce.from_externref" }
+>;
 
 export function emitBoxingInstr<S>(instr: BoxingInstr, ctx: IrBodyLoweringContext<S>, out: S): void {
   const { func, resolver, emitter, emitValue, typeOf, dynamicScratch } = ctx;
@@ -221,6 +224,13 @@ export function emitBoxingInstr<S>(instr: BoxingInstr, ctx: IrBodyLoweringContex
       }
       return;
     }
+    case "coerce.from_externref":
+      emitValue(instr.value, out);
+      emitter.emitFromExternref(
+        { kind: "val", val: lowerIrTypeToValType(instr.resultType!, resolver, func.name) },
+        out,
+      );
+      return;
     default:
       unhandledInstruction(instr, "emitBoxingInstr");
   }

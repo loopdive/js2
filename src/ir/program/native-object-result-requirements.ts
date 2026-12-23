@@ -3,7 +3,7 @@
 import { nativeValueBufferSelected } from "./native-value-definitions.js";
 import { closureSignatureEquals, type IrInstr, type IrInstrCall, type IrType, type IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { nativeAsyncCallableValueTypes } from "../runtime/native-async-callables.js";
+import { preparedValueTypes } from "./prepared-value-types.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import {
   assertNativeObjectAccessRequirementsCurrent,
@@ -243,7 +243,7 @@ function calculate(source: NativeSourceClosureRequirements, access: NativeObject
     const populations: { get: number | undefined; resultType: IrType | null }[][] = [];
     for (const view of ["program", "projection"] as const) {
       const fn = view === "program" ? owner.programFunction : owner.projectedFunction;
-      const types = nativeAsyncCallableValueTypes(fn),
+      const types = preparedValueTypes(fn),
         definitions = objectResultDefinitions(access.demands, index, owner.unitId, view);
       const population: { get: number | undefined; resultType: IrType | null }[] = [];
       for (const occurrence of index.occurrences.get(owner.unitId)!) {
