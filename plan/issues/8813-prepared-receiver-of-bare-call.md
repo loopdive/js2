@@ -107,7 +107,7 @@ is called by name also has none. `q` of the C1 program itself stops when it is c
 
 ## Result
 
-2026-12-23, on main 645a718e00.
+2026-12-23, on main ff23559ea2.
 
 - `scripts/prepared-byte-identity.mts`: 805 of 805 proving programs byte-identical to main.
 - navier-stokes compiles, initializes, runs a frame and tears down.
