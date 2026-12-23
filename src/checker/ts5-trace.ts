@@ -12,8 +12,8 @@
  *
  * Zero overhead when the env var is unset (the wrap sites call
  * {@link traceTs5Checker} which returns the checker untouched), so this can
- * stay wired permanently at the three `program.getTypeChecker()` sites in
- * `checker/index.ts`.
+ * stay wired permanently at the three sites in `checker/index.ts` that take
+ * the program's checker.
  *
  * Consumers: `scripts/audit-ts5-checker-usage.mts` compiles a corpus under
  * both oracle backends (`checker` vs `inhouse`, #4218) and diffs the traces —
