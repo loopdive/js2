@@ -399,6 +399,7 @@ export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALG
 export const BIGINT_ID = "%BigInt%";
 export const BIGINT_PROTOTYPE_ID = "%BigInt.prototype%";
 export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
+export const BIGINT_STATICS = ["asIntN", "asUintN"] as const;
 /** (#7934) §20.4: the Symbol constructor and its prototype's methods answered natively (thisSymbolValue). */
 export const SYMBOL_ID = "%Symbol%";
 export const SYMBOL_PROTOTYPE_ID = "%Symbol.prototype%";
@@ -479,6 +480,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Error: [ERROR_IS_ERROR],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": [...DATE_TIME_METHODS, ...DATE_FIELD_METHODS],
+  BigInt: BIGINT_STATICS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   Symbol: SYMBOL_STATICS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
@@ -1309,14 +1311,14 @@ function abstractFunctionRows(
   }));
 }
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
-const bigintRows = (): NativeRealmIntrinsic[] =>
-  familyRows(
+function bigintRows(): NativeRealmIntrinsic[] {
+  const [ctor, ...rows] = familyRows(
     "BigInt",
     1,
     ["ToPrimitive", "NumberToBigInt", "ToBigInt"],
     [
-      ["asIntN", 2, ["ToIndex", "ToBigInt"]],
       ["asUintN", 2, ["ToIndex", "ToBigInt"]],
+      ["asIntN", 2, ["ToIndex", "ToBigInt"]],
     ],
     [
       ["toLocaleString", 0, ["ThisBigIntValue"]],
@@ -1324,6 +1326,10 @@ const bigintRows = (): NativeRealmIntrinsic[] =>
       ["valueOf", 0, ["ThisBigIntValue"]],
     ],
   );
+  // The row lists every own property of %BigInt%, so the realm models it whole.
+  const { identityOnly: _whole, ...bigint } = ctor!;
+  return [bigint, ...rows];
+}
 /** Initial own-key order of %Symbol% after its methods, independent of the carrier IDs. */
 const SYMBOL_VALUE_KEYS = [
   "asyncIterator",
@@ -1910,6 +1916,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   speciesGetterId("SharedArrayBuffer"),
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
+  // (#8502) Beside the other registry statics.
+  ...BIGINT_STATICS.map((name) => realmMethodId("BigInt", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
   ...REGEXP_SYMBOL_METHODS.map(({ id }) => id),
   // (#8353) Appended, so no earlier selector moves.

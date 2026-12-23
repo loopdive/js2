@@ -40,6 +40,7 @@ import {
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   STRING_ITERATOR_ID,
   BIGINT_ID,
+  BIGINT_STATICS,
   SYMBOL_ID,
   SYMBOL_STATICS,
   ERROR_IS_ERROR_ID,
@@ -85,6 +86,7 @@ import {
   type Algorithm,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
+import { bigintAsWidth } from "./dynamic-bigint-width.js";
 import { bigintOf } from "./dynamic-bigint.js";
 import { symbolFor, symbolKeyFor, symbolOf } from "./dynamic-symbol.js";
 import { consoleWrite } from "./dynamic-console.js";
@@ -295,6 +297,9 @@ const ARRAY_ALGORITHMS = {
  */
 export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   const { objects } = program;
+  // An algorithm that converts objects is refused in a program that names `Symbol` without holding the realm's: such a
+  // program has no rung for it, whose refusal in the realm's built-in caller no function would own.
+  const convertsObjects = !namesUnheldSymbol(objects);
   return [
     ...BUILTIN_RUNG_NAMES.methods
       .filter((name) => objects.prototypeMethodNames.has(name))
@@ -381,9 +386,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         return algorithm === undefined ? [] : [identityRung(id, algorithm, { name, thisless: true })];
       }),
     ),
-    // (#8363) The serializer converts objects, which a program that names `Symbol` without holding the realm's refuses:
-    // such a program has no rung, whose refusal in the realm's built-in caller no function would own.
-    ...(holdsFamily(program, "json") && !namesUnheldSymbol(objects)
+    // (#8363) The serializer converts objects.
+    ...(holdsFamily(program, "json") && convertsObjects
       ? [identityRung(realmMethodId("JSON", "stringify"), jsonStringify, { name: "stringify", thisless: true })]
       : []),
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
@@ -396,6 +400,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             thisless: true,
           }),
         ]
+      : []),
+    // (#8502) Its statics are reached through `BigInt` alone, which a program with BigInt literals need not read.
+    ...(convertsObjects && holdsFamily(program, "bigint") && objects.methodValues.has(BUILTIN_RUNG_NAMES.bigint)
+      ? BIGINT_STATICS.map((name) =>
+          identityRung(realmMethodId("BigInt", name), bigintAsWidth(name === "asIntN"), { name, thisless: true }),
+        )
       : []),
     // (#7934) `Symbol` called through a value.
     ...(holdsFamily(program, "symbol")
