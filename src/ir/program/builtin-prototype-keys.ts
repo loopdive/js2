@@ -19,6 +19,7 @@ import {
   type GlobalObjectEnumeration,
 } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { EAGER_ITERATOR_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
 import {
   KEYED_COLLECTIONS,
@@ -80,6 +81,7 @@ import {
   NUMBER_DECIMAL_FORMAT_METHODS,
   NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   ARRAY_STATICS,
+  NUMBER_PREDICATES,
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
@@ -692,6 +694,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   symbol: "Symbol",
   dateNow: DATE_NOW_METHOD,
   dateUTC: DATE_UTC_METHOD,
+  numberPredicates: NUMBER_PREDICATES,
   arrayStatics: ARRAY_STATICS,
   array: NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   statics: HELD_OBJECT_STATICS,
@@ -702,12 +705,15 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
   KEYED_COLLECTIONS.filter((collection) => nativeCollectionMembers(collection).some(([member]) => member === name));
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
- * (#8091) with the Promise statics, whose names (`all`, `resolve`) are as common; (#8154) Date.prototype's field methods.
+ * (#8358) with the iterator helpers every iterator inherits, (#8091) with the Promise statics, whose names (`all`,
+ * `resolve`) are as common; (#8154) Date.prototype's field methods.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
-  ["generator", GENERATOR_METHODS],
+  ["generator", [...GENERATOR_METHODS, ...EAGER_ITERATOR_HELPERS]],
   ["asyncGenerator", GENERATOR_METHODS],
-  ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map((family) => [family, ITERATOR_OBJECT_METHODS] as const),
+  ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map(
+    (family) => [family, [...ITERATOR_OBJECT_METHODS, ...EAGER_ITERATOR_HELPERS]] as const,
+  ),
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
   ["symbol", SYMBOL_STATICS],
   ["date", DATE_FIELD_METHODS],
