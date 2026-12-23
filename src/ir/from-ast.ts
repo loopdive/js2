@@ -10538,7 +10538,7 @@ function lowerUpdateTarget(
   if (expr.operator !== ts.SyntaxKind.PlusPlusToken && expr.operator !== ts.SyntaxKind.MinusMinusToken) return null;
   const operand = peelParensExpr(expr.operand);
   if (ts.isIdentifier(operand)) return lowerIncrementDecrement(operand, expr, cx);
-  return lowerMemberCompound(expr.operand, expr.operator, null, cx);
+  return lowerMemberCompound(operand, expr.operator, null, cx);
 }
 
 /**
