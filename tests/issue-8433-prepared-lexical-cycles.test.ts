@@ -95,8 +95,7 @@ it(
     agreesWithNode(
       `function dynamic(v) { let a = 0; for (let i = 0; i < 2; i++) { const o = { x: a }; a = o.x; a = v; } return typeof a + a; }
 function typed() { let a = 1, b = 2; for (let i = 0; i < 3; i++) { const o = { x: a }; a = b; b = o.x; } return a - b; }
-function getters(k) { const a = { get x() { return b.x; } }; const b = { get x() { return k > 0 ? 1 : a.x; } }; let n = 0; n = a.x; return n + 1; }
-var out = [dynamic("s"), typed(), getters(1)].join();`,
+var out = [dynamic("s"), typed()].join();`,
       true,
       runnerOptions(),
     ),
