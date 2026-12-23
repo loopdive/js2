@@ -29,6 +29,28 @@ All numbers are from 2026-12-22 with the prototype compilers of issue 8374, not 
 - 24 of 32 files with it pass while they compile the helper themselves, 14.9 s CPU in the median. From source it is about 260 s.
 - A process with the image runs within the 1,024 MB heap CI allows, also within 768 MB.
 
+## Digests measured, 2026-12-23
+
+Scratch build of 09a4928f98 (PR 8595) with the changes of PRs 8607 and 8627 and issue 8682. Library alone against library +
+harness + test in one compile. Both sides were made to select the same runtime, the union of what the library and 24
+programs select. No link exists yet: this compares producers and does not test a linker.
+
+- Programs: 21 Temporal files that compile here, every one without a BigInt literal, and three own programs meant to provoke
+  differences. A fourth own program and one more file are refused today for other reasons. 1,176 of 4,603 Temporal files
+  contain a BigInt literal (text search); this path refuses those, so they are not covered.
+- 4,512 keys that are not units of the library's text. Without the common selection 730 differed (one file, 4,280 keys).
+- **18 of 21 test files: none differs, none is missing. The other three: two bodies, one cause.**
+
+| Kind | Where | What to do |
+|---|---|---|
+| The number of a built-in is the index of its metadata type (`native-closures.ts`, `id: type.typeIndex`), so one type more before it moves 305 constants in `builtins:function:initialize` and `match` | 3 test files | A number of the program, so the producer is repaired: count the metadata records. With a loaded prefix the index would be the same anyway. |
+| Order of the arms in the dispatchers, 9 bodies, with the same references on both sides | own program with a generator | Foreseen: arms are a record |
+| `globalEnumeration`, the global names of a script that a `for-in` or an unknown key can reach, 10 bodies | own script with `for-in` | Data of the program. Foreseen for step 5: the realm reads it, no body contains it. No Temporal file has a `for-in` (text search). |
+| One matcher for all RegExp literals, its key lists them all, so the image's matcher is missing (4 keys) | own program with RegExp literals | **New.** The carrier has to reach the matcher of its own text. Until then `image lacks <key>` for a consumer with a literal that the image does not have. |
+
+What the 24 programs need beyond the library alone, apart from their own units: string constants, types of closure captures and
+cells, and the RegExp literals above. They are appended.
+
 ## Implementation Plan
 
 Third version, 2026-12-23, after two reviews by fresh agents (both: not ready). Their findings are answered at the end.
@@ -83,6 +105,9 @@ of a signature without an arm and a realm part the image lacks are such keys. Th
 error. The image records the arm signatures of each arity. They are compared when the dispatchers are reserved, and a signature
 that is not there is the error `image lacks an arm for <signature>`.
 
+**A test262 file with one of these errors fails.** Nothing falls back to compiling the library from source. The sample counts
+such files. If more than 1 % hit it, what the image states is wrong, not the file.
+
 **The ledger** (`src/wasm/physical/module-reservations.ts`) opened on an image:
 
 - It starts with the image's records as a prefix: types with their definitions, functions, globals and tags with name, type and
@@ -96,13 +121,17 @@ that is not there is the error `image lacks an arm for <signature>`.
   packs to save time comes later, by measurement.
 - **A dropped body is compared before it is dropped.** The image stores a digest of each body and each initializer as they were
   filled. A difference is the error `image holds another body of <key>`. This finds every fact nobody listed. Only the
-  dispatchers are exempt, their arms are compared above. Whether equal bodies give equal digests is not tested. It is the first
-  thing to measure, before the linker is written; a body that differs for a good reason is then named here.
+  dispatchers are exempt, their arms are compared above. Measured below.
+- The digest is over the body as the ledger holds it, before indices are printed. A reference is written as the key of its
+  target, a structural type as its shape. Names of locals and of generated types (`__fn_wrap_3_type`) are left out.
 - Checks that read bodies must not pass because a held body is empty. They ask one query of the ledger instead:
   `native-builtin-functions.ts` (exception tag), `native-invocation-substrate.ts`, `native-mixed-object-access.ts`,
   `native-primitive-wrapper-storage.ts`, `native-string-create.ts`, `native-realm-object-layouts.ts` (also reads `init`).
 - The audits compare the prefix with what was loaded. The partition of `module.functions` in `program-consumer.ts` gets the
   class `held`.
+
+**Two pull requests** if the first can land with tests of its own: the prefix of the ledger with loading and comparing, then
+encoder and linker.
 
 **Output:**
 
