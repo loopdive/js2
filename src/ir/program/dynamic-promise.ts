@@ -18,12 +18,7 @@ import {
   newPromiseCapability,
   speciesConstructor,
 } from "./dynamic-promise-capability.js";
-import {
-  createResolvingFunctions,
-  enqueueReactionJob,
-  enqueueThenableJob,
-  settlePromise,
-} from "./dynamic-promise-jobs.js";
+import { createResolvingFunctions, reactTo, enqueueThenableJob, settlePromise } from "./dynamic-promise-jobs.js";
 import {
   REALM_TYPE_ERROR,
   attempt,
@@ -53,7 +48,7 @@ export function dynamicPromiseConstruction(
   const notCallable = (r: IrValueId) => typeErrorAnswer(b, instr, "Promise resolver is not a function", r);
   const [executor] = args;
   if (executor === undefined) return notCallable(result);
-  const callable = b.holds(instr, executor, ["function"]);
+  const callable = b.callable(instr, executor);
   const construct: Arm = (r) => {
     const [promise, absent] = [b.fresh(), b.fresh()];
     const resolving = createResolvingFunctions(b, instr, promise);
@@ -82,7 +77,7 @@ function resolveFunction(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, 
   const [promise, record, resolution] = args as [IrValueId, IrValueId, IrValueId];
   const [claimed, self, message, text, error, then] = Array.from({ length: 6 }, b.fresh);
   const object = holdsObject(b, instr, resolution);
-  const callable = b.holds(instr, then, ["function"]);
+  const callable = b.callable(instr, then);
   const read = getNamed(b, resolution, "then", then);
   const fulfil = (): IrInstr[] => settlePromise(b, instr, promise, PROMISE_STATE.fulfilled, resolution);
   const adopt: IrInstr[] = [
@@ -134,7 +129,7 @@ function rejectFunction(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, r
 
 /** `handler` where it is callable, else `undefined` (PerformPromiseThen steps 3-4), into `result`. */
 function handlerOf(b: ObjectStaticBuilders, instr: IrInstr, handler: IrValueId, result: IrValueId): IrInstr[] {
-  const callable = b.holds(instr, handler, ["function"]);
+  const callable = b.callable(instr, handler);
   return [
     ...callable.instrs,
     b.branch(
@@ -149,8 +144,7 @@ function handlerOf(b: ObjectStaticBuilders, instr: IrInstr, handler: IrValueId, 
 
 /**
  * §27.2.5.4 Promise.prototype.then(onFulfilled, onRejected) on the promise `promise` in the f64 `state`, with the
- * derived promise's `capability`: PerformPromiseThen's reaction, appended while `promise` is pending, else its job
- * enqueued with the result.
+ * derived promise's `capability`: PerformPromiseThen's reaction ({@link reactTo}).
  */
 function performThen(
   b: ObjectStaticBuilders,
@@ -163,7 +157,7 @@ function performThen(
   const derived = capabilityOf(b, capability, "promise");
   const resolve = capabilityOf(b, capability, "resolve");
   const reject = capabilityOf(b, capability, "reject");
-  const [fulfilled, rejected, reaction, pending, isPending, settledWith] = Array.from({ length: 6 }, b.fresh);
+  const [fulfilled, rejected, reaction] = Array.from({ length: 3 }, b.fresh);
   return [
     ...onFulfilled.instrs,
     ...onRejected.instrs,
@@ -173,16 +167,7 @@ function performThen(
     ...handlerOf(b, instr, onFulfilled.value, fulfilled),
     ...handlerOf(b, instr, onRejected.value, rejected),
     ...vectorOf(b, [resolve.value, reject.value, fulfilled, rejected], reaction),
-    numberConst(PROMISE_STATE.pending, pending),
-    { kind: "binary", op: "f64.eq", lhs: state, rhs: pending, result: isPending, resultType: BOOLEAN },
-    statementIf(
-      isPending,
-      [realmCall("js.object.promise-react", [promise, reaction])],
-      [
-        realmCall("js.object.promise-result", [promise], settledWith),
-        ...enqueueReactionJob(b, instr, state, reaction, settledWith),
-      ],
-    ),
+    ...reactTo(b, instr, promise, state, reaction),
     carried(derived.value, result),
   ];
 }

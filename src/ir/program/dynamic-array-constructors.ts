@@ -7,15 +7,20 @@
  * `Array(…args)` and `new Array(…args)` with the callee the realm's `%Array%` (§23.1.1.1; a call and a construct
  * answer alike, NewTarget being the active function): no argument is an empty array; one number argument is
  * ArrayCreate of it, whose realm body throws the realm's RangeError for a number that is no array length; one argument
- * of any other kind, or several, is an array of them. Any other callee holding the constructor (through a variable)
- * reaches the dispatcher, whose built-in arm is the run-time abort.
+ * of any other kind, or several, is an array of them. A call through a value has them in the caller's vector
+ * ({@link arrayOfArguments}).
  *
  * The values of both are already evaluated (the front end, left to right), and defining them after is the same: a
  * fresh array runs no program code on a define (CreateDataProperty, never [[Set]], so no setter of Array.prototype).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { createIndex } from "./dynamic-index-operations.js";
-import { realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { emptyArray, setLength } from "./dynamic-array-like.js";
+import { INDEX, callArguments, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { forEachIterated } from "./dynamic-for-of.js";
+import { namedKey, realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import { CARRIER, numberConst } from "./dynamic-value-types.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
@@ -38,6 +43,13 @@ export function dynamicArrayConstruction(
     return [...b.toNumber(instr, value, length), realmCall("js.object.create-array", [length], r)];
   };
   return b.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
+}
+
+/** (#8663) `Array(…)` of a call's two or more arguments, which the realm's built-in caller may hold in its vector. */
+export function arrayOfArguments(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const count = b.fresh();
+  const list = callArguments(b, "Array argument index", call, count);
+  return [list.count, ...emptyArray(b, result), ...list.each((value, index) => [createIndex(result, index, value)])];
 }
 
 /** (#7579) The front end's array literal call (`ARRAY_LITERAL_HELPER`): its length, then index-value pairs. */
@@ -63,5 +75,43 @@ export function arrayOfValues(
       const index = b.fresh();
       return [numberConst(position, index), createIndex(result, index, value)];
     }),
+  ];
+}
+
+type LiteralCall = Extract<IrInstr, { kind: "call" }>;
+
+/** ArrayAccumulation on a fresh array. Define data properties without invoking inherited setters. */
+function append(
+  b: ObjectStaticBuilders,
+  array: IrValueId,
+  index: IrValueId,
+  value: IrValueId,
+  next: IrValueId,
+): IrInstr[] {
+  return [createIndex(array, index, value), ...successor(b, index, next)];
+}
+
+export function appendArrayElement(b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] {
+  const [array, index, value] = instr.args as [IrValueId, IrValueId, IrValueId?];
+  if (value !== undefined) return append(b, array, index, value, instr.result!);
+  const length = namedKey(b, "length");
+  return [
+    ...successor(b, index, instr.result!),
+    ...length.instrs,
+    ...setLength(b, instr, "array literal", array, length.key, instr.result!),
+  ];
+}
+
+export function spreadArrayElements(b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] {
+  const [array, index, iterable] = instr.args as [IrValueId, IrValueId, IrValueId];
+  const slot = b.slot("array spread index", INDEX);
+  return [
+    writeSlot(slot, index),
+    ...forEachIterated(b, instr, iterable, "array spread", (value) => {
+      const current = b.fresh(),
+        next = b.fresh();
+      return [readSlot(slot, current), ...append(b, array, current, value, next), writeSlot(slot, next)];
+    }),
+    readSlot(slot, instr.result!),
   ];
 }

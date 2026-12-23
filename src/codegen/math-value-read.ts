@@ -171,14 +171,13 @@ function emitInlineMathValueReadBody(ctx: CodegenContext, closureFctx: FunctionC
   }
 
   // `Math.clz32` / `Math.imul` need the EXACT ToUint32/ToInt32 of §7.1.6-7.1.7,
-  // not a trapping `i32.trunc_f64_s`. Reuse the IR backend's decomposition
+  // not a trapping `i32.trunc_f64_s`. Reuse the IR backend's coercion
   // (`wasm-int32-coercion.ts`) verbatim so the value read and the direct call
   // cannot disagree on a magnitude >= 2**63 or on a NaN/Infinity argument.
   const scratch = {
     bits: allocLocal(closureFctx, "mv_i32_bits", { kind: "i64" }),
     exponent: allocLocal(closureFctx, "mv_i32_exp", { kind: "i64" }),
-    significand: allocLocal(closureFctx, "mv_i32_sig", { kind: "i64" }),
-    magnitude: allocLocal(closureFctx, "mv_i32_mag", { kind: "i64" }),
+    sign: allocLocal(closureFctx, "mv_i32_sign", { kind: "i64" }),
   };
   pushCoercedArgs(closureFctx, int32Arity as number, fromExternIdx, toF64Idx);
   if (name === "clz32") {

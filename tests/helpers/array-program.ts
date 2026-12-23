@@ -25,8 +25,8 @@ export const BY_OWN = `
 /**
  * What every program goes on with. `show` writes down all a program can ask of a value: the kind, the length, the own
  * keys in their order with their attributes, then each element as a read answers it (`-` where `isIn` says there is
- * none), then the keys of `for..in`. The compiler has no `shift`, `unshift` and `splice` yet, so `shifted`, `unshifted`
- * and `spliced` (with one new element) do their work.
+ * none), then the keys of `for..in`. `shifted`, `unshifted` and `spliced` (with one new element) do the work of `shift`,
+ * `unshift` and `splice` step by step.
  */
 const PRELUDE = `
   function show(value, around) {
@@ -61,7 +61,7 @@ const PRELUDE = `
     for (const key in value) text = text + key + ",";
     return text + (isArray ? "]" : "}");
   }
-  function thrown(error) { return error instanceof Error ? error.name : show(error); }
+  function thrown(error) { return error && typeof error.name === "string" ? error.name : show(error); }
   function tried(work) { try { return show(work()); } catch (error) { return "throws " + thrown(error); } }
   function places(a, each, from) { return [a.indexOf(each, from), a.lastIndexOf(each, from), a.includes(each, from)]; }
   function listed(a) { return Array.from(a); }

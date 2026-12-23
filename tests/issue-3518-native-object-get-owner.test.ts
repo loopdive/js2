@@ -172,7 +172,6 @@ function fixture(program = original, offset = false) {
   const valueDependencies = { strings: { kind: "native-string" as const, stringPack: strings, scanner } };
   const values = reserveNativeValueResources(tx, valuePlan, valueDependencies);
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: valuePlan.anchor,
     functions: input.projection.prepared.functions,
     abiEntries: program.abi.entries,
     policy: input.projection.prepared.manifest.policy,
@@ -249,6 +248,7 @@ function fixture(program = original, offset = false) {
   const errors = reserveNativeErrorResources(tx, errorRequirements, errorDependencies);
   const descriptorDependencies = {
     access: input.access,
+    mappedArguments: false,
     storage,
     storageDependencies,
     sameValue,
@@ -815,12 +815,11 @@ describe("issued internal ordinary Get ownership", () => {
     );
     expect(requireNativeObjectGetReservations(f.tx, f.get, f.dependencies)).toBe(f.get);
   });
-  it("rejects a different issued access pack for the same source", () => {
+  it("rejects the access pack issued for an equal program", () => {
     const f = fixture(),
-      access = deriveNativeObjectAccessRequirements(f.program, f.projection);
-    expect(Object.is(access, f.access)).toBe(false);
-    const requirements = planNativeInvocationRequirements(f.source, { utf8Storage: false, objectAccess: access });
-    expect(requirements?.getterUses).toHaveLength(1);
+      equal = decodePreparedIrProgram(encodePreparedIrProgram(f.program)),
+      access = deriveNativeObjectAccessRequirements(equal, equal.runtime[0]!);
+    expect(access.getters).toEqual(f.access.getters);
     unchanged(f, () =>
       expect(() =>
         reserveNativeObjectGetResources(
@@ -829,7 +828,7 @@ describe("issued internal ordinary Get ownership", () => {
           { ...f.dependencies, access },
           declareNativeObjectGetResources("rejected", f.types),
         ),
-      ).toThrow("foreign expected object-access requirements"),
+      ).toThrow("native value requirements were not issued for this program"),
     );
   });
   it("rejects another issued invocation requirement identity without leaking a slot", () => {

@@ -8,22 +8,19 @@
  */
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 import { PROMISE_STATE } from "../../../shared/contracts/promise-members.js";
-import { OBJECT_FIELD } from "./object-layouts.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
-const PROMISE_FIELD = Object.freeze({
-  state: OBJECT_FIELD.nextSeq + 1,
-  result: OBJECT_FIELD.nextSeq + 2,
-  reactions: OBJECT_FIELD.nextSeq + 3,
-} as const);
+/** The private slots in field order, as offsets from the carrier's first. */
+const PROMISE_SLOT = Object.freeze({ state: 0, result: 1, reactions: 2 } as const);
 const VECTOR_LENGTH = 0;
 const VECTOR_DATA = 1;
 
 export interface PromiseOperands {
   readonly promiseTypeIdx: number;
+  /** (#8480) The index of the carrier's first private slot. */
+  readonly firstSlot: number;
   readonly objectTypeIdx: number;
   readonly mapTypeIdx: number;
   readonly vectorTypeIdx: number;
@@ -33,38 +30,20 @@ export interface PromiseOperands {
   readonly push: FuncHandle;
 }
 
-/** The carrier: the ordinary object's `fields` followed by the promise's slots. */
-export const createPromiseCarrierType = (
-  name: string,
-  objectTypeIdx: number,
-  fields: StructTypeDef["fields"],
-): StructTypeDef => ({
-  kind: "struct",
-  name,
-  final: true,
-  superTypeIdx: objectTypeIdx,
-  fields: [
-    ...fields,
-    { name: "[[PromiseState]]", type: { kind: "i32" }, mutable: true },
-    { name: "[[PromiseResult]]", type: { kind: "externref" }, mutable: true },
-    { name: "[[PromiseReactions]]", type: { kind: "externref" }, mutable: true },
-  ],
-});
-
 const get = (index: number): PlainInstr => ({ op: "local.get", index });
 const promise = (d: PromiseOperands): NeutralInstr[] => [
   get(0),
   { op: "value.to_object" },
   { op: "object.as", type: d.promiseTypeIdx },
 ];
-const slot = (d: PromiseOperands, field: number): NeutralInstr[] => [
+const slot = (d: PromiseOperands, offset: number): NeutralInstr[] => [
   ...promise(d),
-  { op: "record.get", type: d.promiseTypeIdx, field: field },
+  { op: "record.get", type: d.promiseTypeIdx, field: d.firstSlot + offset },
 ];
-const store = (d: PromiseOperands, field: number, value: NeutralInstr[]): NeutralInstr[] => [
+const store = (d: PromiseOperands, offset: number, value: NeutralInstr[]): NeutralInstr[] => [
   ...promise(d),
   ...value,
-  { op: "record.set", type: d.promiseTypeIdx, field: field },
+  { op: "record.set", type: d.promiseTypeIdx, field: d.firstSlot + offset },
 ];
 const definition = (body: NeutralInstr[], locals: SourceObjectDefinition["locals"] = []): SourceObjectDefinition => ({
   locals,
@@ -92,7 +71,7 @@ export function buildPromiseState(d: PromiseOperands): SourceObjectDefinition {
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "f64" } },
-      then: [...slot(d, PROMISE_FIELD.state), { op: "f64.convert_i32_s" }],
+      then: [...slot(d, PROMISE_SLOT.state), { op: "f64.convert_i32_s" }],
       else: [{ op: "f64.const", value: PROMISE_STATE.none }],
     },
   ]);
@@ -100,7 +79,7 @@ export function buildPromiseState(d: PromiseOperands): SourceObjectDefinition {
 
 /** `(promise) -> value`: its [[PromiseResult]]. */
 export const buildPromiseResult = (d: PromiseOperands): SourceObjectDefinition =>
-  definition(slot(d, PROMISE_FIELD.result));
+  definition(slot(d, PROMISE_SLOT.result));
 
 /**
  * `(promise, state, value) -> reactions`: settles the pending promise (FulfillPromise / RejectPromise steps 2-6) and
@@ -108,16 +87,16 @@ export const buildPromiseResult = (d: PromiseOperands): SourceObjectDefinition =
  */
 export function buildPromiseSettle(d: PromiseOperands): SourceObjectDefinition {
   return definition([
-    ...slot(d, PROMISE_FIELD.reactions),
-    ...store(d, PROMISE_FIELD.state, [get(1), { op: "i32.trunc_sat_f64_s" }]),
-    ...store(d, PROMISE_FIELD.result, [get(2)]),
-    ...store(d, PROMISE_FIELD.reactions, [{ op: "call", funcIdx: d.newVector }]),
+    ...slot(d, PROMISE_SLOT.reactions),
+    ...store(d, PROMISE_SLOT.state, [get(1), { op: "i32.trunc_sat_f64_s" }]),
+    ...store(d, PROMISE_SLOT.result, [get(2)]),
+    ...store(d, PROMISE_SLOT.reactions, [{ op: "call", funcIdx: d.newVector }]),
   ]);
 }
 
 /** `(promise, reaction)`: appends a reaction to the pending promise's list (PerformPromiseThen step 11). */
 export const buildPromiseReact = (d: PromiseOperands): SourceObjectDefinition =>
-  definition([...slot(d, PROMISE_FIELD.reactions), get(1), { op: "call", funcIdx: d.push }]);
+  definition([...slot(d, PROMISE_SLOT.reactions), get(1), { op: "call", funcIdx: d.push }]);
 
 const record = (d: PromiseOperands): NeutralInstr[] => [
   get(0),

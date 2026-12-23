@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, it, vi } from "vitest";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -35,15 +35,23 @@ var out = Factory.make([]);
   );
 }, 180000);
 
-it.each(["class { m() { return x; } }", "class { m(y = x) {} }", "class { [x]() {} }", "class extends x {}"])(
-  "declines nested classes that may need the enclosing activation (%s)",
-  async (expr) => {
-    expect(await refusal("function make(x) { return " + expr + "; } var C = make(1);", runnerOptions())).toContain(
-      "defined inside a function or class",
-    );
-  },
-  180000,
-);
+// (#8329) A nested class that needs the enclosing activation captures it: its members are closures.
+it("gives nested classes the enclosing activation", async () => {
+  await agreesWithNode(
+    `
+    var r = [];
+    function make1(x) { return class { m() { return x; } }; }
+    function make2(x) { return class { m(y = x) { return y; } }; }
+    function make3(x) { return class { [x]() { return 3; } }; }
+    function make4(x) { return class extends x {}; }
+    function B() { this.b = 4; }
+    r.push(new (make1(1))().m(), new (make2(2))().m(), new (make3("k"))().k(), new (make4(B))().b);
+    var out = r.join();
+  `,
+    true,
+    runnerOptions(),
+  );
+}, 180000);
 
 it("gives closure-owned defaults fresh methods and preserves an explicit static name", async () => {
   await agreesWithNode(
@@ -58,7 +66,10 @@ it("gives closure-owned defaults fresh methods and preserves an explicit static 
   );
 }, 180000);
 
-it("does not lift a method that captures the surrounding closure parameter", async () => {
-  const source = "var make = (x) => class { static name() { return x; } }; var value = make(3);";
-  expect(await refusal(source, runnerOptions())).toContain("defined inside a function or class");
+it("captures the surrounding closure parameter in a method", async () => {
+  await agreesWithNode(
+    "var make = (x) => class { static name() { return x; } }; var out = '' + make(3).name() + make(5).name();",
+    true,
+    runnerOptions(),
+  );
 }, 180000);

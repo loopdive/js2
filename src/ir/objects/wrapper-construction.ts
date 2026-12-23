@@ -17,8 +17,15 @@
  * which construction is which position.
  */
 
+import { isConditionOf } from "../analysis/condition-position.js";
 import { isUnshadowedLibBinding } from "../../shared/ambient-intrinsics.js";
-import { hasDynamicScope, isStoreTarget, outermostParenthesized, stripParens } from "../../shared/binding-writes.js";
+import {
+  assignedIdentifier,
+  hasDynamicScope,
+  isStoreTarget,
+  outermostParenthesized,
+  stripParens,
+} from "../../shared/binding-writes.js";
 import { sourceMayPatchPrototype, sourceMayWriteBindingUnseen } from "../../shared/intrinsic-prototype-writes.js";
 import { ts } from "../../ts-api.js";
 import { isCondition } from "../analysis/i32-slots.js";
@@ -154,10 +161,10 @@ export function wrapperConsumer(expr: ts.NewExpression): WrapperConsumer {
   if (
     ts.isBinaryExpression(parent) &&
     parent.right === node &&
-    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isIdentifier(parent.left)
+    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
   ) {
-    return { kind: "store", target: parent.left };
+    const target = assignedIdentifier(parent);
+    if (target) return { kind: "store", target };
   }
   return { kind: "operand" };
 }

@@ -174,7 +174,6 @@ export function objectWriteRuntime(
   // These are actual issued native carriers for the native SameValue identity
   // controls. They grant no source-closure or generic invocation authority.
   const closures = reserveNativeClosureResources(tx, {
-    key: "control:closures",
     startingClosureCounter: 0,
     referenceTypes: [],
     requests: [{ kind: "signature", id: "getter", params: [], results: [f64], allocationMode: "ordinary" }],

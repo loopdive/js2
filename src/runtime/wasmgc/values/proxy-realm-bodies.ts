@@ -2,8 +2,8 @@
 /**
  * (#8039) The Prepared realm's proxy carrier (§10.5): a struct of its own, no ordinary object, holding
  * [[ProxyTarget]] and [[ProxyHandler]]. The IR dispatches the internal methods it answers before any realm operation
- * (`dynamic-proxy.ts`). A realm body that casts to an ordinary object traps on a proxy, but one that first tests "is an
- * object" (an ordinary object or a closure) reads it as a non-object, a wrong answer (#8064).
+ * (`dynamic-proxy.ts`). A realm body that casts to an ordinary object traps on a proxy; one that first tests "is an
+ * object" (an ordinary object or a closure) asks {@link abortOnProxy} before.
  */
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -27,12 +27,45 @@ const proxy = (proxyTypeIdx: number): NeutralInstr[] => [
   { op: "value.to_object" },
   { op: "object.as", type: proxyTypeIdx },
 ];
+const isProxy = (proxyTypeIdx: number, value: number): NeutralInstr[] => [
+  { op: "local.get", index: value },
+  { op: "value.to_object" },
+  { op: "object.is", type: proxyTypeIdx },
+];
+
+/** The operand {@link abortOnProxy} takes: the proxy carrier, where the realm holds proxies. */
+export interface ProxyOperand {
+  readonly proxyTypeIdx?: number;
+}
+
+/**
+ * (#8064) The run-time abort where the local `value` is a proxy, before a test that knows an ordinary object and a closure alone
+ * and would take it for no object. Nothing in a realm that holds no proxies.
+ */
+export const abortOnProxy = ({ proxyTypeIdx }: ProxyOperand, value: number): NeutralInstr[] =>
+  proxyTypeIdx === undefined
+    ? []
+    : [...isProxy(proxyTypeIdx, value), { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] }];
 
 /** `(externref) -> i32`: whether param 0 is a proxy. */
 export const buildIsProxyDefinition = (proxyTypeIdx: number): Definition => ({
   locals: [],
-  body: [{ op: "local.get", index: 0 }, { op: "value.to_object" }, { op: "object.is", type: proxyTypeIdx }],
+  body: isProxy(proxyTypeIdx, 0),
 });
+
+/**
+ * (#8602) Widens the i32 test on the stack by "or the externref `local` holds a proxy", where the realm holds proxies:
+ * a function's place takes a proxy too, whose [[Call]] the realm's built-in caller runs.
+ */
+export const orProxyTest = (local: number, proxyTypeIdx: number | undefined): NeutralInstr[] =>
+  proxyTypeIdx === undefined
+    ? []
+    : [
+        { op: "local.get", index: local },
+        { op: "value.to_object" },
+        { op: "object.is", type: proxyTypeIdx },
+        { op: "i32.or" },
+      ];
 
 /** `(externref, externref) -> externref`: §10.5.14 ProxyCreate's new proxy of target param 0 and handler param 1. */
 export const buildProxyCreateDefinition = (proxyTypeIdx: number): Definition => ({
@@ -49,4 +82,36 @@ export const buildProxyCreateDefinition = (proxyTypeIdx: number): Definition => 
 export const buildProxySlotDefinition = (proxyTypeIdx: number, field: keyof typeof PROXY_FIELD): Definition => ({
   locals: [],
   body: [...proxy(proxyTypeIdx), { op: "record.get", type: proxyTypeIdx, field: PROXY_FIELD[field] }],
+});
+
+/**
+ * (#8602) `(externref) -> i32`: IsCallable(param 0). `isFunction` answers for a value that is no proxy; a proxy has
+ * [[Call]] where its target has it (§10.5.14 step 7), so param 0 walks to the innermost target first. The realm's own
+ * functions (ToPropertyDescriptor) ask it, which cannot call the program's walk (`proxyBase`).
+ */
+export const buildProxyCallableDefinition = (
+  proxyTypeIdx: number,
+  isFunction: readonly NeutralInstr[],
+): Definition => ({
+  locals: [],
+  body: [
+    {
+      op: "loop",
+      blockType: { kind: "empty" },
+      body: [
+        ...buildIsProxyDefinition(proxyTypeIdx).body,
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            ...buildProxySlotDefinition(proxyTypeIdx, "target").body,
+            { op: "local.set", index: 0 },
+            { op: "br", depth: 1 },
+          ],
+        },
+      ],
+    },
+    { op: "local.get", index: 0 },
+    ...isFunction,
+  ],
 });

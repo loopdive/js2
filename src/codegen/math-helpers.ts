@@ -4,13 +4,21 @@
  * (`src/stdlib/math/`) and `Math.random`, the one member written here because
  * it needs module state or a WASI import.
  */
-import type { Instr, ValType } from "../ir/types.js";
+import type { GlobalDef, Instr, ValType } from "../ir/types.js";
 import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
 import { recordStdlibMathHelper } from "./compiler-support-abi.js";
 import type { CodegenContext } from "./context/types.js";
-import { addFuncType } from "./registry/types.js";
+import { addFuncType, getOrRegisterArrayType } from "./registry/types.js";
 import { emitSelfHostedMathFunc } from "./stdlib-selfhost.js";
-import { mathLibraryClosure } from "../stdlib/math/index.js";
+import {
+  mathLibraryClosure,
+  TRIG_STORAGE_CONTENTS,
+  type MathLibraryFunction,
+  type MathSourceFunction,
+} from "../stdlib/math/index.js";
+import { MATH_RANDOM_SEED, buildMathRandomBody } from "../wasm/physical/math-random.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
+import { buildTrigGlobal, mapTrigGlobals, type TrigStorage } from "../wasm/physical/trig-storage.js";
 
 // ─── Instruction shorthand helpers ──────────────────────────────────
 const f64c = (v: number): Instr => ({ op: "f64.const", value: v });
@@ -29,42 +37,33 @@ type MathFuncDef = {
   body: Instr[];
 };
 
-/**
- * Build the host-free standalone Math.random body.
- *
- * ECMAScript deliberately leaves the algorithm implementation-defined. A
- * module-local xorshift64 state gives standalone modules a changing value in
- * [0, 1) without inventing an entropy capability or retaining env.Math_random.
- * This is not a cryptographic generator; callers needing entropy must use an
- * explicit platform capability.
- */
+/** Adds a module global; answers its index. */
+function addGlobal(ctx: CodegenContext, global: GlobalDef): number {
+  return ctx.numImportGlobals + ctx.mod.globals.push(global) - 1;
+}
+
+/** The host-free standalone Math.random body, over a state global it adds. */
 function nativeStandaloneRandomBody(ctx: CodegenContext): Instr[] {
-  const stateIdx = ctx.numImportGlobals + ctx.mod.globals.length;
-  ctx.mod.globals.push({
-    name: "__math_random_state",
-    type: { kind: "i64" },
-    mutable: true,
-    init: [{ op: "i64.const", value: 0x123456789abcdefn }],
-  });
-  const mix = (shift: bigint, op: "i64.shl" | "i64.shr_u"): Instr[] => [
-    { op: "global.get", index: stateIdx },
-    { op: "global.get", index: stateIdx },
-    { op: "i64.const", value: shift },
-    { op },
-    { op: "i64.xor" },
-    { op: "global.set", index: stateIdx },
-  ];
-  return [
-    ...mix(13n, "i64.shl"),
-    ...mix(7n, "i64.shr_u"),
-    ...mix(17n, "i64.shl"),
-    { op: "global.get", index: stateIdx },
-    { op: "i64.const", value: 11n },
-    { op: "i64.shr_u" },
-    { op: "f64.convert_i64_s" },
-    f64c(1 / 9007199254740992),
-    mul,
-  ];
+  return buildMathRandomBody(
+    addGlobal(ctx, {
+      name: "__math_random_state",
+      type: { kind: "i64" },
+      mutable: true,
+      init: [{ op: "i64.const", value: MATH_RANDOM_SEED }],
+    }),
+  );
+}
+
+/** The storage behind the trig accessors, in globals it adds. */
+function addTrigStorage(ctx: CodegenContext): TrigStorage {
+  const arrayType = getOrRegisterArrayType(ctx, "f64");
+  return {
+    arrayType,
+    ...mapTrigGlobals((role) => {
+      const global = buildTrigGlobal(role, arrayType, TRIG_STORAGE_CONTENTS);
+      return addGlobal(ctx, { ...global, init: neutralToGc(global.init) });
+    }),
+  };
 }
 
 /**
@@ -156,6 +155,13 @@ export function emitInlineMathFunctions(ctx: CodegenContext, needed: Set<string>
     }
   }
 
+  // The trig accessors are callees of one function, so a module emits all of them together or has them all.
+  let trigStorage: TrigStorage | undefined;
+  const bodyOf = (fn: Exclude<MathLibraryFunction, MathSourceFunction>) => {
+    if ("build" in fn) return fn.build();
+    const { locals, body } = fn.buildOver((trigStorage ??= addTrigStorage(ctx)));
+    return { locals, body: neutralToGc(body) };
+  };
   for (const fn of mathLibraryClosure(needed)) {
     const funcIdx =
       "source" in fn
@@ -165,7 +171,7 @@ export function emitInlineMathFunctions(ctx: CodegenContext, needed: Set<string>
             name: fn.name,
             params: Array.from({ length: fn.arity }, () => f64Type),
             results: f64Result,
-            ...fn.build(),
+            ...bodyOf(fn),
           }));
     addedFuncs.set(fn.name, funcIdx);
   }
@@ -173,7 +179,7 @@ export function emitInlineMathFunctions(ctx: CodegenContext, needed: Set<string>
   // (#3520 C35) Record the whole emitted family for Program ABI ownership.
   // Most of these are already owned by an `intrinsic-provider` row, because the
   // IR asked for the intrinsic by name. The ones that are NOT are the helpers
-  // pulled in as CALLEES of a requested intrinsic — `__math_reduce_trig` behind
+  // pulled in as CALLEES of a requested intrinsic — `__math_rem_pio2` behind
   // `Math.sin`, `Math_atan` behind `Math.atan2` — and those were the last two
   // Math functions still landing on the positional fallback. Recording the
   // whole family and letting the planner skip anything already owned keeps that

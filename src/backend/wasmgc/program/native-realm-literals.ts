@@ -52,10 +52,9 @@ export function planNativeRealmLiterals(
       "Value is not callable",
       ...NATIVE_BUILTIN_FUNCTION_LITERALS,
       ...NATIVE_OBJECT_DESCRIPTOR_LITERALS,
-      ...(requirements.description.scriptProperties ?? []),
-      ...(requirements.description.createdProperties ?? []),
-      ...Object.values(requirements.description.globalEnumeration ?? {}).flat(),
-      ...nativeSourceObjectLiterals(requirements.description.objectUses.map((use) => use.feature)),
+      ...(requirements.description.globalKeys?.declared.map(({ name }) => name) ?? []),
+      ...(requirements.description.globalKeys?.realm ?? []),
+      ...nativeSourceObjectLiterals(requirements.description.features),
       // (#7692) The keys the realm left out, where the program asks whether a key names one.
       ...(unheld ? [...unheld.anyReceiver, ...unheld.objects.flatMap(({ keys }) => keys)] : []),
       // (#7354 A1) The array define's messages, where the realm holds arrays.

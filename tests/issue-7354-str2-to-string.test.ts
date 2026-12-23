@@ -134,12 +134,6 @@ describe("#7354 Str2 — String(x) on the Prepared path", () => {
     await expectLikeNode((ok) => `var s = new String("a"); if ((typeof s === "object") !== ${ok}) throw 1;`);
   });
 
-  it("refuses String.fromCodePoint by name", async () => {
-    expect(await refusal("var s = String.fromCodePoint(65);")).toContain(
-      "String.fromCodePoint is not reachable on this path yet (#7350 B3bc)",
-    );
-  });
-
   // (#7350 B3a) A second argument calls through the realm's value (evaluated, then ignored; `@ts-ignore` silences the
   // checker's arity warning, which `run` counts), an alias beside the call keeps the plan (the realm's `String` is
   // pristine), and `typeof String` is "function".

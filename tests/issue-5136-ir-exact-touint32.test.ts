@@ -165,7 +165,7 @@ describe("#5136 exact ToUint32 prerequisite", () => {
     expect(helperStart).toBeGreaterThanOrEqual(0);
     const helperWat = wat.slice(helperStart, helperEnd < 0 ? wat.length : helperEnd);
     expect(helperWat).toContain("i64.reinterpret_f64");
-    expect(helperWat).not.toContain("i64.trunc_sat_f64_s");
+    expect(helperWat).toMatch(/i64\.const 1086\s+i64\.lt_u/); // converts in hardware below 2^63 only
   });
 
   it("freezes one dependency-free composite provider and rejects unsupported consumers", () => {
@@ -224,7 +224,7 @@ describe("#5136 exact ToUint32 prerequisite", () => {
     ]);
     expect(linear.body).toEqual(wasmgc.body);
     expect(wasmgc.body).toEqual(expect.arrayContaining([expect.objectContaining({ op: "i64.reinterpret_f64" })]));
-    expect(wasmgc.body).not.toEqual(expect.arrayContaining([expect.objectContaining({ op: "i64.trunc_sat_f64_s" })]));
+    expect(wasmgc.body).toEqual(expect.arrayContaining([{ op: "i64.const", value: 1086n }]));
     for (const value of EDGE_VALUES) {
       const expected = value >>> 0;
       expect(wasmgc.invoke(value) >>> 0, `WasmGC ToUint32(${String(value)})`).toBe(expected);

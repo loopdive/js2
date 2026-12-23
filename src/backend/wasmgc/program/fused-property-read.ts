@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
-import { normalizedOwnRead, profileOwnDataReads } from "./inline-own-data-read.js";
+import { normalizedOwnRead, shareLocalsAndProfile } from "./inline-own-data-read.js";
 import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
@@ -51,10 +51,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage<NeutralInstr>>
   training?: PropertyReadTrainingRequest<M>,
   finalize: (mod: M) => M = (mod) => mod,
 ): M {
-  const withoutSites = (mod: M = closed) => {
-    const complete = finalize(mod);
-    return training ? profileOwnDataReads(complete, training) : complete;
-  };
+  const withoutSites = (mod: M = closed) => shareLocalsAndProfile(finalize(mod), training);
   const slots = slotsByTypes.get(original.types);
   if (!slots || closed.imports.length) return withoutSites();
 
@@ -302,13 +299,9 @@ export function fusePropertyReads<M extends PhysicalModuleStorage<NeutralInstr>>
     for (const [original, body] of moved.entries) if (owners.delete(original)) owners.add(body);
     for (const [wrapper, body] of moved.inlined) if (owners.has(body)) owners.add(wrapper);
   }
-  return training
-    ? profileOwnDataReads(complete, training, {
-        fast: result.fast,
-        getter,
-        helper,
-        owners: owners!,
-        rewriteChildren,
-      })
-    : complete;
+  return shareLocalsAndProfile(
+    complete,
+    training,
+    owners && { fast: result.fast, getter, helper, owners, rewriteChildren },
+  );
 }

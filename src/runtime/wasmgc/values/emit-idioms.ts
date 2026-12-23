@@ -82,6 +82,7 @@ export const localGet = (index: number): PlainInstr => ({ op: "local.get", index
 export const localSet = (index: number): PlainInstr => ({ op: "local.set", index });
 export const localTee = (index: number): PlainInstr => ({ op: "local.tee", index });
 export const i32Const = (value: number): PlainInstr => ({ op: "i32.const", value });
+export const i64Const = (value: bigint): PlainInstr => ({ op: "i64.const", value });
 export const f64Const = (value: number): PlainInstr => ({ op: "f64.const", value });
 
 /**
@@ -105,10 +106,44 @@ export function clampToLength(position: number, length: number): PlainInstr[] {
   ];
 }
 
+/** `lo <= value <= hi` (unsigned), as an i32; `value` is emitted twice, so it must be a pure read. */
+export function inRangeInstrs(value: readonly NeutralInstr[], lo: number, hi: number): NeutralInstr[] {
+  return [...value, i32Const(lo), { op: "i32.ge_u" }, ...value, i32Const(hi), { op: "i32.le_u" }, { op: "i32.and" }];
+}
+
 /** (#7700) `if (cond) { then } else { otherwise }` over the i32 on the stack, leaving nothing. */
 export function ifEmpty<I extends LoweredInstr>(then: I[], otherwise: I[] = []): Conditional<I> {
   return { op: "if", blockType: { kind: "empty" }, then, else: otherwise };
 }
+
+/** (#8332) `if (cond) { then } else { otherwise }` over the i32 on the stack, each arm leaving an i32. */
+export function i32If(then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr {
+  return { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then, else: otherwise };
+}
+
+/** (#8332) An i32 local's definition. */
+export const i32Local = (name: string): LocalDef => ({ name, type: { kind: "i32" } });
+/** `local += by`. */
+export const increment = (local: number, by = 1): PlainInstr[] => [
+  localGet(local),
+  i32Const(by),
+  { op: "i32.add" },
+  localSet(local),
+];
+/** `local === value`, an i32 truth value. */
+export const equals = (local: number, value: number): PlainInstr[] => [
+  localGet(local),
+  i32Const(value),
+  { op: "i32.eq" },
+];
+/** The bits of the i32 local from `shift` up that `mask` keeps. */
+export const shifted = (local: number, shift: number, mask: number): PlainInstr[] => [
+  localGet(local),
+  i32Const(shift),
+  { op: "i32.shr_u" },
+  i32Const(mask),
+  { op: "i32.and" },
+];
 
 /**
  * The canonical `block { loop { body } }`: in `body`, `br 1` leaves the loop and `br 0` repeats it. One copy for the

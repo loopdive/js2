@@ -13,7 +13,7 @@ import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } fro
 import { emptyArray, lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
 import { createIndex, type PropertyName } from "./dynamic-index-operations.js";
 import { branded } from "./dynamic-builtin-methods.js";
-import { toIndex } from "./dynamic-buffer.js";
+import { toIndex, viewedBufferBrands } from "./dynamic-buffer.js";
 import { iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import {
   allocated,
@@ -56,12 +56,13 @@ function fromArrayLike(
  * IterableToList (§7.4.15) of the values `values` yields, into the fresh Array `result`: every value is listed before
  * the first ToNumber, which may change the source.
  */
-export function listOf(b: ObjectStaticBuilders, values: ValueLoop, result: IrValueId): IrInstr[] {
-  return [...emptyArray(b, result), ...values((value, index) => [createIndex(result, index, value)])];
-}
+export const listOf =
+  (b: ObjectStaticBuilders) =>
+  (values: ValueLoop): Arm =>
+  (result) => [...emptyArray(b, result), ...values((value, index) => [createIndex(result, index, value)])];
 
 /**
- * The object `source` (§23.2.5.1 step 6): a realm ArrayBuffer is viewed; an object with a default iterator the realm
+ * The object `source` (§23.2.5.1 step 6): a realm buffer is viewed; an object with a default iterator the realm
  * runs, or (#8097) a program's iterator, is listed, then copied; an object without `@@iterator` is read as an
  * array-like (`iteratorMethodOf`, whose aborts name any other).
  */
@@ -74,17 +75,14 @@ function fromObject(
   kind: CarrierKind,
 ): IrInstr[] {
   const source = args[0]!;
-  const copy =
-    (from: IrValueId): Arm =>
-    (r) =>
-      fromArrayLike(b, instr, element, from, r);
-  const listed =
-    (values: ValueLoop): Arm =>
-    (r) => {
-      const list = b.fresh();
-      return [...listOf(b, values, list), ...copy(list)(r)];
-    };
-  const iterate = iteratorMethodOf(b, instr, source, kind, "a TypedArray", listed, copy(source));
+  const itself: Arm = (r) => [carried(source, r)];
+  const iterate: Arm = (r) => {
+    const items = b.fresh();
+    return [
+      ...iteratorMethodOf(b, instr, source, kind, "a TypedArray", listOf(b), itself)(items),
+      ...fromArrayLike(b, instr, element, items, r),
+    ];
+  };
   if (kind === "function") return iterate(result);
   // InitializeTypedArrayFromTypedArray uses internal slots even when the
   // source shadows length or @@iterator. Equal element types copy raw bytes.
@@ -99,7 +97,8 @@ function fromObject(
     ];
   };
   const other = branded(b, source, REALM_BRAND.typedArray, typed, iterate);
-  return branded(b, source, REALM_BRAND.arrayBuffer, (r) => fromBuffer(b, instr, element, args, r), other)(result);
+  const viewed: Arm = (r) => fromBuffer(b, instr, element, args, r);
+  return branded(b, source, viewedBufferBrands(b.program), viewed, other)(result);
 }
 
 /**

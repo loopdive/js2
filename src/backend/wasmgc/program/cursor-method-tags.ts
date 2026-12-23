@@ -3,7 +3,6 @@ import {
   CLOSURE_BAG_FIELD_IDX as BAG,
   CLOSURE_CAPTURE_FIELD_BASE as HEADER,
 } from "../../../runtime/wasmgc/values/closure-layouts.js";
-import { ASCII_METHOD_IDENTITY_FIELD as SOURCE } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { localGet as get, localSet as set, i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
@@ -30,16 +29,17 @@ const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
   field: fieldIdx,
 });
 
-// Both native initializers write the mutable closure bag. No caller may reuse an
-// existing closure as the first argument. Inspect the complete straight-line suffix.
-function fresh(ops: NeutralInstr[], i: number, ascii: boolean) {
-  const name = i - (ascii ? 5 : 4);
+// Every native initializer writes the mutable closure bag. No caller may reuse an existing closure as the first
+// argument. Inspect the complete straight-line suffix. An initializer with a sixth operand takes a text: the method's
+// identity or (#8327) the function's source.
+function fresh(ops: NeutralInstr[], i: number, takesText: boolean) {
+  const name = i - (takesText ? 5 : 4);
   if (
     ops[name]?.op !== "global.get" ||
     ops[name + 1]?.op !== "f64.const" ||
     ops[name + 2]?.op !== "i32.const" ||
     ops[name + 3]?.op !== "i32.const" ||
-    (ascii && ops[name + 4]?.op !== "global.get")
+    (takesText && ops[name + 4]?.op !== "global.get")
   )
     return;
   const last = ops[name - 1],
@@ -50,15 +50,19 @@ function fresh(ops: NeutralInstr[], i: number, ascii: boolean) {
 }
 
 function bind(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlots, cursor: Cursor) {
-  const { initAscii, initFunction, methodBag } = cursor;
-  if (mod.imports.length || initAscii === undefined || initFunction === undefined || methodBag === undefined) return;
+  const { initAscii, initFunctions, methodBag } = cursor;
+  if (mod.imports.length || initAscii === undefined || !initFunctions.length || methodBag === undefined) return;
   const init = mod.functions[initAscii]!.body;
   const root = init[1];
   if (!local(init[0], 0) || root?.op !== "object.as" || root.nullable) return;
   const types = indexPhysicalTypes(mod.types).entries;
   const ids = canonicalTypes(mod.types, new Map(), { id: 0 });
   const resolves = (f: number) => physicalFunctionIndex(mod, f);
-  const writer = (i: number) => i === initAscii || i === initFunction;
+  const writer = (i: number) => i === initAscii || initFunctions.includes(i);
+  const takesText = (i: number) => {
+    const signature = types[mod.functions[i]!.typeIdx]?.definition;
+    return signature?.kind === "func" && signature.params.length === 6;
+  };
   if (
     mod.exports.some(({ desc }) => desc.kind === "func" && writer(desc.index)) ||
     mod.elements.some((e) => e.funcIndices.some((h) => writer(resolves(h)))) ||
@@ -154,7 +158,7 @@ function bind(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlo
         }
         if (o.op !== "call" && o.op !== "return_call" && o.op !== "function.value") continue;
         const callee = resolves(o.op === "function.value" ? o.function : o.funcIdx);
-        if (writer(callee) && (o.op !== "call" || !fresh(ops, i, callee === initAscii))) return;
+        if (writer(callee) && (o.op !== "call" || !fresh(ops, i, takesText(callee)))) return;
         const inputs = hints.get(callee);
         if (o.op !== "call") closed.delete(callee);
         if (!inputs || o.op !== "call") continue;
@@ -235,7 +239,7 @@ export function cursorMethodTags(mod: PhysicalModuleStorage<NeutralInstr>, slots
       bagCast.type !== cursor.methodBag ||
       source?.op !== "record.get" ||
       source.type !== cursor.methodBag ||
-      source.field !== SOURCE ||
+      source.field !== cursor.firstSlot ||
       expected?.op !== "local.get" ||
       expected.index === save.index ||
       call?.op !== "call" ||

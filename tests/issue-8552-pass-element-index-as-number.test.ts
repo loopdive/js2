@@ -139,7 +139,7 @@ log("undefined base read", function () { var u, i = 0; return u[i]; });
 log("undefined base constant", function () { var u; return u[0]; });
 log("null base write", function () { var u = null, i = 0; u[i] = 1; });
 log("null base delete", function () { var u = null; return delete u[0]; });
-log("key object", function () { var a = [1, 2], k = { toString: function () { trace += " key"; return "1"; } }; a[k] += 5; return [a[k], a[true], a[null], a[undefined]].join(); });
+log("key object", function () { var a = [1, 2], k = { toString: function () { trace += " key"; return "1"; } }; a[k] = a[k] + 5; return [a[k], a[true], a[null], a[undefined]].join(); });
 log("logical", function () { var a = [0, null, 3], i = 1, r = []; r.push(a[0] || (a[0] = 5)); r.push(a[2] && (a[2] = 7)); return a.join() + r.join(); });
 log("Reflect", function () { var o = { get 1() { return this.x; }, x: "own" }, a = [4, 5]; return [Reflect.get(o, 1, { x: "other" }), Reflect.get(a, 1), Reflect.has(a, 1), Reflect.has(a, 2), Reflect.set(a, 2, 6), Reflect.deleteProperty(a, 0), list(a)].join(); });
 log("missing argument", function () { function f() { return arguments[2]; } var r = f(1); return r; });

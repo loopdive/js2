@@ -84,7 +84,7 @@ export function copyElements(
     ...indexLoop(b, name, from, to, (index) => {
       const [value, written] = [b.fresh(), b.fresh()];
       return [
-        getIndex(source, index, value),
+        ...getIndex(b, source, index, value),
         { kind: "binary", op: "f64.add", lhs: index, rhs: shift, result: written, resultType: F64 },
         ...setTypedArrayElement(b, instr, target, written, value),
       ];

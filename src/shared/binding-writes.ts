@@ -64,6 +64,11 @@ const LOGICAL_ASSIGNMENTS: ReadonlySet<ts.SyntaxKind> = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.QuestionQuestionEqualsToken,
 ]);
 
+/** Whether an assignment stores its right operand itself: `=`, and `&&=`, `||=` and `??=` where they store. */
+export function storesRightOperand(operator: ts.SyntaxKind): boolean {
+  return operator === ts.SyntaxKind.EqualsToken || LOGICAL_ASSIGNMENTS.has(operator);
+}
+
 /** Compound assignments whose write-back is always a Number or a BigInt — every one but `+=` and the logical forms. */
 const NUMERIC_COMPOUND_ASSIGNMENTS: ReadonlySet<ts.SyntaxKind> = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.MinusEqualsToken,
@@ -370,7 +375,7 @@ function assignmentWrites(node: ts.BinaryExpression): readonly IdentifierWrite[]
   const operator = node.operatorToken.kind;
   const left = skipOuterExpressions(node.left);
   if (ts.isIdentifier(left)) {
-    if (operator === ts.SyntaxKind.EqualsToken || LOGICAL_ASSIGNMENTS.has(operator)) {
+    if (storesRightOperand(operator)) {
       return [{ kind: "value", expr: node.right, target: left }];
     }
     if (operator === ts.SyntaxKind.PlusEqualsToken) return [{ kind: "value", expr: node, target: left }];
@@ -380,6 +385,12 @@ function assignmentWrites(node: ts.BinaryExpression): readonly IdentifierWrite[]
   const out: IdentifierWrite[] = [];
   collectPatternWrites(out, left, node.right);
   return out;
+}
+
+/** The identifier on the left of an assignment, including a parenthesized one (§13.15.1: `(x) = 1` assigns to `x`). */
+export function assignedIdentifier(node: ts.BinaryExpression): ts.Identifier | undefined {
+  const left = skipOuterExpressions(node.left);
+  return ts.isIdentifier(left) ? left : undefined;
 }
 
 /** Binding written by an update, including a parenthesized identifier. */
@@ -411,6 +422,15 @@ export function incrementedByOne(node: ts.Expression): ts.Identifier | undefined
 
 function isOne(node: ts.Expression): boolean {
   return ts.isNumericLiteral(node) && Number(node.text) === 1;
+}
+
+/** The identifier an assignment of any operator or an update writes, no pattern's: `x = 1`, `(x) ??= 1`, `x++`. */
+export function directlyWrittenIdentifier(node: ts.Node): ts.Identifier | undefined {
+  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return updatedIdentifier(node);
+  if (!ts.isBinaryExpression(node)) return undefined;
+  const operator = node.operatorToken.kind;
+  const assigns = operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
+  return assigns ? assignedIdentifier(node) : undefined;
 }
 
 function updateWrites(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): readonly IdentifierWrite[] {
@@ -515,6 +535,16 @@ function writeRootOf(node: ts.Expression): ts.Node | undefined {
  */
 export function isStoreTarget(target: ts.Expression): boolean {
   return storingRootOf(target) !== undefined;
+}
+
+/** `target = v`: a plain assignment, not compound, logical or destructuring. */
+export function isPlainAssignmentTarget(target: ts.Expression): boolean {
+  const user = outermostParenthesized(target).parent;
+  return (
+    ts.isBinaryExpression(user) &&
+    user.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    user.left === outermostParenthesized(target)
+  );
 }
 
 /**
@@ -698,3 +728,7 @@ export function isJsPropertyDeclarationTarget(candidate: ts.Declaration): boolea
   if (ts.isIdentifier(candidate) && ts.isCallExpression(parent)) return parent.arguments[0] === candidate;
   return isMemberWriteDeclaration(candidate);
 }
+
+/** Whether only JS property declarations made `symbol` (`x.k = v` of an undeclared `x`): nothing binds the name. */
+export const isExpandoSymbol = ({ declarations }: ts.Symbol): boolean =>
+  declarations?.length ? declarations.every(isJsPropertyDeclarationTarget) : false;

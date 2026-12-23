@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { expected, program, runAll } from "./helpers/number-vector-programs.js";
+import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 async function build(source: string) {
   const { values, binary } = await runAll(source, ["run"], "standalone");
@@ -15,6 +16,8 @@ async function build(source: string) {
 }
 
 const VECTORS: Record<string, string> = {
+  "an element computed with, in a local without a type of its own": `const a = []; a.push(1); for (let i = 0; i < 3; i++) { const s = a[i] + 1; a.push(s | 0); } return a[3] + 0;`,
+  "two elements added in such a local": `const a = []; a.push(1); a.push(1); for (let i = 2; i < 10; i++) { const x = a[i - 1] + a[i - 2]; a.push(x % 1000); } return a[9] + 0;`,
   "fill and sum": `const a = []; for (let i = 0; i < 100; i++) a.push(i * 2); let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s;`,
   "a store that reads the vector itself": `const a = []; a.push(1); for (let i = 1; i < 20; i++) a.push(0); for (let i = 1; i < 20; i++) a[i] = a[i - 1] + i; return a[19] + 0;`,
   "a store past the end leaves missing elements": `const a = []; a.push(1); a[5] = 7; let n = 0; for (let i = 0; i < a.length; i++) if (a[i]) n++; return n * 100 + a.length;`,
@@ -120,6 +123,10 @@ const RESULTS: Record<string, readonly [functions: string, body: string]> = {
     `function f() { const a = []; a.push(5); a.push(6); const low = a[0]; return { low, count: a.length }; }`,
     `const { low, count } = f(); return low * 10 + count;`,
   ],
+  "a sum two arrays and a global give each other": [
+    `var total = 0; function add() { const b = []; b.push(total); total = b[0] + 1; return total; }`,
+    `const a = []; for (let i = 0; i < 4; i++) a.push(add()); return a[3] * 10 + total;`,
+  ],
 };
 
 const REALM_ARRAYS: Record<string, string> = {
@@ -131,9 +138,16 @@ const REALM_ARRAYS: Record<string, string> = {
   "a replaced push": `Array.prototype.push = function (v) { this[this.length] = v + 1; }; const a = []; a.push(1); return a[0] + 0;`,
   "an inherited element": `Array.prototype[1] = 9; const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
   "an inherited element of Object.prototype": `const p = Object.getPrototypeOf({}); p[1] = 9; const a = []; a.push(1); return a[1] + 0;`,
-  "a prototype reached by a computed key": `const k = ["proto", "type"].join(""); Array[k][1] = 9; const a = []; a.push(1); return a[1] + 0;`,
+  "a prototype reached by a computed key": `const k = ["proto", "type"].join(""); [].constructor[k][1] = 9; const a = []; a.push(1); return a[1] + 0;`,
   "a vector that leaves the function": `const a = []; a.push(3); const f = (x) => x.length; return f(a);`,
   "a vector a closure captures": `const a = []; a.push(3); const f = () => a.push(4); f(); return a.length;`,
+  "an element read in an optional chain": `const a = []; a.push(5); const x = a?.[0]; return x + 1;`,
+  "a length read in an optional chain": `const a = []; a.push(5); a.push(7); let s = 0; for (let i = 0; i < a?.length; i++) s += a[i]; return s;`,
+  "a push in an optional chain": `const a = []; a?.push(5); return a[0] + a.length;`,
+  "an optional push": `const a = []; a.push?.(5); return a[0] + 1;`,
+  "an element that starts an optional chain": `const a = []; a.push(5); return a[0]?.toFixed(1) === "5.0" ? 1 : 2;`,
+  "an element that a pattern stores into, with a default": `const a = []; a.push(1); [a[0] = 5] = [7]; return a[0] * 2;`,
+  "an element that a for-of head stores into, with a default": `const a = []; a.push(1); let s = 0; for ({ x: a[0] = 5 } of [{ x: 2 }, {}]) s += a[0]; return s;`,
   "a string stored late": `const a = []; a.push(1); a.push("2"); return a[0] + a[1] === "12" ? 1 : 2;`,
   "a value whose type depends on itself": `const a = []; a.push(1); a.push(1); for (let i = 2; i < 30; i++) { const next = a[i - 1] + a[i - 2]; a.push(next); } return a[29] + 0;`,
   "two vectors, one of which holds a string": `const a = []; const b = []; a.push(1); b.push(2); b.push("3"); return a[0] + b[1] === "13" ? a[0] * b[0] : 0;`,
@@ -203,12 +217,54 @@ describe("#8369 number vectors", () => {
     // About 4 s of CPU time without the checks a test switches on, and 35 s of wall time with them on a busy machine.
   }, 180_000);
 
+  it("keeps the realm arrays of a cycle that a string enters elsewhere", async () => {
+    const functions = `var total = 0; function add() { const b = []; b.push(total); total = b[0] + 1; return total; }
+      function spoil() { total = "z"; }`;
+    const body = `const a = []; a.push(add()); spoil(); const x = a[0]; return add() === "z1" ? x : 0;`;
+    expect(await build(`${functions}\n${program(body)}`)).toEqual({ value: 1, vector: false });
+  });
+
   it("reads an array empty before the loop that fills it, on the ordinary pipeline", async () => {
     const body = `const a: number[] = [], m = a.length; for (let i = 0; i < 5; i++) a[i] = i; return m * 100 + a.length;`;
     const result = await compile(`export function run(): number { ${body} }`, { target: "standalone" });
     expect(result.success).toBe(true);
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {});
     expect((exports.run as () => number)()).toBe(5);
+  });
+
+  it("keeps the arrays of a generator out of its frame's way", async () => {
+    const script = `
+      function* over() { var a = []; a.push(4); yield a[0] * 2; }
+      function* counted() { const a = []; a.push(4); yield 1; return a.length; }
+      class C { *m() { const a = []; for (let i = 0; i < 3; i++) a.push(i); yield a.length; yield a[2] * 5; } }
+      const steps = counted(), method = new C().m();
+      steps.next(); method.next();
+      if (over().next().value !== 8 || steps.next().value !== 1 || method.next().value !== 10) throw 1;`;
+    expect(await runPreparedScript(script, "test.js", TEST262_SCRIPT)).toBe("returned");
+  });
+
+  it("takes a class member's parameter for the dynamic value, whatever its default is", async () => {
+    const script = `
+      class C {
+        constructor(x = 1) { const a = []; a.push(x); this.first = a[0]; }
+        same(x = 1) { const a = []; a.push(7); return a[3] == x; }
+        kept(x = 1) { const a = []; a.push(x); let t = 0; t += x; return typeof a[0] + t; }
+        static differs(x = 1) { const a = []; a.push(7); return x != a[3]; }
+      }
+      const c = new C("s");
+      if (c.first !== "s" || !c.same(null) || c.same() || C.differs(null) || !C.differs()) throw 1;
+      if (c.kept() !== "number1" || c.kept("k") !== "string0k") throw 2;`;
+    expect(await runPreparedScript(script, "test.js", TEST262_SCRIPT)).toBe("returned");
+  });
+
+  it("keeps the arrays of an async function out of its frame's way", async () => {
+    const script = `
+      let r = 0;
+      const f = async () => { const a = []; a.push(1); r = a[0] + 1; };
+      const g = async () => { const a = []; a.push(3); r = a[0] + a.length; await null; a.push(r); };
+      f(); if (r !== 2) throw 1;
+      g(); if (r !== 4) throw 2;`;
+    expect(await runPreparedScript(script, "test.js", TEST262_SCRIPT)).toBe("returned");
   });
 
   it.each(Object.entries(VECTORS))("lays out %s as a vector", async (_, body) => {
