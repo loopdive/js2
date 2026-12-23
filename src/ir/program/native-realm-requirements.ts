@@ -5,18 +5,21 @@ import {
   collectionSizeGetterId,
 } from "../../shared/contracts/keyed-collections.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
-import { PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
+import { AWAIT_FUNCTIONS, PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
-import { bindsRealm } from "./startup.js";
+import { startupScripts } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
-  BUFFER_CONSTRUCTORS,
+  BUFFER_CREATION,
   BUFFER_CONTRACTS,
+  SHARED_BUFFER_CREATION,
+  SHARED_BUFFER_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
-  BUFFER_GETTER_IDS,
+  bufferGetterIds,
+  type BufferAccessorOwner,
   TYPED_ARRAY_BASE_IDS,
   TYPED_ARRAY_ID,
   TYPED_ARRAY_PROTOTYPE_ID,
@@ -66,6 +69,12 @@ import {
   type NativeRealmProperty,
   type UnheldKeys,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  ERROR_STACK,
+  ERROR_STACK_GETTER_ID,
+  ERROR_STACK_SETTER_ID,
+} from "../../runtime/contracts/realm-error-family.js";
+import { withErrorStack } from "../../runtime/contracts/realm-error-stack.js";
 import {
   ERROR_ID,
   ERROR_IS_ERROR_ID,
@@ -432,11 +441,33 @@ const PROMISE_HELD = [
   ...familyIntrinsics(["Promise"]),
   ...Object.values(PROMISE_ABSTRACT_FUNCTIONS).map(({ id }) => id),
 ];
-/** (#7932) What a realm holding the buffers holds whatever the program reads. */
-const BUFFER_BASE = [
-  ...BUFFER_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
-  ...BUFFER_GETTER_IDS,
-];
+/**
+ * (#7932) A family of buffers: its constructors and prototypes with the prototypes' getters, held whatever the program
+ * reads, with the family `brought`; its methods and statics as pinned. `creation`: each constructor with the contract
+ * that creates its objects. ToIndex and a view past its buffer throw the realm's RangeError.
+ */
+function bufferFamily(
+  creation: Readonly<Partial<Record<BufferAccessorOwner, string>>>,
+  contracts: readonly string[],
+  brought: readonly string[] = [],
+): HeldFamily {
+  const names = Object.keys(creation) as BufferAccessorOwner[];
+  const getters = bufferGetterIds(names);
+  return {
+    members: [...familyIntrinsics(names), ...getters],
+    contracts: new Set(contracts),
+    base: [...brought, ...names.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]), ...getters],
+    pinned: pinnedMembers(
+      Object.entries(creation).map(([name, contract]) => ({
+        name,
+        creates: (use) => use.feature === contract,
+        always: [],
+      })),
+    ),
+    throws: ["%RangeError%"],
+  };
+}
+const BUFFER_FAMILY = bufferFamily(BUFFER_CREATION, BUFFER_CONTRACTS);
 /**
  * (#8038) The generator family: the objects on every generator function's and generator object's chain, and
  * %GeneratorPrototype%'s methods.
@@ -463,7 +494,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // The Error family: the realm's own errors (`Error`, `TypeError`) and `Error.prototype.toString` come with any use,
   // and a bound caught value is one (the one way a realm error becomes a program value).
   {
-    members: [...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`), ERROR_TO_STRING_ID, ERROR_IS_ERROR_ID],
+    members: [
+      ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
+      ERROR_TO_STRING_ID,
+      ERROR_IS_ERROR_ID,
+      // (#8686) Held where the program's built-in caller answers them: the source names `stack`.
+      ERROR_STACK_GETTER_ID,
+      ERROR_STACK_SETTER_ID,
+    ],
     contracts: new Set(["js.object.create-error", "js.object.error-to-string", "js.object.json-parse"]),
     base: ["%Error%", "%TypeError%", ERROR_TO_STRING_ID],
     implied: bindsCaughtValue,
@@ -542,18 +580,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       },
     ]),
   },
-  // (#7932) The buffer family: both constructors and prototypes with the prototypes' getters; DataView.prototype's
-  // accessors as pinned. ToIndex and a view past its buffer throw the realm's RangeError.
-  {
-    members: [...familyIntrinsics(BUFFER_CONSTRUCTORS), ...BUFFER_GETTER_IDS],
-    contracts: new Set(BUFFER_CONTRACTS),
-    base: BUFFER_BASE,
-    pinned: pinnedMembers([
-      { name: "ArrayBuffer", creates: (use) => use.feature === "js.object.create-array-buffer", always: [] },
-      { name: "DataView", creates: (use) => use.feature === "js.object.create-data-view", always: [] },
-    ]),
-    throws: ["%RangeError%"],
-  },
+  BUFFER_FAMILY,
+  // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
+  bufferFamily(SHARED_BUFFER_CREATION, SHARED_BUFFER_CONTRACTS, BUFFER_FAMILY.base),
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
   // with it (%Intl%'s services with their getters).
   ...REALM_OBJECT_ROWS.map(({ name, id }): HeldFamily => {
@@ -587,7 +616,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   {
     members: TYPED_ARRAY_ROW_IDS,
     contracts: new Set(TYPED_ARRAY_CONTRACTS),
-    base: [...BUFFER_BASE, ...TYPED_ARRAY_BASE_IDS],
+    base: [...BUFFER_FAMILY.base, ...TYPED_ARRAY_BASE_IDS],
     // Uint8Array's own six also where a query of all its keys can reach their owner, whose row lists them.
     pinned: (uses) => {
       const methods = pinDataMethods(uses);
@@ -685,6 +714,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: pinnedMembers([OBJECT_PROTOTYPE]),
   },
   FUNCTION_FAMILY,
+  // (#8333) Await's closures, which only the start of an async function names.
+  { members: Object.values(AWAIT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
 ];
 /**
  * (#7354 G1, #7350 B3a) The family members the realm holds, derived only from what the program's IR emitted: for each
@@ -810,7 +841,8 @@ const usesSelector = (uses: readonly Use[], selector: number): boolean =>
 const heldRows = (description: NativeRealmDescription): readonly NativeRealmIntrinsic[] =>
   description.catalog.intrinsics.flatMap((row) => {
     if (row.heldWith !== undefined && !description.intrinsics.includes(row.heldWith)) return [];
-    return [description.completeRows?.includes(row.id) ? completeRow(row.id)! : modelledRow(row)];
+    if (description.completeRows?.includes(row.id)) return [completeRow(row.id)!];
+    return [withErrorStack(modelledRow(row), (id) => description.intrinsics.includes(id))];
   });
 /**
  * (#7692) The ids of the catalog rows whose value the realm `description` holds: a held row's, but a callable's of every
@@ -825,9 +857,9 @@ export function heldValueIds(description: NativeRealmDescription): ReadonlySet<s
     ),
   );
 }
-/** Whether `property` refers to no catalog row outside `ids`: any but a data property whose value is another row. */
+/** Whether `property` refers to no catalog row outside `ids`: neither its value nor an accessor's function. */
 export const refersWithin = (ids: ReadonlySet<string>, property: NativeRealmProperty): boolean =>
-  property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id);
+  propertyFunctions(property).every((id) => ids.has(id));
 /**
  * (#7692) The keys the realm left out (`UnheldKeys`, by catalog id), where its program asks for them: a computed key a
  * receiver's chain lacks may name one, which would answer the access in the realm's stead (`js.object.unheld`). A
@@ -846,16 +878,16 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
     if (identityOnly || id === MATH_ID || !values.has(id)) return [];
     const accessors = seedsAccessors({ callable, heldWith }, description);
     const seeded = (property: NativeRealmProperty): boolean =>
-      property.kind === "data"
-        ? refersWithin(values, property)
-        : accessors && values.has(property.get) && (property.set === undefined || values.has(property.set));
+      refersWithin(values, property) && (property.kind === "data" || accessors);
     const unheld = properties.filter((property) => property.key.kind === "string" && !seeded(property));
     if (unheld.length === 0) return [];
     const blocking = unheld.filter(blocksWrite);
     const keys = [...blocking, ...unheld.filter((property) => !blocksWrite(property))].map(({ key }) => key.value);
     return [{ object: id, keys, blocking: blocking.length }];
   });
-  return { anyReceiver: values.has(ERROR_ID) ? [...V8_ERROR_KEYS] : [], objects };
+  // (#8686) V8 gives every error an own `stack`: a key the realm answers only where it holds Error.prototype's.
+  const errorKeys = values.has(ERROR_STACK_GETTER_ID) ? [...V8_ERROR_KEYS] : [ERROR_STACK, ...V8_ERROR_KEYS];
+  return { anyReceiver: values.has(ERROR_ID) ? errorKeys : [], objects };
 }
 /**
  * Whether the kernel seeds the accessors of `row` whose functions the realm holds (`familyProperties`): (#7739) a family
@@ -927,9 +959,8 @@ function calculate(
     ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
   ].filter((key) => !scriptProperties.includes(key));
   if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
-  // (#8143) A literal Function body's source is no Script: its declaration-only unit binds nothing of the realm.
-  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
-  const script = startupScripts.length === 1 ? startupScripts[0]! : undefined;
+  const scripts = startupScripts(program.startup);
+  const script = scripts.length === 1 ? scripts[0]! : undefined;
   // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
   // realm's globals name is an own miss, and (#8414) one they name is an own property.
   const globalEnumeration =

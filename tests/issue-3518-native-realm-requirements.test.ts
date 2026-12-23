@@ -74,6 +74,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.defineProperty%",
       "%Object.freeze%",
       "%Object.getOwnPropertyDescriptor%",
+      "%Object.getOwnPropertyDescriptors%",
       "%Object.getOwnPropertyNames%",
       "%Object.getOwnPropertySymbols%",
       "%Object.getPrototypeOf%",
@@ -100,6 +101,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Error.prototype.toString%",
       // (#8353) Error.isError
       "%Error.isError%",
+      // (#8686) the accessor Error.prototype.stack
+      "%get Error.prototype.stack%",
+      "%set Error.prototype.stack%",
       "%EvalError%",
       "%RangeError%",
       "%ReferenceError%",
@@ -201,6 +205,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.some%",
       // (#8122) Array.prototype.sort
       "%Array.prototype.sort%",
+      "%Array.prototype.splice%",
       "%Array.prototype.toLocaleString%",
       "%Array.prototype.unshift%",
       "%Array.prototype.values%",
@@ -455,6 +460,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Float32Array%",
       "%Float64Array%",
       "%Uint8ClampedArray%",
+      "%AwaitFulfilledFunctions%",
+      "%AwaitRejectedFunctions%",
       // (#8108) the constructors' `get [Symbol.species]`
       "%get Array[@@species]%",
       "%get ArrayBuffer[@@species]%",
@@ -463,6 +470,24 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
+      // (#8365) SharedArrayBuffer's species, itself, and its prototype's getter and slice
+      "%get SharedArrayBuffer[@@species]%",
+      "%SharedArrayBuffer%",
+      "%get SharedArrayBuffer.prototype.byteLength%",
+      "%SharedArrayBuffer.prototype.slice%",
+      // (#8540) the Atomics functions
+      "%Atomics.add%",
+      "%Atomics.and%",
+      "%Atomics.compareExchange%",
+      "%Atomics.exchange%",
+      "%Atomics.isLockFree%",
+      "%Atomics.load%",
+      "%Atomics.notify%",
+      "%Atomics.or%",
+      "%Atomics.store%",
+      "%Atomics.sub%",
+      "%Atomics.wait%",
+      "%Atomics.xor%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

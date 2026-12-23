@@ -21,6 +21,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   argumentCount,
   closureCall,
+  hasBrand,
   rangeErrorAnswer,
   realmCall,
   type RealmConstruction,
@@ -141,7 +142,7 @@ export function dynamicDateConstruction(
       if (!isOrdinaryObject(kind)) return unsupported(r);
       const date = b.fresh();
       return [
-        ...b.selectorCall("js.object.has-brand", [input], REALM_BRAND.date, date),
+        ...hasBrand(b, input, REALM_BRAND.date, date),
         b.branch(
           date,
           (s) => [realmCall("js.object.date-time", [input], time), { ...create, result: s }],

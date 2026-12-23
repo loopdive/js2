@@ -183,7 +183,8 @@ export function createBuiltinFunctionMetadataShape<N, P>(name: N, parent: P) {
       closureBagField(),
       // Deleted-bits mask: bit 0 = "name" deleted, bit 1 = "length" deleted.
       { name: "bfnstate", type: { kind: "i32" as const }, mutable: true },
-      // Stable per-module metadata identity. Structurally-equivalent meta
+      // Metadata identity: per module in the ordinary pipeline, per reservation on
+      // the Prepared path (#8703). Structurally-equivalent meta
       // subtypes cannot be distinguished by ref.test alone.
       { name: "bfnid", type: { kind: "i32" as const }, mutable: false },
     ],
