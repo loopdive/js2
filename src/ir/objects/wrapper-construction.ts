@@ -17,6 +17,7 @@
  * which construction is which position.
  */
 
+import { isConditionOf } from "../analysis/condition-position.js";
 import { isUnshadowedLibBinding } from "../../shared/ambient-intrinsics.js";
 import {
   assignedIdentifier,
@@ -362,16 +363,6 @@ function isLooseNullTest(comparison: ts.BinaryExpression): boolean {
   const op = comparison.operatorToken.kind;
   if (op !== ts.SyntaxKind.EqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsToken) return false;
   return [comparison.left, comparison.right].some((side) => stripParens(side).kind === ts.SyntaxKind.NullKeyword);
-}
-
-/** The test of an `if`, a loop or a conditional expression. */
-function isConditionOf(use: ts.Expression, parent: ts.Node): boolean {
-  return (
-    ((ts.isIfStatement(parent) || ts.isWhileStatement(parent) || ts.isDoStatement(parent)) &&
-      parent.expression === use) ||
-    (ts.isForStatement(parent) && parent.condition === use) ||
-    (ts.isConditionalExpression(parent) && parent.condition === use)
-  );
 }
 
 /**
