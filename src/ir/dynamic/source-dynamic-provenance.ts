@@ -22,7 +22,7 @@
  * own direct read inside the values it stores (`x = x + 1`: if every other value is typed, so is that one) and
  * the locals answered together (`source-dynamic-locals.ts`).
  */
-import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
+import type { TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
@@ -34,8 +34,12 @@ import {
   scriptVarWrites,
 } from "../modules/module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
-import { heterogeneousAssignmentRetypesModuleBinding } from "../modules/heterogeneous-module-bindings.js";
+import {
+  heterogeneousAssignmentRetypesModuleBinding,
+  storeRetypesPrimitive,
+} from "../modules/heterogeneous-module-bindings.js";
 import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
+import { checkerOracleOf } from "../modules/module-bindings.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
 import { isModuleInitGlobalDeclaration } from "../modules/module-init-vars.js";
 import type {
@@ -154,10 +158,10 @@ export function sourceDynamicProvenance(
     once(homes, declaration, "dynamic", () => classify(declaration));
   const locals = sourceDynamicLocals(
     checker,
-    oracle ?? checkerOracleOf(checker),
     dynamicCarrier,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
+    (initializer, write) => storeRetypesPrimitive(oracle ?? checker, initializer, write),
   );
   // from-ast is the authority on a local's first value: an unannotated local it does not widen holds the dynamic
   // value exactly when that value may be it; one without an initializer (a catch binding too) starts as `undefined`.

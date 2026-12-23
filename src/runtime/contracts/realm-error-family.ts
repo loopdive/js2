@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7354 G1, #8353) §20.5: the names, selectors and tags of the realm's Error family, which the catalog
+ * (#7354 G1, #8353) §20.5: the names, parameters, selectors and tags of the realm's Error family, which the catalog
  * (`native-realm-catalog.ts`), the IR and the backend share. Semantic data only.
  */
 
@@ -15,11 +15,27 @@ export const ES5_ERROR_CONSTRUCTORS = [
   "URIError",
 ] as const;
 /**
- * The Error constructors, in `js.object.create-error`'s selector order: (#8096) AggregateError (§20.5.7.1) follows the
- * ES5 ones, so their selectors stay.
+ * The Error constructors, in `js.object.create-error`'s selector order: (#8096) AggregateError (§20.5.7.1) and (#8459)
+ * SuppressedError follow the ES5 ones, so their selectors stay.
  */
-export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([...ES5_ERROR_CONSTRUCTORS, "AggregateError"] as const);
+export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([
+  ...ES5_ERROR_CONSTRUCTORS,
+  "AggregateError",
+  "SuppressedError",
+] as const);
 export type NativeErrorConstructor = (typeof NATIVE_ERROR_CONSTRUCTORS)[number];
+const ERROR_REQUIRES = ["OrdinaryCreateFromConstructor", "ToString", "CreateNonEnumerableDataPropertyOrThrow"];
+/**
+ * The `length` of the Error constructor `name`, whose own operands come before `message`, and its abstract operations.
+ * SuppressedError takes no `options`.
+ */
+export function errorParameters(name: NativeErrorConstructor): { length: number; requires: readonly string[] } {
+  if (name === "SuppressedError") return { length: 3, requires: ERROR_REQUIRES };
+  const requires = [...ERROR_REQUIRES, "InstallErrorCause"];
+  return name === "AggregateError"
+    ? { length: 2, requires: [...requires, "IterableToList", "CreateArrayFromList"] }
+    : { length: 1, requires };
+}
 /** (#8353) Error's static (§20.5.2.1): whether its argument has an [[ErrorData]]. */
 export const ERROR_IS_ERROR = "isError";
 /**
