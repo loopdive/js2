@@ -47,7 +47,7 @@ Ordinary output keeps its bytes. Quality: no new function and no new branch; one
 
 ## Result
 
-2026-12-23, dc5fa76363 compared with main bf2b652a00:
+2026-12-23, dc5fa76363 compared with main c8eb8bc8eb:
 
 - Prepared path, 57 test262 files (every 60th of nine directories): the same verdicts. 52 modules differ, together 1,818 bytes
   smaller, because a small number needs fewer bytes than a type index.
