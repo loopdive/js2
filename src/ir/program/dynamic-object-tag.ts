@@ -277,8 +277,8 @@ function initialTag(
 }
 
 /**
- * A wrapper's kind by its primitive data (`undefined` for no wrapper), else each realm brand a value of the program may
- * carry in turn, (#7352) "Array" and "Error", else "Object".
+ * A Number, String or Boolean object's kind by its primitive data (`undefined` for no wrapper), else each realm brand a
+ * value of the program may carry in turn, (#7352) "Array" and "Error", else "Object".
  */
 function builtinTag(
   b: ChainBuilders,
@@ -320,7 +320,8 @@ function builtinTag(
     b,
     instr,
     value,
-    (kind, _data, r) => (kind === "undefined" ? plain(r) : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)]),
+    (kind, _data, r) =>
+      kind === "undefined" || isFamilyPrimitive(kind) ? plain(r) : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)],
     result,
   );
 }

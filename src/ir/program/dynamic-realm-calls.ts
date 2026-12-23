@@ -36,7 +36,7 @@ import {
   realmConstructorId,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   WRAPPER_DATA,
-  WRAPPER_OF_PRIMITIVE,
+  OBJECT_OF_PRIMITIVE,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
@@ -621,8 +621,8 @@ export const hasBrand = (
 type StringObjectBuilders = Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">;
 
 /**
- * `data` := the realm's `js.object.wrapper-data` of `object`: its primitive where it is a Number, String or Boolean
- * object, else `undefined`; `absent` carries the `null` the realm answers for no wrapper.
+ * `data` := the realm's `js.object.wrapper-data` of `object`: its primitive where ToObject made it of one, else
+ * `undefined`; `absent` carries the `null` the realm answers for no wrapper.
  */
 const readWrapperData = (
   b: Pick<ChainBuilders, "selectorCall">,
@@ -648,7 +648,7 @@ export function wrapperKindChain(
   type: IrType = STRING,
 ): IrInstr[] {
   const [absent, data] = [b.fresh(), b.fresh()];
-  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in WRAPPER_OF_PRIMITIVE);
+  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in OBJECT_OF_PRIMITIVE);
   return [
     ...readWrapperData(b, object, absent, data),
     ...b.kindChain(instr, data, result, (kind, r) => arm(kind, data, r), slots, type),

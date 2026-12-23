@@ -345,6 +345,8 @@ export type IrBinop =
   | "i32.add"
   | "i32.sub"
   | "i32.mul"
+  // Only by a constant of at least 2, so it never traps.
+  | "i32.div_s"
   // Guarded JS Number remainder fast path. The AST-to-IR lowerer emits this
   // only after proving or checking that both f64 operands are exact signed-i64
   // integers, the divisor is non-zero, and INT64_MIN / -1 is excluded.
