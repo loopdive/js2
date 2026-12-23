@@ -187,6 +187,53 @@ library takes about 2 ms more.
 built without the exception reader, whatever its options say, and the program may not add the reader's types. The runner sets
 this option for every file, so nothing can be linked there until the library holds them or the program may.
 
+### 10. Measured: small Temporal tests on the library
+
+2026-12-23, 08:15 to 09:05Z, one round each, load 4 to 12. Differences below 20 % say nothing. Scratch trees only, nothing of it is on a
+branch. Base: PR 8706 (1abb4d4be6) + 8647 (b30f37b3b2) + 8484 (622809b89f) + main 7f8d7653ed. Added in turn: 8601 (610a2e8221),
+8542 (9628b48c82), 8712 (f614e9c624, called for library and program, because 8706 skips the last steps) and 8716 (4d44c88764).
+
+| Library | Build, CPU | Module | Memory while building |
+|---|---|---|---|
+| base | 104 s | 6.05 MB | 5.2 GB |
+| + 8601 | 121 s | 5.70 MB | 5.3 GB |
+| + 8601 + 8712 | 110 s | 5.12 MB | 5.0 GB |
+| + 8601 + 8542 | 76 s | 3.93 MB | 3.9 GB |
+| + 8601 + 8542 + 8712 | 79 s | 3.55 MB | 3.8 GB |
+
+Programs with `assert.js` and `sta.js` on it, our compile, wall time. `right` calls `PlainDate.from`, `add` and `toString`:
+
+| | empty | right | PlainDateTime month/basic | PlainYearMonth from a wrong type |
+|---|---|---|---|---|
+| + 8601 | 6.9 s | 19.1 s | 15.1 s | 24.8 s |
+| + 8601 + 8712 | 9.4 s | 25.3 s | 19.2 s | 28.6 s |
+| + 8601 + 8542 + 8712 | 7.7 s | 24.7 s | 14.9 s | 24.8 s |
+| + 8601 + 8542 + 8716 | 4.4 s | 14.6 s | 10.6 s | 17.4 s |
+
+V8 on `right`: on the base 6.4 to 7.3 s and 9.5 GB, because one `x.from(…)` was 0.5 MB with 19,667 locals in the program. With 8601
+0.86 s and 676 MB, with 8601 and 8712 0.08 s and 75 MB.
+
+**The floor.** Six empty programs in one process, with all four PRs: 3.0 to 4.4 s CPU each, 4.1 to 5.7 s wall (load 12). By a CPU profile,
+4.2 s per program, only about 0.1 s of it depends on the program (parsing, startup):
+
+| Part | Time | |
+|---|---|---|
+| Fill the runtime's functions, which are thrown away | 2.0 s | 1.3 s of it is `current` in `native-builtin-functions.ts`: each question about the kernel checks all dependencies again and searches a list for each built-in |
+| Reserve the runtime | 1.0 s | the same resources the library already lists |
+| Final checks (`seal`, completed slots) | 0.4 s | |
+| Copy the module for the presentation | 0.3 s | |
+
+### 11. Open for the worker step
+
+- The library's shared functions (`__array_from`, `__typed_array_from`, `__construct:N`) have a running number as key, so a program writes its
+  own copies: 272 to 510 KB of a test's 424 to 798 KB (with 8601, before 8542 and 8712).
+- `new Test262Error` aborts, because `this instanceof Test262Error` does (PR 8588). So a wrong assertion aborts instead of throwing.
+- `sta.js` creates the global name `message`, and 8706 refuses the program for it. The figures above skip that check.
+- The harness inside the library is **not measured**. It does not compile inside a function: a function declaration that reads a `let` or `const` of
+  the function around it aborts, `(function () { const a = 5; function f() { return a; } f(); })()`. Same on main 295ffe8b08. `var`, a parameter, a
+  function expression and an arrow function work. `temporalHelpers.js` does that with `ASCII_IDENTIFIER`.
+- So for the 1,477 tests with `temporalHelpers.js` there is no figure on the library yet.
+
 ### Acceptance
 
 - The 52 files of #8373 give the same verdict with `temporal` and `temporal:source`, and the 26 files of #8635 do where the source

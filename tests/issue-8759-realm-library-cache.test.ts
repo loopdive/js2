@@ -3,14 +3,16 @@
 // #8759 — the file of a realm library: another compiler or text is a miss, a changed byte is refused by name, and of
 // several builders one builds.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { buildRealmLibraryOnce, readRealmLibrary, realmLibraryPath } from "../scripts/test262-realm-library.mjs";
 
-const directory = () => mkdtempSync(join(tmpdir(), "js2wasm-8759-"));
+const parent = mkdtempSync(join(tmpdir(), "js2wasm-8759-"));
+afterAll(() => rmSync(parent, { recursive: true, force: true }));
+const directory = () => mkdtempSync(join(parent, "root-"));
 const pathIn = (root: string, text = "library", bundle = "a") =>
   realmLibraryPath("temporal", text, { root, env: { TEST262_BUNDLE_HASH: bundle } });
 

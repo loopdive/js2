@@ -73,7 +73,10 @@ function lockOwner(lock) {
   }
 }
 
-/** Take the lock, or say that another builder has it. The lock of a builder that died is removed. */
+/**
+ * Take the lock, or say that another builder has it. The lock of a builder that died is removed. Of two waiters that see
+ * the same dead builder, the second may remove a live lock: then two build, and the file still appears whole.
+ */
 function takeLock(lock) {
   // A link brings the name and the content at once: nobody reads a lock without its owner.
   const mine = `${lock}.${process.pid}`;
