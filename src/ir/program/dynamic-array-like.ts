@@ -8,7 +8,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
-import { DETACHED_BUFFER_MESSAGE, REALM_BRAND, isFamilyPrimitive } from "./builtin-prototype-keys.js";
+import { DETACHED_BUFFER_MESSAGE, REALM_BRAND } from "./builtin-prototype-keys.js";
 import { MEMBER_ACCESS_ARM, OBJECT_TAG, article, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
@@ -100,7 +100,7 @@ export function arrayLikeReceiver(
 /**
  * ToObject of `value` (held as one of `kinds`) into `object`, for `reader` to read as an array-like: a String answers
  * `onString` where given. Null and undefined are ToObject's TypeError; a primitive whose wrapper the realm does not
- * hold, and (#8120) a Symbol or a BigInt, whose wrapper objects are not implemented, are the run-time abort.
+ * hold is the run-time abort.
  */
 export function arrayLikeObject(
   b: ObjectStaticBuilders,
@@ -118,8 +118,6 @@ export function arrayLikeObject(
     (kind, r) => {
       if (kind === "string" && onString) return onString(r);
       if (MEMBER_ACCESS_ARM[kind] === "type-error") return typeErrorAnswer(b, instr, TO_OBJECT, r);
-      if (isFamilyPrimitive(kind))
-        return b.abort(instr, `${reader} of ${article(kind)}: ${OBJECT_TAG[kind]} objects are not implemented`, r);
       return (
         heldObjectOf(b, b.program.objects, value, kind, r) ??
         b.abort(instr, `${reader} needs an unheld primitive wrapper`, r)

@@ -18,8 +18,11 @@ import { f64Const as f64, i32Const as i32, ifEmpty, localGet as get } from "./em
 import { carrierOf, isBranded, type CarrierOperands, type Definition } from "./realm-buffer-bodies.js";
 import { isValidIndex } from "./realm-typed-array-bodies.js";
 
+/** The entries that refuse a TypedArray outright, by the parameter it is: the object, or the prototype linked to it. */
+const UNMODELLED = { "object-unmodelled": 0, "prototype-unmodelled": 1 } as const;
+
 /** How a TypedArray changes a kernel entry `(object, key, …)` or `(object, …)`. */
-export type TypedArrayAccess = "get" | "set" | "has" | "delete" | "element-unmodelled" | "object-unmodelled";
+export type TypedArrayAccess = "get" | "set" | "has" | "delete" | "element-unmodelled" | keyof typeof UNMODELLED;
 
 export interface TypedArrayAccessOperands extends CarrierOperands {
   readonly key: FuncHandle;
@@ -60,13 +63,14 @@ function elementArm(d: TypedArrayAccessOperands, access: TypedArrayAccess, index
       return [...valid, { op: "i32.eqz" }];
     case "element-unmodelled":
     case "object-unmodelled":
+    case "prototype-unmodelled":
       return abort(d.unmodelled);
   }
 }
 
 /**
  * `definition`, the body of a kernel entry with `params` parameters, behind the arm of `access`: where the object is a
- * realm TypedArray and (but for `object-unmodelled`) the key names an element. (#8782) The arm stands after the
+ * realm TypedArray and (but for the {@link UNMODELLED}) the key names an element. (#8782) The arm stands after the
  * definition's `ordinaryHits`, the leading instructions that return only what is right for a TypedArray too.
  */
 export function withTypedArrayAccess(
@@ -75,10 +79,14 @@ export function withTypedArrayAccess(
   params: number,
   definition: Definition & { readonly ordinaryHits?: number },
 ): Definition {
-  if (access === "object-unmodelled")
+  if (access in UNMODELLED)
     return {
       ...definition,
-      body: [...isBranded(d, OBJECT, REALM_BRAND.typedArray), ifEmpty(abort(d.unmodelled)), ...definition.body],
+      body: [
+        ...isBranded(d, UNMODELLED[access as keyof typeof UNMODELLED], REALM_BRAND.typedArray),
+        ifEmpty(abort(d.unmodelled)),
+        ...definition.body,
+      ],
     };
   const { body, ordinaryHits = 0 } = definition;
   const index = params + definition.locals.length;

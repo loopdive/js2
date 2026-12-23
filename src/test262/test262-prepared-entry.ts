@@ -1,4 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { libraryConflict } from "../ir/realm-library/demand.js";
+import {
+  demandedLibraries,
+  markLibrarySources,
+  type RealmLibrarySupply,
+  withLibrarySources,
+} from "../compiler/realm-library-supply.js";
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
@@ -43,6 +50,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly backend?: "wasmgc" | "linear";
   /** (#8054) A Prepared compile of a package graph resolved on disk: the import edges `keyedProjectGraph` found. */
   readonly projectResolutions?: ProjectModuleResolutions;
+  /** (#8373) The realm libraries a single-source program that names one of their keys gets. */
+  readonly realmLibraries?: readonly RealmLibrarySupply[];
 }
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";
@@ -511,8 +520,9 @@ function present(
       "strict compilation preserves exact source text",
     );
   const standalone = preparedBackendTarget(profile.target) === "standalone";
-  const analyze = (graph: Record<string, string>) =>
-    analyzeMultiSource(
+  let libraries: readonly RealmLibrarySupply[] = [];
+  const analyze = (graph: Record<string, string>) => {
+    const ast = analyzeMultiSource(
       graph,
       entryFile,
       undefined,
@@ -527,6 +537,9 @@ function present(
       },
       options.projectResolutions,
     );
+    markLibrarySources(ast.sourceFiles, libraries);
+    return ast;
+  };
   // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
   const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
   const maskComments =
@@ -564,8 +577,13 @@ function present(
       "prepared-reserved-dynamic-function-prefix",
       "identifier uses the reserved dynamic-function prefix",
     );
-  const request: PresentRequest = { exactFiles, entryFile, options, singleSource, profile, unlowerableBodies, isolatedEval };
-  return withLiteralDynamicCodeSources(analyzedFiles, analyzedAst, codeTexts, analyze, options, (graph, ast, added) =>
+  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval };
+  // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
+  if (singleSource && options.realmLibraries)
+    libraries = demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
+  const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
+  const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
+  return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
     presentAnalyzed(request, graph, ast, added),
   );
 }
@@ -574,6 +592,7 @@ interface PresentRequest {
   readonly exactFiles: Record<string, string>;
   readonly entryFile: string;
   readonly options: Test262CompileOptions;
+  readonly scriptGoal: boolean;
   readonly singleSource: boolean;
   readonly profile: ReturnType<typeof resolveCompileTargetProfile>;
   readonly unlowerableBodies: UnlowerableBodies;
@@ -597,7 +616,7 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, singleSource, profile, unlowerableBodies, isolatedEval }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -608,6 +627,8 @@ function presentAnalyzed(
       "prepared-source-graph-incomplete",
       "frontend did not retain the complete supplied name/text graph",
     );
+  const conflict = libraryConflict(analyzed.checker, analyzed.sourceFiles, analyzed.entryFile, scriptGoal);
+  if (conflict !== undefined) return adapterRefusal(entryFile, "prepared-realm-library-global-redeclared", conflict);
   const literalDynamicCodeSources =
     added.length === 0
       ? []

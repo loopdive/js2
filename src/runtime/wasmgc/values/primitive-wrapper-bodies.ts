@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { PrimitiveObjectConstructor } from "../../contracts/primitive-object-constructors.js";
 import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { WRAPPER_DATA, type NativeWrapperConstructor } from "../../contracts/native-realm-catalog.js";
@@ -185,13 +186,14 @@ export function buildPrimitiveWrapperDataDefinition(
 export interface WrapperRepresentation {
   readonly anyStrTypeIdx: number;
   readonly boxedBooleanTypeIdx: number;
+  readonly symbolTypeIdx: number;
   readonly boxNumber: FuncHandle;
   readonly unboxNumber: FuncHandle;
   readonly isNumber: FuncHandle;
 }
-/** A wrapper kind a realm holds: its selector (`NATIVE_WRAPPER_CONSTRUCTORS` index), layout and storage bodies. */
-export interface RealmWrapperKind {
-  readonly kind: NativeWrapperConstructor;
+/** A wrapper kind a realm holds: its selector (`PRIMITIVE_OBJECT_CONSTRUCTORS` index), layout and storage bodies. */
+export interface RealmWrapperKind<Kind extends PrimitiveObjectConstructor = PrimitiveObjectConstructor> {
+  readonly kind: Kind;
   readonly selector: number;
   readonly typeIdx: number;
   /** {@link buildPrimitiveWrapperAllocationDefinition} and {@link buildPrimitiveWrapperDataDefinition} of the kind. */
@@ -203,12 +205,14 @@ const local = (index: number): PlainInstr => ({ op: "local.get", index });
 const asAny: NeutralInstr = { op: "value.to_object" };
 const asExtern: NeutralInstr = { op: "value.from_object" };
 
-/** Each kind's field from the carrier value on the stack, back to it, and whether a carrier value is its primitive. */
+type SlotAccess<Role extends string> = Readonly<Record<Role, (d: WrapperRepresentation) => NeutralInstr[]>>;
+/**
+ * Each kind's field from the carrier value on the stack and back to it, and, for the kinds {@link wrapperThisValue}
+ * reads, whether a carrier value is its primitive.
+ */
 const SLOT: Readonly<
-  Record<
-    NativeWrapperConstructor,
-    Readonly<Record<"fromCarrier" | "toCarrier" | "isPrimitive", (d: WrapperRepresentation) => NeutralInstr[]>>
-  >
+  Record<PrimitiveObjectConstructor, SlotAccess<"fromCarrier" | "toCarrier">> &
+    Record<NativeWrapperConstructor, SlotAccess<"isPrimitive">>
 > = {
   String: {
     fromCarrier: (d) => [asAny, { op: "object.as", type: d.anyStrTypeIdx }],
@@ -229,6 +233,11 @@ const SLOT: Readonly<
     toCarrier: (d) => [{ op: "record.new", type: d.boxedBooleanTypeIdx }, asExtern],
     isPrimitive: (d) => [asAny, { op: "object.is", type: d.boxedBooleanTypeIdx }],
   },
+  Symbol: {
+    fromCarrier: (d) => [asAny, { op: "object.as", type: d.symbolTypeIdx }],
+    toCarrier: () => [asExtern],
+  },
+  BigInt: { fromCarrier: () => [], toCarrier: () => [] },
 };
 
 /**
@@ -315,7 +324,7 @@ export function buildWrapperCreateDefinition(d: WrapperCreateOperands): Body {
 }
 
 /** A held kind with its prototype's `valueOf` and `toString`, in `WRAPPER_DATA` order. */
-export interface RealmWrapperMethodKind extends RealmWrapperKind {
+export interface RealmWrapperMethodKind extends RealmWrapperKind<NativeWrapperConstructor> {
   /** Each method's function value and the TypeError of a receiver that is no such value. */
   readonly methods: readonly {
     readonly value: readonly NeutralInstr[];
@@ -324,7 +333,7 @@ export interface RealmWrapperMethodKind extends RealmWrapperKind {
 }
 export function wrapperThisValue(
   d: WrapperRepresentation,
-  kind: RealmWrapperKind,
+  kind: RealmWrapperKind<NativeWrapperConstructor>,
   failure: readonly NeutralInstr[],
 ): NeutralInstr[] {
   return [
@@ -345,7 +354,9 @@ export function wrapperThisValue(
 
 export interface WrapperDataOperands extends WrapperRepresentation {
   /** The kinds the realm holds; with none, no wrapper exists and every answer is "no wrapper". */
-  readonly kinds: readonly RealmWrapperMethodKind[];
+  readonly kinds: readonly RealmWrapperKind[];
+  /** Those of them whose `valueOf` and `toString` this answers. */
+  readonly methodKinds: readonly RealmWrapperMethodKind[];
   readonly undefinedGlobal: number;
   readonly sameValue: FuncHandle;
 }
@@ -373,7 +384,7 @@ export function buildWrapperDataDefinition(d: WrapperDataOperands): Body {
     { op: "if", blockType: { kind: "empty" }, then: [...value, { op: "return" }] },
   ];
   const method = (selector: number): NeutralInstr[] =>
-    d.kinds.flatMap((kind) =>
+    d.methodKinds.flatMap((kind) =>
       answer(
         [local(1), ...kind.methods[selector - 1]!.value, { op: "call", funcIdx: d.sameValue }],
         wrapperThisValue(d, kind, kind.methods[selector - 1]!.throwTypeError),
