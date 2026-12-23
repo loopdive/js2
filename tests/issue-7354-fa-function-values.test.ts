@@ -231,7 +231,7 @@ describe("#7354 Fa — the closure contracts", () => {
   });
 
   it.each([
-    ["an async generator", "var f = async function* () {};"],
+    ["an annotated function expression", "var f = function (a: number) {};"],
     // (#7354 O2) Inside an exported function (a typed program) the checker types a descriptor literal's closures,
     // nested ones included (`ownedByDescriptorLiteral`).
     [
@@ -279,7 +279,7 @@ describe("#7354 Fa — the closure contracts", () => {
       ["var f = function (a) { return a; }; function w(o) { ({ f = 3 } = o); }"],
     ],
     ["in a program of two scripts", ["var f = function (a) { return a; };", "var k = 1;"]],
-    ["initialized with a literal without the contract", ["var f = async function* (a) { yield a; };"]],
+    ["initialized with a literal without the contract", ["var f = function (a: number) { return a; };"]],
     // (#7372 2a-3) An Annex B block function of the name writes the var when it is evaluated (§B.3.2.2).
     ["redeclared by a block-level function", ["var f = function (a) { return 1; }; { function f(a) { return 2; } }"]],
     // A top-level `this.f = ...` writes the Script global's `f`, so the var no longer holds its closure.

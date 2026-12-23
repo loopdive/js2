@@ -144,7 +144,7 @@ export function createRealmCollection(
   brand: RealmBrand,
 ): NeutralInstr[] {
   return [
-    ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype, brand),
+    ...nativeObjectHeader(d, prototype, brand),
     ...newVector(d),
     ...newVector(d),
     i32(0),
