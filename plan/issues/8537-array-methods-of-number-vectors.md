@@ -166,7 +166,21 @@ ECMAScript leaves the order open for `(x, y) => (x > y ? 1 : 0)` or `() => 1`. V
 merge sort, before and after this change alike: `0,2,4,1,3` stays as it is in V8 and becomes `0,1,2,3,4` here. The random
 programs use consistent functions only.
 
+### A push in a condition, found by the review of #8665
+
+`a[0] = c > 2 ? a.push(5) : 0` lost the value: `vec.set` takes the data of its vector, then evaluates the value, and a push that
+grows the vector gives it new data. The value of such a condition is a proven number only since this change, so no earlier state
+had it. The same for `+=` and for a push behind `&&`.
+
+The order of evaluation takes "operands run before their consumer" for granted, in the scheduler, in its independent check and
+for nested blocks. An element access is the exception, and `canRunInside` (`src/ir/analysis/effects.ts`) says so in one place for
+all three: an operand that writes is evaluated before the access. Four programs in `issue-8537-number-vector-methods.test.ts` and
+one test of the check in `issue-2134.test.ts` cover it. All 96 benchmark modules stay byte for byte the same.
+
 ### Found on the way, not part of this
+
+- `throw a.some(…)` is caught as a number by the ordinary pipeline, which this change does not touch. The Prepared path answers
+  right.
 
 - A call like `Math.sqrt(4)` traps once the program stores into the result of `slice()` by a computed index, on `main` too
   (issue 8724).

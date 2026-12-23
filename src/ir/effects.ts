@@ -4,6 +4,7 @@ export {
   effectsOf,
   effectsArePure,
   effectsConflict,
+  canRunInside,
   verifyEmissionSchedule,
   isSideEffecting,
 } from "./analysis/effects.js";

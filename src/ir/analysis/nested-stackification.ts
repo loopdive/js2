@@ -1,6 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { effectsArePure, effectsConflict, effectsOf, isSideEffecting, type IrEffects } from "./effects.js";
+import {
+  canRunInside,
+  effectsArePure,
+  effectsConflict,
+  effectsOf,
+  isSideEffecting,
+  type IrEffects,
+} from "./effects.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 
 interface LexicalPoint {
@@ -131,6 +138,7 @@ export function stackifyMovableNestedValues(input: NestedStackificationInput): v
     }
     if (!terminalAtRegionEnd && !isInPlace(terminalConsumer)) continue;
     if (regionInstrs.slice(defPoint.index + 1, terminalIndex).some(blocksMotion)) continue;
+    if (!canRunInside(effectsOf(def, effects), terminalConsumer)) continue;
     crossBlock.delete(value);
     needsLocal.delete(value);
   }
