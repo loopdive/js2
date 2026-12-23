@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { cloneInvokerOperand } from "./create-list-from-array-like-body.js";
 
 /**
@@ -31,13 +32,13 @@ export interface NumberFromValueBindings {
   readonly exceptionTag: number;
   /** Each operand produces one externref, without evaluating source expressions. */
   readonly operands: {
-    readonly toPrimitiveSymbol: readonly Instr[];
-    readonly numberHint: readonly Instr[];
-    readonly valueOfKey: readonly Instr[];
-    readonly toStringKey: readonly Instr[];
-    readonly nonCallableError: readonly Instr[];
-    readonly nonPrimitiveError: readonly Instr[];
-    readonly symbolError: readonly Instr[];
+    readonly toPrimitiveSymbol: readonly NeutralInstr[];
+    readonly numberHint: readonly NeutralInstr[];
+    readonly valueOfKey: readonly NeutralInstr[];
+    readonly toStringKey: readonly NeutralInstr[];
+    readonly nonCallableError: readonly NeutralInstr[];
+    readonly nonPrimitiveError: readonly NeutralInstr[];
+    readonly symbolError: readonly NeutralInstr[];
   };
 }
 
@@ -123,13 +124,13 @@ function captureBindings(input: NumberFromValueBindings): NumberFromValueBinding
 
 const L_PRIMITIVE = 1,
   L_METHOD = 2;
-function operand(body: readonly Instr[]): Instr[] {
-  return structuredClone(body) as Instr[];
+function operand(body: readonly NeutralInstr[]): NeutralInstr[] {
+  return structuredClone(body) as NeutralInstr[];
 }
-function typeError(d: NumberFromValueBindings, message: readonly Instr[]): Instr[] {
+function typeError(d: NumberFromValueBindings, message: readonly NeutralInstr[]): NeutralInstr[] {
   return [...operand(message), { op: "call", funcIdx: d.typeError }, { op: "throw", tagIdx: d.exceptionTag }];
 }
-function getMethod(d: NumberFromValueBindings, key: readonly Instr[]): Instr[] {
+function getMethod(d: NumberFromValueBindings, key: readonly NeutralInstr[]): NeutralInstr[] {
   return [
     { op: "local.get", index: 0 },
     ...operand(key),
@@ -139,7 +140,7 @@ function getMethod(d: NumberFromValueBindings, key: readonly Instr[]): Instr[] {
   ];
 }
 /** Called directly inside the ToPrimitive block, so br_if 1 exits that block. */
-function ordinaryMethod(d: NumberFromValueBindings, key: readonly Instr[]): Instr[] {
+function ordinaryMethod(d: NumberFromValueBindings, key: readonly NeutralInstr[]): NeutralInstr[] {
   return [
     ...getMethod(d, key),
     { op: "local.get", index: L_METHOD },
@@ -164,7 +165,10 @@ function ordinaryMethod(d: NumberFromValueBindings, key: readonly Instr[]): Inst
  * getter and invocation failures propagate unchanged. Dependencies are mandatory,
  * but only an eventual issued backend owner can attest their semantics/completion.
  */
-export function buildNumberFromValueDefinition(input: NumberFromValueBindings): { locals: LocalDef[]; body: Instr[] } {
+export function buildNumberFromValueDefinition(input: NumberFromValueBindings): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   const d = captureBindings(input);
   return {
     locals: [

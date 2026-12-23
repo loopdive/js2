@@ -1,21 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { TypeDef } from "../../../wasm/model/module-records.js";
-import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { CLOSURE_ARITY_FIELD_IDX } from "./closure-layouts.js";
-import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
+import { asEq } from "./prototype-receiver-bodies.js";
 import type { ClosureInvocationArityEntry, ClosureInvocationLayout } from "./closure-invocation-types.js";
 
 /**
  * (#7354 Fa) Is the externref in `valueLocal` a function value: the dispatcher's root arm (below) as a predicate.
  * Sound only where every closure carrier descends from the root, as the native invocation layout requires.
  */
-export function buildClosureRootTest(valueLocal: number, rootTypeIdx: number): Instr[] {
-  return [
-    { op: "local.get", index: valueLocal },
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: rootTypeIdx },
-  ];
+export function buildClosureRootTest(valueLocal: number, rootTypeIdx: number): NeutralInstr[] {
+  return [{ op: "local.get", index: valueLocal }, { op: "value.to_object" }, { op: "object.is", type: rootTypeIdx }];
 }
 
 export function buildClosureFuncrefExtraction(
@@ -23,7 +20,7 @@ export function buildClosureFuncrefExtraction(
   entries: readonly { readonly selfTypeIdx: number }[],
   anyLocal: number,
   funcLocal: number,
-): Instr[] {
+): NeutralInstr[] {
   // (#3673) Root-collapse: every shared-signature wrapper AND every
   // capture-carrying closure struct subtypes the canonical root wrapper
   // (mintClosureStructTypes / getOrCreateFuncRefWrapperTypes), and field 0 is
@@ -44,7 +41,7 @@ export function buildClosureFuncrefExtraction(
     }
     return false;
   };
-  const out: Instr[] = [];
+  const out: NeutralInstr[] = [];
   const seenShape = new Set<number>();
   let needRootArm = false;
   const ladderShapes: number[] = [];
@@ -56,28 +53,28 @@ export function buildClosureFuncrefExtraction(
   }
   if (needRootArm) {
     out.push({ op: "local.get", index: anyLocal });
-    out.push({ op: "ref.test", typeIdx: rootIdx! });
+    out.push({ op: "object.is", type: rootIdx! });
     out.push({
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: anyLocal },
-        { op: "ref.cast", typeIdx: rootIdx! },
-        { op: "struct.get", typeIdx: rootIdx!, fieldIdx: 0 },
+        { op: "object.as", type: rootIdx! },
+        { op: "record.get", type: rootIdx!, field: 0 },
         { op: "local.set", index: funcLocal },
       ],
     });
   }
   for (const selfTypeIdx of ladderShapes) {
     out.push({ op: "local.get", index: anyLocal });
-    out.push({ op: "ref.test", typeIdx: selfTypeIdx });
+    out.push({ op: "object.is", type: selfTypeIdx });
     out.push({
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: anyLocal },
-        { op: "ref.cast", typeIdx: selfTypeIdx },
-        { op: "struct.get", typeIdx: selfTypeIdx, fieldIdx: 0 },
+        { op: "object.as", type: selfTypeIdx },
+        { op: "record.get", type: selfTypeIdx, field: 0 },
         { op: "local.set", index: funcLocal },
       ],
     });
@@ -91,7 +88,7 @@ export function buildClosureArityProbe(
   valueLocal: number,
   anyLocal: number,
   funcLocal: number,
-): Instr[] | undefined {
+): NeutralInstr[] | undefined {
   if (entries.length === 0) return undefined;
   // (#3673) Root fast path: every closure struct in the wrapper hierarchy
   // carries its declared arity as field CLOSURE_ARITY_FIELD_IDX, so ONE
@@ -113,11 +110,11 @@ export function buildClosureArityProbe(
   const ladderEntries = entries.filter((e) => !isRootDescendant(e.selfTypeIdx));
   // Nested if/else so exactly ONE arm wins (the export twin uses early `return`,
   // which is unavailable mid-body).
-  let chain: Instr[] = [{ op: "i32.const", value: -1 }];
+  let chain: NeutralInstr[] = [{ op: "i32.const", value: -1 }];
   for (let i = ladderEntries.length - 1; i >= 0; i--) {
     chain = [
       { op: "local.get", index: funcLocal },
-      { op: "ref.test", typeIdx: ladderEntries[i]!.funcTypeIdx },
+      { op: "object.is", type: ladderEntries[i]!.funcTypeIdx },
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "i32" } },
@@ -126,8 +123,8 @@ export function buildClosureArityProbe(
       },
     ];
   }
-  const slowPath: Instr[] = [
-    { op: "ref.null.func" },
+  const slowPath: NeutralInstr[] = [
+    { op: "function.null" },
     { op: "local.set", index: funcLocal },
     ...buildClosureFuncrefExtraction(layout, ladderEntries, anyLocal, funcLocal),
     ...chain,
@@ -135,23 +132,23 @@ export function buildClosureArityProbe(
   if (rootIdx === undefined) {
     return [
       { op: "local.get", index: valueLocal },
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "local.set", index: anyLocal },
       ...slowPath,
     ];
   }
   return [
     { op: "local.get", index: valueLocal },
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     { op: "local.tee", index: anyLocal },
-    { op: "ref.test", typeIdx: rootIdx },
+    { op: "object.is", type: rootIdx },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
       then: [
         { op: "local.get", index: anyLocal },
-        { op: "ref.cast", typeIdx: rootIdx },
-        { op: "struct.get", typeIdx: rootIdx, fieldIdx: CLOSURE_ARITY_FIELD_IDX },
+        { op: "object.as", type: rootIdx },
+        { op: "record.get", type: rootIdx, field: CLOSURE_ARITY_FIELD_IDX },
       ],
       else: slowPath,
     },
@@ -162,7 +159,7 @@ export function buildClosureArityProbe(
 export function buildClosureArityBody(
   layout: ClosureInvocationLayout,
   entries: readonly ClosureInvocationArityEntry[],
-): Instr[] {
+): NeutralInstr[] {
   // Locals: 0 = value externref (param), 1 = anyref, 2 = funcref.
   const anyLocal = 1;
   const funcLocal = 2;
@@ -182,22 +179,22 @@ export function buildClosureArityBody(
     return false;
   };
   const ladderEntriesExport = entries.filter((e) => !isRootDescendantExport(e.selfTypeIdx));
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     { op: "local.set", index: anyLocal },
   ];
   if (rootIdxForExport !== undefined) {
     body.push(
       { op: "local.get", index: anyLocal },
-      { op: "ref.test", typeIdx: rootIdxForExport },
+      { op: "object.is", type: rootIdxForExport },
       {
         op: "if",
         blockType: { kind: "empty" },
         then: [
           { op: "local.get", index: anyLocal },
-          { op: "ref.cast", typeIdx: rootIdxForExport },
-          { op: "struct.get", typeIdx: rootIdxForExport, fieldIdx: CLOSURE_ARITY_FIELD_IDX },
+          { op: "object.as", type: rootIdxForExport },
+          { op: "record.get", type: rootIdxForExport, field: CLOSURE_ARITY_FIELD_IDX },
           { op: "return" },
         ],
       },
@@ -206,7 +203,7 @@ export function buildClosureArityBody(
   body.push(...buildClosureFuncrefExtraction(layout, ladderEntriesExport, anyLocal, funcLocal));
   for (const entry of ladderEntriesExport) {
     body.push({ op: "local.get", index: funcLocal });
-    body.push({ op: "ref.test", typeIdx: entry.funcTypeIdx });
+    body.push({ op: "object.is", type: entry.funcTypeIdx });
     body.push({
       op: "if",
       blockType: { kind: "empty" },
@@ -230,8 +227,8 @@ export function buildClosureMethodArgumentState(
   arity: number,
   closureArity: number,
   state: ClosureArgumentState,
-): Instr[] {
-  const setupInstrs: Instr[] = [
+): NeutralInstr[] {
+  const setupInstrs: NeutralInstr[] = [
     { op: "global.get", index: state.argc },
     { op: "i32.const", value: 0 },
     { op: "i32.ge_s" },
@@ -257,21 +254,21 @@ export function buildClosureMethodArgumentState(
 }
 
 /** A new array of the `count` (> 0) parameters from `firstLocal`. */
-function fixedArray(state: ClosureArgumentState, firstLocal: number, count: number): Instr[] {
+function fixedArray(state: ClosureArgumentState, firstLocal: number, count: number): NeutralInstr[] {
   return [
-    ...Array.from({ length: count }, (_, index): Instr => ({ op: "local.get", index: firstLocal + index })),
-    { op: "array.new_fixed", typeIdx: state.extrasArrTypeIdx, length: count },
+    ...Array.from({ length: count }, (_, index): PlainInstr => ({ op: "local.get", index: firstLocal + index })),
+    { op: "sequence.new_fixed", type: state.extrasArrTypeIdx, length: count },
   ];
 }
 
-function publishExtras(state: ClosureArgumentState, firstLocal: number, count: number): Instr[] {
-  const vector: Instr[] = count
+function publishExtras(state: ClosureArgumentState, firstLocal: number, count: number): NeutralInstr[] {
+  const vector: NeutralInstr[] = count
     ? [
         { op: "i32.const", value: count },
         ...fixedArray(state, firstLocal, count),
-        { op: "struct.new", typeIdx: state.extrasVecTypeIdx },
+        { op: "record.new", type: state.extrasVecTypeIdx },
       ]
-    : [{ op: "ref.null", typeIdx: state.extrasVecTypeIdx }];
+    : [{ op: "object.null", type: state.extrasVecTypeIdx }];
   return [...vector, { op: "global.set", index: state.extrasArgv }];
 }
 
@@ -282,9 +279,9 @@ function publishExtras(state: ClosureArgumentState, firstLocal: number, count: n
 export function buildVectorDefinition(
   state: ClosureArgumentState,
   count: number,
-): { readonly locals: LocalDef[]; readonly body: Instr[] } {
+): { readonly locals: LocalDef[]; readonly body: NeutralInstr[] } {
   const [length, out] = [count + 1, count + 2];
-  const get = (index: number): Instr => ({ op: "local.get", index });
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
   return {
     locals: [
       { name: "length", type: { kind: "i32" } },
@@ -300,49 +297,49 @@ export function buildVectorDefinition(
       { op: "i32.lt_u" },
       { op: "select" },
       { op: "local.tee", index: length },
-      { op: "array.new_default", typeIdx: state.extrasArrTypeIdx },
+      { op: "sequence.new_default", type: state.extrasArrTypeIdx },
       { op: "local.tee", index: out },
       { op: "i32.const", value: 0 },
       ...fixedArray(state, 1, count),
       { op: "i32.const", value: 0 },
       get(length),
-      { op: "array.copy", dstTypeIdx: state.extrasArrTypeIdx, srcTypeIdx: state.extrasArrTypeIdx },
+      { op: "sequence.copy", to: state.extrasArrTypeIdx, from: state.extrasArrTypeIdx },
       get(length),
       get(out),
-      { op: "ref.as_non_null" },
-      { op: "struct.new", typeIdx: state.extrasVecTypeIdx },
-      { op: "extern.convert_any" },
+      { op: "object.non_null" },
+      { op: "record.new", type: state.extrasVecTypeIdx },
+      { op: "value.from_object" },
     ],
   };
 }
 
-export function buildPublishExtraArgumentsBody(state: ClosureArgumentState, count: number): Instr[] {
+export function buildPublishExtraArgumentsBody(state: ClosureArgumentState, count: number): NeutralInstr[] {
   return [{ op: "local.get", index: 0 }, { op: "global.set", index: state.argc }, ...publishExtras(state, 1, count)];
 }
 
 /** Read one entry-time position before the length helper consumes the packet. */
-export function buildExtraArgumentBody(state: ClosureArgumentState, undefinedValue: FuncHandle): Instr[] {
-  const vector = (): Instr[] => [{ op: "global.get", index: state.extrasArgv }, { op: "ref.as_non_null" }];
-  const missing = (): Instr[] => [{ op: "call", funcIdx: undefinedValue }, { op: "return" }];
+export function buildExtraArgumentBody(state: ClosureArgumentState, undefinedValue: FuncHandle): NeutralInstr[] {
+  const vector = (): NeutralInstr[] => [{ op: "global.get", index: state.extrasArgv }, { op: "object.non_null" }];
+  const missing = (): NeutralInstr[] => [{ op: "call", funcIdx: undefinedValue }, { op: "return" }];
   return [
     { op: "global.get", index: state.extrasArgv },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "if", blockType: { kind: "empty" }, then: missing() },
     { op: "local.get", index: 0 },
     ...vector(),
-    { op: "struct.get", typeIdx: state.extrasVecTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: state.extrasVecTypeIdx, field: 0 },
     { op: "i32.ge_u" },
     { op: "if", blockType: { kind: "empty" }, then: missing() },
     ...vector(),
-    { op: "struct.get", typeIdx: state.extrasVecTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: state.extrasVecTypeIdx, field: 1 },
     { op: "local.get", index: 0 },
-    { op: "array.get", typeIdx: state.extrasArrTypeIdx },
+    { op: "sequence.get", type: state.extrasArrTypeIdx },
   ];
 }
 
 /** (#7717) The entry-time extras whole (an argument vector, or null) before the length helper consumes the packet. */
-export function buildExtrasVectorBody(state: Pick<ClosureArgumentState, "extrasArgv">): Instr[] {
-  return [{ op: "global.get", index: state.extrasArgv }, { op: "extern.convert_any" }];
+export function buildExtrasVectorBody(state: Pick<ClosureArgumentState, "extrasArgv">): NeutralInstr[] {
+  return [{ op: "global.get", index: state.extrasArgv }, { op: "value.from_object" }];
 }
 
 /**
@@ -353,8 +350,8 @@ export function buildExtrasVectorBody(state: Pick<ClosureArgumentState, "extrasA
 export function buildArgumentsCountBody(
   state: Omit<ClosureArgumentState, "extrasArrTypeIdx">,
   locals: { readonly argc: number; readonly extras: number },
-  unknownCount: readonly Instr[],
-): Instr[] {
+  unknownCount: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [
     { op: "global.get", index: state.argc },
     { op: "local.tee", index: locals.argc },
@@ -370,19 +367,19 @@ export function buildArgumentsCountBody(
     { op: "global.set", index: state.argc },
     { op: "global.get", index: state.extrasArgv },
     { op: "local.set", index: locals.extras },
-    { op: "ref.null", typeIdx: state.extrasVecTypeIdx },
+    { op: "object.null", type: state.extrasVecTypeIdx },
     { op: "global.set", index: state.extrasArgv },
     { op: "local.get", index: locals.argc },
     { op: "local.get", index: locals.extras },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
       then: [{ op: "i32.const", value: 0 }],
       else: [
         { op: "local.get", index: locals.extras },
-        { op: "ref.as_non_null" },
-        { op: "struct.get", typeIdx: state.extrasVecTypeIdx, fieldIdx: 0 },
+        { op: "object.non_null" },
+        { op: "record.get", type: state.extrasVecTypeIdx, field: 0 },
       ],
     },
     { op: "i32.add" },
@@ -391,50 +388,52 @@ export function buildArgumentsCountBody(
 }
 
 /** (#7562) The caller half of a direct call: publish its count (the i32 parameter) and no extras. */
-export function buildPublishArgcBody(state: Omit<ClosureArgumentState, "extrasArrTypeIdx">): Instr[] {
+export function buildPublishArgcBody(state: Omit<ClosureArgumentState, "extrasArrTypeIdx">): NeutralInstr[] {
   return [
     { op: "local.get", index: 0 },
     { op: "global.set", index: state.argc },
-    { op: "ref.null", typeIdx: state.extrasVecTypeIdx },
+    { op: "object.null", type: state.extrasVecTypeIdx },
     { op: "global.set", index: state.extrasArgv },
   ];
 }
 
-const asEq = (local: number): Instr[] => [
-  { op: "local.get", index: local },
-  { op: "any.convert_extern" },
-  { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
-];
-
 /** (#7844) The new.target protocol's globals: the record of [[Construct]]'s callee, and the realm's `undefined`. */
 export interface NewTargetState {
   readonly constructCallee: number;
+  readonly constructTarget: number;
   readonly undefinedGlobal: number;
 }
 
-/** (#7844) [[Construct]]'s half of the new.target protocol: record the callee (parameter 0) it dispatches to. */
-export function buildPublishConstructBody(state: NewTargetState): Instr[] {
-  return [...asEq(0), { op: "global.set", index: state.constructCallee }];
+/** (#7844) [[Construct]]'s half of the new.target protocol: record the callee and its effective newTarget. */
+export function buildPublishConstructBody(state: NewTargetState): NeutralInstr[] {
+  return [
+    ...asEq({ op: "local.get", index: 1 }),
+    { op: "global.set", index: state.constructTarget },
+    ...asEq({ op: "local.get", index: 0 }),
+    { op: "global.set", index: state.constructCallee },
+  ];
 }
 
 /**
- * (#7844) An observer's entry half: the function object it is (parameter 0) where the record is that very object, else
+ * (#7844) An observer's entry half: the saved newTarget where the callee matches parameter 0, else
  * `undefined`; the record is cleared either way, so no other entry and no later [[Call]] can read it. A record and a
  * function object compare by identity (`ref.eq`).
  */
-export function buildTakeNewTargetBody(state: NewTargetState): Instr[] {
+export function buildTakeNewTargetBody(state: NewTargetState): NeutralInstr[] {
   return [
     { op: "global.get", index: state.constructCallee },
-    ...asEq(0),
-    { op: "ref.eq" },
-    { op: "ref.null.eq" },
+    ...asEq({ op: "local.get", index: 0 }),
+    { op: "object.same" },
+    { op: "object.null", type: COMPARABLE_OBJECT },
     { op: "global.set", index: state.constructCallee },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
-      then: [{ op: "local.get", index: 0 }],
-      else: [{ op: "global.get", index: state.undefinedGlobal }, { op: "extern.convert_any" }],
+      then: [{ op: "global.get", index: state.constructTarget }, { op: "value.from_object" }],
+      else: [{ op: "global.get", index: state.undefinedGlobal }, { op: "value.from_object" }],
     },
+    { op: "object.null", type: COMPARABLE_OBJECT },
+    { op: "global.set", index: state.constructTarget },
   ];
 }
 
@@ -475,16 +474,16 @@ export function buildClosureMethodCallBody(
   entry: Pick<ClosureInvocationArityEntry, "selfTypeIdx" | "funcTypeIdx">,
   anyLocal: number,
   funcLocal: number,
-  setupInstrs: readonly Instr[],
-  argumentInstrs: readonly Instr[],
-): Instr[] {
+  setupInstrs: readonly NeutralInstr[],
+  argumentInstrs: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [
     ...structuredClone([...setupInstrs]),
     { op: "local.get", index: anyLocal },
-    { op: "ref.cast", typeIdx: entry.selfTypeIdx },
+    { op: "object.as", type: entry.selfTypeIdx },
     ...structuredClone([...argumentInstrs]),
     { op: "local.get", index: funcLocal },
-    { op: "ref.cast", typeIdx: entry.funcTypeIdx },
-    { op: "call_ref", typeIdx: entry.funcTypeIdx },
+    { op: "object.as", type: entry.funcTypeIdx },
+    { op: "function.call", type: entry.funcTypeIdx },
   ];
 }

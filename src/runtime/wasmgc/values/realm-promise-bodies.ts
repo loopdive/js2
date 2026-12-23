@@ -6,23 +6,21 @@
  * IR reads. An [[AlreadyResolved]] record is an argument vector too: empty until its claim, which sets its length. The queue is one global
  * argument vector of jobs, taken whole by the drain, so a job a job enqueues runs in a later batch, in order.
  */
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
-import type { StructTypeDef } from "../../../wasm/model/module-records.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { PROMISE_STATE } from "../../../shared/contracts/promise-members.js";
-import { OBJECT_FIELD } from "./object-layouts.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
-const PROMISE_FIELD = Object.freeze({
-  state: OBJECT_FIELD.nextSeq + 1,
-  result: OBJECT_FIELD.nextSeq + 2,
-  reactions: OBJECT_FIELD.nextSeq + 3,
-} as const);
+/** The private slots in field order, as offsets from the carrier's first. */
+const PROMISE_SLOT = Object.freeze({ state: 0, result: 1, reactions: 2 } as const);
 const VECTOR_LENGTH = 0;
 const VECTOR_DATA = 1;
 
 export interface PromiseOperands {
   readonly promiseTypeIdx: number;
+  /** (#8480) The index of the carrier's first private slot. */
+  readonly firstSlot: number;
   readonly objectTypeIdx: number;
   readonly mapTypeIdx: number;
   readonly vectorTypeIdx: number;
@@ -32,53 +30,35 @@ export interface PromiseOperands {
   readonly push: FuncHandle;
 }
 
-/** The carrier: the ordinary object's `fields` followed by the promise's slots. */
-export const createPromiseCarrierType = (
-  name: string,
-  objectTypeIdx: number,
-  fields: StructTypeDef["fields"],
-): StructTypeDef => ({
-  kind: "struct",
-  name,
-  final: true,
-  superTypeIdx: objectTypeIdx,
-  fields: [
-    ...fields,
-    { name: "[[PromiseState]]", type: { kind: "i32" }, mutable: true },
-    { name: "[[PromiseResult]]", type: { kind: "externref" }, mutable: true },
-    { name: "[[PromiseReactions]]", type: { kind: "externref" }, mutable: true },
-  ],
-});
-
-const get = (index: number): Instr => ({ op: "local.get", index });
-const promise = (d: PromiseOperands): Instr[] => [
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const promise = (d: PromiseOperands): NeutralInstr[] => [
   get(0),
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.promiseTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: d.promiseTypeIdx },
 ];
-const slot = (d: PromiseOperands, field: number): Instr[] => [
+const slot = (d: PromiseOperands, offset: number): NeutralInstr[] => [
   ...promise(d),
-  { op: "struct.get", typeIdx: d.promiseTypeIdx, fieldIdx: field },
+  { op: "record.get", type: d.promiseTypeIdx, field: d.firstSlot + offset },
 ];
-const store = (d: PromiseOperands, field: number, value: Instr[]): Instr[] => [
+const store = (d: PromiseOperands, offset: number, value: NeutralInstr[]): NeutralInstr[] => [
   ...promise(d),
   ...value,
-  { op: "struct.set", typeIdx: d.promiseTypeIdx, fieldIdx: field },
+  { op: "record.set", type: d.promiseTypeIdx, field: d.firstSlot + offset },
 ];
-const definition = (body: Instr[], locals: SourceObjectDefinition["locals"] = []): SourceObjectDefinition => ({
+const definition = (body: NeutralInstr[], locals: SourceObjectDefinition["locals"] = []): SourceObjectDefinition => ({
   locals,
   body,
 });
 
 /** `() -> promise`: a new pending promise whose [[Prototype]] `prototype` pushes (§27.2.3.1 steps 3-7). */
-export function buildPromiseCreate(d: PromiseOperands, prototype: readonly Instr[]): SourceObjectDefinition {
+export function buildPromiseCreate(d: PromiseOperands, prototype: readonly NeutralInstr[]): SourceObjectDefinition {
   return definition([
-    ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype),
+    ...nativeObjectHeader(d, prototype),
     { op: "i32.const", value: PROMISE_STATE.pending },
-    { op: "ref.null.extern" },
+    { op: "value.null" },
     { op: "call", funcIdx: d.newVector },
-    { op: "struct.new", typeIdx: d.promiseTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: d.promiseTypeIdx },
+    { op: "value.from_object" },
   ]);
 }
 
@@ -86,12 +66,12 @@ export function buildPromiseCreate(d: PromiseOperands, prototype: readonly Instr
 export function buildPromiseState(d: PromiseOperands): SourceObjectDefinition {
   return definition([
     get(0),
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: d.promiseTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.promiseTypeIdx },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "f64" } },
-      then: [...slot(d, PROMISE_FIELD.state), { op: "f64.convert_i32_s" }],
+      then: [...slot(d, PROMISE_SLOT.state), { op: "f64.convert_i32_s" }],
       else: [{ op: "f64.const", value: PROMISE_STATE.none }],
     },
   ]);
@@ -99,7 +79,7 @@ export function buildPromiseState(d: PromiseOperands): SourceObjectDefinition {
 
 /** `(promise) -> value`: its [[PromiseResult]]. */
 export const buildPromiseResult = (d: PromiseOperands): SourceObjectDefinition =>
-  definition(slot(d, PROMISE_FIELD.result));
+  definition(slot(d, PROMISE_SLOT.result));
 
 /**
  * `(promise, state, value) -> reactions`: settles the pending promise (FulfillPromise / RejectPromise steps 2-6) and
@@ -107,21 +87,21 @@ export const buildPromiseResult = (d: PromiseOperands): SourceObjectDefinition =
  */
 export function buildPromiseSettle(d: PromiseOperands): SourceObjectDefinition {
   return definition([
-    ...slot(d, PROMISE_FIELD.reactions),
-    ...store(d, PROMISE_FIELD.state, [get(1), { op: "i32.trunc_sat_f64_s" }]),
-    ...store(d, PROMISE_FIELD.result, [get(2)]),
-    ...store(d, PROMISE_FIELD.reactions, [{ op: "call", funcIdx: d.newVector }]),
+    ...slot(d, PROMISE_SLOT.reactions),
+    ...store(d, PROMISE_SLOT.state, [get(1), { op: "i32.trunc_sat_f64_s" }]),
+    ...store(d, PROMISE_SLOT.result, [get(2)]),
+    ...store(d, PROMISE_SLOT.reactions, [{ op: "call", funcIdx: d.newVector }]),
   ]);
 }
 
 /** `(promise, reaction)`: appends a reaction to the pending promise's list (PerformPromiseThen step 11). */
 export const buildPromiseReact = (d: PromiseOperands): SourceObjectDefinition =>
-  definition([...slot(d, PROMISE_FIELD.reactions), get(1), { op: "call", funcIdx: d.push }]);
+  definition([...slot(d, PROMISE_SLOT.reactions), get(1), { op: "call", funcIdx: d.push }]);
 
-const record = (d: PromiseOperands): Instr[] => [
+const record = (d: PromiseOperands): NeutralInstr[] => [
   get(0),
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.vectorTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: d.vectorTypeIdx },
 ];
 
 /** `(record) -> claimed`: whether the [[AlreadyResolved]] record was still empty; it is marked (length 1) either way. */
@@ -130,12 +110,12 @@ export function buildPromiseClaim(d: PromiseOperands): SourceObjectDefinition {
   return definition(
     [
       ...record(d),
-      { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_LENGTH },
+      { op: "record.get", type: d.vectorTypeIdx, field: VECTOR_LENGTH },
       { op: "i32.eqz" },
       { op: "local.set", index: CLAIMED },
       ...record(d),
       { op: "i32.const", value: 1 },
-      { op: "struct.set", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_LENGTH },
+      { op: "record.set", type: d.vectorTypeIdx, field: VECTOR_LENGTH },
       get(CLAIMED),
     ],
     [{ name: "claimed", type: { kind: "i32" } }],
@@ -146,18 +126,18 @@ export function buildPromiseClaim(d: PromiseOperands): SourceObjectDefinition {
 export const buildPromiseRecordSet = (d: PromiseOperands): SourceObjectDefinition =>
   definition([
     ...record(d),
-    { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_DATA },
+    { op: "record.get", type: d.vectorTypeIdx, field: VECTOR_DATA },
     get(1),
     { op: "i32.trunc_sat_f64_s" },
     get(2),
-    { op: "array.set", typeIdx: d.vectorArrayTypeIdx },
+    { op: "sequence.set", type: d.vectorArrayTypeIdx },
   ]);
 
 /** `(job)`: appends a job to the queue in the global `queue`, which it makes where there is none. */
 export function buildEnqueueJob(d: Pick<PromiseOperands, "newVector" | "push">, queue: number): SourceObjectDefinition {
   return definition([
     { op: "global.get", index: queue },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -174,4 +154,4 @@ export function buildEnqueueJob(d: Pick<PromiseOperands, "newVector" | "push">, 
 
 /** `() -> jobs`: the queued jobs (null for none), leaving the queue empty. */
 export const buildTakeJobs = (queue: number): SourceObjectDefinition =>
-  definition([{ op: "global.get", index: queue }, { op: "ref.null.extern" }, { op: "global.set", index: queue }]);
+  definition([{ op: "global.get", index: queue }, { op: "value.null" }, { op: "global.set", index: queue }]);

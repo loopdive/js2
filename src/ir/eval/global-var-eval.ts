@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { BlockPublication } from "./block-publication.js";
 import { ts } from "../../ts-api.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
@@ -7,7 +8,7 @@ import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive
 import { catchParameterIsRedeclared } from "../../shared/var-declaration-lists.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import { mayWriteGlobalKey } from "../realm/builtin-global-binding.js";
-import { mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
+import { mayObserveUnmodelledEvalRealm, validBlockBindings } from "./lexical-block-eval.js";
 import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
 import type { scriptVarProperties } from "../realm/script-var-properties.js";
 
@@ -17,7 +18,9 @@ type ScriptVarBindings = Pick<ReturnType<typeof scriptVarProperties>, "names" | 
 /** EvalDeclarationInstantiation creates these bindings before the first statement. Annex B writes the function only on reaching its declaration. */
 export function publishingEvalNames(source: ts.SourceFile): ReadonlySet<string> | undefined {
   const blocks = annexBBlockFunctions(source);
-  if (blocks.some((fn) => !fn.writesVar)) return;
+  const mixed = blocks.some((fn) => !fn.writesVar);
+  if (mixed && (!blocks.some((fn) => fn.writesVar) || !validBlockBindings(source, false, true))) return;
+  const lexical = new Set<ts.FunctionDeclaration>(blocks.filter((fn) => !fn.writesVar).map((fn) => fn.declaration));
   const declarations = [...source.statements.filter(ts.isFunctionDeclaration), ...blocks.map((fn) => fn.declaration)];
   const allowed = new Set<ts.Node>(declarations);
   const names = new Set<string>();
@@ -30,8 +33,11 @@ export function publishingEvalNames(source: ts.SourceFile): ReadonlySet<string> 
       evalBodyHasUseStrictDirective(fn.body.statements)
     )
       return;
-    names.add(fn.name.text);
+    if (!lexical.has(fn)) names.add(fn.name.text);
   }
+  // Keep the lexical and published sets disjoint. Only eligible functions
+  // participate in EvalDeclarationInstantiation and the global write proof.
+  for (const fn of lexical) if (fn.name && names.has(fn.name.text)) return;
   // (#7980) Stores are judged once the names are known (`hasConflictingEvalVarUse`); a catch binds its own parameter.
   // A `var` that redeclares an enclosing catch parameter stays refused, with or without an initializer: in the body
   // it names the parameter (B.3.5), which the script var model does not model either (`isModuleInitVarList`).
@@ -43,7 +49,10 @@ export function publishingEvalNames(source: ts.SourceFile): ReadonlySet<string> 
       (ts.isIdentifier(n) && n.text === "eval")
     )
       return true;
+    if (mixed && ts.isCatchClause(n)) return true;
     if (ts.isVariableDeclaration(n) && !ts.isCatchClause(n.parent)) {
+      if (mixed && ts.isVariableDeclarationList(n.parent) && n.parent.flags & ts.NodeFlags.BlockScoped)
+        return !ts.isIdentifier(n.name) || names.has(n.name.text) ? true : ts.forEachChild(n, unsupported);
       if (
         !ts.isIdentifier(n.name) ||
         !ts.isVariableDeclarationList(n.parent) ||
@@ -137,10 +146,14 @@ export function hasUnmodelledPublishingEval(
   scriptVars: ScriptVarBindings | undefined,
   closedSites: ReadonlySet<ts.Node>,
   foldsBuiltinMember: ((id: ts.Identifier) => boolean) | undefined,
+  proof?: BlockPublication,
 ): boolean {
   const names = new Set([...evalSources.values()].flatMap((values) => [...values]));
   const owners = new Set(evalSources.keys());
-  const permitsDescriptorRead = (call: ts.CallExpression) => {
+  if (hasConflictingEvalVarUse(sources, owners, names, scriptVars)) return true;
+  const publication = proof && owners.size === 1 && owners.has(proof.body) ? proof : undefined;
+  const permitsRealmAccess = (call: ts.CallExpression) => {
+    if (call === publication?.definition) return true;
     const member = call.expression,
       key = call.arguments[1];
     return (
@@ -156,13 +169,13 @@ export function hasUnmodelledPublishingEval(
     );
   };
   return (
-    hasConflictingEvalVarUse(sources, owners, names, scriptVars) ||
     mayObserveUnmodelledEvalRealm(
       sources,
       owners,
       new Set([...names, ...(scriptVars?.names ?? [])]),
-      permitsDescriptorRead,
+      permitsRealmAccess,
+      publication?.privateLiterals,
     ) ||
-    [...names, "__proto__"].some((name) => mayWriteGlobalKey(checker, sources, name, closedSites))
+    (!publication && [...names, "__proto__"].some((name) => mayWriteGlobalKey(checker, sources, name, closedSites)))
   );
 }

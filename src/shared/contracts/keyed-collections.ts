@@ -7,7 +7,18 @@ type Member = readonly [name: string, length: number];
  * The prototype methods that have an algorithm on the Prepared path (`dynamic-collections.ts` holds one for each;
  * (#8126) the iteration kinds create an iterator object, `dynamic-collection-iterators.ts`).
  */
-export type CollectionMethod = "add" | "clear" | "delete" | "forEach" | "get" | "has" | "set" | CollectionIterationKind;
+export type CollectionMethod =
+  | "add"
+  | "clear"
+  | "delete"
+  | "forEach"
+  | "get"
+  | "getOrInsert"
+  | "getOrInsertComputed"
+  | "has"
+  | "set"
+  | CollectionIterationKind
+  | SetAlgebraMethod;
 /** (#8126) The methods that create an iterator object, each named by its kind (`ITERATION_KINDS`). */
 export type CollectionIterationKind = "entries" | "keys" | "values";
 
@@ -47,7 +58,8 @@ const KEYED: readonly Member[] = [
   ["getOrInsertComputed", 2],
   ["set", 2],
 ];
-const SET_ALGEBRA: readonly Member[] = [
+/** (#8407) The Set methods that take another set (§24.2.4), with their algorithms in `dynamic-set-algebra.ts`. */
+export const SET_ALGEBRA_METHODS = [
   "difference",
   "intersection",
   "isDisjointFrom",
@@ -55,7 +67,9 @@ const SET_ALGEBRA: readonly Member[] = [
   "isSupersetOf",
   "symmetricDifference",
   "union",
-].map((name): Member => [name, 1]);
+] as const;
+export type SetAlgebraMethod = (typeof SET_ALGEBRA_METHODS)[number];
+const SET_ALGEBRA = SET_ALGEBRA_METHODS.map((name): Member => [name, 1]);
 
 /** The collections in selector order: `js.object.create-collection`'s selector is a collection's index here. */
 export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
@@ -64,14 +78,26 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
     keyed: true,
     weak: false,
     members: [...LOOKUPS, ...ITERATION, ...KEYED, ["keys", 0]],
-    native: ["clear", "delete", "entries", "forEach", "get", "has", "keys", "set", "values"],
+    native: [
+      "clear",
+      "delete",
+      "entries",
+      "forEach",
+      "get",
+      "getOrInsert",
+      "getOrInsertComputed",
+      "has",
+      "keys",
+      "set",
+      "values",
+    ],
   },
   {
     name: "Set",
     keyed: false,
     weak: false,
     members: [...LOOKUPS, ...ITERATION, ["add", 1], ...SET_ALGEBRA],
-    native: ["add", "clear", "delete", "entries", "forEach", "has", "values"],
+    native: ["add", "clear", "delete", "entries", "forEach", "has", "values", ...SET_ALGEBRA_METHODS],
     aliases: [["keys", "values"]],
   },
   {
@@ -79,14 +105,11 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
     keyed: true,
     weak: true,
     members: [...LOOKUPS, ...KEYED],
-    native: ["delete", "get", "has", "set"],
+    native: ["delete", "get", "getOrInsert", "getOrInsertComputed", "has", "set"],
   },
   { name: "WeakSet", keyed: false, weak: true, members: [...LOOKUPS, ["add", 1]], native: ["add", "delete", "has"] },
 ]);
 export type KeyedCollectionName = KeyedCollection["name"];
-
-/** The brand of each collection's internal slot ([[MapData]], …): the bits after the catalog's `REALM_BRAND`. */
-export const COLLECTION_BRAND = { Map: 0x100000, Set: 0x200000, WeakMap: 0x400000, WeakSet: 0x800000 } as const;
 
 /** The catalog id of the `size` getter of a collection that is not weak (§24.1.3.10, §24.2.3.9). */
 export const collectionSizeGetterId = (name: KeyedCollectionName): string => `%get ${name}.prototype.size%`;

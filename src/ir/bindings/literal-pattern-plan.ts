@@ -6,9 +6,13 @@
 // (past the end, a hole, a missing key) or to its default, which runs only
 // then. Destructuring `null` or `undefined` throws a TypeError.
 //
-// Sound while the array iterator, `Array.prototype` and `Object.prototype` are
-// the realm's own: selection refuses every destructuring declaration of a
-// program that patches one (`programPatchesDestructuringRealm`). A missing key
+// Sound while what a read beyond the literal's own elements and keys meets is
+// the realm's own. (#8589) In a program that may patch `Array.prototype` or
+// `Object.prototype` (delete `Array.prototype[Symbol.iterator]`, give either a
+// key) an array literal source has no plan, since its iterator and holes read
+// them, and an object literal source has none where a key is missing, since
+// that key reads `Object.prototype` (the ordinary selector refuses such a
+// program's declarations whole: `programPatchesDestructuringRealm`). A missing key
 // that `Object.prototype` owns, and any key but `length` or an index inside an
 // array literal, is refused here. So is any `undefined` identifier as the
 // value `undefined` in a program that binds the name (`programBindsUndefined`).
@@ -27,6 +31,7 @@ import {
 } from "./binding-pattern-plan.js";
 import { phase1PropertyName } from "../../shared/property-key-fold.js";
 import { OBJECT_PROTOTYPE_KEYS } from "../program/builtin-prototype-keys.js";
+import { sourceMayPatchPrototype } from "../../shared/intrinsic-prototype-writes.js";
 
 /** A position in the literal source. */
 type SourceNode =
@@ -50,16 +55,27 @@ type PendingStep =
 interface Reading {
   /** The identifier `undefined` is the global value: the program binds no other. */
   readonly undefinedIsGlobal: boolean;
+  readonly patches: RealmPatches;
   /** Every leaf of the declaration: a default or source expression reading one is refused (TDZ). */
   readonly leaves: ReadonlySet<string>;
   readonly read: Set<SourceNode>;
   readonly steps: PendingStep[];
 }
 
+/** Which prototypes a read beyond the literal can reach the program may patch. */
+interface RealmPatches {
+  /** `Array.prototype` or `Object.prototype`: an array literal's iterator and holes. */
+  readonly arraySource: boolean;
+  /** `Object.prototype`: an object literal's missing key. */
+  readonly missingKey: boolean;
+}
+
 /** The plan of `pattern = source`, or null when `source` is not a literal the plan can decompose. */
 export function planLiteralPattern(pattern: ts.BindingPattern, source: ts.Expression): PatternPlan | null {
-  const undefinedIsGlobal = !programBindsUndefined(source.getSourceFile());
-  return planOver(pattern, source, new Set(collectPatternBindingNames(pattern)), undefinedIsGlobal);
+  const file = source.getSourceFile();
+  const missingKey = sourceMayPatchPrototype(file, "Object");
+  const patches = { arraySource: missingKey || sourceMayPatchPrototype(file, "Array"), missingKey };
+  return planOver(pattern, source, new Set(collectPatternBindingNames(pattern)), !programBindsUndefined(file), patches);
 }
 
 /** What a leaf binds: an expression (its source position or its default), `undefined`, or an array's length. */
@@ -173,8 +189,9 @@ function planOver(
   source: ts.Expression,
   leaves: ReadonlySet<string>,
   undefinedIsGlobal: boolean,
+  patches: RealmPatches,
 ): PatternPlan | null {
-  const reading: Reading = { undefinedIsGlobal, leaves, read: new Set(), steps: [] };
+  const reading: Reading = { undefinedIsGlobal, patches, leaves, read: new Set(), steps: [] };
   const root = sourceNode(source, reading);
   if (root === null || root.kind === "value") return null;
   if (!readPattern(pattern, root, reading)) return null;
@@ -248,13 +265,14 @@ function readPattern(pattern: ts.BindingPattern, node: SourceNode, reading: Read
     if (key === null) return false;
     const property = node.properties.get(key);
     // A key the literal lacks reads `Object.prototype`.
-    if (!property && OBJECT_PROTOTYPE_KEYS.has(key)) return false;
+    if (!property && (reading.patches.missingKey || OBJECT_PROTOTYPE_KEYS.has(key))) return false;
     return readElement(element, property ?? UNDEFINED, reading);
   });
 }
 
 /** Read `pattern` off a list of positions: an array literal's elements, or the rest of them. */
 function readList(pattern: ts.BindingPattern, list: readonly SourceNode[], reading: Reading): boolean {
+  if (reading.patches.arraySource) return false;
   if (ts.isObjectBindingPattern(pattern)) {
     return pattern.elements.every((element) => {
       const key = bindingKey(element);
@@ -289,7 +307,7 @@ function readElement(element: ts.BindingElement, node: SourceNode, reading: Read
 function readDefault(element: ts.BindingElement, initializer: ts.Expression, reading: Reading): boolean {
   if (referencesLeaf(initializer, reading.leaves)) return false;
   if (!ts.isIdentifier(element.name)) {
-    const nested = planOver(element.name, initializer, reading.leaves, reading.undefinedIsGlobal);
+    const nested = planOver(element.name, initializer, reading.leaves, reading.undefinedIsGlobal, reading.patches);
     if (nested) reading.steps.push({ kind: "nested", plan: nested });
     return nested !== null;
   }

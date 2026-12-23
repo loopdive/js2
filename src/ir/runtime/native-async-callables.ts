@@ -16,6 +16,7 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
 import {
+  RUNTIME_BACKENDS,
   NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES,
   NATIVE_STDOUT_APPEND_FEATURE,
   STRING_CONCAT_MANY_NATIVE_ARITY,
@@ -51,11 +52,19 @@ export const NATIVE_ASYNC_CALLABLE_DECLARATIONS: readonly IrRuntimeCallableDecla
   ]),
 ]);
 
-/** Never consult display names, operand guesses or a prefix registry. */
+const symbolOf = ({ binding }: IrFuncRef): string | undefined => ("symbol" in binding ? binding.symbol : undefined);
+
+const DECLARATION_BY_SYMBOL: ReadonlyMap<string | undefined, IrRuntimeCallableDeclaration> = new Map(
+  NATIVE_ASYNC_CALLABLE_DECLARATIONS.map((entry) => [symbolOf(entry.ref), entry]),
+);
+
+/**
+ * Never consult display names, operand guesses or a prefix registry. Many passes ask this for every call of a program,
+ * so it compares the symbol and the kind instead of building binding keys.
+ */
 export function irNativeAsyncCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableDeclaration | undefined {
-  return NATIVE_ASYNC_CALLABLE_DECLARATIONS.find(
-    (entry) => irCallableBindingKey(entry.ref.binding) === irCallableBindingKey(ref.binding),
-  );
+  const entry = DECLARATION_BY_SYMBOL.get(symbolOf(ref));
+  return entry?.ref.binding.kind === ref.binding.kind ? entry : undefined;
 }
 
 export function irRuntimeCallableHasNoSlot(ref: IrFuncRef): boolean {
@@ -90,7 +99,7 @@ export const NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS: readonly RuntimeProviderDe
       dependencies: Object.freeze(dependencies),
       hostCapabilities: Object.freeze([]),
       supportedTargets: Object.freeze(["standalone"] as const),
-      supportedBackends: Object.freeze(["wasmgc"] as const),
+      supportedBackends: RUNTIME_BACKENDS,
       implementation: Object.freeze(
         symbol === null ? { kind: "standalone-clock-zero" as const } : { kind: "runtime-callable" as const, symbol },
       ),
@@ -121,7 +130,7 @@ export function nativeAsyncCallablePolicyMismatch(
 ): string | undefined {
   if (!NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES.some((entry) => entry === feature) && feature !== "js.string.concat.many")
     return undefined;
-  if (policy.backend !== "wasmgc" || policy.target !== "standalone") return `${feature} requires standalone WasmGC`;
+  if (policy.target !== "standalone") return `${feature} requires the standalone target`;
   if (policy.stringConst?.storage !== "native") return `${feature} requires explicit native string storage`;
   if (feature === "js.string.concat.many" && policy.stringConcat?.concat !== "native")
     return `${feature} requires explicit native concatenation`;

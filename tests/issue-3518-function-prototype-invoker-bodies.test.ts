@@ -5,6 +5,7 @@ import type { Instr } from "../src/wasm/model/instructions.js";
 import { buildCreateListFromArrayLikeDefinition } from "../src/runtime/wasmgc/values/create-list-from-array-like-body.js";
 import { buildFunctionPrototypeInvokerDefinition } from "../src/runtime/wasmgc/values/function-prototype-invoker-bodies.js";
 import { functionPrototypeBodyRuntime } from "./helpers/ir-function-prototype-body-controls.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 function thrown(run: () => unknown): unknown {
   let caught: unknown,
@@ -70,7 +71,7 @@ for (const displaced of [false, true]) {
             )[name],
         )!;
         expect(fn).toBeDefined();
-        expect(fn.body).toEqual(definition.body);
+        expect(fn.body).toEqual(neutralToGc(definition.body));
         expect(fn.locals).toEqual(definition.locals);
       }
       for (const method of ["call", "apply"] as const) {

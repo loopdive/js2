@@ -12,7 +12,7 @@ import {
 } from "../../../runtime/contracts/iterator-objects.js";
 import { REALM_BRAND } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
-  ITERATOR_FIELD,
+  type ITERATOR_SLOT,
   buildIteratorAdvance,
   buildIteratorCreate,
   buildIteratorField,
@@ -25,6 +25,7 @@ import {
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
 
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -35,21 +36,11 @@ export const ITERATOR_PROTOTYPE_IDS: readonly string[] = ITERATOR_OBJECT_KINDS.m
 
 /** The iterator carrier over the extensible ordinary `object`. */
 export function reserveNativeRealmIterators(tx: PhysicalModuleReservations, key: string, object: TypeReservation) {
-  const shape = object.object;
-  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== ITERATOR_FIELD.object)
-    throw new Error("native realm iterators: the ordinary carrier is not extensible");
-  return tx.reserveType(key, {
-    kind: "struct",
-    name: "$RealmIterator",
-    final: true,
-    superTypeIdx: object.typeIndex,
-    fields: [
-      ...shape.fields,
-      { name: "[[IteratedObject]]", type: EXT, mutable: true },
-      { name: "[[NextIndex]]", type: F64, mutable: true },
-      { name: "[[IterationKind]]", type: I32, mutable: false },
-    ],
-  });
+  return reserveSlotCarrier(tx, key, "$RealmIterator", object, [
+    { name: "[[IteratedObject]]", type: EXT, mutable: true },
+    { name: "[[NextIndex]]", type: F64, mutable: true },
+    { name: "[[IterationKind]]", type: I32, mutable: false },
+  ]);
 }
 
 /** What the storage rows read of the source objects' dependencies. */
@@ -60,15 +51,18 @@ export interface IteratorStorageDependencies {
   readonly kernel: NativeBuiltinFunctionReservations;
 }
 
-function storageOperands({ iterators }: IteratorStorageDependencies, tx: PhysicalModuleReservations): IteratorOperands {
+function storageOperands(
+  { iterators, layouts }: IteratorStorageDependencies,
+  tx: PhysicalModuleReservations,
+): IteratorOperands {
   if (!iterators) throw new Error("native realm iterators: missing iterator storage");
-  return { iteratorTypeIdx: tx.physicalIndex(iterators) };
+  return { iteratorTypeIdx: tx.physicalIndex(iterators), firstSlot: firstSlot(layouts.object) };
 }
 
-const fieldRow = (field: keyof typeof ITERATOR_FIELD, result: typeof EXT | typeof F64 | typeof I32) => ({
+const slotRow = (slot: keyof typeof ITERATOR_SLOT, result: typeof EXT | typeof F64 | typeof I32) => ({
   signature: { params: [EXT], results: [result] },
   body: (dependencies: IteratorStorageDependencies, tx: PhysicalModuleReservations) =>
-    buildIteratorField(storageOperands(dependencies, tx), field),
+    buildIteratorField(storageOperands(dependencies, tx), slot),
 });
 
 /** The row of the contract creating an iterator object of `kind`, with its prototype and brand. */
@@ -93,9 +87,10 @@ export const ITERATOR_STORAGE_ROWS = {
   [ITERATOR_OBJECTS.Map.create]: createRow("Map"),
   [ITERATOR_OBJECTS.Set.create]: createRow("Set"),
   [ITERATOR_OBJECTS.String.create]: createRow("String"),
-  "js.object.iterator-object": fieldRow("object", EXT),
-  "js.object.iterator-index": fieldRow("index", F64),
-  "js.object.iterator-kind": fieldRow("kind", I32),
+  [ITERATOR_OBJECTS.RegExpString.create]: createRow("RegExpString"),
+  "js.object.iterator-object": slotRow("object", EXT),
+  "js.object.iterator-index": slotRow("index", F64),
+  "js.object.iterator-kind": slotRow("kind", I32),
   "js.object.iterator-advance": {
     signature: { params: [EXT, EXT, F64], results: [] },
     body: (dependencies: IteratorStorageDependencies, tx: PhysicalModuleReservations) =>

@@ -2,7 +2,7 @@
 //
 // (#7806) A late-bound Symbol-keyed expando function at Script top level (`pp[Symbol.iterator] = function …`, acorn's
 // last statement) crashed TypeScript 5.9.3's checker when the dynamic-provenance walk asked for the type of the
-// assignment or of the function expression. Syntax decides both, so the walk no longer asks.
+// assignment or of the function expression. Since #8526 the checker answers it.
 import { afterEach, it, vi } from "vitest";
 import { agreesWithNode, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
 

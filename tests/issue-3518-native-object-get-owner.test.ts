@@ -10,7 +10,7 @@ import { preparedIrDataMismatch } from "../src/ir/program/data.js";
 import type { Instr, ValType } from "../src/wasm/model/instructions.js";
 import type { IrUnitId } from "../src/shared/contracts/ir-identity.js";
 import type { IrLowerResolver } from "../src/ir/backend/lower-contracts.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { irUnitCallableBindingId } from "../src/ir/core/callable-bindings.js";
 import { PhysicalModuleReservations, type FunctionReservation } from "../src/wasm/physical/module-reservations.js";
 import { deriveNativeValueResourcePlan } from "../src/ir/program/native-value-resources.js";
@@ -107,6 +107,7 @@ import { buildOrdinaryObjectGetDefinition } from "../src/runtime/wasmgc/values/o
 import { getterRequirements, prepareGetterProgram } from "./helpers/native-getter-invocation-fixture.js";
 import { isolatedProgramCopy } from "./helpers/rebuilt-prepared-data.js";
 import { whileSharedPrototypeChanged } from "./helpers/shared-prototype-change.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 const SOURCE = `export function run(seed: number): number {
   const captured = seed;
@@ -171,7 +172,6 @@ function fixture(program = original, offset = false) {
   const valueDependencies = { strings: { kind: "native-string" as const, stringPack: strings, scanner } };
   const values = reserveNativeValueResources(tx, valuePlan, valueDependencies);
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: valuePlan.anchor,
     functions: input.projection.prepared.functions,
     abiEntries: program.abi.entries,
     policy: input.projection.prepared.manifest.policy,
@@ -248,6 +248,7 @@ function fixture(program = original, offset = false) {
   const errors = reserveNativeErrorResources(tx, errorRequirements, errorDependencies);
   const descriptorDependencies = {
     access: input.access,
+    mappedArguments: false,
     storage,
     storageDependencies,
     sameValue,
@@ -350,7 +351,7 @@ function resolver(f: Fixture): IrLowerResolver {
 function fillSource(f: Fixture) {
   for (const [id, slot] of f.slots) {
     const fn = f.projection.prepared.functions.find((row) => row.unitId === id)!;
-    fillPreparedPrimaryUnit(f.tx, fn, slot, f.signatures.get(id)!, resolver(f), "wasmgc", f.sourceOwner);
+    fillPreparedPrimaryUnit(f.tx, fn, slot, f.signatures.get(id)!, resolver(f), f.sourceOwner);
   }
   requireCompletedNativeSourceClosures(f.tx, f.sourceOwner);
 }
@@ -507,7 +508,7 @@ function runtime(f: Fixture, observers: ReturnType<typeof reserveRuntimeObserver
   const shape = f.sourceOwner.types.shapes.find((row) => row.id === use.shapeId)!;
   const captureTypes = f.source.shapes.find((row) => row.id === use.shapeId)!.captures;
   expect(preparedIrDataMismatch(captureTypes, [{ kind: "val", val: f64 }])).toBeUndefined();
-  const emitter = new WasmGcEmitter(resolver(f)),
+  const emitter = new NeutralEmitter(resolver(f)),
     make: Instr[] = [];
   emitter.emitFuncRef(f.slots.get(use.liftedUnitId)!.handle, make);
   emitter.emitClosureArityOperand(0, make);
@@ -730,7 +731,7 @@ describe("issued internal ordinary Get ownership", () => {
       undefinedGlobalIdx: f.tx.physicalIndex(f.values.globals.undefined),
     });
     expect(f.get.get.object.locals).toStrictEqual(expected.locals);
-    expect(f.get.get.object.body).toStrictEqual(expected.body);
+    expect(f.get.get.object.body).toStrictEqual(neutralToGc(expected.body));
     const accessor = f.get.get.object.body.find(
       (row) => row.op === "if" && row.then.some((i) => i.op === "call" && i.funcIdx === dispatch.handle),
     );
@@ -814,12 +815,11 @@ describe("issued internal ordinary Get ownership", () => {
     );
     expect(requireNativeObjectGetReservations(f.tx, f.get, f.dependencies)).toBe(f.get);
   });
-  it("rejects a different issued access pack for the same source", () => {
+  it("rejects the access pack issued for an equal program", () => {
     const f = fixture(),
-      access = deriveNativeObjectAccessRequirements(f.program, f.projection);
-    expect(Object.is(access, f.access)).toBe(false);
-    const requirements = planNativeInvocationRequirements(f.source, { utf8Storage: false, objectAccess: access });
-    expect(requirements?.getterUses).toHaveLength(1);
+      equal = decodePreparedIrProgram(encodePreparedIrProgram(f.program)),
+      access = deriveNativeObjectAccessRequirements(equal, equal.runtime[0]!);
+    expect(access.getters).toEqual(f.access.getters);
     unchanged(f, () =>
       expect(() =>
         reserveNativeObjectGetResources(
@@ -828,7 +828,7 @@ describe("issued internal ordinary Get ownership", () => {
           { ...f.dependencies, access },
           declareNativeObjectGetResources("rejected", f.types),
         ),
-      ).toThrow("foreign expected object-access requirements"),
+      ).toThrow("native value requirements were not issued for this program"),
     );
   });
   it("rejects another issued invocation requirement identity without leaking a slot", () => {

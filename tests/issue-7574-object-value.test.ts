@@ -2,20 +2,14 @@
 //
 // #7574 — `Object` as a realm value on the Prepared path: `Object` and `Object.prototype` (the realm's root) as values,
 // `Object(v)` / `new Object(v)`, `instanceof Object`, Object.prototype's `toString` / `valueOf` by identity, and a
-// program's write to the root seen by every receiver. What the slice leaves out (statics as values, a write to a static,
-// an own-property query of the root with a key it lacks) refuses or aborts.
+// program's write to the root or to a static seen by every reader. What the slice leaves out (a static the realm does not
+// hold) aborts.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const CALLS = "\nvar k = function(){ return 1; }; k();";
@@ -126,19 +120,23 @@ var out = "ok";`;
 });
 
 // Review r2: the root's conversion methods answer only where the receiver's chain reaches them. A function's `toString`
-// is Function.prototype's (its source text, which the realm lacks), nearer than the root's.
+// is Function.prototype's, nearer than the root's: (#8327) a source function's text as it was written. (#8631) A
+// built-in's is a NativeFunction, whose name part is the implementation's choice.
 describe("#7574 — ToPrimitive reads the root's methods only through the receiver's chain", () => {
   it.each([
-    ["a root method", "var out = String(Object.prototype.hasOwnProperty);"],
-    ["a constructor", "var o = new Object();\nvar out = String(Error);"],
-    ["a static held as a value", "var a = Array.isArray, o = new Object();\nvar out = String(a);"],
-    ["a root method, by +", "var h = Object.prototype.hasOwnProperty;\nvar out = h + 1;"],
+    ["a root method", "var out = String(Object.prototype.hasOwnProperty).slice(-19);"],
+    ["a constructor", "var o = new Object();\nvar out = String(Error).slice(-19);"],
+    ["a static held as a value", "var a = Array.isArray, o = new Object();\nvar out = String(a).slice(-19);"],
+    ["a root method, by +", "var h = Object.prototype.hasOwnProperty;\nvar out = (h + 1).slice(-20);"],
+  ])("answers a NativeFunction for ToString of %s", async (_label, body) => agrees(body), SLOW);
+
+  it.each([
     ["a source function", "var o = new Object(), f = function () { return 1; };\nvar out = String(f);"],
     [
       "a source function beside a written root toString",
       ID + 'Object.prototype.toString = function () { return "u"; };\nvar out = "" + id(function () {});',
     ],
-  ])("aborts ToString of %s", async (_label, body) => aborts(body), SLOW);
+  ])("answers its source text for ToString of %s", async (_label, body) => agrees(body), SLOW);
 
   it.each([
     [
@@ -172,7 +170,7 @@ var out = String(id({})) + (id({ valueOf: function () { return 3; } }) + 1) + St
   ])("%s", async (_label, body) => agrees(body), SLOW);
 });
 
-describe("#7574 — what the slice leaves out refuses or aborts", () => {
+describe("#7574 — a written static is the one a call finds", () => {
   it.each([
     [
       "a static written through a value, then called",
@@ -182,19 +180,31 @@ describe("#7574 — what the slice leaves out refuses or aborts", () => {
       "a static written through a parameter, then called",
       'function w(x) { x.defineProperty = function () { return 9; }; }\nw(Object);\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
     ],
-    ["the root's __proto__ queried as own", 'var out = String(Object.prototype.hasOwnProperty("__proto__"));'],
+    ["a static written on the global", "Object.keys = function () { return 1; };\nvar out = String(Object.keys({}));"],
+  ])("agrees with node for %s", async (_label, body) => agrees(body), SLOW);
+});
+
+// (#8547) The realm's root stores them wherever a program may ask for them.
+describe("#7574 — the root owns `__proto__` and the Annex B methods", () => {
+  it.each([
+    ["__proto__, queried as own", 'var out = String(Object.prototype.hasOwnProperty("__proto__"));'],
     [
-      "the root queried with a computed key",
+      "a method, queried with a computed key",
       'var k = "__define" + "Getter__";\nvar out = String(Object.prototype.hasOwnProperty(k));',
     ],
+    [
+      "the descriptor of __proto__, the root a folded static's argument",
+      'var out = typeof Object.getOwnPropertyDescriptor(Object.prototype, "__proto__");',
+    ],
+  ])("agrees with node for %s", async (_label, body) => agrees(body), SLOW);
+});
+
+describe("#7574 — what the slice leaves out aborts", () => {
+  it.each([
     [
       "the object tag through a written toString",
       ID +
         'Object.prototype.toString = function () { return "z"; };\nvar out = Object.prototype.toString.call(id({}));',
-    ],
-    [
-      "the root's __proto__ descriptor, the root a folded static's argument",
-      'var out = typeof Object.getOwnPropertyDescriptor(Object.prototype, "__proto__");',
     ],
     [
       "the object tag through a toString a folded static defined",
@@ -208,18 +218,4 @@ var out = Object.prototype.toString.call(id({}));`,
       'var O = Object, k = "va" + "lues";\nvar out = typeof O[k];',
     ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
-
-  it.each([
-    ["a static the identity row lacks, called", "var out = String(Object.values({ a: 1 }).length);"],
-    [
-      "a static written on the global",
-      "Object.values = function () { return 1; };\nvar out = String(Object.values({}));",
-    ],
-  ])(
-    "refuses %s",
-    async (_label, body) => {
-      expect(await refusal(body + CALLS, runnerOptions())).not.toBe("");
-    },
-    SLOW,
-  );
 });

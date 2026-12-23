@@ -1,23 +1,26 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { loopBodyMutatesIndexOrArray, isIncreasingStep } from "../analysis/loop-shape.js";
-import { ts } from "../../ts-api.js";
+import { isIncreasingStep, loopBodyKeepsElementRead } from "../analysis/loop-shape.js";
+import { identifierWritesOf } from "../../shared/binding-writes.js";
+import { forEachChild, ts } from "../../ts-api.js";
 
 /** Prove that a counted-loop index starts at a non-negative numeric literal. */
 export function forInitsIndexNonNegative(stmt: ts.ForStatement, indexVar: string): boolean {
   const init = stmt.initializer;
   if (!init || !ts.isVariableDeclarationList(init)) return false;
-  for (const decl of init.declarations) {
-    if (ts.isIdentifier(decl.name) && decl.name.text === indexVar) {
-      const initial = decl.initializer;
-      if (initial && ts.isNumericLiteral(initial)) {
-        const value = Number(initial.text.replace(/_/g, ""));
-        return Number.isFinite(value) && value >= 0;
-      }
-      return false;
-    }
-  }
-  return false;
+  const counter = init.declarations.find(({ name }) => ts.isIdentifier(name) && name.text === indexVar);
+  if (!counter?.initializer || !ts.isNumericLiteral(counter.initializer)) return false;
+  // `let i = 0, j = (i = -1)`: another declarator of the header may store into it before the first iteration.
+  if (init.declarations.some((other) => other !== counter && writesName(other, indexVar))) return false;
+  const value = Number(counter.initializer.text.replace(/_/g, ""));
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function writesName(node: ts.Node, name: string): boolean {
+  return (
+    identifierWritesOf(node).some(({ target }) => target.text === name) ||
+    forEachChild(node, (child) => writesName(child, name)) === true
+  );
 }
 
 /**
@@ -74,7 +77,7 @@ export function detectFixedLiteralLoopSafeIndexes(
 
   const safe: string[] = [];
   for (const arrayName of candidateNames) {
-    if (loopBodyMutatesIndexOrArray(stmt.statement, indexName, arrayName)) continue;
+    if (!loopBodyKeepsElementRead(stmt.statement, indexName, arrayName)) continue;
     let candidateSymbol: ts.Symbol | undefined;
     const findCandidate = (node: ts.Node): void => {
       if (candidateSymbol || !ts.isElementAccessExpression(node)) {
@@ -196,9 +199,9 @@ export function detectCountedLoopSafeIndex(stmt: ts.ForStatement): string | null
   // Lower bound: i starts >= 0 and strictly increases.
   if (!forInitsIndexNonNegative(stmt, indexVar)) return null;
   if (!isIncreasingStep(stmt.incrementor, indexVar)) return null;
-  // Stability: body must not reassign i / arr / arr.length, call a method on arr
+  // Stability: body must not hide or reassign i / arr / arr.length, call a method on arr
   // (could change length), or contain a nested function (could capture+mutate).
-  if (loopBodyMutatesIndexOrArray(stmt.statement, indexVar, arrayVar)) return null;
+  if (!loopBodyKeepsElementRead(stmt.statement, indexVar, arrayVar)) return null;
   return arrayVar + ":" + indexVar;
 }
 

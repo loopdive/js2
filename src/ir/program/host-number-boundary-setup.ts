@@ -6,17 +6,13 @@ import type { PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js
 
 /**
  * The first `js.number.box` demand `projection` cannot realize: only the native number-boundary policy of
- * wasmgc:standalone boxes a number (the physical body scan then requires its value setup for every occurrence).
+ * standalone boxes a number (the physical body scan then requires its value setup for every occurrence).
  * The module keeps its name because the compiler-boundaries ratchet never drops an active layer's entry.
  */
 export function numberBoxDemandGap(
   projection: PreparedIrProgramRuntimeProjection,
 ): { readonly unitId: IrUnitId; readonly detail: string } | undefined {
-  if (
-    projection.backend === "wasmgc" &&
-    projection.target === "standalone" &&
-    projection.prepared.manifest.policy.numberBoundary.box === "native"
-  )
+  if (projection.target === "standalone" && projection.prepared.manifest.policy.numberBoundary.box === "native")
     return undefined;
   for (const fn of projection.prepared.functions) {
     let demanded = false;

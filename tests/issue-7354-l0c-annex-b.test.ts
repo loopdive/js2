@@ -5,7 +5,7 @@
 // block); in sloppy function code an Annex B one also has a var binding of the function, `undefined` from function
 // entry and assigned the block's function when the declaration is evaluated (B.3.3.1); an `if` arm's function is a
 // block of its own (B.3.4). A function body binds a `var` that code reaches outside its statement, or before it, at
-// entry. Strict code, a catch parameter shadowing the var binding and a block `let` of a hoisted name keep aborting.
+// entry. Strict code and a block `let` of a hoisted name keep aborting.
 import { describe, expect, it } from "vitest";
 import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -54,11 +54,13 @@ describe("#7354 L0c — Annex B block functions", () => {
     );
   });
 
+  it("writes the body var past a simple catch parameter", async () => {
+    await agrees(
+      "function t(){ var a = typeof f; try { throw null; } catch (f) { { function f(){ return 1; } } } return a + typeof f; }\nvar out = t();",
+    );
+  });
+
   it.each([
-    [
-      "a catch parameter shadowing the var binding",
-      "function t(){ var a = typeof f; try { throw null; } catch (f) { { function f(){ return 1; } } } return a + typeof f; }\nvar r = t();",
-    ],
     [
       "a strict block function read outside its block",
       "function t(){ 'use strict'; var r = typeof f; { function f(){ return 1; } r += typeof f; } return r + typeof f; }\nvar r = t();",
@@ -124,9 +126,10 @@ describe("#7354 L0c — block functions in dead code", () => {
   });
 
   it("refuses a cell whose capturing closure is dead code", async () => {
+    // Read the captured value without a numeric return contract so the physical cell check runs.
     expect(
       await refusal(
-        "function t(){ if (false) { function g(){ return x; } } var x = 1; return x; }\nvar r = t();",
+        "function t(){ if (false) { function g(){ x; } } var x = 1; return typeof x; }\nvar r = t();",
         runnerOptions(),
       ),
     ).toContain("a mutable capture cell needs a closure root, and the program creates no closure");

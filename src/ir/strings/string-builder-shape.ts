@@ -29,11 +29,12 @@ import {
   countedStringAppendCandidateLoops,
   type IrCountedStringAppendPlan,
 } from "../analysis/counted-string-append.js";
-import { isFunctionScopeBoundary } from "../analysis/ast-scope.js";
+import { directlyWrittenIdentifier } from "../../shared/binding-writes.js";
 import { planStringBuilderPresize, type StringBuilderPresizeInfo } from "../analysis/string-builder-presize.js";
 import { readEnv } from "../../env.js";
 import { widensLocalToDynamic, type CarrierLocalResolver } from "../dynamic/dynamic-local-widening.js";
 import type { IrCountedStringAppendLoweringPlan } from "../ast-lowering-plans.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 function isLoopStatement(node: ts.Node): node is ts.IterationStatement {
   return ts.isForStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node);
@@ -272,24 +273,8 @@ export function collectOwnedStringAppendSymbols(
 
     let laterWrite = false;
     const visitLater = (node: ts.Node): void => {
-      if (ts.isBinaryExpression(node) && ts.isIdentifier(node.left)) {
-        const op = node.operatorToken.kind;
-        if (
-          checker.getSymbolAtLocation(node.left) === symbol &&
-          (op === ts.SyntaxKind.EqualsToken ||
-            (op >= ts.SyntaxKind.PlusEqualsToken && op <= ts.SyntaxKind.CaretEqualsToken))
-        ) {
-          laterWrite = true;
-        }
-      }
-      if (
-        (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-        (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
-        ts.isIdentifier(node.operand) &&
-        checker.getSymbolAtLocation(node.operand) === symbol
-      ) {
-        laterWrite = true;
-      }
+      const written = directlyWrittenIdentifier(node);
+      if (written && checker.getSymbolAtLocation(written) === symbol) laterWrite = true;
       forEachChild(node, visitLater);
     };
     for (let laterIndex = statementIndex + 2; laterIndex < statements.length; laterIndex++) {

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { JsonParseBindings } from "./json-parse-bodies.js";
 
 export const JSON_PARSE_ERRORS = {
@@ -17,8 +17,12 @@ export const JSON_PARSE_ERRORS = {
 } as const;
 
 /** In the simple escape branch only quote, slash and backslash represent themselves. */
-export function literalEscape(b: JsonParseBindings, index: number): Instr[] {
-  const match = (value: number): Instr[] => [{ op: "local.get", index }, { op: "i32.const", value }, { op: "i32.eq" }];
+export function literalEscape(b: JsonParseBindings, index: number): NeutralInstr[] {
+  const match = (value: number): NeutralInstr[] => [
+    { op: "local.get", index },
+    { op: "i32.const", value },
+    { op: "i32.eq" },
+  ];
   return [
     ...match(34),
     ...match(47),

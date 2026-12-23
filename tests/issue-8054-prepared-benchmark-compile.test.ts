@@ -154,13 +154,13 @@ describe("#8054 compilePreparedBenchmark", () => {
   }, 60_000);
 
   it("treats a function body the path could not lower as a refusal and names it", async () => {
-    const js = `export function bench() { return document.title.length; }\n`;
+    const js = `export function bench() { var x = 1; { let x = 2; x++; } return x; }\n`;
     const build = await compilePreparedBenchmark(typedEntryProgram(js, [{ name: "bench", arity: 0 }]), {
       target: "standalone",
     });
     expect(build).toMatchObject({ ok: false, stage: "abort-body" });
     if (build.ok) return;
-    expect(build.error).toMatch(/^1 abort body\(ies\): bench: .*"document" is not in scope/);
+    expect(build.error).toMatch(/^1 abort body\(ies\): bench: .*redeclaration of 'x'/);
   }, 60_000);
 });
 
@@ -299,14 +299,10 @@ describe("#8054 benchmarks/run.ts lanes", () => {
     expect(results.map((r) => r.strategy)).toEqual(["js", "gc-native", "linear-memory"]);
     expect(results[0]!.compilerPath).toBeUndefined();
     for (const row of results.slice(1)) expect(row.compilerPath).toBe(PREPARED_COMPILER_PATH);
-    // gc-native measures; linear refuses today and records the refusal (#3904) rather than dropping the row.
-    expect(results[1]!.status).toBeUndefined();
-    expect(results[1]!.medianMs).toBeGreaterThan(0);
-    expect(results[2]).toMatchObject({
-      status: "failed",
-      failedPhase: "setup",
-    });
-    expect(results[2]!.error).toMatch(/^refused: /);
+    for (const row of results.slice(1)) {
+      expect(row.status).toBeUndefined();
+      expect(row.medianMs).toBeGreaterThan(0);
+    }
   }, 120_000);
 });
 

@@ -26,6 +26,8 @@ import {
   typeMayBeBigInt,
 } from "../checker/type-mapper.js";
 import type { Instr, ValType } from "../ir/types.js";
+import { isBitwiseOperator } from "../ir/analysis/operand-admissibility.js";
+import { exactArithmeticMagnitude, INT32_MAGNITUDE, UINT32_MAGNITUDE } from "../ir/numeric/i32-pure-bitwise.js";
 import { emitWasmInt32Coercion } from "../ir/backend/wasm-int32-coercion.js";
 import { ensureAnyFromExternHelper, ensureExternStrictEqHelper, isAnyValue } from "./any-helpers.js";
 import { reportError } from "./context/errors.js";
@@ -632,6 +634,20 @@ function isNeverUndefinedNumber(fctx: FunctionContext, e: ts.Expression): boolea
     );
   }
   return isNeverUndefinedIdent(fctx, inner);
+}
+
+/** Whether the value of an i32-pure `e` may be no int32: only the bits of a sum or a uint32 (`>>>`) are. */
+function mayLeaveInt32(e: ts.Expression): boolean {
+  if (!ts.isBinaryExpression(e)) return false;
+  const { kind } = e.operatorToken;
+  return !isBitwiseOperator(kind) || kind === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken;
+}
+
+/** Compiles the number `e` and leaves its ToInt32. */
+function emitNumberAsInt32(ctx: CodegenContext, fctx: FunctionContext, e: ts.Expression): void {
+  const type = compileExpression(ctx, fctx, e, { kind: "f64" });
+  if (type && type.kind !== "f64") coerceType(ctx, fctx, type, { kind: "f64" }, "number");
+  emitToInt32(fctx);
 }
 
 export function compileBinaryExpression(
@@ -2079,13 +2095,6 @@ export function compileBinaryExpression(
   // of the per-op double-ToInt32 + f64 round-trip currently emitted.
   const isArithOp =
     op === ts.SyntaxKind.PlusToken || op === ts.SyntaxKind.MinusToken || op === ts.SyntaxKind.AsteriskToken;
-  const isBitwiseOpKind = (k: ts.SyntaxKind): boolean =>
-    k === ts.SyntaxKind.AmpersandToken ||
-    k === ts.SyntaxKind.BarToken ||
-    k === ts.SyntaxKind.CaretToken ||
-    k === ts.SyntaxKind.LessThanLessThanToken ||
-    k === ts.SyntaxKind.GreaterThanGreaterThanToken ||
-    k === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken;
   // Skip past parens / `as` casts / non-null asserts when looking for the
   // enclosing context — `((a + b)) | 0` is the same shape as `(a + b) | 0`
   // for our purposes.
@@ -2107,7 +2116,7 @@ export function compileBinaryExpression(
   // changing observable semantics. `| 0` is the canonical case but `^`,
   // `&`, `<<`, `>>`, `>>>` all share this property.
   const parentIsToInt32Bitwise =
-    !!parent && ts.isBinaryExpression(parent) && isBitwiseOpKind(parent.operatorToken.kind);
+    !!parent && ts.isBinaryExpression(parent) && isBitwiseOperator(parent.operatorToken.kind);
   const wrappedInToInt32 = isArithOp && parentIsToInt32Bitwise;
   // Helper: peel parens/as/non-null wrappers off `e`.
   const peel = (e: ts.Expression): ts.Expression => {
@@ -2128,40 +2137,17 @@ export function compileBinaryExpression(
     }
     return inner;
   };
-  // #1179-followup: a "small" integer literal — magnitude strictly below 2^21.
-  // Used to guard the i32 multiplication fast path (see `isI32MulSafe`).
-  // The exact bound is `1 << 21` = 2097152; we accept |n| ≤ 2097151. Two
-  // i32 values where one's magnitude is ≤ 2^21 produce a true product
-  // bounded by 2^21 × 2^31 = 2^52 < 2^53, which is exactly representable
-  // in f64. f64.mul of these inputs equals the true integer product, and
-  // ToInt32 of the f64 result equals i32.mul of the inputs — so the i32
-  // fast path matches the JS spec value bit-for-bit.
-  const isSmallIntLit = (e: ts.Expression): boolean => {
-    const inner = peel(e);
-    if (!ts.isNumericLiteral(inner)) return false;
-    const n = Number(inner.text.replace(/_/g, ""));
-    return Number.isInteger(n) && Math.abs(n) < 1 << 21;
-  };
-  // #1179-followup: spec-faithful i32 multiplication is safe iff at least
-  // one operand is provably small (|n| < 2^21). Without this guard the
-  // i32.mul fast path can deviate from JS spec when the true integer
-  // product exceeds 2^53 — f64 (53-bit mantissa) loses precision, so
-  // f64.mul + ToInt32 disagrees with i32.mul on the low bits.
-  // Example divergence: `(0x7FFFFFFF * 0x7FFFFFFF) | 0` is `0` per spec,
-  // `1` via i32.mul. Guarding `*` with this check preserves the array-sum
-  // win (`i * 17` etc. — the small-literal multiplier is the common case)
-  // while restoring spec conformance for unbounded inputs.
-  const isI32MulSafe = (l: ts.Expression, r: ts.Expression): boolean => {
-    return isSmallIntLit(l) || isSmallIntLit(r);
-  };
   // #1179: predicate for "this expression compiles to i32 cheaply with
   // an i32 hint" — leaves are i32 locals or i32-range integer literals,
   // and internal nodes are bitwise / `| 0` (always i32) or arithmetic
   // (i32 IF the result is ToInt32-wrapped, which our caller guarantees
   // by only invoking this from a bitwise / `| 0` context).
   //
-  // #1179-followup: the multiplication arm is guarded by `isI32MulSafe`
-  // — see comment on that helper for the rationale.
+  // #8485: every intermediate `+`/`-`/`*` result needs a proven magnitude of
+  // at most 2^53 (`exactArithmeticMagnitude`): past it f64 rounds, and ToInt32
+  // of the rounded value differs from the i32 arithmetic in the low bits.
+  // Examples: `(0x7FFFFFFF * 0x7FFFFFFF) | 0` is `0` per spec, `1` via i32.mul;
+  // `(x ^ y) * 65599 * 65599` rounds although each factor is a small literal.
   //
   // (#1930 Slice 3 — three-question doctrine.) This is THE **Q-WRAP**
   // matcher: "may this expression be EVALUATED in i32 such that the result
@@ -2169,16 +2155,20 @@ export function compileBinaryExpression(
   // enclosing ToInt32 (bitwise / `| 0`) context?" It legitimately accepts
   // forms the Q-CANON matchers (`isI32SafeExprForArray`,
   // array-element-typing.ts; `isI32SafeExpr`, function-body.ts) must reject:
-  // `+`/`-` (exact in f64 ≤ 2^32; wrap ≡ ToInt32 — verdict V2), gated `*`
-  // (2^53 proof via `isI32MulSafe`), and `>>>` (uint32 VALUE diverges above
+  // `+`/`-` (wrap ≡ ToInt32 — verdict V2) and `*`, both only while exact in
+  // f64 (2^53 proof), and `>>>` (uint32 VALUE diverges above
   // 2^31 but the i32 BITS are ToInt32-identical — verdict V3). Do NOT copy
   // arms between the questions; see issue #1930's divergence-verdict table.
-  const isI32PureExpr = (e: ts.Expression): boolean => {
+  const isBitwiseOperand = (e: ts.Expression): boolean => isI32PureExpr(e) || ctx.oracle.staticJsTypeOf(e) === "number";
+  const isInt32Value = (e: ts.Expression): boolean => isI32PureExpr(e) && !mayLeaveInt32(peel(e));
+  const isI32PureExpr = (e: ts.Expression): boolean => i32PureMagnitude(e) < Infinity;
+  /** Bound on |value| of an i32-pure expression, Infinity for any other one. */
+  const i32PureMagnitude = (e: ts.Expression): number => {
     const inner = peel(e);
-    if (ts.isIdentifier(inner)) return isI32LocalRef(inner);
+    if (ts.isIdentifier(inner)) return isI32LocalRef(inner) ? INT32_MAGNITUDE : Infinity;
     if (ts.isNumericLiteral(inner)) {
       const n = Number(inner.text.replace(/_/g, ""));
-      return Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
+      return Number.isInteger(n) && n >= -2147483648 && n <= 2147483647 ? Math.abs(n) : Infinity;
     }
     // #1105: `String.prototype.charCodeAt` is not an i32-pure leaf.
     // ECMA-262 §22.1.3.3 returns NaN when the position is out of range, and
@@ -2190,39 +2180,20 @@ export function compileBinaryExpression(
     // is PROVEN in-bounds (`0 <= i < len`) so it can never return NaN — it is a
     // genuine i32 leaf (an unsigned 16-bit code unit). `matchHoistedCharRead`
     // gates this to exactly that proven receiver+index; every other charCodeAt
-    // stays excluded (falls through to `return false`), preserving #1105.
-    if (ts.isCallExpression(inner) && matchHoistedCharRead(fctx, inner)) {
-      return true;
+    // stays excluded, preserving #1105.
+    if (ts.isCallExpression(inner)) return matchHoistedCharRead(fctx, inner) ? 0xffff : Infinity;
+    if (!ts.isBinaryExpression(inner)) return Infinity;
+    const k = inner.operatorToken.kind;
+    // Bitwise ops always produce i32: their own ToInt32 covers any number.
+    if (isBitwiseOperator(k)) {
+      if (!isBitwiseOperand(inner.left) || !isBitwiseOperand(inner.right)) return Infinity;
+      return k === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken ? UINT32_MAGNITUDE : INT32_MAGNITUDE;
     }
-    if (ts.isBinaryExpression(inner)) {
-      const k = inner.operatorToken.kind;
-      // `expr | 0` always produces i32 cleanly when its operand does.
-      if (k === ts.SyntaxKind.BarToken && ts.isNumericLiteral(inner.right) && inner.right.text === "0") {
-        return isI32PureExpr(inner.left);
-      }
-      // Bitwise ops always produce i32 (their own ToInt32 covers operands).
-      if (isBitwiseOpKind(k)) {
-        return isI32PureExpr(inner.left) && isI32PureExpr(inner.right);
-      }
-      // Arith add/sub: i32 wrap is correct under the parent's ToInt32
-      // guarantee — f64 add/sub of two i32 values is exact (|a±b| ≤ 2^32
-      // < 2^53), so ToInt32 of the f64 result equals i32.add/sub mod 2^32.
-      if (k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken) {
-        return isI32PureExpr(inner.left) && isI32PureExpr(inner.right);
-      }
-      // Arith mul: i32 wrap is only spec-faithful when the true product
-      // stays within 2^53. Without range tracking, the cheap proof is
-      // "at least one operand is a small integer literal" — see
-      // `isI32MulSafe`. Without this guard, large-input multiplications
-      // would observably deviate from JS spec.
-      if (k === ts.SyntaxKind.AsteriskToken) {
-        return isI32PureExpr(inner.left) && isI32PureExpr(inner.right) && isI32MulSafe(inner.left, inner.right);
-      }
-    }
-    return false;
+    const left = i32PureMagnitude(inner.left);
+    return left === Infinity ? Infinity : exactArithmeticMagnitude(k, left, i32PureMagnitude(inner.right));
   };
   // #2055: a relational op only takes the i32 fast path when BOTH operands are
-  // provably i32-pure (the for-header fast path `i < N` with integer literal N,
+  // provably int32 values (the for-header fast path `i < N` with integer literal N,
   // or two i32 locals). When one side is a fractional/derived f64 the i32 hint
   // would truncate it before the compare, so we fall back to f64 comparison
   // (promoting the i32 local via f64.convert_i32_s, which is cheap and exact).
@@ -2232,8 +2203,8 @@ export function compileBinaryExpression(
     isRelational &&
     !isDivOrPow &&
     (isI32LocalRef(expr.left) || isI32LocalRef(expr.right)) &&
-    isI32PureExpr(expr.left) &&
-    isI32PureExpr(expr.right);
+    isInt32Value(expr.left) &&
+    isInt32Value(expr.right);
   // #1746: emit a *proven-i32-pure* expression directly as an i32 instruction
   // chain, leaving the result as i32 on the stack. The caller MUST have verified
   // `isI32PureExpr(e)` first — this mirrors that predicate's structure exactly.
@@ -2246,11 +2217,13 @@ export function compileBinaryExpression(
   // would re-derive f64 and force a round-trip, defeating the whole point. This
   // emitter keeps the entire pure subtree in i32 regardless of nesting depth,
   // which is the lever that collapses the string-hash hot loop to pure i32.
+  const emitBitwiseOperand = (e: ts.Expression): void =>
+    isI32PureExpr(e) ? emitI32PureExpr(e) : emitNumberAsInt32(ctx, fctx, e);
   const emitI32PureExpr = (e: ts.Expression): void => {
     const inner = peel(e);
     if (ts.isIdentifier(inner)) {
-      const idx = fctx.localMap.get(inner.text)!;
-      fctx.body.push({ op: "local.get", index: idx });
+      // The ordinary read: a `let` may still be in its temporal dead zone.
+      compileExpression(ctx, fctx, inner, { kind: "i32" });
       return;
     }
     if (ts.isNumericLiteral(inner)) {
@@ -2272,11 +2245,11 @@ export function compileBinaryExpression(
       const k = inner.operatorToken.kind;
       // `expr | 0` — the `| 0` is a no-op once its operand is i32.
       if (k === ts.SyntaxKind.BarToken && ts.isNumericLiteral(inner.right) && inner.right.text === "0") {
-        emitI32PureExpr(inner.left);
+        emitBitwiseOperand(inner.left);
         return;
       }
-      emitI32PureExpr(inner.left);
-      emitI32PureExpr(inner.right);
+      emitBitwiseOperand(inner.left);
+      emitBitwiseOperand(inner.right);
       compileI32BinaryOp(ctx, fctx, k, inner);
       return;
     }
@@ -2286,11 +2259,7 @@ export function compileBinaryExpression(
   };
   // Arith op with ToInt32-wrapping parent: fire if both operands are i32-pure.
   // Subsumes the original i32-locals-only check; literals and nested chains now apply too.
-  // #1179-followup: when the OUTER op is `*`, additionally require the
-  // small-literal guard — same rationale as the recursive case above.
-  const outerMulI32Safe = op !== ts.SyntaxKind.AsteriskToken || isI32MulSafe(expr.left, expr.right);
-  const arithI32WithToInt32Wrap =
-    wrappedInToInt32 && isI32PureExpr(expr.left) && isI32PureExpr(expr.right) && outerMulI32Safe;
+  const arithI32WithToInt32Wrap = wrappedInToInt32 && isI32PureExpr(expr);
   // Bitwise op with i32-pure operands: emit native i32 op directly,
   // skipping the f64-ToInt32 round-trip in compileBitwiseBinaryOp.
   //
@@ -2303,7 +2272,7 @@ export function compileBinaryExpression(
   // keep the fast path — there the intermediate i32 bit pattern feeds another
   // bitwise op and is never signed-widened.
   const bitwiseI32 =
-    isBitwiseOpKind(op) &&
+    isBitwiseOperator(op) &&
     op !== ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken &&
     isI32PureExpr(expr.left) &&
     isI32PureExpr(expr.right);
@@ -3012,47 +2981,15 @@ export function compileI64BinaryOp(
   }
 }
 
-/**
- * Emit JS ToInt32 via IEEE-754 bit decomposition (sign/exponent/significand),
- * matching how native JS engines implement it in C++. Deliberately avoids
- * f64.floor/f64.div: a handwritten-Wasm bisection (#3753) found that the
- * floor-based modulo-reduction sequence this replaced never gets tiered up
- * by V8 in a tight loop (stuck at Liftoff baseline speed indefinitely,
- * ~12x slower than an equivalent pure-f64 loop with no floor at all) — an
- * engine limitation, not a codegen bug, but avoidable here since ToInt32
- * doesn't need floor: the exponent already tells us exactly which bits of
- * the significand land in the low 32 bits of floor(|x|).
- * Stack: [f64] → [i32]
- */
+/** Emit JS ToInt32 (ECMA-262 7.1.6, see {@link emitWasmInt32Coercion}). Stack: [f64] → [i32] */
 export function emitToInt32(fctx: FunctionContext): void {
-  // ECMA-262 ToInt32 (7.1.6): NaN/±0/±Infinity → 0; else
-  // int32bit = (sign(x) * floor(abs(x))) mod 2^32, wrapped to signed range.
-  //
-  // bits = i64 reinterpret of x. biasedExp = bits[62:52]; e = biasedExp - 1023
-  // (unbiased exponent — negative for |x|<1 and denormals; 1024 for NaN/Inf,
-  // both of which fall out of the valid window below and yield 0 for free).
-  // significand = 53-bit magnitude (mantissa | implicit leading bit).
-  //
-  // floor(|x|)'s bit `k` is significand's bit `k - (e - 52)`. Only bits
-  // [0,31] of floor(|x|) mod 2^32 matter, so:
-  //   e < 0 or e > 83  → those bits are always 0 (either |x|<1, or the
-  //                       significand's bits all sit at position >=32)
-  //   e >= 52          → shift significand LEFT by (e-52); only 0..31 needed
-  //   0 <= e < 52      → shift significand RIGHT (u) by (52-e), truncating
-  //                       the fractional bits, matching floor()
-  // i32.wrap_i64 keeps exactly the low 32 bits either way. Negate at the end
-  // if x's sign bit was set (two's-complement wraparound negation is correct
-  // ToInt32 behavior — no separate overflow case to handle).
   const bits = allocTempLocal(fctx, { kind: "i64" });
-  const e = allocTempLocal(fctx, { kind: "i64" });
-  const significand = allocTempLocal(fctx, { kind: "i64" });
-  const magnitude = allocTempLocal(fctx, { kind: "i64" });
-  emitWasmInt32Coercion(fctx.body, { bits, exponent: e, significand, magnitude });
-
+  const exponent = allocTempLocal(fctx, { kind: "i64" });
+  const sign = allocTempLocal(fctx, { kind: "i64" });
+  emitWasmInt32Coercion(fctx.body, { bits, exponent, sign });
   releaseTempLocal(fctx, bits);
-  releaseTempLocal(fctx, e);
-  releaseTempLocal(fctx, significand);
-  releaseTempLocal(fctx, magnitude);
+  releaseTempLocal(fctx, exponent);
+  releaseTempLocal(fctx, sign);
 }
 
 /**
@@ -3224,12 +3161,12 @@ function compileBitwiseBinaryOp(
   unsigned: boolean,
 ): ValType {
   // Stack: [left_f64, right_f64]
-  const tmpR = allocTempLocal(fctx, { kind: "f64" });
+  const tmpR = allocTempLocal(fctx, { kind: "i32" });
+  emitToInt32(fctx);
   fctx.body.push({ op: "local.set", index: tmpR });
   emitToInt32(fctx);
   fctx.body.push({ op: "local.get", index: tmpR });
   releaseTempLocal(fctx, tmpR);
-  emitToInt32(fctx);
   fctx.body.push({ op: i32op });
   fctx.body.push({ op: unsigned ? "f64.convert_i32_u" : "f64.convert_i32_s" });
   return { kind: "f64" };

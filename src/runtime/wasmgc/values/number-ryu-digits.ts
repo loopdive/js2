@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   RYU_I32 as I32,
   RYU_I64 as I64,
@@ -43,21 +43,21 @@ const EXP_MASK = 0x7ffn;
 const IMPLICIT_BIT = 1n << 52n;
 
 // load table[tidx], table[tidx+1] into L_FLO / L_FHI
-const loadFactor = (globalIdx: number, arrType: number): Instr[] => [
+const loadFactor = (globalIdx: number, arrType: number): NeutralInstr[] => [
   { op: "global.get", index: globalIdx },
   { op: "local.get", index: L_TIDX },
-  { op: "array.get", typeIdx: arrType },
+  { op: "sequence.get", type: arrType },
   { op: "local.set", index: L_FLO },
   { op: "global.get", index: globalIdx },
   { op: "local.get", index: L_TIDX },
   { op: "i32.const", value: 1 },
   { op: "i32.add" },
-  { op: "array.get", typeIdx: arrType },
+  { op: "sequence.get", type: arrType },
   { op: "local.set", index: L_FHI },
 ];
 
 // call __ryu_mul_shift(<m-expr>, L_FLO, L_FHI, L_I) leaving i64 on stack.
-const mulShiftCall = (mExpr: Instr[], mulShiftIdx: number): Instr[] => [
+const mulShiftCall = (mExpr: NeutralInstr[], mulShiftIdx: number): NeutralInstr[] => [
   ...mExpr,
   { op: "local.get", index: L_FLO },
   { op: "local.get", index: L_FHI },
@@ -68,7 +68,7 @@ const mulShiftCall = (mExpr: Instr[], mulShiftIdx: number): Instr[] => [
 // multipleOfPowerOf5(<value-expr>, <p-expr i32>) -> i32 on stack.
 // pow5Factor: count factors of 5 in value, compare >= p. value-expr leaves an
 // i64 on the stack; p-expr leaves an i32 on the stack.
-const multipleOfPow5 = (valExpr: Instr[], pExpr: Instr[]): Instr[] => [
+const multipleOfPow5 = (valExpr: NeutralInstr[], pExpr: NeutralInstr[]): NeutralInstr[] => [
   ...valExpr,
   { op: "local.set", index: L_PFV },
   { op: "i32.const", value: 0 },
@@ -106,7 +106,7 @@ const multipleOfPow5 = (valExpr: Instr[], pExpr: Instr[]): Instr[] => [
 ];
 
 // multipleOfPowerOf2(<value-expr i64>, <p-expr i32>) -> i32 on stack.
-const multipleOfPow2 = (valExpr: Instr[], pExpr: Instr[]): Instr[] => [
+const multipleOfPow2 = (valExpr: NeutralInstr[], pExpr: NeutralInstr[]): NeutralInstr[] => [
   ...valExpr,
   { op: "i64.const", value: 1n },
   ...pExpr,
@@ -119,21 +119,21 @@ const multipleOfPow2 = (valExpr: Instr[], pExpr: Instr[]): Instr[] => [
   { op: "i64.eq" },
 ];
 
-const log10Pow2 = (eExpr: Instr[]): Instr[] => [
+const log10Pow2 = (eExpr: NeutralInstr[]): NeutralInstr[] => [
   ...eExpr,
   { op: "i32.const", value: 78913 },
   { op: "i32.mul" },
   { op: "i32.const", value: 18 },
   { op: "i32.shr_u" },
 ];
-const log10Pow5 = (eExpr: Instr[]): Instr[] => [
+const log10Pow5 = (eExpr: NeutralInstr[]): NeutralInstr[] => [
   ...eExpr,
   { op: "i32.const", value: 732923 },
   { op: "i32.mul" },
   { op: "i32.const", value: 20 },
   { op: "i32.shr_u" },
 ];
-const pow5bits = (eExpr: Instr[]): Instr[] => [
+const pow5bits = (eExpr: NeutralInstr[]): NeutralInstr[] => [
   ...eExpr,
   { op: "i32.const", value: 1217359 },
   { op: "i32.mul" },
@@ -144,16 +144,20 @@ const pow5bits = (eExpr: Instr[]): Instr[] => [
 ];
 
 // (mv - 1 - mmShift) as an expression leaving i64 on stack.
-const mvLessMm = (): Instr[] => [
+const mvLessMm = (): NeutralInstr[] => [
   { op: "local.get", index: L_MV },
   { op: "i64.const", value: 1n },
   { op: "i64.sub" },
   { op: "local.get", index: L_MMSHIFT },
   { op: "i64.sub" },
 ];
-const mvPlus2 = (): Instr[] => [{ op: "local.get", index: L_MV }, { op: "i64.const", value: 2n }, { op: "i64.add" }];
+const mvPlus2 = (): NeutralInstr[] => [
+  { op: "local.get", index: L_MV },
+  { op: "i64.const", value: 2n },
+  { op: "i64.add" },
+];
 
-function emitE2NonNegative(resources: RyuDigitsResources): Instr[] {
+function emitE2NonNegative(resources: RyuDigitsResources): NeutralInstr[] {
   const { inverseGlobalIdx: invIdx, tableTypeIdx: arrType, mulShift: mulShiftIdx } = resources;
   return [
     // q = log10Pow2(e2) - (e2 > 3 ? 1 : 0)
@@ -241,7 +245,7 @@ function emitE2NonNegative(resources: RyuDigitsResources): Instr[] {
   ];
 }
 
-function emitE2Negative(resources: RyuDigitsResources): Instr[] {
+function emitE2Negative(resources: RyuDigitsResources): NeutralInstr[] {
   const { powersGlobalIdx: powIdx, tableTypeIdx: arrType, mulShift: mulShiftIdx } = resources;
   return [
     // q = log10Pow5(-e2) - (-e2 > 1 ? 1 : 0)
@@ -331,7 +335,7 @@ function emitE2Negative(resources: RyuDigitsResources): Instr[] {
   ];
 }
 
-function emitCommonPath(): Instr[] {
+function emitCommonPath(): NeutralInstr[] {
   return [
     {
       op: "block",
@@ -392,7 +396,7 @@ function emitCommonPath(): Instr[] {
   ];
 }
 
-function emitSlowPath(): Instr[] {
+function emitSlowPath(): NeutralInstr[] {
   return [
     // loop 1: while (vp/10 > vm/10)
     {
@@ -548,7 +552,7 @@ function emitSlowPath(): Instr[] {
 }
 
 export function buildRyuDigitsBody(resources: RyuDigitsResources): NativeRyuBody {
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     // bits = reinterpret(value)
     { op: "local.get", index: P_VALUE },
     { op: "i64.reinterpret_f64" },

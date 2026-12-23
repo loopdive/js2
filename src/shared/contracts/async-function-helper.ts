@@ -19,3 +19,10 @@ export const IR_DYN_ASYNC_GENERATOR_FUNCTION = "__ir_dyn_async_generator_functio
 
 /** (#8368) `IR_DYN_ASYNC_FUNCTION(function)` gives a new async function object %AsyncFunction.prototype%. */
 export const IR_DYN_ASYNC_FUNCTION = "__ir_dyn_async_function";
+
+/**
+ * (#8722) `IR_DYN_ASYNC_OUTCOME(promise)` ends a program whose entry module awaits, once no job is left: it throws the
+ * reason of a rejected evaluation promise, which no code of the program can observe any more, and an Error for a promise
+ * that is still pending, which no job is left to settle.
+ */
+export const IR_DYN_ASYNC_OUTCOME = "__ir_dyn_async_outcome";

@@ -21,9 +21,9 @@
  * question that does not need one:
  *
  * 1. **`__str_equals` flattens BOTH operands before it looks at either.**
- *    Its params are `ref $AnyString` and its body is built through
- *    `wrapBodyWithFlatten(body, [0, 1])`, which prepends the guarded flatten
- *    preamble to the TOP of the function — ahead of the `ref.eq` identity
+ *    Its params are `ref $AnyString`, and without the flag
+ *    `buildStringEqualityDefinition` puts the guarded flatten preamble at the
+ *    TOP of the function — ahead of the `ref.eq` identity
  *    check, ahead of the length compare, and ahead of the hash fast-reject.
  *    None of those three needs a flat buffer:
  *      - identity is `ref.eq` on the operands as given;
@@ -48,7 +48,7 @@
  *
  * ## Why the caller-side flatten before a self-flattening helper is redundant
  *
- * `wrapBodyWithFlatten` gives `__str_equals`, `__str_charAt`, `__str_slice`,
+ * The shared builders and `wrapBodyWithFlatten` give `__str_equals`, `__str_charAt`, `__str_slice`,
  * `__str_substring`, `__str_substr`, `__str_compare`, `__str_indexOf`,
  * `__str_split`, `__str_replace` (and their siblings) a guarded flatten
  * preamble on their own string params. A `call $__str_flatten` at the call
@@ -78,7 +78,7 @@ export function lazyStrFlattenEnabled(): boolean {
  * The `call $__str_flatten` for a call site whose IMMEDIATE callee already
  * flattens that parameter — empty under the flag, unchanged without it.
  *
- * Self-flattening (built through `wrapBodyWithFlatten`, so safe to elide):
+ * Self-flattening (the helper flattens its own params, so safe to elide):
  * `__str_equals`, `__str_compare`, `__str_charAt`, `__str_charAt_cp`,
  * `__str_slice`, `__str_substring`, `__str_substr`, `__str_indexOf`,
  * `__str_lastIndexOf`, `__str_includes`, `__str_split`,
@@ -101,43 +101,4 @@ export function lazyStrFlattenEnabled(): boolean {
  */
 export function redundantFlattenCall(flattenIdx: number): Instr[] {
   return lazyStrFlattenEnabled() ? [] : [{ op: "call", funcIdx: flattenIdx }];
-}
-
-/**
- * The guarded flatten preamble `wrapBodyWithFlatten` prepends, reproduced
- * **byte-for-byte** so a helper can splice it at a LATER point in its own body
- * instead. Empty when `enabled` is false, in which case the caller keeps
- * passing its param indices to `wrapBodyWithFlatten` and nothing moves.
- *
- * The relocation is the whole point: identical instructions, different
- * position, so the ON/OFF difference is WHERE the materialization happens and
- * never WHAT it computes. Splice it immediately before the first read of
- * `off`/`data` — every check above that point (`ref.eq` identity, the
- * `$AnyString` length compare, the `$HashedString` hash reject) is answerable
- * on a rope, and is exactly what the top-of-function placement was preventing.
- *
- * `getFlattenIdx` is a thunk because `__str_flatten` is registered mid-sequence
- * by `ensureNativeStringHelpers`; reading it eagerly can bake a stale index.
- */
-export function relocatedFlattenPreamble(
-  enabled: boolean,
-  strTypeIdx: number,
-  getFlattenIdx: () => number,
-  paramIndices: readonly number[],
-): Instr[] {
-  if (!enabled) return [];
-  return paramIndices.flatMap<Instr>((index) => [
-    { op: "local.get", index },
-    { op: "ref.test", typeIdx: strTypeIdx },
-    { op: "i32.eqz" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index },
-        { op: "call", funcIdx: getFlattenIdx() },
-        { op: "local.set", index },
-      ],
-    },
-  ]);
 }

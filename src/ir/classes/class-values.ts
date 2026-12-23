@@ -1,19 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7840) A class as a value on the Prepared path: ClassDefinitionEvaluation (§15.7.14) of a class whose definition
- * evaluates nothing. Select keeps the rest out: #7488's refusal what the definition would run, and
- * `prepared-class-refusals.ts` the members and uses this step does not take.
+ * (#7840) A class as a value on the Prepared path: ClassDefinitionEvaluation (§15.7.14), with (#8159) the computed keys,
+ * (#8167) the heritage and (#8336) the static fields it evaluates. Select keeps the rest out
+ * (`prepared-class-refusals.ts`): code of a definition no lowering takes, and members and uses the path does not have.
  *
  * The class is a function object with an ordinary prototype, not the ordinary pipeline's class struct (`IrClassShape`,
  * `_new` / `_init`): its constructor is the function object of the class (`emitSourceCallableObject`, the class kind
- * of `emitFunctionObjectInit`: a non-writable `prototype`) over its constructor unit, and each method or (#7961)
- * accessor is one over its own unit, defined on that prototype or, when static, on the constructor (§15.4.5
- * MethodDefinitionEvaluation). Every member unit has the all-dynamic contract, since only the dispatcher calls it,
- * which also installs its receiver (`this`): no call is planned to a member unit directly
- * (`program-source-direct-calls.ts` plans calls of function declarations only).
+ * of `emitFunctionObjectInit`: a non-writable `prototype`) over its constructor's code, and each method or (#7961)
+ * accessor is one over its own, defined on that prototype or, when static, on the constructor (§15.4.5
+ * MethodDefinitionEvaluation). A member's code has the all-dynamic contract ({@link classMemberContract}), since only
+ * its function object's trampoline calls it, under the receiver (`this`) the dispatcher installed.
+ *
+ * (#8329) That code is a unit of the inventory for a top-level class declaration alone, whose bindings are all module
+ * globals. Any other class's is a closure of the code that evaluates the definition (`ClassValueHost.memberClosure`),
+ * so a member reads the bindings around its class as a function expression does, and each evaluation of the
+ * definition makes its own. The class's name (§15.7.14 steps 2–4) is then a binding its members capture, initialized
+ * last.
  */
 import { ts } from "../../ts-api.js";
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { propertyKeyFunctionName } from "../../shared/named-evaluation.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
@@ -23,25 +27,40 @@ import { isClassFrameMethod } from "../async/generator-selection.js";
 import {
   emitSourceCallableObject,
   type FunctionValueHost,
+  type SourceCallableCaptures,
   type SourceCallableUnit,
 } from "../functions/function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
-import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { irDynamic, irVal, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
 import type { DynamicPatternHost } from "../dynamic/dynamic-binding-pattern.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+import { objectStaticHelper } from "../program/dynamic-object-statics.js";
 import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
-import { emitComputedElementKey } from "../objects/element-key.js";
-import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
+import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
+import { emitRecord, setRecordSlot } from "../objects/realm-record.js";
+import { instanceInitializerName, runInitializer, type ClassInitializer } from "./class-initializer-units.js";
+import { classRecordContract, holdsClassRecord, keepClassOfRecord, takesClassRecord } from "./class-record.js";
+import { DERIVED_FRAME, derivedConstructorContract } from "./derived-constructors.js";
+import { privateMethodSlot } from "./private-elements.js";
+import {
+  classHeritage,
+  evaluatedFieldKey,
+  evaluatedKey,
+  findConstructorImplementation,
+  isDerivedConstructor,
+  isPrivateMethod,
+  isStaticElement,
+  isTopLevelClass,
+  runsInitializer,
+} from "../../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
-const EXTERNAL = irVal({ kind: "externref" });
-const NUMBER = irVal({ kind: "f64" });
 const BOOLEAN = irVal({ kind: "i32", boolean: true });
 
 /**
- * A class member whose code is a unit of its own here: a method, an accessor or the constructor, with a body. The
- * other members with code (field initializers, static blocks) are refused at select until their own step.
+ * A class member whose code is a unit of its own here: a method, an accessor or the constructor, with a body. (#8336)
+ * The fields of a class share its initializer units (`class-initializers.ts`); a static block is refused at select.
  */
 export type ClassMemberDeclaration = ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration;
 
@@ -52,6 +71,14 @@ export function isClassMemberDeclaration(node: ts.Node | undefined): node is Cla
     node.body !== undefined &&
     ts.isClassLike(node.parent)
   );
+}
+
+/**
+ * (#8329) A member whose code is a closure of the code that evaluates its class: any but a top-level class
+ * declaration's, which is a unit (the inventory's rule, `liftClassMethods`).
+ */
+export function isMemberClosure(node: ts.Node): node is ClassMemberDeclaration {
+  return isClassMemberDeclaration(node) && !isTopLevelClass(node.parent);
 }
 
 /**
@@ -72,6 +99,7 @@ export function classMemberContract(member: ClassMemberDeclaration, lane: boolea
     returnType: result ? DYNAMIC : null,
     ...newTargetContract(member, lane),
     ...derivedConstructorContract(member),
+    ...classRecordContract(member, lane),
     ...(framed && { leadingFunctionObject: true as const }),
   };
 }
@@ -84,6 +112,14 @@ export interface ClassValueResolver {
 
 /** The slice of the lowering context a class value is made in: (#8159) its computed keys lower in the class's scope. */
 export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHost<unknown>, "lowerDynamic"> {
+  /** (#8329) A closure of `member`'s code over the bindings in scope, with `signature`. */
+  memberClosure(member: ClassMemberDeclaration, signature: IrClosureSignature): IrValueId;
+  /** (#8329) A host over a scope of its own, inside this one. */
+  classScope(): ClassValueHost;
+  /** (#8329) Binds `name` in scope to `value`, a cell of a dynamic value or (#8336) an instance initializer. */
+  bindLocal(name: string, value: IrValueId): void;
+  /** (#8336) The closure of an initializer of a nested class over the bindings in scope, as a callable. */
+  initializerClosure(initializer: ClassInitializer): IrValueId;
   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> &
     ClassValueResolver &
     LaneResolver & {
@@ -92,56 +128,143 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
 }
 
 /**
- * The class's value: (#8167) its heritage first, then its constructor's function object (holding the heritage, which a
+ * A class's or an element's callable and what its trampoline holds: (#8329) where its code is no unit, the closure of
+ * that code, which has the contract a unit would have and always a result (a closure that returns none answers
+ * `undefined`).
+ */
+function sourceCallable(
+  cx: ClassValueHost,
+  declaration: ts.ClassLikeDeclaration | ClassElementDeclaration,
+  held?: SourceCallableCaptures,
+) {
+  const callable = cx.resolver!.sourceCallableUnit!(declaration);
+  const member = ts.isClassLike(declaration) ? findConstructorImplementation(declaration) : declaration;
+  if (callable.unit || !isClassMemberDeclaration(member)) return { callable, captures: held };
+  const contract = { ...classMemberContract(member, true), returnType: DYNAMIC };
+  const signature = { params: closureParameters(contract), returnType: DYNAMIC };
+  // A trampoline's captures are carriers: the closure is held as the callable it is.
+  const code = cx.builder.emitCallablePack(cx.memberClosure(member, signature), signature);
+  return { callable: { ...callable, contract }, captures: { ...held, code } };
+}
+
+/** The parameters of a member closure: its contract's leading ones, in `leadingEnvironment`'s order, then its own. */
+function closureParameters(contract: IrDirectCallSignature): IrType[] {
+  return [
+    ...(contract.leadingNewTarget ? [DYNAMIC] : []),
+    ...(contract.leadingDerivedFrame ? DERIVED_FRAME : []),
+    ...(contract.leadingClassRecord ? [DYNAMIC] : []),
+    ...(contract.leadingFunctionObject ? [DYNAMIC] : []),
+    ...contract.params,
+  ];
+}
+
+/** (#8336) The closure of a nested class's initializer (`emitInitializerClosure`), where it has something to run. */
+const initializerClosure = (cx: ClassValueHost, initializer: ClassInitializer): IrValueId | undefined =>
+  isTopLevelClass(initializer.node) || !runsInitializer(initializer.node, initializer.placement)
+    ? undefined
+    : cx.initializerClosure(initializer);
+
+/**
+ * (#8336) The instance initializer a nested class's trampoline holds. An explicit derived constructor runs it itself,
+ * where `super(…)` returns, so its closure captures it from the scope instead.
+ */
+function instanceInitializer(cx: ClassValueHost, node: ts.ClassLikeDeclaration): IrValueId | undefined {
+  const closure = initializerClosure(cx, { node, placement: "instance" });
+  const explicit = findConstructorImplementation(node);
+  if (closure === undefined || !explicit || !isDerivedConstructor(explicit)) return closure;
+  cx.bindLocal(instanceInitializerName(node), closure);
+  return undefined;
+}
+
+/**
+ * The class's value (ClassDefinitionEvaluation, §15.7.14). (#8329) A class expression's name is bound in a scope of
+ * the class's own (steps 2–4), initialized with the value.
+ */
+export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
+  if (!ts.isClassExpression(node) || !node.name) return defineClass(cx, node, name);
+  return defineNamedClass(cx.classScope(), node, name);
+}
+
+/**
+ * (#8329) The value of a class whose name is a binding of `cx`'s scope: a cell its member closures capture before
+ * the definition, which initializes it.
+ */
+function defineNamedClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
+  const cell = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), DYNAMIC);
+  cx.bindLocal(node.name!.text, cell);
+  return defineClass(cx, node, name, (value) => cx.builder.emitRefCellSet(cell, value));
+}
+
+/**
+ * (#8167) The class's heritage first, then its constructor's function object (holding the heritage, which a
  * derived constructor's `super` reads) and the checks and links of its heritage (`__ir_class_heritage`): its
  * `prototype`'s and its constructor's [[Prototype]]; then each method and accessor in source order, on its
  * `prototype` or, when static, on the constructor itself (§15.7.14 steps 8, 13 and 29, ClassElementEvaluation of each
- * element).
+ * element). (#8356) A field's computed key is evaluated in that order too and kept in the class's record
+ * (`class-record.ts`), a fresh one for each evaluation of the class; (#8385) so is the function object of a private
+ * method or accessor, which is no property of either home. (#8336) The static initializer unit defines the static
+ * elements after every element (step 31), once `initializeBinding` has initialized the class's name binding, which an
+ * initializer may read (step 27).
  */
-export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
-  const unitOf = cx.resolver!.sourceCallableUnit!;
+function defineClass(
+  cx: ClassValueHost,
+  node: ts.ClassLikeDeclaration,
+  name?: IrValueId,
+  initializeBinding?: (classValue: IrValueId) => void,
+): IrValueId {
   const b = cx.builder;
   const heritageExpression = classHeritage(node);
   const heritage = heritageExpression && cx.lowerDynamic(heritageExpression);
-  const classValue = emitSourceCallableObject(cx, unitOf(node), name, heritage);
-  const elements = node.members.filter(
-    (member): member is ClassElementDeclaration =>
-      isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member),
-  );
-  const isStatic = (member: ts.ClassElement) => (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
+  const record = holdsClassRecord(node) ? emitRecord(b) : undefined;
+  const own = sourceCallable(cx, node, { heritage, record, initializer: instanceInitializer(cx, node) });
+  const classValue = emitSourceCallableObject(cx, own.callable, name, own.captures);
+  if (record !== undefined) keepClassOfRecord(b, node, record, classValue);
+  const elements = node.members.filter(isClassElement).filter((member) => !isPrivateMethod(member));
+  // A value id of 0 is a value: the first one a module-init chunk makes.
+  const derived = heritage !== undefined;
   const homes = {
-    constructor: elements.some(isStatic) || heritage ? b.emitCoerceToExternref(classValue) : undefined,
+    constructor: elements.some(isStaticElement) || derived ? b.emitCoerceToExternref(classValue) : undefined,
     prototype:
-      elements.every(isStatic) && !heritage
+      elements.every(isStaticElement) && !derived
         ? undefined
         : b.emitCoerceToExternref(
             b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
           ),
   };
-  if (heritage)
+  if (derived)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
-  for (const member of elements) {
-    const home = homes[isStatic(member) ? "constructor" : "prototype"]!;
+  for (const member of node.members) {
+    const fieldKey = record !== undefined && evaluatedFieldKey(member);
+    if (fieldKey) setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(cx, fieldKey));
+    if (!isClassElement(member)) continue;
+    const functionObject = (functionName?: IrValueId) => {
+      const element = sourceCallable(cx, member, takesClassRecord(member, true) ? { record } : undefined);
+      return emitSourceCallableObject(cx, element.callable, functionName, element.captures);
+    };
+    if (record !== undefined && isPrivateMethod(member)) {
+      setRecordSlot(b, record, privateMethodSlot(member), functionObject());
+      continue;
+    }
+    const home = homes[isStaticElement(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
     const key = elementKey(cx, member);
-    defineElement(b, home, key.value, field, emitSourceCallableObject(cx, unitOf(member), key.functionName));
+    const callable = functionObject(key.functionName);
+    defineElement(b, home, key.value, { field, value: callable, enumerable: false });
   }
+  initializeBinding?.(classValue);
+  const initializer = own.callable.initializers?.static ?? initializerClosure(cx, { node, placement: "static" });
+  if (initializer !== undefined) runInitializer(b, initializer, classValue, record);
   return classValue;
 }
 
+/** The slot of a class's record that holds `field`'s key: the field's position among the class's elements. */
+export const fieldKeySlot = (node: ts.ClassLikeDeclaration, field: ts.ClassElement): string =>
+  String(node.members.indexOf(field));
+
 type ClassElementDeclaration = Exclude<ClassMemberDeclaration, ts.ConstructorDeclaration>;
 
-/**
- * The expression a computed key evaluates; none for a key that evaluates nothing: a name, or a computed string or
- * numeric literal. Syntactic on purpose: `[('x')]` and `[-1]` are evaluated as any other expression.
- */
-export function evaluatedKey(name: ts.PropertyName): ts.Expression | undefined {
-  if (!ts.isComputedPropertyName(name)) return undefined;
-  const { expression } = name;
-  const literal =
-    ts.isStringLiteral(expression) || ts.isNumericLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression);
-  return literal ? undefined : expression;
-}
+const isClassElement = (member: ts.ClassElement): member is ClassElementDeclaration =>
+  isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member);
 
 /**
  * An element's property key, as the realm's define takes it, and (#8159) for a computed key the key's part of the name
@@ -154,54 +277,75 @@ function elementKey(
   cx: ClassValueHost,
   member: ClassElementDeclaration,
 ): { readonly value: IrValueId; readonly functionName?: IrValueId } {
-  const b = cx.builder;
   const computed = evaluatedKey(member.name);
-  if (!computed) return { value: text(b, propertyKeyFunctionName(member.name)!) };
+  if (!computed) return { value: literalNameKey(cx.builder, member.name) };
   return emitComputedElementKey(cx, computed, true);
 }
 
-const text = (b: IrFunctionBuilder, value: string) => b.emitCoerceToExternref(b.emitStringConst(value));
+/** The property key of a name that evaluates nothing ({@link evaluatedKey}): its text. */
+export const literalNameKey = (b: IrFunctionBuilder, name: ts.PropertyName) => text(b, propertyKeyFunctionName(name)!);
+
+const text = (b: IrFunctionBuilder, value: string) =>
+  b.emitCoerceToExternref(b.emitBox(b.emitStringConst(value), irDynamic(JS_TAG_IDS.String)));
+
+/** A class element's property descriptor: its one function or value, and whether it is enumerable. */
+interface ElementDescriptor {
+  readonly field: "value" | "get" | "set";
+  readonly value: IrValueId;
+  readonly enumerable: boolean;
+}
+
+/** What a class element is defined on: an ordinary object or a function the realm made, or any object. */
+type ElementHome = "ordinary" | "any";
 
 /**
  * DefinePropertyOrThrow(`home`, `key`, descriptor) of a class element (§10.2.8 DefineMethodProperty; §15.4.5 for an
- * accessor): `callable` as the descriptor's `field`, configurable and not enumerable, a method writable. The realm's
- * `define-data` / `define-accessor` take an ordinary object only, and a static element's home is a function object,
- * so both homes go through `descriptor-define`, `Object.defineProperty`'s realm half, which takes either. Its
- * attributes object has no prototype: ToPropertyDescriptor reads nothing the program can add.
+ * accessor; (#8336) §7.3.32 DefineField): `value` as the descriptor's `field`, configurable, a data property writable,
+ * and only a field enumerable. The realm's `define-data` / `define-accessor` take an ordinary object only, and a
+ * static element's home is a function object, so both homes go through `descriptor-define`,
+ * `Object.defineProperty`'s realm half, which takes either. On any other object the define is the whole
+ * `Object.defineProperty`, with its guards and a Proxy's trap. The attributes are a record of the realm
+ * (`realm-record.ts`), without a prototype: ToPropertyDescriptor reads nothing the program can add.
  */
-function defineElement(
+export function defineElement(
   b: IrFunctionBuilder,
   home: IrValueId,
   key: IrValueId,
-  field: "value" | "get" | "set",
-  callable: IrValueId,
+  { field, value, enumerable }: ElementDescriptor,
+  homeKind: ElementHome = "ordinary",
 ): void {
-  const flag = (value: boolean) =>
-    b.emitCoerceToExternref(b.emitBox(b.emitConst({ kind: "bool", value }, BOOLEAN), irDynamic(JS_TAG_IDS.Boolean)));
-  const attributes = b.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], EXTERNAL)!;
-  const attribute = (name: string, value: IrValueId) =>
-    b.emitCall(
-      irIntrinsicFuncRef("js.object.define-data"),
-      [attributes, text(b, name), value, b.emitConst({ kind: "f64", value: FULL_DATA_DESCRIPTOR }, NUMBER)],
-      null,
+  const attributes = emitRecord(b);
+  const flag = (name: string, value: boolean) =>
+    setRecordSlot(
+      b,
+      attributes,
+      name,
+      b.emitBox(b.emitConst({ kind: "bool", value }, BOOLEAN), irDynamic(JS_TAG_IDS.Boolean)),
     );
-  attribute(field, b.emitCoerceToExternref(callable));
-  attribute("enumerable", flag(false));
-  attribute("configurable", flag(true));
-  if (field === "value") attribute("writable", flag(true));
-  b.emitCall(irIntrinsicFuncRef("js.object.descriptor-define"), [home, key, attributes], null);
+  setRecordSlot(b, attributes, field, value);
+  flag("enumerable", enumerable);
+  flag("configurable", true);
+  if (field === "value") flag("writable", true);
+  const args = [home, key, b.emitCoerceToExternref(attributes)];
+  if (homeKind === "ordinary") b.emitCall(irIntrinsicFuncRef("js.object.descriptor-define"), args, null);
+  else b.emitCall(irRuntimeFuncRef(objectStaticHelper("defineProperty")), args, DYNAMIC);
 }
 
 /**
- * A top-level class statement on the Prepared lane (BindingClassDeclarationEvaluation, §15.7.15): the class's value,
- * then the initialization of its binding's home, where a read of the binding has one (`declarationsReadAsValues`).
- * Any other class statement keeps its lowering: off the lane the ordinary pipeline's class arms, on it the refusal of
- * a nested class that takes part in the value path (`prepared-class-refusals.ts`).
+/**
+ * A class statement on the Prepared lane (BindingClassDeclarationEvaluation, §15.7.15): the class's value, then the
+ * initialization of its binding. A top-level statement's is its home, where a read of the binding has one
+ * (`declarationsReadAsValues`); (#8329) a nested statement's is the binding of its block. (#8336) The one binding is
+ * the class's inner name too, so it is initialized before a static field's initializer runs; a definition that such an
+ * initializer aborts leaves it initialized. Off the lane the ordinary pipeline's class arms keep the statement.
  */
 export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassValueHost): boolean {
-  if (!onPreparedDynamicLane(cx.resolver) || !ts.isSourceFile(statement.parent)) return false;
-  const value = emitClassValue(cx, statement);
+  if (!onPreparedDynamicLane(cx.resolver)) return false;
+  if (!ts.isSourceFile(statement.parent)) {
+    defineNamedClass(cx, statement);
+    return true;
+  }
   const home = statement.name && cx.resolver!.resolveModuleBinding?.(statement.name);
-  if (home) cx.builder.emitGlobalSet(home.globalRef, value);
+  defineClass(cx, statement, undefined, (value) => home && cx.builder.emitGlobalSet(home.globalRef, value));
   return true;
 }

@@ -240,7 +240,55 @@ export function hasIsolatedEvalBindings(
   const names = new Set([...locals, ...incoming]);
   if (![...names].every(safeName)) return false;
   for (const name of uninitializedGlobals(entry, closedSites)) names.add(name);
-  return isolatedScript(sourceFile, names, locals, incoming);
+  if (isolatedScript(sourceFile, names, locals, incoming)) return true;
+  return inputNames.length === 0 && isolatedCatchCopy(site, sourceFile);
+}
+
+/** (#8282) A parameterless activation can keep a catch-shadowed Annex B
+ * copy in its own function scope. No other declarations, delete (eval
+ * bindings are deletable), frame inspection or external stores. */
+function isolatedCatchCopy(site: ts.CallExpression, file: ts.SourceFile): boolean {
+  const blocks = annexBBlockFunctions(file);
+  if (
+    !blocks.some(
+      ({ declaration, writesVar }) =>
+        writesVar &&
+        ts.findAncestor(declaration, (node) => {
+          if (!ts.isCatchClause(node)) return false;
+          const param = node.variableDeclaration?.name;
+          return !!param && ts.isIdentifier(param) && param.text === declaration.name.text;
+        }),
+    )
+  )
+    return false;
+  const allowed = new Set<ts.Node>(blocks.map((b) => b.declaration));
+  const unsupported = (node: ts.Node): boolean => {
+    if (ts.isDeleteExpression(node) || ts.isClassLike(node) || ts.isVariableDeclarationList(node)) return true;
+    if (
+      ts.isVariableDeclaration(node) &&
+      (!ts.isCatchClause(node.parent) || !ts.isIdentifier(node.name) || !safeName(node.name.text))
+    )
+      return true;
+    if (
+      ts.isFunctionLike(node) &&
+      (!allowed.has(node) ||
+        node.parameters.length ||
+        !ts.isFunctionDeclaration(node) ||
+        node.modifiers?.length ||
+        node.asteriskToken)
+    )
+      return true;
+    return ts.forEachChild(node, unsupported) === true;
+  };
+  return (
+    !unsupported(file) &&
+    !mayInspectActivation(site.getSourceFile()) &&
+    !mayInspectActivation(file) &&
+    !sourceRunsDynamicCode(file) &&
+    !sourceNamesReflectiveRoute(file) &&
+    !mayWriteGlobalUnseen(file) &&
+    !reachesCallerEnvironment(file, namesBeforeScript(site), new Set())
+  );
 }
 
 /** Reads reached through a computed member or a reflective primitive can recover an active

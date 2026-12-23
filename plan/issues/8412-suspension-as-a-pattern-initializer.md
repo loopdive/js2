@@ -16,12 +16,14 @@ language_feature: generators
 goal: ir-full-coverage
 sprint: current
 related: [8038, 8109, 8333, 8386, 8401]
-# 2026-12-22 (#8412): `lowerBindingPattern` in from-ast.ts, the one entry of a binding pattern, asks the new module.
-loc-budget-allow:
-  - src/ir/from-ast.ts
 ---
 
 # #8412 — names an array pattern binds in a frame
+
+**2026-12-23: cured on main by #8671** (`boundPastIteration`, `dynamic-binding-pattern.ts`), which writes the names to
+slots at the one place a pattern iterates. This issue's own mechanism (`frame-pattern-leaves.ts`) was never merged and is
+dropped; all of its tests, async functions and async generators included, pass with main's. They stay as
+`tests/issue-8412.test.ts`. What follows describes the dropped version.
 
 ## Problem
 

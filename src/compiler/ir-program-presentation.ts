@@ -12,6 +12,7 @@ import {
   valueBindingName,
 } from "../ir/functions/function-declaration-values.js";
 import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
+import { runsInitializer } from "../shared/class-syntax.js";
 import { newTargetParameter } from "../ir/functions/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
@@ -338,6 +339,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   if (
     (options.target === "linear" ? "linear" : "wasmgc") !== backend.backend ||
     (options.moduleName ?? "module") !== backend.moduleName ||
+    (options.exceptionKindExport === true && backend.backend === "wasmgc" && backend.target === "standalone") !==
+      (backend.exceptionKindExport === true) ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||
     (options.deferTopLevelInit === true) !== input.deferTopLevelInit ||
@@ -372,13 +375,14 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       if (!ts.isVariableStatement(statement)) continue;
       // (#7354 G) Only an exported global has a host contract; any other is the IR's own storage (#7188 S1). An
       // `export { name }` of one is refused at the export join, whose witness must have a slot.
-      const exported = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
+      // (#8162) Another source's export is internal linkage, as a function's is.
+      const modified = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
       for (const declaration of statement.declarationList.declarations) {
         if (!ts.isIdentifier(declaration.name)) continue;
         // A Boolean global keeps its own `i32` storage, which no global export presents.
         const kind = primitiveKind(input.checker.getTypeAtLocation(declaration));
         const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
-        if (exported && !slot)
+        if (modified && exportLeavesProgram(declaration, input) && !slot)
           gap(
             "declaration",
             "non-numeric-boundary",
@@ -389,8 +393,12 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       }
     }
     const visit = (node: ts.Node): void => {
-      // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it.
-      if (isClassMemberDeclaration(node))
+      // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it. (#8336) Nor do
+      // the units that define a class's fields, which its own span names.
+      if (
+        isClassMemberDeclaration(node) ||
+        (ts.isClassLike(node) && (runsInitializer(node, "instance") || runsInitializer(node, "static")))
+      )
         declarations.push(
           Object.freeze({ sourceFile: source.fileName, start: node.getStart(source), end: node.end, slots: "none" }),
         );
@@ -509,12 +517,18 @@ function checkAbiExports(
       const declaration = unitId && captures.get(unitId);
       const joins = (slot: PresentationSlot, type: IrType | undefined) =>
         sourceSlotMatches(slot, type) || dynamic(type);
+      // (#8300) A void source result may be carried by one dynamic result, for any primitive-slot callable: the
+      // checker types `return g()` by g's first declaration, void where that one returns nothing, while a call that
+      // reads g's binding (`callReadsBinding`) has a dynamic result.
+      const resultsJoin = (results: readonly PresentationSlot[]) =>
+        results.length === contract.results.length
+          ? results.every((slot, index) => joins(slot, contract.results[index]))
+          : results.length === 0 && contract.results.length === 1 && dynamic(contract.results[0]);
       if (
         declaration?.slots === "primitive" &&
         (contract.params.length !== declaration.params.length ||
-          contract.results.length !== declaration.results.length ||
           declaration.params.some((slot, index) => !joins(slot, contract.params[index])) ||
-          declaration.results.some((slot, index) => !joins(slot, contract.results[index])) ||
+          !resultsJoin(declaration.results) ||
           !promiseContractMatches(declaration, contract.promise))
       )
         gap("abi.callable", "signature-join", "source declaration and prepared callable slots disagree", {
@@ -572,7 +586,10 @@ function checkAbiExports(
         physical.length !== 1 ||
         physical[0]!.desc.kind !== "global" ||
         physical[0]!.desc.index !== slot.index ||
-        !physicalSlotMatches(witnesses[0]!.slot!, global.type, type) ||
+        // (#8569) A binding the checker types a number is exported in the dynamic carrier its reads need.
+        !(dynamic(type)
+          ? global.type.kind === "externref"
+          : physicalSlotMatches(witnesses[0]!.slot!, global.type, type)) ||
         global.mutable !== target.contract.mutable
       )
         gap(
@@ -679,9 +696,9 @@ const asyncDemand = (fn: Pick<PreparedIrFunction, "asyncPlan" | "asyncRuntime">)
   fn.asyncPlan?.kind !== "generator" && Boolean(fn.asyncPlan || fn.asyncRuntime);
 /**
  * The numeric presentation contract. (#7354 R) An authenticated native setup (standalone) owns reference values:
- * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens a data copy and
- * authenticates the post-state, so the emission the receipts check stays the completed one. Answers whether it is
- * needed.
+ * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens the module and,
+ * while the Prepared self-checks are on, authenticates the post-state against a copy, so the emission the receipts check
+ * stays the completed one. Answers whether it is needed.
  */
 function checkResourceDemand(
   program: PreparedIrProgram,
@@ -882,9 +899,23 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   // A Promise-returning source callable crosses only into a JS host, whose presentation lane is parked (#8057).
   if (mixed) gap("runtime", "mixed-projection", "a Promise-returning presentation has no projection on this target");
   const detached = checkResourceDemand(program, emission, capture.backend, gap);
+  if (detached && capture.context.options.standaloneAllocationOwnerExport !== undefined)
+    gap(
+      "options.standaloneAllocationOwnerExport",
+      "allocation-owner-demand",
+      "allocation owner stamping rewrites the types a detached finalization has already planned",
+    );
   const startup = joinStartup(program, emission, capture.input, gap);
   if (!mod.functions.length !== !program.inventory.terminalUnits.length)
     gap("emission", "empty-population", "presentation requires an empty module exactly for an empty script");
+  for (const entry of emittedNativeRealmSlots(emission)?.inspection ?? []) {
+    if (
+      joinedExports.has(entry.name) ||
+      !mod.exports.some((row) => row.name === entry.name && row.desc.kind === "func" && row.desc.index === entry.index)
+    )
+      gap("exports", "unjoined-physical-export", "exception reader export mismatch");
+    else joinedExports.add(entry.name);
+  }
   const physicalExportNames = new Set<string>();
   for (const row of mod.exports) {
     if (row.desc.kind !== "func" && row.desc.kind !== "global") continue;
@@ -983,7 +1014,8 @@ export interface PreparedPresentationFinalizationReceipt {
   readonly kind: "prepared-presentation-finalization";
   readonly phase: "after-reference-widening";
   readonly widenedSlots: number;
-  readonly originalEmissionUnchanged: true;
+  /** `"unchecked"` when the Prepared self-checks were off at presentation, so nothing was observed to compare. */
+  readonly originalEmissionUnchanged: true | "unchecked";
 }
 type DetachedPresentation = Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>;
 const detachedPresentations = new WeakMap<
@@ -1113,7 +1145,9 @@ export function beginPreparedPresentationFinalization(
   const { plan, original } = record;
   for (const row of original) verifyDataObservation(row);
   if (emittedPhysicalSetupPlan(presentation.emission) !== plan) finalizationFailure("invalid-presentation");
-  const outputModule = copyModuleData(releaseOwnedFunctions(presentation.emission.module));
+  const released = releaseOwnedFunctions(presentation.emission.module);
+  // (#8794) The copy keeps the original comparable; without observations of it the finalizers rewrite the module itself.
+  const outputModule = original.length > 0 ? copyModuleData(released) : released;
   const token = Object.freeze({ outputModule });
   finalizations.set(token, {
     presentation,
@@ -1145,7 +1179,7 @@ export function completePreparedPresentationFinalization(
     kind: "prepared-presentation-finalization",
     phase: "after-reference-widening",
     widenedSlots: [...observation.widening.values()].reduce((total, slots) => total + slots.size, 0),
-    originalEmissionUnchanged: true,
+    originalEmissionUnchanged: observation.original.length > 0 ? true : "unchecked",
   });
 }
 

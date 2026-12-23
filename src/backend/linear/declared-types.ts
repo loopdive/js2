@@ -1,0 +1,173 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8381) The declared types of a neutral program as the linear backend sees them: which core Wasm type carries a
+// reference, which `JSValue` tag a record has, and the number that tells its type at run time.
+//
+// A reference that can hold any JavaScript value or object is a NaN-boxed QuickJS `JSValue` in an i64. So is a
+// reference to a string of unknown form, because only the tag tells a rope from a flat string. (#8427) A number and a
+// Boolean have no record: the `JSValue` is all there is. A reference to a record or sequence of one other type is its
+// address in an i32, and a function is its slot in the function table.
+
+import type { ValType } from "../../wasm/model/instructions.js";
+import type { ArrayTypeDef, FuncTypeDef, StructTypeDef, TypeDef } from "../../wasm/model/module-records.js";
+import { NO_OBJECT } from "../../wasm/model/neutral-instructions.js";
+import type { RecordRole } from "../../wasm/model/record-roles.js";
+import { canonicalTypes } from "../../wasm/physical/canonical-types.js";
+import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
+import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
+import { I32, I64 } from "./emit.js";
+
+type Definition = FuncTypeDef | StructTypeDef | ArrayTypeDef;
+
+/** Whether a declared type says that its values are never null. */
+export const isNeverNull = (type: ValType): boolean => type.kind === "ref" || type.kind === "ref_extern";
+export const withoutNull = (type: ValType): ValType => (type.kind === "ref_null" ? { ...type, kind: "ref" } : type);
+export type Primitive = Extract<RecordRole, "number" | "boolean">;
+
+export class DeclaredTypes {
+  readonly #definitions: readonly Definition[];
+  readonly #parents: readonly (number | undefined)[];
+  /** Two declarations of one structure and role are one type and share a canonical number. */
+  readonly #canonical: readonly number[];
+  /**
+   * By canonical number: preorder numbers over the subtype forest, from 1. A type and its subtypes are the interval
+   * `[first, last]`.
+   */
+  readonly #ranges: { first: number; last: number }[] = [];
+
+  constructor(types: readonly TypeDef[]) {
+    const flat = indexPhysicalTypes(types).entries.map((entry) => entry.definition);
+    this.#definitions = flat.map((d) => (d.kind === "sub" ? d.type : d));
+    this.#parents = flat.map((d) => {
+      const parent = d.kind === "sub" ? d.superType : d.kind === "struct" ? d.superTypeIdx : undefined;
+      return parent === null || parent === -1 ? undefined : parent;
+    });
+    const roles = this.#definitions.flatMap((_, type) => {
+      const role = this.role(type);
+      return role ? [[type, role] as const] : [];
+    });
+    this.#canonical = canonicalTypes(types, new Map(), { id: 0 }, new Map(roles));
+    this.#number();
+    const subtype = this.#definitions.findIndex((d, type) => d.kind === "func" && this.#parents[type] !== undefined);
+    if (subtype >= 0) fail(`function type ${subtype} has a supertype`);
+    // Only the tag tells the forms of a string apart, so each form needs a role that gives it one.
+    const formless = this.objects().find((type) => {
+      const parent = this.parent(type);
+      return !this.role(type) && parent !== undefined && this.role(parent) === "string";
+    });
+    if (formless !== undefined) fail(`string type ${formless} has no role`);
+  }
+
+  #number(): void {
+    const children = new Map<number, Set<number>>();
+    const roots = new Set<number>();
+    this.#canonical.forEach((id, type) => {
+      const parent = this.#parents[type];
+      children.set(id, children.get(id) ?? new Set());
+      (parent === undefined ? roots : children.get(this.#canonical[parent]!)!).add(id);
+    });
+    let next = 1;
+    const visit = (id: number): void => {
+      const first = next++;
+      children.get(id)!.forEach(visit);
+      this.#ranges[id] = { first, last: next - 1 };
+    };
+    roots.forEach(visit);
+  }
+
+  /** Every record and sequence type. */
+  objects(): readonly number[] {
+    return [...this.#definitions.keys()].filter((type) => this.definition(type).kind !== "func");
+  }
+  definition(type: number): Definition {
+    return this.#definitions[type]!;
+  }
+  record(type: number): StructTypeDef {
+    const d = this.definition(type);
+    return d.kind === "struct" ? d : fail(`type ${type} is not a record`);
+  }
+  sequence(type: number): ArrayTypeDef {
+    const d = this.definition(type);
+    return d.kind === "array" ? d : fail(`type ${type} is not a sequence`);
+  }
+  /** What an element of the sequence is where nothing says so: null or zero. */
+  defaultElement(type: number): ValType {
+    const { element } = this.sequence(type);
+    return isNeverNull(element)
+      ? fail(`the elements of sequence ${type} are never null, so none is the default`)
+      : element;
+  }
+  signature(type: number): FuncTypeDef {
+    const d = this.definition(type);
+    return d.kind === "func" ? d : fail(`type ${type} is not a function type`);
+  }
+  parent(type: number): number | undefined {
+    return this.#parents[type];
+  }
+  role(type: number): RecordRole | undefined {
+    const d = this.definition(type);
+    return d.kind === "func" ? undefined : d.role;
+  }
+  primitive(type: number): Primitive | undefined {
+    const role = this.role(type);
+    return role === "number" || role === "boolean" ? role : undefined;
+  }
+
+  /** The numbers of `type` and its subtypes; `type` itself has the first. */
+  range(type: number): { readonly first: number; readonly last: number } {
+    return this.#ranges[this.#canonical[type]!]!;
+  }
+  isSubtype(type: number, of: number): boolean {
+    const { first } = this.range(type);
+    const outer = this.range(of);
+    return first >= outer.first && first <= outer.last;
+  }
+
+  /** The `JS_TAG_*` of a boxed reference to `type`, which its nearest ancestor with a role gives it. */
+  tag(type: number): number {
+    for (let at: number | undefined = type; at !== undefined; at = this.parent(at)) {
+      const role = this.role(at);
+      if (role === "flat-string") return JS_TAG.STRING;
+      if (role === "string-rope") return JS_TAG.STRING_ROPE;
+      if (role === "undefined") return JS_TAG.UNDEFINED;
+    }
+    return JS_TAG.MODULE;
+  }
+
+  /** Whether a value of `type` is a whole `JSValue`. */
+  isValue(type: ValType): boolean {
+    switch (type.kind) {
+      case "anyref":
+      case "eqref":
+      case "externref":
+      case "ref_extern":
+        return true;
+      case "ref":
+      case "ref_null":
+        if (type.typeIdx < 0) return type.typeIdx !== NO_OBJECT;
+        return this.role(type.typeIdx) === "string" || this.primitive(type.typeIdx) !== undefined;
+      default:
+        return false;
+    }
+  }
+  /** The core Wasm type of a local, global, parameter or result of `type`. */
+  carrier(type: ValType): ValType {
+    switch (type.kind) {
+      case "i32":
+      case "i64":
+      case "f32":
+      case "f64":
+        return type;
+      case "i8":
+      case "i16":
+      case "v128":
+        return fail(`a value of type ${type.kind} is not supported`);
+      default:
+        return this.isValue(type) ? I64 : I32;
+    }
+  }
+}
+
+function fail(detail: string): never {
+  throw new Error(`linear backend: ${detail}`);
+}

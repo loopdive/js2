@@ -109,7 +109,7 @@ export function reserveFrameResolutionKernel(
   const typeError = fn("isTypeError", [ext], [i32]);
   const cap = {
     capTypeIdx: settle.typeIndex,
-    capMetaTypeIdx: settle.typeIndex,
+    capMetadataId: settle.typeIndex,
     capPromiseFieldIdx: 5,
     guardTypeIdx: guard.typeIndex,
   };
