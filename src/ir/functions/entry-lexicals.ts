@@ -23,6 +23,10 @@ export interface EntryLexical {
 const NONE: ReadonlyMap<LexicalDeclaration, EntryLexical> = new Map();
 const analysed = new WeakMap<LexicalList, ReadonlyMap<LexicalDeclaration, EntryLexical>>();
 
+/** The statements of a Block, or of all clauses of a CaseBlock together. */
+export const listStatements = (list: LexicalList): readonly ts.Statement[] =>
+  ts.isBlock(list) ? list.statements : list.clauses.flatMap((clause) => [...clause.statements]);
+
 /** The list whose entry binds what `statement` declares. */
 export function lexicalListOf(statement: ts.Node | undefined): LexicalList | undefined {
   const parent = statement?.parent;
@@ -86,8 +90,7 @@ function madeAtEntry(
 }
 
 function lexicalNames(list: LexicalList): LexicalDeclaration[] {
-  const statements = ts.isBlock(list) ? list.statements : list.clauses.flatMap((clause) => [...clause.statements]);
-  return statements.flatMap((statement) => {
+  return listStatements(list).flatMap((statement) => {
     if (!ts.isVariableStatement(statement)) return [];
     const kind = statement.declarationList.flags & ts.NodeFlags.BlockScoped;
     if (kind !== ts.NodeFlags.Let && kind !== ts.NodeFlags.Const) return [];

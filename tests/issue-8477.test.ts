@@ -5,7 +5,6 @@
 // as node does.
 import { afterEach, expect, it, vi } from "vitest";
 import { entryLexicals } from "../src/ir/functions/entry-lexicals.js";
-import { requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -64,6 +63,14 @@ agrees(
   "let r = ''; for (let i = 0; i < 2; i++) { function g() { return k; } if (i) continue; let k = 'k'; } try { r += g(); } catch (e) { r += e.name; } return r;",
   "{ function g() { return k; } let k = 1; } return g();",
   "let r = ''; const h = () => k; try { h(); } catch (e) { r = e.name; } let k = 1; return r + h();",
+);
+
+// (#8244) A block that no function names has no entry binding: its own name hides the outer one's storage.
+agrees(
+  "a block's own name beside the outer one",
+  "let k = 1, r = ''; { let k = 2; k += 5; r += k; } k++; return r + k;",
+  "let k = 1, r = ''; { const k = 'in'; r += k; } { function g() { return r; } r += g(); } return r + k;",
+  "let k = 1, r = ''; { let k = 2; { let k = 3; r += k; } r += k; } return r + k;",
 );
 
 agrees(
@@ -146,21 +153,30 @@ it(
 );
 
 it(
-  "refuses by name a generator whose frame would hold such a binding, and an await of such a function's answer",
+  "refuses an await of such a function's answer",
   async () => {
-    const generator = await compileAfterRpc(
-      "function* g() { let k = 1; function read() { return k; } yield read(); }\ng().next();",
-      runnerOptions(),
-    );
-    expect(requiredPreparedAbortBodies(generator)?.map(({ detail }) => detail)).toEqual([
-      expect.stringContaining("its frame cannot hold"),
-    ]);
     const awaiting = await compileAfterRpc(
       "async function u() { let k = 1; function g() { return k; } await g(); }",
       runnerOptions(),
     );
     expect(awaiting.success).toBe(false);
   },
+  SLOW,
+);
+
+it(
+  "a generator's frame keeps such a binding across a yield",
+  () =>
+    printsAsNode(
+      [
+        "function* a() { const g = () => k++; yield 0; let k = 1; yield g(); k += 10; yield g(); yield k; } for (const x of a()) print(x);",
+        "function* b(n) { let k = n; function inc() { return ++k; } yield inc(); yield inc(); }",
+        "const p = b(1), q = b(10); print([p, q, p, q].map((it) => it.next().value).join());",
+        "function* c() { for (let i = 0; i < 2; i++) { let r; try { r = g(); } catch (e) { r = e.name; } yield r; let k = i; function g() { return k; } yield g(); } }",
+        "for (const x of c()) print(x);",
+        "function* d() { const fs = []; for (let i = 0; i < 4; i++) { fs.push(() => i); yield i; i++; } yield fs.map((f) => f()).join(); } for (const x of d()) print(x);",
+      ].join("\n"),
+    ),
   SLOW,
 );
 

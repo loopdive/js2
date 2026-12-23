@@ -95,8 +95,12 @@ After the review of 2026-12-22, on main 7220feebbe merged in:
   (`switch (typeof 1) { case "number": function q() {} }`) has other bytes: the block is entered after the discriminant.
 
 Still refused by name, each also without a hoisted function: a class in a function or block (#7842), a write to a
-`const`, `{ let k; }` below a `k` of the same function, and a
-generator whose frame would hold a cell.
+`const`, and `{ let k; }` below a `k` of the same function where a function names the inner one (#8528).
+
+After the merge of main 0077f74c1a (2026-12-23) a generator's frame holds these cells. Ten programs that keep one across
+a `yield` agree with node, the check for the declaration included. main's own rule for a block's name that hides an outer
+one (#8244) and this entry step run in one place, `enterBlock`: without main's rule, which the merge had dropped without
+a conflict, 48 of 122 programs with a shadowed name were lost.
 
 Tests outside this issue's own file:
 

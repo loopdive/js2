@@ -280,6 +280,7 @@ import {
   readCell,
   writeCell,
 } from "./functions/entry-lexical-cells.js";
+import { listStatements } from "./functions/entry-lexicals.js";
 import { bindIteration, writtenByIteration, type IterationBindings } from "./functions/loop-iteration-bindings.js";
 import * as annexB from "./functions/annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
@@ -2500,6 +2501,12 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
     bindHoistedCell(name, { blockFunction: { scope, ...(varBinding ? { varBinding } : {}) } }, cx);
   }
   assignFunctionValues(declarations, cx);
+}
+
+/** The entry of a block or a case block: the bindings of function code, then a script's block functions. */
+function enterBlock(block: ts.Block | ts.CaseBlock, cx: LowerCtx): void {
+  hoistBlockFunctions(listStatements(block), cx);
+  annexB.instantiateBlockFunctions(block, annexBHost(cx));
 }
 
 function bindHoistedCell(
@@ -5291,9 +5298,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         `ir/from-ast: nested function "${expr.text}" read as a value; only its call is lowered (${cx.funcName})`,
       );
     }
-    // Slice 3 (#1169c): refcell-typed bindings need a deref on read.
-    // The SSA value IS the cell ref; expression-position reads expect
-    // the inner scalar.
+    // (#1169c) The SSA value is the cell's reference; a read wants what the cell holds.
     if (p.type.kind === "boxed") return readCell({ ...p, type: p.type }, expr.text, cx.builder);
     return p.value;
   }
@@ -12478,9 +12483,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
   if (ts.isExportAssignment(stmt)) return void lowerDefaultExport(stmt, cx);
   if (ts.isBlock(stmt)) {
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
-    hoistBlockFunctions(stmt.statements, childCx);
-    annexB.instantiateBlockFunctions(stmt, annexBHost(childCx));
-    lowerBodyStatements(stmt.statements, childCx);
+    lowerScopedBlock(stmt.statements, childCx, (_, blockCx) => enterBlock(stmt, blockCx), lowerBodyStatements);
     joinScopeStringEncodingFacts(cx.scope, [childCx.scope]);
     return;
   }
@@ -12884,11 +12887,7 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
   };
   const enterCaseBlock = (): void => {
     for (const [name, binding] of cx.scope) switchCx.scope.set(name, binding);
-    hoistBlockFunctions(
-      clauses.flatMap((clause) => [...clause.statements]),
-      switchCx,
-    );
-    annexB.instantiateBlockFunctions(stmt.caseBlock, annexBHost(switchCx));
+    enterBlock(stmt.caseBlock, switchCx);
   };
   const { disc: discRaw, byIndex } = switchDiscriminant(
     stmt,
