@@ -47,6 +47,11 @@ compiles today never comes there, so none can change.
 - It does not start where the checker loses track of a store: in another
   function, in a `finally`, inside a destructuring pattern, through the global
   object, in a file with `eval`, `Function` or `with`, or for an exported variable.
+- The checker is wrong in two more places. It takes a named or generator function
+  that is called at once for code that runs there and only there, so a function may
+  read a split variable only after its last store. And it takes a `switch` whose
+  cases cover the operand's type for complete, so the copy it is asked about has an
+  empty `default` in every `switch`.
 - `src/checker/js-variable-split.ts` edits the parsed tree, not the text, so that
   positions, source maps and `Function.prototype.toString` stay.
 - It reuses `identifierWritesOf` for what a store is, `identifierWriteFact` for
@@ -68,7 +73,8 @@ some of them wrong. With a variable per type there is no such slot.
 
 ## Not covered
 
-Still a type error, with the errors of main:
+Still a type error, with the errors of main (a program that passes the type gate
+and then fails in codegen has codegen's error, as its hand-split form has):
 
 - A read that may see either type: `if (c) y = "a"; return y;`.
 - A variable that one function declares and another stores, or reads before the
@@ -87,5 +93,3 @@ An accepted program can meet a defect that ordinary variables and values have on
 main: `[3, true]` holds `1` for `true`, `new Set("ab").size` is `0`, `h("one")` for
 `function h(p = 2)` answers `NaN`, `new Map([["b", 1]]).get("b")` is wrong, and for
 `let v = "q"; v = "xy";` so are `f(...v)`, `const { [0]: c } = v` and `o[v] += 2`.
-One more follows from TypeScript: it takes a `switch` over `true` and `false` for
-exhaustive even where the value is an array element that does not exist.

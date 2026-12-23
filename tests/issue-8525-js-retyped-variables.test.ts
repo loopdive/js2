@@ -64,6 +64,15 @@ const FLOWS: [use: string, expected: string][] = [
   [`y = true; console.log(y == 1, y?.toString());`, "true true"],
   [`function f() { let v = "q"; v = 7; const { length } = "ab"; return { v: v, length }; } console.log(f().v);`, "7"],
   [`const { length } = y; const o = { y }; console.log(length, o.y);`, "3 one"],
+  [`{ let y\\u0024string = "own"; console.log(y, y\\u0024string); }`, "one own"],
+  [`(function () { console.log([y][0]); })(); { let v = 1; v = y; const g = () => v; console.log(g()); }`, "one\none"],
+  [`const fs = []; for (const i of [0, 1]) { let k = 1; k = "k" + i; fs.push(() => k); } console.log(fs[0]());`, "k0"],
+  [
+    `const o = {}; o[Symbol.iterator] = function () { this.i = 0; }; class A { static { o[y] = 1; } } console.log(y);`,
+    "one",
+  ],
+  [`console.log((() => y)()); y = 3; console.log(((() => y + 1))());`, "one\n4"],
+  [`switch (y) { case "one": y = 5; break; default: y = 6; } console.log(y + 1);`, "6"],
   [`const y$string = "own"; console.log(y, y$string);`, "one own"],
   [`{ let y = 2; y = "in"; console.log(y); } console.log(y);`, "in\none"],
   [`function f() { let v = 1; v = "a"; return v; } console.log(String(f).includes("v$"));`, "false"],
@@ -110,6 +119,36 @@ const STILL_REJECTED: [what: string, source: string, options: { fileName: string
   ["a global stored by Object.assign", `var x = 1; x = "s"; Object.assign(globalThis, { x: 5 }); console.log(x);`, JS],
   ["a global stored through this", `var x = 1; x = "s"; this.x = 5; console.log([x][0]);`, JS],
   ["a global stored by indirect eval", `var x = 1; x = "s"; (0, eval)("x = 5"); console.log([x][0]);`, JS],
+  [
+    "a read by a function that runs again after a store",
+    `let x = 1; x = "s"; const f = (function g() { console.log(x); return g; })(); x = 7; f();`,
+    JS,
+  ],
+  [
+    "a read by an async function that goes on after a store",
+    `let x = 1; x = "s"; (async () => { await null; console.log(x); })(); x = 2;`,
+    JS,
+  ],
+  [
+    "a read by a generator that runs after a store",
+    `let x = 1; x = "s"; const it = (function* () { yield x; })(); x = 2; console.log(it.next().value);`,
+    JS,
+  ],
+  [
+    "a read by a function that a loop makes before a store",
+    `let x = 1; for (const i of [0, 1]) { x = i; x = "s" + i; (function () { console.log(x); })(); }`,
+    JS,
+  ],
+  [
+    "a switch whose cases TypeScript takes for complete",
+    `let d = false; function f() { d = true; } f(); let x = 1; switch (d) { case false: x = "s"; break; } console.log(x);`,
+    JS,
+  ],
+  [
+    "an error beside a computed member",
+    `const o = {}; o[Symbol.iterator] = function () { this.i = 0; }; let z = 1; z = {};`,
+    JS,
+  ],
   ["a global read through globalThis", `var x = 1; x = "s"; console.log(globalThis.x);`, JS],
   ["a shorthand target with a default", `let x = 1; ({ x = "d" } = {}); console.log([x][0]);`, JS],
   [

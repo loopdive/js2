@@ -1904,7 +1904,8 @@ function compileSingleSource(
 
   // In JS mode, check for untyped parameters and add helpful warnings
   if (isJsMode) {
-    errors.push(...checkJsTypeCoverage(ast));
+    const typeWarnings = checkJsTypeCoverage(ast);
+    errors.push(...typeWarnings);
   }
 
   // TS diagnostics that the wasm codegen can handle gracefully —

@@ -4,9 +4,10 @@
  *
  * The checker takes such a variable's type from its initializer and reports every other store as an error, which
  * rejects the program. The program states no such type. So for a rejected file the types each variable holds are
- * declared as a union, and the checker is asked which one the variable has at each read and store. Where it always
- * knows, the variable is split into one per type (`x`, `x$string`): a read finds the last store, because that store
- * had the read's type. Codegen so meets ordinary variables of one type only.
+ * declared as a union, and the checker is asked which one the variable has at each read and store. A variable whose
+ * type is certain everywhere is split into one per type (`x`, `x$string`): a read finds the last store, because that
+ * store had the read's type. Codegen so meets ordinary variables of one type only. This module also decides where the
+ * checker's answer is not certain, because it does not see a store or takes a path for impossible that is not.
  */
 import { ts, forEachChild } from "../ts-api.js";
 import type { TypedAST } from "./index.js";
@@ -19,7 +20,9 @@ import {
   type Split,
   splitVariables,
   WITHDRAWN,
+  withDefaultClauses,
 } from "./js-variable-split.js";
+import { programTypeChecker } from "./program-type-checker.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { aliasedSymbol } from "../shared/aliased-symbol.js";
 import {
@@ -127,9 +130,7 @@ function readsGlobalMember(file: ts.SourceFile, name: string): boolean {
         object.kind === ts.SyntaxKind.ThisKeyword ||
         (ts.isIdentifier(object) && mayReadGlobalBindingWriter(object.text));
       const member = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
-      const isSpelled = ts.isIdentifier(member)
-        ? member.parent === node && ts.isPropertyAccessExpression(node)
-        : ts.isStringLiteralLike(member);
+      const isSpelled = ts.isPropertyAccessExpression(node) || ts.isStringLiteralLike(member);
       if (isGlobal && (!isSpelled || (member as ts.Identifier | ts.StringLiteralLike).text === name)) return true;
     }
     return forEachChild(node, reads);
@@ -206,6 +207,37 @@ function typeAt(oracle: TypeOracle, node: ts.Identifier, writes: readonly Identi
   return types.every((type) => type?.length && type.every((part) => part === first)) ? first : undefined;
 }
 
+/** The end of what may run `store`, a store into `variable`, after code that follows it: a loop around it repeats it. */
+function endOfStore(store: ts.Node, variable: ts.VariableDeclaration): number {
+  const { parent: list } = variable;
+  const isFresh = (loop: ts.Node): boolean =>
+    (list.flags & ts.NodeFlags.BlockScoped) !== 0 && loop.pos <= variable.pos && variable.end <= loop.end;
+  let { end } = store;
+  for (let node = store.parent; node && !ts.isFunctionLike(node); node = node.parent) {
+    // A loop with the variable in its body makes a new one each time.
+    if (ts.isIterationStatement(node, false) && (node === list.parent || !isFresh(node))) end = node.end;
+  }
+  return end;
+}
+
+/** Whether `runner` runs once, where it stands: a called arrow function, which nothing can name to call it again. */
+function runsInPlace(runner: ts.Node): boolean {
+  if (!ts.isArrowFunction(runner) || ts.getCombinedModifierFlags(runner) & ts.ModifierFlags.Async) return false;
+  let { parent } = runner;
+  while (ts.isParenthesizedExpression(parent)) ({ parent } = parent);
+  return ts.isCallExpression(parent) && skipOuterExpressions(parent.expression) === runner;
+}
+
+/** Where the function that reads `variable` at `node` starts, if it may run later than where it stands. */
+function startOfReader(node: ts.Node, variable: ts.VariableDeclaration): number | undefined {
+  const owner = runnerOf(variable);
+  let reader: ts.Node | undefined;
+  for (let runner = runnerOf(node); runner && runner !== owner; runner = runnerOf(runner)) {
+    if (!runsInPlace(runner)) reader = runner;
+  }
+  return reader?.getStart();
+}
+
 /** The type at each name of a declared variable of `file`, by the name's end, and the variables it is uncertain for. */
 function typesOfNames(file: ts.SourceFile, checker: ts.TypeChecker, declared: Declared) {
   const oracle = checkerOracleOf(checker);
@@ -213,6 +245,8 @@ function typesOfNames(file: ts.SourceFile, checker: ts.TypeChecker, declared: De
   const uncertain: Declared = new Map();
   const writes = new Map<ts.Identifier, IdentifierWrite[]>();
   const addWrite = (write: IdentifierWrite) => writes.set(write.target, [...(writes.get(write.target) ?? []), write]);
+  const lastStores = new Map<ts.VariableDeclaration, number>();
+  const readers: [variable: ts.VariableDeclaration, start: number][] = [];
   const visit = (node: ts.Node): void => {
     identifierWritesOf(node).forEach(addWrite);
     if (ts.isVariableDeclaration(node) && declared.has(node) && !writes.has(node.name as ts.Identifier)) {
@@ -224,11 +258,20 @@ function typesOfNames(file: ts.SourceFile, checker: ts.TypeChecker, declared: De
         const type = typeAt(oracle, node, writes.get(node) ?? []);
         if (type) types.set(node.end, type);
         else uncertain.set(variable, WITHDRAWN);
+        const reader = startOfReader(node, variable);
+        if (reader !== undefined) readers.push([variable, reader]);
+        if (writes.has(node)) {
+          lastStores.set(variable, Math.max(lastStores.get(variable) ?? 0, endOfStore(node, variable)));
+        }
       }
     }
     forEachChild(node, visit);
   };
   visit(file);
+  // Another function may run at any time after it is made, and again: it must not start before the last store.
+  for (const [variable, start] of readers) {
+    if (start < lastStores.get(variable)!) uncertain.set(variable, WITHDRAWN);
+  }
   return { types, uncertain };
 }
 
@@ -241,6 +284,12 @@ function splitOf(
 ): Split {
   const names = new Map<number, string>();
   const variables = new Map<number, Map<string, Primitive>>();
+  const taken = new Set<string>();
+  const collect = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) taken.add(node.text);
+    forEachChild(node, collect);
+  };
+  collect(file);
   const visit = (node: ts.Node): void => {
     const type = ts.isIdentifier(node) ? types.get(node.end) : undefined;
     if (type) {
@@ -248,7 +297,7 @@ function splitOf(
       const { end } = inferredVariable(checker, declared, identifier)!.name;
       if (type !== types.get(end)) {
         let name = `${identifier.text}$${type}`;
-        while (file.text.includes(name)) name += "$";
+        while (taken.has(name)) name += "$";
         names.set(node.end, name);
         variables.set(end, (variables.get(end) ?? new Map<string, Primitive>()).set(name, type));
       }
@@ -283,14 +332,14 @@ export function withSplitVariables(ast: TypedAST, isAccepted: (ast: TypedAST) =>
   if (!isJs || sourceRunsDynamicCode(ast.sourceFile) || hasDynamicScope(ast.sourceFile)) return ast;
   const kind = isParsedAsJs(ast.sourceFile) ? undefined : ts.ScriptKind.TS;
   const parse = () => ts.createSourceFile(fileName, text, languageVersion, true, kind);
-  const split = findSplit(ast.program, parse());
+  const split = findSplit(ast.program, withDefaultClauses(parse()));
   if (split.names.size === 0) return ast;
   const sourceFile = parse();
   splitVariables(sourceFile, split);
   const program = programWith(ast.program, sourceFile);
+  const checker = traceTs5Checker(programTypeChecker(program));
   const syntacticDiagnostics = program.getSyntacticDiagnostics(sourceFile);
   const diagnostics = [...syntacticDiagnostics, ...program.getSemanticDiagnostics(sourceFile)];
-  const checker = traceTs5Checker(program.getTypeChecker());
   const result = { sourceFile, checker, program, diagnostics, syntacticDiagnostics };
   return isAccepted(result) ? result : ast;
 }
@@ -299,7 +348,7 @@ export function withSplitVariables(ast: TypedAST, isAccepted: (ast: TypedAST) =>
 function findSplit(original: ts.Program, file: ts.SourceFile): Split {
   const declared: Declared = new Map();
   for (;;) {
-    const checker = programWith(original, file).getTypeChecker();
+    const checker = programTypeChecker(programWith(original, file));
     const retyped = retypedVariables(file, checker, declared);
     const { types, uncertain } = typesOfNames(file, checker, declared);
     // The types are certain only once every store is known to the declarations.

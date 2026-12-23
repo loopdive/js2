@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8525) The edits to a parsed file that `js-retyped-variables.ts` decides on: declare the types a variable holds, and
- * split it into one variable per type. Both change a file that no program has checked, or that the next one checks anew.
+ * split it into one variable per type. All change a file that no program has checked, or that the next one checks anew.
  */
 import { ts } from "../ts-api.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
@@ -54,6 +54,21 @@ export function declarePrimitives(variable: ts.VariableDeclaration, primitives: 
   const authored = (target.jsDoc ?? []).filter((comment) => !comment.tags?.some(ts.isJSDocTypeTag));
   const comments = source ? ts.getJSDocCommentsAndTags(source).filter(ts.isJSDoc) : [];
   target.jsDoc = [...authored, ...comments.map((comment) => adoptNode(comment, variable.name, variable))];
+}
+
+/**
+ * `file` with an empty `default` in each `switch` without one, for analysis only. TypeScript drops the path on which no
+ * case matches if the cases cover the operand's type, which JavaScript does not promise: `f("q")` for `f(v = 0)`.
+ */
+export function withDefaultClauses(file: ts.SourceFile): ts.SourceFile {
+  const visit = (node: ts.Node): void => {
+    ts.forEachChild(node, visit);
+    if (!ts.isCaseBlock(node) || node.clauses.some(ts.isDefaultClause)) return;
+    const { caseBlock } = parsedStatement("switch (0) { default: }", isParsedAsJs(file)) as ts.SwitchStatement;
+    replaceNodes(node, "clauses", [...node.clauses, adoptNode(caseBlock.clauses[0]!, node, node)]);
+  };
+  visit(file);
+  return file;
 }
 
 /** How to split the variables: the new name at the end of a name, and the variables to declare after one. */
