@@ -84,3 +84,13 @@ g(4).then(function (v) { print(v); });
 print(f(3));`),
   SLOW,
 );
+
+it(
+  "a rest parameter (#8383) binds at the call, in a declaration, a nested one and an expression",
+  async () =>
+    printsAsNode(`async function f(a, ...r) { await null; return a + ":" + r.join() + ":" + f.length; }
+var g = async (...r) => { await null; return r.length; };
+function outer() { async function h(...r) { r.push(await 9); return r.join(); } return h(7, 8); }
+f(1, 2, 3).then(print); f(1).then(print); g(4, 5).then(print); outer().then(print);`),
+  SLOW,
+);
