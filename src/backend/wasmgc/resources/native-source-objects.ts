@@ -17,6 +17,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders } from "./native-descriptor-readers.js";
 import { fillMathRandom, reserveMathRandom, type MathRandomReservations } from "./native-math-random.js";
@@ -61,12 +62,9 @@ import {
 } from "../../../runtime/wasmgc/values/bigint-realm-bodies.js";
 import type { NativeBigIntReservations } from "./native-bigint.js";
 import type { BigIntCarrierTypes } from "../../../runtime/wasmgc/values/bigint-carrier-body.js";
-import {
-  buildDateCivilFromDays,
-  buildDateDaysFromCivil,
-  buildDateUTC,
-} from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
+import { buildDateCivilFromDays } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
 import { buildDateComponent } from "../../../runtime/wasmgc/values/date-component-body.js";
+import { DATE_UTC } from "../../../stdlib/date/calendar.js";
 import { buildDateIsoString } from "../../../runtime/wasmgc/values/date-iso-body.js";
 import { buildBuiltinFunctionGet } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
@@ -322,6 +320,7 @@ type Body = (
   tx: PhysicalModuleReservations,
   helpers: Helpers,
   own: readonly FuncHandle[],
+  lowerLibrary: LowerLibraryFunction,
 ) => PhysicalFunctionDefinition & { readonly intrinsicValues?: readonly IntrinsicValue[] };
 /**
  * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
@@ -334,6 +333,7 @@ interface OwnHelper {
   readonly body: (
     dependencies: NativeSourceObjectDependencies,
     tx: PhysicalModuleReservations,
+    lowerLibrary: LowerLibraryFunction,
   ) => PhysicalFunctionDefinition;
   readonly servedAs?: string;
 }
@@ -644,17 +644,7 @@ const ROWS = {
     binds: ({ regexpMatch }) => regexpMatch?.replace ?? fail("missing RegExp VM"),
     literals: REGEXP_MATCH_LITERALS,
   },
-  "js.object.date-utc": {
-    signature: { params: [...DATE_UTC_DEFAULTS.map(() => F64), I32], results: [F64] },
-    own: [
-      {
-        name: "days-from-civil",
-        signature: { params: [I64, I64, I64], results: [I64] },
-        body: (): SourceObjectDefinition => buildDateDaysFromCivil(),
-      },
-    ],
-    body: (_dependencies, _tx, _helpers, [daysFromCivil]): SourceObjectDefinition => buildDateUTC(daysFromCivil!),
-  },
+  "js.object.date-utc": libraryRow(DATE_UTC),
   "js.object.date-component": {
     signature: { params: [F64, I32], results: [F64] },
     own: [
@@ -1556,6 +1546,7 @@ export function nativeSourceObjectReservationInventory(
 export function fillNativeSourceObjectResources(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
+  lowerLibrary: LowerLibraryFunction,
 ): ReadonlyMap<number, readonly Instr[]> {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
@@ -1574,14 +1565,14 @@ export function fillNativeSourceObjectResources(
   if (owner.random) fillMathRandom(tx, owner.random);
   for (const [feature, reserved] of owner.own)
     reserved.forEach(({ token, filled }, index) => {
-      if (filled) tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx));
+      if (filled) tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx, lowerLibrary));
     });
   const realmValues = new Map<number, readonly Instr[]>();
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
     if (!adapter) continue;
     const own = (owner.own.get(feature) ?? []).map(({ token }) => token.handle);
-    const { locals, body, intrinsicValues } = adapter.body(owner.dependencies, tx, handles, own);
+    const { locals, body, intrinsicValues } = adapter.body(owner.dependencies, tx, handles, own, lowerLibrary);
     tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { locals, body: neutralToGc(body) }));
     for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
   }

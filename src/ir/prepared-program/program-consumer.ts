@@ -52,6 +52,7 @@ import { bindRealmReads, nativeSourceClosureCallableBindings } from "./program-n
 import { fillOwnedFrame, reservePreparedFrames } from "./program-frames.js";
 import { sameValTypes } from "../../wasm/physical/function-types.js";
 import { fillF64Leaves } from "./program-f64-leaves.js";
+import { lowerLibraryFunction } from "../self-hosted-ir.js";
 import {
   reserveNativeStringValueResources,
   nativeStringValueReservationInventory,
@@ -1301,7 +1302,7 @@ function materializePhysicalProgram(
   bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelper });
   if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
-  const realmValues = realm && fillNativeRealmResources(reservations, realm);
+  const realmValues = realm && fillNativeRealmResources(reservations, realm, lowerLibraryFunction);
   if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack, realmInventory?.arrayIndexKey);
   if (vectorHelper) fillNativeVectorHelper(reservations, vectorHelper);
   if (invocationPack) {

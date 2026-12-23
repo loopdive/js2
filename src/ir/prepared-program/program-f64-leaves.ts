@@ -12,8 +12,6 @@ import {
   isF64LeafRef,
   type F64LeafCallable,
 } from "./f64-leaf-callables.js";
-import type { IrLowerResolver } from "../lower.js";
-import { IrInvariantError } from "../outcomes.js";
 import type { ProgramAbiPlanEntry } from "../program/abi.js";
 import { canonicalProvider, preparedIrDataMismatch } from "../program/data.js";
 import { preparedIrCallableSignature } from "./program-abi-contracts.js";
@@ -24,7 +22,7 @@ import {
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
 import { RUNTIME_PROVIDERS } from "../runtime/manifest.js";
-import { lowerMathLibraryFunction } from "../self-hosted-ir.js";
+import { lowerLibraryFunction, mathLibrarySource } from "../self-hosted-ir.js";
 import type { ValType } from "../types.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../../wasm/physical/module-reservations.js";
 
@@ -100,28 +98,14 @@ export function planF64Leaves(
 
 /**
  * The body of a pure f64 leaf in a module that reserved its callees: `calleeHandle` answers the function of a
- * callee by name. A leaf reaches nothing else, so every other reference is an invariant failure.
+ * callee by name.
  */
 function f64LeafBody(
-  { ref, body }: F64LeafCallable,
+  { body }: F64LeafCallable,
   calleeHandle: (name: string) => number,
-  internFuncType: IrLowerResolver["internFuncType"],
-): ReturnType<typeof lowerMathLibraryFunction> {
+): ReturnType<typeof lowerLibraryFunction> {
   if (typeof body === "function") return body();
-  if (!("source" in body)) return body.build();
-  const foreign = (what: string) => (): never => {
-    throw new IrInvariantError(
-      "selection-preparation-mismatch",
-      "resolve",
-      `f64 leaf ${ref.name} references a ${what}`,
-    );
-  };
-  return lowerMathLibraryFunction(body, {
-    resolveFunc: (ref) => calleeHandle(ref.name),
-    resolveGlobal: foreign("global"),
-    resolveType: foreign("type"),
-    internFuncType,
-  });
+  return "source" in body ? lowerLibraryFunction(mathLibrarySource(body), calleeHandle) : body.build();
 }
 
 /** Fill every planned leaf; `reserved` answers the function reserved for a leaf of the same plan. */
@@ -132,11 +116,7 @@ export function fillF64Leaves(
 ): void {
   const tokens = new Map(leaves.map((leaf) => [leaf.symbol, reserved(leaf)]));
   for (const [symbol, token] of tokens) {
-    const body = f64LeafBody(
-      f64LeafCallable(symbol)!,
-      (callee) => tokens.get(callee)!.handle,
-      (type) => reservations.internFunctionType(type.params, type.results),
-    );
+    const body = f64LeafBody(f64LeafCallable(symbol)!, (callee) => tokens.get(callee)!.handle);
     reservations.fillFunction(token, body);
   }
 }
