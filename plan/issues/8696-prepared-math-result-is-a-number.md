@@ -71,7 +71,7 @@ then refuses the whole program, unless a later pass removed the call. In
 program works. Allowing the store would lose the program for a function that may never run. It is asked of the declaration,
 not of the call: in `s = Math.floor(v); return Math.sin(s);` the store that is refused is the one of `Math.floor`.
 A refusal of its own for these calls was tried and dropped: it breaks functions whose unused `Math.sin` is removed later,
-nine of 31 programs.
+ten of 31 programs.
 
 ### Acceptance
 
