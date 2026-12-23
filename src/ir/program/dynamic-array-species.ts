@@ -45,7 +45,7 @@ export const isArray = (b: ObjectStaticBuilders, { instr, args: [value] }: Built
  * The object `made` constructs to define elements on; a Proxy is the run-time abort of `operation`: the realm's define
  * of an element does not call its `defineProperty` trap.
  */
-export function unlessProxyMade(b: ObjectStaticBuilders, instr: IrInstr, made: Arm, operation: string): Arm {
+function unlessProxyMade(b: ObjectStaticBuilders, instr: IrInstr, made: Arm, operation: string): Arm {
   if (b.memberAccess.proxies === undefined) return made;
   return (r) => {
     const object = b.fresh();

@@ -8,7 +8,7 @@ in [docs/ci-policy.md](docs/ci-policy.md), agent commit rules in `AGENTS.md`.
 
 ## Coordination across sessions
 
-Read the latest comments in [coordination PR #7526](https://github.com/loopdive/js2/pull/7526)
+Read the latest comments in [coordination PR #8775](https://github.com/loopdive/js2/pull/8775)
 at session start. Sync there after each task and before restructuring a shared
 module, changing CI or merge policy, or updating, closing or releasing another
 lane's PR. The coordination PR stays open as a draft.
@@ -249,7 +249,7 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
   autolinks to an unrelated PR):
   `[#NNNN](https://js2wasm.loopdive.com/dashboard/issue.html?slug=<issue-file-basename-without-.md>)`.
   Commit messages keep plain `#NNNN`.
-- **Coordination thread: PR #7526** (standing draft, never merged). Read its
+- **Coordination thread: PR #8775** (standing draft, never merged). Read its
   newest comments at session start. Post there every project-lead decision and
   every change that affects other lanes (CI, a rule in this file, a shared
   module you restructure, another lane's PR you touch).

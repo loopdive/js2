@@ -33,6 +33,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { COORDINATION_PR } from "./lib/coordination-pr.mjs";
 import {
   findPathOverlaps,
   formatOverlaps,
@@ -292,7 +293,9 @@ if (!intended.length) {
 } else {
   const overlaps = findPathOverlaps(intended, openPrs.prs);
   if (overlaps.length) {
-    warnings.push(`FILE OVERLAP — ${overlaps.length} open PR(s) change files this work touches; settle it on #7526:`);
+    warnings.push(
+      `FILE OVERLAP — ${overlaps.length} open PR(s) change files this work touches; settle it on #${COORDINATION_PR}:`,
+    );
     for (const line of formatOverlaps(overlaps, { maxLines: 20 })) warnings.push(`    ${line}`);
   } else {
     notes.push(`file overlap: no open PR changes the ${intended.length} intended path(s)`);

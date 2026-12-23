@@ -5,14 +5,13 @@
  * between its awaits (`array-from-async-helper.ts`).
  */
 import { IR_DYN_ARRAY_FROM_ASYNC } from "../../shared/contracts/array-from-async-helper.js";
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { created, defineAt, mapperTest } from "./dynamic-array-from.js";
+import { created, mapperTest } from "./dynamic-array-from.js";
 import { getIndex, indexKey, setLength } from "./dynamic-array-like.js";
 import { startCoroutine } from "./dynamic-async-functions.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { createDataPropertyOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, operand, typeError } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -69,12 +68,8 @@ export const arrayFromGet = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
 /** `IR_DYN_ARRAY_FROM_DEFINE(array, index, value)`: CreateDataPropertyOrThrow. */
 export function arrayFromDefine(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [array, index, value] = instr.args as [IrValueId, IrValueId, IrValueId];
-  const [key, descriptor] = [b.fresh(), b.fresh()];
-  return [
-    ...indexKey(b, index, key),
-    numberConst(FULL_DATA_DESCRIPTOR, descriptor),
-    defineAt(array, key, value, descriptor),
-  ];
+  const key = b.fresh();
+  return [...indexKey(b, index, key), ...createDataPropertyOrThrow(b, instr, array, key, value)];
 }
 
 /** `IR_DYN_ARRAY_FROM_SET_LENGTH(array, length)`: Set(`array`, "length", `length`, true). */
