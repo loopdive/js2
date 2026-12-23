@@ -414,7 +414,7 @@ export function legalizeDynamicValues(
       ? box.value
       : undefined;
   };
-  const comparisons = comparisonBuilders(builders, conversions, boxedNumber);
+  const comparisons = comparisonBuilders(builders, conversions, boxedNumber, program);
   const numerics = numericOperatorBuilders(builders, conversions);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
   const readBase = propertyReadBaseDemand(program.propertyReadBase);
@@ -534,6 +534,7 @@ export function legalizeDynamicValues(
       case "string.const":
         return typeofs.consumed.has(instr.result!) ? [] : [instr];
       case "dyn.undefined":
+        kinds.learn(instr.result!, ["undefined"]);
         return [intrinsic(instr, "js.value.undefined", [])];
       case "dyn.to_string":
         return stringOf(instr, instr.value, instr.result!);

@@ -19,6 +19,7 @@ import {
   occurrenceIsWriteTarget,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { isStaticElement } from "../../shared/class-syntax.js";
 import { exactKey, keyValues, union, widen, type KeyValue, type KeyValues } from "../objects/key-values.js";
 
 /** One store or definition: its receiver and its key, each `undefined` where the source does not spell it. */
@@ -121,6 +122,22 @@ function isFreshValue(value: ts.Expression): boolean {
   }
 }
 
+/** The key a property name defines, `undefined` where the source does not spell it. */
+const definedKey = (name: ts.PropertyName): string | undefined =>
+  ts.isComputedPropertyName(name) ? exactKey(keyValues(name.expression)) : name.text;
+
+/**
+ * The name of a field `node` defines on `this` where that may be a realm object: a derived class's, whose parent
+ * constructor may return any object (§13.3.7.1 SuperCall step 9). A base class's `this` and the class itself, which
+ * holds a static field, are fresh.
+ */
+function fieldOfAnyObject(node: ts.Node): ts.PropertyName | undefined {
+  if (!ts.isPropertyDeclaration(node) || ts.isPrivateIdentifier(node.name)) return undefined;
+  if (isStaticElement(node)) return undefined;
+  const derived = node.parent.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword);
+  return derived ? node.name : undefined;
+}
+
 /**
  * The writes of a key writer's call `call` (`KEY_WRITERS`), whose member is `member`. A call without its target
  * operand throws before it writes or reads (§20.1.2.4 step 1; an iterator's `values()` / `entries()` reads its
@@ -157,15 +174,7 @@ function keyWriterWrites(
       continue;
     }
     for (const { name } of source.properties)
-      write({
-        receiver,
-        key:
-          name === undefined
-            ? undefined
-            : ts.isComputedPropertyName(name)
-              ? exactKey(keyValues(name.expression))
-              : name.text,
-      });
+      write({ receiver, key: name === undefined ? undefined : definedKey(name) });
   }
 }
 
@@ -192,8 +201,8 @@ export function computedReadKey(node: ts.Node): ts.Expression | undefined {
 
 /**
  * The writes `node` makes: a store target `o.k` / `o["k"]` (an assignment, compound, `++` / `--`, `delete`,
- * destructuring or for-in / for-of target); a key writer called as a member (`o.defineProperty(t, "k", d)`), whose
- * keys are its operands' exact ones (`exactKey`); as a write of any key on any object, a key writer's other mention
+ * destructuring or for-in / for-of target); (#8832) a field of a derived class; a key writer called as a member
+ * (`o.defineProperty(t, "k", d)`), whose keys are its operands' exact ones (`exactKey`); as a write of any key on any object, a key writer's other mention
  * (`var d = Object.defineProperty`, `o["assign"]`, `.call`), a `with` statement and any spelling of `Reflect`; and a
  * read by key (`o["define" + p]`, `var {[k]: d} = o`), weighed once the program's names are known
  * ({@link realmMemberFacts}).
@@ -201,6 +210,8 @@ export function computedReadKey(node: ts.Node): ts.Expression | undefined {
 export function memberWrites(node: ts.Node, write: (write: MemberWrite) => void): void {
   const computedKey = computedReadKey(node);
   if (computedKey) write({ computedKey });
+  const field = fieldOfAnyObject(node);
+  if (field) write({ receiver: undefined, key: definedKey(field) });
   if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && occurrenceIsWriteTarget(node))
     write({
       receiver: node.expression,
