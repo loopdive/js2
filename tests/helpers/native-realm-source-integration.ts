@@ -46,9 +46,9 @@ export const REALM_CALL_SOURCE = `export function run(): number {
   return first + second;
 }`;
 export const REALM_NO_SOURCE = `export function run(): number { return Number({}); }`;
-export const REALM_THROW_SOURCE = `export function run(message: string): number {
+export const REALM_THROW_SOURCE = `export function run(message: string): void {
   const object = { get value(): number { throw message; } };
-  return object.value;
+  object.value;
 }`;
 /** Constructed typed-IR backend control. This does not attest frontend admission of Object.create. */
 export function prepareBackendRealmProgram(): PreparedIrProgram {
