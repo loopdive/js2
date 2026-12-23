@@ -3,7 +3,7 @@ id: 8551
 title: "Prepared path: a computed read of the global object answers the realm's built-in"
 status: done
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 completed: 2026-12-22
 priority: high
 horizon: m
@@ -91,7 +91,7 @@ is not done: a composed name (`"Ma" + "p"`) would abort though the realm models 
   as read as a value (`reserveGlobalNames`), so the legalization needs no arm of its own.
 - **The one fact handed to the realm**: a second selector of the global object (`GLOBAL_NAMES_SELECTOR`), as `Math` and
   `Object` have. `native-realm-requirements.ts` derives from it, never from the source: the families
-  (`HELD_GLOBAL_NAME_IDS`), the stored properties (`GLOBAL_NAME_PROPERTIES`) and the proven misses.
+  (`HELD_GLOBALS`), the stored properties (`GLOBAL_NAME_PROPERTIES`) and the proven misses.
 - **Misses**: `GlobalObjectEnumeration` (#8045) gets `unmodelled`, the names of a later edition or a host. They join its
   `hidden` names in the existing miss proof (`partialShape`), so that proof has no new case.
 - **Writes**: the front end reads a bare `Map` as the realm's without asking the global object. `beforeEffectiveWrite`,
@@ -120,6 +120,27 @@ is not done: a composed name (`"Ma" + "p"`) would abort though the realm models 
 In an ES module a top-level `var x` was a property of the global object once the object escaped
 (`const g = globalThis; g.x` answered `1`; node: `undefined`). `scriptVarProperties` now runs only for the script goal.
 Such a read aborts, or, beside a computed read of `globalThis`, misses.
+
+### Refactor (2026-12-23)
+
+`programObjects` mixed one walk, 40 flags, sets and surveys and the rules derived from them. Each concern now has a survey
+of its own in `src/ir/objects/`, in the shape `methodValueSurvey` already had: `note` in the one walk, `reserve` after it.
+
+| Module | Holds |
+| --- | --- |
+| `source-iteration-survey.ts` | what the source iterates, and the iterator families |
+| `source-realm-object-survey.ts` | reads of `Math`, `JSON`, `Reflect`, …, and what their members need |
+| `source-method-name-survey.ts` | the method names the source spells, and which it may read as values |
+| `source-regexp-survey.ts` | matches by a RegExp, and the families of their answers |
+| `source-held-wrappers.ts` | the primitive wrappers held |
+
+- `programObjects`: 283 → 199 lines; `source-plain-objects.ts`: 672 → 375 lines. The six files together hold 469 lines of code, before 461
+  (without imports, comments and blank lines); with imports, headers and comments 719, before 672.
+- Folded: the two walks over "iterates" and "the iterated operand"; three copies of "names this member of a realm object,
+  or reads it as a value" (`mayReadMember`); a TypedArray case of `reserveArrayWrappers` its Array case covers; the name
+  checks of `validGlobalKeys` and `validGlobalEnumeration` (`distinctNames`); the realm rows looked up again by id.
+- Proof: 805 of 805 rows of `scripts/prepared-byte-identity.mts` equal before and after, and 53 programs written for the
+  moved flags, each with three preludes.
 
 ### Still open
 

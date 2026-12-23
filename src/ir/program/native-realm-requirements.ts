@@ -10,7 +10,7 @@ import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/re
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import {
   GLOBAL_NAME_PROPERTIES,
-  HELD_GLOBAL_NAME_IDS,
+  HELD_GLOBALS,
   globalObjectEnumeration,
   realmGlobalMayHold,
   rowsHeldWith,
@@ -699,7 +699,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
  */
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
-  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const id of HELD_GLOBAL_NAME_IDS) named.add(id);
+  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of HELD_GLOBALS) named.add(id);
   // A named HasProperty use needs the actual root descriptor even if it never reads the method value.
   if (uses.some((use) => use.feature === "js.object.has-resolved")) {
     named.add(OBJECT_PROTOTYPE_ID);

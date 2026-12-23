@@ -19773,12 +19773,52 @@
       "nextBoundary": "Recognizes a primordial iterator key in a TypeScript member expression and emits the native key operand. Move the source recognition with the frontend and retain symbolic key lowering in IR."
     },
     {
+      "path": "src/ir/objects/source-held-wrappers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "The primitive wrappers a Prepared program holds, from the names its source reads and the argument of an Object(v) call; moves with source-plain-objects.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/objects/source-iteration-survey.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "What a Prepared program's source iterates, over the TypeScript AST, and the iterator families it holds for that; moves with source-plain-objects.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/objects/source-method-name-survey.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "The built-in method names a Prepared program's source spells, over the TypeScript AST, and which it may read as values; moves with source-plain-objects.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/objects/source-plain-objects.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "7354",
       "nextBoundary": "The checker-and-source predicate whether a Prepared program's objects are plain (#7354 O2): which literals and member writes could change ToPrimitive or a built-in prototype; moves with source-dynamic-contracts.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/objects/source-realm-object-survey.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "Which of the realm's plain objects (Math, JSON, Reflect) a Prepared program's source reads, over the TypeScript AST; moves with source-plain-objects.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/objects/source-regexp-survey.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "What a Prepared program's source matches by a RegExp, over the TypeScript AST, and the families its answers need; moves with source-plain-objects.ts under frontend/ts."
     },
     {
       "path": "src/ir/program/number-to-string-target.ts",
