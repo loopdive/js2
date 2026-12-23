@@ -93,7 +93,7 @@ export const DATE_ROWS: Readonly<Record<DateContract, NativeSourceObjectRow>> = 
     body: (dependencies, tx) => writeRealmDateTime(carrier(dependencies, tx), firstSlot(dependencies.layouts.object)),
   },
   "js.object.date-utc": {
-    signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
+    signature: { params: [...DATE_UTC_DEFAULTS.map(() => F64), I32], results: [F64] },
     own: [DAYS_FROM_CIVIL],
     body: (_dependencies, _tx, _helpers, [daysFromCivil]) => buildDateUTC(daysFromCivil!),
   },
