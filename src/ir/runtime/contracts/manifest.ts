@@ -435,6 +435,7 @@ export type NativeAsyncCallableRuntimeProviderId = (typeof NATIVE_ASYNC_CALLABLE
 
 /** The vector callables of each element carrier; not a prefix registry or async frame intent. */
 export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
+  "js.vector.append.f64",
   "js.vector.elem-set.externref",
   "js.vector.elem-set.f64",
   "js.vector.fill.f64",
@@ -443,6 +444,7 @@ export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
 ] as const);
 export type VectorCallableRuntimeFeature = (typeof VECTOR_CALLABLE_RUNTIME_FEATURES)[number];
 export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
+  "native.js.vector.append.f64",
   "native.js.vector.elem-set.externref",
   "native.js.vector.elem-set.f64",
   "native.js.vector.fill.f64",

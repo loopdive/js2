@@ -1,10 +1,11 @@
 ---
 id: 8537
 title: "Array methods of number vectors, with their callbacks put in place"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: m
 complexity: L
@@ -66,7 +67,9 @@ around it (`functions/function-hoisting.ts`), not cells.
 
 Order: the table with the methods without a callback, then the callbacks, then `sort`.
 
-Quality: `READ_OR_PUSH_METHODS` in `array-element-inference.ts` goes into the table; no second list of method names stays.
+Quality: the table is the only list of the methods of a number vector, and `push` is told by its effect there. What every lane
+lowers on a vector of any type (`push`, `indexOf`, `includes`, `join`) is a set of its own beside it, because a number vector has
+no `join`.
 
 ### What the proof assumes today and a method can break
 
@@ -89,10 +92,10 @@ Named by the session that wrote the proof, read from the code and not yet tried 
 ### Acceptance
 
 - `array/*` at most 5 times as long as V8 on both backends.
-- Random programs agree with JavaScript, also with NaN, -0, an empty vector, and a comparison function for `sort` that is not
-  consistent.
+- Random programs agree with JavaScript, also with NaN, -0 and an empty vector. With a comparison function for `sort` that is not
+  consistent, the result is some order of the same elements.
 - A method the table does not name keeps the realm array, with the result of today.
-- Quality: the table is the only place that knows the methods.
+- Quality: the table is the only place that knows the methods of a number vector.
 
 ## Baseline
 
@@ -113,44 +116,76 @@ V8, milliseconds of one `run`:
 
 ## Result
 
-2026-12-22, the same machine and command, nine rounds, load about 75, thread CPU time. All nine benchmarks are at most 3.2 times
-as long as V8 on both backends.
+2026-12-23, before is the state of the dense arrays (#8536), measured in turns with V8 on a machine under load, ms of thread CPU
+time per run. All nine benchmarks are at most 3.5 times as long as V8 on both backends, five of them about as long or shorter.
 
-| Benchmark | V8 | WasmGC before | WasmGC | linear before | linear | WasmGC -O3 | linear -O3 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| find | 0.295 | 49.9 | 0.366 (1.2×) | 22.5 | 0.378 (1.3×) | 0.308 | 0.334 |
-| forEach | 0.039 | 2.96 | 0.057 (1.5×) | 2.11 | 0.058 (1.5×) | 0.014 | 0.019 |
-| indexOf | 1.11 | 556 | 3.59 (3.2×) | 513 | 3.47 (3.1×) | 3.52 | 3.44 |
-| map-filter | 0.110 | 8.69 | 0.090 (0.8×) | 5.43 | 0.090 (0.8×) | 0.057 | 0.055 |
-| push-pop | 1.15 | 67.2 | 0.843 (0.7×) | 38.3 | 0.600 (0.5×) | 0.321 | 0.243 |
-| reduce | 1.08 | 95.8 | 0.842 (0.8×) | 41.3 | 0.590 (0.5×) | 0.309 | 0.204 |
-| reverse | 5.79 | 2370 | 4.64 (0.8×) | 1976 | 5.11 (0.9×) | 4.66 | 5.04 |
-| slice | 0.0123 | 6.89 | 0.019 (1.5×) | 5.96 | 0.015 (1.2×) | 0.015 | 0.011 |
-| sort-i32 | 0.543 | 58.0 | 0.684 (1.3×) | 37.3 | 0.675 (1.2×) | 0.663 | 0.646 |
+| Benchmark | V8 | WasmGC before | WasmGC | linear before | linear |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| find | 0.256 | 8.091 | 0.322 (1.3×) | 6.554 | 0.336 (1.3×) |
+| forEach | 0.035 | 0.380 | 0.051 (1.5×) | 0.351 | 0.053 (1.5×) |
+| indexOf | 1.015 | 36.227 | 3.525 (3.5×) | 33.170 | 3.505 (3.5×) |
+| map-filter | 0.105 | 0.612 | 0.089 (0.8×) | 0.588 | 0.093 (0.9×) |
+| push-pop | 0.648 | 3.650 | 0.652 (1.0×) | 3.344 | 0.572 (0.9×) |
+| reduce | 0.638 | 4.388 | 0.653 (1.0×) | 3.894 | 0.597 (0.9×) |
+| reverse | 5.476 | 66.298 | 4.707 (0.9×) | 74.541 | 5.095 (0.9×) |
+| slice | 0.014 | 0.345 | 0.021 (1.5×) | 0.424 | 0.018 (1.3×) |
+| sort-i32 | 0.537 | 3.022 | 0.686 (1.3×) | 2.886 | 0.675 (1.3×) |
 
-- Linear memory after ten runs: 16 to 17 MB for each benchmark (16 MB is the first growth), before up to 1232 MB (`reverse`) and
-  624 MB (`indexOf`).
-- The modules of `mixed/*`, `string/*` and Acorn are byte for byte those of before, on both backends. Acorn: 23/23 and 2/2.
-- 720 random functions (0 to 33 elements, one to three methods, with NaN, -0, infinities and every kind of index) answer what V8
-  does on both backends. All of their arrays are vectors.
+- Linear memory after 24 runs in one instance: 16 to 17 MB for each benchmark (16 MB is the first growth); `find` needed 48 MB
+  before.
+- Acorn: 23/23 files and 2/2 API cases on both backends. Its modules are byte for byte those of before.
+- The benchmarks without a number array: raw modules lose one duplicate check (13 or 14 bytes), with `-O3` they are the same.
+- Random functions (0 to 33 elements, one to three methods, with NaN, -0, infinities and every kind of index, callbacks with
+  `try` and `for-of` over text) answer what V8 does on both backends: 2,880 functions, in 2,400 of them every array is a vector.
+- An element that is one of two numbers (`a.push(i % 2 ? 1 : 0)`, `map((x) => (x > 2 ? 1 : -1))`,
+  `sort((x, y) => (x < y ? -1 : 1))`) counts as a number, so these arrays are vectors, too.
 - `forEach` was between 3.5 and 5.6 times as long on WasmGC until the array got its full size at once: the plan for a counted
   loop of pushes knew `i++`, not `i = i + 1` (`incrementedByOne` in `shared/binding-writes.ts`, now also asked by the string
   builder).
+- 32 mistakes were put into the change, one at a time. The tests notice 29. Two of the others showed conditions without effect,
+  which are gone. The last one is the text-encoding fact of a string that a callback writes (`string-encoding-writes.ts`): no
+  backend reads that fact today, so no program can show it.
 
 ### What keeps the realm array
 
 Each of these gives today's result, and none is made worse:
 
 - `pop` on an array with a second name, for example `const b = a.reverse(); b.pop();`.
-- An element of the array read inside a callback (`a.map((x, i) => a[i + 1])`): the checker gives it the type `any`.
+- An element of the array read inside a callback (`a.map((x, i) => a[i + 1])`), and a `reduce` of another array inside one
+  (`a.forEach((x) => { n += b.reduce((s, y) => s + y, 0) * x; })`, which makes both realm arrays): the checker gives these values
+  the type `any` (issue 8702).
 - A comparison function that answers a Boolean (`(x, y) => x > y`).
-- A callback that is not a function literal at the call, uses `this` or `arguments`, contains `try`, `for-of` or a function of its
-  own, or writes its parameter.
+- A callback that is not a function literal at the call, uses `this`, `arguments` or `with`, contains a function of its own, has a
+  parameter with an initializer, or writes its parameter.
+- A callback that reads a `let`, `const` or class declared behind the call.
 - An array filled with the result of a call (`a.push(Math.sin(i))`).
+
+### `sort` with a comparison function that contradicts itself
+
+ECMAScript leaves the order open for `(x, y) => (x > y ? 1 : 0)` or `() => 1`. V8's order comes from its own algorithm, ours from a
+merge sort, before and after this change alike: `0,2,4,1,3` stays as it is in V8 and becomes `0,1,2,3,4` here. The random
+programs use consistent functions only.
+
+### A push in a condition, found by the review of #8665
+
+`a[0] = c > 2 ? a.push(5) : 0` lost the value: `vec.set` takes the data of its vector, then evaluates the value, and a push that
+grows the vector gives it new data. The value of such a condition is a proven number only since this change, so no earlier state
+had it. The same for `+=` and for a push behind `&&`.
+
+The order of evaluation takes "operands run before their consumer" for granted, in the scheduler, in its independent check and
+for nested blocks. An element access is the exception, and `canRunInside` (`src/ir/analysis/effects.ts`) says so in one place for
+all three: an operand that writes is evaluated before the access. Four programs in `issue-8537-number-vector-methods.test.ts` and
+one test of the check in `issue-2134.test.ts` cover it. All 96 benchmark modules stay byte for byte the same.
 
 ### Found on the way, not part of this
 
+- `throw a.some(…)` is caught as a number by the ordinary pipeline, which this change does not touch. The Prepared path answers
+  right.
+
+- A call like `Math.sqrt(4)` traps once the program stores into the result of `slice()` by a computed index, on `main` too
+  (issue 8724).
 - With `Array[Symbol.species]` defined by the program, `a.slice(1)` on a realm array traps (`unreachable`) on both backends. The
   same without this change.
-- The realm array has no `fill`, and refuses some programs that call `sort` after `pop`. The same without this change.
+- The realm array refuses some programs that call `sort` after `pop`. The same without this change. (Its missing `fill` is
+  issue 8581.)
 - `const x = a.pop()` is a boxed value even where `x` is only compared with `undefined` and then used as a number.

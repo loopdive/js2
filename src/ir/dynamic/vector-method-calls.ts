@@ -5,7 +5,6 @@
  * and a callback can take the place of its calls.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { isStoreTarget } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { isDiscardedValue } from "../analysis/i32-slots.js";
 import { type VectorArgument, type VectorCallbackResult, vectorMethodCall } from "../arrays/vector-methods.js";
@@ -13,7 +12,7 @@ import { enclosingFunction, enclosingFunctionBody } from "../functions/function-
 import { functionBodyAlwaysTerminates } from "../functions/function-body-shape.js";
 import { everyReturn } from "../functions/function-returns.js";
 import { type InPlaceCall, inPlaceCall } from "../functions/in-place-callback.js";
-import type { VectorGroup } from "./number-vector-elements.js";
+import { someVectorUse, type VectorGroup } from "./number-vector-elements.js";
 
 /** What the proof of the vectors knows. */
 export interface VectorProof {
@@ -50,17 +49,8 @@ export function vectorMethodCalls(proof: VectorProof): VectorMethodCalls {
     placeOf(answeringFunction(value))?.shape.returns;
   const isDiscarded = (value: ts.Expression): boolean => isDiscardedValue(value) || answeredTo(value) === "nothing";
 
-  /** The code stores into an array of the group, or calls a method that does. */
-  const changes =
-    (group: VectorGroup) =>
-    (node: ts.Node): boolean => {
-      const called = vectorMethodCall(node);
-      return (
-        (ts.isElementAccessExpression(node) && isStoreTarget(node) && groupOf(node.expression) === group) ||
-        (called !== undefined && called.method.effect !== "reads" && groupOf(called.receiver) === group) ||
-        forEachChild(node, changes(group)) === true
-      );
-    };
+  const changes = (group: VectorGroup, body: ts.Node): boolean =>
+    someVectorUse(groupOf, group, body, { store: () => true, call: ({ method }) => method.effect !== "reads" });
   /**
    * A read of a function's `let`, `const` or class whose declaration `call` comes before throws, which only a closure's
    * read does.
@@ -85,7 +75,7 @@ export function vectorMethodCalls(proof: VectorProof): VectorMethodCalls {
     const place = inPlaceCall(argument);
     return (
       place !== undefined &&
-      !changes(group)(place.callback.body) &&
+      !changes(group, place.callback.body) &&
       !readsLaterDeclaration(place.call)(place.callback.body) &&
       (place.shape.returns !== "number" || answersNumber(place.callback.body))
     );

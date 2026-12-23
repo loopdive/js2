@@ -153,6 +153,9 @@
         "src/ir/analysis/backend-legality.ts",
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/slot-ssa.ts",
+        "src/ir/analysis/integer-range.ts",
+        "src/ir/analysis/counter-bounds.ts",
+        "src/ir/analysis/value-ranges.ts",
         "src/ir/analysis/induction.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
@@ -18962,6 +18965,14 @@
       "nextBoundary": "Checker-and-source proof of a method call on a number vector (#8537); moves with source-number-vectors.ts under frontend/ts."
     },
     {
+      "path": "src/ir/dynamic/normal-completion.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8666",
+      "nextBoundary": "Checker-and-source proof of which code surely completes normally (#8666); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/dynamic/number-vector-elements.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19688,6 +19699,21 @@
     },
     {
       "path": "src/ir/analysis/slot-ssa.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/integer-range.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/counter-bounds.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/value-ranges.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

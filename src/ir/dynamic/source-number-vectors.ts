@@ -38,6 +38,7 @@ import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import { inPlaceCall } from "../functions/in-place-callback.js";
 import { prototypesArePristine } from "../realm/pristine-prototypes.js";
+import { completesNormally } from "./normal-completion.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
 import {
   type InitializedLocal,
@@ -62,6 +63,8 @@ export interface SourceNumberVectors {
   readonly onlyHoldsNumbers: (local: ts.VariableDeclaration) => boolean;
   /** (#8382) `access` reads or stores an element the number vector surely has by then. */
   readonly hasElement: (access: ts.ElementAccessExpression) => boolean;
+  /** (#8666) For how many elements the number vector `literal` allocates should have room, if it is one. */
+  readonly roomOf: (literal: ts.ArrayLiteralExpression) => number | undefined;
   /** (#8537) A method of a number vector answers a Boolean. */
   readonly readsBoolean: (node: ts.Expression) => boolean;
   /** (#8537) `fn` is a callback of a number vector's method and takes the place of its calls. */
@@ -92,6 +95,7 @@ const NO_NUMBER_VECTORS: SourceNumberVectors = {
   isNumber: () => false,
   onlyHoldsNumbers: () => false,
   hasElement: () => false,
+  roomOf: () => undefined,
   readsBoolean: () => false,
   isInPlace: () => false,
 };
@@ -127,7 +131,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     return group;
   };
   const bodyOf = (group: VectorGroup): ts.Node => owners.get(group)!.body!;
-  const { namesElement, findsElement, hasElement, isGapless } = vectorElements({ oracle, groupOf, bodyOf });
+  const { namesElement, findsElement, hasElement, isGapless, roomOf } = vectorElements({ oracle, groupOf, bodyOf });
 
   /** A function's own variable that no read sees before its initializer is stored. */
   const isInitializedLocal = (declaration: ts.VariableDeclaration): declaration is InitializedLocal =>
@@ -296,6 +300,8 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const numbers = new Map<ts.Node, boolean>();
   const numberCalls = new Map<ts.Node, boolean>();
   const numberLocals = new Map<ts.Node, boolean>();
+  const isNumberOnce = (value: ts.Expression): boolean => proveOnce(numbers, value, () => isNumber(value));
+  const completes = (code: ts.Node): boolean => completesNormally({ oracle, isVector, isNumber: isNumberOnce }, code);
   return {
     isVector,
     readsNumber: (expression) => {
@@ -307,10 +313,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     },
     isInPlace,
     readsBoolean: (node) => isVectorCall(node) && vectorMethodCall(node)!.method.result === "boolean",
-    isNumber: (value) => proveOnce(numbers, value, () => isNumber(value)),
+    isNumber: isNumberOnce,
     onlyHoldsNumbers: (local) =>
       isInitializedLocal(local) && proveOnce(numberLocals, local, () => onlyHoldsNumbers(local)),
     hasElement: (access) => isVector(access.expression) && hasElement(access),
+    roomOf: (literal) => (isVector(literal) ? roomOf(literal, completes) : undefined),
   };
 }
 

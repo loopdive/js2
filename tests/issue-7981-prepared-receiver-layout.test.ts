@@ -193,8 +193,9 @@ async function run(source: string, propertyReadProfiling?: PropertyReadProfiling
   }
 }
 
-// The large fixtures require at least 128 distinct static stores to select the layout.
-const layoutCompileTimeout = 90_000;
+// The large fixtures require at least 128 distinct static stores to select the layout. One build with its validation takes
+// about 25 s of CPU time, and a busy machine gives a test a third of a core. The limit only has to catch a hang.
+const layoutCompileTimeout = 300_000;
 
 // Model an earlier proof that the bases in this object-only fixture need no normalization.
 // Start before fusion so both the layout selection and the generated Wasm are exercised.
@@ -342,10 +343,12 @@ it("omits the layout and its miss path entirely when there are few static writes
   expect(mod.functions.some(({ name }) => name === "__bind_layout" || name === "__retire_layout")).toBe(false);
 });
 
-it("profiles remaining reads against the module with live receiver slots", async () => {
-  const source =
-    fixture(132) +
-    `
+it(
+  "profiles remaining reads against the module with live receiver slots",
+  async () => {
+    const source =
+      fixture(132) +
+      `
     C.prototype.scale = function() { return this.x * 2; };
     function readOther(o) { return o.left; }
     function readFlag(o) { if (o.flag) return 1; return 0; }
@@ -357,22 +360,24 @@ it("profiles remaining reads against the module with live receiver slots", async
     Object.defineProperty(input, "left", { get: function() { calls++; return receiver.readY(); } });
     note(readOther(input)); note(calls);
   `;
-  const plain = await run(source);
-  const training = await run(source, { mode: "instrument" });
-  const profile = collectPropertyReadProfile(training.instance);
-  expect(profile.moduleSha256).toBe(plain.digest);
-  expect(profile.sites.some(([calls, hits]) => calls >= 512 && hits === 512)).toBe(true);
-  const optimized = await run(source, { mode: "use", profile });
-  expect(optimized.digest).not.toBe(plain.digest);
-  for (const { captured } of [plain, training, optimized]) {
-    expect(captured.functions.some((fn) => fn.name === "__test_literal_field")).toBe(true);
-    expect(captured.functions.some((fn) => fn.name === "__read_literal_field")).toBe(true);
-  }
-  expect(Object.keys(optimized.instance.exports)).toEqual(Object.keys(plain.instance.exports));
-  const reads = observedReads(structuredClone(optimized.captured));
-  expect(reads.own).toBeGreaterThan(0);
-  expect(reads.inherited).toBeGreaterThan(0);
-}, 180_000);
+    const plain = await run(source);
+    const training = await run(source, { mode: "instrument" });
+    const profile = collectPropertyReadProfile(training.instance);
+    expect(profile.moduleSha256).toBe(plain.digest);
+    expect(profile.sites.some(([calls, hits]) => calls >= 512 && hits === 512)).toBe(true);
+    const optimized = await run(source, { mode: "use", profile });
+    expect(optimized.digest).not.toBe(plain.digest);
+    for (const { captured } of [plain, training, optimized]) {
+      expect(captured.functions.some((fn) => fn.name === "__test_literal_field")).toBe(true);
+      expect(captured.functions.some((fn) => fn.name === "__read_literal_field")).toBe(true);
+    }
+    expect(Object.keys(optimized.instance.exports)).toEqual(Object.keys(plain.instance.exports));
+    const reads = observedReads(structuredClone(optimized.captured));
+    expect(reads.own).toBeGreaterThan(0);
+    expect(reads.inherited).toBeGreaterThan(0);
+  },
+  3 * layoutCompileTimeout,
+);
 
 // (#8483) Already fails on main: expected to fail until triaged.
 it.fails(

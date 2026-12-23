@@ -7,10 +7,10 @@ import type { IrType } from "../core/types.js";
 import {
   VECTOR_CALLABLES,
   VECTOR_CALLABLE_DECLARATIONS,
+  VECTOR_CALLABLE_ELEMENT,
   VECTOR_CALLABLE_ELEMENTS,
   VECTOR_CALLABLE_RUNTIME_PROVIDERS,
   collectVectorCallableDemands,
-  vectorCallableElement,
   vectorProviderMismatch,
   vectorCallablePolicyMismatch,
   type IrVectorCallableDemand,
@@ -131,7 +131,7 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
         vectorHelperPlan(callable, input),
       )
     : [];
-  helpers.forEach((helper) => layouts.add(vectorCallableElement(helper.callable)));
+  helpers.forEach((helper) => layouts.add(VECTOR_CALLABLE_ELEMENT[helper.callable]));
   return freezePreparedIrValue({
     anchor: input.anchor,
     layouts: VECTOR_CALLABLE_ELEMENTS.filter((element) => layouts.has(element)),

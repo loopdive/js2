@@ -4,8 +4,8 @@ import type { IrType } from "../../../ir/core/types.js";
 import type { NativeVectorHelperPlan, NativeVectorResourcePlan } from "../../../ir/program/native-vector-resources.js";
 import {
   VECTOR_CALLABLE_DECLARATIONS,
+  VECTOR_CALLABLE_ELEMENT,
   VECTOR_CALLABLE_ELEMENTS,
-  vectorCallableElement,
   type VectorCallable,
   type VectorCallableElement,
 } from "../../../ir/runtime/vector-callables.js";
@@ -30,6 +30,7 @@ import {
 } from "../../../runtime/wasmgc/values/vector-grow-store.js";
 import {
   type VectorTypeIndices,
+  vectorAppendBody,
   vectorFillBody,
   vectorReverseBody,
   vectorSliceBody,
@@ -276,7 +277,7 @@ export function fillNativeVectorHelper(
   transaction.physicalIndex(helper.function);
   const tagIndex = transaction.physicalIndex(owner.tag);
   const { callable } = helper.plan;
-  const element = vectorCallableElement(callable);
+  const element = VECTOR_CALLABLE_ELEMENT[callable];
   const layout = resolveNativeVectorForElement(owner.types, { kind: element });
   if (!layout) fail(`missing ${element} vector carrier`);
   const types = { carrierTypeIndex: layout.vecStructTypeIdx, arrayTypeIndex: layout.arrayTypeIdx };
@@ -293,6 +294,8 @@ function helperBody(callable: VectorCallable, types: VectorTypeIndices, exceptio
       });
     case "elem-set.externref":
       return buildVectorGrowStoreBody({ ...types, exceptionTagIndex, gapFill: { kind: "default" } });
+    case "append.f64":
+      return vectorAppendBody(types);
     case "slice.f64":
       return vectorSliceBody(types);
     case "fill.f64":

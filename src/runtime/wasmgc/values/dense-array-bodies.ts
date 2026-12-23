@@ -199,13 +199,15 @@ export function buildDenseArrayExpose(
 
 /** `(array: ref, value) -> ()`: the element behind the last one, which no property of the array may hold yet. */
 export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
-  const [size, elements, larger] = [2, 3, 4];
+  const [size, elements, larger, room, length] = [2, 3, 4, 5, 6];
   const next: NeutralInstr[] = [get(size), i32Const(1), { op: "i32.add" }];
   return {
     locals: [
       { name: "size", type: I32 },
       { name: "elements", type: nullable(d.elementsTypeIdx) },
       { name: "larger", type: nullable(d.elementsTypeIdx) },
+      { name: "room", type: I32 },
+      { name: "length", type: I32 },
     ],
     body: [
       get(0),
@@ -218,11 +220,30 @@ export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
       get(size),
       { op: "i32.eq" },
       ifEmpty<NeutralInstr>([
+        // An array longer than its elements is being filled: eight times the room, but not more than its length.
+        get(size),
+        i32Const(3),
+        { op: "i32.shl" },
+        tee(room),
+        get(0),
+        ...denseLength(d),
+        tee(length),
+        get(room),
+        get(length),
+        { op: "i32.lt_u" },
+        { op: "select" },
+        set(room),
         get(size),
         i32Const(1),
         { op: "i32.shl" },
         i32Const(4),
         { op: "i32.add" },
+        tee(length),
+        get(room),
+        get(length),
+        get(room),
+        { op: "i32.gt_u" },
+        { op: "select" },
         { op: "sequence.new_default", type: d.elementsTypeIdx },
         tee(larger),
         i32Const(0),
