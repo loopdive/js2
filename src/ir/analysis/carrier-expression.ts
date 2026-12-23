@@ -18,6 +18,15 @@ import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isCarrierAddition } from "./operand-admissibility.js";
 
+/**
+ * (#8450) Whether `type` is the checker's `any`: `getAnyType()`, or the evolving `any` of a `let` or `var` without an
+ * annotation that starts at `null`, `undefined` or nothing, which is another object. Not the error type, which has
+ * the same flag and stands for a name the checker did not find.
+ */
+export function isCheckerAny(type: ts.Type): boolean {
+  return (type.flags & ts.TypeFlags.Any) !== 0 && (type as { intrinsicName?: string }).intrinsicName !== "error";
+}
+
 /** What a side knows about the leaves of an expression. */
 export interface CarrierLeaves {
   /** An identifier or `this`: its binding holds the carrier. */

@@ -22,15 +22,19 @@
  * own direct read inside the values it stores (`x = x + 1`: if every other value is typed, so is that one) and
  * the locals answered together (`source-dynamic-locals.ts`).
  */
-import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
+import { checkerOracleOf, soleJsTagOfFact, type JsTag, type TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isAmbientThis } from "../functions/this-binding.js";
 import { preparedBindingRewritten, scriptVarWrites } from "../modules/module-binding-script-var.js";
-import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
+import {
+  annexBBlockFunctions,
+  annexBWritesScriptBinding,
+  enclosingVarScope,
+} from "../../shared/annexb-block-functions.js";
 import { heterogeneousAssignmentRetypesModuleBinding } from "../modules/heterogeneous-module-bindings.js";
-import { yieldsRight } from "../analysis/carrier-expression.js";
+import { isCheckerAny, yieldsRight } from "../analysis/carrier-expression.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
 import { isModuleInitGlobalDeclaration } from "../modules/module-init-vars.js";
 import type {
@@ -45,14 +49,6 @@ import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 
 type Carries = (expression: ts.Expression) => boolean;
-/**
- * (#8450) Whether `type` is the checker's `any`: `getAnyType()`, or the evolving `any` of a `let` or `var` without an
- * annotation that starts at `null`, `undefined` or nothing, which is another object. Not the error type, which has
- * the same flag and stands for a name the checker did not find.
- */
-export function isCheckerAny(type: ts.Type): boolean {
-  return (type.flags & ts.TypeFlags.Any) !== 0 && (type as { intrinsicName?: string }).intrinsicName !== "error";
-}
 
 /**
  * What a walk asks of a value: whether it may be the dynamic value. `"may-carry"` answers from the whole program,
@@ -93,6 +89,8 @@ export function sourceDynamicProvenance(
 ): SourceDynamicProvenance {
   const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
   const results = new Map<ts.FunctionDeclaration, boolean>();
+  const storedTags = new Map<ts.VariableDeclaration, JsTag | undefined>();
+  const types = oracle ?? checkerOracleOf(checker);
   // The top-level `var` whose own stores are being answered.
   let ownStores: ts.VariableDeclaration | undefined;
   const answeringOwnStores = <V>(declaration: ts.VariableDeclaration | undefined, answer: () => V): V => {
@@ -145,7 +143,7 @@ export function sourceDynamicProvenance(
     once(homes, declaration, "dynamic", () => classify(declaration));
   const locals = sourceDynamicLocals(
     checker,
-    oracle ?? checkerOracleOf(checker),
+    types,
     dynamicCarrier,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
@@ -164,6 +162,31 @@ export function sourceDynamicProvenance(
           declaration.initializer === undefined ||
           walk(declaration.initializer, "may-carry")),
     );
+
+  // (#8450) The checker types a read of an evolving binding by the last store it sees, and a store in a called function
+  // may follow that one unseen. The type holds where every store has it. The declaration's own value does not count: the
+  // read is narrowed after a store or a test, and only a store changes the binding from then on.
+  const narrowedReadHolds = (node: ts.Identifier, declaration: ts.VariableDeclaration): boolean => {
+    const tag = soleJsTagOfFact(types.typeFactOf(node));
+    return (tag === "number" || tag === "boolean") && storedTag(declaration) === tag && !annexBShadows(node);
+  };
+  /** The one tag of every store but the declaration's own, if they share one and none may store the dynamic value. */
+  const storedTag = (declaration: ts.VariableDeclaration): JsTag | undefined =>
+    once(storedTags, declaration, undefined, () =>
+      answeringOwnStores(declaration, () => {
+        const writes = scriptVarWrites(checker, declaration)?.filter(({ target }) => target !== declaration.name) ?? [];
+        const [first, ...rest] = writes.map((write) => {
+          if (storeCarries(write, "may-carry") && !isBuiltinCall(write)) return undefined;
+          return write.kind === "value" ? soleJsTagOfFact(types.typeFactOf(write.expr)) : "number";
+        });
+        return rest.every((tag) => tag === first) ? first : undefined;
+      }),
+    );
+  /** A store of what a built-in global answers (`Number(x)`), which has the type its library signature says. */
+  const isBuiltinCall = (write: IdentifierWrite): boolean => {
+    const call = write.kind === "value" && skipOuterExpressions(write.expr);
+    return call && ts.isCallExpression(call) && ts.isIdentifier(call.expression) && pristine(call.expression);
+  };
 
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
     if (readsScriptVarProperty?.(node)) return true;
@@ -185,9 +208,9 @@ export function sourceDynamicProvenance(
     // `var` nested in top-level code. Any other variable is a local.
     if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads"))
       return question === "in-function" ? locals.carries(declaration) : localCarries(declaration);
-    // (#8450) A global the checker declares `any` is stored as the dynamic value and needs no home. The checker types
-    // a read by the last store it sees, which a store in a called function follows unseen.
-    if ((checker.getTypeAtLocation(declaration.name).flags & ts.TypeFlags.Any) !== 0) return true;
+    // (#8450) A global the checker declares `any` is stored as the dynamic value and needs no home.
+    if (isCheckerAny(checker.getTypeAtLocation(declaration.name)))
+      return question === "in-function" || !narrowedReadHolds(node, declaration);
     return question === "may-carry" && bindingHome(declaration) === "dynamic";
   };
   const callCarries = (call: ts.CallExpression): boolean => {
@@ -311,4 +334,14 @@ function isRealmValue(node: ts.Expression): boolean {
 
 function isFunctionOrClassExpression(node: ts.Expression): boolean {
   return ts.isFunctionExpression(node) || ts.isArrowFunction(node) || ts.isClassExpression(node);
+}
+
+/**
+ * Whether a block of a function around `node` declares a function of its name (Annex B.3.3): `node` then reads that
+ * function's own `var`, which the checker does not know.
+ */
+function annexBShadows(node: ts.Identifier): boolean {
+  for (let scope = enclosingVarScope(node); scope && ts.isFunctionLike(scope); scope = enclosingVarScope(scope))
+    if (annexBBlockFunctions(scope).some(({ declaration }) => declaration.name?.text === node.text)) return true;
+  return false;
 }

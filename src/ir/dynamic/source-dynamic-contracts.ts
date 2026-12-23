@@ -32,6 +32,7 @@ import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
 import { ts } from "../../ts-api.js";
+import { isCheckerAny } from "../analysis/carrier-expression.js";
 import { NATIVE_WRAPPER_CONSTRUCTORS } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
@@ -80,7 +81,6 @@ import {
 } from "../functions/function-body-shape.js";
 import { someReturnedValue } from "../functions/function-returns.js";
 import {
-  isCheckerAny,
   sourceDynamicProvenance,
   sourceFunctionCallee,
   type SourceDynamicProvenance,

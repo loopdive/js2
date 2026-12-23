@@ -28,6 +28,7 @@
  * allocation chose (including legacy's own zero for an unwritten typed slot),
  * so a common core would either change legacy's answer or inherit its zero.
  */
+import { isCheckerAny } from "../analysis/carrier-expression.js";
 import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
 import { isBareFunctionVar, isLeafModule, moduleBindingLexicalFlags } from "./module-init-vars.js";
 import { GLOBAL_CONSTANTS } from "../../shared/ambient-intrinsics.js";
@@ -124,7 +125,7 @@ export function irOwnedScriptVarHome(
     // A TypeScript annotation other than `any` is the binding's contract: the binding gets the typed home or none,
     // never the dynamic one. A store of a value the checker types `any` into it is then refused by the resolver's
     // retype rule ("unsupported"), which names the binding.
-    const annotated = declaration.type !== undefined && type !== checker.getAnyType();
+    const annotated = declaration.type !== undefined && !isCheckerAny(type);
     if (
       (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0 &&
       scriptVarReadsFollowInitializer(checker, declaration) &&

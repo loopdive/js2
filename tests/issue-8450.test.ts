@@ -3,7 +3,8 @@
 // #8450 — `let x = null` or `let x;`, assigned a value the checker does not type inside a function. The binding holds
 // the dynamic value. Each program prints as node does.
 import { afterEach, expect, it, vi } from "vitest";
-import { requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
+import { compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
@@ -78,6 +79,48 @@ agrees(
 let u = null; const o = { set v(x) { u = x; } }; function q() { u = 1; o.v = "7"; return u; } print(q() + 1);
 let last = null; function each(xs, cb) { for (let i = 0; i < xs.length; i++) cb(xs[i]); }
 function find(xs) { last = 0; each(xs, function (x) { last = x; }); return last; } print(find(["a", "b"]));`,
+);
+
+// Where every store in the program has the type the checker reads, the read keeps it: the receivers are typed slots.
+agrees(
+  "a read whose binding only ever gets numbers or only booleans, into typed slots",
+  `let t = null; function n() { t = 2; return t; } const w = n(); print(w + 1); let v = n(); v = v + 1; print(v);
+let z = 0; z = n(); print(z + 1); for (let i = 0; i < 3; i++) z += n(); print(z);
+function sum() { let s = 0; for (let i = 0; i < 3; i++) s += n(); return s; } print(sum());
+function product() { const a = n(); let b = 1; b = n(); return a * b; } print(product());
+let on = null; function f() { on = true; return on; } if (f()) print("y"); const b = f(); print(b === true);
+let k = null; function g() { k = 1; if (typeof k === "number") return k; return 0; } const r = g(); print(r + 1);
+let id = null; function reset() { id = 0; return id; } let cur = reset(); cur++; print(cur);`,
+);
+
+agrees(
+  "a read whose binding gets another type from a store elsewhere stays dynamic",
+  `function check(value) { print(value); print(typeof value); }
+let a = null; function ra() { a = null; } function fa() { a = 1; ra(); return a; } check(fa());
+let b = null; function rb() { b = undefined; } function fb() { if (typeof b === "number") { rb(); return b; } return 0; }
+b = 1; check(fb());
+let c = null; function rc() { for (c of ["q"]); } function fc() { c = 1; rc(); return c; } check(fc());
+let d = null; function rd() { d++; } function fd() { d = true; rd(); return d; } check(fd());
+let e = null, u = null; function re() { u = "s"; e = u; } function fe() { e = 1; re(); return e; } check(fe());`,
+);
+
+it(
+  "a function of another module that returns such a read",
+  async () => {
+    const files = {
+      "./a.js": 'import { n } from "./b.js"; const w = n(); if (w + 1 !== 3) throw 1;',
+      "./b.js": "let t = null; export function n() { t = 2; return t; }",
+    };
+    const result = await compileMulti(files, "./a.js", {
+      ...runnerOptions(),
+      scriptGoal: false,
+      deferTopLevelInit: true,
+    });
+    expect(result.errors.filter(({ severity }) => severity !== "warning")).toEqual([]);
+    const { exports } = instantiatePreparedArtifact(result).instance;
+    expect(() => (exports.__module_init as () => void)()).not.toThrow();
+  },
+  SLOW,
 );
 
 it(

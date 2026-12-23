@@ -1307,6 +1307,13 @@ export function jsTagsOfFact(fact: TypeFact): ReadonlySet<JsTag> {
   return tags;
 }
 
+/** (#8450) The one static JS tag every value of `fact` has, if they share one. */
+export function soleJsTagOfFact(fact: TypeFact): JsTag | undefined {
+  if (fact.kind !== "union") return jsTagOfFact(fact);
+  const [first, ...rest] = fact.parts.map(jsTagOfFact);
+  return !fact.nullable && !fact.undefinable && rest.every((tag) => tag === first) ? first : undefined;
+}
+
 /**
  * (#4495) The fact for the value `write` stores, when the oracle can name it:
  * a named value, a property, or an element iterated from an array, a string or
