@@ -37,6 +37,7 @@ import { negativeCompileErrorMatches, negativeCompileSucceededVerdict } from "..
 import { runtimeNegativeThrowAccepted } from "../scripts/test262-runtime-verdict.mjs";
 import { readThrownValue } from "../scripts/lib/wasm-exn-render.mjs";
 import { drainAndCaptureNativeStdout, linkedPeerExports } from "../scripts/test262-native-drain.mjs";
+import { runsPreparedSelfChecks, runWithPreparedSelfCheckSample } from "../scripts/test262-prepared-self-checks.mjs";
 import { resolveTest262PoolSize } from "../scripts/test262-concurrency.mjs";
 import { getTest262ShardCompletionPath } from "../scripts/validate-test262-completeness.mjs";
 import { discoverFixtureGraph, hasSelfModuleImport } from "../scripts/test262-fixture-graph.mjs";
@@ -810,8 +811,16 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
             const source = readFileSync(filePath, "utf-8");
             const meta = parseMeta(source);
             let compilerAttempts = 0;
-            const runWorkerTest = async (...args: Parameters<CompilerPool["runTest"]>) => {
-              const result = await pool!.runTest(...args);
+            const runWorkerTest = async (
+              jobSource: string,
+              opts: Parameters<CompilerPool["runTest"]>[1],
+              timeoutMs: number,
+            ): Promise<TestResult> => {
+              const run = (preparedSelfChecks: boolean, limitMs: number) =>
+                pool!.runTest(jobSource, { ...opts, preparedSelfChecks }, limitMs);
+              const result = REQUIRED_PREPARED
+                ? await runWithPreparedSelfCheckSample(relPath, timeoutMs, run)
+                : await run(false, timeoutMs);
               compilerAttempts += Number(test262CompilerResultMetadata(result).compilerAttempts ?? 0);
               return result;
             };
@@ -1663,7 +1672,8 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
               metadataFromWorkerResult(r, false),
             );
           }),
-          IT_TIMEOUT_MS,
+          // A sampled file may compile twice, once with the slow checks, and its strict rerun again (#8657).
+          REQUIRED_PREPARED && runsPreparedSelfChecks(relPath) ? 3 * IT_TIMEOUT_MS : IT_TIMEOUT_MS,
         );
       }
     });

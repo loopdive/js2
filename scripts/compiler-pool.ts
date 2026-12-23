@@ -374,6 +374,8 @@ export class CompilerPool {
       originalHarness?: boolean;
       /** Wait for the upstream doneprintHandle completion marker. */
       asyncTest?: boolean;
+      /** (#8657) Compile this file with every Prepared self-check on. */
+      preparedSelfChecks?: boolean;
       /** Static Test262 module dependencies, keyed by pinned virtual path. */
       fixtureFiles?: Record<string, string>;
       /** Virtual entry path used to resolve `fixtureFiles` imports. */
@@ -436,6 +438,7 @@ export class CompilerPool {
         negativePhase: opts.negativePhase,
         originalHarness: opts.originalHarness || false,
         asyncTest: opts.asyncTest || false,
+        preparedSelfChecks: opts.preparedSelfChecks || false,
         fixtureFiles: opts.fixtureFiles,
         entryFile: opts.entryFile,
         requiresEntrySelfImportGraph: opts.requiresEntrySelfImportGraph,

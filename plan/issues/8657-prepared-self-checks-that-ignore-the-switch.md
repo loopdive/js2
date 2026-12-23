@@ -93,25 +93,36 @@ stay local to the named functions.
 ## Decisions while implementing
 
 - **B leaves a compile with the switch off without any validation of the whole program.** The "prepared program" stage
-  is behind the switch too, so the preflight was its only run there, not a repeat. #7380 allows this. The checks that
-  no longer run there: one selected provider per intrinsic, stale allocation or encoding metadata, a call against the
-  declared signatures, the runtime projection. The engine catches those that give an invalid module; it cannot catch a
-  wrong provider or a stale encoding.
+  is behind the switch too, so the preflight was its only run there, not a repeat. #7380 allows this.
 - **F** covers both issuers of builtin requests in the file (bootstrap and public), not only the measured one.
 - **D** does not remember a signature: the first call of a route settles the ABI entry, a later call compares its
   signature with it. That is one comparison per call instead of up to four.
-- **C is not done** unless its gain is clear, because after B it is the only check of the IR left with the switch off.
+- **C is not done.** After B it is the only check of the IR left with the switch off.
 
-## Where CI runs the checks
+## What a Test262 worker compile no longer checks, and where it still runs
 
-| Run                                             | Switch |
-| ----------------------------------------------- | ------ |
-| Test262 workers (`scripts/compiler-pool.ts`)    | off    |
-| every vitest process, unless a test turns it off | on     |
-| required guard suite, three real Test262 files  | on     |
+- Exactly one selected provider per intrinsic
+- Stale allocation or encoding metadata
+- A call against the declared signature and globals
+- The runtime projection against the semantic program
+- An altered builtin function request (F)
 
-Before this issue no required run had every check on for a real Test262 file. The three files are stored with their
-assembled harness, because the guard suite runs without the test262 submodule.
+The engine catches those that give an invalid module. It cannot catch a wrong provider or a stale encoding.
+
+| Run                                                                  | Checks                 |
+| -------------------------------------------------------------------- | ---------------------- |
+| Test262 workers, 1 file in 400 (154 files), in every full IR run     | on                     |
+| Test262 workers, all other files                                     | off, as before         |
+| required guard suite, three real Test262 files                       | on                     |
+| every vitest process, unless a test turns them off                   | on                     |
+
+The queue runs the current edition only, so it sees the sampled files of that edition. Before this issue no Test262 run
+and no required guard had every check on for a real Test262 file.
+
+The sample is chosen by a hash of the path (`scripts/test262-prepared-self-checks.mjs`). A failure text names the
+checks. A sampled file that reaches 60 s with the checks on gets its verdict from a compile without them, and the log
+names it: the checks may not fail a file for their own slowness. When the slow check is cured, the sample grows to 1 in
+50.
 
 ## Acceptance criteria
 
