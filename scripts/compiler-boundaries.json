@@ -19208,6 +19208,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-buffer-resize-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/realm-typed-array-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -19399,6 +19404,11 @@
     },
     {
       "path": "src/ir/program/dynamic-typed-array-elements.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-typed-array-resize.ts",
       "state": "clean",
       "layer": "ir-program"
     },

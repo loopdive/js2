@@ -61,6 +61,7 @@ import {
   type HeritageConstructor,
   type RealmFamily,
   type RealmObject,
+  MAX_BYTE_LENGTH_KEY,
 } from "../program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
@@ -549,21 +550,16 @@ export function programObjects(
   // read its @@iterator), needs String.prototype held, but makes no String object.
   if (iteratesString) realmFamilies.add("stringIterator");
   const mayHoldStringObjects = wrappers.has("String");
-  if (callsStringMethods || iteratesString) {
-    wrappers.add("String");
-    realmFamilies.add("wrapper");
-  }
+  if (callsStringMethods || iteratesString) holdWrapper(wrappers, realmFamilies, "String");
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
-  if (readsNumberFormat) {
-    wrappers.add("Number");
-    realmFamilies.add("wrapper");
-  }
+  if (readsNumberFormat) holdWrapper(wrappers, realmFamilies, "Number");
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(reflectLists ? { reflectLists: true as const } : {}),
     ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
+    ...(sourceFiles.some(({ text }) => text.includes(MAX_BYTE_LENGTH_KEY)) ? { resizableBuffers: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
     ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
@@ -583,6 +579,15 @@ export function programObjects(
     createsFromPrototype,
     regexpUnbuiltMatchParts,
   };
+}
+
+function holdWrapper(
+  wrappers: Set<NativeWrapperConstructor>,
+  realmFamilies: Set<RealmFamily>,
+  kind: NativeWrapperConstructor,
+): void {
+  wrappers.add(kind);
+  realmFamilies.add("wrapper");
 }
 
 function reserveArrayWrappers(

@@ -52,6 +52,8 @@ import {
   BUFFER_ACCESSORS,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
+  BUFFER_RESIZE_ID,
+  BUFFER_RESIZE_METHOD,
   BUFFER_TRANSFER_IDS,
   BUFFER_TRANSFER_METHODS,
   BUFFER_UNMODELLED,
@@ -621,7 +623,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
-  "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS],
+  "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHOD],
   "SharedArrayBuffer.prototype": ["slice"],
   "DataView.prototype": DATA_VIEW_METHODS,
   ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
@@ -1788,6 +1790,8 @@ function bufferRows(
 }
 /** §25.1.6.6, §25.2.5.6: `slice`, of either buffer that owns its bytes. */
 const BUFFER_SLICE: readonly Method[] = [["slice", 2, ["SpeciesConstructor", "ToNumber"]]];
+/** (#8692) §25.1.6.5. */
+const BUFFER_RESIZE: Method = [BUFFER_RESIZE_METHOD, 1, ["ToIndex", "HostResizeArrayBuffer"]];
 /** (#8571) §25.1.6.7-8: ArrayBufferCopyAndDetach, whose length argument is optional. */
 const BUFFER_TRANSFERS: readonly Method[] = BUFFER_TRANSFER_METHODS.map((name) => [
   name,
@@ -1967,7 +1971,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
         requires: ["ToIndex", "AllocateArrayBuffer"],
         statics: ARRAY_BUFFER_STATICS,
       },
-      [...BUFFER_SLICE, ...BUFFER_TRANSFERS],
+      [...BUFFER_SLICE, ...BUFFER_TRANSFERS, BUFFER_RESIZE],
     ),
     ...bufferRows(
       "DataView",
@@ -2089,6 +2093,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8571) Beside their family.
   ...BUFFER_TRANSFER_IDS,
   ...NAMED_BUFFER_GETTER_IDS,
+  BUFFER_RESIZE_ID,
   REGEXP_SPLIT_ID,
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),

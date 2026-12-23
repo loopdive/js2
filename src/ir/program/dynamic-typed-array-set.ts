@@ -14,6 +14,7 @@ import { nonNegative, relativeIndex, relativeRange, truncatedNumber } from "./dy
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
 import { copyElements, copyThroughClone } from "./dynamic-typed-array-elements.js";
+import { moveWithin } from "./dynamic-typed-array-resize.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
@@ -83,8 +84,8 @@ export const typedArraySet =
 
 /**
  * %TypedArray%.prototype.copyWithin (§23.2.3.6) of the validated receiver: the relative target, start and end in that
- * order, then the elements from start, as many as fit before both the end and the receiver's end, moved to the target;
- * the receiver is the answer.
+ * order, then the elements from start, as many as fit before both the end and the receiver's end, (#8692) where a
+ * conversion resized it too, moved to the target; the receiver is the answer.
  */
 export const typedArrayCopyWithin =
   (b: ObjectStaticBuilders, call: BuiltinCall): Arm =>
@@ -103,7 +104,9 @@ export const typedArrayCopyWithin =
       { kind: "binary", op: "f64.sub", lhs: length, rhs: to, result: room, resultType: F64 },
       b.intrinsic(instr, "math.min", [range.count, room], count),
       { kind: "binary", op: "f64.add", lhs: range.from, rhs: count, result: last, resultType: F64 },
-      ...copyThroughClone(b, instr, "copyWithin index", receiver, [range.from, last], receiver, to),
+      ...moveWithin(b, instr, receiver, { from: range.from, last, to }, (end) =>
+        copyThroughClone(b, instr, "copyWithin index", receiver, [range.from, end], receiver, to),
+      ),
       carried(receiver, r),
     ];
   };

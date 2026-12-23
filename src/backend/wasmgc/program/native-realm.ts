@@ -584,7 +584,7 @@ function reserveKernelResources(
     : undefined;
   const date = holdsDate ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "date") : undefined;
   const buffers = holdsBuffers
-    ? reserveNativeRealmBuffers(tx, key, layouts.object, new Set(heldRows.map(({ id }) => id)))
+    ? reserveNativeRealmBuffers(tx, key, layouts.object, new Set(heldRows.map(({ id }) => id)), features)
     : undefined;
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),

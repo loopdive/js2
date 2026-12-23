@@ -18,6 +18,7 @@ import {
   SHARED_BUFFER_CREATION,
   SHARED_BUFFER_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
+  BUFFER_RESIZE_CONTRACTS,
   BUFFER_TRANSFER_CONTRACTS,
   NAMED_BUFFER_ACCESSORS,
   bufferGetterIds,
@@ -465,7 +466,11 @@ function bufferFamily(
     throws: ["%RangeError%"],
   };
 }
-const BUFFER_FAMILY = bufferFamily(BUFFER_CREATION, [...BUFFER_CONTRACTS, ...BUFFER_TRANSFER_CONTRACTS]);
+const BUFFER_FAMILY = bufferFamily(BUFFER_CREATION, [
+  ...BUFFER_CONTRACTS,
+  ...BUFFER_TRANSFER_CONTRACTS,
+  ...BUFFER_RESIZE_CONTRACTS,
+]);
 /**
  * (#8038) The generator family: the objects on every generator function's and generator object's chain, and
  * %GeneratorPrototype%'s methods.

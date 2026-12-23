@@ -292,6 +292,8 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
+  /** (#8692) The source text has `maxByteLength`, the option that makes a buffer resizable (`dynamic-buffer.ts`). */
+  readonly resizableBuffers?: true;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
 }
