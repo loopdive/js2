@@ -20704,6 +20704,16 @@
       "path": "src/wasm/physical/numeric-signatures.ts",
       "state": "clean",
       "layer": "wasm-physical"
+    },
+    {
+      "path": "src/shared/contracts/atomics-methods.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/ir/program/dynamic-atomics.ts",
+      "state": "clean",
+      "layer": "ir-program"
     }
   ]
 }
