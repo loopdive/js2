@@ -14,7 +14,7 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 depends_on: [8502]
-related: [7932, 8377, 8547, 8744]
+related: [7932, 8377, 8547, 8653]
 ---
 
 # #8734 — DataView's BigInt accessors on the Prepared path
@@ -32,7 +32,7 @@ or stops at a named abort.
 2. `src/runtime/wasmgc/values/bigint-element-bodies.ts` (new, one concern): 64 raw bits to a canonical BigInt and back,
    and the two bodies `data-view-get-bigint` / `data-view-set-bigint`. The bytes, the bounds check and the byte order
    are the ones of `realm-buffer-bodies.ts` (`viewWindow`, `readBits`, `writeBits`), exported instead of copied. The
-   BigInt arrays (#8744) take the same conversion.
+   BigInt arrays (#8653, PR 8690) need the same conversion; whichever lands second folds the two into one.
 3. `src/ir/program/dynamic-buffer.ts`: `dataViewMethod` stays one builder; the conversion of a set's value is ToBigInt
    (`bigintOf`, #8502) or ToNumber.
 4. A name of one of the four brings the program's BigInt family (`source-plain-objects.ts`), as `split` brings arrays;
@@ -48,9 +48,16 @@ or stops at a named abort.
 
 ## Results
 
-RESULTS
+2026-12-23, 690e34b0dd (this change on #8502 at bd6f737f67), Prepared path, target standalone:
+
+| list | #8502 | this issue |
+|---|---|---|
+| the 336 test262 files that use a BigInt | 163 pass | 186 pass, none lost |
+| 640 control files | 402 pass, 238 skipped | the same |
+
+All 23 are files of the four accessors. Every answer of `tests/issue-8734-bigint-data-view.test.ts` is node's.
 
 ## Not done
 
-- `BigInt64Array` and `BigUint64Array`: #8744.
+- `BigInt64Array` and `BigUint64Array`: #8653.
 - An offset that is a BigInt stops at ToNumber's named abort until #8378.
