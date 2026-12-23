@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 import { describe, expect, it } from "vitest";
 import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -18,7 +19,7 @@ import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prep
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../src/ir/lower.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { buildInlineNativeStringLiteral } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule } from "../src/ir/types.js";
@@ -236,7 +237,7 @@ function executable(batch: IrNumberFormatRadixSupport, integerBeforeScratch: boo
     emitStringConst(value, alloc) {
       if (!batch.literals.some((row) => row.value === value && row.alloc === alloc))
         throw new Error("foreign support literal");
-      return buildInlineNativeStringLiteral(strings.layout, value);
+      return neutralToGc(buildInlineNativeStringLiteral(strings.layout, value));
     },
   };
   const preparedSupport = prepareIrRuntimeManifest({
@@ -250,7 +251,7 @@ function executable(batch: IrNumberFormatRadixSupport, integerBeforeScratch: boo
   const lowered = lowerIrFunctionBody(
     body,
     resolver,
-    new WasmGcEmitter(resolver),
+    new NeutralEmitter(resolver),
     wasmValueTypeConverter("wasmgc", resolver, body.name),
   );
   expect(lowered.params.flatMap((row) => row.slots)).toEqual([{ kind: "f64" }, { kind: "f64" }]);
@@ -381,10 +382,11 @@ it("executes the same support resource harness after guarded fresh-process codec
   const modules = [
     "../src/ir/types.js",
     "../src/wasm/physical/module-reservations.js",
+    "../src/wasm/physical/neutral-to-gc.js",
     "../src/backend/wasmgc/resources/native-string-literals.js",
     "../src/backend/wasmgc/resources/native-number-format.js",
     "../src/ir/lower.js",
-    "../src/ir/backend/wasmgc-emitter.js",
+    "../src/ir/backend/neutral-emitter.js",
     "../src/runtime/wasmgc/values/string-literal-bodies.js",
     "../src/emit/binary.js",
     "../src/ir/core/callable-bindings.js",

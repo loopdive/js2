@@ -312,6 +312,7 @@ function rewriteInstruction(instr: IrInstr, resolve: Resolve): IrInstr | null {
     case "vec.new_fixed":
       return { ...instr, elements: mapIds(instr.elements, resolve) };
     case "coerce.to_externref":
+    case "coerce.from_externref":
       return { ...instr, value: resolve(instr.value) };
     case "iter.new":
       return { ...instr, iterable: resolve(instr.iterable) };
@@ -505,9 +506,10 @@ function makeHelper(
  * the state graph takes a decomposed instruction apart, so none of those is such a reader.
  *
  * Fusing moves an instruction past those between it and its reader, so each of them must be deferrable: it runs in
- * the reader's helper too (it is fused, or a string constant), or it has no observable effect (`effectsOf`) and a
- * value the frame holds, so that it keeps its own helper or plan entry and the moved instruction cannot be observed
- * crossing it. A suspension is never pure, so no fused instruction crosses one.
+ * the reader's helper too (it is fused, a string constant, or (#8348) a reference derived from its frame view), or
+ * it has no observable effect (`effectsOf`) and a value the frame holds, so that it keeps its own helper or plan
+ * entry and the moved instruction cannot be observed crossing it. A suspension is never pure, so no fused
+ * instruction crosses one.
  */
 function fuseInstructions(
   instrs: readonly IrInstr[],
@@ -531,7 +533,8 @@ function fuseInstructions(
       instr.resultType !== null &&
       isNativeFrameValue(instr.resultType) &&
       effectsArePure(effectsOf(instr))) ||
-    instr.kind === "string.const";
+    instr.kind === "string.const" ||
+    instr.kind === "coerce.from_externref";
   for (let index = instrs.length - 1; index >= 0; index--) {
     const { result, resultType } = instrs[index]!;
     const reading = result === null ? undefined : readers.get(result);
@@ -544,7 +547,8 @@ function fuseInstructions(
 
 /**
  * A closure may be packed once for initialization and again for publication. Neither the closure nor the packed
- * callable fits a native frame. Keep the whole straight-line construction in one helper with a single scalar exit.
+ * callable fits a native frame. A captured body variable also has a private cell between allocation and capture.
+ * Keep the whole straight-line construction in one helper. Only a native scalar or no result may leave it.
  * Count every use, including other blocks and terminators. A private intermediate must have no reader outside this
  * region. Never move a call, duplicate an allocation or cross a slot access, control boundary or suspension.
  */
@@ -567,10 +571,17 @@ function closureRegions(fn: IrFunction) {
       // initialization. Keep the producer in the same helper, in source order.
       const named = (start.kind === "call" || start.kind === "intrinsic") && start.resultType?.kind === "string";
       const closure = named ? ops[i + 1] : start;
-      if (closure?.kind !== "closure.new" || closure.result === null || fused.has(closure) || fused.has(start))
+      const cell = start.kind === "refcell.new";
+      if (
+        !closure ||
+        (!cell && closure.kind !== "closure.new") ||
+        closure.result === null ||
+        fused.has(closure) ||
+        fused.has(start)
+      )
         continue;
       uses ??= countUses();
-      if ((uses.get(closure.result) ?? 0) < 2) continue;
+      if ((uses.get(closure.result) ?? 0) < (cell ? 1 : 2)) continue;
       if (named && (start.result === null || uses.get(start.result) !== 1)) continue;
       const pending = new Map<IrValueId, number>();
       for (let j = i; j < ops.length; j++) {
@@ -582,7 +593,15 @@ function closureRegions(fn: IrFunction) {
           op.kind !== "string.const" &&
           op !== closure &&
           !(named && op.kind === "string.concat") &&
-          j !== i
+          j !== i &&
+          !(
+            cell &&
+            (op.kind === "refcell.set" ||
+              op.kind === "refcell.get" ||
+              op.kind === "closure.new" ||
+              op.kind === "box" ||
+              op.kind === "intrinsic")
+          )
         )
           break;
         for (const id of collectUses(op)) {
@@ -590,7 +609,11 @@ function closureRegions(fn: IrFunction) {
           if (left === 1) pending.delete(id);
           else if (left !== undefined) pending.set(id, left - 1);
         }
-        if (j > i && pending.size === 0 && op.resultType && isNativeFrameValue(op.resultType) && !fused.has(op)) {
+        // Plan constants are emitted directly and cannot carry the helper prefix.
+        const exit =
+          op.result === null ||
+          (op.kind !== "const" && op.kind !== "string.const" && op.resultType && isNativeFrameValue(op.resultType));
+        if (j > i && pending.size === 0 && exit && !fused.has(op)) {
           const prefix = ops.slice(i, j);
           for (const part of prefix) regions.set(part, null);
           regions.set(op, prefix);
@@ -658,7 +681,8 @@ function helperEmitter(
         body.push(rewritten);
         return true;
       }
-      if (fused.has(sourceInstr) && rewritten.result !== null) {
+      // (#8348) A cell or closure derived from its frame-held view is derived again by each helper that reads it.
+      if ((fused.has(sourceInstr) || rewritten.kind === "coerce.from_externref") && rewritten.result !== null) {
         inlined.set(rewritten.result, rewritten);
         return true;
       }

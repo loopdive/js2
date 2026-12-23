@@ -7,12 +7,18 @@
  */
 import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
-import { updatedIdentifier, identifierValueSymbol, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  assignedIdentifier,
+  updatedIdentifier,
+  identifierValueSymbol,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
 import {
   isForOfVarHeadList,
   isInWithBody,
   isVarDeclarationList,
+  namesSimpleCatchParameter,
   withBodyReferenceSymbol,
 } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
@@ -30,6 +36,11 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
 
+/**
+ * The binding in `scope` that a `var` declarator writes where it stands: its function's var ({@link bodyVarBinding}), or
+ * (#8299, B.3.5) the simple catch parameter of the same name around it, a slot no function body marks. Not for
+ * `arguments`: its `var` names the function's arguments object, and that declaration keeps its refusal.
+ */
 export function matchingVarBinding(
   declaration: ts.VariableDeclaration,
   scope: ReadonlyMap<string, ScopeBinding>,
@@ -37,7 +48,11 @@ export function matchingVarBinding(
   const { name, parent } = declaration;
   if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent))
     return undefined;
-  return bodyVarBinding(scope.get(name.text), enclosingFunctionBody(declaration));
+  const binding = scope.get(name.text);
+  return (
+    bodyVarBinding(binding, enclosingFunctionBody(declaration)) ??
+    (name.text !== "arguments" && namesSimpleCatchParameter(name) ? bodyVarBinding(binding, undefined) : undefined)
+  );
 }
 
 /**
@@ -499,7 +514,8 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
         op === ts.SyntaxKind.EqualsToken ||
         (op >= ts.SyntaxKind.PlusEqualsToken && op <= ts.SyntaxKind.CaretEqualsToken)
       ) {
-        if (ts.isIdentifier(node.left)) writes.add(node.left.text);
+        const target = assignedIdentifier(node);
+        if (target) writes.add(target.text);
       }
     }
     if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
