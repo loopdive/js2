@@ -785,6 +785,8 @@ export class PhysicalModuleReservations {
     this.#require(phase);
     this.verifyLayout();
     this.#check(() => assertPhysicalResources(this.#module));
+    // The audit reads live descriptors: a failure an accessor caused and swallowed must not be overwritten.
+    if (this.#state !== phase) this.#fail(`phase ${phase} failed during its closing checks`);
   }
 
   #requirePhysicalIndexToken(token: PhysicalReservation): void {
