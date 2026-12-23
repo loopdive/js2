@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type {
   InvocationContextSlots,
@@ -10,7 +9,7 @@ import type {
   TypeDef,
 } from "../../../wasm/model/module-records.js";
 import { preservesProjectedTypeIdentities } from "./canonical-gc-types.js";
-import { closedScalarInterface } from "./closed-projection.js";
+import { closedScalarInterface, type JavaScriptReadModule } from "./closed-projection.js";
 import type { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { liftInvocationContext } from "./invocation-context.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
@@ -33,7 +32,7 @@ import { carryRealmState } from "./realm-state.js";
 import { carryLocalReferenceFacts } from "./local-reference-facts.js";
 import { planBuiltinSingletonReads, registeredBuiltinRealm } from "./builtin-singleton-reads.js";
 
-type ClosedProjection = PhysicalModuleStorage & {
+type ClosedProjection = JavaScriptReadModule & {
   invocationContext?: InvocationContextSlots;
   literalStringEquality?: LiteralStringEqualitySlots;
 };
@@ -191,7 +190,8 @@ function literalEqualityBody(plan: NonNullable<ReturnType<typeof prepareLiteralE
 /** Project a closed Prepared Standalone module's extern carrier onto the GC hierarchy at emission.
  * The embedding only handles numbers or memory. An internal, unexported exception tag cannot be
  * supplied to Exception.getArg outside the module. Imported/exported tags and reference boundaries
- * keep the original model. Preserve producer-owned instructions and sharing between nested bodies.
+ * keep the original model, except (#8773) the exports only JavaScript reads. Preserve producer-owned
+ * instructions and sharing between nested bodies.
  */
 export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
   const boundary = closedScalarInterface(mod);

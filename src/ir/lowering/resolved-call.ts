@@ -3,7 +3,7 @@ import type { BackendEmitter } from "../backend/emitter.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import type { IrInstrCall, IrValueId } from "../core/nodes.js";
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
-import type { Instr } from "../../wasm/model/instructions.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 
 /** Emit the selected native realm arm or an ordinary call with its declared result adapter. */
 export function emitResolvedCall<S>(
@@ -29,7 +29,7 @@ export function emitResolvedCall<S>(
       (instr.prototypeMethod !== undefined && closureMethodArity(instr.target.binding.symbol) !== undefined)) &&
     Array.isArray(out)
   )
-    (out as Instr[]).push({
+    (out as LoweredInstr[]).push({
       op: "call",
       funcIdx: target,
       ...(instr.prototypeMethod && { prototypeMethod: instr.prototypeMethod }),

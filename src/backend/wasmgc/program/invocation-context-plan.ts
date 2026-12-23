@@ -8,6 +8,7 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { guardedEntrySites } from "./guarded-prototype-methods.js";
 import type { CallTargetPlan } from "./call-target-profile.js";
+import { contextCarriers, extendInvocationFamilies } from "./invocation-families.js";
 import { consumesArguments, incomingContext, invocationExpression, usesAfterCall } from "./invocation-scope.js";
 
 export function planInvocationContext(
@@ -149,18 +150,23 @@ export function planInvocationContext(
       privateMask &= ~(6 & usesAfterCall(expr, (i) => affected.has(target(i)), read));
     }
   }
-  const typeMasks = identities.map((_, t) => need[family(t)]! & privateMask);
-  if ([...immutableSignatures].some((t) => typeMasks[t])) return;
+  const semanticTypeMasks = identities.map((_, t) => need[family(t)]! & privateMask);
+  const carriers = contextCarriers(mod, slots);
+  const families = extendInvocationFamilies(mod.types, semanticTypeMasks, immutableSignatures, carriers);
+  if (!families) return;
+  const typeMasks = families.masks;
   const functionMasks = mod.functions.map(
     (fn, f) => (need[f]! & privateMask) | (address.has(f) ? typeMasks[fn.typeIdx]! : 0),
   );
   // Direct calls know their member even when its indirect family requires
   // extra formals. Supplying defaults there avoids inventing upstream demand.
+  // A call of a family that got a field only to stay distinct supplies them too.
   const adaptCalls = new Set<number>();
-  for (const [f, mask] of functionMasks.entries()) {
-    if (mask !== (need[f]! & privateMask))
-      for (const caller of callers[f]!.keys()) if (caller < n) adaptCalls.add(caller);
-  }
+  const adapt = (callee: number) => {
+    for (const caller of callers[callee]!.keys()) if (caller < n) adaptCalls.add(caller);
+  };
+  for (const [f, mask] of functionMasks.entries()) if (mask !== (need[f]! & privateMask)) adapt(f);
+  for (const [t, mask] of typeMasks.entries()) if (mask !== semanticTypeMasks[t]) adapt(family(t));
   return {
     entries,
     entrySites,
@@ -169,8 +175,10 @@ export function planInvocationContext(
     privateMask,
     local: local.map((m) => m & privateMask),
     functionMasks,
+    types: families.types,
+    carriers,
     typeMasks,
-    identities,
+    semanticTypeMasks,
     ownedBodies,
     consumers,
   };

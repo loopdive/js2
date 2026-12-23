@@ -14,7 +14,7 @@ import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructio
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   asOrdinaryObject,
-  markObjectFlag,
+  markBrand,
 } from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { freshOrdinaryDataEntry, publishFreshTableCount } from "./fresh-ordinary-record-body.js";
@@ -145,7 +145,7 @@ export function buildArrayCreateDefinition(
       call(d.createWithPrototype),
       set(array),
       ...initialize,
-      ...markObjectFlag(d.objectTypeIdx, [get(array)], flags.arrayExotic),
+      ...markBrand(d.objectTypeIdx, [get(array)], flags.arrayExotic),
       get(array),
     ],
   };

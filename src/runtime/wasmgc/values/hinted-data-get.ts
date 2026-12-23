@@ -14,7 +14,7 @@ import { i32Const as n, localGet as get, localSet as set } from "./emit-idioms.j
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
 import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, testBrand } from "./ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 
 const empty = { kind: "empty" } as const;
@@ -173,7 +173,7 @@ export function buildHintedDataGet(
         ...bag(d.rootTypeIdx, !sourceClosurePrototypeOnly),
         // (#8121) A generator function's parent is %GeneratorFunction.prototype%, not Function.prototype: the lookup's.
         ...(d.generatorFunctionPrototype !== undefined
-          ? [...objectField(OBJECT_FIELD.flags), n(REALM_BRAND.generatorFunction), { op: "i32.and" } as const, miss]
+          ? [...testBrand(objectField(OBJECT_FIELD.flags), REALM_BRAND.generatorFunction), miss]
           : []),
         // (#8167) Nor is a derived class's constructor's, its heritage: the full lookup walks there.
         ...(d.derivedConstructorBag !== undefined

@@ -13,6 +13,7 @@ import { buildOrdinaryObjectNewDataEntry } from "./ordinary-object-descriptor-da
 import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  testBrand,
 } from "./ordinary-object-descriptor-common.js";
 
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -240,6 +241,7 @@ export function buildArrayTail(
           blockType: { kind: "empty" },
           body: [
             ...guardedReceiver,
+            // No flag at all but an array's brand.
             n(indexed ? flags.arrayExotic : 0),
             { op: "i32.ne" },
             miss,
@@ -302,8 +304,7 @@ export function buildArrayTail(
                 get(object),
                 objectField(OBJECT_FIELD.flags),
               ]),
-          n(flags.arrayExotic),
-          { op: "i32.and" },
+          ...testBrand([], flags.arrayExotic),
           { op: "i32.eqz" },
           miss,
           ...ownData(d.lengthKey, !reading),

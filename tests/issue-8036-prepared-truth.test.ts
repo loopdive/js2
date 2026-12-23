@@ -17,7 +17,7 @@ import {
   prepareIrProgramAbiEntries,
   preparedIrDraftAbiLookup,
 } from "../src/ir/prepared-program/program-abi-contracts.js";
-import { ownTypedIrProgramInput } from "../src/ir/program-input.js";
+import { admitTypedIrProgramInput } from "../src/ir/program-input.js";
 import { optimizePreparedIrProgramIr } from "../src/ir/prepared-program/program-middleend-ir.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -293,10 +293,10 @@ it("projects only for exclusive standalone WasmGC, before runtime provider selec
   const replacement = { ...packet, ir: { ...packet.ir, functions: [b.finish()] } };
   // Host presentation does not provide js.value.to_boolean. Inspect the shared middle end directly.
   const count = (policies: typeof typedOptions.runtimePolicies) => {
-    const { input, allocations } = ownTypedIrProgramInput(replacement);
-    const abi = preparedIrDraftAbiLookup(prepareIrProgramAbiEntries(input));
+    const allocations = admitTypedIrProgramInput(replacement);
+    const abi = preparedIrDraftAbiLookup(prepareIrProgramAbiEntries(replacement));
     const { ir } = optimizePreparedIrProgramIr(
-      { ...input, policy: policies[0]!, abi },
+      { ...replacement, policy: policies[0]!, abi },
       allocations,
       typedOptions.controls,
       createGvnCounters(),

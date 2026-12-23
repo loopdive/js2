@@ -69,5 +69,19 @@ export const PROMISE_ABSTRACT_FUNCTIONS = Object.freeze({
 } as const);
 export type PromiseAbstractFunction = keyof typeof PROMISE_ABSTRACT_FUNCTIONS;
 
+/**
+ * (#8333) Await's closures (§27.7.5.3 steps 3-6), anonymous built-ins as {@link PROMISE_ABSTRACT_FUNCTIONS}: bound over
+ * the coroutine they resume and its promise's resolving functions (`dynamic-async-functions.ts`). Rows of their own,
+ * which only a program with an async function holds.
+ */
+export const AWAIT_FUNCTIONS = Object.freeze({
+  awaitFulfilled: { id: "%AwaitFulfilledFunctions%", length: 1 },
+  awaitRejected: { id: "%AwaitRejectedFunctions%", length: 1 },
+} as const);
+/** An anonymous built-in the realm creates bound functions of. */
+export type AbstractFunction =
+  | (typeof PROMISE_ABSTRACT_FUNCTIONS)[PromiseAbstractFunction]
+  | (typeof AWAIT_FUNCTIONS)[keyof typeof AWAIT_FUNCTIONS];
+
 /** (#8071) [[PromiseState]] as the realm stores it, and the state a value that is no promise reads as. */
 export const PROMISE_STATE = Object.freeze({ pending: 0, fulfilled: 1, rejected: 2, none: -1 } as const);

@@ -15,9 +15,11 @@ import type { IterationSlots } from "./dynamic-iterator-record.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { heldObjectOf, toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
+import { ownPropertyDescriptors } from "./own-key-loop.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
 import {
+  V8_ERROR_KEYS,
   WRAPPER_OF_PRIMITIVE,
   isRealmCatalogKey,
   nativeObjectStatic,
@@ -38,7 +40,13 @@ import {
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
-import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
+import {
+  ownKeyList,
+  ownPropertyOfKind,
+  unlessStringObject,
+  unlessUnheldOwnKey,
+  type OwnPropertyKey,
+} from "./own-property-guards.js";
 import {
   computedMemberAccess,
   constantArgumentOf,
@@ -92,15 +100,6 @@ type Call = Extract<IrInstr, { kind: "call" }>;
 /** The kinds the kernel's own-property roles serve: an ordinary object and a function object. */
 const served = (kind: CarrierKind): boolean =>
   MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
-
-/** The second argument gives a named own-property operation a key to pin at the call site. */
-export function hasConstantObjectStaticKey(
-  definitions: ReadonlyMap<IrValueId, IrInstr>,
-  args: readonly IrValueId[],
-): boolean {
-  const key = args[1];
-  return key !== undefined && constantArgumentOf(definitions, key) !== undefined;
-}
 
 /** `value` as a carrier into `key`: itself where its kind is `kept`, elsewhere its ToString. */
 function keyKeeping(
@@ -321,7 +320,10 @@ function ordinaryHasProperty(
   result: IrValueId,
 ): IrInstr[] {
   const resolved = known === "valueOf" && holdsFamily(b.program, "object");
-  const safeMiss = known !== undefined && !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family));
+  const safeMiss =
+    known !== undefined &&
+    !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
+    !(b.memberAccess.errors && V8_ERROR_KEYS.has(known));
   const [key, found] = [b.fresh(), b.fresh()];
   const query = [
     ...toPropertyKey(b, instr, operand, key, known),
@@ -340,20 +342,10 @@ function ordinaryHasProperty(
     ];
   };
   const absent: Arm = (s) => [booleanConst(false, s)];
-  const named: Arm = (s) => {
-    // The ordinary walk must end at null or the known root, without a projected property on the path.
-    const complete = b.fresh();
-    // Also rule out omitted implementation-defined Error properties.
-    const check: Arm = (r) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, refuse, r, BOOLEAN);
-    return [
-      realmCall("js.object.computed-known", [receiver, key], complete),
-      b.branch(complete, check, refuse, s, BOOLEAN),
-    ];
-  };
+  // A miss is certain unless a member the realm left out would answer the key, as for a read of it.
+  const named: Arm = (s) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, refuse, s, BOOLEAN);
   const miss: Arm = (s) => {
-    // (#8547) A program that copies built-ins asks `"get" in descriptor`: the walk tells there, as for a computed key.
-    if (known !== undefined) return b.program.objects.listsOwnKeys ? named(s) : refuse(s);
-    if (!b.admitted.includes("symbol")) return named(s);
+    if (known !== undefined || !b.admitted.includes("symbol")) return named(s);
     // ToPropertyKey has run exactly once. A symbol miss can still hide a well-known protocol property.
     const string = b.fresh();
     const symbol: Arm = (r) =>
@@ -491,18 +483,16 @@ const orThrow =
 /**
  * (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`), or for a
  * String object's virtual index (`unlessStringObject`): a define reads stored entries alone.
- * `known` names the key `key` (an operand or a property key), where it is a constant.
  */
 function unlessUnheldKey(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
-  known: string | undefined,
+  property: OwnPropertyKey | undefined,
   then: Arm,
-  key?: IrValueId,
 ): Arm {
-  const supported = unlessStringObject(b, instr, b.program, object, known, then);
-  return unlessUnheldOwnKey(b, instr, b.program, object, known, supported, key);
+  const supported = unlessStringObject(b, instr, b.program, object, property, then);
+  return unlessUnheldOwnKey(b, instr, b.program, object, property, supported);
 }
 
 /**
@@ -532,7 +522,7 @@ export const definePropertyOrThrow = (
         CARRIER,
       )
     : define;
-  return unlessUnheldKey(b, instr, object, constantArgumentOf(b.definitions, operand), described, operand);
+  return unlessUnheldKey(b, instr, object, { key, known: constantArgumentOf(b.definitions, operand) }, described);
 };
 
 /**
@@ -579,7 +569,8 @@ export const ordinaryDefine = (
       ),
     ];
   };
-  return unlessUnheldOwnKey(b, instr, b.program, object, constantArgumentOf(b.definitions, operand), define, key);
+  const known = constantArgumentOf(b.definitions, operand);
+  return unlessUnheldOwnKey(b, instr, b.program, object, { key, known }, define);
 };
 
 /** ToPropertyDescriptor's TypeError message for a value that is no object. */
@@ -705,9 +696,8 @@ function ordinaryObjectStatic(
               instr,
               b.program,
               object,
-              constantArgumentOf(b.definitions, second),
+              { key, known: constantArgumentOf(b.definitions, second) },
               (s) => [realmCall("js.object.own-descriptor", [object, key], s)],
-              second,
             )(r),
           ),
         (kind, r) =>
@@ -725,6 +715,14 @@ function ordinaryObjectStatic(
           const length = b.fresh();
           return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
         },
+        result,
+      );
+    case "getOwnPropertyDescriptors":
+      return byConverted(
+        first,
+        (object) => (r) => ownPropertyDescriptors(b, instr, object, r),
+        (kind, r) =>
+          nullish(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : [realmCall("js.object.create-default", [], r)],
         result,
       );
     case "getPrototypeOf":

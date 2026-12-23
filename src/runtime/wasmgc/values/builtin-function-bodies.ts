@@ -12,7 +12,12 @@ import {
   BUILTIN_FUNCTION_PROTOTYPE_FIELD,
   BUILTIN_FUNCTION_INITIAL_NAME_FIELD,
 } from "./builtin-function-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  asOrdinaryObject,
+  markObjectFlag,
+  testBrand,
+} from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from "./realm-family-bodies.js";
@@ -167,14 +172,8 @@ export function isGeneratorFunction(
   d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx" | "objectTypeIdx">,
   closure: readonly Instr[],
 ): Instr[] {
-  return [
-    ...closure,
-    ...closureBag(d),
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
-    flagsOf(d),
-    { op: "i32.const", value: REALM_BRAND.generatorFunction },
-    { op: "i32.and" },
-  ];
+  const bagFlags = [...closure, ...closureBag(d), { op: "ref.cast", typeIdx: d.objectTypeIdx } as const, flagsOf(d)];
+  return testBrand(bagFlags, REALM_BRAND.generatorFunction);
 }
 /**
  * (#7354 C) The [[Prototype]] of the source closure `closure` leaves, fixed at its creation: the realm's
@@ -367,23 +366,7 @@ export function markNotConstructor(
   kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
   bag: readonly Instr[],
 ): Instr[] {
-  return markBagFlag(kernel, bag, NOT_CONSTRUCTOR);
-}
-
-/** Sets the bit `flag` of the bag that `bag` leaves (read twice, as {@link markNotConstructor}'s). */
-export function markBagFlag(
-  kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
-  bag: readonly Instr[],
-  flag: number,
-): Instr[] {
-  return [
-    ...bagObject(kernel, structuredClone(bag)),
-    ...bagObject(kernel, structuredClone(bag)),
-    flagsOf(kernel),
-    { op: "i32.const", value: flag },
-    { op: "i32.or" },
-    { op: "struct.set", typeIdx: kernel.objectTypeIdx, fieldIdx: OBJECT_FLAGS_FIELD },
-  ];
+  return markObjectFlag(kernel.objectTypeIdx, bag, NOT_CONSTRUCTOR);
 }
 
 /** (#7354 O2) IsConstructor of the function whose bag `bag` leaves: its not-a-constructor bit is clear. */

@@ -256,9 +256,17 @@ function directReads(
   }
   expect(different).toBe(1);
   if (mode === "bare") {
-    // Only the original Get normalizer is dead here. Other operations still
-    // use the ordinary-carrier test independently of property-read fusion.
-    mod.functions[normalize]!.body = [{ op: "unreachable" }];
+    // Since #8090 a constant-key store asks the guard too. The calls that are left ask a copy.
+    const kept = mod.functions.push({ ...mod.functions[guard]!, name: "keptGuard" }) - 1;
+    const seen = new WeakSet<Instr>();
+    for (const fn of mod.functions)
+      walkInstructionDag(fn.body, (op) => {
+        if (op.op !== "call" || seen.has(op) || absoluteFuncIndex(mod, op.funcIdx) !== guard) return;
+        seen.add(op);
+        op.funcIdx = kept;
+      });
+    // Keep indices stable but make any dependency of a fused read on these helpers observable.
+    for (const id of [guard, normalize]) mod.functions[id]!.body = [{ op: "unreachable" }];
   }
   propertyReads.registerPropertyReadSlots(mod.types, mode === "bare" ? { get, receiverLayout } : slots);
   const result = propertyReads.fusePropertyReads(mod, mod);

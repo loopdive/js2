@@ -25,7 +25,7 @@ import {
   toPropertyKey,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
-import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { VALUE, slotValue, writeSlot } from "./dynamic-index-loop.js";
 import {
   computedMemberAccess,
   type MemberAccessBuilders,
@@ -144,19 +144,6 @@ interface ForwardingWalk {
   readonly instrs: IrInstr[];
   readonly reached: IrValueId;
   readonly found: number;
-}
-
-/** A read of a slot into a value of known kinds. */
-interface SlotValue {
-  readonly value: IrValueId;
-  readonly read: IrInstr;
-}
-
-/** A read of the slot `slot` into a fresh value of `kinds`. */
-function slotValue(b: ObjectStaticBuilders, slot: number, kinds: readonly CarrierKind[]): SlotValue {
-  const value = b.fresh();
-  b.kinds.learn(value, kinds);
-  return { value, read: readSlot(slot, value, CARRIER) };
 }
 
 /**
@@ -299,7 +286,7 @@ const ownDescriptor =
   (result: IrValueId): IrInstr[] => {
     const descriptor = b.fresh();
     const read: Arm = (r) => [realmCall("js.object.own-descriptor", [target, key], descriptor), ...then(descriptor)(r)];
-    return unlessUnheldOwnKey(b, instr, b.program, target, undefined, read, key)(result);
+    return unlessUnheldOwnKey(b, instr, b.program, target, { key, known: undefined }, read)(result);
   };
 
 /** Whether a trap's answer violates an invariant, by the target's own property (its descriptor object), into `result`. */
@@ -533,7 +520,28 @@ const unlessFalsish =
     return [...answer(done), b.branch(done, ok, falsish, result, resultType)];
   };
 
-/** §10.5.8 [[Get]](key, receiver) of `proxy` into `result`, a carrier: the member read's and Reflect.get's. */
+/** Get(`object`, `key`) of an Object into `result`, a Proxy's by its `get` trap: `key` is no member the realm left out. */
+export const getOfObject = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  key: IrValueId,
+  result: IrValueId,
+): IrInstr[] =>
+  b.answeringProxies.splitKinds(
+    instr,
+    object,
+    (kind) => kind === "proxy",
+    (r) => proxyGet(b, instr, object, key, object, r),
+    () => (r) => [realmCall("js.object.get", [object, key, object], r)],
+    result,
+    CARRIER,
+  );
+
+/**
+ * §10.5.8 [[Get]](key, receiver) of `proxy` into `result`, a carrier: the member read's and Reflect.get's. `forward`:
+ * the [[Get]] of a target that is no proxy, by default the member read of a key known only at run time.
+ */
 export function proxyGet(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -541,6 +549,8 @@ export function proxyGet(
   key: IrValueId,
   receiver: IrValueId,
   result: IrValueId,
+  forward: (target: IrValueId) => Arm = (target) => (r) =>
+    computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read", receiver } }, r),
 ): IrInstr[] {
   return internalMethod(b, instr, proxy, {
     trap: "get",
@@ -558,8 +568,7 @@ export function proxyGet(
       ),
       carried(answer, r),
     ],
-    forward: (target) => (r) =>
-      computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read", receiver } }, r),
+    forward,
   })(result);
 }
 
@@ -942,15 +951,20 @@ const OBJECT_TRAP_METHODS: ObjectTrapMethods = {
   defineProperty,
 };
 
-/** (#8039) What a proxy answers (`MemberAccessBuilders.proxies`), where the program holds proxies. */
+/**
+ * (#8039) What a proxy answers (`MemberAccessBuilders.proxies`), where the program holds proxies. `tag`: `proxyTag`,
+ * whose module reads by this one.
+ */
 export const proxiesOf = (
   program: LegalizationProgram,
   statics: () => ObjectStaticBuilders,
+  tag: (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, result: IrValueId) => IrInstr[],
 ): Pick<MemberAccessBuilders, "proxies"> =>
   holdsFamily(program, "proxy")
     ? {
         proxies: {
           access: (site, result, throwTypeError) => proxyMemberAccess(statics(), site, result, throwTypeError),
+          tag: (instr, proxy, result) => tag(statics(), instr, proxy, result),
           has: (instr, proxy, operand, result) => proxyHas(statics(), instr, proxy, operand, result),
           internal: (instr, trap, proxy, operands, result) => {
             const b = statics();

@@ -7,14 +7,18 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 
 const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);
 
-/** No external producer or consumer can retain an instance of a projected GC type. */
-export function closedScalarInterface(mod: PhysicalModuleStorage) {
+/** `WasmModule.javaScriptExports`, for the storage the projections work on. */
+export type JavaScriptReadModule = PhysicalModuleStorage & { readonly javaScriptExports?: ReadonlySet<string> };
+
+/** No external producer or consumer can retain an instance of a projected GC type. (#8773) The exports only JavaScript
+ * reads do not count: it sees every reference of the module alike. */
+export function closedScalarInterface(mod: JavaScriptReadModule) {
   if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref")) return;
   const flat = indexPhysicalTypes(mod.types).entries;
   const publicTypes = new Set<number>();
   const functionType = (index: number) => mod.functions[physicalFunctionIndex(mod, index)]!.typeIdx;
-  for (const { desc } of mod.exports) {
-    if (desc.kind === "memory") continue;
+  for (const { name, desc } of mod.exports) {
+    if (desc.kind === "memory" || mod.javaScriptExports?.has(name)) continue;
     if (desc.kind === "global" && scalar(mod.globals[desc.index]!.type)) continue;
     if (desc.kind !== "func") return;
     const type = functionType(desc.index);

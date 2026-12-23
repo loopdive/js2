@@ -16,6 +16,7 @@ import type {
   IrTypeRef,
 } from "../nodes.js";
 import type { IrStringConcatMode, IrStringEncoding } from "../string-runtime.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, Instr, ValType, WasmFunction } from "../types.js";
 import type { StringBuilderLowering } from "../../backend/wasmgc/lowering/wasm-string-builder.js";
 import type {
@@ -50,7 +51,7 @@ export interface IrLowerResolver {
   readonly truthProfileUnit?: string;
   readonly callTargetProfileUnit?: string;
   /** A selected call whose physical provider can supply its constant realm value directly. */
-  constantRealmIntrinsic?(call: IrInstrCall): readonly Instr[] | undefined;
+  constantRealmIntrinsic?(call: IrInstrCall): readonly LoweredInstr[] | undefined;
   resolveGlobal(ref: IrGlobalRef): number;
   /** (#7106 lever S2) The ValType of a module-defined global `resolveGlobal` names; absent for an import. */
   resolveGlobalType?(ref: IrGlobalRef): ValType | undefined;
@@ -221,27 +222,31 @@ export interface IrLowerResolver {
     alloc?: AllocSiteId,
     storage?: IrGlobalRef,
     materializer?: IrFuncRef,
-  ): readonly Instr[];
+  ): readonly LoweredInstr[];
   /** `[call concat]` (host) or `[call __str_concat]` (native). */
-  emitStringConcat?(alloc?: AllocSiteId, mode?: IrStringConcatMode, provider?: IrFuncRef): readonly Instr[];
+  emitStringConcat?(alloc?: AllocSiteId, mode?: IrStringConcatMode, provider?: IrFuncRef): readonly LoweredInstr[];
   /** Full-semantics `(string, f64) -> string` repeat provider call. */
   emitStringRepeat?(
     alloc?: AllocSiteId,
     inputEncoding?: IrStringEncoding,
     provider?: IrFuncRef,
     countedStringAppendTripCount?: number,
-  ): readonly Instr[];
+  ): readonly LoweredInstr[];
   /** `[call equals]` (host) or `[call __str_equals]` (native). */
-  emitStringEquals?(provider?: IrFuncRef): readonly Instr[];
+  emitStringEquals?(provider?: IrFuncRef): readonly LoweredInstr[];
   /**
    * `[call length]` (host) or `[struct.get $AnyString $len]` (native).
    * Result is i32 — the `string.len` IR instr appends an
    * `f64.convert_i32_s` after this.
    */
-  emitStringLen?(inputEncoding?: IrStringEncoding, provider?: IrStringLengthProvider): readonly Instr[];
+  emitStringLen?(inputEncoding?: IrStringEncoding, provider?: IrStringLengthProvider): readonly LoweredInstr[];
   /** Typed character operations consume an already-normalized i32 index. */
-  emitStringCharAt?(alloc?: AllocSiteId, inputEncoding?: IrStringEncoding, provider?: IrFuncRef): readonly Instr[];
-  emitStringCharCodeAt?(inputEncoding?: IrStringEncoding, provider?: IrFuncRef): readonly Instr[];
+  emitStringCharAt?(
+    alloc?: AllocSiteId,
+    inputEncoding?: IrStringEncoding,
+    provider?: IrFuncRef,
+  ): readonly LoweredInstr[];
+  emitStringCharCodeAt?(inputEncoding?: IrStringEncoding, provider?: IrFuncRef): readonly LoweredInstr[];
   /**
    * (#7291) The native builder's types and helpers, when the frozen
    * owned-append concat provider is the native arm.

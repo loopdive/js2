@@ -371,16 +371,18 @@ export const realmStatics =
 /**
  * (#7354 O2) Whether the closure literal `fn` is created as a function object: where closures are, every one except an
  * accessor that keeps the checker's typed signature (`sourceDynamicClosureSignature`: in an exported, typed #3518
- * function), as before O2.
+ * function), as before O2, and (#8329) a class member's, whose function object is its trampoline's (`class-values.ts`).
  */
-export function isFunctionObject(
+export function isFunctionObject<Fn extends ts.FunctionLikeDeclaration>(
   resolver:
     | { createsFunctionObjects?(): boolean; dynamicClosureSignature?(fn: ts.FunctionLikeDeclaration): unknown }
     | undefined,
-  fn: ts.FunctionLikeDeclaration,
-): boolean {
+  fn: Fn,
+): fn is Fn & FunctionObjectSource {
   return (
-    createsFunctionObjects(resolver) && (!ts.isAccessor(fn) || resolver?.dynamicClosureSignature?.(fn) !== undefined)
+    createsFunctionObjects(resolver) &&
+    !ts.isClassLike(fn.parent) &&
+    (!ts.isAccessor(fn) || resolver?.dynamicClosureSignature?.(fn) !== undefined)
   );
 }
 

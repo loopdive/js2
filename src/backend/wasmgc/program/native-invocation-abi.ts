@@ -162,9 +162,16 @@ export function nativeCallAbiBindings(
       call.args.map((id) => types.get(id)!),
       call.resultType ? [call.resultType] : [],
     );
+    const intent = { kind: "callable", origin: "intrinsic", signature } as const;
     const reference = call.target;
     const route = irCallableBindingKey(reference.binding);
     const retained = bindings.get(route);
+    if (retained) {
+      // The first call of the route settled its entry; a later one can differ only in signature and resource.
+      if (preparedIrDataMismatch(retained.entry.intent, intent) || retained.resourceKey !== use.resourceKey)
+        throw new Error(`${label}: inconsistent call signatures`);
+      continue;
+    }
     const id = preparedIrRuntimeCallableBindingId(demands.program.inventory, reference);
     let entry: ProgramAbiPlanEntry = {
       id,
@@ -173,7 +180,7 @@ export function nativeCallAbiBindings(
       structuralReferenceKey: route,
       slotPolicy: "required",
       slotSpace: "function",
-      intent: { kind: "callable", origin: "intrinsic", signature },
+      intent,
     };
     const old = entries.get(id);
     if (old) {
@@ -185,11 +192,6 @@ export function nativeCallAbiBindings(
       )
         throw new Error(`${label}: existing callable differs from selected source signature`);
       entry = old.plan;
-    }
-    if (retained) {
-      if (preparedIrDataMismatch(retained.entry.intent, entry.intent) || retained.resourceKey !== use.resourceKey)
-        throw new Error(`${label}: inconsistent call signatures`);
-      continue;
     }
     bindings.set(route, Object.freeze({ reference, entry, resourceKey: use.resourceKey }));
   }
@@ -214,7 +216,7 @@ export function planNativeSourceObjectSetup(
   readonly setup: NativeSourceObjectPhysicalSetup | undefined;
   readonly gaps: readonly { readonly detail: string; readonly unitId: IrUnitId }[];
 } {
-  const uses = realm?.description.objectUses ?? [];
+  const uses = realm?.access.uses ?? [];
   if (!realm || uses.length === 0) return { setup: undefined, gaps: [] };
   const gaps: { detail: string; unitId: IrUnitId }[] = [];
   const served = uses.flatMap((use) => {

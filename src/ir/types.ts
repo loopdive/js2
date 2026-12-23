@@ -28,6 +28,8 @@ export interface ExternClassMeta {
 export interface WasmModule {
   invocationContext?: InvocationContextSlots;
   literalStringEquality?: LiteralStringEqualitySlots;
+  /** (#8773) Exports only JavaScript reads, which sees an `externref` and an `anyref` alike. */
+  javaScriptExports?: ReadonlySet<string>;
   /** (#8381) Set on a program whose object operations its backend lowers itself. */
   neutral?: { readonly recordRoles: RecordRoles };
   types: TypeDef[];
