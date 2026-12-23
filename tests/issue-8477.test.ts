@@ -49,6 +49,7 @@ agrees(
   "let r = ''; try { g(); } catch (e) { r = e.name; } let k = 1; function g() { k = 2; } g(); return r + k;",
   "let r = ''; try { k = 2; } catch (e) { r = e.name; } try { k += 2; } catch (e) { r += e.name; } let k = 1; k = 3; return r + k;",
   "let r = ''; try { g(); } catch (e) { r = e.name; } let k = 1; function g() { k += 2; k++; } g(); return r + k;",
+  "let r = ''; try { g(); } catch (e) { r = e.name; } try { k ??= 1; } catch (e) { r += e.name; } let k = 0; function g() { k ||= 3; } g(); return r + k;",
   "let r = ''; try { g(); } catch (e) { r = e.name; } let k = 1; function g() { return typeof k; } return r + g();",
   "let r = ''; function g() { a = (r += 'x'); } try { g(); } catch (e) { return r + e.name; } let a = 1;",
   "function a() { return b(); } try { a(); } catch (e) { return e.name; } let k = 1; function b() { return k; }",
