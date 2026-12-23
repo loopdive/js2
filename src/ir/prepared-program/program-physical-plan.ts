@@ -1349,6 +1349,8 @@ export function planPhysicalSetup(
   }
   appendAsyncPhysicalResources(asyncFrames, importedFunctions, exports);
   const exportNames = new Set<string>(nativePublishedExportNames(nativeStrings));
+  if (options.exceptionKindExport)
+    for (const name of ["__exn_tag", "__exn_render_kind", "__exn_render_char"]) exportNames.add(name);
   for (const { externalName: name } of exports)
     if (exportNames.size === exportNames.add(name).size) gaps.add(`export ${name} is declared twice`);
 
