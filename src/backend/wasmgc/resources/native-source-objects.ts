@@ -17,6 +17,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders } from "./native-descriptor-readers.js";
 import { fillMathRandom, reserveMathRandom, type MathRandomReservations } from "./native-math-random.js";
 import {
@@ -66,6 +67,7 @@ import {
   buildDateUTC,
 } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
 import { buildDateComponent } from "../../../runtime/wasmgc/values/date-component-body.js";
+import { buildDateIsoString } from "../../../runtime/wasmgc/values/date-iso-body.js";
 import { buildBuiltinFunctionGet } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   createRealmDate,
@@ -102,6 +104,7 @@ import {
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
 import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import {
@@ -247,6 +250,7 @@ export interface NativeSourceObjectDependencies
   readonly buffers?: NativeRealmBuffers;
   /** (#7692) Where the program asks for them: the keys the realm left out of the built-in objects it holds. */
   readonly unheld?: UnheldKeys;
+  readonly sourceBag?: TypeReservation;
   readonly asciiMethodBag?: TypeReservation;
   /** (#7732) The realm's BigInt carriers, which its BigInt rows build and read. */
   readonly bigints: NativeBigIntReservations;
@@ -383,6 +387,7 @@ function sourceFunctionInit(
   dependencies: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
   methodBagType?: number,
+  sourceText = false,
 ) {
   const key = literalKey(tx, dependencies);
   const kernel = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
@@ -394,6 +399,7 @@ function sourceFunctionInit(
     prototypeKey: key("prototype"),
     constructorKey: key("constructor"),
     callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
+    sourceText,
     ...(methodBagType !== undefined && { methodBagType }),
     ...(generatorPrototype !== undefined && { generatorPrototype }),
   });
@@ -675,6 +681,11 @@ const ROWS = {
       },
     ],
     body: (_dependencies, _tx, _helpers, [civilFromDays]): SourceObjectDefinition => buildDateComponent(civilFromDays!),
+  },
+  "js.object.date-iso-string": {
+    signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [EXTERNREF] },
+    body: ({ kernel }, tx) =>
+      buildDateIsoString(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
   },
   // (#7732) The BigInt family's rows over the realm's carriers (`bigint-realm-bodies.ts`).
   "js.object.bigint-from-string": {
@@ -1127,17 +1138,7 @@ const ROWS = {
       });
     },
   },
-  "js.object.init-function": {
-    signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32], results: [] },
-    body: (dependencies, tx) => sourceFunctionInit(dependencies, tx),
-  },
-  "js.object.init-ascii-method": {
-    signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32, EXTERNREF], results: [] },
-    body: (dependencies, tx) => {
-      if (!dependencies.asciiMethodBag) fail("missing ASCII method authorization bag");
-      return sourceFunctionInit(dependencies, tx, tx.physicalIndex(dependencies.asciiMethodBag));
-    },
-  },
+  ...sourceFunctionRows(sourceFunctionInit, fail),
   "js.object.link-constructor-heritage": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [] },
     body: ({ kernel }, tx) => {
@@ -1353,6 +1354,11 @@ const ROWS = {
     signature: { params: [EXTERNREF, F64, F64], results: [] },
     body: ({ kernel }, tx) =>
       buildStringBufferPut(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+  },
+  // (#8803) toExponential() without fractionDigits: ToString's shortest digits in exponential notation.
+  "js.object.number-exponential-shortest": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: (dependencies, tx) => buildNumberShortestExponentialBody(flatStringBindings(dependencies, tx)),
   },
   "js.object.own-names": ownKeyListRow("js.object.own-names"),
   "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),

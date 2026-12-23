@@ -125,6 +125,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String%",
       "%String.fromCharCode%",
       "%String.fromCodePoint%",
+      "%String.raw%",
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
       "%String.prototype.concat%",
@@ -252,6 +253,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMinutes%",
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
+      "%Date.prototype.toISOString%",
       // (#8621) the component setters
       "%Date.prototype.setDate%",
       "%Date.prototype.setMilliseconds%",

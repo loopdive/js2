@@ -18,7 +18,11 @@ import { blockFunctionBindings, blockFunctionFirstOrdinal } from "../functions/a
 import { annexBBlockFunctions, type AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
 import { moduleBindingDeclarations, type IrModuleBindingDeclaration } from "./module-bindings.js";
 import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
-import { isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
+import {
+  isGlobalConstantVar,
+  isModuleInitGlobalDeclaration,
+  moduleBindingDeclarationOrder,
+} from "./module-init-vars.js";
 import { liveFunctionDeclaration, sharesFunctionBinding } from "./script-function-bindings.js";
 import type { RepeatedGlobals, ScriptVarModel } from "../../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
@@ -305,7 +309,9 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       for (const declaration of statement.declarationList.declarations) {
         if (
           input.repeatedGlobals?.has(declaration) ||
-          (scriptVarModel === "with-for-in-of-heads" && !input.evalVarProperty && sharesFunctionBinding(declaration))
+          (scriptVarModel === "with-for-in-of-heads" &&
+            !input.evalVarProperty &&
+            (sharesFunctionBinding(declaration) || isGlobalConstantVar(declaration)))
         ) {
           declarationOrdinal++;
           continue;
