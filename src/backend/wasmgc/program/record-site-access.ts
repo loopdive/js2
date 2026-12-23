@@ -100,24 +100,26 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
 
   const isRead = (index: number) => index === targets.get || index === targets.fused;
 
-  function shapeOf(base: Local, other: number, at: SiteLocals): NeutralInstr[] {
+  // V8 drops the check of a cast in the arm that its test guards, but not behind a branch on the negated test.
+  function whenRecord(base: Local, at: SiteLocals, body: NeutralInstr[]): NeutralInstr[] {
     return [
       base,
       { op: "object.is", type: d.record },
-      { op: "i32.eqz" },
-      { op: "br_if", depth: other },
-      base,
-      { op: "object.as", type: d.record },
-      tee(at.owner),
-      field(d.record, d.offset),
-      { op: "local.set", index: at.shape },
+      ifEmpty([
+        base,
+        { op: "object.as", type: d.record },
+        tee(at.owner),
+        field(d.record, d.offset),
+        { op: "local.set", index: at.shape },
+        ...body,
+      ]),
     ];
   }
   const literal = (key: Global): NeutralInstr[] => [key, { op: "object.as", type: d.hashedString }];
   const holds = (key: Global, slot: number, at: SiteLocals): NeutralInstr[] => [
     get(at.shape),
     shapeKey(d, slot),
-    ...literal(key),
+    key,
     { op: "object.same" },
   ];
 
@@ -136,25 +138,19 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
       { op: "call", funcIdx },
       ifEmpty([base, { op: "global.get", index }, { op: "call", funcIdx: cache.value }, { op: "br", depth: found }]),
     ];
-    const hit: NeutralInstr = {
-      op: "block",
-      blockType: empty,
-      body: [
-        ...(owned ? readOwnerSite(d, cache, index, base.index, at) : []),
-        ...shapeOf(base, 1, at),
-        ...slotsOf(key.index).flatMap((slot): NeutralInstr[] => [
-          ...holds(key, slot, at),
-          ifEmpty([...loadValue(d, at.owner, slot), { op: "br", depth: 3 }]),
-        ]),
-        ...readSite(d, cache, index, at),
-      ],
-    };
-    // Any other receiver than a record leaves the inner block at its first test.
     return {
       op: "block",
       blockType: { kind: "val", type: anyref },
       body: [
-        { op: "block", blockType: empty, body: [hit, ...fill(cache.fill, 2)] },
+        ...(owned ? readOwnerSite(d, cache, index, base.index, at) : []),
+        ...whenRecord(base, at, [
+          ...slotsOf(key.index).flatMap((slot): NeutralInstr[] => [
+            ...holds(key, slot, at),
+            ifEmpty([...loadValue(d, at.owner, slot), { op: "br", depth: 2 }]),
+          ]),
+          { op: "block", blockType: empty, body: readSite(d, cache, index, at) },
+          ...fill(cache.fill, 2),
+        ]),
         ...(owned ? fill(cache.fillOwner, 1) : []),
         ...original,
       ],
@@ -167,21 +163,18 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
       op: "block",
       blockType: { kind: "val", type: i32 },
       body: [
-        {
-          op: "block",
-          blockType: empty,
-          body: [
-            ...shapeOf(base, 0, at),
-            ...slotsOf(key.index).flatMap((slot): NeutralInstr[] => [
-              ...holds(key, slot, at),
-              ifEmpty([
-                ...storeValue(d, at.owner, slot, value.index, "replace"),
-                { op: "i32.const", value: 1 },
-                { op: "br", depth: 2 },
-              ]),
+        ...whenRecord(
+          base,
+          at,
+          slotsOf(key.index).flatMap((slot): NeutralInstr[] => [
+            ...holds(key, slot, at),
+            ifEmpty([
+              ...storeValue(d, at.owner, slot, value.index, "replace"),
+              { op: "i32.const", value: 1 },
+              { op: "br", depth: 2 },
             ]),
-          ],
-        },
+          ]),
+        ),
         ...original,
       ],
     };

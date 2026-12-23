@@ -406,7 +406,7 @@ function liveValue(d: RecordLayout, at: SiteLocals): NeutralInstr[] {
   ];
 }
 
-/** As `readSite`, for the object that `fillOwnerSite` remembers. Needs neither local set. */
+/** As `readSite`, for the object that `fillOwnerSite` remembers, but through `br 0`. Needs neither local set. */
 export function readOwnerSite(
   d: RecordLayout,
   t: SiteTypes,
@@ -436,7 +436,7 @@ export function readOwnerSite(
         field(t.site, SITE.cell),
         set(at.cell),
         ...liveValue(d, at),
-        { op: "br", depth: 3 },
+        { op: "br", depth: 1 },
       ],
     },
   ];
