@@ -104,6 +104,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Error.prototype.toString%",
       // (#8353) Error.isError
       "%Error.isError%",
+      // (#8686) the accessor Error.prototype.stack
+      "%get Error.prototype.stack%",
+      "%set Error.prototype.stack%",
       "%EvalError%",
       "%RangeError%",
       "%ReferenceError%",
