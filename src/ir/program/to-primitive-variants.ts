@@ -14,6 +14,7 @@ import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
+import { OBJECT_OPERATION_FUNCTIONS } from "./dynamic-object-operations.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { F64 } from "./dynamic-value-types.js";
 
@@ -107,6 +108,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
     toPrimitiveHelper(variant),
     { name: toPrimitiveName(variant), parameters: VALUE },
   ]),
+  ...OBJECT_OPERATION_FUNCTIONS,
 ]);
 
 /** The shared conversion a helper symbol names, if it names one. ToNumber's slow arms answer a Number. */

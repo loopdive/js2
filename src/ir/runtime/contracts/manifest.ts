@@ -573,6 +573,10 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.parse-float",
   "js.object.escape",
   "js.object.unescape",
+  "js.object.encode-uri",
+  "js.object.encode-uri-component",
+  "js.object.decode-uri",
+  "js.object.decode-uri-component",
   "js.object.bigint-from-string",
   "js.object.bigint-from-number",
   "js.object.bigint-to-string",
@@ -621,6 +625,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.enqueue-job",
   "js.object.take-jobs",
   "js.object.descriptor-fields",
+  "js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -788,6 +793,10 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.parse-float",
   "native.js.object.escape",
   "native.js.object.unescape",
+  "native.js.object.encode-uri",
+  "native.js.object.encode-uri-component",
+  "native.js.object.decode-uri",
+  "native.js.object.decode-uri-component",
   "native.js.object.bigint-from-string",
   "native.js.object.bigint-from-number",
   "native.js.object.bigint-to-string",
@@ -836,6 +845,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.enqueue-job",
   "native.js.object.take-jobs",
   "native.js.object.descriptor-fields",
+  "native.js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 
