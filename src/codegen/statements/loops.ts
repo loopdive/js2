@@ -75,6 +75,7 @@ import {
   forOfDstrNeedsInboundsUndef,
   isIncreasingStep,
   isStaticNullishReceiver,
+  loopBodyKeepsElementRead,
   loopBodyMutatesIndexOrArray,
   loopBodyMutatesStringReadInvariants,
 } from "../../ir/analysis/loop-shape.js";
@@ -1008,9 +1009,8 @@ export function compileForStatement(ctx: CodegenContext, fctx: FunctionContext, 
     ) {
       const indexVar = indexExpr.text;
       const arrayVar = lengthExpr.expression.text;
-      // Walk the body to confirm `i` and `arr` are not mutated. Only mark the
-      // pair safe when both are stable across every iteration.
-      if (!loopBodyMutatesIndexOrArray(stmt.statement, indexVar, arrayVar)) {
+      // The pair is safe when both names mean the same, unchanged value in every iteration.
+      if (loopBodyKeepsElementRead(stmt.statement, indexVar, arrayVar)) {
         if (!fctx.safeIndexedArrays) {
           fctx.safeIndexedArrays = new Set();
         }

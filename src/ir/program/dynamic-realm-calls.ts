@@ -75,10 +75,29 @@ export const closureCall = (
   resultType,
 });
 
+/** Call(`fn`, `thisArg`, the dispatcher's argument `list`) into `result`. */
+export const callWithList =
+  (fn: IrValueId, thisArg: IrValueId) =>
+  (list: IrValueId): Arm =>
+  (r) => [closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [fn, thisArg, list], r)];
+
 /**
- * (#7931) Call(`callee`, `self`, `args`) of a built-in method's callback into `result`. A program without function
- * values has no closure dispatcher, so the callback can only be a built-in: `method`'s abort.
+ * A built-in method's callback `call`, in a program with function values. One without has no closure dispatcher, so
+ * the callback can only be a built-in: `method`'s abort.
  */
+function dispatchedCallback(
+  b: Pick<ObjectStaticBuilders, "program" | "abort">,
+  instr: IrInstr,
+  method: string,
+  result: IrValueId,
+  call: Arm,
+): IrInstr[] {
+  return b.program.objects.functions
+    ? call(result)
+    : b.abort(instr, `${method} callback requires the realm's function dispatcher`, result);
+}
+
+/** (#7931) Call(`callee`, `self`, `args`) of a built-in method's callback into `result` ({@link dispatchedCallback}). */
 export function callbackCall(
   b: Pick<ObjectStaticBuilders, "program" | "abort">,
   instr: IrInstr,
@@ -88,10 +107,29 @@ export function callbackCall(
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  if (!b.program.objects.functions)
-    return b.abort(instr, `${method} callback requires the realm's function dispatcher`, result);
   const target = irClosureMethodReference(args.length);
-  return [{ kind: "call", target, args: [self, callee, ...args], result, resultType: CARRIER }];
+  return dispatchedCallback(b, instr, method, result, (r) => [
+    { kind: "call", target, args: [self, callee, ...args], result: r, resultType: CARRIER },
+  ]);
+}
+
+/**
+ * (#8347) {@link callbackCall} over the dispatcher's argument list `listOf` builds: a callback taking a run-time
+ * number of arguments. The list is the dispatcher's, so it is built only where the dispatcher runs.
+ */
+export function callbackCallWithList(
+  b: Pick<ObjectStaticBuilders, "program" | "abort" | "fresh">,
+  instr: IrInstr,
+  method: string,
+  callee: IrValueId,
+  self: IrValueId,
+  listOf: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  return dispatchedCallback(b, instr, method, result, (r) => {
+    const list = b.fresh();
+    return [...listOf(list), ...callWithList(callee, self)(list)(r)];
+  });
 }
 
 /** The operand `value` of a built-in's call, or `undefined` where the call passes none. */
@@ -175,7 +213,7 @@ export function callSpliced(
   return [
     numberConst(from, start),
     closureCall(IR_CLOSURE_ARGUMENTS, [head, start, tail], list),
-    closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [callee, thisArg, list], result),
+    ...callWithList(callee, thisArg)(list)(result),
   ];
 }
 

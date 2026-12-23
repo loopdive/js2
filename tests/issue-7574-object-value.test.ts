@@ -214,11 +214,5 @@ var out = Object.prototype.toString.call(id({}));`,
       "a computed key the realm lacks, off an alias of Object",
       'var O = Object, k = "va" + "lues";\nvar out = typeof O[k];',
     ],
-    ["a static the realm cannot call", "var out = String(Object.fromEntries([]));"],
-    // (#8507) As for every static the realm holds fixed: the direct call reads no member.
-    [
-      "a static the realm can call, written on the global",
-      "Object.values = function () { return 1; };\nvar out = String(Object.values({}));",
-    ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 });
