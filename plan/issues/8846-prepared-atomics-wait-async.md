@@ -97,7 +97,8 @@ Census of 2026-12-23, base main 6e143a4f4e against this branch, standalone, real
 | random ES5 and ES2015 sample | 170 | 149 | 149 |
 
 The same 519 files on the merge with main 120c43a825 (2026-12-23), which brought the neutral object operations
-(#8417): no pass lost, and the same counts but for two more in the sample (151), which are not this branch's work. The
+(#8417): no pass lost, and the same counts but for two more in the sample (151), which are not this branch's work. On main 645a718e00 the first four rows and
+the sample ran once more, with the same answers. The
 waiters, `notify`, a timeout and `pause` also end alike in linear memory (`tests/helpers/backend-parity.ts`, five probes).
 
 The run leaves out the `bigint/` files of the first four rows (77) and the files with `$262.agent.start`. What stays
