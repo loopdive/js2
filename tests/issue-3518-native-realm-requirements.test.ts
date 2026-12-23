@@ -533,6 +533,12 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Atomics.sub%",
       "%Atomics.wait%",
       "%Atomics.xor%",
+      // (#8570) the weak holders
+      "%WeakRef%",
+      "%WeakRef.prototype.deref%",
+      "%FinalizationRegistry%",
+      "%FinalizationRegistry.prototype.register%",
+      "%FinalizationRegistry.prototype.unregister%",
       // (#8565) DisposableStack
       "%DisposableStack%",
       "%DisposableStack.prototype.adopt%",

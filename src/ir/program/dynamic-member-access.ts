@@ -354,6 +354,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     ctor?.family === "function" ||
     (ctor !== undefined && isFamilyPrimitive(ctor.family)) ||
     ctor?.family === "collection" ||
+    ctor?.family === "weakHolder" ||
     ctor?.family === "promise" ||
     ctor?.family === "disposableStack" ||
     (ctor?.family === "wrapper" && b.objects.wrappers.has(ctor.name));

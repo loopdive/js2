@@ -4,7 +4,9 @@ import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { DISPOSABLE_STACK_METHODS, DISPOSABLE_STACK_PROTOTYPE } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
+import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { collectionMethod } from "./dynamic-collections.js";
+import { weakHolderMethod } from "./dynamic-weak-holders.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
@@ -492,6 +494,17 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             identityRung(
               realmMethodId(`${collection.name}.prototype`, method),
               (b, call, r) => collectionMethod(b, collection, method, call, r),
+              { name },
+            ),
+          ),
+        )
+      : []),
+    ...(holdsFamily(program, "weakHolder")
+      ? WEAK_HOLDERS.flatMap(({ name: holder, methods }) =>
+          methods.map(([name]) =>
+            identityRung(
+              realmMethodId(`${holder}.prototype`, name),
+              (b, call, r) => weakHolderMethod(b, holder, name, call, r),
               { name },
             ),
           ),

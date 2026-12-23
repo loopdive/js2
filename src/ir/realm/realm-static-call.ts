@@ -389,6 +389,7 @@ const CARRIER_ARGUMENT_FAMILIES: ReadonlySet<string | undefined> = new Set([
   "buffer",
   "sharedBuffer",
   "typedArray",
+  "weakHolder",
 ]);
 
 /** The statics whose method converts or checks its leading operands (how many) at dispatch: (#8205), (#8502). */
@@ -407,10 +408,11 @@ function dispatchConverts(ctor: string, name: string, index: number): boolean {
  * (#7354 G1) so is an argument of a call or `new` of an Error constructor the realm holds (the lib's
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
  * argument of a pristine `Math` method call, which converts it, or a direct Date, Array, (#7699) RegExp, (#7732)
- * BigInt, (#7934) Symbol, (#8040) Promise or (#7932) buffer constructor argument, (#8039) a Proxy's target or handler
- * (its traps take carriers), or (#7933) the iterable of `new` of a keyed collection, whose values, and a Map's
- * entries, the constructor reads by [[Get]]. RegExp reads ordinary pattern and flags object fields through runtime
- * ToString. Array distinguishes a single numeric length from element values using their runtime kinds.
+ * BigInt, (#7934) Symbol, (#8040) Promise, (#8570) WeakRef or FinalizationRegistry, or (#7932) buffer constructor
+ * argument, (#8039) a Proxy's target or handler (its traps take carriers), or (#7933) the iterable of `new` of a keyed
+ * collection, whose values, and a Map's entries, the constructor reads by [[Get]]. RegExp reads ordinary pattern and
+ * flags object fields through runtime ToString. Array distinguishes a single numeric length from element values using
+ * their runtime kinds.
  */
 export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
   const call = node.parent;
