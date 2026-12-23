@@ -77,10 +77,13 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it(
-    "refuses a script var without an initializer, which keeps the global object's own property (§16.1.7)",
-    async () =>
-      expect(await refusal("var globalThis; var out = typeof globalThis;", runnerOptions())).toContain(
-        "script var 'globalThis' binds the global's existing globalThis",
+    "(#7672) a script var without an initializer keeps the global object's own property (§16.1.7)",
+    () =>
+      agreesWithNode(
+        "var globalThis; var out = typeof globalThis + (globalThis === this);",
+        true,
+        runnerOptions(),
+        freshRealmOut,
       ),
     SLOW,
   );
