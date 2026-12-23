@@ -45,8 +45,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
    */
   readonly partialObjectShapes: readonly {
     readonly singleton: number;
-    /** A well-known key proven absent initially. Live descriptors take precedence. */
-    readonly absentSymbolId?: number;
+    /** The well-known keys proven absent initially. Live descriptors take precedence. */
+    readonly absentSymbolIds: readonly number[];
     readonly hiddenKeys: readonly Instr[][];
     readonly whole?: true;
   }[];
