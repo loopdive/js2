@@ -512,10 +512,10 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  // A proxy's traps of [[Call]] and [[Construct]] get an argument list, the others the well-known symbols of a protocol.
-  if (listsOwnKeys || realmFamilies.has("proxy")) realmFamilies.add("array").add("symbol");
+  if (listsOwnKeys) realmFamilies.add("array").add("symbol");
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
+  if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
   // @@iterator, which is their `values` read as a value.
   if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
@@ -528,6 +528,7 @@ export function programObjects(
     realmFamilies.add("collectionIterator");
     if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
   }
+  if (realmFamilies.has("proxy")) realmFamilies.add("symbol"); // The protocols read @@species and others through its traps.
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though
