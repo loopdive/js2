@@ -1,4 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import {
+  globalScriptKeyTable,
+  nativeGlobalScriptKeyNames,
+  reserveNativeGlobalScriptKeys,
+  type NativeGlobalScriptKeys,
+} from "./native-global-script-keys.js";
 import { COLLECTION_SLOT } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { firstSlot } from "./native-slot-carriers.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
@@ -198,6 +204,7 @@ export interface NativeBuiltinFunctionReservations {
   };
   /** (#7354 G1) The held families' ordinary objects, by catalog id. */
   readonly objects: readonly { readonly id: string; readonly global: GlobalReservation }[];
+  readonly scriptKeys?: NativeGlobalScriptKeys;
   /**
    * (#7739) Where the realm holds an identity-only or fixed row, or a row a complete own-name or own-key query
    * refuses (the realm root too): the named abort of each, by catalog id, and the dispatch to them
@@ -396,20 +403,19 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
 function partialShape(
   row: NativeBuiltinObject,
 ): { readonly hidden: readonly string[]; readonly whole: boolean } | undefined {
-  const initialKeys = row.globalEnumeration
-    ? Object.values(row.globalEnumeration).flat()
-    : row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id);
+  const initialKeys =
+    row.globalKeys?.hidden ?? (row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id));
   if (!initialKeys) return undefined;
   const hidden = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
   return { hidden, whole: listsEveryOwnKey(row.id) && !hidden.length };
 }
 /**
  * Whether a for-in walks the keys an object stores: (#8045) the realm's global object
- * (`NativeBuiltinObject.globalEnumeration`), or (#8150) a partial shape not seeded whole (`shapeLevel`).
+ * (`NativeBuiltinObject.globalKeys`), or (#8150) a partial shape not seeded whole (`shapeLevel`).
  */
 const enumeratesStoredKeys = ({ requirements }: NativeBuiltinFunctionRequests): boolean =>
   requirements.objects?.some(
-    (row) => row.globalEnumeration || (requirements.forInKeys && partialShape(row)?.whole === false),
+    (row) => row.globalKeys?.hidden || (requirements.forInKeys && partialShape(row)?.whole === false),
   ) === true;
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;
@@ -423,6 +429,7 @@ function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: bool
       ["type", "singleton", "algorithm", "lifted", "getter"].map((role) => key + ":" + row.id + ":" + role),
     ),
     ...(requests.requirements.objects ?? []).map((row) => key + ":object:" + row.id),
+    ...nativeGlobalScriptKeyNames(key, requests.requirements.objects),
     ...unmodelledIds(requests).map((id) => key + ":unmodelled:" + id),
     ...(unmodelledIds(requests).length ? [key + ":unmodelled"] : []),
   ];
@@ -550,6 +557,7 @@ export function reserveNativeBuiltinFunctionResources(
       Object.freeze({ id, global: tx.reserveGlobal(key + ":object:" + id, key + ":" + id, ext, true) }),
     ),
   );
+  const scriptKeys = reserveNativeGlobalScriptKeys(tx, key, d.requests.requirements.objects);
   const unmodelledRows = unmodelledIds(d.requests).map((id) =>
     Object.freeze({
       id,
@@ -571,6 +579,7 @@ export function reserveNativeBuiltinFunctionResources(
     ...(d.indexKey && { indexKey: d.indexKey }),
     globals,
     objects,
+    ...(scriptKeys ? { scriptKeys } : {}),
     ...(unmodelled ? { unmodelled } : {}),
     ...(d.errorCreate ? { errorCreate: d.errorCreate } : {}),
     realmType,
@@ -594,6 +603,7 @@ export function reserveNativeBuiltinFunctionResources(
       ...Object.values(globals),
       ...entries.map((row) => row.singleton),
       ...objects.map((row) => row.global),
+      ...Object.values(scriptKeys ?? {}),
     ]),
     descriptorInventory: inventory,
     filled: false,
@@ -696,6 +706,11 @@ function operands(
     ...nativeStringLiteralInstrs(tx, input.strings, text),
     ...(external ? [{ op: "extern.convert_any" } as Instr] : []),
   ];
+  const objects = requirementObjects.map((row, index) => ({
+    ...row,
+    global: tx.physicalIndex(pack.objects[index]!.global),
+    ...unmodelledAbort(row.id),
+  }));
   return {
     rootTypeIdx: owner.dependencies.closures.root.typeIndex,
     realmTypeIdx: pack.realmType.typeIndex,
@@ -723,11 +738,8 @@ function operands(
     createWithPrototype: dd.storage.createWithPrototype.handle,
     text: (text) => literal(text),
     rootProperties: pack.requests.requirements.root ?? [],
-    objects: requirementObjects.map((row, index) => ({
-      ...row,
-      global: tx.physicalIndex(pack.objects[index]!.global),
-      ...unmodelledAbort(row.id),
-    })),
+    objects,
+    ...(pack.scriptKeys && { scriptKeys: globalScriptKeyTable(tx, pack.scriptKeys, objects) }),
     exceptionTag: tx.physicalIndex(pack.exception),
     lengthKey: literal("length"),
     nameKey: literal("name"),
@@ -751,7 +763,9 @@ function operands(
       if (!shape) return [];
       return [
         {
-          singleton: tx.physicalIndex(pack.objects[index]!.global),
+          singleton: row.globalKeys?.hidden
+            ? tx.physicalIndex(pack.scriptKeys!.enumerated!)
+            : tx.physicalIndex(pack.objects[index]!.global),
           hiddenKeys: shape.hidden.map((name) => literal(name)),
           // §23.2.3 has no own @@toPrimitive. Only after a storage miss can
           // conversion continue on the live prototype chain.
@@ -864,7 +878,8 @@ export function fillNativeBuiltinFunctionResources(
   tx.fillGlobal(pack.globals.objectPrototype, [{ op: "ref.null.extern" }]);
   tx.fillGlobal(pack.globals.state, [{ op: "i32.const", value: 0 }]);
   tx.fillGlobal(pack.globals.realmReady, [{ op: "i32.const", value: 0 }]);
-  for (const { global } of pack.objects) tx.fillGlobal(global, [{ op: "ref.null.extern" }]);
+  for (const global of [...pack.objects.map((row) => row.global), ...Object.values(pack.scriptKeys ?? {})])
+    tx.fillGlobal(global, [{ op: "ref.null.extern" }]);
   for (const { abort } of pack.unmodelled?.rows ?? [])
     tx.fillFunction(abort, { locals: [], body: [{ op: "unreachable" }] });
   if (pack.errorCreate) tx.fillFunction(pack.errorCreate, buildErrorCreateDefinition(errorCreateOperands(d)));

@@ -116,11 +116,7 @@ export const holdsMarkedProperty = (row: NativeRealmIntrinsic, mark: "fixed" | "
 export function familyObjects(
   heldRows: readonly NativeRealmIntrinsic[],
   entryOf: (id: string) => string | undefined,
-  {
-    scriptProperties,
-    createdProperties,
-    globalEnumeration,
-  }: Pick<NativeBuiltinObject, "scriptProperties" | "createdProperties" | "globalEnumeration">,
+  { globalKeys }: Pick<NativeBuiltinObject, "globalKeys">,
 ): Pick<NativeBuiltinFunctionRequirements, "objects" | "root"> {
   const objects = heldRows
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
@@ -131,9 +127,7 @@ export function familyObjects(
       ...(row.array ? { array: row.array } : {}),
       // (#7739) An accessor of a family's object (%RegExp.prototype%'s `source`) is seeded where its getter is held.
       properties: familyProperties(row, entryOf, true),
-      ...(row.id === GLOBAL_OBJECT_ID && scriptProperties?.length ? { scriptProperties } : {}),
-      ...(row.id === GLOBAL_OBJECT_ID && createdProperties?.length ? { createdProperties } : {}),
-      ...(row.id === GLOBAL_OBJECT_ID && globalEnumeration ? { globalEnumeration } : {}),
+      ...(row.id === GLOBAL_OBJECT_ID && globalKeys ? { globalKeys } : {}),
       ...(row.initialStringKeys ? { ordinaryProperties: true as const } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
       ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),

@@ -14,25 +14,33 @@ export type LibraryLink = "library" | PhysicalModulePrefix;
 export const libraryRole = (link: LibraryLink | undefined): LibraryRole | undefined =>
   link && (link === "library" ? link : "on-library");
 
-/** The one function that runs the startup units, and the library's, which runs before them. */
+/** The one function that runs the startup units, and the functions it calls before them. */
 export interface StartupAdapter {
   readonly own?: FunctionReservation;
-  readonly library?: FunctionReservation;
+  readonly before: readonly FunctionReservation[];
 }
 
 const SIGNATURE = { params: [], results: [] };
 
-/** A library always has its function, so that a program on top of it can call it without knowing what it does. */
+/**
+ * A library always has its function, so that a program on top of it can call it without knowing what it does. `realm`:
+ * (#8718) the realm's own start, which gives the global object the program's names.
+ */
 export function reserveStartupAdapter(
   reservations: PhysicalModuleReservations,
   plan: PhysicalSetupPlan,
   role: LibraryRole | undefined,
+  realm: FunctionReservation | undefined,
 ): StartupAdapter {
   const library = role && reservations.reserveFunction("physical:library-startup", "__library_init", SIGNATURE);
-  if (role === "library") return { own: library };
-  if (!library && !plan.startup.units.length) return {};
-  const own = reservations.reserveFunction("physical:startup-adapter", "__module_init", SIGNATURE, "program");
-  return { own, library };
+  const before = realm ? [realm] : [];
+  if (role === "library") return { own: library, before };
+  if (library) before.unshift(library);
+  if (!before.length && !plan.startup.units.length) return { before };
+  return {
+    own: reservations.reserveFunction("physical:startup-adapter", "__module_init", SIGNATURE, "program"),
+    before,
+  };
 }
 
 function fail(detail: string): never {
@@ -41,7 +49,7 @@ function fail(detail: string): never {
 
 /** Only a program starts itself or publishes its start; a library leaves both to the program. */
 export function fillStartupAdapter(
-  { own, library }: StartupAdapter,
+  { own, before }: StartupAdapter,
   plan: PhysicalSetupPlan,
   slots: ReadonlyMap<IrUnitId, FunctionReservation>,
   reservations: PhysicalModuleReservations,
@@ -51,13 +59,11 @@ export function fillStartupAdapter(
   const targets = plan.startup.units.map(
     (unitId) => slots.get(unitId) ?? fail(`startup unit ${unitId} has no reserved slot`),
   );
-  const body = [...(library ? [library] : []), ...targets].map(
-    ({ handle }): Instr => ({ op: "call", funcIdx: handle }),
-  );
+  const body = [...before, ...targets].map(({ handle }): Instr => ({ op: "call", funcIdx: handle }));
   reservations.fillFunction(own, { locals: [], body });
   if (role === "library") return;
   if (plan.startup.adapter === "deferred-export")
     reservations.defineExport("publication:startup", "__module_init", own);
-  else if (plan.startup.adapter === "wasm-start" || library) reservations.defineStart(own);
+  else if (plan.startup.adapter === "wasm-start" || before.length) reservations.defineStart(own);
   else fail(`startup adapter ${plan.startup.adapter} has executable units but no materialization`);
 }

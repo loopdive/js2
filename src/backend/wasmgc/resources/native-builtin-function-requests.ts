@@ -2,7 +2,6 @@
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
-import type { GlobalObjectEnumeration } from "../../../shared/contracts/provided-global-name.js";
 import type { NativeClosureDeclarationRequirements } from "./native-closures.js";
 import {
   nativeArgumentVectorReservationInventory,
@@ -81,11 +80,11 @@ export interface NativeBuiltinObject {
   readonly fixed?: true;
   /** (#8150) An object holding a property the realm's RegExp VM relies on (`NativeRealmIntrinsic.guarded`). */
   readonly guarded?: true;
-  readonly scriptProperties?: readonly string[];
-  /** (#7372 slice 3) Keys of the global object no realm property answers: a miss of one is an ordinary miss. */
-  readonly createdProperties?: readonly string[];
-  /** (#8045) With the global object, where a for-in can walk it: its own keys beyond those stored on it. */
-  readonly globalEnumeration?: GlobalObjectEnumeration;
+  /**
+   * (#8718) With the global object, where a Script can give it keys that it does not store. `hidden`: the realm's own
+   * keys of it, where the kernel can enumerate it.
+   */
+  readonly globalKeys?: { readonly hidden?: readonly string[] };
 }
 export interface NativeBuiltinFunctionRequirement {
   readonly id: string;
@@ -270,55 +269,8 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
       aliases.add(alias);
     }
   }
-  for (const object of input.objects ?? []) {
-    if (!validGlobalKeys(object, object.scriptProperties, [])) fail("invalid Script global property allocation");
-    if (!validGlobalKeys(object, object.createdProperties, object.scriptProperties ?? []))
-      fail("invalid created Script global property");
-    if (object.globalEnumeration && !validGlobalEnumeration(object, object.globalEnumeration))
-      fail("invalid Script global enumeration");
-  }
   if (input.intrinsics[0]?.behavior !== "function-prototype")
     fail("Function.prototype must establish the realm anchor");
-}
-/**
- * (#7609, #7372 slice 3) A list of the global object's Script keys: absent, or distinct non-empty names on the
- * identity-only global object that none of its catalog properties and none of `disjointFrom` name.
- */
-function validGlobalKeys(
-  object: NativeBuiltinObject,
-  names: readonly string[] | undefined,
-  disjointFrom: readonly string[],
-): boolean {
-  return (
-    names === undefined ||
-    (object.id === GLOBAL_OBJECT_ID &&
-      object.identityOnly === true &&
-      Array.isArray(names) &&
-      names.length > 0 &&
-      new Set(names).size === names.length &&
-      names.every(
-        (name) =>
-          typeof name === "string" &&
-          name.length > 0 &&
-          !disjointFrom.includes(name) &&
-          !object.properties.some(({ key }) => name === key),
-      ))
-  );
-}
-/**
- * (#8045) The global object's enumeration: valid declared Script keys holding every stored Script key, and distinct
- * hidden names apart from them and the created keys. A hidden name may be a stored catalog key.
- */
-function validGlobalEnumeration(object: NativeBuiltinObject, { declared, hidden }: GlobalObjectEnumeration) {
-  const { scriptProperties = [], createdProperties = [] } = object;
-  const names = [...declared, ...hidden];
-  return (
-    validGlobalKeys(object, declared, []) &&
-    Array.isArray(hidden) &&
-    new Set(names).size === names.length &&
-    hidden.every((name) => typeof name === "string" && name.length > 0 && !createdProperties.includes(name)) &&
-    scriptProperties.every((name) => declared.includes(name))
-  );
 }
 function freezeData<T>(value: T): T {
   if (value && typeof value === "object") {

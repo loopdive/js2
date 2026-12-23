@@ -15,6 +15,7 @@ import {
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
+import { allocateGlobalScriptKeys, type GlobalScriptKeyTable } from "./global-script-keys.js";
 import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from "./realm-family-bodies.js";
 
 export interface BuiltinFunctionEntryOperands {
@@ -67,6 +68,8 @@ export interface BuiltinFunctionBodyOperands extends Pick<
   readonly objectPrototype: number;
   readonly state: number;
   readonly undefinedGlobal: number;
+  /** (#8718) Where the global object can have keys of a Script that it does not store. */
+  readonly scriptKeys?: GlobalScriptKeyTable;
   readonly boxedBooleanTypeIdx: TypeHandle;
   readonly initializer: FuncHandle;
   readonly match: FuncHandle;
@@ -420,6 +423,7 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
     ]),
     // (#7354 G1) The held families' prototype objects, once every entry they hold exists.
     ...realmFamilyAllocation(d),
+    ...allocateGlobalScriptKeys(d),
   ];
   const seed: Instr[] = d.entries.flatMap((entry) => {
     const bag = (): Instr[] => [

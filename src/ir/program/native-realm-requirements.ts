@@ -8,9 +8,9 @@ import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
-import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
+import { STANDALONE_GLOBAL_NAMES, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
 import { bindsRealm } from "./startup.js";
-import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
+import type { GlobalScriptKeys } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   BUFFER_CREATION,
@@ -131,14 +131,13 @@ export interface NativeRealmDescription {
   readonly restrictedFunctionAccessors: boolean;
   /** (#8547) The held rows the realm holds with every own property (`completeRow`), where a query lists their keys. */
   readonly completeRows?: readonly string[];
-  readonly scriptProperties?: readonly string[];
+  /** (#8718) The keys the program's Script gives the global object. Data for the program's start, not for the kernel. */
+  readonly scriptKeys?: GlobalScriptKeys;
   /**
-   * (#7372 slice 3, #7363) The global object's keys no realm property answers: a key only a sloppy write creates, or
-   * one only a global direct eval's `var` instantiates. Each is proven absent until that write or eval runs.
+   * (#8718) Where the kernel has to know of the global object's keys beyond those stored on it; `hidden`: the realm's
+   * own, where the kernel can enumerate them.
    */
-  readonly createdProperties?: readonly string[];
-  /** (#8045) Where a for-in can walk the held global object: its keys beyond those stored on it. */
-  readonly globalEnumeration?: GlobalObjectEnumeration;
+  readonly globalKeys?: { readonly hidden?: readonly string[] };
   readonly unavailable: readonly { readonly id: string; readonly role: string }[];
   readonly completionScope: "native-realm-bootstrap";
 }
@@ -908,6 +907,50 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
     ),
   ];
 }
+/** (#8718) What the program's Script gives the global object, which is held then, and what the kernel knows of it. */
+function globalObjectKeys(
+  program: PreparedIrProgram,
+  uses: NativeObjectAccessRequirements["uses"],
+  held: Set<string>,
+): Pick<NativeRealmDescription, "scriptKeys" | "globalKeys"> {
+  const stored = program.startup.flatMap(({ bindings }) =>
+    bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
+  );
+  // (#7363) A global direct eval's `var` name, (#8004) or a name nothing binds, read through the global binding object
+  // by its constant key.
+  const evalPropertyKeys = uses.flatMap(({ feature, constantKey }) =>
+    feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
+  );
+  if (evalPropertyKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
+  // (#8042) An eval's `var` that names a Script var is that var's property, allocated with the Script's.
+  const created = [
+    ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
+  ].filter((key) => !stored.includes(key));
+  if (stored.length || created.length) held.add(GLOBAL_OBJECT_ID);
+  if (!held.has(GLOBAL_OBJECT_ID)) return {};
+  // (#8143) A literal Function body's source is no Script: its declaration-only unit binds nothing of the realm.
+  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
+  const script = startupScripts.length === 1 ? startupScripts[0]! : undefined;
+  // A declaration that names one of the realm's globals binds the existing property without making it enumerable.
+  const known = script?.declaredProperties?.some((name) => STANDALONE_GLOBAL_NAMES.includes(name))
+    ? undefined
+    : script?.declaredProperties;
+  // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
+  // realm's globals name is an own miss, and (#8414) one they name is an own property.
+  const enumerates =
+    known !== undefined &&
+    (script!.readsUnstoredKeys || uses.some(({ feature }) => feature === "js.object.for-in-keys"));
+  const whole = program.wholeRuntime === true;
+  const declared = whole || enumerates ? known : undefined;
+  return {
+    ...(whole || stored.length || created.length || declared
+      ? { scriptKeys: { stored, created, ...(declared ? { declared } : {}) } }
+      : {}),
+    ...(whole || created.length || enumerates
+      ? { globalKeys: whole || enumerates ? { hidden: STANDALONE_GLOBAL_NAMES } : {} }
+      : {}),
+  };
+}
 function calculate(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
@@ -935,40 +978,8 @@ function calculate(
   const completeRows = whole
     ? [...held].filter((id) => completeRow(id) !== undefined)
     : reachCompleteRows(access.uses, held);
-  const scriptProperties = program.startup.flatMap(({ bindings }) =>
-    bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
-  );
-  // (#7363) A global direct eval's `var` name, (#8004) or a name nothing binds, read through the global binding object
-  // by its constant key.
-  const evalPropertyKeys = access.uses.flatMap(({ feature, constantKey }) =>
-    feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
-  );
-  if (evalPropertyKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
-  // (#8042) An eval's `var` that names a Script var is that var's property, allocated with the Script's.
-  const createdProperties = [
-    ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
-  ].filter((key) => !scriptProperties.includes(key));
-  if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
-  // (#8143) A literal Function body's source is no Script: its declaration-only unit binds nothing of the realm.
-  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
-  const script = startupScripts.length === 1 ? startupScripts[0]! : undefined;
-  // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
-  // realm's globals name is an own miss, and (#8414) one they name is an own property.
-  const globalEnumeration =
-    script?.declaredProperties &&
-    held.has(GLOBAL_OBJECT_ID) &&
-    (script.readsUnstoredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
-      ? globalObjectEnumeration(script.declaredProperties)
-      : undefined;
-  if (
-    !whole &&
-    !selectedSource &&
-    !access.uses.length &&
-    !numbers &&
-    !scriptProperties.length &&
-    !createdProperties.length &&
-    !ownsGenerator(program)
-  )
+  const { scriptKeys, globalKeys } = globalObjectKeys(program, access.uses, held);
+  if (!whole && !selectedSource && !access.uses.length && !numbers && !scriptKeys && !ownsGenerator(program))
     return undefined;
   return {
     key: "native-realm",
@@ -984,9 +995,8 @@ function calculate(
     ...(completeRows.length ? { completeRows } : {}),
     restrictedFunctionAccessors:
       whole || access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
-    ...(scriptProperties.length ? { scriptProperties } : {}),
-    ...(createdProperties.length ? { createdProperties } : {}),
-    ...(globalEnumeration ? { globalEnumeration } : {}),
+    ...(scriptKeys ? { scriptKeys } : {}),
+    ...(globalKeys ? { globalKeys } : {}),
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>
         row.callable?.implementation === "unavailable" ? [{ id: row.id, role: row.callable.algorithm }] : [],

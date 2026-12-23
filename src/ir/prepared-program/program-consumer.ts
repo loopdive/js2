@@ -190,7 +190,7 @@ interface EmissionObservation {
   readonly functions: readonly FunctionReservation[];
   readonly support: readonly EmittedSupportFunctionReceipt[];
   readonly startupAdapterIndex?: number;
-  readonly libraryStartupIndex?: number;
+  readonly startupIndicesBeforeUnits: readonly number[];
   readonly bindings: readonly (readonly [IrBindingId, ProgramAbiFinalIndex])[];
 }
 /** Private completed-emission evidence; reservation capabilities never escape. */
@@ -413,9 +413,9 @@ export function emittedStartupAdapterIndex(emitted: EmittedPreparedIrProgram): n
   return startupAdapters.get(emitted)?.startupAdapterIndex;
 }
 
-/** (#8635) The library's initialization, which the startup adapter of a program on it calls before anything else. */
-export function emittedLibraryStartupIndex(emitted: EmittedPreparedIrProgram): number | undefined {
-  return startupAdapters.get(emitted)?.libraryStartupIndex;
+/** What the startup adapter calls before the units: (#8635) a library's start, (#8718) the realm's. */
+export function emittedStartupIndicesBeforeUnits(emitted: EmittedPreparedIrProgram): readonly number[] {
+  return startupAdapters.get(emitted)?.startupIndicesBeforeUnits ?? [];
 }
 
 /** Exact non-source helper bodies, authenticated against the completed module. */
@@ -678,7 +678,7 @@ function recordEmissionObservation(
   plan: PhysicalSetupPlan,
   abi: ProgramAbiMap,
   reservations: PhysicalModuleReservations,
-  { own: startAdapter, library: libraryStartup }: StartupAdapter,
+  { own: startAdapter, before }: StartupAdapter,
   sourceFunctions: readonly FunctionReservation[],
   supportFunctions: readonly FunctionReservation[],
   /** Functions of the library that this program has no use for. */
@@ -709,7 +709,7 @@ function recordEmissionObservation(
     result,
     Object.freeze({
       ...(startAdapter ? { startupAdapterIndex: reservations.physicalIndex(startAdapter) } : {}),
-      ...(libraryStartup ? { libraryStartupIndex: reservations.physicalIndex(libraryStartup) } : {}),
+      startupIndicesBeforeUnits: Object.freeze(before.map((token) => reservations.physicalIndex(token))),
       bindings: Object.freeze(bindings),
       physical: plan,
       reservations,
@@ -1319,7 +1319,7 @@ function materializePhysicalProgram(
     emissionFailed("planned vector helper was not reserved");
   }
   reserveF64Leaves(plan, reconciliation, supportFunctions);
-  const startup = reserveStartupAdapter(reservations, plan, role);
+  const startup = reserveStartupAdapter(reservations, plan, role, realmInventory?.start);
 
   // 2. Freeze the index space: nothing below may add an import or a slot.
   reservations.freezeReservations();

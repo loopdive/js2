@@ -29,7 +29,7 @@ import {
   emittedNativeRealmSlots,
   emittedPhysicalSetupPlan,
   emittedProgramBindingIndex,
-  emittedLibraryStartupIndex,
+  emittedStartupIndicesBeforeUnits,
   emittedStartupAdapterIndex,
   emittedSupportFunctionReceipts,
 } from "../ir/prepared-program/program-consumer.js";
@@ -780,9 +780,9 @@ function joinStartup(
       "source order, executable evaluations and startup policy must be complete and consistent",
     );
   const adapterIndex = emittedStartupAdapterIndex(emission);
-  const libraryIndex = emittedLibraryStartupIndex(emission);
+  const before = emittedStartupIndicesBeforeUnits(emission).map((index) => ({ space: "function", index }));
   let startup: IrProgramPresentationStartup = Object.freeze({ kind: "none", hasTopLevelStatements: false });
-  if (executable.length === 0 && libraryIndex === undefined) {
+  if (executable.length === 0 && !before.length) {
     if (
       adapterIndex !== undefined ||
       mod.startFuncIdx !== undefined ||
@@ -798,7 +798,7 @@ function joinStartup(
     if (adapterIndex !== undefined) {
       const adapter = mod.functions[adapterIndex - functionImportCount(mod)];
       const signature = adapter && mod.types[adapter.typeIdx];
-      const slots = unitIds.map((unitId) => {
+      const units = unitIds.map((unitId) => {
         const matches = program.abi.entries.filter(
           (entry) =>
             entry.plan.intent.kind === "callable" &&
@@ -807,7 +807,7 @@ function joinStartup(
         );
         return matches.length === 1 ? emittedProgramBindingIndex(emission, matches[0]!.plan.id) : undefined;
       });
-      if (libraryIndex !== undefined) slots.unshift({ space: "function", index: libraryIndex });
+      const slots = [...before, ...units];
       if (
         !signature ||
         signature.kind !== "func" ||

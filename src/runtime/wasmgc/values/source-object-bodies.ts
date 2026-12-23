@@ -20,10 +20,10 @@ import {
   findInStorage,
   ifSameValue,
   testEachKey,
-  unstoredGlobalKey,
   type AccessorCallOperands,
   type StorageLookupOperands,
 } from "./builtin-function-property-bodies.js";
+import { unstoredGlobalKey } from "./global-script-keys.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { entryLinkedObjects } from "./realm-family-bodies.js";
 import { ORDINARY_OBJECT_READ_STATUS as status } from "./ordinary-object-access-bodies.js";

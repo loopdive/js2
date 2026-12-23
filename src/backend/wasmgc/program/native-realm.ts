@@ -175,6 +175,7 @@ import {
 } from "../resources/native-symbol-carrier.js";
 import { reserveNativeRealmSymbols } from "../resources/native-realm-symbols.js";
 import { reserveNativeRealmSpecies } from "../resources/native-realm-species.js";
+import { reserveGlobalScriptKeysFill } from "../resources/native-global-script-keys.js";
 import { reserveNativeRealmSumPrecise } from "../resources/native-realm-sum-precise.js";
 import {
   declareNativeObjectLayouts,
@@ -288,6 +289,7 @@ interface Owner {
   readonly strings: NativeStringValueReservations;
   population?: Population;
   kernel?: ReturnType<typeof reserveKernelResources>;
+  scriptKeys?: ReturnType<typeof reserveGlobalScriptKeysFill>;
   /** The reserved realm's enumeration, which its completed slots report. */
   inventory?: ReturnType<typeof nativeRealmReservationInventory>;
   phase: "foundation" | "reserving-kernel" | "reserved" | "filling" | "complete" | "failed";
@@ -848,6 +850,8 @@ export function reserveNativeRealmKernel(
       accessorCalls,
       invocation?.methods.find((row) => row.arity === 3)?.function,
     );
+    const { key, scriptKeys } = pack.requirements.description;
+    if (scriptKeys) owner.scriptKeys = reserveGlobalScriptKeysFill(tx, key, scriptKeys);
     owner.phase = "reserved";
     return owner.kernel.kernel;
   } catch (error) {
@@ -893,6 +897,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...k.realmSymbols.functions,
     ...(k.species?.functions ?? []),
     ...(k.sumPrecise?.functions ?? []),
+    ...(owner.scriptKeys ? [owner.scriptKeys.start] : []),
   ];
   const types: TypeReservation[] = [
     ...substrate.types,
@@ -944,6 +949,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     types: Object.freeze(types),
     globals: Object.freeze(globals),
     ...population,
+    start: owner.scriptKeys?.start,
     arrayIndexKey: k.arrays?.indexKey,
     generators: k.generators,
     kernel: k.kernel,
@@ -1042,6 +1048,7 @@ export function fillNativeRealmResources(
     });
     k.species?.fill();
     k.sumPrecise?.fill();
+    owner.scriptKeys?.fill(nativeBuiltinFunctionOperands(tx, k.kernel));
     const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
     return realmValues;

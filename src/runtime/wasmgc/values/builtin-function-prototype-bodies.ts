@@ -12,11 +12,10 @@ import {
 import {
   abortIfUnmodelled,
   buildBuiltinFunctionEntryGet,
-  createdKeyMiss,
   findInStorage,
-  unstoredGlobalKey,
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
+import { createdKeyMiss, unstoredGlobalKey } from "./global-script-keys.js";
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD } from "./object-layouts.js";

@@ -115,14 +115,15 @@ export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "Temporal",
 ]);
 
-/**
- * (#8045) The own string keys of a standalone Script's global object that a for-in cannot read from its storage;
- * (#8143) any other key its storage lacks is a proven own miss.
- * `declared`: the Script's declarations (`IrModuleInitPlan.declaredProperties`), enumerable, in creation order, stored
- * on the object or not. `hidden`: the provided and realm globals the realm has, non-enumerable, each shadowing an
- * inherited key of its name; a stored one (`NaN`, a held `JSON`) is read from storage instead.
- */
-export interface GlobalObjectEnumeration {
-  readonly declared: readonly string[];
-  readonly hidden: readonly string[];
+/** (#8718) The keys a program's Script gives the global object: data of the program, which its start hands to the realm. */
+export interface GlobalScriptKeys {
+  /** The keys whose bindings are properties stored on the object. */
+  readonly stored: readonly string[];
+  /** (#7372 slice 3, #7363) The keys no realm property answers until a sloppy write or a direct eval's `var` creates them. */
+  readonly created: readonly string[];
+  /**
+   * (#8045) Every key the Script declares (`IrModuleInitPlan.declaredProperties`), enumerable, in creation order, stored
+   * or not. Absent where the keys of the global object are not all known.
+   */
+  readonly declared?: readonly string[];
 }

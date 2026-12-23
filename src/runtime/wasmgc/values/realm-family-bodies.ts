@@ -19,7 +19,6 @@ import {
   objectFlags,
 } from "./ordinary-object-descriptor-common.js";
 import { kernelGetInto } from "./kernel-get-body.js";
-import type { GlobalObjectEnumeration } from "../../../shared/contracts/provided-global-name.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 
 /**
@@ -81,11 +80,6 @@ export interface RealmFamilyOperands {
     readonly guarded?: true;
     /** (#7739) With `identityOnly`: the function that aborts, its name naming this object. */
     readonly unmodelledAbort?: FuncHandle;
-    readonly scriptProperties?: readonly string[];
-    /** (#7372 slice 3) With the global object: keys no realm property answers, until a write creates one. */
-    readonly createdProperties?: readonly string[];
-    /** (#8045, #8143) With the global object, where its own keys are known: those beyond the ones stored on it. */
-    readonly globalEnumeration?: GlobalObjectEnumeration;
   }[];
   /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */
   readonly rootProperties: readonly RealmFamilyProperty[];
@@ -107,7 +101,9 @@ function intrinsic(d: RealmFamilyOperands, id: string): Instr[] {
 }
 
 /** A data property's whole descriptor word, every field present. */
-const word = (property: Pick<RealmFamilyProperty, "writable" | "configurable" | "enumerable">): number =>
+export const dataPropertyWord = (
+  property: Pick<RealmFamilyProperty, "writable" | "configurable" | "enumerable">,
+): number =>
   (property.writable ? flags.writable : 0) |
   (property.enumerable ? flags.enumerable : 0) |
   (property.configurable ? flags.configurable : 0) |
@@ -214,7 +210,7 @@ function define(d: RealmSeedOperands, target: readonly Instr[], property: RealmF
     ...target,
     ...(typeof property.key === "string" ? d.text(property.key) : internedSymbol(d.boxFamilySymbol, property.key)),
     ...value(d, property),
-    { op: "f64.const", value: accessor ? accessorWord(property) : word(property) },
+    { op: "f64.const", value: accessor ? accessorWord(property) : dataPropertyWord(property) },
     { op: "call", funcIdx: accessor ? d.defineAccessorBody : d.defineDataBody },
     { op: "drop" },
   ];
@@ -244,15 +240,6 @@ export function realmFamilySeed(d: RealmSeedOperands): Instr[] {
     ...d.entries.flatMap((entry) => entry.properties.flatMap((property) => define(d, bag(entry), property))),
     ...d.objects.flatMap((object) => [
       ...object.properties.flatMap((property) => define(d, [global(object.global)], property)),
-      ...(object.scriptProperties ?? []).flatMap((key): Instr[] => [
-        global(object.global),
-        ...d.text(key),
-        global(d.undefinedGlobal),
-        { op: "extern.convert_any" },
-        { op: "f64.const", value: word({ writable: true, configurable: false }) | flags.enumerable },
-        { op: "call", funcIdx: d.defineDataBody },
-        { op: "drop" },
-      ]),
     ]),
     ...d.rootProperties.flatMap((property) => define(d, [global(d.objectPrototype)], property)),
     ...d.entries.flatMap((entry) => marks(bag(entry), entry)),
@@ -303,7 +290,7 @@ export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: Lo
           { op: "local.get", index: error },
           ...d.text("message"),
           { op: "local.get", index: 0 },
-          { op: "f64.const", value: word({ writable: true, configurable: true }) },
+          { op: "f64.const", value: dataPropertyWord({ writable: true, configurable: true }) },
           { op: "call", funcIdx: d.defineDataBody },
           { op: "drop" },
         ],

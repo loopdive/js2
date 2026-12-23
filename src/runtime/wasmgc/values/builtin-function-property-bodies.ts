@@ -20,6 +20,7 @@ import {
 import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { createdKeyMiss } from "./global-script-keys.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly mappedArguments?: boolean;
@@ -271,73 +272,9 @@ export const testEachKey = (
     call(sameValue),
     ...structuredClone(matched),
   ]);
-/**
- * (#8045) The global object a for-in can walk (`globalEnumeration`), where the realm holds it: its storage global, its
- * declared keys, and the hidden keys it does not store (storage answers a stored one, which a script can delete).
- */
-export function enumeratedGlobal(d: Pick<BuiltinFunctionPropertyOperands, "objects">) {
-  const object = d.objects.find(({ globalEnumeration }) => globalEnumeration);
-  if (!object) return undefined;
-  const { declared, hidden } = object.globalEnumeration!;
-  const stored = new Set(object.properties.map(({ key }) => key));
-  return { global: object.global, declared, hidden: hidden.filter((name) => !stored.has(name)) };
-}
-/**
- * (#8414) `declared` or `hidden` where the object in local 0 is the enumerated global object and the key in local 1 is
- * one it has whatever its storage says: a declaration's (enumerable) or a realm global's (not enumerable). No program
- * changes either answer: a declaration's property is not configurable, and a delete or define of a key the storage
- * lacks aborts.
- */
-export function unstoredGlobalKey(
-  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "sameValue" | "text">,
-  declared: Instr[],
-  hidden: Instr[],
-): Instr[] {
-  const enumerated = enumeratedGlobal(d);
-  if (!enumerated) return [];
-  const where = (keys: readonly string[], then: Instr[]) =>
-    testEachKey(d.sameValue, 1, keys.map(d.text), [{ op: "if", blockType: empty, then }]);
-  return ifSameValue(
-    d.sameValue,
-    0,
-    [{ op: "global.get", index: enumerated.global }],
-    [...where(enumerated.declared, declared), ...where(enumerated.hidden, hidden)],
-  );
-}
-/**
- * (#7372 slice 3) Branch out of the `depth`-th enclosing block where the object in local `storage` is the global
- * object and the key in local `key` is one only a write of an undeclared name creates: no realm property of that name
- * exists on the object or its chain.
- */
-export function createdKeyMiss(
-  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "sameValue" | "text">,
-  storage: number,
-  key: number,
-  depth: number,
-): Instr[] {
-  return d.objects.flatMap(({ global: object, createdProperties }): Instr[] =>
-    createdProperties
-      ? [
-          get(storage),
-          { op: "global.get", index: object },
-          call(d.sameValue),
-          {
-            op: "if",
-            blockType: empty,
-            then: createdProperties.flatMap((name): Instr[] => [
-              get(key),
-              ...d.text(name),
-              call(d.sameValue),
-              { op: "br_if", depth: depth + 1 },
-            ]),
-          },
-        ]
-      : [],
-  );
-}
 /** Skip the trap only for a proven (constructor singleton, own-missing key) pair or a created key. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
-  const created = createdKeyMiss(d, 0, 1, 0);
+  const created = createdKeyMiss(d, 0, 1, 0, abortUnmodelledRow(d, storage));
   const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
     get(0),
     { op: "global.get", index: singleton },
