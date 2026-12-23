@@ -52,3 +52,15 @@ export function leastFixpoint<K>(answer: (key: K) => boolean): (key: K) => boole
     return settled.get(key)!;
   };
 }
+
+/** Several yes/no questions that ask one another: each `question` answers its own keys, all by one fixpoint. */
+export function leastFixpointOfQuestions(): <K>(question: (key: K) => boolean) => (key: K) => boolean {
+  const solved = leastFixpoint((asked: () => boolean) => asked());
+  return <K>(question: (key: K) => boolean) => {
+    const asked = new Map<K, () => boolean>();
+    return (key: K): boolean => {
+      if (!asked.has(key)) asked.set(key, () => question(key));
+      return solved(asked.get(key)!);
+    };
+  };
+}

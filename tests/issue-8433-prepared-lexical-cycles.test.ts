@@ -89,6 +89,20 @@ function turn() { const t = a; a = b; b = c; c = t; const u = x; x = y; y = u; }
   SLOW,
 );
 
+it(
+  "(#8668) a member read inside a ring is planned from the ring's final answer",
+  async () =>
+    agreesWithNode(
+      `function dynamic(v) { let a = 0; for (let i = 0; i < 2; i++) { const o = { x: a }; a = o.x; a = v; } return typeof a + a; }
+function typed() { let a = 1, b = 2; for (let i = 0; i < 3; i++) { const o = { x: a }; a = b; b = o.x; } return a - b; }
+function getters(k) { const a = { get x() { return b.x; } }; const b = { get x() { return k > 0 ? 1 : a.x; } }; let n = 0; n = a.x; return n + 1; }
+var out = [dynamic("s"), typed(), getters(1)].join();`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
 // §7.1.6 ToInt32, step 3: "Let int32bit be int modulo 2^32".
 it(
   "a bitwise operator reads what a function stored, and a let without an initializer: ToInt32 of any value",

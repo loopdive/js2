@@ -14,12 +14,12 @@
  * script `var`'s dynamic home, a function's dynamic result), and a read the checker narrows to the local's own type of
  * a local created with a value of several types (`let u = c ? "a" : 1; if (typeof u === "number") n = u`).
  *
- * The locals whose stores pass values among themselves are answered together (`leastFixpoint`): a typed copy cycle
+ * The locals whose stores pass values among themselves are answered together (`solved`): a typed copy cycle
  * (`t = a + b; a = b; b = t`) stays typed, and one dynamic value anywhere in it widens all of it.
  */
 import { ts } from "../../ts-api.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
-import { leastFixpoint } from "../analysis/least-fixpoint.js";
+import type { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
@@ -32,10 +32,14 @@ export interface SourceDynamicLocals {
   readonly widened: (declaration: ts.VariableDeclaration) => boolean;
 }
 
-/** The locals of a program. `initialCarries` answers an initializer, `storeCarries` and `storeRetypes` a store. */
+/**
+ * The locals of a program. `initialCarries` answers an initializer, `storeCarries` and `storeRetypes` a store. `solved`
+ * is the program's fixpoint: (#8668) a store may ask the plan of a member read, which rests on the object's local.
+ */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,
   dynamicCarrier: boolean,
+  solved: ReturnType<typeof leastFixpointOfQuestions>,
   initialCarries: (initializer: ts.Expression) => boolean,
   storeCarries: (write: IdentifierWrite) => boolean,
   storeRetypes: (initializer: ts.Expression, write: IdentifierWrite) => boolean,
@@ -45,7 +49,7 @@ export function sourceDynamicLocals(
     ts.isIdentifier(declaration.name) && (declaration.parent.flags & ts.NodeFlags.Const) === 0
       ? preparedOtherWrites(checker, declaration.name)
       : [];
-  const widens = (declaration: ts.VariableDeclaration): boolean => {
+  const widens = solved((declaration: ts.VariableDeclaration): boolean => {
     const stores = laterStores(declaration);
     const { initializer } = declaration;
     return (
@@ -59,21 +63,16 @@ export function sourceDynamicLocals(
         (initializer !== undefined && stores?.some((write) => storeRetypes(initializer, write)) === true) ||
         (stores ?? []).some(storeCarries))
     );
-  };
-  const mayCarry = leastFixpoint((declaration: ts.VariableDeclaration): boolean => {
+  });
+  const mayCarry = solved((declaration: ts.VariableDeclaration): boolean => {
     const { initializer } = declaration;
     // Without an initializer a local starts as `undefined`; a for-in or for-of head is bound by its loop.
     return widens(declaration) || (initializer === undefined ? !isLoopHead(declaration) : initialCarries(initializer));
   });
-  const widened = new Map<ts.VariableDeclaration, boolean>();
-  const carries = (declaration: ts.VariableDeclaration): boolean =>
-    syntacticAnnotation(declaration) === undefined && mayCarry(declaration);
+  const unannotated = (declaration: ts.VariableDeclaration): boolean => syntacticAnnotation(declaration) === undefined;
   return {
-    carries,
-    widened: (declaration) => {
-      if (!widened.has(declaration)) widened.set(declaration, carries(declaration) && widens(declaration));
-      return widened.get(declaration)!;
-    },
+    carries: (declaration) => unannotated(declaration) && mayCarry(declaration),
+    widened: (declaration) => unannotated(declaration) && widens(declaration),
   };
 }
 
