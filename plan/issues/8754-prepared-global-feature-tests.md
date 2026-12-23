@@ -51,7 +51,7 @@ layer. The folds that exist for the bare name ask it; no second fold is written.
 | Module | Change |
 |---|---|
 | `src/ir/realm/builtin-global-binding.ts` | `unchangedGlobalMember`: the catalog id of the built-in a literal key of the global object reads, or none |
-| `src/ir/bindings/global-typeof.ts` (new) | the constant `typeof` of a global, by its bare name or as a member. The folds for the bare name move here from `from-ast.ts` |
+| `src/ir/bindings/global-typeof.ts` (new) | the constant `typeof` of a global, by its bare name or as a member. Only the bare name also decides a `?:` when the program is compiled: dropping an arm may drop the program's only function. The folds for the bare name move here from `from-ast.ts` |
 | `src/ir/analysis/condition-position.ts` (new) | `isConditionOf`, moved from `wrapper-construction.ts`, and `asksOnlyTruth` (`!`, a condition, `&&` and `\|\|` inside one) |
 | `src/ir/from-ast.ts` | a member read that is only asked for its truth is `true` |
 
@@ -85,7 +85,9 @@ Acceptance
 - test262: 28 files spell a built-in as a member of the global object; the runner's default scope took 16 of them (the
   other 12 are `staging` and `intl402`). 1 passes before and after, and no verdict or message changes.
 
-### What `var D = globalThis.X` would need
+### Open point: what `var D = globalThis.X` would need
+
+Not planned now (Session E, 2026-12-23): too few files for the size.
 
 16 test262 files read a built-in as a value this way (search above). Holding one adds, unoptimized, to a program of
 5.9 KB (`var D = X; var out = typeof D;`): Map 18 KB, Array 19, Proxy 19, Math 22, Date 24, RegExp 28, Intl 29,

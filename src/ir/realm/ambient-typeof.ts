@@ -33,8 +33,7 @@ export const AMBIENT_TYPEOF_TAGS: Readonly<Record<string, "object" | "function">
 /**
  * (#7106 S1b) Fold `typeof <ambient global> (===|!==|==|!=) "<literal>"` (either
  * operand order) to its constant verdict, or `undefined` when the expression
- * is not that shape or the operand reads no unshadowed ambient global. `memberTagOf`:
- * (#8754) the same proof for one spelled as a member of the global object.
+ * is not that shape or the identifier is not an unshadowed ambient global.
  * `tagOf` is the caller's proof (selector / from-ast each own one); the
  * same fold decides which conditional arm is live on both sides, so the
  * selector never admits a dead arm from-ast would then have to lower
@@ -44,7 +43,6 @@ export const AMBIENT_TYPEOF_TAGS: Readonly<Record<string, "object" | "function">
 export function foldAmbientTypeofComparison(
   expr: ts.Expression,
   tagOf: (identifier: ts.Identifier) => string | undefined,
-  memberTagOf?: (operand: ts.Expression) => string | undefined,
 ): boolean | undefined {
   const e = stripParens(expr);
   if (!ts.isBinaryExpression(e)) return undefined;
@@ -61,7 +59,8 @@ export function foldAmbientTypeofComparison(
   const [probe, literal] = ts.isTypeOfExpression(left) ? [left, right] : [right, left];
   if (!ts.isTypeOfExpression(probe) || !ts.isStringLiteralLike(literal)) return undefined;
   const operand = stripParens(probe.expression);
-  const tag = ts.isIdentifier(operand) ? tagOf(operand) : memberTagOf?.(operand);
+  if (!ts.isIdentifier(operand)) return undefined;
+  const tag = tagOf(operand);
   if (tag === undefined) return undefined;
   return (tag === literal.text) !== negate;
 }

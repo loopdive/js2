@@ -51,6 +51,17 @@ describe("#8754: a feature test of an unchanged built-in answers", () => {
   );
 
   it(
+    "beside an arm not taken that holds the program's only function",
+    () =>
+      agrees(`
+      var out = "";
+      if (out) { var made = typeof globalThis.Map === "function" ? 1 : class Q {}; }
+      out += typeof globalThis.Map === "function" ? 1 : 2;
+    `),
+    180000,
+  );
+
+  it(
     "not where the object is no global object",
     () =>
       agrees(`
@@ -72,6 +83,7 @@ describe("#8754: a name code may write is not folded", () => {
     ["written under a computed key", `function w(o, k) { o[k] = 0; } w(globalThis, "Map");`],
     ["written by a pattern", `[globalThis.Map] = [0];`],
     ["written through Reflect", `Reflect.set(globalThis, "Map", 0);`],
+    ["written by the code of a new function", `new Function("this.Map = 0")();`],
     ["written by a polyfill", `if (!globalThis.Map) globalThis.Map = 3;`],
   ])(
     "%s",

@@ -15,13 +15,7 @@ export function globalTypeofTag<Binding>(
   operand: ts.Expression,
   cx: IdentifierReadContext<Binding>,
 ): "object" | "function" | undefined {
-  return ts.isIdentifier(operand) ? identifierTypeofTag(operand, cx) : memberTypeofTag(operand, cx);
-}
-
-function memberTypeofTag<Binding>(
-  operand: ts.Expression,
-  cx: IdentifierReadContext<Binding>,
-): "object" | "function" | undefined {
+  if (ts.isIdentifier(operand)) return identifierTypeofTag(operand, cx);
   const id = cx.resolver?.unchangedGlobalMember?.(skipOuterExpressions(operand));
   return id === undefined ? undefined : realmIntrinsicTypeof(id);
 }
@@ -43,7 +37,7 @@ function identifierTypeofTag<Binding>(
 
 /**
  * (#7106 S1b) The live arm of a `?:` testing `typeof <global>` against a literal: the selector admitted only that
- * one.
+ * one. A member of the global object keeps both arms: dropping one may drop the program's only function value.
  */
 export function foldedTypeofConditionArm<Binding>(
   expr: ts.ConditionalExpression,
@@ -52,7 +46,6 @@ export function foldedTypeofConditionArm<Binding>(
   const folded = foldAmbientTypeofComparison(
     expr.condition,
     (id) => identifierTypeofTag(id, cx) ?? absentGlobalTypeof(id, cx),
-    (operand) => memberTypeofTag(operand, cx),
   );
   return folded === undefined ? undefined : folded ? expr.whenTrue : expr.whenFalse;
 }

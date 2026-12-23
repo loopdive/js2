@@ -469,10 +469,9 @@ export function unchangedGlobalMember(
   return (expr) => {
     if (!ts.isPropertyAccessExpression(expr) && !ts.isElementAccessExpression(expr)) return undefined;
     const name = literalFieldName(expr);
-    const id = name === undefined ? undefined : (realmConstructorId(name) ?? realmObjectOf(name))?.id;
-    if (name === undefined || id === undefined || !isGlobalObject(skipOuterExpressions(expr.expression)))
-      return undefined;
-    return binds(name) || mayWriteKey(name, closedSites) ? undefined : id;
+    if (name === undefined || !isGlobalObject(skipOuterExpressions(expr.expression))) return undefined;
+    const id = (realmConstructorId(name) ?? realmObjectOf(name))?.id;
+    return id === undefined || binds(name) || mayWriteKey(name, closedSites) ? undefined : id;
   };
 }
 
