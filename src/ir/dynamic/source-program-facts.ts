@@ -121,17 +121,32 @@ export const boundCodeStrictness =
       : { functionCodeStrict };
   };
 
-export function programFacts(
-  checker: ts.TypeChecker,
-  sourceFiles: readonly ts.SourceFile[],
-  literalCode: LiteralDynamicCodeSites,
-  absent: ProgramAbsences,
-  functionObjects: boolean,
-  holdsFunctionValues: boolean,
-  topLevelThis: TopLevelThisPlan,
-  resolvesScriptVar: ((node: ts.Identifier) => boolean) | undefined,
-  lane: ProgramLane,
-): ProgramFacts {
+/** What the facts are read from: the sources, and what is known about them before the facts. */
+export interface ProgramFactsInput {
+  readonly checker: ts.TypeChecker;
+  readonly sourceFiles: readonly ts.SourceFile[];
+  readonly literalCode: LiteralDynamicCodeSites;
+  readonly absent: ProgramAbsences;
+  /** The target has function objects. */
+  readonly functionObjects: boolean;
+  /** The program reads one of its functions as a value. */
+  readonly holdsFunctionValues: boolean;
+  readonly topLevelThis: TopLevelThisPlan;
+  readonly resolvesScriptVar: ((node: ts.Identifier) => boolean) | undefined;
+  readonly lane: ProgramLane;
+}
+
+export function programFacts({
+  checker,
+  sourceFiles,
+  literalCode,
+  absent,
+  functionObjects,
+  holdsFunctionValues,
+  topLevelThis,
+  resolvesScriptVar,
+  lane,
+}: ProgramFactsInput): ProgramFacts {
   const spelled = programObjects(
     sourceFiles,
     holdsFunctionValues,
