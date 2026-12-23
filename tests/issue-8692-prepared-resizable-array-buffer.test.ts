@@ -27,6 +27,7 @@ note("resize fixed", function () { return new ArrayBuffer(1).resize(1); });
 note("fixed first", function () { var l = ""; try { new ArrayBuffer(1).resize({ valueOf: function () { l += "v"; } }); } catch (e) { l += e.name; } return l; });
 note("over max", function () { return make(3, 2); });
 note("order", function () { var l = ""; new ArrayBuffer({ valueOf: function () { l += "a"; return 1; } }, { get maxByteLength() { l += "b"; return { valueOf: function () { l += "c"; return 2; } }; } }); return l; });
+note("option stored", function () { var o = {}; o.maxByteLength ||= 3; var p = {}; [p.maxByteLength] = [4]; return new ArrayBuffer(1, o).maxByteLength + "," + new ArrayBuffer(1, p).maxByteLength; });
 note("undefined max", function () { return new ArrayBuffer(1, { maxByteLength: undefined }).resizable; });
 note("no object", function () { return new ArrayBuffer(1, 7).resizable; });
 note("resize value", function () { var f = ArrayBuffer.prototype.resize; return f.name + f.length; });
@@ -71,9 +72,67 @@ note("copyWithin out of bounds", function () { var b = make(4, 8), v = new Uint8
 note("fill shrinks", function () { var b = make(6, 8), v = new Uint8Array(b); v.fill({ valueOf: function () { b.resize(3); return 5; } }); return v.join(); });
 note("oob method", function () { var b = make(6, 8), v = new Uint8Array(b, 2, 4); b.resize(3); return v.join(); });
 note("iterate", function () { var b = make(3, 8), v = new Uint8Array(b), s = "", n = 0; for (var x of v) { s += x; if (n++ === 1) b.resize(5); } return s; });
+note("set of a source that grows", function () { var b = make(2, 16), v = new Uint8Array(b); v.set({ get length() { b.resize(8); return 5; }, 0: 1 }); return v.join(); });
+note("set of a source that shrinks", function () { var b = make(6, 16), v = new Uint8Array(b); v.set({ get length() { b.resize(2); return 5; }, 0: 1, 1: 2, 4: 3 }); return v.join(); });
+note("set of a source that detaches", function () { var b = new ArrayBuffer(4), v = new Uint8Array(b); v.set({ get length() { b.transfer(); return 3; }, 0: 1 }); return v.length; });
 note("set shrinks", function () { var b = make(4, 8), v = new Uint8Array(b); v.set({ length: 3, get 0() { b.resize(2); return 1; }, 1: 2, 2: 3 }); return v.join(); });
 note("map after a resize", function () { var b = make(3, 8), v = new Uint8Array(b); v.fill(1); return v.map(function (x, i) { if (i === 0) b.resize(1); return x === undefined ? 9 : x + 1; }).join(); });
 `));
+
+  it("refuses preventExtensions of a view on a resizable buffer", () =>
+    agrees(`
+var views = [new Uint8Array(make(2, 4)), new Uint8Array(make(2, 4), 0, 1), new Uint8Array(make(2, 2)), new Uint8Array(new ArrayBuffer(2)), new DataView(make(2, 4)), make(2, 4), {}];
+for (var i = 0; i < views.length; i++) (function (v, i) {
+  note("Reflect" + i, function () { return Reflect.preventExtensions(v); });
+  note("Object" + i, function () { return Object.preventExtensions(v) === v; });
+  note("extensible" + i, function () { return Object.isExtensible(v); });
+})(views[i], i);
+note("proxy", function () { return Reflect.preventExtensions(new Proxy(views[0], {})); });
+note("proxy object", function () { return Object.preventExtensions(new Proxy(views[0], {})); });
+note("value", function () { return [views[1]].map(Object.preventExtensions); });
+`));
+
+  it("reads the options of a Proxy", () =>
+    agrees(`
+note("trap", function () { return new ArrayBuffer(1, new Proxy({}, { get: function (t, k) { return k === "maxByteLength" ? 5 : undefined; } })).maxByteLength; });
+note("target", function () { return new ArrayBuffer(1, new Proxy({ maxByteLength: 6 }, {})).maxByteLength; });
+`));
+
+  // node 25 refuses these methods on a resizable buffer, so the values are the specification's: SetUint8ArrayBytes
+  // writes at most TypedArrayLength bytes, and setFromHex answers the characters read and the bytes written
+  // (§23.3.10, §23.3.6 step 5), here 0 and 0 for a view without room.
+  it("bounds a Uint8Array's text methods by the length its buffer has now", async () => {
+    const source = `
+var b = new ArrayBuffer(2, { maxByteLength: 6 }), v = new Uint8Array(b);
+function same(a, e) { if (a !== e) throw a + " is not " + e; }
+var r = v.setFromHex("01020304"); same(r.read + "," + r.written, "4,2");
+same(v.toHex(), "0102"); same(v.toBase64(), "AQI=");
+b.resize(6); same(v.join(), "1,2,0,0,0,0"); same(v.toHex(), "010200000000");
+b.resize(3); r = v.setFromBase64("BQYHCAkK"); same(r.read + "," + r.written, "4,3"); same(v.toBase64(), "BQYH");
+b.resize(6); same(v.join(), "5,6,7,0,0,0");
+b.resize(0); r = v.setFromHex("0102"); same(r.read + "," + r.written, "0,0"); same(v.toHex(), "");
+var f = new Uint8Array(b, 0, 0), name = ""; b.resize(4); f = new Uint8Array(b, 0, 3); b.resize(2);
+try { f.toHex(); } catch (e) { name = e.name; } same(name, "TypeError");`;
+    expect(await runPrepared(source, runnerOptions())).toBe("returned");
+  });
+
+  // Each reaches \`subarray\`, which asks whether its receiver follows a resizable buffer.
+  it.each([
+    ["in a comment", `// maxByteLength`],
+    ["as an own property", `var o = { maxByteLength: 1 }; if (o.maxByteLength !== 1) throw 1;`],
+    ["as a getter's read", `if (u.buffer.maxByteLength !== 4) throw 1;`],
+    ["in a function no one calls", `function unused() { return new ArrayBuffer(1, { maxByteLength: 2 }); }`],
+    [
+      "beside a SharedArrayBuffer",
+      `function shared(o) { return new SharedArrayBuffer(3, o); } if (shared().byteLength !== 3) throw 1;
+function growable() { return shared({ maxByteLength: 4 }); }`,
+    ],
+    ["in a string", `if (JSON.parse('{"maxByteLength":2}').maxByteLength !== 2) throw 1;`],
+  ])("runs a program without a resizable buffer that names the option %s", async (_which, named) => {
+    const source = `var u = new Uint8Array(4); ${named}
+if (u.subarray(1).length !== 3) throw 2;`;
+    expect(await runPrepared(source, runnerOptions())).toBe("returned");
+  });
 
   // Neither program names ArrayBuffer.prototype, as printing would, and the second makes no ArrayBuffer itself.
   it.each([

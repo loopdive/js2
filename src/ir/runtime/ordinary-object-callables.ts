@@ -180,6 +180,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.require-resizable-array-buffer": declaration("js.object.require-resizable-array-buffer", [EXTERNAL], []),
   "js.object.resize-array-buffer": declaration("js.object.resize-array-buffer", [EXTERNAL, FLAGS], []),
   "js.object.view-tracks-length": declaration("js.object.view-tracks-length", [EXTERNAL], [BOOLEAN]),
+  "js.object.view-fixed-length": declaration("js.object.view-fixed-length", [EXTERNAL], [BOOLEAN]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
   // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and

@@ -17,7 +17,7 @@ import {
   shifted,
   whileLoopInstrs,
 } from "./emit-idioms.js";
-import { carrierLocal, carrierOf, slotOf, type Definition } from "./realm-buffer-bodies.js";
+import { carrierLocal, carrierOf, slotOf, viewLength, type Definition } from "./realm-buffer-bodies.js";
 import {
   ALPHABET,
   PAD,
@@ -141,8 +141,7 @@ export function buildUint8ArrayEncodeDefinition(d: Uint8ArrayTextOperands): Defi
     body: [
       ...carrierOf(d, 0),
       set(L.view),
-      get(L.view),
-      slotOf(d, "byteLength"),
+      ...viewLength(d, [get(L.view)]),
       set(L.count),
       ...equals(ALPHABET, alphabet("hex")),
       ifEmpty([...allocated(1, 2), ...hex], [...allocated(3, 4), ...base64]),

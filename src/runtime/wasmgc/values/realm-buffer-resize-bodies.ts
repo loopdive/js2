@@ -154,3 +154,11 @@ export function buildBufferResizeDefinition(d: RealmBufferOperands): Definition 
 export function buildViewTracksLengthDefinition(d: CarrierOperands): Definition {
   return { locals: [], body: [...carrierOf(d, 0), slotOf(d, "byteLength"), i32(0), { op: "i32.lt_s" }] };
 }
+
+/**
+ * `js.object.view-fixed-length(typedArray) -> fixed`: IsTypedArrayFixedLength (§10.4.5.2): neither it nor its buffer
+ * varies in length, and a view that follows its buffer is on a resizable one.
+ */
+export function buildViewFixedLengthDefinition(d: CarrierOperands): Definition {
+  return { locals: [], body: [...resizable(d, viewedBuffer(d, carrierOf(d, 0))), { op: "i32.eqz" }] };
+}

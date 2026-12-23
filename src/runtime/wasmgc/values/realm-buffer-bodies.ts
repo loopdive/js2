@@ -139,7 +139,7 @@ export const viewOutOfBounds = (d: CarrierOperands, view: Instr[]): Instr[] =>
     ? detached(d, viewedBuffer(d, view))
     : [...view, { op: "call", funcIdx: d.viewByteLength }, i32(0), { op: "i32.lt_s" }];
 /** The byte length (an i32) of the view carrier `view` pushes, which is in bounds. */
-const viewLength = (d: CarrierOperands, view: Instr[]): Instr[] => [
+export const viewLength = (d: CarrierOperands, view: Instr[]): Instr[] => [
   ...view,
   d.viewByteLength === undefined ? slotOf(d, "byteLength") : { op: "call", funcIdx: d.viewByteLength },
 ];

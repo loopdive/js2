@@ -33,17 +33,16 @@ export const typedArraySet =
       receiver,
       args: [source, offset],
     } = call;
-    const [whole, zero, negative, at] = Array.from({ length: 4 }, b.fresh);
+    const [whole, zero, negative, at, targetLength] = Array.from({ length: 5 }, b.fresh);
     const outOfBounds: Arm = (s) => rangeErrorAnswer(b, instr, "offset is out of bounds", s);
     const fitting =
       (readLength: (length: IrValueId) => IrInstr[], copy: (count: IrValueId) => IrInstr[]): Arm =>
       (s) => {
-        const [length, last, targetLength, past] = Array.from({ length: 4 }, b.fresh);
+        const [length, last, past] = Array.from({ length: 3 }, b.fresh);
         const copied: Arm = (t) => [...copy(length), b.intrinsic(instr, "js.value.undefined", [], t)];
         return [
           ...readLength(length),
           { kind: "binary", op: "f64.add", lhs: length, rhs: at, result: last, resultType: F64 },
-          arrayLength(receiver, targetLength),
           { kind: "binary", op: "f64.gt", lhs: last, rhs: targetLength, result: past, resultType: BOOLEAN },
           b.branch(past, outOfBounds, copied, s, CARRIER),
         ];
@@ -68,6 +67,8 @@ export const typedArraySet =
       const kinds = b.kinds.kindsOf(source);
       return [
         ...requireInBounds(b, receiver),
+        // Before the source's `length`, whose getter may resize or detach the receiver's buffer (§23.2.3.26.2 step 3).
+        arrayLength(receiver, targetLength),
         ...arrayLikeObject(b, instr, source, kinds, "%TypedArray%.prototype.set source", undefined, object),
         ...fromObject(object)(s),
       ];

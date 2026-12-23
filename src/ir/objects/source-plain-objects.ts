@@ -21,6 +21,7 @@ import { isSyncGeneratorFunction } from "../async/generator-selection.js";
 import {
   isNonReferenceName,
   isPlainAssignmentTarget,
+  isStoreTarget,
   occurrenceIsWriteTarget,
   outermostParenthesized,
   skipOuterExpressions,
@@ -252,6 +253,17 @@ function namesOwnKey(
   );
 }
 
+/**
+ * (#8692) Whether `node` may name the option `maxByteLength` of an object: any spelling of it (within a string literal,
+ * which JSON.parse may read, too) but the read of a member, a buffer's getter.
+ */
+function namesLengthOption(node: ts.Node): boolean {
+  if (ts.isStringLiteralLike(node)) return node.text.includes(MAX_BYTE_LENGTH_KEY);
+  if (!ts.isIdentifier(node) || node.text !== MAX_BYTE_LENGTH_KEY) return false;
+  const access = node.parent;
+  return !ts.isPropertyAccessExpression(access) || access.name !== node || isStoreTarget(access);
+}
+
 /** The key `access` names: its property name, or its string literal element key. */
 function memberKeyOf(
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
@@ -391,6 +403,7 @@ export function programObjects(
   const methodValues = new Set<string>();
   const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
+  let resizableBuffers = false;
   let globalObject = false;
   let argumentsObjects = false;
   const familyPrototypes = new Set<FamilyPrimitive>();
@@ -444,6 +457,7 @@ export function programObjects(
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
     computedRead ||= computedReadKey(node) !== undefined;
+    resizableBuffers ||= namesLengthOption(node);
     argumentsObjects ||= materializesStableArguments(
       node,
       hasArgumentsFrame(node) && codeStrictness?.(node) !== undefined,
@@ -621,7 +635,7 @@ export function programObjects(
     ...(readsDescriptors || [...heldStatics].some(isDescriptorRead) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
-    ...(sourceFiles.some(({ text }) => text.includes(MAX_BYTE_LENGTH_KEY)) ? { resizableBuffers: true as const } : {}),
+    ...(resizableBuffers ? { resizableBuffers: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
     ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),

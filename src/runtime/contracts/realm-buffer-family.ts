@@ -167,9 +167,9 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
 export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];
 /**
  * (#8692) The contracts of a buffer whose length varies: AllocateArrayBuffer under a maximum length (NaN: a fixed
- * length), the TypeError of an operation on a buffer of a fixed length, the resize, and whether a view follows its
- * buffer's length. Only a program that can make such a buffer reaches the first, which gives every view of the realm
- * its live window.
+ * length), the TypeError of an operation on a buffer of a fixed length, the resize, whether a view follows its
+ * buffer's length, and IsTypedArrayFixedLength. A realm serves those its program calls; the first gives every view of
+ * the realm its live window.
  */
 export const RESIZABLE_BUFFER_CONTRACT = "js.object.create-resizable-array-buffer";
 /** The option that asks for such a buffer (§25.1.3.7), and the getter of its maximum. */
@@ -179,6 +179,7 @@ export const BUFFER_RESIZE_CONTRACTS = Object.freeze([
   "js.object.require-resizable-array-buffer",
   "js.object.resize-array-buffer",
   "js.object.view-tracks-length",
+  "js.object.view-fixed-length",
 ] as const);
 export type BufferResizeContract = (typeof BUFFER_RESIZE_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([

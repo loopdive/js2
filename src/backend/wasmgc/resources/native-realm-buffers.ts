@@ -16,7 +16,6 @@ import {
   BUFFER_ACCESSORS,
   BUFFER_CONTRACTS,
   BUFFER_RESIZE_CONTRACTS,
-  BUFFER_RESIZE_ID,
   BUFFER_TRANSFER_CONTRACTS,
   BUFFER_TRANSFER_IDS,
   NAMED_BUFFER_ACCESSORS,
@@ -57,6 +56,7 @@ import {
   buildRequireResizableDefinition,
   buildResizableBufferCreateDefinition,
   buildViewByteLengthDefinition,
+  buildViewFixedLengthDefinition,
   buildViewTracksLengthDefinition,
 } from "../../../runtime/wasmgc/values/realm-buffer-resize-bodies.js";
 import {
@@ -125,6 +125,7 @@ const BUFFER_BODIES: Readonly<
   "js.object.require-resizable-array-buffer": buildRequireResizableDefinition,
   "js.object.resize-array-buffer": buildBufferResizeDefinition,
   "js.object.view-tracks-length": buildViewTracksLengthDefinition,
+  "js.object.view-fixed-length": buildViewFixedLengthDefinition,
 };
 type TypedArrayOperands = RealmTypedArrayOperands & TypedArrayKeyOperands;
 const TYPED_ARRAY_BODIES: Readonly<
@@ -252,7 +253,7 @@ export function reserveNativeRealmBuffers(
     ...(holdsTypedArrays ? TYPED_ARRAY_CONTRACTS.filter(reached) : []),
     ...(held.has(SHARED_ARRAY_BUFFER_PROTOTYPE_ID) ? SHARED_BUFFER_CONTRACTS : []),
     ...(BUFFER_TRANSFER_IDS.some((id) => held.has(id)) ? BUFFER_TRANSFER_CONTRACTS : []),
-    ...(varies || held.has(BUFFER_RESIZE_ID) ? BUFFER_RESIZE_CONTRACTS : []),
+    ...BUFFER_RESIZE_CONTRACTS.filter((name) => features.includes(name)),
   ];
   const abort = (name: string) => reserve(name, [], []);
   return Object.freeze({

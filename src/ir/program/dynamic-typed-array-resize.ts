@@ -6,11 +6,13 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { arrayLength, requireInBounds } from "./dynamic-array-like.js";
+import { branded } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, F64, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, booleanConst, statementIf } from "./dynamic-value-types.js";
 
 /** The index `end` of an element range of the TypedArray `object`, or the length it has now where that is less. */
 export function withinLength(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, end: IrValueId) {
@@ -69,4 +71,21 @@ export function unlessFollowing(
     const absent = b.fresh();
     return [...b.anyKind(instr, ["undefined"], end, absent), b.branch(absent, tracking, counted, r, CARRIER)];
   };
+}
+
+/**
+ * [[PreventExtensions]] of the object `object`, no Proxy: `true` (§10.1.4), but `false` for a TypedArray that is not of
+ * a fixed length (§10.4.5.1), which stays extensible.
+ */
+export function preventExtensionsOf(b: ObjectStaticBuilders, object: IrValueId): Arm {
+  const prevent: Arm = (r) => [realmCall("js.object.prevent-extensions", [object], r)];
+  if (!b.program.objects.resizableBuffers) return prevent;
+  const ofTypedArray: Arm = (r) => {
+    const fixed = b.fresh();
+    return [
+      realmCall("js.object.view-fixed-length", [object], fixed),
+      b.branch(fixed, prevent, (s) => [booleanConst(false, s)], r, BOOLEAN),
+    ];
+  };
+  return branded(b, object, REALM_BRAND.typedArray, ofTypedArray, prevent, BOOLEAN);
 }
