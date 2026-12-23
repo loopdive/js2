@@ -9434,7 +9434,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     isAmbientReceiver(receiverIdentifier, receiverIsDirectModuleBinding, cx)
   ) {
     const argument = expr.arguments[0]!;
-    const raw = lowerExpr(argument, cx, irDynamic());
+    const raw = carrierReceiver(lowerExpr(argument, cx, irDynamic()), cx);
     return cx.builder.emitDynJsonStringify(
       functionObjects.interceptedOperand(raw, argument, "JSON.stringify", functionObjectLoweringHost(cx)),
       functionObjects.createsFunctionObjects(cx.resolver) ? irDynamic() : { kind: "string" },
