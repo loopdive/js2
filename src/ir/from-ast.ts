@@ -227,6 +227,7 @@ import {
 } from "./analysis/i32-slots.js";
 import { readsAtInteger, type CheckedBounds } from "./analysis/loop-counter.js";
 import { IrFunctionBuilder } from "./builder.js";
+import { loweringTrace } from "./lowering/lowering-trace.js";
 import { lowerDelete, lowerDeleteStatement } from "./objects/delete-lowering.js";
 import { emitOrdinaryLiteral } from "./objects/literal-descriptors.js";
 import {
@@ -1500,6 +1501,19 @@ function withClosureCreationSite<T>(scope: FrontendSourceScope, declaration: ts.
   return withNodeSourceSite(scope, evaluation, invoke);
 }
 
+/** Lowers `stmt` with it as the position of what it emits; false when it is that already, and the caller lowers it. */
+function entersSourceSite<S extends ts.Statement>(
+  cx: LowerCtx,
+  stmt: S,
+  lower: (stmt: S, cx: LowerCtx) => void,
+): boolean {
+  if (loweringTrace.misses(stmt)) loweringTrace.within(stmt, () => lower(stmt, cx));
+  else if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt)
+    withNodeSourceSite(cx, stmt, () => lower(stmt, cx));
+  else return false;
+  return true;
+}
+
 function withNodeSourceSite<T>(scope: FrontendSourceScope, node: ts.Node, run: () => T, activeNode = node): T {
   if (
     ts.isFunctionDeclaration(node) ||
@@ -2563,6 +2577,7 @@ function accumulateDenseReduction(
 
 function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx: LowerCtx): boolean {
   const s = stmts[i]!;
+  if (loweringTrace.misses(s)) return loweringTrace.within(s, () => lowerStatementListPrefix(stmts, i, cx));
   if (lowerObjectEnvironmentStatement(s, cx)) return false;
   if (ts.isVariableStatement(s)) {
     lowerVarDecl(s, cx);
@@ -2861,10 +2876,7 @@ function lowerDiscardedExpression(expr: ts.Expression, cx: LowerCtx): void {
  * tail, or `if (<cond>) <tail> else <tail>`.
  */
 function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
-  if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt) {
-    withNodeSourceSite(cx, stmt, () => lowerTail(stmt, cx));
-    return;
-  }
+  if (entersSourceSite(cx, stmt, lowerTail)) return;
   if (ts.isReturnStatement(stmt)) {
     // Slice 14 (#1228): void function — bare `return;` or `return expr;`
     // (the value is discarded). Terminate with empty values.
@@ -4116,10 +4128,7 @@ function bindOrdinaryDescriptorCapture(
 }
 
 function lowerVarDecl(stmt: ts.VariableStatement, cx: LowerCtx): void {
-  if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt) {
-    withNodeSourceSite(cx, stmt, () => lowerVarDecl(stmt, cx));
-    return;
-  }
+  if (entersSourceSite(cx, stmt, lowerVarDecl)) return;
   const isConst = !!(stmt.declarationList.flags & ts.NodeFlags.Const);
   for (const d of stmt.declarationList.declarations) {
     if (cx.sourceMap) withNodeSourceSite(cx, d, () => lowerVariableDeclaration(d, isConst, cx));
@@ -5106,6 +5115,7 @@ function lowerAwaitExpression(expr: ts.AwaitExpression, cx: LowerCtx, hint: IrTy
 }
 
 function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
+  if (loweringTrace.misses(expr)) return loweringTrace.within(expr, () => lowerExpr(expr, cx, hint));
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerExpr(expr, cx, hint));
   if (cx.logicalVectorTypes === undefined) return lowerExprUnchecked(expr, cx, hint);
@@ -12516,10 +12526,7 @@ function initializeModuleBinding(binding: ModuleBindingGlobal, value: IrValueId,
  * sense inside a non-terminating loop body.
  */
 function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
-  if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt) {
-    withNodeSourceSite(cx, stmt, () => lowerStmt(stmt, cx));
-    return;
-  }
+  if (entersSourceSite(cx, stmt, lowerStmt)) return;
   if (ts.isEmptyStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
   if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, classValueHost(cx))) return;
   if (ts.isExportAssignment(stmt)) return void lowerDefaultExport(stmt, cx);
@@ -12873,10 +12880,7 @@ function lowerLabeledStatement(stmt: ts.LabeledStatement, cx: LowerCtx): void {
  * guarantees the name is bound by an enclosing claimed labeled loop.
  */
 function lowerBreakContinueStatement(stmt: ts.BreakStatement | ts.ContinueStatement, cx: LowerCtx): void {
-  if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt) {
-    withNodeSourceSite(cx, stmt, () => lowerBreakContinueStatement(stmt, cx));
-    return;
-  }
+  if (entersSourceSite(cx, stmt, lowerBreakContinueStatement)) return;
   const kind = ts.isBreakStatement(stmt) ? "break" : "continue";
   if (stmt.label) {
     const target = cx.labelEnv?.get(stmt.label.text);
@@ -12969,10 +12973,7 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
  * unwinds the enclosing loop blocks natively.
  */
 function lowerEarlyReturn(stmt: ts.ReturnStatement, cx: LowerCtx): void {
-  if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt) {
-    withNodeSourceSite(cx, stmt, () => lowerEarlyReturn(stmt, cx));
-    return;
-  }
+  if (entersSourceSite(cx, stmt, lowerEarlyReturn)) return;
   if (cx.noEarlyReturn) {
     demoteToLegacy(
       "return-type-legacy-coupling",
@@ -16812,10 +16813,7 @@ function boundaryBox(value: IrValueId, type: IrType, cx: LowerCtx, admitsBoolean
  * implicitly catches the unreachability).
  */
 function lowerThrowStatement(stmt: ts.ThrowStatement, cx: LowerCtx): void {
-  if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt) {
-    withNodeSourceSite(cx, stmt, () => lowerThrowStatement(stmt, cx));
-    return;
-  }
+  if (entersSourceSite(cx, stmt, lowerThrowStatement)) return;
   if (!stmt.expression) {
     demoteToLegacy("throw-value-unsupported", `ir/from-ast: bare 'throw' not in slice 9 (${cx.funcName})`);
   }

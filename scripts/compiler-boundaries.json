@@ -3529,6 +3529,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/ir/core/instruction-fields.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/nodes.ts",
       "state": "clean",
       "layer": "ir-core"
@@ -14314,6 +14319,46 @@
       "destination": "backend-wasmgc",
       "owner": "8447",
       "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/lowering-trace.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8838",
+      "nextBoundary": "Positions for the IR text (#8838): a structural source node, no TypeScript import; moves with builder.ts."
+    },
+    {
+      "path": "src/ir/text/annotate-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8838",
+      "nextBoundary": "The IR text (#8838): reads IR nodes and contracts only, imports no TypeScript; moves with describe-ir-type."
+    },
+    {
+      "path": "src/ir/text/annotate-source.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8838",
+      "nextBoundary": "The IR text (#8838): reads IR nodes and contracts only, imports no TypeScript; moves with describe-ir-type."
+    },
+    {
+      "path": "src/ir/text/format-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8838",
+      "nextBoundary": "The IR text (#8838): reads IR nodes and contracts only, imports no TypeScript; moves with describe-ir-type."
+    },
+    {
+      "path": "src/ir/text/function-lines.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8838",
+      "nextBoundary": "The IR text (#8838): reads IR nodes and contracts only, imports no TypeScript; moves with describe-ir-type."
     },
     {
       "path": "src/ir/lowering/buffer-walks.ts",
