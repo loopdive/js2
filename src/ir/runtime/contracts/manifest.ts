@@ -99,7 +99,6 @@ export const PURE_MATH_RUNTIME_PROVIDER_IDS = Object.freeze([
   "selfhost.math.log1p",
   "selfhost.math.log2",
   "selfhost.math.pow",
-  "selfhost.math.reduce-trig",
   "selfhost.math.round",
   "selfhost.math.sign",
   "selfhost.math.sin",
