@@ -83,6 +83,7 @@ function reserveDefinition(f: StringCreateFixture, selected = true) {
   });
   const dependencies = {
     access,
+    mappedArguments: false,
     storage: f.storage,
     storageDependencies: f.storageDependencies,
     sameValue,
