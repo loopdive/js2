@@ -19390,6 +19390,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-raw.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-split.ts",
       "state": "clean",
       "layer": "ir-program"
