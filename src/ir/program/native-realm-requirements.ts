@@ -5,11 +5,15 @@ import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { AWAIT_FUNCTIONS, PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
-import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
-import { startupScripts } from "./startup.js";
-import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
+import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
+import { realmGlobalMayHold, rowsHeldWith, STANDALONE_GLOBAL_NAMES } from "./builtin-prototype-keys.js";
+import type { IrModuleInitPlan } from "./startup.js";
+import type { GlobalObjectKeys } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { DATE_CONTRACTS, DATE_TIME_METHODS, DATE_TO_STRING_METHOD } from "../../shared/contracts/date-components.js";
 import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
+import { ANNEX_B_STRING_FUNCTION_NAMES, URI_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { URI_FUNCTION_CONTRACTS } from "./realm-string-function-contracts.js";
 import {
   BUFFER_CREATION,
   BUFFER_CONTRACTS,
@@ -26,12 +30,12 @@ import {
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
-  REGEXP_SPLIT_ID,
   REGEXP_GETTER_IDS,
   REGEXP_LEGACY_STATIC_IDS,
+  BIGINT_ID,
+  BIGINT_STATICS,
   SYMBOL_DESCRIPTION_GETTER_ID,
   SYMBOL_ID,
-  DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
@@ -54,6 +58,8 @@ import {
   iteratorNextId,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  HAS_INSTANCE_ID,
+  SPELLED_SYMBOL_KEYED_VALUES,
   STRING_ITERATOR_ID,
   ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   type RaisedErrorName,
@@ -65,6 +71,7 @@ import {
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
   type UnheldKeys,
+  intrinsicId,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_STACK,
@@ -130,14 +137,8 @@ export interface NativeRealmDescription {
   readonly restrictedFunctionAccessors: boolean;
   /** (#8547) The held rows the realm holds with every own property (`completeRow`), where a query lists their keys. */
   readonly completeRows?: readonly string[];
-  readonly scriptProperties?: readonly string[];
-  /**
-   * (#7372 slice 3, #7363) The global object's keys no realm property answers: a key only a sloppy write creates, or
-   * one only a global direct eval's `var` instantiates. Each is proven absent until that write or eval runs.
-   */
-  readonly createdProperties?: readonly string[];
-  /** (#8045) Where a for-in can walk the held global object: its keys beyond those stored on it. */
-  readonly globalEnumeration?: GlobalObjectEnumeration;
+  /** (#8718) The held global object's own keys at the start. */
+  readonly globalKeys?: GlobalObjectKeys;
   readonly unavailable: readonly { readonly id: string; readonly role: string }[];
   readonly completionScope: "native-realm-bootstrap";
 }
@@ -353,6 +354,10 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
 };
 /** (#8332) The contracts that walk every own key of an object, a non-enumerable method's too. */
 const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([...WHOLE_KEY_LIST_CONTRACTS, "js.object.set-integrity"]);
+/** (#8589) The values only the program's read of their key by name holds (`SPELLED_SYMBOL_KEYED_VALUES`), no pin. */
+const SPELLED_VALUES: ReadonlySet<string> = new Set(
+  [...SPELLED_SYMBOL_KEYED_VALUES.values()].flatMap((values) => [...values.values()]),
+);
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
@@ -375,7 +380,7 @@ function pinDataMethods(uses: readonly Use[]) {
     const row = modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((entry) => entry.id === id)!);
     return row.properties.flatMap((p) =>
       p.key.value !== "constructor" && (all || keys.has(p.key.value) || always.includes(p.key.value))
-        ? propertyFunctions(p)
+        ? propertyFunctions(p).filter((id) => !SPELLED_VALUES.has(id))
         : [],
     );
   };
@@ -435,6 +440,7 @@ const iteratorHelpers = (uses: readonly Use[]): readonly string[] =>
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>
   NATIVE_VALUE_INTRINSICS.filter((id) => names.some((name) => id === `%${name}%` || id.startsWith(`%${name}.`)));
+const BIGINT_STATIC_IDS: readonly string[] = BIGINT_STATICS.map((name) => realmMethodId("BigInt", name));
 /** (#8071) The Promise family with its anonymous built-ins. */
 const PROMISE_HELD = [
   ...familyIntrinsics(["Promise"]),
@@ -548,17 +554,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   {
     members: familyIntrinsics(["Date"]),
-    contracts: new Set([
-      "js.object.create-date",
-      "js.object.date-time",
-      "js.object.set-date-time",
-      "js.object.date-utc",
-      "js.object.date-component",
-      "js.object.date-iso-string",
-    ]),
+    contracts: new Set(DATE_CONTRACTS),
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_NOW_ID, DATE_UTC_ID],
     pinned: pinnedMembers([
-      { name: "Date", creates: (use) => use.feature === "js.object.create-date", always: DATE_TIME_METHODS },
+      {
+        name: "Date",
+        creates: (use) => use.feature === "js.object.create-date",
+        always: [...DATE_TIME_METHODS, DATE_TO_STRING_METHOD],
+      },
     ]),
   },
   // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.
@@ -605,9 +608,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.bigint-from-string",
       "js.object.bigint-from-number",
       "js.object.bigint-to-string",
+      "js.object.bigint-arithmetic",
+      "js.object.bigint-compare",
+      "js.object.bigint-compare-number",
       "js.object.is-bigint",
     ]),
-    base: familyIntrinsics(["BigInt"]),
+    base: familyIntrinsics(["BigInt"]).filter((id) => !BIGINT_STATIC_IDS.includes(id)),
+    pinned: (uses) => pinDataMethods(uses)(BIGINT_ID, "static"),
     throws: ["%SyntaxError%"],
   },
   // (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
@@ -666,7 +673,12 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // The iterator and native getter identity tests read these functions directly, even when the
   // corresponding owner is absent. A symbol property on a held owner also retains its value below.
   {
-    members: [ITERATOR_PROTOTYPE_ITERATOR_ID, STRING_ITERATOR_ID, ...SPECIES_CONSTRUCTORS.map(speciesGetterId)],
+    members: [
+      ITERATOR_PROTOTYPE_ITERATOR_ID,
+      STRING_ITERATOR_ID,
+      HAS_INSTANCE_ID,
+      ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
+    ],
     contracts: new Set<string>(),
     base: [],
   },
@@ -716,6 +728,15 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   FUNCTION_FAMILY,
   // (#8333) Await's closures, which only the start of an async function names.
   { members: Object.values(AWAIT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
+  // (#8612) Annex B's global functions of a string, each alone; their contracts throw nothing.
+  { members: ANNEX_B_STRING_FUNCTION_NAMES.map(intrinsicId), contracts: new Set(), base: [] },
+  // (#8572) The URI functions, each alone; a malformed string throws the realm's URIError.
+  {
+    members: URI_FUNCTION_NAMES.map(intrinsicId),
+    contracts: URI_FUNCTION_CONTRACTS,
+    base: [],
+    throws: ["%URIError%"],
+  },
 ];
 /**
  * (#7354 G1, #7350 B3a) The family members the realm holds, derived only from what the program's IR emitted: for each
@@ -749,10 +770,11 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
 }
 /**
  * The functions a well-known symbol key reaches on a held owner, by the symbol: (#8108) each constructor's
- * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`).
+ * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`). (#8589) A value only the
+ * program's read of its key reaches (`SPELLED_SYMBOL_KEYED_VALUES`) is held where that read names it.
  */
 const SYMBOL_KEYED_VALUES: readonly (readonly [symbol: number, owner: string, value: string])[] = [
-  [WELL_KNOWN_SYMBOL_IDS.split, REGEXP_PROTOTYPE_ID, REGEXP_SPLIT_ID],
+  ...REGEXP_SYMBOL_METHODS.map(({ symbol, id }) => [symbol, REGEXP_PROTOTYPE_ID, id] as const),
   ...SPECIES_CONSTRUCTORS.map((name) => [WELL_KNOWN_SYMBOL_IDS.species, `%${name}%`, speciesGetterId(name)] as const),
   ...[...DEFAULT_ITERATORS].map(([owner, value]) => [WELL_KNOWN_SYMBOL_IDS.iterator, owner, value] as const),
 ];
@@ -924,6 +946,31 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
     ),
   ];
 }
+/**
+ * (#8718) The global object's own keys, where the realm holds the object, which it does for a stored one and for a key
+ * the storage may lack. Then a key neither the declarations nor the realm's globals name is an own miss, and (#8414)
+ * one they name is an own property; elsewhere only the stored keys matter.
+ */
+function globalObjectKeys(
+  startup: readonly IrModuleInitPlan[],
+  uses: NativeObjectAccessRequirements["uses"],
+  held: Set<string>,
+): GlobalObjectKeys | undefined {
+  // (#7363) A global direct eval's `var` name, (#8004) or a name nothing binds, read through the global binding object
+  // by its constant key.
+  const bindingKeys = uses.flatMap(({ feature, constantKey }) =>
+    feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
+  );
+  if (bindingKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
+  const declared = startup.flatMap((plan) => plan.globalKeys ?? []);
+  const stored = declared.filter(({ state }) => state === "stored");
+  const readsUnstored = bindingKeys.length > 0 || startup.some((plan) => plan.readsUnstoredGlobalKey);
+  if (stored.length || readsUnstored) held.add(GLOBAL_OBJECT_ID);
+  if (!held.has(GLOBAL_OBJECT_ID)) return undefined;
+  return readsUnstored || uses.some(({ feature }) => feature === "js.object.for-in-keys")
+    ? { declared, realm: STANDALONE_GLOBAL_NAMES }
+    : { declared: stored };
+}
 function calculate(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
@@ -948,39 +995,8 @@ function calculate(
     ...heldSymbolKeyedValues(access.uses, families),
   ]);
   const completeRows = reachCompleteRows(access.uses, held);
-  const scriptProperties = program.startup.flatMap(({ bindings }) =>
-    bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
-  );
-  // (#7363) A global direct eval's `var` name, (#8004) or a name nothing binds, read through the global binding object
-  // by its constant key.
-  const evalPropertyKeys = access.uses.flatMap(({ feature, constantKey }) =>
-    feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
-  );
-  if (evalPropertyKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
-  // (#8042) An eval's `var` that names a Script var is that var's property, allocated with the Script's.
-  const createdProperties = [
-    ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
-  ].filter((key) => !scriptProperties.includes(key));
-  if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
-  const scripts = startupScripts(program.startup);
-  const script = scripts.length === 1 ? scripts[0]! : undefined;
-  // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
-  // realm's globals name is an own miss, and (#8414) one they name is an own property.
-  const globalEnumeration =
-    script?.declaredProperties &&
-    held.has(GLOBAL_OBJECT_ID) &&
-    (script.readsUnstoredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
-      ? globalObjectEnumeration(script.declaredProperties)
-      : undefined;
-  if (
-    !selectedSource &&
-    !access.uses.length &&
-    !numbers &&
-    !scriptProperties.length &&
-    !createdProperties.length &&
-    !ownsGenerator(program)
-  )
-    return undefined;
+  const globalKeys = globalObjectKeys(program.startup, access.uses, held);
+  if (!selectedSource && !access.uses.length && !numbers && !globalKeys && !ownsGenerator(program)) return undefined;
   return {
     key: "native-realm",
     catalog: NATIVE_REALM_CATALOG,
@@ -993,9 +1009,7 @@ function calculate(
     ...(completeRows.length ? { completeRows } : {}),
     restrictedFunctionAccessors:
       access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
-    ...(scriptProperties.length ? { scriptProperties } : {}),
-    ...(createdProperties.length ? { createdProperties } : {}),
-    ...(globalEnumeration ? { globalEnumeration } : {}),
+    ...(globalKeys ? { globalKeys } : {}),
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>
         row.callable?.implementation === "unavailable" ? [{ id: row.id, role: row.callable.algorithm }] : [],

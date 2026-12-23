@@ -3,15 +3,15 @@
  * (#7354 O1) The call form of a built-in the realm serves: `Object.<name>(…)` with `Object` the unshadowed global and
  * `%Object.<name>%` native in the catalog (`NATIVE_OBJECT_STATICS`), on the lane where the realm holds the program's
  * objects (closures are function objects there). Every argument is lowered as a carrier in source order, an extra one
- * is evaluated and dropped, a missing one is `undefined`; the call is one front-end helper, which the dynamic-value
- * legalization expands (`program/dynamic-object-statics.ts`).
+ * is evaluated and dropped (`Object.assign` reads every one), a missing one is `undefined`; the call is one front-end
+ * helper, which the dynamic-value legalization expands (`program/dynamic-object-statics.ts`).
  *
  * The receiver must be the unchanged global `Object` (`builtin-global-binding.ts`: lib-declared only, never assigned).
  * (#7580) The fold reads no member, and stays right where `Object` is a value because the kernel aborts every write
  * that would change a static the realm holds (`NativeRealmIntrinsic.fixed`), whatever route obtained the object.
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
  * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697, #8400) and those of `parseInt` /
- * `parseFloat` / `escape` / `unescape`.
+ * `parseFloat` / `escape` / `unescape`, (#8572) the URI functions.
  */
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
@@ -28,18 +28,19 @@ import { IrUnsupportedError } from "../outcomes.js";
 import { type IrMathMethodPlan, IR_MATH_METHOD_TABLE, mathCallee } from "./math-method-table.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
-import { STRING_FROM_CHAR_CODE, SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
+import { BIGINT_STATICS, SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaOf, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
 import { MATH_RANDOM, mathParameters } from "../../shared/contracts/math-methods.js";
 import type { RealmStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
-import { objectStaticHelper } from "../program/dynamic-object-statics.js";
+import { REALM_STRING_FUNCTIONS } from "../program/realm-string-function-contracts.js";
+import { objectStaticHelper, readsEveryArgument } from "../program/dynamic-object-statics.js";
 import {
   identityOnlyKeyRefusal,
+  isNativeStringStatic,
   nativeConstantStatic,
   nativeObjectStatic,
   realmConstructorId,
@@ -171,18 +172,6 @@ export function lowerRealmConversionCall(
   const not = (v: IrValueId) => b.emitUnary("i32.eqz", v, irVal({ kind: "i32", boolean: true }));
   return not(not(b.emitDynTruthy(carried)));
 }
-
-/**
- * (#7697, #8400) The contract each of the realm's global functions of a string (`shared/contracts/realm-string-
- * functions.ts`) calls: `parseInt` / `parseFloat` (§19.2.5, §19.2.4) answer a number, Annex B's `escape` / `unescape`
- * (§B.2.1) a string.
- */
-const REALM_STRING_FUNCTIONS = {
-  parseInt: "js.object.parse-int",
-  parseFloat: "js.object.parse-float",
-  escape: "js.object.escape",
-  unescape: "js.object.unescape",
-} as const satisfies Record<RealmStringFunctionName, OrdinaryObjectRuntimeFeature>;
 
 /**
  * (#7697, #8400) A source-bound call of one of {@link REALM_STRING_FUNCTIONS} (`prepare-number-conversion.ts`): every
@@ -400,6 +389,16 @@ const CARRIER_ARGUMENT_FAMILIES: ReadonlySet<string | undefined> = new Set([
   "weakHolder",
 ]);
 
+/** The statics whose method converts or checks its leading operands (how many) at dispatch: (#8205), (#8502). */
+const DISPATCH_CONVERTS: Readonly<Record<string, { readonly names: readonly string[]; readonly operands: number }>> = {
+  Symbol: { names: SYMBOL_STATICS, operands: 1 },
+  BigInt: { names: BIGINT_STATICS, operands: 2 },
+};
+function dispatchConverts(ctor: string, name: string, index: number): boolean {
+  const statics = Object.hasOwn(DISPATCH_CONVERTS, ctor) ? DISPATCH_CONVERTS[ctor] : undefined;
+  return statics !== undefined && index < statics.operands && statics.names.includes(name);
+}
+
 /**
  * (#7354 O1) The flow rule's exemption: an argument of a native `Object` static is taken as a carrier whatever the
  * lib's signature types it (`PropertyDescriptor`'s `enumerable: boolean` does not bind a test262 `enumerable: 1`);
@@ -426,11 +425,8 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     member &&
     ts.isIdentifier(member.expression) &&
     ((member.name.text === DATE_UTC_METHOD && member.expression.text === "Date") ||
-      (member.name.text === STRING_FROM_CHAR_CODE && member.expression.text === "String") ||
-      // (#8205) The live registry method converts or checks its first argument at dispatch.
-      (call.arguments[0] === node &&
-        member.expression.text === "Symbol" &&
-        SYMBOL_STATICS.some((method) => method === member.name.text))) &&
+      (member.expression.text === "String" && isNativeStringStatic(member.name.text)) ||
+      dispatchConverts(member.expression.text, member.name.text, call.arguments.indexOf(node))) &&
     globals.isPristineGlobal(member.expression)
   )
     return true;
@@ -498,7 +494,7 @@ export function tryLowerRealmStaticCall(call: ts.CallExpression, host: FunctionO
     dynamicStoreOperand(host.lowerExpression(argument), argument, host, "Object static argument"),
   );
   const args = Array.from(
-    { length },
+    { length: readsEveryArgument(name) ? Math.max(length, values.length) : length },
     (_, index) => values[index] ?? host.builder.emitDynUndefined(JS_TAG_IDS.Undefined),
   );
   return host.builder.emitCall(irRuntimeFuncRef(objectStaticHelper(name)), args, irDynamic());
