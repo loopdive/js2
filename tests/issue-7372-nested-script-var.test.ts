@@ -7,7 +7,7 @@
 // script `var` is one binding.
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { preparedScriptRefusal, runPreparedScript } from "./helpers/prepared-script-run.js";
+import { runPreparedScript } from "./helpers/prepared-script-run.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -29,6 +29,8 @@ describe("#7372 slice 1 — a var nested in top-level code", () => {
     ["in a block", "{ var b = 5; }", "b !== 5", "b !== 6"],
     ["in a try block", "try { var t = 2; } catch (e) {}", "t !== 2", "t !== undefined"],
     ["in a catch block", "try { throw 1; } catch (e) { var c = 3; }", "c !== 3", "c !== undefined"],
+    // #8299 (Annex B.3.5): the initializer assigns the parameter; the script var stays undefined.
+    ["redeclaring its catch parameter", "try { throw 1; } catch (e) { var e = 2; }", "e !== undefined", "e !== 2"],
     ["in a finally block", "try {} finally { var f = 4; }", "f !== 4", "f !== undefined"],
     ["in a switch case", "switch (1) { case 1: var s = 3; }", "s !== 3", "s !== undefined"],
     ["in a switch case not taken", "var v = 2; switch (v) { case 1: var s = 3; }", "s !== undefined", "s !== 3"],
@@ -40,6 +42,7 @@ describe("#7372 slice 1 — a var nested in top-level code", () => {
       "k !== 1",
       "k !== undefined",
     ],
+    ["as a pattern in a taken branch", "if (true) { var [p] = [1]; }", "p !== 1", "p !== undefined"],
     ["as a for head", "for (var i = 0; i < 3; i++) {}", "i !== 3", "i !== 2"],
     ["as a two-name for head", "for (var a = 0, b = 5; a < b; a++) {}", "a !== 5 || b !== 5", "a !== 4"],
     ["as a for head nested in a block", "{ for (var j = 0; j < 2; j++) {} }", "j !== 2", "j !== undefined"],
@@ -130,31 +133,10 @@ describe("#7372 slice 1 — a var nested in top-level code", () => {
       "s !== 6",
       "s !== 5",
     ],
+    // Review RV7321b: crashed with an invariant on the base (`module-init var leaf 'a' has no slot its value fits`).
+    ["a pattern in a nested var", "export {}; { var [a] = [1]; }", "a !== 1", "a !== undefined"],
   ])("an ES module keeps %s", async (_, program, holds, fails) => {
     expect(await runPreparedScript(`${program} if (${holds}) throw 1;`, "test.mjs")).toBe("returned");
     expect(await runPreparedScript(`${program} if (${fails}) throw 1;`, "test.mjs")).toBe("threw");
-  });
-
-  // Not built here; each refuses by name instead of compiling to a wrong answer.
-  it.each([
-    [
-      "a var redeclaring its catch parameter (Annex B.3.5)",
-      "try { throw 1; } catch (e) { var e = 2; } if (e !== undefined) throw 1;",
-      "module-init unit contains a nested var declaration",
-    ],
-    [
-      "a pattern in a nested var",
-      "if (true) { var [p] = [1]; } if (p !== 1) throw 1;",
-      "whole-program binding pattern requires the existing destructuring producer",
-    ],
-    // Review RV7321b: crashed with an invariant on the base (`module-init var leaf 'a' has no slot its value fits`).
-    [
-      "a pattern in a nested var of an ES module",
-      "export {}; { var [a] = [1]; } if (a !== 1) throw 1;",
-      "whole-program binding pattern requires the existing destructuring producer",
-      "test.mjs",
-    ],
-  ])("refuses %s by name", async (_, program, message, fileName = "test.js") => {
-    expect(await preparedScriptRefusal(program, fileName)).toContain(message);
   });
 });

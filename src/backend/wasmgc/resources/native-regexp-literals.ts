@@ -22,6 +22,10 @@ const PROGRAM_FIELDS = ["prog", "class_table"] as const;
 const wordsGlobalKey = (key: string, program: NativeRegExpLiteralProgram, field: (typeof PROGRAM_FIELDS)[number]) =>
   `${key}:words:${(field === "prog" ? program.prog : program.classTable).join(",")}`;
 
+/** (#8640) The constructor takes the number of a literal in this table, so its key says which literals, in order. */
+const matcherKey = (key: string, programs: readonly NativeRegExpLiteralProgram[]) =>
+  `${key}:matcher:${JSON.stringify(programs.map(({ originalSource, source, flags }) => [originalSource ?? source, flags]))}`;
+
 /** One constructor for the whole table, and immutable slots for shared program arrays. */
 export function declareNativeRegExpLiteralResources(
   key: string,
@@ -38,7 +42,7 @@ export function declareNativeRegExpLiteralResources(
       shape: declareNativeRegExpType(wordsKey, stringKey),
     },
     {
-      key: key + ":matcher",
+      key: matcherKey(key, programs),
       role: ["regexp-literals", "matcher"],
       space: "function",
       name: "__regexp_create_matcher",
@@ -100,7 +104,7 @@ export function reserveNativeRegExpLiteralResources(
     ]),
   );
   const carrier = requireNativeDeclaredReservation(records, key + ":carrier", "type");
-  const matcher = requireNativeDeclaredReservation(records, key + ":matcher", "function");
+  const matcher = requireNativeDeclaredReservation(records, matcherKey(key, selected), "function");
   const rows = selected.map((program) => ({
     program,
     prog: requireNativeDeclaredReservation(records, wordsGlobalKey(key, program, "prog"), "global"),

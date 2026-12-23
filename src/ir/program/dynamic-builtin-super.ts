@@ -129,6 +129,7 @@ function constructed(b: ObjectStaticBuilders, operands: SuperOperands, ctor: Her
     case "error":
     case "regexp":
     case "buffer":
+    case "sharedBuffer":
     case "typedArray":
     case "promise":
       return linked(withArguments(3));
