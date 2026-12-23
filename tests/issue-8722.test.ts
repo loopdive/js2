@@ -2,7 +2,7 @@
 //
 // #8722 — top-level `await` in the entry module of a Prepared whole program (§16.2.1.6.5 ExecuteModule).
 import { describe, expect, it } from "vitest";
-import { modulesAgreeWithNode, modulesRefusal } from "./helpers/prepared-module-agreement.js";
+import { modulesAgreeWithNode, modulesFailAsInNode, modulesRefusal } from "./helpers/prepared-module-agreement.js";
 
 describe("#8722 top-level await", { timeout: 240_000 }, () => {
   it("runs the module up to an await, then the queued jobs, then the rest", async () => {
@@ -77,5 +77,38 @@ describe("#8722 top-level await", { timeout: 240_000 }, () => {
     expect(waits).toContain("leaf.mjs: a module that another module imports awaits");
     const defines = await modulesRefusal({ "entry.mjs": "var out = 1; export default await (() => 1)();" });
     expect(defines).toContain("`export default <expression>` is evaluated only for an importer's read of its home");
+  });
+
+  it("runs the queued jobs before the error of a module that throws goes on", async () => {
+    const leaf = `console.log("leaf"); Promise.resolve().then(() => { console.log("leaf job"); });`;
+    await modulesFailAsInNode({ "leaf.mjs": leaf, "entry.mjs": `import "./leaf.mjs"; throw new Error("entry");` });
+    await modulesFailAsInNode({ "leaf.mjs": `${leaf} throw new Error("leaf");`, "entry.mjs": `import "./leaf.mjs";` });
+    const job = `Promise.resolve().then(() => { console.log("job"); }); console.log("code");`;
+    await modulesFailAsInNode({ "entry.mjs": `${job} throw new RangeError("alone");` });
+    await modulesFailAsInNode({ "entry.mjs": `${job} if (globalThis) throw new RangeError("before"); await 0;` });
+    await modulesFailAsInNode({
+      "entry.mjs": `${job} await 0; console.log("resumed"); throw new RangeError("after");`,
+    });
+  });
+
+  it("fails an evaluation that no job is left to settle", async () => {
+    await modulesFailAsInNode({
+      "entry.mjs": `Promise.resolve().then(() => { console.log("job"); }); await new Promise(() => {}); console.log("no");`,
+    });
+  });
+
+  it("awaits in the computed name of a function", async () => {
+    await modulesAgreeWithNode({
+      "entry.mjs": `var o = { [await "m"]() { return 1; }, get [await "g"]() { return 2; } };
+        class C { [await "c"]() { return 3; } } var out = "" + o.m() + o.g + new C().c();`,
+    });
+  });
+
+  it("refuses `await using`, whose disposal nothing runs, and a unary operand of `**`", async () => {
+    const using = "await using x = { [Symbol.dispose]() {} };";
+    const heads = ["for (await using x of [null]);", "for (await using x = null; ; ) break;"];
+    for (const code of [`{ ${using} }`, `await 0; { ${using} }`, `await (async () => { ${using} })();`, ...heads])
+      expect(await modulesRefusal({ "entry.mjs": code })).toContain("'await using' declaration in <module-init>");
+    expect(await modulesRefusal({ "entry.mjs": "var out = await 2 ** 2;" })).toContain("exponentiation expression");
   });
 });

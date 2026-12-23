@@ -51,8 +51,10 @@ export interface ModuleInitResolver {
   moduleInitNamespaceObject?(): ModuleNamespaceObject | undefined;
   /** (#7557) The realm may hold built-ins the program calls through values: install the realm's caller. */
   realmBuiltinCaller?(): boolean;
-  /** (#8071) The program may enqueue promise jobs: the initializer ends with their drain. */
+  /** (#8071) The program may enqueue promise jobs, which run when its startup ends. */
   realmJobs?(): boolean;
+  /** (#8722) No other initializer runs after this one. */
+  endsStartup?(): boolean;
   /** (#8093) The `*default*` home an importer reads an `export default <expression>`'s value from, if one does. */
   defaultExportHome?(statement: ts.ExportAssignment): ModuleBindingGlobal | undefined;
 }
@@ -77,7 +79,7 @@ export interface ModuleInitLowering<C> {
  * calls. (#7354 F1b) The function declarations read as values are made first.
  * (#8722) The statements from the first one that awaits are a coroutine's body
  * (`startCoroutine`): no other module waits for it, so its promise is asked only
- * for a rejection, after the last job.
+ * for its outcome, after the last job.
  */
 export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
   statements: readonly ts.Statement[],
@@ -91,11 +93,12 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
   if (restricted !== undefined)
     throwRealmError("%SyntaxError%", "Identifier '" + restricted + "' has already been declared", cx.builder);
   if (!lowerCompletion) {
-    const awaiting = statements.findIndex(suspendsAtAwait);
-    lowerModuleInitStatements(awaiting < 0 ? statements : statements.slice(0, awaiting), cx, lowerStatement);
-    const evaluation = awaiting < 0 ? undefined : startCoroutine(statements.slice(awaiting), cx);
-    if (cx.resolver?.realmJobs?.() === true) cx.builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_JOBS_HELPER), [], null);
-    if (evaluation !== undefined) cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_OUTCOME), [evaluation], null);
+    runningJobs(cx, () => {
+      const awaiting = statements.findIndex(suspendsAtAwait);
+      if (awaiting < 0) return void lowerModuleInitStatements(statements, cx, lowerStatement);
+      lowerModuleInitStatements(statements.slice(0, awaiting), cx, lowerStatement);
+      return startCoroutine(statements.slice(awaiting), cx);
+    });
     return [];
   }
   const tail = statements.at(-1);
@@ -114,6 +117,27 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
     throw new IrInvariantError("selection-preparation-mismatch", "build", "eval source lost its final expression");
   lowerModuleInitStatements(statements, cx, lowerStatement);
   return [cx.builder.emitDynUndefined()];
+}
+
+/**
+ * Lower the initializer with `evaluate`, which answers the promise of an awaiting one, and run the realm's queued jobs
+ * when startup ends: after the last initializer, or after the one that throws, whose error then goes on. The job queue
+ * does not depend on how the code that filled it ended (§9.5.5 HostEnqueuePromiseJob).
+ */
+function runningJobs({ builder, resolver }: ModuleInitChunkHost, evaluate: () => IrValueId | undefined): void {
+  if (resolver?.realmJobs?.() !== true) return void evaluate();
+  const drain = (): void => void builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_JOBS_HELPER), [], null);
+  const body = builder.collectBodyInstrs(() => {
+    const evaluation = evaluate();
+    if (resolver.endsStartup?.() === true) drain();
+    if (evaluation !== undefined) builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_OUTCOME), [evaluation], null);
+  });
+  const payloadSlot = builder.declareSlot("__startup_error", { kind: "externref" });
+  const caught = builder.collectBodyInstrs(() => {
+    drain();
+    builder.emitThrow(builder.emitSlotReadAs(payloadSlot, irDynamic()));
+  });
+  builder.emitTry({ body, catchClause: { payloadSlot, body: caught } });
 }
 
 function lowerModuleInitStatements<C extends ModuleInitChunkHost>(

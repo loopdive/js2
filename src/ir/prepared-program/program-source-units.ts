@@ -94,8 +94,6 @@ export interface SourceUnitLowering {
   readonly postStartupUnits: ReadonlySet<IrUnitId>;
   /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
-  /** (#8722) The last source that runs code at startup: the queued jobs run after it (§9.5), not between two modules. */
-  readonly lastStartupSource: ts.SourceFile | undefined;
   /** The program's export resolution (`createModuleExports`). */
   readonly moduleExports: ModuleExports;
   readonly exportedUnits: ReadonlySet<IrUnitId>;
@@ -117,6 +115,7 @@ export interface SourceUnitLowering {
   /** (#7363, #7487) Each literal eval site's called source and each `Function` site's source. */
   readonly literalCode: Pick<
     LiteralDynamicCodeReceipt,
+    | "sources"
     | "typeErrorEvalSites"
     | "evalCalls"
     | "privateEvalSites"
@@ -135,6 +134,13 @@ type LoweredSourceUnit = {
   readonly lowered: ReturnType<typeof lowerFunctionAstToIr>;
   readonly functions: readonly IrFunction[];
 };
+
+/** (#8722) The last source that runs code at startup: the queued jobs run after it (§9.5), not between two modules. */
+const lastStartupSource = ({ identity, literalCode }: SourceUnitLowering): ts.SourceFile | undefined =>
+  identity.inventory.sources
+    .map(({ id }) => identity.sourceFileBySourceId.get(id)!)
+    .filter((source) => identity.moduleInitUnitIdBySourceFile.has(source) && !literalCode.sources.has(source))
+    .at(-1);
 
 /** `unit`'s body lowered from its AST, and its functions legalized. */
 export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit): LoweredSourceUnit {
@@ -316,7 +322,7 @@ function lowerUnitOnce(
     },
     ...family?.resolver,
     ...dynamicContracts.resolver,
-    realmJobs: () => source === lowering.lastStartupSource && dynamicContracts.resolver.realmJobs?.() === true,
+    endsStartup: () => source === lastStartupSource(lowering),
     ...(abortBodies ? { abortedBody: (fn) => abortBodies.has(fn) } : {}),
   };
   const moduleInit = unit.kind === "module-init";

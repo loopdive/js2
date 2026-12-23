@@ -3,7 +3,7 @@
 // (#8569) Probes of a program of several ES modules on the strict Prepared entry against Node: `entry.mjs` computes a
 // string `out`, Node runs the same files for the answer, and the Prepared program asserts it, once with Node's answer
 // (must return) and once with a wrong one (must throw).
-import { execFileSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,7 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../../src/test262/test262-prepared-entry.js";
+import { captureNativeStdout } from "../../scripts/test262-native-drain.mjs";
 import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
 import { runnerOptions } from "./prepared-node-agreement.js";
 
@@ -27,6 +28,7 @@ const options = (entry: string): Test262CompileOptions => ({
   fileName: entry,
   scriptGoal: false,
   inferModuleStrictArguments: true,
+  moduleGoal: true,
 });
 
 const withEntryTail = (files: ModuleFiles, tail: string): ModuleFiles => ({
@@ -37,32 +39,60 @@ const withEntryTail = (files: ModuleFiles, tail: string): ModuleFiles => ({
 const compileModules = (files: Readonly<Record<string, string>>, entry: string = ENTRY) =>
   compileMulti({ ...files }, entry, options(entry));
 
-/** Node's `out` for the program, in a process of its own. */
-function nodeModulesOut(files: ModuleFiles): string {
+/** Node's run of the program, in a process of its own. */
+function runInNode(files: ModuleFiles): SpawnSyncReturns<string> {
   const directory = mkdtempSync(join(tmpdir(), "prepared-modules-"));
   try {
-    for (const [file, text] of Object.entries(withEntryTail(files, "process.stdout.write(String(out));")))
-      writeFileSync(join(directory, file), text);
-    return execFileSync(process.execPath, [join(directory, ENTRY)], { encoding: "utf8" });
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(directory, file), text);
+    return spawnSync(process.execPath, [join(directory, ENTRY)], { encoding: "utf8" });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 }
 
-async function returns(files: Readonly<Record<string, string>>, entry?: string): Promise<boolean> {
+/** Node's `out` for the program. */
+function nodeModulesOut(files: ModuleFiles): string {
+  const node = runInNode(withEntryTail(files, "process.stdout.write(String(out));"));
+  expect(node.status, node.stderr).toBe(0);
+  return node.stdout;
+}
+
+/** The program's instance, before its initializer ran, and whether that returns or throws. */
+async function instance(files: Readonly<Record<string, string>>, entry?: string) {
   const result = await compileModules(files, entry);
   expect(result.errors.filter((error) => error.severity !== "warning").map((error) => error.message)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   expect(requiredPreparedAbortBodies(result)).toEqual([]);
   const module = new WebAssembly.Module(result.binary as BufferSource);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  try {
-    (instantiatePreparedArtifact(result).instance.exports.__module_init as () => void)();
-    return true;
-  } catch (error) {
-    expect((error as object).constructor.name).toBe("Exception");
-    return false;
-  }
+  const { exports } = instantiatePreparedArtifact(result).instance;
+  const run = (): boolean => {
+    try {
+      (exports.__module_init as () => void)();
+      return true;
+    } catch (error) {
+      expect((error as object).constructor.name).toBe("Exception");
+      return false;
+    }
+  };
+  return { exports, run };
+}
+
+const returns = async (files: Readonly<Record<string, string>>, entry?: string): Promise<boolean> =>
+  (await instance(files, entry)).run();
+
+/**
+ * The evaluation of `files`, whose modules print through `console.log`, fails in Node and on the Prepared path, which
+ * print the same lines before it: those of the jobs the modules enqueued among them.
+ */
+export async function modulesFailAsInNode(files: ModuleFiles): Promise<void> {
+  const node = runInNode(files);
+  expect(node.status).not.toBe(0);
+  const { exports, run } = await instance(files);
+  expect(run()).toBe(false);
+  const lines: string[] = [];
+  captureNativeStdout(exports, (line: string) => lines.push(line));
+  expect(`${lines.join("\n")}\n`).toBe(node.stdout);
 }
 
 /** The program's `out` equals Node's, and a program asserting a wrong `out` throws. */

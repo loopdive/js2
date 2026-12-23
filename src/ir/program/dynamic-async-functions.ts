@@ -16,8 +16,8 @@ import { PROMISE_ID } from "./dynamic-promise-capability.js";
 import { callWith, createResolvingFunctions, promiseFunction, reactTo } from "./dynamic-promise-jobs.js";
 import { promiseResolve } from "./dynamic-promise-statics.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
-import { argumentOf, attempt, realmCall, vectorOf } from "./dynamic-realm-calls.js";
-import { BOOLEAN, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { argumentOf, attempt, plainError, realmCall, vectorOf } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 type AwaitClosure = "awaitFulfilled" | "awaitRejected";
@@ -105,12 +105,18 @@ export function asyncFunctionStart(b: ObjectStaticBuilders, instr: Call): IrInst
   ];
 }
 
-/** `IR_DYN_ASYNC_OUTCOME(promise)`: throw the reason of a rejected promise; nothing for one in another state. */
+/**
+ * `IR_DYN_ASYNC_OUTCOME(promise)`, once no job is left: throw the reason of a rejected promise, and an error for a
+ * pending one, which nothing can settle any more; nothing for a fulfilled one.
+ */
 export function asyncOutcome(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [promise] = instr.args as [IrValueId];
-  const [state, rejected, isRejected, reason] = Array.from({ length: 4 }, b.fresh);
+  const [state, rejected, isRejected, reason, pending, isPending] = Array.from({ length: 6 }, b.fresh);
   return [
     realmCall("js.object.promise-state", [promise], state),
+    numberConst(PROMISE_STATE.pending, pending),
+    { kind: "binary", op: "f64.eq", lhs: state, rhs: pending, result: isPending, resultType: BOOLEAN },
+    statementIf(isPending, plainError({ ...b, carrier: CARRIER }, "Unsettled top-level await")),
     numberConst(PROMISE_STATE.rejected, rejected),
     { kind: "binary", op: "f64.eq", lhs: state, rhs: rejected, result: isRejected, resultType: BOOLEAN },
     statementIf(isRejected, [

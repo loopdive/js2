@@ -1528,7 +1528,6 @@ export function prepareIrProgramSources(
       globalByDeclaration,
       postStartupUnits,
       moduleInitStatements,
-      lastStartupSource: startupSources.filter((source) => identity.moduleInitUnitIdBySourceFile.has(source)).at(-1),
       moduleExports,
       exportedUnits,
       closureInvocations,

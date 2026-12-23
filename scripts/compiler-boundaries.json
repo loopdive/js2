@@ -3466,6 +3466,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/ir/core/type-assignability.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/types.ts",
       "state": "clean",
       "layer": "ir-core"

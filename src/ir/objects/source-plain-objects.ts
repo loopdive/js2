@@ -455,8 +455,10 @@ export function programObjects(
     if (written !== undefined) realmFamilies.add(written);
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
     // (#8333) An async function's body is a coroutine, a generator frame, and its call answers a promise; (#8722)
-    // so is a module that awaits.
-    if (generatorObjects && (isAsyncFunction(node) || (ts.isSourceFile(node) && suspendsAtAwait(node))))
+    // so is a module that awaits, whose evaluation fails with an Error if it never settles.
+    const awaits = generatorObjects && ts.isSourceFile(node) && suspendsAtAwait(node);
+    if (awaits) realmFamilies.add("error");
+    if (awaits || (generatorObjects && isAsyncFunction(node)))
       realmFamilies.add("generator").add("function").add("promise").add("asyncFunction");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;

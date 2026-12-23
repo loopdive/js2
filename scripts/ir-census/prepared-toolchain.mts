@@ -41,6 +41,7 @@ export const options = (meta: Meta) =>
     ...PREPARED_JS_OPTIONS,
     fileName: "test.js",
     inferModuleStrictArguments: meta.flags?.includes("module") === true,
+    moduleGoal: meta.flags?.includes("module") === true,
     scriptGoal: !meta.flags?.includes("module") && !meta.flags?.includes("raw"),
   }) as const;
 
