@@ -96,7 +96,6 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [BOOLEAN],
   ),
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
-  "js.object.has-resolved": declaration("js.object.has-resolved", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.global-binding-object": declaration("js.object.global-binding-object", [EXTERNAL], [EXTERNAL]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
   // RequireObjectCoercible.

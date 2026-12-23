@@ -335,7 +335,6 @@ function ordinaryHasProperty(
   known: string | undefined,
   result: IrValueId,
 ): IrInstr[] {
-  const resolved = known === "valueOf" && holdsFamily(b.program, "object");
   const safeMiss =
     known !== undefined &&
     !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
@@ -343,13 +342,9 @@ function ordinaryHasProperty(
   const [key, found] = [b.fresh(), b.fresh()];
   const query = [
     ...toPropertyKey(b, instr, operand, key, known),
-    realmCall(
-      resolved ? "js.object.has-resolved" : "js.object.has",
-      [receiver, key],
-      resolved || safeMiss ? result : found,
-    ),
+    realmCall("js.object.has", [receiver, key], safeMiss ? result : found),
   ];
-  if (resolved || safeMiss) return query;
+  if (safeMiss) return query;
   const refuse: Arm = (s) => {
     const unread = b.fresh();
     return [

@@ -447,13 +447,10 @@ export function buildSourceObjectSetDefinition(
   };
 }
 /**
- * Read the kernel's HasProperty status. The probe contract allows an incomplete root so its caller can supply a
- * fallback. A resolved property observation requires a definite answer. Both trap on an unavailable receiver.
+ * Read the kernel's HasProperty status. An incomplete root answers `false`, so the caller can supply a fallback; an
+ * unavailable receiver traps.
  */
-export function buildSourceObjectHasDefinition(d: {
-  readonly has: FuncHandle;
-  readonly requireResolved?: true;
-}): SourceObjectDefinition {
+export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }): SourceObjectDefinition {
   return {
     locals: [{ name: "status", type: { kind: "i32" } }],
     body: [
@@ -461,7 +458,7 @@ export function buildSourceObjectHasDefinition(d: {
       { op: "local.get", index: 1 },
       { op: "call", funcIdx: d.has },
       { op: "local.tee", index: 2 },
-      { op: "i32.const", value: d.requireResolved ? status.present : status.needsImplicitPrototype },
+      { op: "i32.const", value: status.needsImplicitPrototype },
       { op: "i32.gt_u" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
       { op: "local.get", index: 2 },

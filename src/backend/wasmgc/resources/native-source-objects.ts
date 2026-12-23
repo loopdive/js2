@@ -1049,10 +1049,6 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle }),
   },
-  "js.object.has-resolved": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle, requireResolved: true }),
-  },
   "js.object.global-binding-object": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => {

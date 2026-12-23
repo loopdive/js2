@@ -30,7 +30,7 @@ import {
 } from "../async/generator-selection.js";
 import {
   isNonReferenceName,
-  isPlainAssignmentTarget,
+  isStoreOnlyTarget,
   occurrenceIsWriteTarget,
   outermostParenthesized,
   skipOuterExpressions,
@@ -94,7 +94,7 @@ import {
   REGEXP_EXEC_METHOD,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
-import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
+import { copiesDataProperties, isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
 import { classHeritage, isClassDefinition } from "../../shared/class-syntax.js";
@@ -140,10 +140,11 @@ const spellsErrorStack = (node: ts.Identifier | ts.StringLiteralLike): boolean =
     (isNonReferenceName(node) && !ts.isVariableDeclaration(node.parent)) ||
     ts.findAncestor(node, ts.isWithStatement) !== undefined);
 
-/** A direct member call or definition does not take the method as a value. */
+/** A direct member call or definition does not take the method as a value; an assignment pattern's element does. */
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   const access = node.parent;
-  if (ts.isPropertyAssignment(access) || ts.isMethodDeclaration(access)) return access.name === node;
+  if (ts.isPropertyAssignment(access) || ts.isMethodDeclaration(access))
+    return access.name === node && !isAssignmentPatternPart(access.parent);
   if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
   const site = access.parent;
   return (
@@ -339,7 +340,32 @@ function namesOwnKey(
     (isStringHtmlMethod(name.text) || name.text === "toExponential") &&
     ((ts.isPropertyAccessExpression(access) && access.name === name) ||
       (ts.isElementAccessExpression(access) && access.argumentExpression === name)) &&
-    (isPlainAssignmentTarget(access) || declaresMember?.(name) === true)
+    (isStoreOnlyTarget(access) || declaresMember?.(name) === true)
+  );
+}
+
+/** (#8600) Whether `access` may read a conversion method of Object.prototype, also after `delete` of an own one. */
+function readsConversion(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  name: ts.MemberName | ts.StringLiteralLike,
+  mayReadRoot: ProgramLane["mayReadRoot"],
+): boolean {
+  if (objectPrototypeConversion(name.text) === undefined || isStoreOnlyTarget(access)) return false;
+  return ts.isDeleteExpression(outermostParenthesized(access).parent) || mayReadRoot?.(name) !== false;
+}
+
+/** (#8600) Whether `node` is an element of an object pattern that takes a conversion method off its value. */
+function takesConversion(node: ts.Node): boolean {
+  let key: ts.Node | undefined;
+  if (ts.isBindingElement(node)) {
+    if (ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) key = node.propertyName ?? node.name;
+  } else if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
+    if (isAssignmentPatternPart(node.parent)) key = node.name;
+  }
+  return (
+    key !== undefined &&
+    (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) &&
+    objectPrototypeConversion(key.text) !== undefined
   );
 }
 
@@ -359,6 +385,7 @@ export interface ProgramLane {
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
   readonly declaresMember?: (name: ts.Node) => boolean;
+  readonly mayReadRoot?: (name: ts.MemberName | ts.StringLiteralLike) => boolean;
   readonly moduleNamespaces?: boolean;
   readonly onlyRegExpPatterns?: () => boolean;
 }
@@ -373,13 +400,13 @@ function isSyncDelegation(node: ts.Node): boolean {
 const mayOwnPrototype = (node: ts.Node): boolean =>
   ts.isFunctionExpression(node) || isFunctionLocalDeclaration(node) || isClassDefinition(node);
 
-/** The `"valueOf"` literals of a presence test (`"valueOf" in o`) that can ask for no other key. */
-function valueOfPresenceTest(node: ts.Node): readonly ts.Node[] | undefined {
+/** The literals of a presence test (`"valueOf" in o`) that can only ask for conversion methods of Object.prototype. */
+function conversionPresenceTest(node: ts.Node): readonly ts.Node[] | undefined {
   if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.InKeyword) return undefined;
   const keys: ts.Node[] = [];
   const known = everyYieldedValue(node.left, (operand) => {
     const key = skipOuterExpressions(operand);
-    if (!ts.isStringLiteralLike(key) || key.text !== "valueOf") return false;
+    if (!ts.isStringLiteralLike(key) || objectPrototypeConversion(key.text) === undefined) return false;
     keys.push(key);
     return true;
   });
@@ -495,7 +522,8 @@ const makesFunction = (node: ts.Node): boolean =>
  * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
  * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates. `lane.declaresMember`:
- * (#8588) whether the checker resolves a member name to a property only the program declares. `lane.moduleNamespaces`:
+ * (#8588) whether the checker resolves a member name to a property only the program declares. `lane.mayReadRoot`:
+ * (#8600) whether a member name may be Object.prototype's; without it every one may. `lane.moduleNamespaces`:
  * (#8162) whether the program holds a module namespace object, which has no prototype and a well-known symbol key,
  * neither of which the source spells.
  * `lane.onlyRegExpPatterns`: (#8496) the fact `ProgramObjects.onlyRegExpPatterns`, asked where a program names one of
@@ -545,7 +573,7 @@ export function programObjects(
   let iterates = false;
   let iteratesString = false;
   let readsString = false;
-  let valueOfPresenceKeys: Set<ts.Node> | undefined;
+  let conversionPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
   let readsNumberFormat = false;
   const realmFamilies = new Set<RealmFamily>();
@@ -592,10 +620,10 @@ export function programObjects(
     }
     iterates ||= iteratesValue(node);
     iteratesString ||= iteratesStringAt(node, lane.stringTyped);
-    const presenceKeys = valueOfPresenceTest(node);
+    const presenceKeys = conversionPresenceTest(node);
     if (presenceKeys !== undefined) {
       realmFamilies.add("object");
-      for (const key of presenceKeys) (valueOfPresenceKeys ??= new Set()).add(key);
+      for (const key of presenceKeys) (conversionPresenceKeys ??= new Set()).add(key);
     }
     readsString ||= ctor?.name === "String";
     parsesJson ||=
@@ -664,6 +692,7 @@ export function programObjects(
       topLevelThis(node) === "script" ||
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
+    if (takesConversion(node)) realmFamilies.add("object");
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
     const memberKey = memberRead && memberKeyOf(memberRead);
     if (memberRead?.expression.kind === ts.SyntaxKind.SuperKeyword)
@@ -673,6 +702,8 @@ export function programObjects(
       memberNames.add(member);
       replacesWithFunction ||= member === "replace" && mayReplaceWithFunction(memberRead);
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, lane.declaresMember);
+      if (!isFoldedTagName(memberKey) && readsConversion(memberRead, memberKey, lane.mayReadRoot))
+        realmFamilies.add("object");
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||= isIterationKind(member) && !isObjectConstructor(memberRead.expression);
     }
@@ -682,7 +713,7 @@ export function programObjects(
       !namesOwnKey(node, lane.declaresMember)
     ) {
       methodNames.note(node.text);
-      if (!valueOfPresenceKeys?.has(node)) methods.note(node);
+      if (!conversionPresenceKeys?.has(node)) methods.note(node);
     }
     ts.forEachChild(node, visit);
   };
