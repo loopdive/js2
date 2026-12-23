@@ -506,11 +506,11 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  if (listsOwnKeys) realmFamilies.add("array").add("symbol");
+  // A proxy's traps of [[Call]] and [[Construct]] get an argument list, the others the well-known symbols of a protocol.
+  if (listsOwnKeys || realmFamilies.has("proxy")) realmFamilies.add("array").add("symbol");
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
-  // The traps of [[Call]] and [[Construct]] get an argument list, and the others the well-known symbols of a protocol.
-  if (realmFamilies.has("proxy")) realmFamilies.add("array").add("symbol");
+  if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
   // @@iterator, which is their `values` read as a value.
   if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
