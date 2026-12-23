@@ -17,6 +17,7 @@
  * which construction is which position.
  */
 
+import { isConditionOf } from "../analysis/condition-position.js";
 import { isUnshadowedLibBinding } from "../../shared/ambient-intrinsics.js";
 import {
   assignedIdentifier,
