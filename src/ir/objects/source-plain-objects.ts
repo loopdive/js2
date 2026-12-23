@@ -52,10 +52,12 @@ import {
   NATIVE_STRING_METHOD_NAMES,
   WRAPPER_OF_PRIMITIVE,
   isFamilyPrimitive,
+  isHeritageConstructor,
   realmConstructorId,
   realmObjectOf,
   familiesOfMethodValue,
   type FamilyPrimitive,
+  type HeritageConstructor,
   type RealmFamily,
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
@@ -68,6 +70,7 @@ import {
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
@@ -133,14 +136,21 @@ function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | 
 const constructorFamily = (callee: ts.Expression): RealmFamily | undefined =>
   ts.isIdentifier(callee) ? realmConstructorId(callee.text)?.family : undefined;
 
+/** The constructor whose object `node` may make from an argument: a `new`'s, (#8441) or a class heritage's by `super`. */
+function argumentConstructor(node: ts.Node): ts.Expression | undefined {
+  if (ts.isNewExpression(node)) return node.arguments?.length ? node.expression : undefined;
+  return ts.isClassLike(node) ? classHeritage(node) : undefined;
+}
+
 /**
  * (#8126) `node` may run GetIterator on a value it does not spell: a for-of, a spread, an array pattern, a `yield*`, or
  * a collection or TypedArray constructed from an argument.
  */
 const iteratesValue = (node: ts.Node): boolean => {
-  if (ts.isNewExpression(node)) {
-    const family = constructorFamily(node.expression);
-    return (family === "collection" || family === "typedArray") && (node.arguments?.length ?? 0) > 0;
+  const ctor = argumentConstructor(node);
+  if (ctor !== undefined) {
+    const family = constructorFamily(ctor);
+    return family === "collection" || family === "typedArray";
   }
   return (
     ts.isForOfStatement(node) ||
@@ -224,6 +234,15 @@ function readsDescriptor(
 }
 
 /**
+ * (#7579) An array literal makes an array, as `Array(…)` does, and (#8383) a rest parameter; (#8334) an object spread or
+ * an object rest element lists its source's own keys in one.
+ */
+const makesArray = (node: ts.Node): boolean =>
+  ts.isArrayLiteralExpression(node) ||
+  (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
+  copiesDataProperties(node);
+
+/**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
  * Such a function, like a function expression or (#7840) a class, is a constructor whose `prototype` is an ordinary
@@ -249,6 +268,7 @@ export function programObjects(
   let iteratorKey = false;
   let delegatesYield = false;
   let derivedClasses = false;
+  const builtinHeritages = new Set<HeritageConstructor>();
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
   const methods = methodValueSurvey();
@@ -363,12 +383,13 @@ export function programObjects(
       if (read.object.family === "math")
         mathOwnProperties ||= read.member !== "pow" || occurrenceIsWriteTarget(node.parent);
     }
-    // (#7579) An array literal makes an array, as `Array(…)` does, and (#8383) a rest parameter.
-    if (ts.isArrayLiteralExpression(node) || (ts.isParameter(node) && node.dotDotDotToken)) realmFamilies.add("array");
+    if (makesArray(node)) realmFamilies.add("array");
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
-    derivedClasses ||=
-      ts.isClassLike(node) && ![undefined, ts.SyntaxKind.NullKeyword].includes(classHeritage(node)?.kind);
+    const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
+    derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;
+    const builtinHeritage = heritage && ts.isIdentifier(heritage) ? realmRead(heritage)?.ctor : undefined;
+    if (builtinHeritage && isHeritageConstructor(builtinHeritage)) builtinHeritages.add(builtinHeritage);
     if (ts.isRegularExpressionLiteral(node)) {
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
@@ -512,6 +533,7 @@ export function programObjects(
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
+    ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,

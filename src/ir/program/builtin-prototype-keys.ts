@@ -15,7 +15,6 @@ import {
   HOST_ONLY_GLOBAL_NAMES,
   PROVIDED_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
-  TEMPORAL_NAMESPACE,
   isProvidedGlobalName,
   type GlobalObjectEnumeration,
 } from "../../shared/contracts/provided-global-name.js";
@@ -363,6 +362,14 @@ export const WRAPPER_CONVERSIONS = {
 export const realmConstructorId = (name: string): RealmConstructor | undefined => REALM_CONSTRUCTORS.get(name);
 export const REGEXP_ID = realmConstructorId("RegExp")!.id;
 
+/**
+ * (#8441) A realm constructor whose object a class's `super(…)` makes: not `Function`, whose source text is dynamic
+ * code, nor `Proxy`, which has no `prototype` for a class to inherit.
+ */
+export type HeritageConstructor = RealmConstructor<Exclude<keyof RealmFamilyNames, "function" | "proxy">>;
+export const isHeritageConstructor = (ctor: RealmConstructor): ctor is HeritageConstructor =>
+  ctor.family !== "function" && ctor.family !== "proxy";
+
 const REALM_CONSTRUCTORS_BY_ID: ReadonlyMap<string, RealmConstructor> = new Map(
   [...REALM_CONSTRUCTORS.values()].map((ctor) => [ctor.id, ctor]),
 );
@@ -539,11 +546,13 @@ export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
 
 /**
  * (#8004) A provided global the native realm does not hold: a TypedArray constructor of a later edition
- * (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`), a host's name (`HOST_ONLY_GLOBAL_NAMES`) or (#8625) `Temporal`. Its
- * global object has no such property, whatever the lib declares.
+ * (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`) or a host's name (`HOST_ONLY_GLOBAL_NAMES`, `STANDALONE_ABSENT_GLOBAL_NAMES`). Its global object has no such
+ * property, whatever the lib declares.
  */
 export const isUnheldGlobalName = (name: string): boolean =>
-  UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) || HOST_ONLY_GLOBAL_NAMES.has(name) || name === TEMPORAL_NAMESPACE;
+  UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) ||
+  HOST_ONLY_GLOBAL_NAMES.has(name) ||
+  STANDALONE_ABSENT_GLOBAL_NAMES.has(name);
 
 /**
  * (#8004) Whether the realm's global environment may hold a binding of `name` before any code runs: a provided or realm
@@ -563,7 +572,7 @@ export const realmGlobalMayHold = (name: string): boolean =>
  */
 const STANDALONE_GLOBAL_NAMES = [
   ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => name !== INTL_NAMESPACE), ...PROVIDED_GLOBAL_NAMES]),
-].filter((name) => !isUnheldGlobalName(name) && !STANDALONE_ABSENT_GLOBAL_NAMES.has(name));
+].filter((name) => !isUnheldGlobalName(name));
 
 /**
  * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one

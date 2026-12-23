@@ -1,7 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#8625) The namespace object of a later edition, which no realm holds yet. */
-export const TEMPORAL_NAMESPACE = "Temporal";
-
 /**
  * (#8004) The provided names that are no ECMAScript global but a host's (HTML's `structuredClone`, the timers, Node's
  * `process`): a realm without a host has no such property on its global object.
@@ -94,7 +91,7 @@ const HOST_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "global",
   "Iterator",
   "Float16Array",
-  TEMPORAL_NAMESPACE,
+  "Temporal",
 ]);
 
 /** Names the language or host can provide even when the checker has no declaration. */
@@ -105,9 +102,9 @@ export function isProvidedGlobalName(name: string): boolean {
 }
 
 /**
- * (#8045) The provided names only a host defines (a test262 runner's `print` and `$262`, a browser's `window`): a
- * standalone realm's global object lives inside the module, where no embedder adds a property, so it has none of them,
- * whatever the lib declares.
+ * (#8045) The provided names only a host defines (a test262 runner's `print` and `$262`, a browser's `window`), and
+ * `Temporal`, of a later edition: a standalone realm's global object lives inside the module, where no embedder adds
+ * a property, so it has none of them, whatever the lib declares.
  */
 export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "$262",
@@ -115,6 +112,7 @@ export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "self",
   "window",
   "global",
+  "Temporal",
 ]);
 
 /**
