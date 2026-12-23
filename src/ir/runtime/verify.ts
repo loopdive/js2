@@ -20,11 +20,22 @@
 // On failure, returns a list of `IrVerifyError`s rather than throwing, so
 // callers can decide whether to bail or fall back to the legacy path.
 
-import type { IrBlock, IrInstr, IrInstrClassCall, IrLabelId, IrModuleDeclarations, IrValueId } from "../core/nodes.js";
+import type {
+  IrInstrBufferGet,
+  IrInstrBufferSet,
+  IrInstrVecGet,
+  IrInstrVecSet,
+  IrBlock,
+  IrInstr,
+  IrInstrClassCall,
+  IrLabelId,
+  IrModuleDeclarations,
+  IrValueId,
+} from "../core/nodes.js";
 import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
 import type { IrClassShape, IrType } from "../core/types.js";
 import { collectTerminatorUses, directUses, forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
-import { asVal, irTypeEquals } from "../core/types.js";
+import { asVal, irTypeEquals, irVal } from "../core/types.js";
 import { isFrameViewed } from "../core/frame-forms.js";
 import { irSupportRef, closureSignatureEquals } from "../core/types.js";
 // #4605 — the module-level declared-type tables and the rules that read them.
@@ -49,6 +60,7 @@ import { verifyIrIntrinsicInstruction } from "./intrinsic-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
+import { holdsIntegers } from "../core/number-buffers.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
@@ -1791,6 +1803,8 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "vec.new_fixed": "checked",
   "vec.set": "checked",
   "vec.set_length": "checked",
+  "buffer.get": "checked",
+  "buffer.set": "checked",
 
   // --- checked-elsewhere (13) --------------------------------------------
   // `verifyInstrStructure` owns these: it needs the structural operand
@@ -2617,6 +2631,30 @@ function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RoadmapRuleCt
   }
 }
 
+/** The index is an i32, and the element read or stored has the type the array has them in. */
+function elementAccessMismatches(
+  instr: IrInstrVecGet | IrInstrVecSet | IrInstrBufferGet | IrInstrBufferSet,
+  typeOf: ReadonlyMap<IrValueId, IrType>,
+): string[] {
+  const mismatches: string[] = [];
+  const indexKind = valKindOf(typeOf, instr.index);
+  if (indexKind !== null && indexKind !== "i32") mismatches.push(`${instr.kind} index must be i32, got ${indexKind}`);
+  const arrayType = "vec" in instr ? typeOf.get(instr.vec) : undefined;
+  const elementType =
+    "buffer" in instr
+      ? irVal({ kind: holdsIntegers(instr.buffer.element) ? "i32" : "f64" })
+      : arrayType?.kind === "vec"
+        ? arrayType.elementType
+        : undefined;
+  const [role, accessed] =
+    "newValue" in instr ? ["value", typeOf.get(instr.newValue)] : ["result", instr.resultType ?? undefined];
+  if (elementType && accessed && !irTypeEquals(accessed, elementType))
+    mismatches.push(
+      `${instr.kind} ${role} type ${describeKind(accessed)} does not match element type ${describeKind(elementType)}`,
+    );
+  return mismatches;
+}
+
 function verifyInstrTypeRules(
   func: IrFunction,
   typeOf: ReadonlyMap<IrValueId, IrType>,
@@ -2814,35 +2852,11 @@ function verifyInstrTypeRules(
         break;
       }
       case "vec.get":
-      case "vec.set": {
-        const indexKind = valKindOf(typeOf, instr.index);
-        if (indexKind !== null && indexKind !== "i32") {
-          errors.push({
-            message: `${instr.kind} index must be i32, got ${indexKind}`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        const vecType = typeOf.get(instr.vec);
-        if (vecType?.kind === "vec") {
-          if (instr.kind === "vec.get" && instr.resultType && !irTypeEquals(instr.resultType, vecType.elementType)) {
-            errors.push({
-              message: `vec.get result type ${describeKind(instr.resultType)} does not match element type ${describeKind(vecType.elementType)}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-          if (instr.kind === "vec.set") {
-            const valueType = typeOf.get(instr.newValue);
-            if (valueType && !irTypeEquals(valueType, vecType.elementType)) {
-              errors.push({
-                message: `vec.set value type ${describeKind(valueType)} does not match element type ${describeKind(vecType.elementType)}`,
-                func: func.name,
-                block: blockId,
-              });
-            }
-          }
-        }
+      case "vec.set":
+      case "buffer.get":
+      case "buffer.set": {
+        for (const message of elementAccessMismatches(instr, typeOf))
+          errors.push({ message, func: func.name, block: blockId });
         break;
       }
       case "vec.set_length": {

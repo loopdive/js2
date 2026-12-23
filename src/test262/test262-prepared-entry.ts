@@ -8,6 +8,7 @@ import {
 } from "../compiler/realm-library-supply.js";
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
+import { numberParameters } from "../ir/functions/number-parameters.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
   multiFileScriptKind,
@@ -532,6 +533,8 @@ function present(
         // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
         jsDocIsComment: standalone,
         requireIsOrdinary: standalone,
+        // (#8886) An unannotated parameter is the dynamic value there, unless every call passes a number.
+        numberParameters: standalone ? numberParameters : undefined,
         // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
         platform: options.platform ?? (standalone ? "none" : undefined),
       },

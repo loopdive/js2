@@ -14,6 +14,7 @@ import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
 import { bindRequireResultsAsVariables } from "./ordinary-require.js";
+import { withDeclaredNumbers } from "./declared-numbers.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
@@ -385,6 +386,8 @@ export interface AnalyzeOptions {
   allowJs?: boolean;
   /** Skip semantic diagnostics collection (faster — checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
+  /** (#8886) The parameters of a graph's files that surely hold numbers; the result's checker types them so. */
+  numberParameters?: (checker: ts.TypeChecker, sources: readonly ts.SourceFile[]) => readonly ts.ParameterDeclaration[];
   /**
    * Node API emulation (#2603), opt-in via `--emulate node`. Serves a synthetic
    * ambient `process` declaration so the checker resolves the Node globals
@@ -1294,11 +1297,13 @@ export function analyzeMultiSource(
     }
   }
 
+  const numbers = analyzeOptions?.numberParameters?.(programTypeChecker(program), userSourceFiles) ?? [];
+  const declared = withDeclaredNumbers(program, compilerHost, numbers);
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,
-    checker: traceTs5Checker(programTypeChecker(program)),
-    program,
+    checker: traceTs5Checker(programTypeChecker(declared)),
+    program: declared,
     diagnostics,
     syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],
   };

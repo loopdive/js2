@@ -111,10 +111,10 @@ export class EmptyArrayElementInference {
   constructor(
     private readonly aliases: AliasGraph,
     results: ReadonlyMap<string, EmptyArrayInferenceResult>,
-    emptyLiterals: readonly ts.ArrayLiteralExpression[],
+    candidates: readonly ts.ArrayLiteralExpression[],
   ) {
     for (const [root, result] of results) this.resultByRoot.set(root, result);
-    for (const literal of emptyLiterals) {
+    for (const literal of candidates) {
       const result = this.resultByRoot.get(aliases.root(aliases.keyForArray(literal)));
       if (result) this.resultByLiteral.set(literal, result);
     }
@@ -149,17 +149,21 @@ export class EmptyArrayElementInference {
   }
 }
 
-/** Analyze one function body without rewriting or annotating its source AST. */
+/**
+ * Analyze one function body without rewriting or annotating its source AST. `isCandidate` picks the literals to find an
+ * element type for: the empty ones, whose type nothing at the literal says.
+ */
 export function inferEmptyArrayElementTypes(
   fn: FunctionWithBody,
   oracle?: Pick<TypeOracle, "typeFactOf" | "elementFactOf" | "contextualFactOf">,
   isExactInt32?: ExactInt32Proof,
+  isCandidate: (literal: ts.ArrayLiteralExpression) => boolean = (literal) => literal.elements.length === 0,
 ): EmptyArrayElementInference {
   // (#3734) Absent proof ⇒ nothing narrows. Bound once so the two use sites
   // below need no non-null assertion.
   const proveInt32: ExactInt32Proof = isExactInt32 ?? (() => false);
   const aliases = new AliasGraph();
-  const emptyLiterals: ts.ArrayLiteralExpression[] = [];
+  const candidates: ts.ArrayLiteralExpression[] = [];
   const allArrays: ts.ArrayLiteralExpression[] = [];
   const localNames = new Set<string>();
 
@@ -168,7 +172,7 @@ export function inferEmptyArrayElementTypes(
     if (ts.isArrayLiteralExpression(node)) {
       aliases.keyForArray(node);
       allArrays.push(node);
-      if (node.elements.length === 0) emptyLiterals.push(node);
+      if (isCandidate(node)) candidates.push(node);
     }
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
       localNames.add(node.name.text);
@@ -181,7 +185,7 @@ export function inferEmptyArrayElementTypes(
   };
   collectAliases(fn.body!);
 
-  const candidateRoots = new Set(emptyLiterals.map((literal) => aliases.root(aliases.keyForArray(literal))));
+  const candidateRoots = new Set(candidates.map((literal) => aliases.root(aliases.keyForArray(literal))));
   const groups = new Map<string, GroupEvidence>();
   for (const root of candidateRoots) {
     groups.set(root, {
@@ -352,7 +356,7 @@ export function inferEmptyArrayElementTypes(
     results.set(root, result);
   }
 
-  return new EmptyArrayElementInference(aliases, results, emptyLiterals);
+  return new EmptyArrayElementInference(aliases, results, candidates);
 }
 
 export function emptyArrayInferenceDiagnostic(result: EmptyArrayInferenceResult, funcName: string): string {

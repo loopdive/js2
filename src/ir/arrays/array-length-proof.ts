@@ -6,11 +6,12 @@
  * captures it. What ran before the node is then read off the blocks around it: a statement before it in one of them
  * ended normally, and each of its unconditional pushes added an element.
  */
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { leastIterations, type StaticIntegerRangeContext } from "../analysis/static-numeric-range.js";
 
 export interface LocalArray {
-  /** The declaration whose initializer allocates the array, empty. */
+  /** The declaration whose initializer, an array literal without a spread, allocates the array. */
   readonly allocation: ts.VariableDeclaration;
   /** `expression` is the array. */
   readonly isReceiver: (expression: ts.Expression) => boolean;
@@ -18,7 +19,8 @@ export interface LocalArray {
 
 export function leastLengthBefore(ctx: StaticIntegerRangeContext, array: LocalArray, node: ts.Node): number {
   const allocation = array.allocation.parent.parent;
-  let length = 0;
+  const literal = skipOuterExpressions(array.allocation.initializer!) as ts.ArrayLiteralExpression;
+  let length = literal.elements.length;
   for (let at = node; !ts.isFunctionLike(at) && !ts.isSourceFile(at); at = at.parent) {
     if (!ts.isBlock(at.parent)) continue;
     const { statements } = at.parent;

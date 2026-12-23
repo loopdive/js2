@@ -3618,6 +3618,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/ir/core/number-buffers.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/instruction-fields.ts",
       "state": "clean",
       "layer": "ir-core"
@@ -3866,6 +3871,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "New #8573 leaf of src/checker/index.ts (marks the parsed source before the binder runs); it depends only on the TS wrapper and moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
+      "path": "src/checker/declared-numbers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8886",
+      "nextBoundary": "Declares proven number parameters in a checked program (#8886); moves with src/checker/index.ts."
     },
     {
       "path": "src/checker/program-type-checker.ts",
@@ -14621,6 +14634,14 @@
       "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447). Maps IR types to Wasm value types through resolver callbacks; a Wasm-shaped projection that stays with the WasmGC backend."
     },
     {
+      "path": "src/ir/lowering/buffer-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8886",
+      "nextBoundary": "Lowers the element read and write of a number buffer (#8886); classified like vec-instructions.ts beside it."
+    },
+    {
       "path": "src/ir/lowering/vec-instructions.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14715,6 +14736,14 @@
       "destination": "backend-wasmgc",
       "owner": "7874",
       "nextBoundary": "Reservation and fill of an accepted plan's async and native generator frames (#7874); moves with program-physical-plan.ts and program-consumer.ts into the backend/wasmgc program boundary."
+    },
+    {
+      "path": "src/ir/prepared-program/program-number-buffers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8886",
+      "nextBoundary": "Reservation and fill of the number buffers of a program (#8886); moves with program-consumer.ts into the backend/wasmgc program boundary."
     },
     {
       "path": "src/ir/prepared-program/program-f64-leaves.ts",
@@ -20151,6 +20180,38 @@
       "destination": "frontend-ts",
       "owner": "8369",
       "nextBoundary": "Checker-and-source answer which users of a number out of a number vector take a number (#8369); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/dynamic/source-number-buffers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8886",
+      "nextBoundary": "Checker-and-source proof that a module-level array is memory of numbers (#8886); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/dynamic/number-consumers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8886",
+      "nextBoundary": "Checker-and-source answer who takes a missing element as NaN (#8886); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/functions/number-parameters.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8886",
+      "nextBoundary": "Checker-and-source proof that every call gives a parameter a number (#8886); moves under frontend/ts."
+    },
+    {
+      "path": "src/ir/arrays/number-buffer-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8886",
+      "nextBoundary": "from-ast's reads and stores of a number buffer (#8886); moves with from-ast.ts under frontend/ts."
     },
     {
       "path": "src/ir/dynamic/number-vector-elements.ts",

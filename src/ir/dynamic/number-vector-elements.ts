@@ -77,13 +77,14 @@ export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): Vecto
 
   const hasElement = (element: ts.ElementAccessExpression): boolean => isBelowLength(element, 1);
 
-  /** No store goes past the end, and none copies what may be a missing element of an array. */
+  /** No store goes past the end, and nothing copies what may be a missing element of an array into it. */
   const isGapless = (group: VectorGroup): boolean => {
     const opensGap = (node: ts.Node): boolean =>
       (ts.isElementAccessExpression(node) &&
         groupOf(node.expression) === group &&
         isStoreTarget(node) &&
         !(isBelowLength(node, 0) && !isElementRead(storedInto(node)))) ||
+      (ts.isArrayLiteralExpression(node) && groupOf(node) === group && node.elements.some(isElementRead)) ||
       (ts.isCallExpression(node) &&
         ts.isPropertyAccessExpression(node.expression) &&
         groupOf(node.expression.expression) === group &&

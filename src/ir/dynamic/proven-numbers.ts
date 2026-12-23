@@ -26,9 +26,9 @@ export interface NumberSources {
    */
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   readonly isInitializedLocal: (declaration: ts.VariableDeclaration) => declaration is InitializedLocal;
-  /** `vector` is one whose elements are numbers. */
-  readonly holdsNumbers: (vector: ts.Expression) => boolean;
-  /** The fixpoint `carries` and `holdsNumbers` are answered by. */
+  /** An element or the `length` is read as a number. */
+  readonly readsNumber: (read: ts.Expression) => boolean;
+  /** The fixpoint `carries` and `readsNumber` are answered by. */
   readonly solved: FixpointQuestions;
 }
 
@@ -41,7 +41,7 @@ export interface ProvenNumbers {
 }
 
 export function provenNumbers(sources: NumberSources): ProvenNumbers {
-  const { oracle, carries, otherWrites, isInitializedLocal, holdsNumbers, solved } = sources;
+  const { oracle, carries, otherWrites, isInitializedLocal, readsNumber, solved } = sources;
   const isTypedNumber = (value: ts.Expression): boolean =>
     oracle.typeFactOf(value).kind === "number" && !carries(value);
   // Settled per node: a value in a long sum is asked about once for every operand around it.
@@ -49,7 +49,7 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
   const isNumber = (value: ts.Expression): boolean => !isNoNumber(skipOuterExpressions(value));
   const computesNumber = (node: ts.Expression): boolean => {
     if (oracle.typeFactOf(node).kind !== "number") return false;
-    if (isMemberRead(node)) return holdsNumbers(node.expression);
+    if (isMemberRead(node)) return readsNumber(node);
     if (ts.isConditionalExpression(node)) return isNumber(node.whenTrue) && isNumber(node.whenFalse);
     if (yieldsRight(node)) return isNumber(node.right);
     if (yieldsOperandOrSum(node)) return isNumber(node.left) && isNumber(node.right);

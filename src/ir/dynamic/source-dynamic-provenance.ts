@@ -79,7 +79,7 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess {
   readonly lowersDynamic: Carries;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
   readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
-  /** (#8369) The program's number vectors: the empty array literals the realm does not own. */
+  /** (#8369) The program's number vectors: the array literals the realm does not own. */
   readonly numberVectors: SourceNumberVectors;
   /** (#8369) The resolver's question about a number out of one (`vector-number-uses.ts`). */
   readonly vectorNumberStaysDynamic: (expression: ts.Expression) => boolean;
@@ -324,6 +324,7 @@ function provenanceWith(
             carries: (expression) => valueCarries(expression, "may-carry"),
             otherWrites,
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
+            isPristineGlobal: pristine,
           }
         : undefined,
     );
