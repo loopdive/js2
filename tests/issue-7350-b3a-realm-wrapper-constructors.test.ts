@@ -184,12 +184,17 @@ describe("#7350 B3a — what the identity rows lack refuses by name or aborts", 
       ),
     SLOW,
   );
-  // A static read off the pristine constructor: the receiver is the realm's read, so the missing key is known.
-  it.each([
-    ["a static's call", 'var p = Number.parseFloat("1");', "Number.parseFloat is not reachable on this path yet"],
-  ])("refuses %s by name", async (_label, source, expected) => {
-    expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
-  });
+  it(
+    "calls a static of Number that is the global function",
+    () =>
+      agreesWithNode(
+        'var out = String(Number.parseFloat("1.5x") + Number.parseInt("7", 8));' + CALLS,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
 
   it(
     "an Object static of a key the identity row has still answers",

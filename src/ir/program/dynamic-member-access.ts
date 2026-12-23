@@ -204,6 +204,8 @@ export interface MemberSite {
   readonly instr: IrInstr;
   readonly recv: IrValueId;
   readonly key: IrValueId;
+  /** The well-known symbol `key` is, where a built-in's own step reads it; else the key's definition says. */
+  readonly wellKnown?: WellKnownSymbolName;
   readonly mode: AccessMode;
 }
 /** A site whose mode is `kind`. */
@@ -370,6 +372,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     ctor?.family === "collection" ||
     ctor?.family === "weakHolder" ||
     ctor?.family === "promise" ||
+    ctor?.family === "disposableStack" ||
     (ctor?.family === "wrapper" && b.objects.wrappers.has(ctor.name));
   if (name === "prototype" && heldFamilyPrototype) return b.realmIntrinsic(`%${ctor.name}.prototype%`, result);
   // (#7934) A well-known symbol is read only and non-configurable on the unchanged `Symbol`: the realm's interned one.
@@ -384,7 +387,9 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   const method = nativeObjectPrototypeMethod(name);
   if (method !== undefined && !b.admitted.includes("function"))
     gap(`member read '${name}' in a program that creates no function value`);
-  if (b.errors && V8_ERROR_KEYS.has(name))
+  // (#8565) The global object is no error: a Script's `var stack` is its own property.
+  const readsGlobal = b.definitions.get(instr.recv)?.kind === "dyn.global_object";
+  if (b.errors && !readsGlobal && V8_ERROR_KEYS.has(name))
     gap(`member read '${name}' (V8's own error property) where a value may be an error`);
   const inheritsFromRoot = b.root && FUNCTION_INHERITED_ROOT_KEYS.has(name);
   const access: Access = {
@@ -722,7 +727,8 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
   // A delete and (#8005) Reflect.set answer a Boolean.
   const answersBoolean = deleting || (mode.kind === "write" && mode.failure === "answer");
   const resultType = answersBoolean ? BOOLEAN : b.carrier;
-  const wellKnown = wellKnownSymbolOf(site.key, b.definitions, (key) => constantKeyOf(b.definitions, key));
+  const wellKnown =
+    site.wellKnown ?? wellKnownSymbolOf(site.key, b.definitions, (key) => constantKeyOf(b.definitions, key));
   const unread = (r: IrValueId): IrInstr =>
     answersBoolean ? booleanConst(false, r) : b.intrinsic(instr, "js.value.undefined", [], r);
   /** The key as the one `kind` an arm of its chain holds, so a conversion of it there is that kind's alone. */
@@ -820,6 +826,12 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
         ),
       ];
     };
+    // (#8571) A literal key (`Reflect.get(o, "x")`) stays visible to the realm's requirement analysis, as `o.x`'s does.
+    const literal = constantArgumentOf(b.definitions, site.key);
+    if (literal !== undefined) {
+      const [text, key] = [b.fresh(), b.fresh()];
+      return [b.text(literal, text), carried(text, key), ...named(key, r)];
+    }
     // (#7934) ToPropertyKey: a Symbol is its own key, any other value its ToString.
     return b.splitKinds(
       instr,

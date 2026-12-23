@@ -157,7 +157,7 @@ var out = g.call(Symbol("q"));`,
 );
 
 it(
-  "a family primitive's prototype has its own @@toStringTag, which an heir answers",
+  "a family primitive's prototype has its own @@toStringTag, which an heir answers, unless it has a tag of its own",
   async () => {
     await agreesWithNode(
       `function tag(v) { return Object.prototype.toString.call(v); }
@@ -177,6 +177,30 @@ var out = [
     await agreesWithNode(
       `var s = Symbol(), heir = Object.create(BigInt.prototype);
 var out = Object.prototype.toString.call(heir);`,
+      true,
+      runnerOptions(),
+    );
+    await agreesWithNode(
+      `function tag(v) { return Object.prototype.toString.call(v); }
+var heir = Object.create(BigInt.prototype), own = {}; own[Symbol.toStringTag] = "Own";
+var number = {}; number[Symbol.toStringTag] = 1;
+var out = [tag(heir), tag(own), tag(number), tag(Object.create(own))].join("|");`,
+      true,
+      runnerOptions(),
+    );
+    await agreesWithNode(
+      `function tag(v) { try { return Object.prototype.toString.call(v); } catch (e) { return "threw " + e; } }
+function getter(get) { return Object.defineProperty({ x: 5 }, Symbol.toStringTag, { get: get }); }
+var throws = getter(function () { throw "g"; }), number = getter(function () { return 1; });
+var self = getter(function () { return "x" + this.x; }), list = [1]; list[Symbol.toStringTag] = "List";
+var out = [tag(throws), tag(Object.create(throws)), tag(number), tag(Object.create(number)), tag(self),
+  tag(Object.create(self, { x: { value: 6 } })), tag(list)].join("|");`,
+      true,
+      runnerOptions(),
+    );
+    await agreesWithNode(
+      `var lie = new Proxy({}, { get: function () { return "Lie"; } }), s = Symbol();
+var out = Object.prototype.toString.call(lie);`,
       true,
       runnerOptions(),
     );

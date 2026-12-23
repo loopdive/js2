@@ -153,18 +153,18 @@ export const objectKinds = (kinds: readonly CarrierKind[]): readonly CarrierKind
  * How ToNumber (§7.1.4) answers each kind: the primitive unboxer (a number its payload, a Boolean 0/1, `undefined`
  * NaN, `null` 0), or (O2b) an object's ToPrimitive, whose string reads as a number. (F1b) A function's is its
  * ToPrimitive too: an own `valueOf` or `toString` may answer, and without one it is the source text, which reads as NaN.
- * (#7732) A BigInt's is the run-time abort: ToNumber of one throws a TypeError, but `dyn.to_number` also serves the
- * ToNumeric sites (unary `-`, `*`, the relational operators, `==` against a number), where a BigInt computes.
+ * (#8378) A BigInt's is the TypeError (§7.1.4 step 3): the ToNumeric sites, where a BigInt computes, take their own
+ * helpers in a program that holds BigInts (`ir/dynamic/bigint-operators.ts`) and do not read `dyn.to_number`.
  * (#7934) A Symbol's is the TypeError at every such site (§7.1.4 step 2); `==` never converts one
  * (`dynamic-comparisons.ts`).
  */
-export const TO_NUMBER_ARM: Readonly<Record<CarrierKind, "unbox" | "abort" | "type-error" | "to-primitive">> = {
+export const TO_NUMBER_ARM: Readonly<Record<CarrierKind, "unbox" | "type-error" | "to-primitive">> = {
   number: "unbox",
   boolean: "unbox",
   string: "unbox",
   undefined: "unbox",
   null: "unbox",
-  bigint: "abort",
+  bigint: "type-error",
   symbol: "type-error",
   function: "to-primitive",
   proxy: "to-primitive",
@@ -322,8 +322,14 @@ export interface ProgramObjects {
   readonly createsFromPrototype: boolean;
   /** (#8211) Object's or Reflect's `setPrototypeOf` may run: an object's [[Prototype]] may not be the one it was made with. */
   readonly setsPrototypeOf: boolean;
+  /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
+  readonly recompilesRegExp?: true;
+  /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable (`dynamic-buffer.ts`). */
+  readonly resizableBuffers?: true;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
+  /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
+  readonly onlyRegExpPatterns: boolean;
 }
 export type RegExpMatchPart = "indices";
 
@@ -343,8 +349,9 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: PrimitiveObject
   wrapper === undefined || (wrapper === "String" ? objects.mayHoldStringObjects : objects.wrappers.has(wrapper));
 
 /**
- * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
- * (`dynamic-builtin-call.ts`), so the caller exists: the source spells a Function.prototype method held by name (every
+ * (#7557) Whether a call through a value may reach a built-in, which the realm's built-in caller answers
+ * (`dynamic-builtin-call.ts`), so the program has a dispatcher (`objects.functions`) and, where it has top-level code
+ * to install it, the caller (`sharedBuiltinCaller`): the source spells a Function.prototype method held by name (every
  * `f.call(…)` reaches the realm's `call` through the dispatcher, (#7560) as `apply` and `bind` are reached), reads a
  * built-in's name as a value, names `Function`, whose prototype is callable, or (#7979) names `Reflect`: a call of one
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
@@ -360,6 +367,7 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("function") ||
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
+  objects.realmFamilies.has("disposableStack") ||
   objects.realmFamilies.has("intl") ||
   objects.realmFamilies.has("proxy") ||
   objects.realmFamilies.has("lazyIterator") ||
@@ -387,6 +395,7 @@ export const iteratesByProtocol = (
 export interface LegalizationProgram {
   /** Program-private call target and the retained lowering products that use it. */
   readonly propertyReadBase?: { readonly ref: IrFuncRef; readonly usedBy: WeakSet<IrFunction> };
+  /** (#7557) Module-init installs the realm's built-in caller; (#8720) without it a built-in reached by value aborts. */
   readonly sharedBuiltinCaller?: boolean;
   /** The native source realm can try a guarded read and write group. */
   readonly ownDataGroups?: boolean;
@@ -422,6 +431,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   realmFamilies: new Set<RealmFamily>(),
   wrappers: new Set<PrimitiveObjectConstructor>(),
   mayHoldStringObjects: false,
+  onlyRegExpPatterns: false,
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
@@ -494,6 +504,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "weakHolder") ||
         holdsFamily(program, "generator") ||
         holdsFamily(program, "promise") ||
+        holdsFamily(program, "disposableStack") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins) &&
