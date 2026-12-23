@@ -17,10 +17,10 @@ depends_on: [8349]
 related: [7525, 7526, 7732, 8335, 8378]
 loc-budget-allow:
   - src/ir/from-ast.ts
-  # 2026-12-22 (#8377): +35 lines on top of #8335's and #8349's: the calls of the BigInt lowerings at the sites that
-  # own the operand values (prefix operator, `++`/`--`, the compound step, `**` and `**=` on a dynamic slot), less
-  # three refusal lines, and the BigInt question of the int32 fast paths (`isI32Pure`, `bigIntOperandsOf`). The
-  # lowerings themselves are src/ir/dynamic/bigint-operators.ts.
+  # 2026-12-23 (#8377): +25 lines on top of #8335's and #8349's (+33 against main): the calls of the BigInt
+  # lowerings at the sites that own the operand values (prefix operator, `++`/`--`, the compound step), less three
+  # refusal lines, and the BigInt question of the int32 fast paths (`isI32Pure`, `bigIntOperandsOf`). The lowerings
+  # themselves are src/ir/dynamic/bigint-operators.ts.
 ---
 
 # #8377 — the remaining BigInt operators on the Prepared path
@@ -61,19 +61,23 @@ Target structure (the layering of #8349, extended, with no new arm beside an exi
    The Number arm is the operator's `IrBinop`, `math.pow`, or the exact remainder function the front end already
    uses.
 4. **Front end**: one lowering, `lowerBigIntCarryingBinary`, serves a binary operator, its compound assignment and
-   `**`. It is called from three places and not from inside the shared producer `lowerDynamicBinaryValues`, as first
-   planned (corrected after review, 2026-12-22), because each caller has to ask before its own step that a BigInt
-   does not survive: `lowerBinary` also sends the relational operators there, which the producer does not take;
-   `dynamicCompoundStep` has to ask before it turns the right-hand side into a Number; and `**` never reaches the
-   producer (`emitExactNumericExponentiation`).
+   `**`. It is called from its callers and not from inside the shared producer `lowerDynamicBinaryValues`, as first
+   planned (corrected after review, 2026-12-22 and 2026-12-23), because each caller has to ask before its own step that a BigInt
+   does not survive: `lowerBinary` also sends the relational operators there, which the producer does not take, and
+   `dynamicCompoundStep` has to ask before it turns the right-hand side into a Number. `**` and `**=` of dynamic
+   values take the same two ways since main lowers them as the other operators (merge of 2026-12-23).
    `lowerBigIntCarryingPrefix` (`-`, `~`) and `lowerBigIntCarryingUpdate` (`++`, `--`, inside `dynamicIncrement`)
    join it in `src/ir/dynamic/bigint-operators.ts`. Three refusal sites in `from-ast.ts` go away.
    `isBigIntCarryingOperator` names the full set; unary `+` stays refused (ToNumber of a BigInt, #7526).
 
 Out of scope: `BigInt.asIntN` / `asUintN`, `Object(1n)`, operators over operands the checker types `any` (#8378).
 
-A shift count or exponent beyond 2^24 with a result that is not trivially small traps (`unreachable`): no memory
-holds the result, and V8 throws a RangeError ("Maximum BigInt size exceeded") the realm does not model.
+A shift count or an exponent beyond 2^24 whose result is not trivially small throws V8's RangeError ("Maximum BigInt
+size exceeded"). The limit is this runtime's own: V8 computes results up to 2^30 bits, 2^24 bits are 2 MB. (Until
+2026-12-23 this file called it a limit of memory, and it ended in a trap.)
+
+The division works bit by bit: 262,144 by 131,072 bits takes about 9 s (measured by the review of 2026-12-23). A
+division by limbs is #8742.
 
 ### Acceptance criteria
 
@@ -180,3 +184,12 @@ skipped, none lost. Bytes against dd1f30375b: all 99 files without a BigInt and 
 
 #8349's hint fix is merged in. The helpers of this branch (`binary` over the whole operator table, `unary`) asked with
 hint "default" too and now ask with "number".
+
+## Review of 2407304de4 (2026-12-23): NOT MET for texts only, fixed
+
+- The size limit: named as this runtime's own, and a RangeError instead of a trap. The kernels answer null as for a
+  zero divisor; one constant (`MAX_BIT_COUNT`) serves shifts and powers.
+- `0n << 4294967295n` answered right, but allocated 512 MB of limbs first; zero now ignores the count.
+- `2n ** -1n` says "Exponent must be positive", as node does.
+- The grant above, plan step 4, and the cost of the division.
+- `beyondLonger` is the one "longer of two lengths" of the sum and the bitwise operators.
