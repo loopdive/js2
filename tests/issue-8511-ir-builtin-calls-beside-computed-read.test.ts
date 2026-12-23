@@ -71,7 +71,7 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
       "returned",
     ));
 
-  it.each(["Math.log2(8)", "Math.random()", "Math.hypot(3, 4)"])(
+  it.each(["Math.log2(8)", "Math.hypot(3, 4)"])(
     "aborts by name where this path cannot write the method: %s",
     async (call) => expect(await abortsAtRunTime(`${UNKNOWN_KEY}${call};`)).toBe(ABORT),
   );
@@ -91,15 +91,18 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
     agreesWithNode(`${UNKNOWN_KEY}var h = Math.floor; var out = "" + Math["flo" + "or"](1.5);`));
 
   it("marks as exact the Math plans whose body is in the exact library", () => {
-    const marked = Object.entries(NUMERIC_MATH_METHODS).flatMap(([name, plan]) => ("library" in plan ? [name] : []));
+    const marked = Object.entries(NUMERIC_MATH_METHODS).flatMap(([name, plan]) =>
+      "library" in plan && plan.library === "exact" ? [name] : [],
+    );
     const exact = EXACT_MATH_LIBRARY.flatMap((fn) => mathLibraryMember(fn) ?? []);
     expect(marked.sort()).toEqual(exact.sort());
   });
 
   it("leaves out the Math methods without a form this path can write", () => {
-    const without = Object.keys(MATH_METHOD_LENGTHS).filter((name) => !MATH_METHODS_CALLED_AS_VALUES.includes(name));
+    const called: readonly string[] = MATH_METHODS_CALLED_AS_VALUES;
+    const without = Object.keys(MATH_METHOD_LENGTHS).filter((name) => !called.includes(name));
     expect(without.sort().join(" ")).toBe(
-      "acosh asinh atanh cbrt cos cosh expm1 f16round hypot log10 log1p log2 random sin sinh tan tanh",
+      "acosh asinh atanh cbrt cos cosh expm1 f16round hypot log10 log1p log2 sin sinh tan tanh",
     );
   });
 });

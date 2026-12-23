@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { MATH_EXTREMA_NAMES, type MathExtrema } from "./math-extrema.js";
-
 /**
- * Parameter counts and lowering plans of the numeric Math intrinsics. A plan names the backend's own form, or a library
- * body: `library: "exact"` where that body is in `EXACT_MATH_LIBRARY` (`src/stdlib/math/`), so every path can write it.
+ * Parameter counts and lowering plans of the numeric Math intrinsics. A method without a backend plan (`op`,
+ * `sequence`, `composite`) is a library body (`src/stdlib/math`): `library` says whether that body agrees with node
+ * on every input (`exact`, written from the reference algorithm) or is still a legacy formula (`legacy`), which the
+ * Prepared path refuses rather than answer wrongly (#7564, #7666). The stdlib's `EXACT_MATH_LIBRARY` derives from
+ * these marks.
  */
+export type MathLibraryState = "exact" | "legacy";
+
 export const NUMERIC_MATH_METHODS = {
   abs: { arity: 1, intrinsic: "math.abs", op: "f64.abs" },
   sqrt: { arity: 1, intrinsic: "math.sqrt", op: "f64.sqrt" },
@@ -18,60 +21,73 @@ export const NUMERIC_MATH_METHODS = {
   trunc: { arity: 1, intrinsic: "math.trunc", op: "f64.trunc" },
   asin: { arity: 1, intrinsic: "math.asin", library: "exact" },
   acos: { arity: 1, intrinsic: "math.acos", library: "exact" },
-  asinh: { arity: 1, intrinsic: "math.asinh" },
-  acosh: { arity: 1, intrinsic: "math.acosh" },
+  asinh: { arity: 1, intrinsic: "math.asinh", library: "legacy" },
+  acosh: { arity: 1, intrinsic: "math.acosh", library: "legacy" },
   atan: { arity: 1, intrinsic: "math.atan", library: "exact" },
-  atanh: { arity: 1, intrinsic: "math.atanh" },
-  cbrt: { arity: 1, intrinsic: "math.cbrt" },
+  atanh: { arity: 1, intrinsic: "math.atanh", library: "legacy" },
+  cbrt: { arity: 1, intrinsic: "math.cbrt", library: "legacy" },
   round: { arity: 1, intrinsic: "math.round", library: "exact" },
   sign: { arity: 1, intrinsic: "math.sign", library: "exact" },
-  sin: { arity: 1, intrinsic: "math.sin" },
-  cos: { arity: 1, intrinsic: "math.cos" },
-  tan: { arity: 1, intrinsic: "math.tan" },
-  sinh: { arity: 1, intrinsic: "math.sinh" },
-  cosh: { arity: 1, intrinsic: "math.cosh" },
-  tanh: { arity: 1, intrinsic: "math.tanh" },
+  sin: { arity: 1, intrinsic: "math.sin", library: "legacy" },
+  cos: { arity: 1, intrinsic: "math.cos", library: "legacy" },
+  tan: { arity: 1, intrinsic: "math.tan", library: "legacy" },
+  sinh: { arity: 1, intrinsic: "math.sinh", library: "legacy" },
+  cosh: { arity: 1, intrinsic: "math.cosh", library: "legacy" },
+  tanh: { arity: 1, intrinsic: "math.tanh", library: "legacy" },
   exp: { arity: 1, intrinsic: "math.exp", library: "exact" },
-  expm1: { arity: 1, intrinsic: "math.expm1" },
+  expm1: { arity: 1, intrinsic: "math.expm1", library: "legacy" },
   log: { arity: 1, intrinsic: "math.log", library: "exact" },
-  log10: { arity: 1, intrinsic: "math.log10" },
-  log1p: { arity: 1, intrinsic: "math.log1p" },
-  log2: { arity: 1, intrinsic: "math.log2" },
+  log10: { arity: 1, intrinsic: "math.log10", library: "legacy" },
+  log1p: { arity: 1, intrinsic: "math.log1p", library: "legacy" },
+  log2: { arity: 1, intrinsic: "math.log2", library: "legacy" },
   pow: { arity: 2, intrinsic: "math.pow", library: "exact" },
   atan2: { arity: 2, intrinsic: "math.atan2", library: "exact" },
 } as const;
 
-/** The numeric Math methods that convert their parameters only; `min` and `max` convert every argument. */
-export type FixedMathMethod = Exclude<keyof typeof NUMERIC_MATH_METHODS, MathExtrema>;
+export type NumericMathMethod = keyof typeof NUMERIC_MATH_METHODS;
+type NumericMathPlan = (typeof NUMERIC_MATH_METHODS)[NumericMathMethod];
+
+/** (#8402) The numeric methods whose intrinsic is exact on every input: a backend plan, or an exact library body. */
+export const EXACT_MATH_METHODS: readonly NumericMathMethod[] = (
+  Object.keys(NUMERIC_MATH_METHODS) as NumericMathMethod[]
+).filter((name) => {
+  const plan: NumericMathPlan = NUMERIC_MATH_METHODS[name];
+  return !("library" in plan) || plan.library !== "legacy";
+});
+
+/** (#8402) `Math.random` (§21.3.2.27): no numeric intrinsic, the realm's generator. */
+export const MATH_RANDOM = "random";
+
 /**
- * (#8511) The fixed methods a call through the realm answers. An algorithm for another, which has no backend form and no
- * exact body, would refuse every program that only holds the method as a value.
+ * (#8402) The Math members whose call through the function value the realm answers natively: the exact numeric
+ * methods and `random`. A legacy library member is a function object the realm holds but cannot call (#7564: never a
+ * wrong value).
  */
-export const WRITTEN_FIXED_MATH_METHODS: readonly FixedMathMethod[] = Object.entries(NUMERIC_MATH_METHODS).flatMap(
-  ([name, plan]) => {
-    const written = "op" in plan || "sequence" in plan || "composite" in plan || "library" in plan;
-    return written && name !== "min" && name !== "max" ? [name as FixedMathMethod] : [];
-  },
-);
+export type RealmMathAlgorithm = NumericMathMethod | typeof MATH_RANDOM;
+export const REALM_MATH_ALGORITHMS: readonly RealmMathAlgorithm[] = [...EXACT_MATH_METHODS, MATH_RANDOM];
 
 /** (#8359) §21.3.2.34: the one Math function whose argument is an iterable, not Numbers. */
 export const MATH_SUM_PRECISE = "sumPrecise";
 
 /** The Math functions a call through their function value runs. */
-export const MATH_METHODS_CALLED_AS_VALUES: readonly string[] = [
-  ...WRITTEN_FIXED_MATH_METHODS,
-  ...MATH_EXTREMA_NAMES,
-  MATH_SUM_PRECISE,
-];
+export const MATH_METHODS_CALLED_AS_VALUES = [...REALM_MATH_ALGORITHMS, MATH_SUM_PRECISE] as const;
 
 /** ECMAScript Math function lengths (§21.3.2), including methods without a numeric intrinsic. */
 export const MATH_METHOD_LENGTHS: Readonly<Record<string, number>> = Object.freeze({
   ...Object.fromEntries(Object.entries(NUMERIC_MATH_METHODS).map(([name, plan]) => [name, plan.arity])),
   f16round: 1,
   hypot: 2,
-  random: 0,
+  [MATH_RANDOM]: 0,
   [MATH_SUM_PRECISE]: 1,
 });
+
+/**
+ * A call's argument values as its method's parameters (§21.3.2): a missing one is `undefined`, read as `nan()`; an
+ * extra one is dropped once evaluated.
+ */
+export function mathParameters<T>(plan: { readonly arity: number }, values: readonly T[], nan: () => T): T[] {
+  return Array.from({ length: plan.arity }, (_, i) => values[i] ?? nan());
+}
 
 /**
  * The Math functions whose direct call the Prepared front end does not refuse when the realm's numeric plan gives no

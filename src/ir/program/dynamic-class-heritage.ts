@@ -22,6 +22,7 @@ import {
   type FunctionOperationBuilders,
 } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { proxyBase } from "./dynamic-proxy-invocation.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -34,7 +35,8 @@ const undefinedInto = (b: FunctionOperationBuilders, instr: IrInstr) => (r: IrVa
  * `null` links the prototype to null and leaves the constructor's [[Prototype]] Function.prototype; otherwise
  * IsConstructor(heritage), else a TypeError, and its `prototype` must be an object or null, else a TypeError, and the
  * constructor links to the heritage. A protoParent that is an object but no ordinary one (a function, an exotic object)
- * is the run-time abort: the realm links an ordinary object only.
+ * is the run-time abort: the realm links an ordinary object only. So is a proxy of a constructor: Get of its `prototype`
+ * may run a trap, and the realm links a constructor to a function only.
  */
 export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
@@ -56,16 +58,29 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
     return [...getPrototype(f, heritage, parent), ...f.kindChain(instr, parent, r, link(parent), f.admitted, CARRIER)];
   };
   const notConstructor = throwing(f, "Class extends value is not a constructor or null", undefinedInto(f, instr));
-  return f.kindChain(
+  /** (#8693) A proxy has a [[Construct]] where its innermost target has one (§10.5.14). */
+  const ofProxy: Arm = (r) => {
+    const { base, instrs } = proxyBase(b, instr, heritage);
+    const proxyOfConstructor: Arm = (s) => f.abort(instr, "a class heritage that is a proxy of a constructor", s);
+    return [...instrs, ...whereConstructor(f, instr, base, proxyOfConstructor, notConstructor)(r)];
+  };
+  const evaluated = (kind: CarrierKind): Arm => {
+    switch (kind) {
+      case "null":
+        return linked(heritage);
+      case "function":
+        return whereConstructor(f, instr, heritage, isConstructor, notConstructor);
+      case "proxy":
+        return ofProxy;
+      default:
+        return notConstructor;
+    }
+  };
+  return b.answeringProxies.kindChain(
     instr,
     heritage,
     instr.result!,
-    (kind, r) =>
-      kind === "null"
-        ? linked(heritage)(r)
-        : kind === "function"
-          ? whereConstructor(f, instr, heritage, isConstructor, notConstructor)(r)
-          : notConstructor(r),
+    (kind, r) => evaluated(kind)(r),
     f.kinds.kindsOf(heritage),
     CARRIER,
   );

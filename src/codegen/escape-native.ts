@@ -11,12 +11,8 @@ import type { CodegenContext } from "./context/types.js";
 import { ensureNativeStringHelpers } from "./native-strings.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
-import {
-  buildEscapeDefinition,
-  buildUnescapeDefinition,
-  type EscapeBindings,
-  type EscapeDefinition,
-} from "../runtime/wasmgc/values/escape-bodies.js";
+import { buildEscapeDefinition, buildUnescapeDefinition } from "../runtime/wasmgc/values/escape-bodies.js";
+import type { StringScanBindings, StringScanDefinition } from "../runtime/wasmgc/values/string-scan.js";
 
 const EXTERNREF: ValType = { kind: "externref" };
 
@@ -37,7 +33,7 @@ export function emitNativeUnescape(ctx: CodegenContext): void {
 function emitAnnexBNative(
   ctx: CodegenContext,
   name: "__escape" | "__unescape",
-  build: (bindings: EscapeBindings) => EscapeDefinition,
+  build: (bindings: StringScanBindings) => StringScanDefinition,
 ): void {
   if (ctx.funcMap.has(name)) return;
   ensureNativeStringHelpers(ctx);
