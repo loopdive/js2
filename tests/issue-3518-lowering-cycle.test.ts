@@ -13,20 +13,21 @@ import { lowerIrTypeToValType } from "../src/ir/lowering/value-types.js";
 import * as wasm from "../src/ir/backend/wasm-lowering.js";
 import { emitConstInstr } from "../src/ir/backend/wasm-constants.js";
 import type { IrLowerResolver } from "../src/ir/backend/lower-contracts.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { BytecodeEmitter, BytecodeSink, BytecodeTypeConverter } from "../src/experimental/bytecode/bytecode-emitter.js";
 import { runSink } from "../src/experimental/bytecode/bytecode-vm.js";
 import { irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import type { Instr, ValType } from "../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import type { LoweredInstr } from "../src/wasm/model/neutral-instructions.js";
 
 const repository = resolve(import.meta.dirname, "..");
 const genericPath = "src/ir/lower-generic.ts";
 const forbidden = [
   "src/ir/lower.ts",
   "src/ir/backend/wasm-lowering.ts",
-  "src/ir/backend/wasmgc-emitter.ts",
+  "src/ir/backend/neutral-emitter.ts",
   "src/ir/backend/linear-emitter.ts",
 ];
 const identities = createTestIrFunctionIdentityFactory("issue-3518-lowering-cycle");
@@ -257,7 +258,7 @@ describe("lowering cycle separation", () => {
   });
 
   it("preserves exact constant failures and the emitter's separate typed-null path", () => {
-    const out: Instr[] = [];
+    const out: LoweredInstr[] = [];
     expect(() => emitConstInstr(constant({ kind: "null" }), out, "nullish")).toThrow(
       "ir/lower: const null must be emitted through BackendEmitter.emitNull (nullish)",
     );
@@ -265,12 +266,12 @@ describe("lowering cycle separation", () => {
       "ir/lower: Phase 1 does not materialize 'undefined' constants (nullish)",
     );
     expect(out).toEqual([]);
-    new WasmGcEmitter(resolver()).emitConst(
+    new NeutralEmitter(resolver()).emitConst(
       { ...constant({ kind: "null" }), resultType: irVal({ kind: "externref" }) },
       "nullish",
       out,
     );
-    expect(out).toEqual([{ op: "ref.null.extern" }]);
+    expect(out).toEqual([{ op: "value.null" }]);
   });
 
   it("keeps default/explicit Wasm wrappers equivalent and signature projection body-free", () => {
@@ -301,7 +302,7 @@ describe("lowering cycle separation", () => {
     expect(events.at(-1)).toBe("intern");
     expect(events.indexOf("call")).toBeLessThan(events.lastIndexOf("parameter"));
     const explicitResolver = resolver();
-    expect(wasm.lowerIrFunctionToWasm(fn, explicitResolver, new WasmGcEmitter(explicitResolver))).toEqual(
+    expect(wasm.lowerIrFunctionToWasm(fn, explicitResolver, new NeutralEmitter(explicitResolver))).toEqual(
       defaultResult,
     );
     events.length = 0;

@@ -6,15 +6,17 @@
  *
  * - An `export default <expression>` the module-init leaves out (it has no `*default*` home) and whose evaluation
  *   could be observed: leaving it out would drop its effects (`export default (c = 5)`) or its throw.
- * - A named import of a name two `export *` provide (§16.2.1.7.3 step 7.c.ii: a SyntaxError at link time).
+ * - An import or a re-export of a name its module does not export, or that two `export *` provide (§16.2.1.7.3.1
+ *   InitializeEnvironment: a SyntaxError at link time).
+ * - A write of an import binding (an immutable binding, §9.1.1.5.5 CreateImportBinding: a TypeError).
  * - A read of a default import or of `ns.name` for `ns` a namespace import (§10.4.6.8 [[Get]]) whose binding has no
  *   home, or that resolves to no binding, or that writes, updates or deletes the member (§10.4.6.9 [[Set]] and
- *   §10.4.6.10 [[Delete]] answer false: in module code, a TypeError), or a write of such a default import (an
- *   immutable binding, §9.1.1.5.5 CreateImportBinding: a TypeError).
- * - A read of such a binding with no TDZ slot from a module whose code can run before a module it imports has run
- *   (`ModuleExports.mayRunBeforeItsImports`: one on an import cycle or imported from one): a `*default*` home and a
- *   leaf's binding other than a function's have none (`declarationValueBindings`, `irOwnedScriptVarHome`). A leaf is
- *   judged without the driver's resolved dependencies, which can only make more modules leaves.
+ *   §10.4.6.10 [[Delete]] answer false: in module code, a TypeError).
+ * - Such a read, from a module whose code can run before a module it imports has run
+ *   (`ModuleExports.mayRunBeforeItsImports`: one on an import cycle or imported from one), of a binding with a home that
+ *   is no function's. The home's owner then imports nothing, or it would be on the cycle or reached from it too. A
+ *   named import of such a binding is not refused: this path evaluates the owner first, where the order of
+ *   §16.2.1.6.1.3 may put the reader first (#8616).
  * - A read of a default import of `export default <identifier>` whose binding is written: the `*default*` binding
  *   holds the value the statement read (§16.2.3.7), but the read resolves to the identifier's own home, which
  *   follows its later writes (#8163). Or whose identifier is a namespace import, which has no home (#8162).
@@ -26,9 +28,8 @@ import { identifierValueSymbol, occurrenceIsWriteTarget } from "../../shared/bin
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isResolvedBinding, type ExportResolution, type ModuleExports } from "./module-export-resolution.js";
-import { isLeafModule } from "./module-init-vars.js";
 import { IrUnsupportedError } from "../outcomes.js";
-import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "../planning-identity.js";
+import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
 
 /** The slice of the Prepared lowering plan (`SourceUnitLowering`) the refusals read. */
 interface ImportRefusalInput {
@@ -52,15 +53,14 @@ interface RefusalContext extends ImportRefusalInput {
 
 /**
  * The refusal is owned by the terminal unit whose code holds `node`, else by its module's init, else (an import
- * declaration of a module with no top-level code) by a unit of its module, else of the program.
+ * declaration of a module with no top-level code) by a unit of its module, else by none.
  */
 function refuse({ identity, diagnostic }: RefusalContext, node: ts.Node, detail: string): never {
   const source = node.getSourceFile();
-  const sourceId = identity.sourceIdBySourceFile.get(source);
-  const units = identity.inventory.terminalUnits;
+  const sourceId = identity.sourceIdBySourceFile.get(source)!;
   let owner =
     identity.moduleInitUnitIdBySourceFile.get(source) ??
-    (units.find((unit) => unit.sourceId === sourceId) ?? units[0])?.id;
+    identity.inventory.terminalUnits.find((unit) => unit.sourceId === sourceId)?.id;
   for (let scope: ts.Node | undefined = node; scope; scope = scope.parent) {
     const unitId = identity.unitIdByDeclaration.get(scope);
     if (unitId && identity.terminalByUnitId.has(unitId)) {
@@ -69,6 +69,7 @@ function refuse({ identity, diagnostic }: RefusalContext, node: ts.Node, detail:
     }
   }
   diagnostic.active = owner;
+  if (!owner) diagnostic.unowned = nodeLocation(sourceId, node);
   throw new IrUnsupportedError("type-resolution-unsupported", "build", detail);
 }
 
@@ -141,12 +142,19 @@ function initializedName(input: RefusalContext, name: ts.Identifier, statement: 
   );
 }
 
-/** A `*default*` home, or a leaf's binding other than a hoisted function (`irOwnedScriptVarHome`). */
-function holdsNoTdzSlot(declaration: ts.Declaration): boolean {
-  return (
-    ts.isExportAssignment(declaration) ||
-    (!ts.isFunctionDeclaration(declaration) && isLeafModule(declaration.getSourceFile(), undefined))
-  );
+/** Refuse an import or a re-export of a name that `ModuleExports` finds no binding for, or more than one. */
+function refuseUnlinkedName(input: RefusalContext, node: ts.Node): void {
+  const imported = ts.isImportSpecifier(node) || (ts.isImportClause(node) && node.name !== undefined);
+  if ((!imported && !ts.isExportSpecifier(node)) || ts.isTypeOnlyImportOrExportDeclaration(node)) return;
+  const resolution = ts.isExportSpecifier(node)
+    ? input.moduleExports.resolve(node.getSourceFile(), node.name.text)
+    : input.moduleExports.importBinding(node);
+  if (resolution === "missing" || resolution === "ambiguous")
+    refuse(
+      input,
+      node,
+      `${imported ? "import" : "export"} of ${node.name!.text} resolves to no binding (${resolution})`,
+    );
 }
 
 /** Refuse what the module comment lists, owned by the unit that holds the refused code (`refuse`). */
@@ -158,7 +166,11 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const readsHome = (node: ts.Expression, declaration: ts.Declaration): void => {
     const name = node.getText();
     if (!globalByDeclaration.has(declaration)) refuse(input, node, `${name} reads an export with no Prepared home`);
-    if (holdsNoTdzSlot(declaration) && moduleExports.mayRunBeforeItsImports(node.getSourceFile()))
+    if (
+      !ts.isFunctionDeclaration(declaration) &&
+      moduleExports.initializesBeforeItsReaders(declaration.getSourceFile()) &&
+      moduleExports.mayRunBeforeItsImports(node.getSourceFile())
+    )
       refuse(input, node, `${name} is read in code that may run before its export is initialized (an import cycle)`);
   };
   const evaluated = new Set([...input.moduleInitStatements.values()].flat());
@@ -184,9 +196,10 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
         ts.isImportClause(declaration) || ts.isImportSpecifier(declaration),
     );
     const resolution = binding && moduleExports.importBinding(binding);
-    if (!resolution || !isResolvedBinding(resolution) || !ts.isExportAssignment(resolution)) return;
+    if (!resolution) return;
     if (occurrenceIsWriteTarget(node, false))
       refuse(input, node, `${node.text} writes an import binding, which is not writable`);
+    if (!isResolvedBinding(resolution) || !ts.isExportAssignment(resolution)) return;
     if (!ts.isIdentifier(resolution.expression)) return void readsHome(node, resolution);
     const exported = checker.getSymbolAtLocation(resolution.expression);
     if (exported?.declarations?.some(ts.isNamespaceImport))
@@ -213,8 +226,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     } else readsHome(node, resolution);
   };
   const visit = (node: ts.Node): void => {
-    if (ts.isImportSpecifier(node) && !node.isTypeOnly && moduleExports.importBinding(node) === "ambiguous")
-      refuse(input, node, `import of ${node.name.text} names conflicting \`export *\` bindings`);
+    refuseUnlinkedName(input, node);
     if (ts.isIdentifier(node)) visitIdentifier(node);
     else if (ts.isPropertyAccessExpression(node)) {
       const member = moduleExports.namespaceMember(node);

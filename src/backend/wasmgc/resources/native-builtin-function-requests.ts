@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { GlobalObjectEnumeration } from "../../../shared/contracts/provided-global-name.js";
 import type { NativeClosureDeclarationRequirements } from "./native-closures.js";
 import {
@@ -23,6 +24,7 @@ import {
   GLOBAL_OBJECT_ID,
   NATIVE_REALM_CATALOG,
   OBJECT_PROTOTYPE_ID,
+  completeRow,
   type NativeRealmIntrinsic,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 
@@ -48,6 +50,7 @@ export type NativeBuiltinPropertyValue =
   | { readonly kind: "well-known-symbol"; readonly id: number }
   | { readonly kind: "string"; readonly value: string }
   | { readonly kind: "number"; readonly value: number }
+  | { readonly kind: "boolean"; readonly value: boolean }
   | { readonly kind: "intrinsic"; readonly id: string }
   | { readonly kind: "accessor"; readonly get: string; readonly set?: string };
 /** (#7354 G1) A property the kernel seeds on an entry's bag or on a realm object, non-enumerable unless marked. */
@@ -60,12 +63,12 @@ export interface NativeBuiltinProperty {
   readonly enumerable?: true;
 }
 /**
- * (#7354 G1) An ordinary object of a held family (a prototype object): its link, `object-prototype` or an earlier one;
+ * (#7354 G1) An ordinary object of a held family (a prototype object): its link, `object-prototype`, an earlier one or none;
  * (#7561) a wrapper prototype's primitive data.
  */
 export interface NativeBuiltinObject {
   readonly id: string;
-  readonly prototype: string;
+  readonly prototype: string | null;
   readonly primitiveData?: string | number | boolean;
   /** (#7352) %Array.prototype%, itself an array. */
   readonly array?: true;
@@ -397,6 +400,15 @@ export function requireNativeBuiltinFunctionRequests(
 ): NativeBuiltinFunctionRequests {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx) fail("foreign or copied request issuer");
+  if (preparedValidationEnabled()) assertUnalteredRequestOwner(tx, pack, owner);
+  return pack;
+}
+/** Self-check (#7380): no compiler module altered what this owner was issued with. */
+function assertUnalteredRequestOwner(
+  tx: PhysicalModuleReservations,
+  pack: NativeBuiltinFunctionRequests,
+  owner: Owner,
+): void {
   validateRequirements(owner.original);
   assertBuiltinFunctionDataRecord(owner.dependencies);
   if (
@@ -422,7 +434,6 @@ export function requireNativeBuiltinFunctionRequests(
     })
   )
     fail("changed literal tokens");
-  return pack;
 }
 export function nativeBuiltinFunctionRequestDependencies(
   tx: PhysicalModuleReservations,
@@ -504,6 +515,11 @@ export function requireNativePublicBuiltinFunctionRequests(
   const owner = publicOwners.get(pack);
   if (!owner || owner.tx !== tx || (expectedRealm !== undefined && owner.realm !== expectedRealm))
     fail("foreign or copied public request issuer");
+  if (preparedValidationEnabled()) assertUnalteredPublicRequestOwner(tx, owner);
+  return pack;
+}
+/** Self-check (#7380), as for the bootstrap requests above. */
+function assertUnalteredPublicRequestOwner(tx: PhysicalModuleReservations, owner: PublicOwner): void {
   assertNativeRealmRequirementsIssued(owner.realm);
   authenticate(tx, owner.dependencies);
   for (const role of ["arguments", "argumentPlan", "strings"] as const)
@@ -511,7 +527,6 @@ export function requireNativePublicBuiltinFunctionRequests(
   const literals = publicLiterals(tx, owner);
   if (literals.length !== owner.literals.length || literals.some((binding, index) => binding !== owner.literals[index]))
     fail("changed public literal tokens");
-  return pack;
 }
 /** The two private issuers share transport, never their implementation or completion authority. */
 export function requireNativeBuiltinFunctionRequestIssuer(
@@ -536,11 +551,20 @@ type HeldOwnKeys = Pick<NativeBuiltinObject, "id" | "identityOnly" | "fixed"> & 
   readonly properties?: readonly { readonly key: string | number }[];
 };
 /**
+ * (#8547) Whether `held` stores every own property of the complete row of its catalog `row` (a function's `length` and
+ * `name` are the kernel's). It stores only properties of that row, so their number decides.
+ */
+function holdsCompleteRow({ identityOnly, properties }: HeldOwnKeys, row: NativeRealmIntrinsic): boolean {
+  const complete = identityOnly ? undefined : completeRow(row.id);
+  return complete !== undefined && properties?.length === complete.properties.length - (row.callable ? 2 : 0);
+}
+/**
  * The held catalog rows a complete own-key query must refuse because the realm did not seed all of their keys: the
  * string keys for a full own-name query, or with `allKeys` (the Object integrity walk) every key, Symbols
  * included, of every row and of the realm root (Object.prototype, its held keys the root's properties and the
  * Object.prototype methods). That walk also reads or sets the attributes of every key, which an identity-only row's
- * catalog does not list completely and a fixed row's must keep: it refuses those rows whole.
+ * catalog does not list completely and a fixed row's must keep: it refuses those rows whole. (#8547) A row that stores its
+ * complete list is refused by neither: its fixed mark aborts a define.
  */
 function partialOwnKeyRows(
   requests: NativeBuiltinFunctionRequirements,
@@ -561,12 +585,13 @@ function partialOwnKeyRows(
     ...(allKeys ? [root] : []),
   ];
   return rows.flatMap((held) => {
-    if (allKeys && (held.identityOnly || held.fixed)) return [held.id];
     const row = NATIVE_REALM_CATALOG.intrinsics.find(
       ({ id, callable }) =>
         id === held.id || (NATIVE_REALM_CATALOG.bootstrap.includes(id) && callable?.implementation === held.id),
     );
     if (!row) throw new Error("native realm: unknown own names receiver " + held.id);
+    if (holdsCompleteRow(held, row)) return [];
+    if (allKeys && (held.identityOnly || held.fixed)) return [held.id];
     // (#7816) A partially materialized ordinary singleton already rejects enumeration in the bag's ownKeys.
     // Its stored entries only suffice for individual keys; comparing the complete catalog again adds no protection.
     if (!row.callable && row.identityOnly && row.initialStringKeys) return [];

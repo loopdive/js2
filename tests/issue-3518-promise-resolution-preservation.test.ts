@@ -169,13 +169,13 @@ describe("Promise resolution bodies", () => {
   it("refuses a settle closure whose capture slot is not the fifth metadata field", () => {
     for (const capPromiseFieldIdx of [1, 17])
       expect(() =>
-        buildPromiseSettleClosureValue({ capTypeIdx: 4, capMetaTypeIdx: 5, capPromiseFieldIdx }, 6, [
+        buildPromiseSettleClosureValue({ capTypeIdx: 4, capMetadataId: 5, capPromiseFieldIdx }, 6, [
           { op: "local.get", index: 2 },
         ]),
       ).toThrow("metadata/capture layout");
   });
   it("settle closure metadata and bodies have independent instructions", () => {
-    const resources = { capTypeIdx: 4, capMetaTypeIdx: 5, capPromiseFieldIdx: 5 };
+    const resources = { capTypeIdx: 4, capMetadataId: 5, capPromiseFieldIdx: 5 };
     const first = buildPromiseSettleClosureValue(resources, 6, [{ op: "local.get", index: 2 }]);
     const second = buildPromiseSettleClosureValue(resources, 6, [{ op: "local.get", index: 2 }]);
     expect(plain(first)).toEqual(plain(second));

@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7932) The buffers of a realm that holds the buffer family (`ArrayBuffer`, `DataView`, (#7978) where it holds them
- * the TypedArrays): the carrier all share, a subtype of the ordinary object, the functions that serve the family's
- * contracts and the prototypes' getters, which the kernel's entries call (`NativeBuiltinFunctionDependencies.algorithms`),
- * and a TypedArray's internal methods, which the kernel entries a TypedArray changes ask first
- * ({@link withTypedArrayAccessOf}). Reserved before the kernel, which admits the subtype, and filled once the kernel
- * they read exists. The bodies are `realm-buffer-bodies.ts`, `realm-typed-array-*.ts` and `realm-uint8-array-*.ts`.
+ * (#7932) The buffers of a realm that holds the buffer family (`ArrayBuffer`, `DataView`, where it holds them (#7978)
+ * the TypedArrays and (#8365) `SharedArrayBuffer`): the carrier all share, a subtype of the ordinary object, the
+ * functions that serve the family's contracts and the prototypes' getters, which the kernel's entries call
+ * (`NativeBuiltinFunctionDependencies.algorithms`), and a TypedArray's internal methods, which the kernel entries a
+ * TypedArray changes ask first ({@link withTypedArrayAccessOf}). Reserved before the kernel, which admits the subtype,
+ * and filled once the kernel they read exists. The bodies are `realm-buffer-bodies.ts`, `realm-typed-array-*.ts` and `realm-uint8-array-*.ts`.
  */
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import { irIntrinsicFuncRef } from "../../../ir/core/callable-bindings.js";
 import { asVal, type IrType } from "../../../ir/core/types.js";
 import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
@@ -15,20 +16,22 @@ import { REALM_BRAND } from "../../../runtime/contracts/native-realm-catalog.js"
 import {
   BUFFER_ACCESSORS,
   BUFFER_CONTRACTS,
+  SHARED_BUFFER_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
   UINT8_ARRAY_TEXT_CONTRACTS,
   TYPED_ARRAY_ELEMENTS,
   bufferGetterId,
   type BufferAccessorOwner,
+  type BufferContract,
   type BufferFamilyContract,
+  type SharedBufferContract,
   type TypedArrayContract,
 } from "../../../runtime/contracts/realm-buffer-family.js";
 import { builtinTypeError, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
-  BUFFER_FIELD,
   buildBufferSliceLength,
   buildBufferSliceCopy,
-  buildArrayBufferCreateDefinition,
+  buildByteBufferCreateDefinition,
   buildArrayBufferDetachDefinition,
   buildBufferGetterDefinition,
   buildDataViewCreateDefinition,
@@ -72,10 +75,11 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import { realmRangeError } from "./native-realm-arrays.js";
+import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import type { NativeValueReservations } from "./native-values.js";
+import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
 
 const EXT: ValType = { kind: "externref" };
 const I32: ValType = { kind: "i32" };
@@ -83,10 +87,10 @@ const F64: ValType = { kind: "f64" };
 
 /** The body of each of the buffers' contracts; its signature is the one the IR declares for it. */
 const BUFFER_BODIES: Readonly<
-  Record<(typeof BUFFER_CONTRACTS)[number], (d: RealmBufferOperands) => ReturnType<typeof buildToIndexDefinition>>
+  Record<BufferContract | SharedBufferContract, (d: RealmBufferOperands) => ReturnType<typeof buildToIndexDefinition>>
 > = {
   "js.object.to-index": buildToIndexDefinition,
-  "js.object.create-array-buffer": buildArrayBufferCreateDefinition,
+  "js.object.create-array-buffer": (d) => buildByteBufferCreateDefinition(d, "arrayBuffer"),
   "js.object.create-data-view": buildDataViewCreateDefinition,
   "js.object.data-view-length": buildDataViewLengthDefinition,
   "js.object.data-view-get": buildDataViewGetDefinition,
@@ -94,6 +98,7 @@ const BUFFER_BODIES: Readonly<
   "js.object.buffer-slice-length": buildBufferSliceLength,
   "js.object.buffer-slice-copy": buildBufferSliceCopy,
   "js.object.detach-array-buffer": buildArrayBufferDetachDefinition,
+  "js.object.create-shared-array-buffer": (d) => buildByteBufferCreateDefinition(d, "sharedArrayBuffer"),
 };
 type TypedArrayOperands = RealmTypedArrayOperands & TypedArrayKeyOperands;
 const TYPED_ARRAY_BODIES: Readonly<
@@ -119,8 +124,9 @@ const declaration = (feature: OrdinaryObjectRuntimeFeature) =>
   irOrdinaryObjectCallableDeclaration(irIntrinsicFuncRef(feature))!;
 
 /** Each prototype getter: its catalog id, the brand its receiver carries and the slot it answers. */
-const OWNER_BRAND: Readonly<Record<BufferAccessorOwner, number>> = {
+const OWNER_BRAND: Readonly<Record<BufferAccessorOwner, RealmBrand>> = {
   ArrayBuffer: REALM_BRAND.arrayBuffer,
+  SharedArrayBuffer: REALM_BRAND.sharedArrayBuffer,
   DataView: REALM_BRAND.dataView,
   TypedArray: REALM_BRAND.typedArray,
 };
@@ -149,6 +155,7 @@ const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, 
   "js.object.descriptor-define": "element-unmodelled",
   "js.object.descriptors-define": "object-unmodelled",
   "js.object.own-names": "object-unmodelled",
+  "js.object.own-keys": "object-unmodelled",
   "js.object.own-enumerable-names": "object-unmodelled",
   "js.object.for-in-keys": "object-unmodelled",
   "js.object.set-integrity": "object-unmodelled",
@@ -168,6 +175,8 @@ interface TypedArrayFunctions {
 
 export interface NativeRealmBuffers {
   readonly carrier: TypeReservation;
+  /** (#8480) The index of the carrier's first private slot. */
+  readonly firstSlot: number;
   readonly bytes: TypeReservation;
   /** The contracts the realm serves: the buffers', the TypedArrays' where it holds them, Uint8Array's text likewise. */
   readonly contracts: Readonly<Partial<Record<BufferFamilyContract, FunctionReservation>>>;
@@ -183,31 +192,22 @@ export function reserveNativeRealmBuffers(
   {
     typedArrays: holdsTypedArrays,
     uint8ArrayText,
-  }: { readonly typedArrays: boolean; readonly uint8ArrayText: boolean },
+    sharedBuffers,
+  }: { readonly typedArrays: boolean; readonly uint8ArrayText: boolean; readonly sharedBuffers: boolean },
 ): NativeRealmBuffers {
-  const shape = object.object;
-  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== BUFFER_FIELD.data)
-    throw new Error("native realm buffers: the buffer carrier needs the extensible ordinary carrier");
   const bytes = tx.reserveType(key + ":buffers:bytes", {
     kind: "array",
     name: "$RealmBytes",
     element: { kind: "i8" },
     mutable: true,
   });
-  const carrier = tx.reserveType(key + ":buffers:carrier", {
-    kind: "struct",
-    name: "$RealmBuffer",
-    final: true,
-    superTypeIdx: object.typeIndex,
-    fields: [
-      ...shape.fields,
-      { name: "[[ArrayBufferData]]", type: { kind: "ref_null", typeIdx: bytes.typeIndex }, mutable: true },
-      { name: "[[ViewedArrayBuffer]]", type: EXT, mutable: false },
-      { name: "[[ByteOffset]]", type: I32, mutable: false },
-      { name: "[[ByteLength]]", type: I32, mutable: true },
-      { name: "[[TypedArrayName]]", type: I32, mutable: false },
-    ],
-  });
+  const carrier = reserveSlotCarrier(tx, key + ":buffers:carrier", "$RealmBuffer", object, [
+    { name: "[[ArrayBufferData]]", type: { kind: "ref_null", typeIdx: bytes.typeIndex }, mutable: true },
+    { name: "[[ViewedArrayBuffer]]", type: EXT, mutable: false },
+    { name: "[[ByteOffset]]", type: I32, mutable: false },
+    { name: "[[ByteLength]]", type: I32, mutable: true },
+    { name: "[[TypedArrayName]]", type: I32, mutable: false },
+  ]);
   const reserve = (name: string, params: readonly ValType[], results: readonly ValType[]) =>
     tx.reserveFunction(`${key}:buffers:${name}`, `__realm_buffer_${name}`, {
       params: [...params],
@@ -216,15 +216,21 @@ export function reserveNativeRealmBuffers(
   // (#8332) Only Uint8Array's own functions call the text contracts: a realm that holds none reserves none.
   const reached = (name: TypedArrayContract): boolean =>
     uint8ArrayText || !UINT8_ARRAY_TEXT_CONTRACTS.some((text) => text === name);
-  const contracts = [...BUFFER_CONTRACTS, ...(holdsTypedArrays ? TYPED_ARRAY_CONTRACTS.filter(reached) : [])];
+  const contracts = [
+    ...BUFFER_CONTRACTS,
+    ...(holdsTypedArrays ? TYPED_ARRAY_CONTRACTS.filter(reached) : []),
+    ...(sharedBuffers ? SHARED_BUFFER_CONTRACTS : []),
+  ];
   const owners: BufferAccessorOwner[] = [
     "ArrayBuffer",
     "DataView",
     ...(holdsTypedArrays ? ["TypedArray" as const] : []),
+    ...(sharedBuffers ? ["SharedArrayBuffer" as const] : []),
   ];
   const abort = (name: string) => reserve(name, [], []);
   return Object.freeze({
     carrier,
+    firstSlot: firstSlot(object),
     bytes,
     contracts: Object.freeze(
       Object.fromEntries(
@@ -271,22 +277,29 @@ export function fillNativeRealmBuffers(
   { flatten, values }: TypedArrayDependencies,
 ): void {
   const d = nativeBuiltinFunctionOperands(tx, kernel);
-  const prototype = (name: string): number => d.objects.find(({ id }) => id === `%${name}.prototype%`)!.global;
+  const heldPrototype = (name: string) => d.objects.find(({ id }) => id === `%${name}.prototype%`)?.global;
+  const prototype = (name: string): number => heldPrototype(name)!;
   const operands: RealmBufferOperands = {
     objectTypeIdx: d.objectTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
     bufferTypeIdx: buffers.carrier.typeIndex,
+    firstSlot: d.firstSlot,
     bytesTypeIdx: buffers.bytes.typeIndex,
     initializer: d.initializer,
-    prototypes: { arrayBuffer: prototype("ArrayBuffer"), dataView: prototype("DataView") },
+    prototypes: {
+      arrayBuffer: prototype("ArrayBuffer"),
+      dataView: prototype("DataView"),
+      sharedArrayBuffer: heldPrototype("SharedArrayBuffer"),
+    },
     boxNumber: d.boxNumber,
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
-    throwRangeError: realmRangeError(d, kernel),
+    throwRangeError: realmErrorThrow("RangeError")(d, kernel),
   };
   const fill = (handle: FunctionReservation | undefined, definition: { locals: LocalDef[]; body: Instr[] }) =>
     tx.fillFunction(handle!, definition);
-  for (const name of BUFFER_CONTRACTS) fill(buffers.contracts[name], BUFFER_BODIES[name](operands));
-  for (const { id, brand, slot } of gettersOf(["ArrayBuffer", "DataView", "TypedArray"]))
+  for (const name of [...BUFFER_CONTRACTS, ...SHARED_BUFFER_CONTRACTS])
+    if (buffers.contracts[name]) fill(buffers.contracts[name], BUFFER_BODIES[name](operands));
+  for (const { id, brand, slot } of gettersOf(["ArrayBuffer", "DataView", "TypedArray", "SharedArrayBuffer"]))
     if (slot !== "Symbol.toStringTag" && buffers.algorithms[id])
       fill(buffers.algorithms[id], buildBufferGetterDefinition(operands, brand, slot));
   const typed = buffers.typedArrays;
@@ -345,6 +358,7 @@ export function withTypedArrayAccessOf(
   return withTypedArrayAccess(
     {
       bufferTypeIdx: buffers.carrier.typeIndex,
+      firstSlot: buffers.firstSlot,
       key: buffers.contracts["js.object.typed-array-key"]!.handle,
       elementGet: typed.elementGet.handle,
       elementSet: buffers.contracts["js.object.typed-array-set"]!.handle,

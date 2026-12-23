@@ -4,7 +4,7 @@ title: "IR path: a proxy of a function is callable wherever a built-in takes or 
 status: done
 sprint: current
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 completed: 2026-12-22
 priority: high
 horizon: m
@@ -16,7 +16,7 @@ goal: ir-full-coverage
 parent: 7354
 assignee: ttraenkler/session-f
 depends_on: [8541]
-related: [7557, 8039, 8158, 8254, 8578]
+related: [7557, 8039, 8158, 8254, 8398, 8578]
 # 2026-12-22 (#8602): +2 lines. The one fill of ToPropertyDescriptor names the realm's callable test for proxies.
 loc-budget-allow:
   - src/backend/wasmgc/resources/native-source-objects.ts
@@ -114,4 +114,5 @@ the wrong [[Prototype]]. `bind` now asks first and links a function. A trap that
 function is a named abort: the realm links a function to a function only. The bound function of a generator function still
 has %Function.prototype%, as before. In a program with `Proxy` or a derived class `bind` grows by 1,769 bytes; without
 either it is the same. A proxy as the newTarget of an ordinary constructor (`Reflect.construct` in a `construct` trap) is
-a TypeError on the base too: issue 8645.
+a TypeError on the base too: issue 8645. The 116 test262 files of the function, proxy, Reflect and class directories that use `bind` have the same
+verdicts before and after (64 pass).

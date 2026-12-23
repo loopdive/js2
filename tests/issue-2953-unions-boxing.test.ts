@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { BackendEmitter } from "../src/ir/backend/emitter.js";
 import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import {
   asBlockId,
   asValueId,
@@ -17,6 +17,7 @@ import {
 } from "../src/ir/index.js";
 import type { Instr, ValType } from "../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import type { LoweredInstr } from "../src/wasm/model/neutral-instructions.js";
 
 const irIdentities = createTestIrFunctionIdentityFactory("issue-2953-unions-boxing");
 
@@ -48,7 +49,7 @@ function lowerSingleInstr(
   paramType: IrType,
   resultType: IrType,
   instr: IrFunction["blocks"][number]["instrs"][number],
-  emitter?: BackendEmitter<Instr[]>,
+  emitter?: BackendEmitter<LoweredInstr[]>,
 ): Instr[] {
   const result = asValueId(1);
   const fn: IrFunction = {
@@ -129,14 +130,14 @@ describe("#2953 union lowering WasmGC byte identity", () => {
       tagFieldIdx: 1,
       valFieldIdx: 0,
     };
-    const out: Instr[] = [];
+    const out: LoweredInstr[] = [];
 
-    new WasmGcEmitter().emitBox(reverseLayout, { kind: "f64" }, [{ op: "local.get", index: 0 }], out);
+    new NeutralEmitter().emitBox(reverseLayout, { kind: "f64" }, [{ op: "local.get", index: 0 }], out);
 
     expect(out).toEqual([
       { op: "local.get", index: 0 },
       { op: "i32.const", value: UNION_TAG_F64 },
-      { op: "struct.new", typeIdx: unionLayout.typeIdx },
+      { op: "record.new", type: unionLayout.typeIdx },
     ]);
   });
 

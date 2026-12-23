@@ -63446,6 +63446,159 @@
       },
       "compilerPath": "prepared-ir",
       "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-22T11:06:55.520Z",
+      "sourceRevision": "e6d4c5baa022db38061637ab6cb5f1abb1e06a2c",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 350044.0488044469,
+            "dynamic": 0.19909638118272768
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1787442367744888,
+            "dynamic": 0.1699268474876034
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-22T21:44:19.094Z",
+      "sourceRevision": "83bb6e410956408f699f71b94a4ae82d3793b78f",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 343233.64069037983,
+            "dynamic": 0.19717398354936067
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1909487738970585,
+            "dynamic": 0.18657042082913686
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-23T01:06:45.909Z",
+      "sourceRevision": "9279fe2aea25447010f7af531a3aca54b5275c8d",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 246522.95946294474,
+            "dynamic": 0.14938073652337266
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14092792461801298,
+            "dynamic": 0.17119030269350397
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-23T04:05:12.206Z",
+      "sourceRevision": "583772d32263ddf78f3682df054bf86ba749dde0",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 175416.47582533892,
+            "dynamic": 0.1605072451602351
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.13117023539613684,
+            "dynamic": 0.17332709964010332
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-23T07:29:39.543Z",
+      "sourceRevision": "4f97e225d2fd29ff23a2e14daab1835776ffd39e",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 398641.8191135324,
+            "dynamic": 0.1745391100968929
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14413287945055395,
+            "dynamic": 0.1686212257553553
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-23T07:31:30.528Z",
+      "sourceRevision": "d92547eaee95b85d62a79b9cbfa6ab58a93691c0",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-23T09:27:56.881Z",
+      "sourceRevision": "3d4df07838465abcaf75f31f31a2c14f431aef88",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 404984.80534155975,
+            "dynamic": 0.18684739852258914
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14045262988140833,
+            "dynamic": 0.17934655377869535
+          }
+        }
+      }
     }
   ]
 }

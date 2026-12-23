@@ -7,7 +7,7 @@ import { compile, type CompileResult, type IrObservedOutcome } from "../src/inde
 import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
 import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
@@ -219,7 +219,7 @@ describe("#5130 exact ambient binary Math.min/max IR ownership", () => {
         policy: { target: "standalone", backend: "wasmgc" },
       });
       if (!prepared) throw new Error("expected a non-empty runtime manifest");
-      const wasmgc = lowerIrFunctionToWasm(prepared.functions[0]!, minimalResolver(), new WasmGcEmitter()).func;
+      const wasmgc = lowerIrFunctionToWasm(prepared.functions[0]!, minimalResolver(), new NeutralEmitter()).func;
       const linear = lowerIrFunctionToWasm(prepared.functions[0]!, minimalResolver(), new LinearEmitter()).func;
       expect(linear.body).toEqual(wasmgc.body);
       const body = JSON.stringify(wasmgc.body);
