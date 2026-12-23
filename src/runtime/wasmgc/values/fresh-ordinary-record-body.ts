@@ -13,12 +13,13 @@ import { OBJECT_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
-type Lookup = {
+/** Where the own properties of ordinary objects are found. */
+export type OrdinaryLookup = {
   readonly objectType: TypeHandle;
   readonly findOwn: FuncHandle;
   readonly stringWrapperType?: TypeHandle;
 };
-type Bindings = Lookup & {
+type Bindings = OrdinaryLookup & {
   readonly mapType: TypeHandle;
   readonly entryType: TypeHandle;
 };
@@ -30,12 +31,16 @@ const get = (index: number): PlainInstr => ({ op: "local.get", index });
 const set = (index: number): PlainInstr => ({ op: "local.set", index });
 const num = (value: number): PlainInstr => ({ op: "i32.const", value });
 const failIf: NeutralInstr = { op: "if", blockType: empty, then: [num(0), { op: "return" }] };
-const field = (d: Lookup, receiver: number, fieldIdx: number): NeutralInstr[] => [
+const field = (d: OrdinaryLookup, receiver: number, fieldIdx: number): NeutralInstr[] => [
   get(receiver),
   { op: "record.get", type: d.objectType, field: fieldIdx },
 ];
 
-function guardOrdinaryObject(d: Lookup, receiver: number): NeutralInstr[] {
+/**
+ * Answer 0 unless the receiver's table holds all its own properties: a String object has more, and the realm resolves
+ * the properties of its own objects on demand.
+ */
+export function guardOrdinaryObject(d: OrdinaryLookup, receiver: number): NeutralInstr[] {
   return [
     ...(d.stringWrapperType === undefined
       ? []
@@ -49,7 +54,7 @@ function guardOrdinaryObject(d: Lookup, receiver: number): NeutralInstr[] {
 
 /** Every prototype must explicitly hold none of the keys. A partial/exotic walk declines before changing the receiver. */
 export function guardRecordPrototypes(
-  d: Lookup,
+  d: OrdinaryLookup,
   keys: readonly number[],
   locals: { object: number; cursor: number; next: number; depth: number },
   probe?: { map: number; checkAt: (index: number, fullLookup: NeutralInstr[]) => NeutralInstr[] },

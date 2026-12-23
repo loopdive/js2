@@ -4854,36 +4854,30 @@ function bindLocalName(
  */
 function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst: boolean, cx: LowerCtx): void {
   const isLexical = (d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
-  if (
+  const home = cx.moduleBindings?.get(name);
+  const isDynamicLet =
     isLexical &&
     !isConst &&
     !d.type &&
-    !cx.moduleBindings?.has(name) &&
-    d.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
-    functionObjects.onPreparedDynamicLane(cx.resolver)
-  ) {
+    !!(d.getSourceFile().flags & ts.NodeFlags.JavaScriptFile) &&
+    functionObjects.onPreparedDynamicLane(cx.resolver);
+  if (isDynamicLet && !home) {
     // BindingInitialization of a lexical declaration without an initializer uses undefined at this statement.
     bindLocalName(d, name, cx.builder.emitDynUndefined(), false, cx);
     return;
   }
-  const home = cx.moduleBindings?.get(name);
   if (
-    isLexical &&
-    !isConst &&
-    !d.type &&
+    isDynamicLet &&
     home?.tdzGlobalRef &&
     home.type.kind === "dynamic" &&
     ts.isVariableStatement(d.parent.parent) &&
-    ts.isSourceFile(d.parent.parent.parent) &&
-    !ts.isExternalModule(d.getSourceFile()) &&
-    d.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
-    functionObjects.onPreparedDynamicLane(cx.resolver)
+    ts.isSourceFile(d.parent.parent.parent)
   ) {
     requireMatchingModuleBindingOwner(home, cx.ownerUnitId, cx.funcName);
     storeModuleBinding(name, home, cx.builder.emitDynUndefined(), cx);
     return;
   }
-  if (isConst || isLexical || d.type || cx.moduleBindings?.has(name)) {
+  if (isConst || isLexical || d.type || home) {
     demoteToLegacy(
       "body-shape-rejected",
       `ir/from-ast: Phase 1 requires an initializer for '${name}' in ${cx.funcName}`,
@@ -7563,10 +7557,7 @@ function lowerPreparedConversionCall(expr: ts.CallExpression, cx: LowerCtx): IrV
   if (cx.resolver?.preparedBooleanCall?.(expr) === true)
     return lowerRealmConversionCall(expr, functionObjectLoweringHost(cx), "Boolean");
   const named = cx.resolver?.preparedStringFunctionCall?.(expr);
-  if (named)
-    return lowerRealmStringFunctionCall(expr, functionObjectLoweringHost(cx), named, (value, operand) =>
-      toStringOfOperand(value, operand, cx),
-    );
+  if (named) return lowerRealmStringFunctionCall(expr, functionObjectLoweringHost(cx), named);
   if (cx.resolver?.preparedIsFiniteCall?.(expr))
     return finiteNumberTest(lowerPreparedNumberCall(expr, cx, NaN), cx.builder);
   return cx.resolver?.preparedIsNaNCall?.(expr) === true
@@ -7589,6 +7580,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
     lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
+    toStringOf: (value, source) => toStringOfOperand(value, source, cx),
   };
 }
 
@@ -8214,13 +8206,14 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
   const className = expr.expression.text;
   const read = classifyIdentifierRead(expr.expression, cx); // (#8403) a name nothing binds throws before its arguments
   if (read.kind === "unresolvable-read") return functionObjects.lowerUnresolvableRead(className, cx.builder);
-  // (#7106 S3a, S3c, #7354 C2) `new <a value>(args)` → `dyn.construct`: a dynamic local or module home
-  // (`bindingHoldsDynamic`), a self-guarded constructor's function-object plan, or (#8403) the global `undefined`.
+  // (#7106 S3a, S3c, #7354 C2) `new <a value>(args)` → `dyn.construct`: a dynamic or primitive binding, a self-guarded
+  // constructor's plan, or, where functions are objects, (#8831) any binding in scope and (#8403) the global `undefined`.
+  const bound = cx.scope.has(className);
   if (
     bindingHoldsDynamic(expr.expression, cx) ||
-    (cx.scope.get(className) === undefined && cx.topLevelFunctionValues?.get(expr.expression) !== undefined) ||
     bindingHoldsPrimitive(expr.expression, cx) ||
-    (read.kind === "global-undefined" && functionObjects.createsFunctionObjects(cx.resolver))
+    (!bound && cx.topLevelFunctionValues?.get(expr.expression) !== undefined) ||
+    ((bound || read.kind === "global-undefined") && functionObjects.createsFunctionObjects(cx.resolver))
   )
     return functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx));
   if (cx.resolver?.isDirectModuleBinding?.(expr.expression) === true) {
@@ -8325,9 +8318,8 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
     return cx.builder.emitExternNew(externInfo.className, args, externInfo.importPrefix);
   }
 
-  if (!shape) {
+  if (!shape)
     demoteToLegacy("unknown-class-construction", `ir/from-ast: unknown class "${className}" in ${cx.funcName}`);
-  }
   const argExprs = expr.arguments ?? [];
   if (argExprs.length !== shape.constructorParams.length) {
     demoteToLegacy(

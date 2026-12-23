@@ -35,7 +35,7 @@ does more for each of them than the test needs:
 | `comparable-carriers.ts` | new: the last pass of a closed module writes `eqref` for each `anyref`. A closed module makes each of its values itself, and all of those are `i31` or Wasm objects. It is the last pass because the earlier ones recognize the carrier by its kind `anyref` |
 | `type-identities.ts` | new: the check that a retyping does not merge two types that a cast or an indirect call tells apart. It was the end of `internalGcCarriers`; both retypings now ask it |
 | `internal-gc-carriers.ts` | loses that check; a property-read profile is named after the retyped module |
-| `record-site-access.ts` | `whenRecord` holds the test, the cast and the code for a record, for reads and writes. It replaces a negated test with a branch out of a block, and one nesting level goes |
+| `record-site-code.ts` | `whenRecord` holds the test, the cast and the code for a record, for reads and writes. It replaces a negated test with a branch out of a block, and one nesting level goes |
 
 Acceptance: values of every kind through one cold and one warm site agree with node; a program without a record site differs
 only in the retyped carrier; Acorn's self-parse is not slower. Code quality: no second copy of the identity check, no new

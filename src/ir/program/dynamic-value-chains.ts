@@ -30,7 +30,17 @@ import {
   typeErrorThen,
   whereInherits,
 } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, I32, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
+import {
+  BOOLEAN,
+  CARRIER,
+  F64,
+  I32,
+  STRING,
+  booleanConst,
+  carried,
+  numberConst,
+  statementIf,
+} from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
@@ -77,6 +87,22 @@ export const i32Const = (value: number, result: IrValueId): IrInstr => ({
   result,
   resultType: I32,
 });
+
+/** The instructions that test a value for an `i32` code, and the Boolean they answer. */
+export type CodeTest = (code: number) => { readonly instrs: IrInstr[]; readonly is: IrValueId };
+
+/** `arm` of the case whose code `test` holds, each case's arm guarded by its code; the last one unguarded. */
+export function byCode<K>(
+  cases: readonly (readonly [K, number])[],
+  test: CodeTest,
+  arm: (key: K) => IrInstr[],
+): IrInstr[] {
+  const [last, ...rest] = [...cases].reverse();
+  return rest.reduce<IrInstr[]>((otherwise, [key, code]) => {
+    const { instrs, is } = test(code);
+    return [...instrs, statementIf(is, arm(key), otherwise)];
+  }, arm(last![0]));
+}
 
 /**
  * (#7354 Str2-c) The kind each value of `fn` is proven to hold: a box to the dynamic value proves its operand's, (F1)
@@ -458,7 +484,8 @@ export function conversionBuilders(
   /**
    * The absent `toString` of an object where the realm's root holds none (`ToPrimitiveBuilders.rootToString`), in a
    * program whose objects may have another tag than "Object" or a chain that does not end at the root. (#7933, #7932,
-   * #8040) A keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator object's.
+   * #8040) A keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator object's;
+   * (#8848) an object of a program that holds Symbol may carry its own @@toStringTag.
    * (#8211) Where `setPrototypeOf` may run, the object's links say at run time whether the root's `toString` is its own.
    */
   const rootToString = (instr: IrInstr): ToPrimitiveBuilders["rootToString"] => {
@@ -472,6 +499,7 @@ export function conversionBuilders(
     const tagged =
       deletes ||
       argumentsObjects ||
+      admitted.includes("symbol") ||
       holdsRealmObject(program) ||
       TAGGED_FAMILIES.some((family) => holdsFamily(program, family));
     return tagged ? (object, r) => tag(object)(r) : undefined;

@@ -1,0 +1,16 @@
+typed export reads arguments.length exports: f:function
+  threw unreachable
+  abort bodies: [["f","a dynamic value flows into number without a conversion (ReturnStatement)"]]
+  wat mentions arguments helper: 
+untyped helper reads arguments, typed export calls it exports: f:function
+  threw unreachable
+  abort bodies: [["f","a dynamic value flows into number without a conversion (ReturnStatement)"]]
+  wat mentions arguments helper:   (global $__argc (mut i32) (i32.const -1)) |     (local $__argc i32)
+typed export reads +arguments.length exports: __module_init:function,f:function,box:global
+  threw unreachable
+  abort bodies: []
+  wat mentions arguments helper:   (global $__argc (mut i32) (i32.const -1)) |     (local $__argc i32)
+untyped helper reads arguments, typed export converts exports: __module_init:function,f:function,box:global
+  f(5) -> 7
+  abort bodies: []
+  wat mentions arguments helper:   (global $__argc (mut i32) (i32.const -1)) |     (local $__argc i32) |   (func $__closure_publish_argc (param i32)

@@ -29,7 +29,7 @@ export interface ReceiverReadTargets {
 export interface NativeReceiverSlots {
   readonly records?: {
     readonly create: number;
-    readonly fresh: number;
+    readonly fresh?: number;
     /** What makes a new closure a source function object. */
     readonly initFunctions: readonly number[];
     readonly prototypeKey: number;

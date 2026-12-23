@@ -15,5 +15,5 @@ node scripts/pr-file-overlap.mjs --issue <id>       # paths named in the issue's
 
 The check is advisory and also runs inside `scripts/pre-dispatch-gate.mjs` (a
 FILE OVERLAP caution) and at the end of the pre-push hook. Settle an overlap with
-the other lane on the standing coordination PR #7526. There is nothing to add here
+the other lane on the standing coordination PR #8775. There is nothing to add here
 and nothing to remove.
