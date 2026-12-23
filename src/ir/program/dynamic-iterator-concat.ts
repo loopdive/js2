@@ -6,11 +6,11 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { createArrayIterator } from "./dynamic-array-iterators.js";
 import { appendAt, elementAt, emptyArray } from "./dynamic-array-like.js";
 import { iterationByMethod, iteratorMethod, type Iterated } from "./dynamic-for-of.js";
 import { INDEX, callArguments, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { helperObject, pairOf, type HelperStep } from "./dynamic-iterator-helper-object.js";
-import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { recordOf } from "./dynamic-iterator-protocol.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -70,7 +70,7 @@ function openIterator(
 ): IrInstr[] {
   // An array's or a TypedArray's default iterator has no record: it is made here.
   const opened: Iterated = (_values, _family, read) =>
-    pairOf(b, read?.() ?? recordOf(b, (r) => createIteratorObject(b, "Array", iterable, "values", r)));
+    pairOf(b, read?.() ?? recordOf(b, (r) => createArrayIterator(b, iterable, "values", r)));
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
     iterationByMethod(b, instr, iterable, kind, CONCAT, opened, method)(r);
   return b.kindChain(instr, iterable, result, arm, b.kinds.kindsOf(iterable).filter(isIterable), CARRIER);

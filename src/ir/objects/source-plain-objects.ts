@@ -29,7 +29,7 @@ import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import {
-  holdsIteratorObjects,
+  holdsIteratorFamily,
   holdsRegExpExec,
   namesUnheldSymbol,
   type ProgramObjects,
@@ -516,7 +516,8 @@ export function programObjects(
   if (iteratesString) realmFamilies.add("stringIterator");
   const holdsIterators = iteratorKey || namesArrayIterationKind || holdsNamedIterators(realmFamilies, methodValues);
   const mayHoldStringObjects = wrappers.has("String");
-  if (holdsIterators) holdLazyIterators(realmFamilies, lazyIteratorNames, mayHoldStringObjects);
+  const readsConstructor = memberNames.has("constructor") || computedRead || readsDescriptors;
+  if (holdsIterators && readsConstructor) holdLazyIterators(realmFamilies, lazyIteratorNames, mayHoldStringObjects);
   if (callsStringMethods || iteratesString) {
     wrappers.add("String");
     realmFamilies.add("wrapper");
@@ -561,10 +562,10 @@ const holdsNamedIterators = (families: ReadonlySet<RealmFamily>, methodValues: R
 
 /**
  * (#8361) Iterator.concat makes an iterator over objects, which an array answers with an array iterator and a String
- * object with a string iterator.
+ * object with a string iterator. The one way to it is %IteratorPrototype%'s `constructor`.
  */
 function holdLazyIterators(realmFamilies: Set<RealmFamily>, names: ReadonlySet<string>, stringObjects: boolean): void {
-  if (names.size === 0 || !(realmFamilies.has("generator") || holdsIteratorObjects(realmFamilies))) return;
+  if (names.size === 0 || !holdsIteratorFamily(realmFamilies)) return;
   realmFamilies.add("lazyIterator").add("array").add("arrayIterator");
   if (stringObjects) realmFamilies.add("stringIterator");
 }

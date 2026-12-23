@@ -54,14 +54,23 @@ features. The run on this branch is under "Result".
 4. `dynamic-iterator-helper-object.ts` (new): the state of a helper object, « inner, source », and its creation. `source`
    belongs to the kind, and the core does not look into it.
 5. `dynamic-lazy-iterators.ts` (new): %IteratorHelperPrototype%'s `next` and `return`. `next` runs the inner iterator until it
-   is done, then asks the kind's row in `PULLS` for more. #8371 adds a row per helper.
+   is done, then asks the kind's row in `PULLS` for more.
 6. `dynamic-iterator-concat.ts` (new): the check of the arguments, and `concat`'s row: open the next iterable.
 7. `dynamic-for-of.ts`: `iteratorMethodOf` reads @@iterator and iterates at once. `concat` reads it at the call and calls it
    in `next`, so the read becomes `iteratorMethod`, which `iteratorMethodOf` uses.
 
 **When it is held.** A program holds helper objects where it holds iterators and reads a member `concat` that the checker
-does not find declared by another type (an Array's, a String's). Otherwise every `x.concat(…)` would bring them in.
+does not find declared by another type (an Array's, a String's), and can read a `constructor`: by name, by a computed
+key or from a descriptor. Otherwise every `x.concat(…)` would bring them in. A read of `concat` the source does not
+spell (`var { concat } = I`, a computed key) aborts by name.
+
+**What #8371 has to add for its helpers.** `map`, `filter`, `take`, `drop` and `flatMap` hold an underlying iterator, which
+`concat` does not. They need more than a row in `PULLS`: a `return` that closes the underlying iterator too (and closes it
+where flatMap's inner one throws), a state for « not started », where `return` completes the object before it closes, a
+start count for `take` and `drop`, and their functions on %IteratorPrototype% instead of %Iterator%. None of it has a user
+here, so it comes with them.
 
 **Acceptance.** Correctness: the 21 files pass; order, laziness, closing and re-entrancy agree with the specification;
 nothing is lost under `built-ins/Iterator` and in the iterator tests. Quality: no copy of the @@iterator lookup, the
-protocol steps or the iterator carrier; each new module has one concern; #8371 can add its helpers as rows.
+protocol steps or the iterator carrier; each new module has one concern; no program without `concat` on an iterator grows
+by more than the getters.

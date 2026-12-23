@@ -268,6 +268,23 @@ export function iteratorStep(
   ];
 }
 
+/** {@link iteratorStep}, then `proceeds` with the `value` of its answer, or `ends` where the iterator is done. */
+export function iteratorStepValue(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  record: IteratorRecord,
+  proceeds: (value: IrValueId) => IrInstr[],
+  ends: IrInstr[] = [],
+): IrInstr[] {
+  const [answer, proceed, value] = [b.fresh(), b.fresh(), b.fresh()];
+  const read = getNamed(b, answer, "value", value);
+  return [
+    ...iteratorStep(b, instr, what, record, answer, proceed),
+    statementIf(proceed, [...read.instrs, read.get, ...proceeds(value)], ends),
+  ];
+}
+
 /**
  * `step` of each value `record` yields (§7.4.10 IteratorStepValue in a loop): the loop ends where {@link iteratorStep}
  * does not proceed, else `step` runs on Get(answer, "value"). What `step` throws closes the iterator

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8361) %IteratorHelperPrototype%'s `next` and `return` (§27.1.2.1) in the dynamic-value legalization, over the state
- * `dynamic-iterator-helper-object.ts` keeps. Both run every kind of helper object; what one kind does where it has no
- * inner iterator is its row of {@link PULLS}.
+ * `dynamic-iterator-helper-object.ts` keeps. What a kind does where it has no inner iterator is its row of {@link PULLS}.
+ * `return` closes the inner iterator only: a kind that holds another one open needs a row of its own there.
  */
 import type { LazyIteratorMethod } from "../../runtime/contracts/iterator-objects.js";
 import { HELPER_OBJECT_KINDS, type HelperObjectKind } from "../../shared/contracts/iterator-members.js";
@@ -14,11 +14,11 @@ import { iterResult } from "./dynamic-generators.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { openNext } from "./dynamic-iterator-concat.js";
 import { recordIn, type HelperStep } from "./dynamic-iterator-helper-object.js";
-import { exhausted } from "./dynamic-iterator-objects.js";
-import { closeIterator, closingOnThrow, iteratorStep } from "./dynamic-iterator-protocol.js";
+import { advanceIterator, exhausted } from "./dynamic-iterator-objects.js";
+import { closeIterator, closingOnThrow, iteratorStepValue } from "./dynamic-iterator-protocol.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentOf, getNamed, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
-import { i32Const, type Arm } from "./dynamic-value-chains.js";
+import { argumentOf, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
+import { byCode, i32Const, type Arm, type CodeTest } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, nullConst, statementIf } from "./dynamic-value-types.js";
 
 /** What a helper object of each kind does with its `source` where it has no inner iterator. */
@@ -29,11 +29,15 @@ const PULLS: Readonly<Record<HelperObjectKind, (step: HelperStep, source: IrValu
 /** The {@link PULLS} row of the kind the selector `kind` names; the last one unguarded. */
 function pull(step: HelperStep, kind: IrValueId, source: IrValueId): IrInstr[] {
   const { b } = step;
-  const [last, ...rest] = HELPER_OBJECT_KINDS.map((name) => PULLS[name](step, source));
-  return rest.reduce((otherwise, steps, index) => {
+  const test: CodeTest = (value) => {
     const [code, is] = [b.fresh(), b.fresh()];
-    return [i32Const(index + 1, code), booleanOf("i32.eq", kind, code, is), statementIf(is, steps, otherwise)];
-  }, last!);
+    return { instrs: [i32Const(value, code), booleanOf("i32.eq", kind, code, is)], is };
+  };
+  return byCode(
+    HELPER_OBJECT_KINDS.map((name, selector) => [name, selector] as const),
+    test,
+    (name) => PULLS[name](step, source),
+  );
 }
 
 /** `then` where `inner` is a record. */
@@ -44,22 +48,14 @@ function whereOpen(b: ObjectStaticBuilders, instr: IrInstr, inner: IrValueId, th
 
 /** The next value of the inner iterator, if there is one; it is dropped once it is done. */
 function innerStep({ b, instr, inner, settle }: HelperStep, what: string): IrInstr[] {
-  const [held, answer, proceed, value, none] = Array.from({ length: 5 }, b.fresh);
+  const [held, none] = [b.fresh(), b.fresh()];
   const { instrs, record } = recordIn(b, held);
-  const read = getNamed(b, answer, "value", value);
+  const drop = [nullConst(none), writeSlot(inner, none)];
   return [
     readSlot(inner, held, CARRIER),
-    ...whereOpen(b, instr, held, [
-      ...instrs,
-      ...iteratorStep(b, instr, what, record, answer, proceed),
-      statementIf(proceed, [...read.instrs, read.get, ...settle(value)], [nullConst(none), writeSlot(inner, none)]),
-    ]),
+    ...whereOpen(b, instr, held, [...instrs, ...iteratorStepValue(b, instr, what, record, settle, drop)]),
   ];
 }
-
-/** The object slot `state` and the index slot `count` of the helper object `receiver` written. */
-const advance = (receiver: IrValueId, state: IrValueId, count: IrValueId): IrInstr =>
-  realmCall("js.object.iterator-advance", [receiver, state, count]);
 
 /** What a run of a suspended helper object holds: its state's parts, and the writes that move it on. */
 interface Resumed {
@@ -70,48 +66,58 @@ interface Resumed {
   readonly complete: IrInstr;
 }
 
+/** What a method of a helper object does once it executes, and its answer. */
+type Run = (resumed: Resumed, what: string) => { readonly steps: IrInstr[]; readonly answer: Arm };
+
+/** `run` over the helper object `receiver`, suspended in `state`: it executes, and is completed where `run` throws. */
+function resume(
+  b: ObjectStaticBuilders,
+  { instr, receiver }: BuiltinCall,
+  what: string,
+  state: IrValueId,
+  run: Run,
+): Arm {
+  return (r) => {
+    const [inner, source] = [argumentOf(b, state, 0), argumentOf(b, state, 1)];
+    const [count, executes, completed] = [b.fresh(), b.fresh(), b.fresh()];
+    const complete = advanceIterator(receiver, completed, count);
+    const suspend = (held: IrValueId, following: IrValueId): IrInstr[] => {
+      const next = b.fresh();
+      return [...vectorOf(b, [held, source.value], next), advanceIterator(receiver, next, following)];
+    };
+    const { steps, answer } = run({ inner: inner.value, source: source.value, count, suspend, complete }, what);
+    return [
+      ...inner.instrs,
+      ...source.instrs,
+      b.intrinsic(instr, "js.value.undefined", [], executes),
+      nullConst(completed),
+      realmCall("js.object.iterator-index", [receiver], count),
+      advanceIterator(receiver, executes, count),
+      closingOnThrow(b, what, [complete], steps),
+      ...answer(r),
+    ];
+  };
+}
+
 /**
  * The method `name` of a helper object on `call`'s receiver: a completed one answers the done result, one that executes
- * the TypeError, and a suspended one `run`, which executes, and completes it where it throws.
+ * the TypeError, and a suspended one `run`.
  */
 function helperMethod(
   b: ObjectStaticBuilders,
   call: BuiltinCall,
   name: LazyIteratorMethod,
-  run: (resumed: Resumed, what: string) => { readonly steps: IrInstr[]; readonly answer: Arm },
+  run: Run,
   result: IrValueId,
 ): IrInstr[] {
   const { instr, receiver } = call;
   const { brand, tag } = LAZY_ITERATOR_OBJECTS.helper;
-  const what = `${tag} ${name}`;
-  const resume =
-    (state: IrValueId): Arm =>
-    (r) => {
-      const [inner, source] = [argumentOf(b, state, 0), argumentOf(b, state, 1)];
-      const [count, executes, completed] = [b.fresh(), b.fresh(), b.fresh()];
-      const complete = advance(receiver, completed, count);
-      const suspend = (held: IrValueId, following: IrValueId): IrInstr[] => {
-        const next = b.fresh();
-        return [...vectorOf(b, [held, source.value], next), advance(receiver, next, following)];
-      };
-      const resumed = { inner: inner.value, source: source.value, count, suspend, complete };
-      const { steps, answer } = run(resumed, what);
-      return [
-        ...inner.instrs,
-        ...source.instrs,
-        b.intrinsic(instr, "js.value.undefined", [], executes),
-        nullConst(completed),
-        realmCall("js.object.iterator-index", [receiver], count),
-        advance(receiver, executes, count),
-        closingOnThrow(b, what, [complete], steps),
-        ...answer(r),
-      ];
-    };
   const whole: Arm = (r) => {
     const [state, completed, executing] = [b.fresh(), b.fresh(), b.fresh()];
+    const running: Arm = (s) => typeErrorAnswer(b, instr, `${tag} is already running`, s);
     const active: Arm = (s) => [
       ...b.anyKind(instr, ["undefined"], state, executing),
-      b.branch(executing, (t) => typeErrorAnswer(b, instr, `${tag} is already running`, t), resume(state), s, CARRIER),
+      b.branch(executing, running, resume(b, call, `${tag} ${name}`, state, run), s, CARRIER),
     ];
     return [
       realmCall("js.object.iterator-object", [receiver], state),

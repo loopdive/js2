@@ -132,6 +132,12 @@ ${body}`),
   it.each([
     ["an Array's concat", "[1].concat([2]);", "[1].slice(1);", 2_000],
     ["a String's concat", '"a".concat("b");', '"a".indexOf("b");', 1_000],
+    [
+      "a concat of a value of unknown type",
+      "function f(x) { return x.concat(1); } f([1]);",
+      "function f(x) { return x.slice(1); } f([1]);",
+      4_000,
+    ],
   ])(
     "%s brings no lazy iterator into a program that iterates a generator",
     async (_, uses, without, most) => {

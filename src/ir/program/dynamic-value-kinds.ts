@@ -334,9 +334,9 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("intl") ||
   objects.realmFamilies.has("lazyIterator");
 
-/** Whether `families` hold iterator objects of any kind. */
-export const holdsIteratorObjects = (families: ReadonlySet<RealmFamily>): boolean =>
-  Object.values(ITERATOR_OBJECT_FAMILIES).some((family) => families.has(family));
+/** Whether `families` hold generator objects, or iterator objects of any kind. */
+export const holdsIteratorFamily = (families: ReadonlySet<RealmFamily>): boolean =>
+  families.has("generator") || Object.values(ITERATOR_OBJECT_FAMILIES).some((family) => families.has(family));
 
 /**
  * (#8109) Whether a value of the program may be iterated other than by the default array iterator: it spells
@@ -349,9 +349,8 @@ export const iteratesByProtocol = (
 ): boolean =>
   objects.namesSymbol ||
   objects.iteratorKey === true ||
-  objects.realmFamilies.has("generator") ||
   objects.realmFamilies.has("typedArray") ||
-  holdsIteratorObjects(objects.realmFamilies);
+  holdsIteratorFamily(objects.realmFamilies);
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
@@ -412,7 +411,7 @@ export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): 
   (family === "error" && program.catches) || program.objects.realmFamilies.has(family);
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
-  holdsFamily(program, "generator") || holdsIteratorObjects(program.objects.realmFamilies);
+  holdsIteratorFamily(program.objects.realmFamilies);
 /**
  * (#8361) Whether a call of the program may reach %IteratorPrototype%'s own functions: it holds the object, and not only
  * for the iterators the realm makes and drops itself (`new Set([1])`).
