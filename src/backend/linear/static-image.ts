@@ -23,7 +23,8 @@ export interface Constant {
   readonly type: ValType;
   readonly value: number | bigint;
 }
-/** Address zero is null. */
+/** Address zero is null. The three words behind it are the block of the region of a call from the host (#8531). */
+export const CALL_REGION = 4;
 const FIRST_ADDRESS = 16;
 
 export class StaticImage {
