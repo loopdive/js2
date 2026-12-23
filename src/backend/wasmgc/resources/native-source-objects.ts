@@ -190,7 +190,7 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
-import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
+import { PROXY_ROWS, proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -351,6 +351,7 @@ function objectStaticOperands(
   return {
     objectTypeIdx: layouts.object.typeIndex,
     errorTypeIdx: errors.type.typeIndex,
+    ...proxyOperand(tx, dependencies),
     anyValueTypeIdx: values.types.anyValue.typeIndex,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
     match: k.match.handle,
@@ -1346,6 +1347,7 @@ const ROWS = {
   },
   "js.object.own-names": ownKeyListRow("js.object.own-names"),
   "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
+  "js.object.own-symbols": ownKeyListRow("js.object.own-symbols"),
   "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
   "js.object.for-in-keys": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
