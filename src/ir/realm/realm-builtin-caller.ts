@@ -12,15 +12,20 @@ import { IR_CLOSURE_INSTALL_BUILTIN_CALLER } from "../core/closure-invocation-ca
 import { irDynamic, type IrClosureSignature } from "../nodes.js";
 import type { FunctionValueHost } from "../functions/function-declaration-values.js";
 import { liftHelperFunction } from "../functions/lifted-helper-function.js";
-import { REALM_BUILTIN_CALL_HELPER } from "../program/dynamic-realm-calls.js";
+import { BUILTIN_CALL_PARAMETERS, REALM_BUILTIN_CALL_HELPER } from "../program/dynamic-realm-calls.js";
 
 const DYNAMIC = irDynamic();
-const PARAMETERS = ["callee", "receiver", "args"] as const;
 
 /** The caller's closure, installed into the realm. */
 export function emitRealmBuiltinCaller(cx: FunctionValueHost): void {
-  const signature: IrClosureSignature = { params: PARAMETERS.map(() => DYNAMIC), returnType: DYNAMIC };
-  const caller = liftHelperFunction(cx, "__realm_builtin_caller", REALM_BUILTIN_CALL_HELPER, PARAMETERS, signature);
+  const signature: IrClosureSignature = { params: BUILTIN_CALL_PARAMETERS.map(() => DYNAMIC), returnType: DYNAMIC };
+  const caller = liftHelperFunction(
+    cx,
+    "__realm_builtin_caller",
+    REALM_BUILTIN_CALL_HELPER,
+    BUILTIN_CALL_PARAMETERS,
+    signature,
+  );
   const closure = cx.builder.emitClosureNew(caller, signature, [], []);
   const callable = cx.builder.emitCoerceToExternref(cx.builder.emitCallablePack(closure, signature));
   cx.builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_INSTALL_BUILTIN_CALLER), [callable], null);
