@@ -17,6 +17,7 @@ import {
 } from "../program/builtin-prototype-keys.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
+import { countedArguments } from "./counted-arguments.js";
 import { isSyncGeneratorFunction } from "../async/generator-selection.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -298,16 +299,17 @@ export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
 /**
  * (#7354 C2, #8383) Whether a call of a local closure binding is the dispatcher's, not the closure's direct call: where
  * a closure may read a receiver, which only the dispatcher installs, and on the Prepared lane with more arguments than
- * the signature has parameters, which only the dispatcher hands on as extras (a rest parameter's, `arguments`').
+ * the signature has parameters, which only the dispatcher hands on as extras (a rest parameter's, `arguments`'), or
+ * (#8532) a count only run time knows.
  */
 export function callsThroughDispatcher(
   call: ts.CallExpression,
   signature: IrClosureSignature,
   resolver: (NonNullable<LaneResolver> & { closuresBindReceivers?(): boolean }) | undefined,
 ): boolean {
+  const count = countedArguments(call.arguments)?.length ?? Infinity;
   return (
-    resolver?.closuresBindReceivers?.() === true ||
-    (call.arguments.length > signature.params.length && onPreparedDynamicLane(resolver))
+    resolver?.closuresBindReceivers?.() === true || (count > signature.params.length && onPreparedDynamicLane(resolver))
   );
 }
 
@@ -548,6 +550,20 @@ export function lowerDynamicInstanceOf(expr: ts.BinaryExpression, cx: FunctionOb
   return cx.builder.emitDynInstanceOf(value, target);
 }
 
+/** The [[Get]] of `access` on `receiver`, a dynamic value already evaluated; an element access's key runs after it. */
+export function dynamicMemberRead(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  receiver: IrValueId,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  return ts.isPropertyAccessExpression(access)
+    ? namedMemberRead(cx.builder, receiver, access.name.text)
+    : cx.builder.emitDynMemberGet(
+        receiver,
+        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
+      );
+}
+
 export function lowerFunctionObjectMemberCall(
   expr: ts.CallExpression,
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
@@ -577,12 +593,7 @@ export function lowerDynamicMemberCall(
   );
   const value = lowerReceiver();
   const receiver = createsFunctionObjects(cx) ? functionObjectDynamicValue(value, access.expression, cx) : value;
-  const callee = ts.isPropertyAccessExpression(access)
-    ? namedMemberRead(cx.builder, receiver, access.name.text)
-    : cx.builder.emitDynMemberGet(
-        receiver,
-        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
-      );
+  const callee = dynamicMemberRead(access, receiver, cx);
   if (!createsFunctionObjects(cx))
     return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
   const plan = planRegExpLineTerminatorRange(expr);
@@ -851,7 +862,7 @@ function applyDynamicCallee(
  * extra ones by the callee's arity, and throws its catchable TypeError for a value that is not a source closure. Its
  * result is a dynamic value whose kind only the callee knows.
  */
-function nativeClosureCall(
+export function nativeClosureCall(
   callee: IrValueId,
   receiver: IrValueId,
   argumentSources: readonly ts.Expression[],

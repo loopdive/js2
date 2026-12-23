@@ -17,21 +17,24 @@
  * stores typed, while one left typed only lets from-ast refuse a mismatched store by name.
  *
  * The questions are mutually recursive (a home depends on the values stored in it, a result on the values
- * returned). Each answer is computed once per program. A question met again while it is being answered counts
- * as dynamic, which only ever moves a value into the carrier, never out of it. The exceptions are a top-level `var`'s
- * own direct read inside the values it stores (`x = x + 1`: if every other value is typed, so is that one), a
- * function's result inside the local that asks for it (`t += f(n - 1)` in `f`) and the locals answered together (`source-dynamic-locals.ts`).
+ * returned), so they are answered together (`leastFixpointOfQuestions`): bindings that only store each other's numbers
+ * (`t = a + b; a = b; b = t`), and functions that only return each other's, are typed, and a dynamic value that
+ * enters such a cycle anywhere widens all of it.
  */
-import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
+import type { TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { hasCountedArguments, hasSpreadArgument } from "../functions/counted-arguments.js";
 import { isAmbientThis } from "../functions/this-binding.js";
-import { preparedBindingRewritten, scriptVarWrites } from "../modules/module-binding-script-var.js";
+import { callReadsBinding, scriptVarWrites } from "../modules/module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
-import { heterogeneousAssignmentRetypesModuleBinding } from "../modules/heterogeneous-module-bindings.js";
+import {
+  heterogeneousAssignmentRetypesModuleBinding,
+  storeRetypesPrimitive,
+} from "../modules/heterogeneous-module-bindings.js";
 import { yieldsRight } from "../analysis/carrier-expression.js";
+import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
 import { isModuleInitGlobalDeclaration } from "../modules/module-init-vars.js";
 import type {
@@ -62,6 +65,8 @@ export interface SourceDynamicProvenance {
   readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">>;
   /** The value of `expression` may be the dynamic value. */
   readonly carries: Carries;
+  /** What the function of `expression` shows of its value is that from-ast lowers it as the dynamic value. */
+  readonly lowersDynamic: Carries;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
   readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
 }
@@ -84,26 +89,6 @@ export function sourceDynamicProvenance(
   parameterIsDynamic: (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
   const any = checker.getAnyType();
-  const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
-  const results = new Map<ts.FunctionDeclaration, boolean | undefined>();
-  // The top-level `var` whose own stores are being answered.
-  let ownStores: ts.VariableDeclaration | undefined;
-  const answeringOwnStores = <V>(declaration: ts.VariableDeclaration | undefined, answer: () => V): V => {
-    const outer = ownStores;
-    ownStores = declaration;
-    try {
-      return answer();
-    } finally {
-      ownStores = outer;
-    }
-  };
-  const once = <K, V>(memo: Map<K, V>, key: K, pending: V, answer: () => V): V => {
-    if (memo.has(key)) return memo.get(key)!;
-    memo.set(key, pending);
-    const value = answeringOwnStores(undefined, answer);
-    memo.set(key, value);
-    return value;
-  };
   // Fail-closed: only a ToNumeric update (`++`, `-=`) is known to store a number; an element, a property or a key
   // read out of a value may be anything, which a store answered in its function does not count. (#8113) An assignment
   // pattern or a for-of head stores the dynamic value it reads, also out of a literal source; (#8135) so does a store
@@ -122,10 +107,7 @@ export function sourceDynamicProvenance(
         annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text))
     )
       return true;
-    return answeringOwnStores(
-      declaration,
-      () => scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true,
-    );
+    return scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true;
   };
   const classify = irOwnedScriptVarHome(
     checker,
@@ -134,29 +116,36 @@ export function sourceDynamicProvenance(
     dynamicCarrier ? storesCarry : undefined,
     entrySource,
   );
-  const bindingHome = (declaration: IrModuleBindingDeclaration) =>
-    once(homes, declaration, "dynamic", () => classify(declaration));
+  const solved = leastFixpointOfQuestions();
   const locals = sourceDynamicLocals(
     checker,
-    oracle ?? checkerOracleOf(checker),
     dynamicCarrier,
+    solved,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
+    (initializer, write) => storeRetypesPrimitive(oracle ?? checker, initializer, write),
   );
-  // from-ast is the authority on a local's first value: an unannotated local it does not widen holds the dynamic
-  // value exactly when that value may be it; one without an initializer (a catch binding too) starts as `undefined`.
-  const beliefs = new Map<ts.VariableDeclaration, boolean>();
-  const localCarries = (declaration: ts.VariableDeclaration): boolean =>
-    once(
-      beliefs,
-      declaration,
-      true,
-      () =>
-        syntacticAnnotation(declaration) === undefined &&
-        (locals.storage(declaration).carrier ||
-          declaration.initializer === undefined ||
-          walk(declaration.initializer, "may-carry")),
+  /**
+   * What a declaration holds, or a function answers, may be the dynamic value. from-ast is the authority on a local's
+   * first value: an unannotated local it does not widen holds the dynamic value exactly when that value may be it; one
+   * without an initializer (a catch binding too) starts as `undefined`.
+   */
+  const mayCarry = solved((declaration: IrModuleBindingDeclaration | ts.FunctionDeclaration): boolean => {
+    if (ts.isFunctionDeclaration(declaration)) return resultIsDynamic(declaration, carries);
+    if (!isLocal(declaration)) return classify(declaration) === "dynamic";
+    return (
+      syntacticAnnotation(declaration) === undefined &&
+      (locals.widened(declaration) ||
+        declaration.initializer === undefined ||
+        walk(declaration.initializer, "may-carry"))
     );
+  });
+  const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
+  // The resolver's question, never asked inside the fixpoint: every answer it rests on is settled.
+  const bindingHome = (declaration: IrModuleBindingDeclaration): IrScriptVarHome | undefined => {
+    if (!homes.has(declaration)) homes.set(declaration, classify(declaration));
+    return homes.get(declaration);
+  };
 
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
     if (readsScriptVarProperty?.(node)) return true;
@@ -171,19 +160,13 @@ export function sourceDynamicProvenance(
     // parameter contract says whether it holds the dynamic value, (#8049) a closure's as a declaration's.
     if (ts.isParameter(declaration)) return parameterIsDynamic(declaration.parent, declaration);
     if (!ts.isVariableDeclaration(declaration)) return true;
-    if (declaration === ownStores) return false;
     // A module-init global's storage is a global, whose home the classifier names: only a `var` or (#7831) an
     // object-valued `let`/`const` of the program's startup source can have the dynamic home (any other lexical or
     // ambient global is typed by its declaration, and the resolver refuses a dynamic store into it). (#7372) So is a
     // `var` nested in top-level code. Any other variable is a local.
-    if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads"))
-      return question === "in-function" ? locals.carries(declaration) : localCarries(declaration);
-    return question === "may-carry" && bindingHome(declaration) === "dynamic";
+    if (question === "in-function") return isLocal(declaration) && locals.carries(declaration);
+    return mayCarry(declaration);
   };
-  // A result met again while it is answered is the dynamic value to `may-carry`, and not to `in-function`, which would
-  // widen the locals of a recursive function on the guess.
-  const resultCarries = (callee: ts.FunctionDeclaration, question: Question): boolean =>
-    once(results, callee, undefined, () => resultIsDynamic(callee, carries)) ?? question === "may-carry";
   // (#8049) What the dispatcher answers, as far as a function shows: a member of a receiver that may be the dynamic
   // value, and the result of any method call but a typed receiver's, which a built-in method answers through the
   // dispatcher whatever the checker types it (`s.substring(…)` on an inferred string). (#8532) So is the result of a
@@ -218,6 +201,8 @@ export function sourceDynamicProvenance(
     // the yield in its key back into the same object literal.
     if (question === "may-carry" && (ts.isObjectLiteralExpression(node) || ts.isYieldExpression(node))) return true;
     if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
+    // (#8587) Whatever the checker types it: a chain is lowered over dynamic values.
+    if (ts.isOptionalChain(node)) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
@@ -225,7 +210,7 @@ export function sourceDynamicProvenance(
     if (ts.isPropertyAccessExpression(node) && realmConstantRead(node, pristine) !== undefined) return false;
     if (ts.isCallExpression(node)) {
       const callee = sourceFunctionCallee(checker, node, question === "in-function");
-      if (callee !== undefined) return resultCarries(callee, question);
+      if (callee !== undefined) return mayCarry(callee);
     }
     if (question === "in-function") return isRealmValue(node) || dispatcherResult(node);
     switch (node.kind) {
@@ -265,16 +250,16 @@ export function sourceDynamicProvenance(
   return {
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
     carries,
-    localNeedsDynamicCarrier: (declaration) =>
-      !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && locals.storage(declaration).carrier,
+    lowersDynamic: (expression) => walk(expression, "in-function"),
+    localNeedsDynamicCarrier: (declaration) => isLocal(declaration) && locals.widened(declaration),
   };
 }
 
 /**
- * The source function declaration with a body that `call` calls directly, if any. (#7354 H2) A call of a rewritten
- * declaration reads its binding, which may hold any value; (L0c) so does a call of a declaration inside a function,
- * whose binding is the carrier's cell; (#8532) and so does a call whose arguments are counted at run time. An imported
- * name's declaration is found with `imported` only: the flow of its arguments and `may-carry` do not follow it.
+ * The source function declaration with a body that `call` calls directly, if any: not one whose call reads its
+ * binding (`callReadsBinding`), nor (L0c) a declaration inside a function, whose binding is the carrier's cell, nor
+ * (#8532) one whose arguments are counted at run time. An imported name's declaration is found with `imported` only:
+ * the flow of its arguments and `may-carry` do not follow it.
  */
 export function sourceFunctionCallee(
   checker: ts.TypeChecker,
@@ -289,9 +274,14 @@ export function sourceFunctionCallee(
     ts.isSourceFile(callee.parent) &&
     callee.body !== undefined &&
     hasCountedArguments(call) &&
-    !preparedBindingRewritten(checker, callee.name!)
+    !callReadsBinding(checker, callee)
     ? callee
     : undefined;
+}
+
+/** A variable of a function or a block, not a module-init global. */
+function isLocal(declaration: IrModuleBindingDeclaration): declaration is ts.VariableDeclaration {
+  return ts.isVariableDeclaration(declaration) && !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads");
 }
 
 function isMember(node: ts.Expression): node is ts.PropertyAccessExpression | ts.ElementAccessExpression {

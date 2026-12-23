@@ -25,8 +25,8 @@ missing in two cases:
 
 | Call | Result |
 | --- | --- |
-| `import * as ns from "./m.js"; ns.f(...xs)` | refused: "ns.f() has no direct-call plan" |
-| `f(...xs)`, where `f`'s module imports another one, or runs no top-level code | abort: "direct call to "f" has no exact AST-site plan" |
+| `import * as ns from "./m.js"; ns.f(...xs)` | the calling function aborts |
+| `f(...xs)`, where `f`'s module imports another one, or runs no top-level code | the calling function aborts |
 
 An imported `f(...xs)` works where the exporting module is a leaf with top-level code, and so does every literal spread.
 

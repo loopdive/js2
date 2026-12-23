@@ -98,6 +98,7 @@ import {
   exportLeavesProgram,
   exportsAsValue,
   functionName,
+  isFunctionLocalDeclaration,
   type ValueDeclaration,
 } from "../functions/function-declaration-values.js";
 import { primitiveSignature } from "../../frontend/function-export-signature.js";
@@ -166,15 +167,16 @@ function annotatedAny(checker: ts.TypeChecker, annotation: ts.TypeNode | undefin
 }
 
 /**
- * A value an unannotated body returns that the checker cannot vouch for: the checker says `any`, the body can
+ * A value an unannotated body returns that the checker cannot vouch for: the checker says `any`, or `never` of a
+ * function that only returns its own calls (`function f(n) { if (n > 2) throw n; return f(n + 1); }`), the body can
  * also run off its end, which returns `undefined`, or (#7354 H) a returned value may be the dynamic value
  * whatever the checker infers for it. (#7667) A JSDoc `@returns` is not parsed on this lane, so the result is typed
  * from the body.
  */
-function uncheckedResult(body: ts.Block, checkerSaysAny: boolean, carries: Carries): boolean {
+function uncheckedResult(body: ts.Block, checkerKnowsNoValue: boolean, carries: Carries): boolean {
   return (
     irFunctionBodyReturnsValue(body) &&
-    (checkerSaysAny || !functionBodyAlwaysTerminates(body) || someReturnedValue(body, carries))
+    (checkerKnowsNoValue || !functionBodyAlwaysTerminates(body) || someReturnedValue(body, carries))
   );
 }
 
@@ -189,6 +191,18 @@ export const stringTypedOf =
   (checker: ts.TypeChecker) =>
   (node: ts.Expression): boolean =>
     mayBeString(checker.getTypeAtLocation(node));
+
+/**
+ * (#8588) Whether `checker` resolves the member `name` names to a property only the program declares, none of the
+ * lib's: `programObjects`' `declaresMember`. An untyped receiver resolves no property, a string or a union with one
+ * resolves the lib's String member.
+ */
+export const declaresMemberOf =
+  (checker: ts.TypeChecker) =>
+  (name: ts.Node): boolean => {
+    const declarations = checker.getSymbolAtLocation(name)?.declarations ?? [];
+    return declarations.length > 0 && declarations.every((declaration) => !declaration.getSourceFile().hasNoDefaultLib);
+  };
 
 /**
  * Whether `declaration`'s contracts are on the native lane, which is for synchronous functions no host calls: an
@@ -237,12 +251,13 @@ function sourceDynamicResult(
   if (!nativeContractLane(policy, declaration)) return undefined;
   const signature = checker.getSignatureFromDeclaration(declaration);
   if (!signature) return undefined;
-  const resultIsAny = checker.getReturnTypeOfSignature(signature) === checker.getAnyType();
+  const result = checker.getReturnTypeOfSignature(signature);
+  const resultIsAny = result === checker.getAnyType();
   // The producer refuses a declaration without a body before it asks for a contract.
   const annotation = syntacticAnnotation(declaration);
   const dynamic = annotation
     ? annotatedAny(checker, annotation) && resultIsAny
-    : uncheckedResult(declaration.body!, resultIsAny, carries);
+    : uncheckedResult(declaration.body!, resultIsAny || result === checker.getNeverType(), carries);
   return dynamic ? { kind: "dynamic" } : undefined;
 }
 
@@ -277,7 +292,9 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
       objectMember) &&
     !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
     expression.type === undefined &&
-    (expression.asteriskToken === undefined || ts.isFunctionExpression(expression) || objectMember) &&
+    (expression.asteriskToken === undefined ||
+      !ts.isFunctionDeclaration(expression) ||
+      isFunctionLocalDeclaration(expression)) &&
     !hasModifier(expression, ts.SyntaxKind.AsyncKeyword) &&
     expression.parameters.every((parameter) => parameter.type === undefined && parameter.questionToken === undefined)
   );
@@ -289,9 +306,9 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
  * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). (#8383) A rest
- * parameter has a slot of its own and ends `length` too (`takeEntry`). An async literal and a generator other than a
- * function expression or an object method have no such contract; (#8123) a sync generator expression and (#8124)
- * generator method have it (`generator-closures.ts`).
+ * parameter has a slot of its own and ends `length` too (`takeEntry`). An async literal and a top-level generator
+ * declaration, a unit of its own, have no such contract; (#8123) a sync generator expression, (#8124) generator method
+ * and (#8491) nested generator declaration have it (`generator-closures.ts`).
  * (#7354 O2) Object methods and accessors use the realm's receiver-aware dispatcher. They and function expressions in
  * descriptor literals follow the lane of their enclosing declaration. In an exported function they keep the checker's
  * signature ({@link ownedByDescriptorLiteral}).
@@ -566,8 +583,6 @@ export function programDynamicContracts(
         moduleExports,
         (fn) =>
           identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
-          !fn.asteriskToken &&
-          !hasModifier(fn, ts.SyntaxKind.AsyncKeyword) &&
           fn.parameters.every(
             (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
           ),
@@ -635,6 +650,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
+      declaresMember: declaresMemberOf(checker),
     },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
@@ -938,7 +954,8 @@ function receiverBindings(
  * wrote. The Prepared path has no checked unbox yet (a mismatch must convert or
  * throw, never pass), so the flow refuses by name. A store into a binding that
  * itself holds the dynamic value is no such flow, whatever the checker types
- * that binding (`landsInCarrier`). An operator that converts explicitly (`+v`,
+ * that binding (`landsInCarrier`). An object spread's source is read by CopyDataProperties, whatever type the
+ * literal lands in. An operator that converts explicitly (`+v`,
  * `v * 2`, `v === w`) gives its operand no contextual type; the legalization
  * expresses it or refuses it by name.
  */
@@ -965,6 +982,7 @@ function refuseImplicitDynamicFlows(
       converted ||
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
       realmBuiltinOperand(e, globals) ||
+      ts.isSpreadAssignment(parent) ||
       isTypedByAssignmentPattern(e);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);

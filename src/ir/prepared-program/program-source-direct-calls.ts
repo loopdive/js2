@@ -7,7 +7,7 @@
  *
  * A receiver-reading declaration with a prepared function home uses its value.
  * The dispatcher supplies undefined for a bare name call and restores its own call state. (#8532) So does a call whose
- * arguments are counted at run time (`hasCountedArguments`).
+ * arguments are counted at run time (`hasCountedArguments`); without a home its lowering refuses in the calling unit.
  */
 import { ts } from "../../ts-api.js";
 import { preparedIrProgramCallableResults } from "../program-callable-contract.js";
@@ -25,7 +25,7 @@ import {
 } from "../modules/imported-functions.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
-import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
+import { callReadsBinding } from "../modules/module-binding-script-var.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
@@ -82,18 +82,20 @@ export function prepareSourceDirectCalls(
   const directCalls = new Map<ts.CallExpression, IrDirectCallLoweringPlan>();
   const { codeStrictness } = contracts;
   const declarationValues = new Set(contracts.declarationValues);
-  const requiresBindingCall = (unitId: IrUnitId): boolean => {
+  const requiresBindingCall = (unitId: IrUnitId, call: ts.CallExpression): boolean => {
     const declaration = identity.declarationByUnitId.get(unitId);
     return (
       declaration !== undefined &&
       ts.isFunctionDeclaration(declaration) &&
       declaration.name !== undefined &&
-      (preparedBindingRewritten(checker, declaration.name) ||
-        (declarationValues.has(declaration) && codeStrictness(declaration).ambientThisStrict !== undefined))
+      (callReadsBinding(checker, declaration) ||
+        (declarationValues.has(declaration) &&
+          (codeStrictness(declaration).ambientThisStrict !== undefined ||
+            (ts.isIdentifier(call.expression) && !hasCountedArguments(call)))))
     );
   };
   for (const use of uses) {
-    if (requiresBindingCall(use.targetUnitId) || !hasCountedArguments(use.node)) continue;
+    if (requiresBindingCall(use.targetUnitId, use.node)) continue;
     diagnostic.active = use.ownerUnitId;
     const signature = signatures.get(use.targetUnitId);
     const target = identity.terminalByUnitId.get(use.targetUnitId);
@@ -106,7 +108,7 @@ export function prepareSourceDirectCalls(
   }
   const callableResolver = makeIrIdentityImportedFunctionResolver(checker, sourceFiles, identity);
   const plan = (ownerUnitId: IrUnitId, call: ts.CallExpression): void => {
-    if (directCalls.has(call) || call.questionDotToken || !hasCountedArguments(call)) return;
+    if (directCalls.has(call) || call.questionDotToken) return;
     const callee = call.expression;
     const target = ts.isIdentifier(callee)
       ? (callableResolver.resolveImportedFunctionTarget(callee) ??
@@ -114,7 +116,7 @@ export function prepareSourceDirectCalls(
       : ts.isPropertyAccessExpression(callee)
         ? resolveNamespaceMemberFunctionTarget(moduleExports, identity, callee)
         : undefined;
-    if (!target || requiresBindingCall(target.targetUnitId)) return;
+    if (!target || requiresBindingCall(target.targetUnitId, call)) return;
     const signature = signatures.get(target.targetUnitId);
     if (!signature) unsupported(`startup call ${target.targetUnitId} has no complete declared contract`);
     directCalls.set(call, {

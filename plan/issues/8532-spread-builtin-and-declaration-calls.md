@@ -41,19 +41,23 @@ reserves the built-in for it.
 One question, `src/ir/functions/counted-arguments.ts`: does the source tell how many arguments the call passes? A dense
 array literal's spread does (`f(...[a, b])`), any other spread does not.
 
-- A function declaration's call is direct while its arguments are counted, and otherwise a call through its value. All
-  that ask "is this call direct?" ask `hasCountedArguments`: the planner (`program-source-direct-calls.ts`, for a name,
-  an import and a namespace's member), the value reads (`isCallee`), and the result contract (`sourceFunctionCallee`).
-  Without a plan the binding's or member's own arm of `lowerCall` calls the value, so its spread exceptions go, as does
-  the one in `directCallArityPlan`.
+- A function declaration's call is direct while its arguments are counted, and otherwise a call through its value, if the
+  declaration can have one (`canHaveHome`: dynamic parameters, top-level code in its module). Without a value the call
+  keeps its plan, whose lowering refuses in the calling function alone, as on main. The planner
+  (`program-source-direct-calls.ts`), the value reads (`declarationsReadAsValues`) and the result contract
+  (`sourceFunctionCallee`) ask `hasCountedArguments`. Without a plan the binding's or member's own arm of `lowerCall`
+  calls the value, so its spread exceptions go, as does the one in `directCallArityPlan`.
 - A built-in's call goes through the value with any spread: `isCalledOrDefinedMember` (`source-plain-objects.ts`, so
   that the realm's caller holds the method), `nativeObjectStaticCall` (`realm-static-call.ts`) and the Math arm.
 - The result of a call through a value is dynamic, also where TypeScript types it. A local that stores the result of a
-  source function asks that function's result contract (`resultCarries`), since a function may only forward such a value.
-- Quality criterion: no new lowering, no new module, no second argument list.
+  source function asks that function's result contract, since a function may only forward such a value. Results, locals
+  and `var` homes then rest on each other, so one least fixpoint answers them all (`src/ir/analysis/least-fixpoint.ts`,
+  taken unchanged from PR 8469): all start typed, and one becomes dynamic only for a reason that enters the cycle. It
+  replaces the memo with a pending answer and the solver in `source-dynamic-locals.ts`.
+- Quality criterion: no new lowering, no second argument list, one fixpoint instead of three rules for cycles.
 - Correctness: no program main compiles is lost; order and single evaluation of the arguments, errors of the iterator before the call, a replaced array
   iterator, holes, empty and long lists, receivers and rest parameters as in node. A program without a spread call keeps
-  its bytes.
+  its bytes unless a local stores a source function's result or values form a cycle.
 
 ## Result
 
@@ -81,7 +85,9 @@ Measured 2026-12-22.
   a spread in an optional call (`o?.m(...xs)`) and in a call of a parenthesised callee are refused.
 - `new C(...xs)` belongs to #8337, a spread in an array literal to #8261.
 - `a.unshift(...xs)`, `Array(...xs)` and `Function(...xs)` end in the named abort of a built-in the realm cannot call.
-- In a module graph `ns.f(...xs)` of a namespace import is refused, and `f(...xs)` aborts by name where `f`'s module
-  imports another or runs no top-level code, since such a module gives its functions no value home: #8620.
-- A spread literal ignores a replaced array iterator, as a pattern's literal does on main: #8604.
+- The calling function aborts by name, as on main, for `ns.f(...xs)` of a namespace import, for `f(...xs)` where `f` has
+  a typed parameter, and where its module imports another or runs no top-level code, since such a function has no value
+  home: #8620.
+- A literal in a pattern ignores a replaced array iterator, and a spread literal does where another file of the program
+  replaces it: #8604. Where the file itself writes a member of `Array.prototype`, its spread literals ask the iterator.
 - `r += sq(i)`, where `sq` is a closure without annotations, aborts as on main: #8609.
