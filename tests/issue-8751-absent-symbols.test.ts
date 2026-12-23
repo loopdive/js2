@@ -65,7 +65,7 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
 
   it.each([
     ["Date.prototype", "toPrimitive"],
-    ["RegExp.prototype", "match"],
+    ["RegExp.prototype", "matchAll"],
   ])(
     "a Symbol key the realm leaves out ends at the abort: %s[Symbol.%s]",
     async (owner, symbol) =>
