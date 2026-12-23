@@ -27,7 +27,6 @@ import {
   V8_ERROR_KEYS,
   isFamilyPrimitive,
   primitivePrototypeName,
-  primitivePrototypeMethod,
 } from "./builtin-prototype-keys.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { callPropertyReadBase, propertyReadError } from "./dynamic-property-read-base.js";
@@ -69,9 +68,9 @@ import {
 } from "./string-own-properties.js";
 import {
   heldPrototype,
-  isSymbolDescription,
   objectRead,
   readOwnBeforeAccessor,
+  readsWithoutPrototype,
   primitiveBase,
   primitiveRead,
   type Abort,
@@ -391,10 +390,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
           : undefined;
       if (MEMBER_ACCESS_ARM[kind] !== "primitive" || isStringOwnKey(kind, name)) return undefined;
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
-      return reachable.has(name) &&
-        heldPrototype(b, kind) === undefined &&
-        primitivePrototypeMethod(kind, name) === undefined &&
-        !isSymbolDescription(kind, name)
+      return reachable.has(name) && heldPrototype(b, kind) === undefined && !readsWithoutPrototype(b, kind, name)
         ? `${primitivePrototypeName(kind)}'s properties`
         : undefined;
     },
@@ -423,8 +419,8 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   const site = memberSite(instr);
   const kinds = b.kindsOf(instr.recv);
   // Use one Get only when every possible base takes that same operation. The function arguments check remains part
-  // of the fallback, as do reads that require a per-kind refusal and (#7693) a string's own keys. (#7732) A family
-  // method the realm answers without its prototype (`primitiveRead`) is one of Object.prototype's keys, which the
+  // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys and (#8659) a Symbol's
+  // `description`. (#7732) A family method answered without its prototype is one of Object.prototype's keys, which the
   // first test keeps out.
   if (
     !BUILTIN_REACHABLE_KEYS.object.has(name) &&
@@ -436,7 +432,8 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       (kind) =>
         !access.missing(kind) &&
         !isStringOwnKey(kind, name) &&
-        (MEMBER_ACCESS_ARM[kind] !== "primitive" || primitiveBase(b, kind) !== undefined),
+        (MEMBER_ACCESS_ARM[kind] !== "primitive" ||
+          (primitiveBase(b, kind) !== undefined && !readsWithoutPrototype(b, kind, name))),
     )
   ) {
     const [ordinary, base] = [b.fresh(), b.fresh()];

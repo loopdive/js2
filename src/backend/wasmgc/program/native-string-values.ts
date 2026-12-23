@@ -317,13 +317,13 @@ export function planNativeStringValuePhysical(
   )
     fail("foreign realm program/projection");
   const regexpTable = demands.program.runtimeSupport?.regexpLiterals;
-  const objectUses = realmRequirements?.description.objectUses ?? [];
-  if (!regexpTable && objectUses.some(({ feature }) => feature === "js.object.create-regexp"))
+  const realmFeatures = realmRequirements?.description.features ?? [];
+  if (!regexpTable && realmFeatures.includes("js.object.create-regexp"))
     fail("RegExp creation has no verified literal table");
   // A refused source body can leave live brand tests and matching code without any constructor selector.
   const regexpPrograms =
     regexpTable?.rows.map((row) => row.program) ??
-    (objectUses.some(({ feature }) => REGEXP_MATCHING.has(feature)) ? [] : undefined);
+    (realmFeatures.some((feature) => REGEXP_MATCHING.has(feature)) ? [] : undefined);
   const executable = (occurrence: number) =>
     demands.buffers[demands.occurrences[occurrence]!.bufferIndex]!.view === "projection";
   const invocationRequirements = nativeStringInvocationRequirements(demands, options.utf8Storage, expectedInvocation);
@@ -351,10 +351,7 @@ export function planNativeStringValuePhysical(
     nativeStringsReachCarrier(demands),
     {
       undefinedValue: generatorFrames,
-      toBoolean: nativeRealmNeedsToBoolean(
-        realmRequirements?.description.intrinsics ?? [],
-        objectUses.map(({ feature }) => feature),
-      ),
+      toBoolean: nativeRealmNeedsToBoolean(realmRequirements?.description.intrinsics ?? [], realmFeatures),
       bigInts: realmRequirements?.description.intrinsics.includes(BIGINT_ID) === true,
     },
   );
