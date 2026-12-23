@@ -106,6 +106,7 @@ import {
 import {
   fillNativeRealmWrappers,
   heldWrapperKinds,
+  realmWrapperKinds,
   nativeRealmWrapperInventory,
   reserveNativeRealmWrappers,
 } from "../resources/native-realm-wrappers.js";
@@ -542,7 +543,7 @@ function heldFamilies({ requirements: { description }, strings }: NativeRealmRes
   const { features } = description,
     heldRows = heldCatalogRows(description);
   const holds = (...ids: readonly string[]) => heldRows.some(({ id }) => ids.includes(id));
-  const wrapperKinds = heldWrapperKinds(heldRows);
+  const wrapperKinds = heldWrapperKinds(heldRows, features.includes("js.object.create-wrapper"));
   // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
   const collectionSizes = heldCollectionSizes(description.intrinsics);
   const subtypes = {
@@ -1147,6 +1148,7 @@ export function fillNativeRealmResources(
     k.promises?.fill();
     k.realmSymbols.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
+      wrapper: k.wrappers && realmWrapperKinds(tx, k.wrappers).find(({ kind }) => kind === "Symbol"),
     });
     k.species?.fill();
     k.sumPrecise?.fill();

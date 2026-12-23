@@ -25,6 +25,7 @@ import {
   withProxies,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
+import { ordinarySetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { reflectConstruct } from "./dynamic-function-operations.js";
 import { withArgumentList } from "./dynamic-function-methods.js";
 import { argumentCount, callWithList, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -332,4 +333,22 @@ export const REFLECT_ALGORITHMS: Readonly<Record<NativeReflectMethod, Algorithm>
   ownKeys: onTarget("ownKeys", ownKeys),
   preventExtensions: onTarget("preventExtensions", preventExtensions),
   set: onTarget("set", set),
+  setPrototypeOf: onTarget("setPrototypeOf", (b, { instr }, target, operands, r) => {
+    const proto = operands[0]!;
+    return withPrototype(b, instr, proto, (s) =>
+      boxedBoolean(
+        b,
+        instr,
+        withProxies(
+          b,
+          instr,
+          target,
+          (proxies, proxy) => (t) => proxies.internal(instr, "setPrototypeOf", proxy, [proto], t),
+          (object) => ordinarySetPrototype(b, instr, object, proto),
+          BOOLEAN,
+        ),
+        s,
+      ),
+    )(r);
+  }),
 };

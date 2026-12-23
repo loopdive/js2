@@ -142,8 +142,7 @@ it.each([
 );
 
 it.each([
-  // No route re-prototypes an array on this path yet: `Object.setPrototypeOf` is refused at compile time, and a
-  // `__proto__` write aborts before the loop.
+  // A `__proto__` write aborts before the loop; `Object.setPrototypeOf` runs (tests/issue-8211-prototype-change.test.ts).
   [
     "an array given another prototype",
     "var a = [1]; a.__proto__ = {}; try { n(a); } catch (e) {}",
