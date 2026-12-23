@@ -13,7 +13,7 @@ reasoning_effort: medium
 task_type: performance
 area: ir
 goal: ir-full-coverage
-related: [7354, 7737, 7777, 8474, 8585, 8834]
+related: [7354, 7737, 7777, 8474, 8585, 8841]
 ---
 
 # #8829: one receiver test per sloppy function
@@ -45,7 +45,7 @@ Acceptance: receivers of every kind bind as in node; the wrapper of a primitive 
 ## Result
 
 CPU time per run, node 22.24, interleaved rounds in separate processes, median (minimum) in ms. Both sides hold the fix of
-#8834, without which most of the back-end's specializations are off on `3151f56d15`; 15 rounds.
+#8841, without which most of the back-end's specializations are off on `3151f56d15`; 15 rounds.
 
 | Bench | Before | After | Median | Bytes |
 |---|--:|--:|--:|--:|
@@ -54,7 +54,11 @@ CPU time per run, node 22.24, interleaved rounds in separate processes, median (
 | crypto | 308 (293) | 304 (295) | none | 649,789 → 633,270 |
 | splay | 16.02 (15.13) | 15.35 (14.48) | -4 %, close to the noise | 217,395 → 214,595 |
 
-Without the fix of #8834 (11 rounds): richards 6.99 → 6.69 (-4 %), deltablue 16.21 → 15.25 (-6 %).
+Without the fix of #8841 (11 rounds): richards 6.99 → 6.69 (-4 %), deltablue 16.21 → 15.25 (-6 %).
+
+On main `63868a62c8`, which has that fix (13 rounds, crypto 7, a less quiet machine): richards 4.24 (4.04) → 3.95 (3.52),
+deltablue 9.87 (8.92) → 9.10 (7.79), crypto 322 (301) → 304 (298), splay no change; bytes 241,949 → 235,995,
+298,472 → 288,585, 638,409 → 621,890 and 213,243 → 210,447.
 
 `tests/issue-8829-shared-this-binding.test.ts` has 11 rows. Three fail on the base: the two that count the program's abort
 sites and the one that reads the sharing. `issue-7354-c2`, `issue-7737`, `issue-7732`, `issue-7934`, `issue-7844`, `issue-7609` and
