@@ -362,6 +362,16 @@ const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: Rea
   ["proxy", "array"], // [[Call]] and [[Construct]] trap argument lists
 ];
 
+/** A live global function value (`parseInt` not called) needs the function carrier even when no constructor is named. */
+function readsGlobalFunctionValue(node: ts.Node, globals: RealmGlobals): boolean {
+  return (
+    ts.isIdentifier(node) &&
+    isGlobalFunctionValueSite(node) &&
+    !isNonReferenceName(node) &&
+    globals.isPristineGlobal(node)
+  );
+}
+
 /**
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
  * (#8383) a rest parameter; (#8217) a tagged template hands its tag two; (#8334) an object spread or an object rest
@@ -472,14 +482,7 @@ export function programObjects(
       ts.isPropertyAccessExpression(node) &&
       NATIVE_STRING_METHOD_NAMES.has(node.name.text) &&
       !namesOwnKey(node.name, declaresMember);
-    // A live global function value needs the function carrier even when no constructor is named.
-    if (
-      ts.isIdentifier(node) &&
-      isGlobalFunctionValueSite(node) &&
-      !isNonReferenceName(node) &&
-      globals.isPristineGlobal(node)
-    )
-      realmFamilies.add("function");
+    if (readsGlobalFunctionValue(node, globals)) realmFamilies.add("function");
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
