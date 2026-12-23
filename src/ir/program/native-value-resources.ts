@@ -10,7 +10,6 @@ import { checkUnlessSettled, settledAtIssue, type PreparedIrSettlement } from ".
 
 export type NativeValueStringRepresentation = "native-string" | "primitive-only";
 export interface NativeValueResourcePlan {
-  readonly anchor: string;
   readonly owners: readonly IrUnitId[];
   readonly strings: NativeValueStringRepresentation;
 }
@@ -73,8 +72,7 @@ function calculate({ program, projection, strings }: Source): NativeValueResourc
     fail("selected projection does not belong to the standalone target");
   if (strings !== "native-string" && strings !== "primitive-only")
     fail("missing explicit native string representation");
-  const entry = program.inventory.sources.find((source) => source.kind === "entry");
-  if (!entry || !program.ir.functions.length) fail("missing source anchor or complete owner population");
+  if (!program.ir.functions.length) fail("missing complete owner population");
   const owners = program.ir.functions.map((fn) => fn.unitId);
   if (
     new Set(owners).size !== owners.length ||
@@ -103,7 +101,7 @@ function calculate({ program, projection, strings }: Source): NativeValueResourc
       }
     }
   }
-  return { anchor: entry.id, owners, strings };
+  return { owners, strings };
 }
 
 /**

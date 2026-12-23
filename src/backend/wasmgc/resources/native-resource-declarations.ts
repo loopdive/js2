@@ -103,6 +103,11 @@ function typeIndex(tx: PhysicalModuleReservations, types: NativeDeclaredTypeToke
   else tx.physicalIndex(token);
   return token.typeIndex;
 }
+/** Value types as key text: resources by their keys, scalars with their brand (one Wasm type carries several). */
+export function declaredTypesKey(types: readonly NativeDeclaredValType[]): string {
+  return JSON.stringify(types.map((type) => Object.entries(type).sort()));
+}
+
 export function instantiateNativeDeclaredValType(
   tx: PhysicalModuleReservations,
   value: NativeDeclaredValType,

@@ -2,8 +2,10 @@
 
 import { ts } from "../../ts-api.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
+import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import {
   createsFunctionObjects,
+  nativeDynamicLane,
   programDynamicContracts,
   type DynamicSourceInput,
 } from "../dynamic/source-dynamic-contracts.js";
@@ -1394,7 +1396,6 @@ export function prepareIrProgramSources(
         numberStorage: "f64",
         allowHostExterns: input.policy.target === "host",
         allowBuiltinMapExtern: input.policy.target === "host" && input.policy.stringConst?.storage !== "native",
-        allowNativeMapStorage: input.policy.stringConst?.storage === "native",
         oracle: input.oracle,
         ...dynamicContracts.bindingHomes,
         scriptVarModel: "with-for-in-of-heads",
@@ -1519,6 +1520,9 @@ export function prepareIrProgramSources(
       identity,
       allocations,
       dynamicContracts,
+      objectCreate: nativeDynamicLane(input.policy)
+        ? prepareObjectCreateProof(input.checker, input.sourceFiles)
+        : undefined,
       signatures,
       bodyResults,
       globals,
