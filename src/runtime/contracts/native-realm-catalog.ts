@@ -1814,11 +1814,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...proxyRows(),
     ...bufferRows(
       "ArrayBuffer",
-      {
-        length: 1,
-        requires: ["ToIndex", "AllocateArrayBuffer"],
-        statics: ARRAY_BUFFER_STATICS,
-      },
+      { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: ARRAY_BUFFER_STATICS },
       [...BUFFER_SLICE, ...BUFFER_TRANSFERS],
     ),
     ...bufferRows(

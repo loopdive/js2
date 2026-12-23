@@ -284,7 +284,8 @@ const iteratorObjectIds = (kind: IteratorObjectKind) => [iteratorPrototypeId(kin
  * (#7354 G1, #7350 B3a) A family the realm can hold: its members (`NATIVE_VALUE_INTRINSICS` ids), the contracts that
  * use it, what it brings once used (`base`), what else makes it used (`implied`), (#7561) the members the uses
  * pin beyond those the IR reads by selector (`pinned`), and (#7352) the members of another family its own algorithms
- * throw, held where that family is (`throws`).
+ * throw, held where that family is (`throws`); (#8571) and the family whose base and pinned members it holds too
+ * (`brought`).
  */
 interface HeldFamily {
   readonly members: readonly string[];
@@ -293,6 +294,7 @@ interface HeldFamily {
   readonly implied?: (program: PreparedIrProgram) => boolean;
   readonly pinned?: (uses: readonly Use[], named: ReadonlySet<string>) => readonly string[];
   readonly throws?: readonly string[];
+  readonly brought?: HeldFamily;
 }
 /**
  * (#7561) The contracts whose key may be computed at run time (`hasOwnProperty`, `getOwnPropertyDescriptor`,
@@ -438,15 +440,26 @@ const PROMISE_HELD = [
   ...Object.values(PROMISE_ABSTRACT_FUNCTIONS).map(({ id }) => id),
 ];
 /**
+ * (#8571) Whether a use can yield an object of the buffer constructor `name`: the contract that creates one, and, for
+ * an ArrayBuffer, a read of a view's `buffer`, by that key or by one the program computes. So every program that can
+ * reach ArrayBuffer.prototype through a buffer holds the members its keys name there, whoever made the buffer.
+ */
+const yieldsBuffer =
+  (name: string, contract: string) =>
+  (use: Use): boolean =>
+    use.feature === contract ||
+    (name === "ArrayBuffer" &&
+      (use.constantKey === "buffer" || (use.feature === "js.object.get" && use.constantKey === undefined)));
+/**
  * (#7932) A family of buffers: its constructors and prototypes with the prototypes' getters, held whatever the program
- * reads, with the family `brought`; its methods, statics and (#8571) named getters as pinned. `creation`: each
- * constructor with the contract that creates its objects. ToIndex and a view past its buffer throw the realm's
- * RangeError.
+ * reads; its methods, statics and (#8571) named getters as pinned. `creation`: each constructor with the contract that
+ * creates its objects. `brought`: the family whose buffers its objects are on, held with it. ToIndex and a view past
+ * its buffer throw the realm's RangeError.
  */
 function bufferFamily(
   creation: Readonly<Partial<Record<BufferAccessorOwner, string>>>,
   contracts: readonly string[],
-  brought: readonly string[] = [],
+  brought?: HeldFamily,
 ): HeldFamily {
   const names = Object.keys(creation) as BufferAccessorOwner[];
   const getters = bufferGetterIds(names);
@@ -454,15 +467,12 @@ function bufferFamily(
   return {
     members: [...familyIntrinsics(names), ...getters, ...named],
     contracts: new Set(contracts),
-    base: [...brought, ...names.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]), ...getters],
+    base: [...names.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]), ...getters],
     pinned: pinnedMembers(
-      Object.entries(creation).map(([name, contract]) => ({
-        name,
-        creates: (use) => use.feature === contract,
-        always: [],
-      })),
+      Object.entries(creation).map(([name, contract]) => ({ name, creates: yieldsBuffer(name, contract), always: [] })),
     ),
     throws: ["%RangeError%"],
+    brought,
   };
 }
 const BUFFER_FAMILY = bufferFamily(BUFFER_CREATION, [...BUFFER_CONTRACTS, ...BUFFER_TRANSFER_CONTRACTS]);
@@ -572,7 +582,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   BUFFER_FAMILY,
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
-  bufferFamily(SHARED_BUFFER_CREATION, SHARED_BUFFER_CONTRACTS, BUFFER_FAMILY.base),
+  bufferFamily(SHARED_BUFFER_CREATION, SHARED_BUFFER_CONTRACTS, BUFFER_FAMILY),
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
   // with it (%Intl%'s services with their getters).
   ...REALM_OBJECT_ROWS.map(({ name, id }): HeldFamily => {
@@ -606,7 +616,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   {
     members: TYPED_ARRAY_ROW_IDS,
     contracts: new Set(TYPED_ARRAY_CONTRACTS),
-    base: [...BUFFER_FAMILY.base, ...TYPED_ARRAY_BASE_IDS],
+    base: TYPED_ARRAY_BASE_IDS,
+    brought: BUFFER_FAMILY,
     // Uint8Array's own six also where a query of all its keys can reach their owner, whose row lists them.
     pinned: (uses) => {
       const methods = pinDataMethods(uses);
@@ -727,6 +738,7 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
   const thrown = used.flatMap((family) => family.throws ?? []);
   const linked = { function: FUNCTION_FAMILY, generator: GENERATOR_FAMILY };
   return new Set([
+    ...used.flatMap(({ brought }) => (brought ? [...brought.base, ...(brought.pinned?.(uses, named) ?? [])] : [])),
     ...used.flatMap((family) => [
       ...family.base,
       ...family.members.filter((id) => named.has(id) || thrown.includes(id)),
