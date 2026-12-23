@@ -3,7 +3,7 @@ id: 7809
 title: "Frontend-free native consumer reaches the TypeScript frontend through f64LeafBody (Math library source lowered at consume time)"
 status: ready
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-23
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -48,6 +48,18 @@ Math source leaf.
   gone (checked with the same stub).
 - The same edge reds `tests/issue-3518-native-realm-source-integration.test.ts` "decodes and executes in a fresh
   process with zero loaded TypeScript/frontend modules": #7813 pins it the same way, `… (pinned until #7809)`.
+
+## Further import paths (main `dfa39cd247`, 2026-12-23)
+
+Two cases of `tests/issue-3527-async-replay-oracle.test.ts` fail for the same reason and are not pinned. Their result rows
+all match; only the ban on frontend modules fails. The report now lists more paths than the one above, so removing that
+edge alone will probably not be enough (read from the report, not tried):
+
+- `src/ir/self-hosted-ir.ts` → `src/frontend/builtins/build-ir.ts` → `src/ir/from-ast.ts`
+- `src/ir/modules/module-bindings.ts` → `src/checker/type-mapper.ts` and `src/checker/oracle.ts`
+- `src/ir/modules/update-retyped-bindings.ts` and `heterogeneous-module-bindings.ts` → `src/checker/oracle.ts`
+- `src/ir/numeric/fmod-selection.ts` → `src/checker/oracle.ts`
+- `src/frontend/builtins/prepare-object-create.ts` → `src/checker/index.ts`
 
 ## Fix options
 
