@@ -10,6 +10,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   EXACT_MATH_METHODS,
+  MATH_SUM_PRECISE,
   NUMERIC_MATH_METHODS,
   REALM_MATH_ALGORITHMS,
   type NumericMathMethod,
@@ -39,11 +40,13 @@ describe("#8402 — the contract's exactness marks", () => {
     expect(EXACT_MATH_LIBRARY.filter((fn) => legacy.has(fn))).toEqual([]);
   });
 
-  it("decide the realm's native Math functions, with random", () => {
+  it("decide the realm's native Math functions, with random and sumPrecise", () => {
     const native = NATIVE_REALM_CATALOG.intrinsics.filter(
       (row) => row.id.startsWith("%Math.") && row.callable && row.callable.implementation !== "unavailable",
     );
-    expect(native.map((row) => row.id)).toEqual(REALM_MATH_ALGORITHMS.map((name) => `%Math.${name}%`));
+    expect(native.map((row) => row.id)).toEqual(
+      [...REALM_MATH_ALGORITHMS, MATH_SUM_PRECISE].map((name) => `%Math.${name}%`),
+    );
   });
 });
 
