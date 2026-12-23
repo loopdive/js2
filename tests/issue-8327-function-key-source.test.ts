@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it, expect } from "vitest";
-import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 import { runInNewContext, constants } from "node:vm";
 
@@ -38,6 +38,26 @@ it.each(["delete Function.prototype.toString", "Reflect.deleteProperty(Function.
       "ToPrimitive of a function whose chain lost Function.prototype's toString: Object.prototype's, which the realm lacks",
       (text) => runInNewContext(text, constants.DONT_CONTEXTIFY),
     );
+  },
+  180000,
+);
+
+// (#8338) Behind a deleted Function.prototype.toString lies the root's own, which the realm holds only with `Object`.
+const DELETED = "function f(){} delete Function.prototype.toString;";
+it.each(["typeof f.toString", "f.toString()", "typeof Math.max.toString"])(
+  "stops a read of the root's toString it lacks: %s",
+  async (read) => {
+    const reason = "member read 'toString' of a function without it: Object.prototype's own, which the realm lacks";
+    await abortsAtRunTime(`${DELETED} var out = ${read};`, runnerOptions(), reason, (text) =>
+      runInNewContext(text, constants.DONT_CONTEXTIFY),
+    );
+  },
+  180000,
+);
+it.each(["String(Number(f))", "String(f < 1) + isNaN(f)", "typeof Object + typeof f.toString + f.toString()"])(
+  "answers as node after the deletion: %s",
+  async (value) => {
+    await agreesWithNode(`${DELETED} var out = ${value};`, true, runnerOptions(), freshRealmOut);
   },
   180000,
 );

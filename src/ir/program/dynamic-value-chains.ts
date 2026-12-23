@@ -454,7 +454,9 @@ export function conversionBuilders(
         ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
-      functionWithoutToString: (r: IrValueId) => builders.abort(instr, FUNCTION_WITHOUT_TO_STRING, r),
+      // ToNumber reads the root's "[object Function]" as NaN too.
+      functionWithoutToString: (r: IrValueId) =>
+        hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, FUNCTION_WITHOUT_TO_STRING, r),
       unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) => [
         // (#8338) Function.prototype.toString, which the realm holds wherever a conversion reads the key.

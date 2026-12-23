@@ -251,7 +251,7 @@ export const whereSourceClosure =
 
 /**
  * §20.2.3.5: the text of the function `value`: (#8327) the one a source function keeps, (#8631) a built-in's NativeFunction
- * text, else `unknown` (a bound function, a class).
+ * text, else `unknown` (a bound function, a class, a method, an accessor).
  */
 export const functionSourceText =
   (b: Pick<Builders, "fresh" | "branch" | "text">, value: IrValueId, unknown: Arm): Arm =>
