@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { AllocSiteId, IrClosureSignature, IrInstr, IrInstrCall, IrType, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { NATIVE_INTRINSIC_SELECTORS } from "../../runtime/contracts/native-realm-catalog.js";
+import { constructorOwnMisses } from "../../runtime/contracts/realm-own-misses.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import {
   FRESH_RECORD_VALUES,
@@ -46,6 +48,8 @@ export interface NativeObjectAccessUse {
   readonly selector?: number;
   /** Direct realm intrinsic receiver of a potential `prototype` read or a constant write/delete of it. */
   readonly receiverIntrinsicSelector?: number;
+  /** (#8812) The constructors a lookup of the constant key on the realm constructor the source names passes over. */
+  readonly ownMisses?: readonly string[];
 }
 export interface NativeObjectGetterDemand {
   readonly getOccurrence: number;
@@ -381,14 +385,21 @@ function calculate(demands: NativeStringValueDemands) {
     }
     const selector = selectorOf(call, definitions);
     const receiver = creation?.instruction;
-    const receiverIntrinsicSelector =
-      (WHOLE_KEY_LIST_CONTRACTS.includes(feature) ||
-        (constantKey === "prototype" && (feature === "js.object.set" || feature === "js.object.delete")) ||
-        ((constantKey === "prototype" || constantKey === undefined) &&
-          (feature === "js.object.get" || feature === "js.object.own-descriptor"))) &&
+    const receiverSelector =
       receiver?.kind === "call" &&
       irOrdinaryObjectCallableDeclaration(receiver.target)?.feature === "js.object.intrinsic"
         ? selectorOf(receiver, definitions)
+        : undefined;
+    const ownMisses =
+      receiverSelector === undefined || constantKey === undefined
+        ? undefined
+        : constructorOwnMisses(NATIVE_INTRINSIC_SELECTORS[receiverSelector]!, constantKey);
+    const receiverIntrinsicSelector =
+      WHOLE_KEY_LIST_CONTRACTS.includes(feature) ||
+      (constantKey === "prototype" && (feature === "js.object.set" || feature === "js.object.delete")) ||
+      ((constantKey === "prototype" || constantKey === undefined) &&
+        (feature === "js.object.get" || feature === "js.object.own-descriptor"))
+        ? receiverSelector
         : undefined;
     uses.push({
       occurrence,
@@ -400,6 +411,7 @@ function calculate(demands: NativeStringValueDemands) {
       ...(constantKey === undefined ? {} : { constantKey }),
       ...(selector === undefined ? {} : { selector }),
       ...(receiverIntrinsicSelector === undefined ? {} : { receiverIntrinsicSelector }),
+      ...(ownMisses?.length ? { ownMisses } : {}),
     });
   }
   const descriptorsByOwner = new Map<IrUnitId, (NativeObjectAccessUse & { creationOccurrence: number })[]>();

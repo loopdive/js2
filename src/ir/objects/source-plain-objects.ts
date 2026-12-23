@@ -246,14 +246,16 @@ function constructorUse(node: ts.Identifier, member: string | undefined): "value
   return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "site" : undefined;
 }
 
-/** Whether `node` needs the constructor itself: `Object.keys = f` changes it. */
-const needsConstructorObject = (node: ts.Identifier): boolean => {
-  const access = outermostParenthesized(node).parent;
+/** (#8812) Whether `node` is the object of a member written or deleted there (`Object.extend = f`, `(Math).pow = f`). */
+function isWrittenObject(node: ts.Identifier): boolean {
+  const use = outermostParenthesized(node);
+  const access = use.parent;
   return (
-    !isInertIntrinsicUse(node) ||
-    ((ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) && isStoreTarget(access))
+    (ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) &&
+    access.expression === use &&
+    occurrenceIsWriteTarget(access)
   );
-};
+}
 
 /** The realm constructor `callee` names, if it names one. */
 const namedConstructor = (callee: ts.Expression): RealmConstructor | undefined =>
@@ -705,7 +707,7 @@ export function programObjects(
       // A reference to the pristine singleton needs its ordinary shape when it escapes, a different
       // property is observed, or the direct pow member is replaced.
       if (read.object.family === "math")
-        mathOwnProperties ||= read.member !== "pow" || occurrenceIsWriteTarget(node.parent);
+        mathOwnProperties ||= read.member !== "pow" || isWrittenObject(node as ts.Identifier);
     }
     const written = writtenFamily(node);
     if (written !== undefined) realmFamilies.add(written);
@@ -730,7 +732,7 @@ export function programObjects(
       }
     }
     if (ctor?.family === "object") {
-      readsObjectValue ||= needsConstructorObject(node as ts.Identifier);
+      readsObjectValue ||= !isInertIntrinsicUse(node as ts.Identifier) || isWrittenObject(node as ts.Identifier);
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
       if (read?.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) staticValues.add(read.member);
     }
