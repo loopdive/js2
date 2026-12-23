@@ -92,6 +92,74 @@ what its record holds, and a conversion in two functions; all are fixed. `ToTemp
 their own steps: unlike the two partial dates, they differ in what a string and an object with slots give, and a shared
 form would need a function for each of these steps.
 
+### Landing order on the Prepared path
+
+A Temporal test file that is compiled with the library from source needs, on top of main:
+
+| Order | Pull request | Gives |
+| --- | --- | --- |
+| 1 | 8397, 8408, 8431 | BigInt literals and operators |
+| 2 | 8634, then 8471 with the branch `claude/ir-8433-one-storage-rule` | one rule for what a binding stores |
+| 3 | 8469, then #8656 | operators over operands the checker does not type, `BigInt(v)` of any value |
+| 4 | 8502, then 8513 | a local a closure shares, the loop's `let` per iteration |
+| 5 | 8520, 8525, 8484, 8536 | `splice`, `Math` calls beside a read with an unknown key, spread in `new`, shared built-in functions |
+| 6 | 8617 | `Object.getOwnPropertyDescriptors` |
+| 7 | 8514 | `Object.entries`, which 16 of the test files call |
+
+8502 waits for 8471, and Session C lands it with 8469. Which file needs which row was not measured one by one: the tree
+holds all of them.
+
+### Sample on the Prepared path
+
+103 files drawn at random from the 4,603 of `built-ins/Temporal`, each compiled together with the library and run, on
+2026-12-23. All on one local tree (7e5c6f0b): main aac49bcc57 with 8397, 8408 (ebad860c8a), 8431 (e6f9c89dba), 8469
+(7d3f9bee53), #8656, 8520 (4f97101982), 8525 (6a77766a30), 8513 with 8502 (2e6fe24961), 8518 (c5905b7f2c), 8484
+(622809b89f), the storage rule (e0365962df), 8536 (939db2a168) and 8617 (460d47375d), and the library of
+`claude/ir-8594-temporal-merged` (bb465abf). The tree is not published.
+
+| Type | Passes compiled |
+| --- | --- |
+| Duration | 12 of 12 |
+| Instant | 11 of 11 |
+| Now | 1 of 1 |
+| PlainDate | 15 of 15 |
+| PlainDateTime | 17 of 17 |
+| PlainMonthDay | 4 of 4 |
+| PlainTime | 11 of 11 |
+| PlainYearMonth | 12 of 12 |
+| ZonedDateTime | 20 of 20 |
+
+The strict rerun exists for three of the files; all three pass. The test262 runner was not used: a script puts the library
+in front of each file.
+
+A second set, 111 other files, ran on the same tree on the same day (primary runs only). 102 are drawn at random; 9 more
+were drawn at random by type from the files that include `temporalHelpers.js`, which the first 102 held too few of.
+
+| Type | Passes compiled | Of these with the helper |
+| --- | --- | --- |
+| Duration | 13 of 13 | 4 |
+| Instant | 10 of 10 | 3 |
+| Now | 2 of 2 | 0 |
+| PlainDate | 17 of 17 | 6 |
+| PlainDateTime | 18 of 19 | 7 |
+| PlainMonthDay | 5 of 5 | 1 |
+| PlainTime | 13 of 13 | 5 |
+| PlainYearMonth | 12 of 12 | 4 |
+| ZonedDateTime | 20 of 20 | 5 |
+| **All** | **110 of 111** | **35** |
+
+The one failure, `PlainDateTime/prototype/until/roundingincrement-does-not-divide.js`, traps at `Object.entries`. It
+passes on the same tree with 8514 (5d9c394c11).
+
+What one file costs to compile together with the library and run, on this set:
+
+| | Files | CPU seconds, median (range) | Peak memory in MB, median (range) | Module in MB, median |
+| --- | --- | --- | --- | --- |
+| Without the helper | 76 | 42 (35 to 55) | 1,412 (1,221 to 2,098) | 1.0 |
+| With the helper | 35 | 242 (191 to 281) | 6,371 (6,110 to 6,669) | 6.3 |
+
+About nine tenths of the CPU time with the helper is compiling (median 218 s).
+
 ## Compiled sample of all types
 
 Measured on 2026-12-22. The first number for Temporal's test262 files on the Prepared path, standalone, with the library
