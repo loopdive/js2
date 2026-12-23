@@ -7,8 +7,9 @@
  * replacer and gap (`dynamic-json-format.ts`), which a program that only calls `JSON.stringify(v)` does not hold. Quoting is
  * the realm's `js.object.json-quote`, the native QuoteJSONString body the legacy codec also uses (`json-bodies.ts`).
  */
+import { REALM_BRAND } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { arrayBrandOfKind, type Call } from "./builtin-method-algorithms.js";
+import { arrayBrandOfKind, brandOfKind, type Call } from "./builtin-method-algorithms.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
 import { createDataElement, emptyArray, getIndex, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
@@ -44,8 +45,8 @@ import { JSON_FORMAT_HELPER, JSON_SERIALIZE_HELPER, sharedConversionCall } from 
 const METHOD = "JSON.stringify";
 /** The kinds Str answers: a JSON text, or `undefined` for a value without a representation. */
 const SERIALIZED: readonly CarrierKind[] = ["string", "undefined"];
-/** The realm's `Date.prototype.toJSON` has no body: its ToISOString is not written yet (#8363, "Not done"). */
-const DATE_UNAVAILABLE = `${METHOD} of a Date needs Date.prototype.toISOString`;
+/** The realm's `Date.prototype.toJSON` has no body: its ToPrimitive of a Date is not written yet. */
+const DATE_UNAVAILABLE = `${METHOD} of a Date needs Date.prototype.toJSON`;
 
 /** A value after a step of Str, and the instructions that compute it. */
 interface Step {
@@ -130,8 +131,8 @@ function replaced(
 }
 
 /**
- * Step 4 of Str, and of the space (§25.5.2 step 5): a Number, String or Boolean object is its primitive (ToNumber,
- * ToString, the wrapped Boolean).
+ * Step 4 of Str, and of the space (§25.5.2 step 5): a Number, String, Boolean or BigInt object is its primitive
+ * (ToNumber, ToString, the data).
  */
 export function unwrapped(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId): Step {
   const object = holdsObject(b, instr, value);
@@ -139,7 +140,7 @@ export function unwrapped(b: ObjectStaticBuilders, instr: IrInstr, value: IrValu
   const primitive = b.fresh();
   // The conversions run on the object `value`: only ToNumber's and ToString's object arms are written.
   const arm = (kind: CarrierKind, data: IrValueId, r: IrValueId): IrInstr[] => {
-    if (kind === "boolean") return [carried(data, r)];
+    if (kind === "boolean" || kind === "bigint") return [carried(data, r)];
     if (kind !== "number" && kind !== "string") return [carried(value, r)];
     if (kind === "string") return textOfKind(b, instr, value, "object")(r);
     const converted = b.fresh();
@@ -200,7 +201,7 @@ function ofKind(
     case "symbol":
       return [b.intrinsic(instr, "js.value.undefined", [], result)];
     default:
-      return container(b, instr, value, kind, state, result);
+      return ofObject(b, instr, value, kind, state, result);
   }
 }
 
@@ -349,6 +350,25 @@ function container(
     ...open.close,
     text.read(result),
   ];
+}
+
+/** The JSON text of `object`, of `kind`: (#8360) a raw JSON object's own, else its {@link container}'s. */
+function ofObject(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  kind: CarrierKind,
+  state: State,
+  result: IrValueId,
+): IrInstr[] {
+  const members: Arm = (r) => container(b, instr, object, kind, state, r);
+  if (!b.program.objects.rawJson) return members(result);
+  const raw = b.fresh();
+  const itsText: Arm = (r) => {
+    const text = getNamed(b, object, "rawJSON", r);
+    return [...text.instrs, text.get];
+  };
+  return [...brandOfKind(b, object, kind, REALM_BRAND.rawJson)(raw), b.branch(raw, itsText, members, result, CARRIER)];
 }
 
 /** The body of `JSON_SERIALIZE_HELPER` and `JSON_FORMAT_HELPER`: Str of its operands ({@link serialize}). */
