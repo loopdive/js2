@@ -10,19 +10,15 @@
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { planTopLevelThis } from "../functions/this-binding.js";
 import { HELD_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
 
-/** Whether `node` spells the global object: `globalThis`, or a `this` outside every function and class. */
+const topLevelThis = planTopLevelThis();
+
+/** Whether `node` spells the global object: `globalThis`, or a Script's top-level `this`. */
 function spellsGlobalObject(node: ts.Expression): boolean {
   const object = skipOuterExpressions(node);
-  if (ts.isIdentifier(object)) return object.text === "globalThis";
-  return (
-    object.kind === ts.SyntaxKind.ThisKeyword &&
-    !ts.findAncestor(
-      object,
-      (scope) => (ts.isFunctionLike(scope) && !ts.isArrowFunction(scope)) || ts.isClassLike(scope),
-    )
-  );
+  return (ts.isIdentifier(object) && object.text === "globalThis") || topLevelThis(object) === "script";
 }
 
 /** The literal keys `node` spells beside the global object. */
