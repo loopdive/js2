@@ -20,13 +20,13 @@ describe("#8758 an array's length set to an object", () => {
     ["an array", "list.length = [2];"],
     ["a child of an array", "list.length = Object.create([2]);"],
     ["a valueOf that answers an object", "list.length = { valueOf: function () { return {}; } };"],
-    ["a deleted root toString", "delete Object.getPrototypeOf({}).toString; list.length = {};"],
+    ["a deleted root toString", "delete Object.getPrototypeOf({}).toString; list.length = {};", "valueOf%:algorithm"],
     ["a define", 'Object.defineProperty(list, "length", { value: {} });'],
   ])(
     "aborts where the realm does not hold the toString it needs: %s",
-    async (_name, write) => {
+    async (_name, write, site = "array-define") => {
       const program = `var out = "", list = [1, 2, 3]; try { ${write} } catch (e) { out = e.name; }`;
-      expect(await abortsAtRunTime(program, runnerOptions(), undefined, freshRealmOut)).toContain("array-define");
+      expect(await abortsAtRunTime(program, runnerOptions(), undefined, freshRealmOut)).toContain(site);
     },
     SLOW,
   );
