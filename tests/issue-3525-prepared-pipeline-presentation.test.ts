@@ -255,7 +255,7 @@ function physicalSnapshot(module: WasmModule, options: CompileOptions) {
     module,
     state: structuredClone(module),
     // The program passes run at the lowering, so the expected bytes are the lowered snapshot's.
-    bytes: emitBinary(lowerPreparedProgram(module, resolveCompileTargetProfile(options), undefined)),
+    bytes: emitBinary(lowerPreparedProgram(module, resolveCompileTargetProfile(options), options, false)),
     collections: {
       functions: module.functions,
       types: module.types,
