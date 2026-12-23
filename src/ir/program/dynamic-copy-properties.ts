@@ -16,7 +16,7 @@ import { forEachArgument, indexLoop } from "./dynamic-index-loop.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
 import { toObjectOf, toObjectOrThrow } from "./dynamic-object-constructors.js";
 import { objectStatic, ownPropertyKeys, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentCount, realmCall } from "./dynamic-realm-calls.js";
+import { argumentCount, getNamed, realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, canMakeWrapper, isSymbolKind, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
@@ -123,7 +123,8 @@ function storeIfEnumerable(
   key: IrValueId,
   store: Store,
 ): IrInstr[] {
-  const [descriptor, absent, name, text, flag, enumerable, value] = Array.from({ length: 7 }, b.fresh);
+  const [descriptor, absent, flag, enumerable, value] = Array.from({ length: 5 }, b.fresh);
+  const read = getNamed(b, descriptor, "enumerable", flag);
   b.kinds.learn(descriptor, ["undefined", "object"]);
   return [
     ...objectStatic(b, instr, "getOwnPropertyDescriptor", [from, key], descriptor),
@@ -133,9 +134,8 @@ function storeIfEnumerable(
       absent,
       [],
       [
-        b.text("enumerable", text),
-        carried(text, name),
-        realmCall("js.object.get", [descriptor, name, descriptor], flag),
+        ...read.instrs,
+        read.get,
         b.intrinsic(instr, "js.value.to_boolean", [flag], enumerable),
         statementIf(enumerable, [
           ...computedMemberAccess(b.memberAccess, { instr, recv: from, key, mode: { kind: "read" } }, value),
