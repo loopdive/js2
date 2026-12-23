@@ -2392,6 +2392,14 @@
       "nextBoundary": "Frontend entry bindings of a dynamic function (#7926 defaults, #7928 dynamic patterns, in order; the TDZ refusal, the default conditional, the all-dynamic signature test), called from from-ast's two entry paths; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/bindings/block-shadowing.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8244",
+      "nextBoundary": "Separate source-level block shadowing and capture proofs from the IR binding scope with the frontend lowering."
+    },
+    {
       "path": "src/ir/bindings/for-in-lexical.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
