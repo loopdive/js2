@@ -3455,6 +3455,16 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/frame-forms.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/frame-held-values.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/intrinsic-vocabulary.ts",
       "state": "clean",
       "layer": "ir-core"
