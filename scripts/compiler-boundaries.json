@@ -352,6 +352,7 @@
         "src/backend/wasmgc/program/number-regions.ts",
         "src/backend/wasmgc/program/inline-own-data-read.ts",
         "src/backend/wasmgc/program/module-field-reads.ts",
+        "src/backend/wasmgc/program/module-boundary.ts",
         "src/backend/wasmgc/program/property-read-profile.ts",
         "src/backend/wasmgc/program/inherited-layout-pair.ts",
         "src/backend/wasmgc/program/internal-gc-carriers.ts",
@@ -2773,6 +2774,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/module-field-reads.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/module-boundary.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -20858,6 +20864,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-property-errors.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-property-read-base.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21733,6 +21744,11 @@
     },
     {
       "path": "src/ir/program/dynamic-proxy-invocation.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-proxy-revocable.ts",
       "state": "clean",
       "layer": "ir-program"
     },
