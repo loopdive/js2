@@ -17,6 +17,8 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, realmCall, syntaxErrorAnswer, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import { thisFamilyValue } from "./dynamic-object-constructors.js";
+import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
+import { BIGINT, choose } from "./dynamic-operand-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { ADD_ROLE, namesUnheldSymbol, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
@@ -24,9 +26,12 @@ import { radixToString, type RadixArgument } from "./number-to-string-radix.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
+/** V8's message of the TypeError ToNumber of a BigInt throws (§7.1.4 step 3). */
+export const BIGINT_TO_NUMBER = "Cannot convert a BigInt value to a number";
+
 /** (#7486) The reasons of the BigInt run-time aborts. */
 export const BIGINT_ABORT = {
-  toNumber: "ToNumber of a BigInt, or a numeric operator the BigInt route does not reach (#7526)",
+  represented: "a BigInt in a parameter or result the compiler represents as a Number",
   object: "BigInt(v) of an object in a program that names 'Symbol'",
   wide: "BigInt(v) of an integral number outside the narrow carrier [-2^63, 2^63)",
 } as const;
@@ -35,10 +40,17 @@ export const BIGINT_ABORT = {
 const format = (value: IrValueId, radix: IrValueId, result: IrValueId): IrInstr =>
   realmCall("js.object.bigint-to-string", [value, radix], result);
 
+/** The exact radix-10 format of the BigInt `value`, a carrier holding a string, into `result`. */
+export function bigintDigits(b: ChainBuilders, value: IrValueId, result: IrValueId): IrInstr[] {
+  const ten = b.fresh();
+  b.kinds.learn(result, ["string"]);
+  return [numberConst(10, ten), format(value, ten, result)];
+}
+
 /** (#7732) ToString of the BigInt `value`: its exact radix-10 format, a native string, into `result`. */
 export function bigintText(b: ChainBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
-  const [ten, text] = [b.fresh(), b.fresh()];
-  return [numberConst(10, ten), format(value, ten, text), b.intrinsic(instr, "js.value.as_string", [text], result)];
+  const digits = b.fresh();
+  return [...bigintDigits(b, value, digits), b.intrinsic(instr, "js.value.as_string", [digits], result)];
 }
 
 /** V8's message where the primitive `value` of `kind` converts to no BigInt. */
@@ -67,6 +79,16 @@ function fromString(b: RealmConstructionBuilders, instr: IrInstr, value: IrValue
 export function bigintLiteral(b: ChainBuilders, instr: Call): IrInstr[] {
   b.kinds.learn(instr.result!, ["bigint"]);
   return [realmCall("js.object.bigint-from-string", [instr.args[0]!], instr.result!)];
+}
+
+/**
+ * (#8378) `NUMBER_REPRESENTATION_HELPER`'s expansion: the carrier `v` in a place the compiler represents as an f64,
+ * where the source converts nothing. A BigInt there is the run-time abort, never ToNumber's TypeError.
+ */
+export function numberRepresentation(b: FunctionMethodBuilders, instr: Call): IrInstr[] {
+  const [value, result] = [instr.args[0]!, instr.result!];
+  const ofBigInt: Arm = (r) => [...b.abort(instr, BIGINT_ABORT.represented, b.fresh()), numberConst(NaN, r)];
+  return choose(b, b.holds(instr, value, BIGINT), ofBigInt, (r) => b.toNumber(instr, value, r), result, F64);
 }
 
 /** NumberToBigInt (§21.2.1.1.1) of the number or Boolean `value` of `kind`. */

@@ -138,6 +138,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly promise?: TypeReservation;
   /** (#8602) Where the realm holds proxies: their carrier, which an accessor half can be. */
   readonly proxies?: TypeReservation;
+  /** (#8565) Where the realm holds DisposableStacks: their carrier. */
+  readonly disposable?: TypeReservation;
   /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
   readonly algorithms?: Readonly<Record<string, FunctionReservation>>;
 }
@@ -263,6 +265,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "derivedConstructor",
           "iterator",
           "promise",
+          "disposable",
           "algorithms",
           "indexKey",
         ].includes(key),
@@ -333,6 +336,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     ["derived constructor bag", d.derivedConstructor],
     ["iterator", d.iterator],
     ["promise", d.promise],
+    ["disposable stack", d.disposable],
   ] as const) {
     const shape = carrier?.object;
     if (shape && (shape.kind !== "struct" || shape.superTypeIdx !== objects.typeIndex || shape.final !== true))
@@ -348,7 +352,8 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     d.sourceBag !== undefined ||
     d.derivedConstructor !== undefined ||
     d.iterator !== undefined ||
-    d.promise !== undefined;
+    d.promise !== undefined ||
+    d.disposable !== undefined;
   if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
   if (
@@ -449,6 +454,7 @@ export function reserveNativeBuiltinFunctionResources(
   if (d.derivedConstructor) tx.assertTypeReservation(d.derivedConstructor);
   if (d.iterator) tx.assertTypeReservation(d.iterator);
   if (d.promise) tx.assertTypeReservation(d.promise);
+  if (d.disposable) tx.assertTypeReservation(d.disposable);
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);
   const holdsString = d.wrappers?.selectors.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")) === true;
@@ -848,6 +854,7 @@ function operands(
     }),
     ...(calls && { accessorCalls: [calls.get.handle, calls.set.handle] as const }),
     ...(owner.dependencies.proxies && { proxyTypeIdx: tx.physicalIndex(owner.dependencies.proxies) }),
+    ...(dd.access.uses.some((use) => use.feature === "js.object.bind-export") && { moduleBindings: true }),
     ...(owner.dependencies.derivedConstructor && {
       derivedConstructorBag: tx.physicalIndex(owner.dependencies.derivedConstructor),
     }),
