@@ -1,1234 +1,926 @@
 {
-  "timestamp": "2026-10-11T23:17:15.534Z",
-  "baseline_generated_at": "2026-10-11T23:17:15.534Z",
-  "baseline_sha": "f56c6933591b040f929bb0c21b5f8c16f7b0833c",
-  "oracle_version": 14,
-  "mode": {
-    "target": "gc",
-    "semantic_providers": "auto",
-    "include_proposals": 0,
-    "label": "official test262 (default scope)"
-  },
+  "timestamp": "2026-12-23T08:39:44.547Z",
   "summary": {
-    "total": 48232,
-    "pass": 39379,
-    "fail": 8517,
-    "compile_error": 307,
-    "compile_timeout": 11,
+    "pass": 38,
+    "fail": 0,
+    "compile_error": 48176,
+    "compile_timeout": 0,
     "skip": 18,
-    "compilable": 47896,
-    "host_free_pass": 4609,
-    "leaky_pass": 34770,
-    "stale": 0,
-    "by_category": {
-      "standard": {
-        "total": 47146,
-        "pass": 38524,
-        "fail": 8287,
-        "compile_error": 306,
-        "compile_timeout": 11,
-        "skip": 18,
-        "compilable": 46811,
-        "host_free_pass": 4601,
-        "leaky_pass": 33923,
-        "stale": 0,
-        "label": "ECMAScript current standard"
-      },
-      "annex_b": {
-        "total": 1086,
-        "pass": 855,
-        "fail": 230,
-        "compile_error": 1,
-        "compile_timeout": 0,
-        "skip": 0,
-        "compilable": 1085,
-        "host_free_pass": 8,
-        "leaky_pass": 847,
-        "stale": 0,
-        "label": "Annex B (legacy web compat)"
-      },
-      "proposal": {
-        "total": 503,
-        "pass": 324,
-        "fail": 76,
-        "compile_error": 7,
-        "compile_timeout": 0,
-        "skip": 96,
-        "compilable": 400,
-        "host_free_pass": 241,
-        "leaky_pass": 83,
-        "stale": 0,
-        "label": "TC39 proposals"
-      },
-      "official": {
-        "total": 48232,
-        "pass": 39379,
-        "fail": 8517,
-        "compile_error": 307,
-        "compile_timeout": 11,
-        "skip": 18,
-        "compilable": 47896,
-        "host_free_pass": 4609,
-        "leaky_pass": 34770,
-        "stale": 0,
-        "label": "standard + annex_b (default)"
-      },
-      "full": {
-        "total": 48735,
-        "pass": 39703,
-        "fail": 8593,
-        "compile_error": 314,
-        "compile_timeout": 11,
-        "skip": 114,
-        "compilable": 48296,
-        "host_free_pass": 4850,
-        "leaky_pass": 34853,
-        "stale": 0,
-        "label": "standard + annex_b + proposals"
-      }
-    }
+    "total": 48232,
+    "compilable": 38,
+    "stale": 0
   },
   "official_summary": {
-    "total": 48232,
-    "pass": 39379,
-    "fail": 8517,
-    "compile_error": 307,
-    "compile_timeout": 11,
+    "pass": 38,
+    "fail": 0,
+    "compile_error": 48176,
+    "compile_timeout": 0,
     "skip": 18,
-    "compilable": 47896,
-    "host_free_pass": 4609,
-    "leaky_pass": 34770,
+    "total": 48232,
+    "compilable": 38,
     "stale": 0
   },
   "full_summary": {
     "total": 48735,
-    "pass": 39703,
-    "fail": 8593,
-    "compile_error": 314,
-    "compile_timeout": 11,
-    "skip": 114,
-    "compilable": 48296,
-    "host_free_pass": 4850,
-    "leaky_pass": 34853,
-    "stale": 0
-  },
-  "strict_summary": {
-    "total": 45721,
-    "pass": 37326,
-    "fail": 8078,
-    "compile_error": 288,
-    "compile_timeout": 11,
-    "skip": 18,
-    "compilable": 45404,
-    "host_free_pass": 4468,
-    "leaky_pass": 32858,
+    "pass": 38,
+    "fail": 0,
+    "compile_error": 48176,
+    "compile_timeout": 0,
+    "skip": 521,
+    "compilable": 38,
     "stale": 0
   },
   "scope_summaries": {
+    "standard": {
+      "pass": 38,
+      "fail": 0,
+      "compile_error": 47090,
+      "compile_timeout": 0,
+      "skip": 18,
+      "total": 47146
+    },
     "annex_b": {
-      "total": 1086,
-      "pass": 855,
-      "fail": 230,
-      "compile_error": 1,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 1086,
       "compile_timeout": 0,
       "skip": 0,
-      "compilable": 1085,
-      "host_free_pass": 8,
-      "leaky_pass": 847,
-      "stale": 0
+      "total": 1086
     },
     "proposal": {
-      "total": 503,
-      "pass": 324,
-      "fail": 76,
-      "compile_error": 7,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 0,
       "compile_timeout": 0,
-      "skip": 96,
-      "compilable": 400,
-      "host_free_pass": 241,
-      "leaky_pass": 83,
-      "stale": 0
-    },
-    "standard": {
-      "total": 47146,
-      "pass": 38524,
-      "fail": 8287,
-      "compile_error": 306,
-      "compile_timeout": 11,
-      "skip": 18,
-      "compilable": 46811,
-      "host_free_pass": 4601,
-      "leaky_pass": 33923,
-      "stale": 0
+      "skip": 503,
+      "total": 503
     }
   },
   "categories": [
     {
       "name": "annexB/built-ins",
-      "path": "annexB/built-ins",
-      "pass": 221,
-      "fail": 19,
-      "compile_error": 1,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 241,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 241,
-      "host_free_pass": 0
+      "total": 241
     },
     {
       "name": "annexB/language",
-      "path": "annexB/language",
-      "pass": 634,
-      "fail": 211,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 845,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 845,
-      "host_free_pass": 8
+      "total": 845
     },
     {
       "name": "built-ins/AbstractModuleSource",
-      "path": "built-ins/AbstractModuleSource",
       "pass": 0,
-      "fail": 8,
+      "fail": 0,
       "compile_error": 0,
       "compile_timeout": 0,
-      "skip": 0,
-      "total": 8,
-      "host_free_pass": 0
+      "skip": 8,
+      "total": 8
     },
     {
       "name": "built-ins/AggregateError",
-      "path": "built-ins/AggregateError",
-      "pass": 16,
-      "fail": 9,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 25,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 25,
-      "host_free_pass": 0
+      "total": 25
     },
     {
       "name": "built-ins/Array",
-      "path": "built-ins/Array",
-      "pass": 2212,
-      "fail": 774,
-      "compile_error": 92,
-      "compile_timeout": 4,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 3082,
+      "compile_timeout": 0,
       "skip": 0,
-      "total": 3082,
-      "host_free_pass": 0
+      "total": 3082
     },
     {
       "name": "built-ins/ArrayBuffer",
-      "path": "built-ins/ArrayBuffer",
-      "pass": 137,
-      "fail": 57,
-      "compile_error": 27,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 221,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 221,
-      "host_free_pass": 0
+      "total": 221
     },
     {
       "name": "built-ins/ArrayIteratorPrototype",
-      "path": "built-ins/ArrayIteratorPrototype",
-      "pass": 17,
-      "fail": 10,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 27,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 27,
-      "host_free_pass": 0
+      "total": 27
     },
     {
       "name": "built-ins/AsyncDisposableStack",
-      "path": "built-ins/AsyncDisposableStack",
-      "pass": 82,
-      "fail": 22,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 104,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 104,
-      "host_free_pass": 0
+      "total": 104
     },
     {
       "name": "built-ins/AsyncFromSyncIteratorPrototype",
-      "path": "built-ins/AsyncFromSyncIteratorPrototype",
-      "pass": 6,
-      "fail": 31,
-      "compile_error": 0,
-      "compile_timeout": 1,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 38,
+      "compile_timeout": 0,
       "skip": 0,
-      "total": 38,
-      "host_free_pass": 0
+      "total": 38
     },
     {
       "name": "built-ins/AsyncFunction",
-      "path": "built-ins/AsyncFunction",
-      "pass": 2,
-      "fail": 16,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 18,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 18,
-      "host_free_pass": 0
+      "total": 18
     },
     {
       "name": "built-ins/AsyncGeneratorFunction",
-      "path": "built-ins/AsyncGeneratorFunction",
-      "pass": 6,
-      "fail": 17,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 23,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 23,
-      "host_free_pass": 0
+      "total": 23
     },
     {
       "name": "built-ins/AsyncGeneratorPrototype",
-      "path": "built-ins/AsyncGeneratorPrototype",
-      "pass": 25,
-      "fail": 23,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 48,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 48,
-      "host_free_pass": 0
+      "total": 48
     },
     {
       "name": "built-ins/AsyncIteratorPrototype",
-      "path": "built-ins/AsyncIteratorPrototype",
-      "pass": 4,
-      "fail": 9,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 13,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Atomics",
-      "path": "built-ins/Atomics",
-      "pass": 215,
-      "fail": 174,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 389,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/BigInt",
-      "path": "built-ins/BigInt",
-      "pass": 67,
-      "fail": 10,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 77,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Boolean",
-      "path": "built-ins/Boolean",
-      "pass": 44,
-      "fail": 7,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 51,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/DataView",
-      "path": "built-ins/DataView",
-      "pass": 429,
-      "fail": 130,
-      "compile_error": 2,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 561,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Date",
-      "path": "built-ins/Date",
-      "pass": 543,
-      "fail": 51,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 594,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/decodeURI",
-      "path": "built-ins/decodeURI",
-      "pass": 54,
-      "fail": 1,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 55,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/decodeURIComponent",
-      "path": "built-ins/decodeURIComponent",
-      "pass": 55,
-      "fail": 1,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 56,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/DisposableStack",
-      "path": "built-ins/DisposableStack",
-      "pass": 77,
-      "fail": 16,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 93,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/encodeURI",
-      "path": "built-ins/encodeURI",
-      "pass": 30,
-      "fail": 1,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 31,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/encodeURIComponent",
-      "path": "built-ins/encodeURIComponent",
-      "pass": 30,
-      "fail": 1,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 31,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Error",
-      "path": "built-ins/Error",
-      "pass": 43,
-      "fail": 50,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 93,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/eval",
-      "path": "built-ins/eval",
-      "pass": 9,
-      "fail": 1,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 10,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/FinalizationRegistry",
-      "path": "built-ins/FinalizationRegistry",
-      "pass": 13,
-      "fail": 34,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 47,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Function",
-      "path": "built-ins/Function",
-      "pass": 407,
-      "fail": 102,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 509,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/GeneratorFunction",
-      "path": "built-ins/GeneratorFunction",
-      "pass": 6,
-      "fail": 17,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 23,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/GeneratorPrototype",
-      "path": "built-ins/GeneratorPrototype",
-      "pass": 56,
-      "fail": 5,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 61,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/global",
-      "path": "built-ins/global",
-      "pass": 26,
-      "fail": 3,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 29,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Infinity",
-      "path": "built-ins/Infinity",
-      "pass": 6,
-      "fail": 0,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 6,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/isFinite",
-      "path": "built-ins/isFinite",
-      "pass": 13,
-      "fail": 2,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 15,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/isNaN",
-      "path": "built-ins/isNaN",
-      "pass": 12,
-      "fail": 3,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 15,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Iterator",
-      "path": "built-ins/Iterator",
-      "pass": 411,
-      "fail": 233,
-      "compile_error": 9,
-      "compile_timeout": 1,
-      "skip": 0,
-      "total": 654,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/JSON",
-      "path": "built-ins/JSON",
-      "pass": 135,
-      "fail": 30,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 165,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Map",
-      "path": "built-ins/Map",
-      "pass": 178,
-      "fail": 26,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 204,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/MapIteratorPrototype",
-      "path": "built-ins/MapIteratorPrototype",
-      "pass": 11,
-      "fail": 0,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 11,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Math",
-      "path": "built-ins/Math",
-      "pass": 316,
-      "fail": 11,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 327,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/NaN",
-      "path": "built-ins/NaN",
-      "pass": 6,
-      "fail": 0,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 6,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/NativeErrors",
-      "path": "built-ins/NativeErrors",
-      "pass": 82,
-      "fail": 12,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 94,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Number",
-      "path": "built-ins/Number",
-      "pass": 321,
-      "fail": 19,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 340,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Object",
-      "path": "built-ins/Object",
-      "pass": 2839,
-      "fail": 552,
-      "compile_error": 20,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 3411,
-      "host_free_pass": 2
-    },
-    {
-      "name": "built-ins/parseFloat",
-      "path": "built-ins/parseFloat",
-      "pass": 52,
-      "fail": 2,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 54,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/parseInt",
-      "path": "built-ins/parseInt",
-      "pass": 53,
-      "fail": 2,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 55,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Promise",
-      "path": "built-ins/Promise",
-      "pass": 575,
-      "fail": 150,
-      "compile_error": 4,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 729,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Proxy",
-      "path": "built-ins/Proxy",
-      "pass": 245,
-      "fail": 66,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 311,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Reflect",
-      "path": "built-ins/Reflect",
-      "pass": 129,
-      "fail": 24,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 153,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/RegExp",
-      "path": "built-ins/RegExp",
-      "pass": 1804,
-      "fail": 74,
-      "compile_error": 1,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 1879,
-      "host_free_pass": 193
-    },
-    {
-      "name": "built-ins/RegExpStringIteratorPrototype",
-      "path": "built-ins/RegExpStringIteratorPrototype",
-      "pass": 11,
-      "fail": 5,
-      "compile_error": 1,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 17,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Set",
-      "path": "built-ins/Set",
-      "pass": 363,
-      "fail": 16,
-      "compile_error": 0,
-      "compile_timeout": 4,
-      "skip": 0,
-      "total": 383,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/SetIteratorPrototype",
-      "path": "built-ins/SetIteratorPrototype",
-      "pass": 11,
-      "fail": 0,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 11,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/ShadowRealm",
-      "path": "built-ins/ShadowRealm",
       "pass": 0,
-      "fail": 64,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 64,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/SharedArrayBuffer",
-      "path": "built-ins/SharedArrayBuffer",
-      "pass": 80,
-      "fail": 23,
-      "compile_error": 1,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 104,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/String",
-      "path": "built-ins/String",
-      "pass": 1094,
-      "fail": 129,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 1223,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/StringIteratorPrototype",
-      "path": "built-ins/StringIteratorPrototype",
-      "pass": 7,
       "fail": 0,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 7,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/SuppressedError",
-      "path": "built-ins/SuppressedError",
-      "pass": 9,
-      "fail": 13,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 22,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Symbol",
-      "path": "built-ins/Symbol",
-      "pass": 87,
-      "fail": 11,
-      "compile_error": 0,
-      "compile_timeout": 0,
-      "skip": 0,
-      "total": 98,
-      "host_free_pass": 0
-    },
-    {
-      "name": "built-ins/Temporal",
-      "path": "built-ins/Temporal",
-      "pass": 3457,
-      "fail": 1133,
       "compile_error": 13,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 4603,
-      "host_free_pass": 0
+      "total": 13
+    },
+    {
+      "name": "built-ins/Atomics",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 389,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 389
+    },
+    {
+      "name": "built-ins/BigInt",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 77,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 77
+    },
+    {
+      "name": "built-ins/Boolean",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 51,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 51
+    },
+    {
+      "name": "built-ins/DataView",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 561,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 561
+    },
+    {
+      "name": "built-ins/Date",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 594,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 594
+    },
+    {
+      "name": "built-ins/decodeURI",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 55,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 55
+    },
+    {
+      "name": "built-ins/decodeURIComponent",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 56,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 56
+    },
+    {
+      "name": "built-ins/DisposableStack",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 93,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 93
+    },
+    {
+      "name": "built-ins/encodeURI",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 31,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 31
+    },
+    {
+      "name": "built-ins/encodeURIComponent",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 31,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 31
+    },
+    {
+      "name": "built-ins/Error",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 93,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 93
+    },
+    {
+      "name": "built-ins/eval",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 10,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 10
+    },
+    {
+      "name": "built-ins/FinalizationRegistry",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 47,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 47
+    },
+    {
+      "name": "built-ins/Function",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 509,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 509
+    },
+    {
+      "name": "built-ins/GeneratorFunction",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 23,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 23
+    },
+    {
+      "name": "built-ins/GeneratorPrototype",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 61,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 61
+    },
+    {
+      "name": "built-ins/global",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 29,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 29
+    },
+    {
+      "name": "built-ins/Infinity",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 6,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 6
+    },
+    {
+      "name": "built-ins/isFinite",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 15,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 15
+    },
+    {
+      "name": "built-ins/isNaN",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 15,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 15
+    },
+    {
+      "name": "built-ins/Iterator",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 654,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 654
+    },
+    {
+      "name": "built-ins/JSON",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 165,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 165
+    },
+    {
+      "name": "built-ins/Map",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 204,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 204
+    },
+    {
+      "name": "built-ins/MapIteratorPrototype",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 11,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 11
+    },
+    {
+      "name": "built-ins/Math",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 327,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 327
+    },
+    {
+      "name": "built-ins/NaN",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 6,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 6
+    },
+    {
+      "name": "built-ins/NativeErrors",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 94,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 94
+    },
+    {
+      "name": "built-ins/Number",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 340,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 340
+    },
+    {
+      "name": "built-ins/Object",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 3411,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 3411
+    },
+    {
+      "name": "built-ins/parseFloat",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 54,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 54
+    },
+    {
+      "name": "built-ins/parseInt",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 55,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 55
+    },
+    {
+      "name": "built-ins/Promise",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 729,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 729
+    },
+    {
+      "name": "built-ins/Proxy",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 311,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 311
+    },
+    {
+      "name": "built-ins/Reflect",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 153,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 153
+    },
+    {
+      "name": "built-ins/RegExp",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 1879,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 1879
+    },
+    {
+      "name": "built-ins/RegExpStringIteratorPrototype",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 17,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 17
+    },
+    {
+      "name": "built-ins/Set",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 383,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 383
+    },
+    {
+      "name": "built-ins/SetIteratorPrototype",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 11,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 11
+    },
+    {
+      "name": "built-ins/ShadowRealm",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 64,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 64
+    },
+    {
+      "name": "built-ins/SharedArrayBuffer",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 104,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 104
+    },
+    {
+      "name": "built-ins/String",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 1223,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 1223
+    },
+    {
+      "name": "built-ins/StringIteratorPrototype",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 7,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 7
+    },
+    {
+      "name": "built-ins/SuppressedError",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 22,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 22
+    },
+    {
+      "name": "built-ins/Symbol",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 98,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 98
+    },
+    {
+      "name": "built-ins/Temporal",
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 4603,
+      "compile_timeout": 0,
+      "skip": 0,
+      "total": 4603
     },
     {
       "name": "built-ins/ThrowTypeError",
-      "path": "built-ins/ThrowTypeError",
-      "pass": 5,
-      "fail": 9,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 14,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 14,
-      "host_free_pass": 0
+      "total": 14
     },
     {
       "name": "built-ins/TypedArray",
-      "path": "built-ins/TypedArray",
-      "pass": 1098,
-      "fail": 348,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 1446,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 1446,
-      "host_free_pass": 0
+      "total": 1446
     },
     {
       "name": "built-ins/TypedArrayConstructors",
-      "path": "built-ins/TypedArrayConstructors",
-      "pass": 596,
-      "fail": 142,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 738,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 738,
-      "host_free_pass": 0
+      "total": 738
     },
     {
       "name": "built-ins/Uint8Array",
-      "path": "built-ins/Uint8Array",
-      "pass": 60,
-      "fail": 10,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 70,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 70,
-      "host_free_pass": 0
+      "total": 70
     },
     {
       "name": "built-ins/undefined",
-      "path": "built-ins/undefined",
-      "pass": 8,
+      "pass": 0,
       "fail": 0,
-      "compile_error": 0,
+      "compile_error": 8,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 8,
-      "host_free_pass": 0
+      "total": 8
     },
     {
       "name": "built-ins/WeakMap",
-      "path": "built-ins/WeakMap",
-      "pass": 119,
-      "fail": 22,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 141,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 141,
-      "host_free_pass": 0
+      "total": 141
     },
     {
       "name": "built-ins/WeakRef",
-      "path": "built-ins/WeakRef",
-      "pass": 16,
-      "fail": 13,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 29,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 29,
-      "host_free_pass": 0
+      "total": 29
     },
     {
       "name": "built-ins/WeakSet",
-      "path": "built-ins/WeakSet",
-      "pass": 76,
-      "fail": 9,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 85,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 85,
-      "host_free_pass": 0
+      "total": 85
     },
     {
       "name": "harness",
-      "path": "harness",
-      "pass": 104,
-      "fail": 12,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 116,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 116,
-      "host_free_pass": 0
+      "total": 116
     },
     {
       "name": "language/arguments-object",
-      "path": "language/arguments-object",
-      "pass": 243,
-      "fail": 20,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 263,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 263,
-      "host_free_pass": 1
+      "total": 263
     },
     {
       "name": "language/asi",
-      "path": "language/asi",
-      "pass": 102,
+      "pass": 0,
       "fail": 0,
-      "compile_error": 0,
+      "compile_error": 102,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 102,
-      "host_free_pass": 57
+      "total": 102
     },
     {
       "name": "language/block-scope",
-      "path": "language/block-scope",
-      "pass": 145,
+      "pass": 0,
       "fail": 0,
-      "compile_error": 0,
+      "compile_error": 145,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 145,
-      "host_free_pass": 105
+      "total": 145
     },
     {
       "name": "language/comments",
-      "path": "language/comments",
-      "pass": 48,
-      "fail": 3,
-      "compile_error": 1,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 52,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 52,
-      "host_free_pass": 39
+      "total": 52
     },
     {
       "name": "language/computed-property-names",
-      "path": "language/computed-property-names",
-      "pass": 32,
-      "fail": 16,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 48,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 48,
-      "host_free_pass": 0
+      "total": 48
     },
     {
       "name": "language/destructuring",
-      "path": "language/destructuring",
-      "pass": 17,
-      "fail": 2,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 19,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 19,
-      "host_free_pass": 0
+      "total": 19
     },
     {
       "name": "language/directive-prologue",
-      "path": "language/directive-prologue",
-      "pass": 61,
-      "fail": 1,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 62,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 62,
-      "host_free_pass": 11
+      "total": 62
     },
     {
       "name": "language/eval-code",
-      "path": "language/eval-code",
-      "pass": 311,
-      "fail": 36,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 347,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 347,
-      "host_free_pass": 0
+      "total": 347
     },
     {
       "name": "language/export",
-      "path": "language/export",
-      "pass": 3,
+      "pass": 0,
       "fail": 0,
-      "compile_error": 0,
+      "compile_error": 3,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 3,
-      "host_free_pass": 3
+      "total": 3
     },
     {
       "name": "language/expressions",
-      "path": "language/expressions",
-      "pass": 9300,
-      "fail": 1750,
-      "compile_error": 34,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 10696,
       "compile_timeout": 0,
-      "skip": 18,
-      "total": 11102,
-      "host_free_pass": 2058
+      "skip": 406,
+      "total": 11102
     },
     {
       "name": "language/function-code",
-      "path": "language/function-code",
-      "pass": 196,
-      "fail": 21,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 217,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 217,
-      "host_free_pass": 0
+      "total": 217
     },
     {
       "name": "language/future-reserved-words",
-      "path": "language/future-reserved-words",
-      "pass": 55,
+      "pass": 0,
       "fail": 0,
-      "compile_error": 0,
+      "compile_error": 55,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 55,
-      "host_free_pass": 49
+      "total": 55
     },
     {
       "name": "language/global-code",
-      "path": "language/global-code",
-      "pass": 26,
-      "fail": 16,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 42,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 42,
-      "host_free_pass": 13
+      "total": 42
     },
     {
       "name": "language/identifier-resolution",
-      "path": "language/identifier-resolution",
-      "pass": 8,
-      "fail": 6,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 14,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 14,
-      "host_free_pass": 1
+      "total": 14
     },
     {
       "name": "language/identifiers",
-      "path": "language/identifiers",
-      "pass": 252,
+      "pass": 0,
       "fail": 0,
-      "compile_error": 16,
+      "compile_error": 268,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 268,
-      "host_free_pass": 116
+      "total": 268
     },
     {
       "name": "language/import",
-      "path": "language/import",
-      "pass": 5,
-      "fail": 21,
-      "compile_error": 7,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 26,
       "compile_timeout": 0,
-      "skip": 96,
-      "total": 129,
-      "host_free_pass": 1
+      "skip": 103,
+      "total": 129
     },
     {
       "name": "language/keywords",
-      "path": "language/keywords",
-      "pass": 25,
+      "pass": 0,
       "fail": 0,
-      "compile_error": 0,
+      "compile_error": 25,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 25,
-      "host_free_pass": 20
+      "total": 25
     },
     {
       "name": "language/line-terminators",
-      "path": "language/line-terminators",
-      "pass": 41,
+      "pass": 0,
       "fail": 0,
-      "compile_error": 0,
+      "compile_error": 41,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 41,
-      "host_free_pass": 17
+      "total": 41
     },
     {
       "name": "language/literals",
-      "path": "language/literals",
-      "pass": 534,
+      "pass": 0,
       "fail": 0,
-      "compile_error": 0,
+      "compile_error": 534,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 534,
-      "host_free_pass": 325
+      "total": 534
     },
     {
       "name": "language/module-code",
-      "path": "language/module-code",
-      "pass": 417,
-      "fail": 112,
-      "compile_error": 69,
-      "compile_timeout": 1,
-      "skip": 0,
-      "total": 599,
-      "host_free_pass": 190
+      "pass": 38,
+      "fail": 0,
+      "compile_error": 557,
+      "compile_timeout": 0,
+      "skip": 4,
+      "total": 599
     },
     {
       "name": "language/punctuators",
-      "path": "language/punctuators",
-      "pass": 11,
+      "pass": 0,
       "fail": 0,
-      "compile_error": 0,
+      "compile_error": 11,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 11,
-      "host_free_pass": 10
+      "total": 11
     },
     {
       "name": "language/reserved-words",
-      "path": "language/reserved-words",
-      "pass": 27,
+      "pass": 0,
       "fail": 0,
-      "compile_error": 0,
+      "compile_error": 27,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 27,
-      "host_free_pass": 12
+      "total": 27
     },
     {
       "name": "language/rest-parameters",
-      "path": "language/rest-parameters",
-      "pass": 9,
-      "fail": 2,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 11,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 11,
-      "host_free_pass": 1
+      "total": 11
     },
     {
       "name": "language/source-text",
-      "path": "language/source-text",
-      "pass": 1,
+      "pass": 0,
       "fail": 0,
-      "compile_error": 0,
+      "compile_error": 1,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 1,
-      "host_free_pass": 0
+      "total": 1
     },
     {
       "name": "language/statementList",
-      "path": "language/statementList",
-      "pass": 65,
-      "fail": 15,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 80,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 80,
-      "host_free_pass": 27
+      "total": 80
     },
     {
       "name": "language/statements",
-      "path": "language/statements",
-      "pass": 7742,
-      "fail": 1589,
-      "compile_error": 16,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 9347,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 9347,
-      "host_free_pass": 1537
+      "total": 9347
     },
     {
       "name": "language/types",
-      "path": "language/types",
-      "pass": 105,
-      "fail": 8,
-      "compile_error": 0,
+      "pass": 0,
+      "fail": 0,
+      "compile_error": 113,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 113,
-      "host_free_pass": 18
+      "total": 113
     },
     {
       "name": "language/white-space",
-      "path": "language/white-space",
-      "pass": 67,
+      "pass": 0,
       "fail": 0,
-      "compile_error": 0,
+      "compile_error": 67,
       "compile_timeout": 0,
       "skip": 0,
-      "total": 67,
-      "host_free_pass": 36
+      "total": 67
     }
   ],
   "error_categories": {
-    "assertion_fail": 36,
-    "illegal_cast": 20,
-    "missing_builtin": 393,
-    "missing_dependency": 24,
-    "negative_test_fail": 5,
-    "null_deref": 27,
-    "oob": 11,
-    "other": 7228,
-    "promise_error": 127,
-    "range_error": 8,
-    "runtime_error": 897,
-    "syntax_error": 7,
-    "type_error": 67,
-    "unreachable": 3,
-    "wasm_compile": 54
+    "other": 48103,
+    "runtime_error": 73
   },
-  "hard_errors": {},
   "skip_reasons": {
+    "Proposal excluded from default scope: proposal feature: import defer": 149,
+    "Proposal excluded from default scope: proposal feature: source phase imports": 251,
     "dynamic-import fixture path unresolvable from runtime module (#1696)": 18,
-    "proposal feature: import defer (no test harness)": 96
+    "proposal feature: import defer (no test harness)": 103
   }
 }

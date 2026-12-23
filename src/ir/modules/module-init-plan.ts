@@ -250,16 +250,15 @@ export function localExportTargets(
   return targets;
 }
 
-/** The specifiers of a local `export { … }` clause (no module specifier) with their local names; else undefined. */
+/** The value specifiers of a local `export { … }` clause (no module specifier) and their local names; else undefined. */
 export function localExportSpecifiers(
   statement: ts.Statement,
 ): readonly { readonly element: ts.ExportSpecifier; readonly localName: string }[] | undefined {
   if (!ts.isExportDeclaration(statement) || statement.moduleSpecifier || !statement.exportClause) return undefined;
   if (!ts.isNamedExports(statement.exportClause)) return [];
-  return statement.exportClause.elements.map((element) => ({
-    element,
-    localName: (element.propertyName ?? element.name).text,
-  }));
+  return statement.exportClause.elements
+    .filter((element) => !ts.isTypeOnlyImportOrExportDeclaration(element))
+    .map((element) => ({ element, localName: (element.propertyName ?? element.name).text }));
 }
 
 /** Build the semantic plan directly from source and structural R1 identities. */
