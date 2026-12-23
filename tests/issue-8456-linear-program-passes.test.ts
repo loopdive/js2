@@ -120,3 +120,17 @@ if (new Walk().go(${DEPTH}) !== 4 || new A().go(${DEPTH}, back) !== 5) throw 2;`
     expect(() => instantiate(result.binary).__module_init!()).not.toThrow();
   });
 });
+
+describe("#8718 the table of the global object's keys", () => {
+  it.each(BACKENDS)("answers for a key of every kind: %s", async (backend) => {
+    const source = `
+var alpha = 1; function beta() {} later = 3; var names = "";
+for (var k in this) names += k + ",";
+if (names.indexOf("alpha,") < 0 || names.indexOf("beta,") < 0 || names.indexOf("later,") < 0) throw 1;
+if (names.indexOf("parseInt") >= 0 || !("parseInt" in this) || "gamma" in this) throw 2;
+if (!this.hasOwnProperty("beta") || !this.propertyIsEnumerable("alpha")) throw 3;`;
+    const result = await compile(source, { ...runnerOptions(), ...laneOptions(backend) }, undefined, "refuse");
+    expect(result.errors.filter(({ severity }) => severity !== "warning")).toEqual([]);
+    expect(() => instantiate(result.binary).__module_init!()).not.toThrow();
+  });
+});
