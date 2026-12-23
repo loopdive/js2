@@ -80,6 +80,8 @@ After a write or a delete by a spelled key: the bare name, `typeof` of it, a cal
   goes through the value, which the realm cannot do for these yet.
 - `"JSON" in this` after a delete: a miss of any catalogued key aborts, as before.
 - `globalThis.Map` as a member read, as before.
+- A Symbol key: `Symbol.iterator in globalThis` aborts (node: false), as before. The same find answers it as any key the
+  object lacks.
 - A script-level `var Map = …` beside a read or write of `"Map"` on the object: refused. The `var` and the object's
   property are one binding in the language and two homes here (`scriptVarOfRealmGlobal`).
 
