@@ -106,6 +106,11 @@ compiles, but three of the checks it calls hold a BigInt literal.
 **The algorithm that was extracted.** The 45 rows of `Reflect/construct`, `Proxy/construct` and `call/spread-*` in the
 same runs keep their verdicts: 30 pass, 14 fail, 1 compile_error on both sides (11 of the 14 need a second realm).
 
+**After the merges** of #8329, #8441, #8470 and main 4d55a254a3 (2026-12-23) both samples keep their 66 passes, none lost.
+One file moves: `Proxy/construct/trap-is-missing-target-is-proxy.js` compiles since #8441 made `class extends Array`, and
+stops at the first limit below, a proxy without a `construct` trap (named "new.target in a forwarded proxy constructor",
+because the program holds a class). No spread is involved.
+
 ## Known limits
 
 Two wrong answers, both older than this change, were found in its review and are fixed on their own: a parent made with
