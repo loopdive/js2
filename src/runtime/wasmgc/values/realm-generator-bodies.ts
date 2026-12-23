@@ -84,7 +84,7 @@ export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDe
           ...object([{ op: "global.get", index: d.prototype }]),
         ],
       },
-      ...ordinaryObjectStorageFields(d.mapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, d.brand),
+      ...ordinaryObjectStorageFields(d.mapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, d.firstSlot, d.brand),
       get(1),
       get(2),
       { op: "i32.const", value: 0 },
@@ -157,12 +157,7 @@ export function buildAsyncGeneratorCreate(
     locals: [],
     body: [
       { op: "call", funcIdx: d.initializer },
-      ...nativeObjectHeader(
-        d.objectTypeIdx,
-        d.mapTypeIdx,
-        [{ op: "global.get", index: d.prototype }],
-        REALM_BRAND.asyncGenerator,
-      ),
+      ...nativeObjectHeader(d, [{ op: "global.get", index: d.prototype }], REALM_BRAND.asyncGenerator),
       get(0),
       { op: "any.convert_extern" },
       { op: "ref.null", typeIdx: d.stepTypeIdx },

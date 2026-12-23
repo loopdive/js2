@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../../ts-api.js";
+import { isStaticElement } from "../../shared/class-syntax.js";
 import { exactKey, keyValues } from "../objects/key-values.js";
 import type { IrClassMethodDescriptor } from "../nodes.js";
 import type { IrStructuralSelectorAccessorAbiEvidence } from "../selection-options.js";
@@ -230,7 +231,7 @@ function isPreparedNestedOrdinaryClassShape(
   let fieldCallCount = 0;
   for (const member of declaration.members) {
     if (hasDecorators(member)) return false;
-    const isStatic = hasModifier(member, ts.SyntaxKind.StaticKeyword);
+    const isStatic = isStaticElement(member);
     if (ts.isPropertyDeclaration(member)) {
       if (isStatic) return false;
       if (!ts.isIdentifier(member.name) && !ts.isPrivateIdentifier(member.name)) {
@@ -506,7 +507,7 @@ function jsConcreteReturnEvidence(
   descriptor: IrClassMethodDescriptor,
 ): "f64" | "string" | undefined {
   if ((member.flags & ts.NodeFlags.JavaScriptFile) === 0) return undefined;
-  const isStatic = ts.getModifiers(member)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false;
+  const isStatic = isStaticElement(member);
   if (!ts.isMethodDeclaration(member) || !isStatic) return undefined;
   const returnType = descriptor.returnType;
   if (returnType?.kind === "string") return "string";
@@ -516,19 +517,9 @@ function jsConcreteReturnEvidence(
   return returnType?.kind === "val" && returnType.val.kind === "f64" ? "f64" : undefined;
 }
 
-/**
- * Whether a nested class's constructor and methods are units of their own. (#8329) Where functions are objects they
- * are not: a member is a closure of the code that evaluates its class (`class-values.ts`), which captures that code's
- * bindings as a unit cannot.
- */
-export function liftClassMethods(
-  node: ts.ClassLikeDeclaration,
-  direct: boolean,
-  memberClosures: boolean | undefined,
-  fieldCall: boolean,
-): boolean {
-  return direct && (fieldCall || (!memberClosures && isBoundedPreparedNestedOrdinaryClass(node)));
-}
+/** Whether the constructor and methods of a nested class that may have units of its own (`direct`) are such units. */
+export const liftClassMethods = (node: ts.ClassLikeDeclaration, direct: boolean, fieldCall: boolean): boolean =>
+  direct && (fieldCall || isBoundedPreparedNestedOrdinaryClass(node));
 
 export function promoteClassMember(member: ts.ClassElement, liftAccessors: boolean, liftMethods: boolean): boolean {
   return (

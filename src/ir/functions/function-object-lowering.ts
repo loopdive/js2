@@ -898,7 +898,7 @@ export function nativeClosureCall(
   const args = argumentSources.map((argument) =>
     builder.emitCoerceToExternref(functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx)),
   );
-  return nativeClosureWithValues(builder, callee, receiver, args, prototypeMethod);
+  return callFunctionObject(builder, callee, receiver, args, prototypeMethod);
 }
 
 function namedMemberRead(builder: IrFunctionBuilder, receiver: IrValueId, name: string): IrValueId {
@@ -914,7 +914,7 @@ export function callNativeMemberWithValues(
   args: readonly IrValueId[] | (() => readonly IrValueId[]),
 ): IrValueId {
   const callee = namedMemberRead(builder, receiver, access.name.text);
-  return nativeClosureWithValues(
+  return callFunctionObject(
     builder,
     callee,
     receiver,
@@ -923,7 +923,8 @@ export function callNativeMemberWithValues(
   );
 }
 
-function nativeClosureWithValues(
+/** The call of the function value `callee` with its `this`, on the Prepared lane: each value of `args` an externref. */
+export function callFunctionObject(
   builder: IrFunctionBuilder,
   callee: IrValueId,
   receiver: IrValueId,

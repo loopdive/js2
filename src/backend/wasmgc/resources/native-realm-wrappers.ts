@@ -15,7 +15,11 @@ import type {
   WrapperRepresentation,
 } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import type { NativeValueReservations } from "./native-values.js";
-import type { NativeObjectLayoutDeclarationPlan, NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import {
+  openObjectTypeKeys,
+  type NativeObjectLayoutDeclarationPlan,
+  type NativeObjectLayoutReservations,
+} from "./native-object-layouts.js";
 import {
   declareNativePrimitiveWrapperLayouts,
   reserveNativePrimitiveWrapperLayouts,
@@ -69,8 +73,7 @@ export function reserveNativeRealmWrappers(
   ).any;
   const symbol = dependencies.symbols.types.symbol.key;
   const layoutPlan = declareNativePrimitiveWrapperLayouts(key + ":wrapper-types", {
-    object: dependencies.objects.object.key,
-    propMap: dependencies.objects.propMap.key,
+    ...openObjectTypeKeys(dependencies.objects),
     anyString,
     symbol,
   });

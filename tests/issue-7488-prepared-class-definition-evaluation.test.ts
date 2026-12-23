@@ -22,28 +22,37 @@ const refusal = async (source: string, unlowerableBodies: "abort" | "refuse", fi
 describe("#7488 — Prepared path refuses a top-level class definition that runs code", () => {
   // Each program's answer depends on code the class definition runs; on main each compiled and gave a wrong answer.
   it.each([
-    ["an extends literal that throws, with no other code", "class C extends 5 {}"],
-    ["an extends call", "var n = 0; function B() {} function g() { n = 1; return B; } class C extends g() {}"],
-    ["an extends sequence to Object", "var n = 0; class C extends (n = 7, Object) {} if (n !== 7) throw 0;"],
-    ["an extends sequence to null", "var n = 0; class C extends (n = 7, null) {} if (n !== 7) throw 0;"],
-    ["an extends built-in", "class S extends Symbol {}"],
-    ["a static field's computed key", "var n = 0; class C { static [(n = 1, 'x')]; } if (n !== 1) throw 0;"],
-    ["an instance field's computed key", "var n = 0; class C { [(n = 1, 'x')]; } if (n !== 1) throw 0;"],
-    ["a method's computed key", "var n = 0; class C { [(n = 1, 'x')]() {} } if (n !== 1) throw 0;"],
-    // Syntactic literal-key exemption: `[-1]` evaluates nothing but is not a literal key, so it is refused.
-    ["a negated numeric key", "class C { static [-1]; }"],
     ["a decorator", "var n = 0; function d() { n = 1; return () => {}; } @d() class C {} if (n !== 1) throw 0;"],
-    ["a default-exported class with extends", "export default class extends (0, Object) {}"],
-    // Crashes on main (#7500): the refusal runs before the export alias is planned.
-    ["a named-exported class with extends", "export class C extends Object {}"],
   ])("%s", async (_label, source) => {
     for (const policy of ["abort", "refuse"] as const)
       expect(await refusal(source, policy)).toEqual({ success: false, codes: ["class-definition-evaluation"] });
   });
 
+  // (#8167) A heritage the class value does not take is refused by the class value's rule.
+  it.each([["an extends built-in", "class S extends Proxy {}"]])("%s", async (_label, source) => {
+    for (const policy of ["abort", "refuse"] as const)
+      expect(await refusal(source, policy)).toEqual({ success: false, codes: ["class-value-unsupported"] });
+  });
+
   it("names the class and what it evaluates", async () => {
-    const result = await compile("class C extends (0, Object) {}", options(), undefined, "refuse");
-    expect(result.errors[0]?.message).toContain("class C evaluates its extends clause at its definition");
+    const result = await compile("function d() {} @d class C {}", options(), undefined, "refuse");
+    expect(result.errors[0]?.message).toContain("class C evaluates a decorator at its definition");
+  });
+
+  // (#8159, #8167) The class value now evaluates a method's computed key and a heritage: the code runs.
+  it.each([
+    [
+      "an extends call",
+      "var n = 0; function B() {} function g() { n = 1; return B; } class C extends g() {} if (n !== 1) throw 0;",
+    ],
+    ["an extends sequence to Object", "var n = 0; class C extends (n = 7, Object) {} if (n !== 7) throw 0;"],
+    ["an extends sequence to null", "var n = 0; class C extends (n = 7, null) {} if (n !== 7) throw 0;"],
+    ["a method's computed key", "var n = 0; class C { [(n = 1, 'x')]() {} } if (n !== 1) throw 0;"],
+    // (#8356) Of an instance field too, in a class nothing reads and constructs.
+    ["an instance field's computed key", "var n = 0; class C { [(n = 1, 'x')]; } if (n !== 1) throw 0;"],
+    ["a negated numeric key", "class C { [-1]; } if (!('-1' in new C())) throw 0;"],
+  ])("runs %s", { timeout: 120_000 }, async (_label, source) => {
+    expect(await runPrepared(source, options())).toBe("returned");
   });
 
   // A class definition that runs no code still compiles and runs.
@@ -51,6 +60,11 @@ describe("#7488 — Prepared path refuses a top-level class definition that runs
     ["an empty class", "var n = 1; class C {} if (n !== 1) throw 0;"],
     ["a static field without initializer", "var n = 1; class C { static x; } if (n !== 1) throw 0;"],
     ["literal computed keys", "var n = 1; class C { ['x']; static [1]; [`y`]; } if (n !== 1) throw 0;"],
+    // (#8336) A static field's computed key is evaluated with the class's other elements.
+    [
+      "a static field's computed key",
+      "var n = 0; class C { static [(n = 1, 'x')]; } if (n !== 1 || !('x' in C)) throw 0;",
+    ],
   ])("still runs %s", { timeout: 120_000 }, async (_label, source) => {
     expect(await runPrepared(source, options())).toBe("returned");
   });

@@ -83,6 +83,8 @@ const UNIT_KINDS = new Set([
   "class-instance-field-initializer",
   "class-static-field-initializer",
   "class-static-block",
+  "class-instance-initializer",
+  "class-static-initializer",
   "object-method",
   "object-getter",
   "object-setter",

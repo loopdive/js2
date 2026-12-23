@@ -13,6 +13,7 @@ import {
   type IrUnitRecord,
 } from "./identity.js";
 import { collectModuleInitPopulation } from "./modules/module-init.js";
+import { classInitializerPlacement, type ClassPlacement } from "../shared/class-syntax.js";
 
 /** Exact structural identity retained across a temporary name-keyed API. */
 export interface IrLegacyUnitProjectionEntry {
@@ -46,6 +47,9 @@ export interface IrLegacyNamedUnitResult<TResult> extends IrLegacyUnitProjection
   readonly result: TResult;
 }
 
+/** (#8336) The units that define a class's fields, where it has fields of the placement. */
+export type ClassInitializerUnits = Readonly<Partial<Record<ClassPlacement, IrUnitId>>>;
+
 /**
  * Exact AST identity seam consumed by source planning.
  *
@@ -61,6 +65,8 @@ export interface IrPlanningIdentityContext {
   readonly sourceFileBySourceId: ReadonlyMap<IrSourceId, ts.SourceFile>;
   readonly unitIdByDeclaration: ReadonlyMap<ts.Node, IrUnitId>;
   readonly declarationByUnitId: ReadonlyMap<IrUnitId, ts.Node>;
+  /** (#8336) A class's initializer units; the class node itself keys its implicit constructor's. */
+  readonly classInitializersByDeclaration: ReadonlyMap<ts.Node, ClassInitializerUnits>;
   readonly unitByUnitId: ReadonlyMap<IrUnitId, IrUnitRecord>;
   readonly terminalByUnitId: ReadonlyMap<IrUnitId, IrTerminalUnitRecord>;
   readonly classIdByDeclaration: ReadonlyMap<ts.ClassDeclaration | ts.ClassExpression, IrClassId>;
@@ -603,6 +609,7 @@ export function buildIrPlanningIdentityContext(inventory: IrUnitInventory): IrPl
 
   const unitIdByDeclaration = new Map<ts.Node, IrUnitId>();
   const declarationByUnitId = new Map<IrUnitId, ts.Node>();
+  const classInitializersByDeclaration = new Map<ts.Node, ClassInitializerUnits>();
   for (const entry of scanned.units) {
     if (unitsById.get(entry.record.id) !== entry.record || entry.record.kind === "module-init") {
       return planningIdentityInvariant(
@@ -619,7 +626,9 @@ export function buildIrPlanningIdentityContext(inventory: IrUnitInventory): IrPl
         `unit ${entry.record.id} declaration belongs to a different source`,
       );
     }
-    const priorDeclarationId = unitIdByDeclaration.get(entry.declaration);
+    const placement = classInitializerPlacement(entry.record.kind);
+    const initializers = classInitializersByDeclaration.get(entry.declaration);
+    const priorDeclarationId = placement ? initializers?.[placement] : unitIdByDeclaration.get(entry.declaration);
     if (priorDeclarationId !== undefined) {
       return planningIdentityInvariant(
         "duplicate-unit-declaration",
@@ -632,7 +641,9 @@ export function buildIrPlanningIdentityContext(inventory: IrUnitInventory): IrPl
         `unit ${entry.record.id} maps to more than one AST declaration`,
       );
     }
-    unitIdByDeclaration.set(entry.declaration, entry.record.id);
+    if (placement)
+      classInitializersByDeclaration.set(entry.declaration, { ...initializers, [placement]: entry.record.id });
+    else unitIdByDeclaration.set(entry.declaration, entry.record.id);
     declarationByUnitId.set(entry.record.id, entry.declaration);
   }
   for (const unit of inventory.allUnits) {
@@ -738,6 +749,7 @@ export function buildIrPlanningIdentityContext(inventory: IrUnitInventory): IrPl
     sourceFileBySourceId: readonlyIdentityMap(sourceFileBySourceId),
     unitIdByDeclaration: readonlyIdentityMap(unitIdByDeclaration),
     declarationByUnitId: readonlyIdentityMap(declarationByUnitId),
+    classInitializersByDeclaration: readonlyIdentityMap(classInitializersByDeclaration),
     unitByUnitId: readonlyIdentityMap(unitsById),
     terminalByUnitId: readonlyIdentityMap(terminalByUnitId),
     classIdByDeclaration: readonlyIdentityMap(classIdByDeclaration),

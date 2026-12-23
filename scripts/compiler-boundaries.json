@@ -2341,6 +2341,46 @@
       "nextBoundary": "Frontend `delete` lowering (a dynamic member, an operand that is no property reference, the dropped statement form) moved out of from-ast (#7609); moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/classes/class-record.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend questions and emit helpers of a class's record (#8385); moves with class-values.ts, which makes it."
+    },
+    {
+      "path": "src/ir/classes/private-elements.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend lowering of private methods and accessors and their references (#8385); moves with class-record.ts."
+    },
+    {
+      "path": "src/ir/classes/private-fields.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend lowering of private fields (#8458); moves with class-record.ts."
+    },
+    {
+      "path": "src/ir/lowering/reference-forms.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend lowering of the expression forms of one reference (#8385), shared by object environments and private names; moves with object-environment.ts."
+    },
+    {
+      "path": "src/ir/objects/realm-record.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend emit helpers for a record the lowering keeps in the realm (#8356: a class's field keys, a derived constructor's `this`); moves with define-data-property.ts, whose define it calls."
+    },
+    {
       "path": "src/ir/objects/copy-data-properties.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2445,6 +2485,22 @@
       "nextBoundary": "Frontend class values (#7840): ClassDefinitionEvaluation over the class's member units and their function objects; moves with function-declaration-values.ts."
     },
     {
+      "path": "src/ir/classes/class-initializer-units.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend calling convention of class initializer units (#8336): which unit is one, its contract and its entry parameters, with no import of the class value modules; moves with class-initializers.ts."
+    },
+    {
+      "path": "src/ir/classes/class-initializers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend class initializer units (#8336): AST in (a class's fields), IR builder out with class-values.ts's element define; moves with class-values.ts."
+    },
+    {
       "path": "src/ir/classes/derived-constructors.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2499,6 +2555,11 @@
       "destination": "ir-core",
       "owner": "7106-stage2-function-objects",
       "nextBoundary": "Frontend source-node/callback-driven lowering into symbolic IR; separate source admission from representation-neutral call construction."
+    },
+    {
+      "path": "src/ir/program/dynamic-addition.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/function-value-dependency.ts",
@@ -3366,6 +3427,11 @@
     },
     {
       "path": "src/ir/program/errors.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/shared-operator-site.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -12885,6 +12951,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/analysis/ir-operand-family.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7144-ir-shared-operand-admissibility-predicate",
+      "nextBoundary": "Take the boolean and void proofs of an operand as facts instead of its TS syntax, so the mapping leaves the frontend wrapper."
+    },
+    {
       "path": "src/ir/analysis/operand-admissibility.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13298,7 +13372,7 @@
       "nextBoundary": "Explicit Wasm convenience assembly owns concrete-emitter selection; generic lowering must not import this wrapper or reach it through the compatibility facade."
     },
     {
-      "path": "src/ir/backend/wasmgc-emitter.ts",
+      "path": "src/ir/backend/neutral-emitter.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13328,6 +13402,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "AST-only test for an ambient (declare / .d.ts) declaration, shared by the unit inventory, the Prepared select refusals (#7500) and the restricted-global-lexical predicate (#7519); moves with the AST inventory to frontend/ts."
+    },
+    {
+      "path": "src/shared/private-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "AST-only classifiers of the references to a class's private names (#8385); moves with class-syntax.ts."
     },
     {
       "path": "src/shared/class-syntax.ts",
@@ -16393,6 +16475,11 @@
       "layer": "wasm-physical"
     },
     {
+      "path": "src/wasm/physical/canonical-types.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
       "path": "src/wasm/physical/exception-control.ts",
       "state": "clean",
       "layer": "wasm-physical"
@@ -19412,6 +19499,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-splice.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-push.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19448,6 +19540,11 @@
     },
     {
       "path": "src/ir/program/regexp-global-match.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/regexp-function-replace.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20027,14 +20124,6 @@
       "nextBoundary": "Pure TS-AST write-to-const scan feeding the IR lowerer's legacy demotion (#7014 wave 15); move behind the frontend-ts boundary with the mutation pre-pass."
     },
     {
-      "path": "src/ir/bindings/logical-assignment-name-targets.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Pure TS-AST scan of logical-assignment NamedEvaluation targets feeding the IR lowerer's legacy demotion (#7040); move behind the frontend-ts boundary with the mutation pre-pass."
-    },
-    {
       "path": "src/ir/control-flow/logical-select.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20466,9 +20555,19 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/runtime/wasmgc/values/private-element-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/realm-promise-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-private-elements.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-promises.ts",
@@ -20555,6 +20654,11 @@
     },
     {
       "path": "src/backend/linear/function-lowering.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/function-table.ts",
       "state": "clean",
       "layer": "backend-linear"
     },

@@ -496,7 +496,6 @@ const DOWNGRADE_DIAG_CODES = new Set([
   2540, // "Cannot assign to 'X' because it is a read-only property" — private fields are writable in JS
   2803, // "Cannot assign to private method 'X'. Private methods are not writable" — valid JS pattern
   2806, // "Private accessor was defined without a getter" — valid JS pattern
-  18030, // "An optional chain cannot contain private identifiers" — valid JS pattern
   2729, // "Property 'X' is used before its initialization" — valid JS pattern
   1163, // "A 'yield' expression is only allowed in a generator body" — #267
   1435, // "Unknown keyword or identifier. Did you mean 'X'?" — yield in nested generator contexts (#521)

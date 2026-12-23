@@ -17,15 +17,20 @@ interface ElementKeyHost {
   lowerDynamic(expression: ts.Expression): IrValueId;
 }
 
+/** The computed key's value, converted once (§13.2.5.4 ComputedPropertyName: ToPropertyKey). */
+export const emitPropertyKey = (cx: ElementKeyHost, computed: ts.Expression): IrValueId =>
+  cx.builder.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [cx.lowerDynamic(computed)], irDynamic())!;
+
+/** The part of a function's name the property key `key` gives it (§10.2.9 SetFunctionName). */
+export const elementKeyFunctionName = (b: IrFunctionBuilder, key: IrValueId): IrValueId =>
+  b.emitCall(irRuntimeFuncRef(KEY_FUNCTION_NAME_HELPER), [key], { kind: "string" })!;
+
 /** Convert the key before evaluating the member. Reuse that exact string or symbol for NamedEvaluation. */
 export function emitComputedElementKey(cx: ElementKeyHost, computed: ts.Expression, needsName: boolean) {
-  const b = cx.builder;
-  const key = b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [cx.lowerDynamic(computed)], irDynamic())!;
+  const key = emitPropertyKey(cx, computed);
   return {
-    value: b.emitCoerceToExternref(key),
-    functionName: needsName
-      ? b.emitCall(irRuntimeFuncRef(KEY_FUNCTION_NAME_HELPER), [key], { kind: "string" })!
-      : undefined,
+    value: cx.builder.emitCoerceToExternref(key),
+    functionName: needsName ? elementKeyFunctionName(cx.builder, key) : undefined,
   };
 }
 

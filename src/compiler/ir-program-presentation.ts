@@ -12,6 +12,7 @@ import {
   valueBindingName,
 } from "../ir/functions/function-declaration-values.js";
 import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
+import { runsInitializer } from "../shared/class-syntax.js";
 import { newTargetParameter } from "../ir/functions/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
@@ -391,8 +392,9 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       }
     }
     const visit = (node: ts.Node): void => {
-      // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it.
-      if (isClassMemberDeclaration(node))
+      // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it. (#8336) Nor do
+      // the units that define a class's fields, which its own span names.
+      if (isClassMemberDeclaration(node) || (ts.isClassLike(node) && runsInitializer(node)))
         declarations.push(
           Object.freeze({ sourceFile: source.fileName, start: node.getStart(source), end: node.end, slots: "none" }),
         );

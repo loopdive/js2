@@ -10,14 +10,18 @@ import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
 
-const PROXY_FIELD = { target: 0, handler: 1 } as const;
+/** `elements`, in a program with private elements alone: the ordinary object that holds the proxy's own (#8385). */
+export const PROXY_FIELD = { target: 0, handler: 1, elements: 2 } as const;
 
-export const createProxyCarrierType = (): StructTypeDef => ({
+export const createProxyCarrierType = (holdsPrivateElements: boolean): StructTypeDef => ({
   kind: "struct",
   name: "$Proxy",
   fields: [
     { name: "[[ProxyTarget]]", type: { kind: "externref" }, mutable: false },
     { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: false },
+    ...(holdsPrivateElements
+      ? [{ name: "[[PrivateElements]]", type: { kind: "externref" as const }, mutable: false }]
+      : []),
   ],
 });
 
@@ -52,19 +56,23 @@ export const buildIsProxyDefinition = (proxyTypeIdx: number): Definition => ({
   body: isProxy(proxyTypeIdx, 0),
 });
 
-/** `(externref, externref) -> externref`: §10.5.14 ProxyCreate's new proxy of target param 0 and handler param 1. */
-export const buildProxyCreateDefinition = (proxyTypeIdx: number): Definition => ({
+/**
+ * `(externref, externref) -> externref`: §10.5.14 ProxyCreate's new proxy of target param 0 and handler param 1, whose
+ * private elements, where the carrier holds them, are those of the new object `elements` pushes.
+ */
+export const buildProxyCreateDefinition = (proxyTypeIdx: number, elements: readonly Instr[]): Definition => ({
   locals: [],
   body: [
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
+    ...elements,
     { op: "struct.new", typeIdx: proxyTypeIdx },
     { op: "extern.convert_any" },
   ],
 });
 
 /** `(externref) -> externref`: the proxy param 0's [[ProxyTarget]] or [[ProxyHandler]] (`field`). */
-export const buildProxySlotDefinition = (proxyTypeIdx: number, field: keyof typeof PROXY_FIELD): Definition => ({
+export const buildProxySlotDefinition = (proxyTypeIdx: number, field: "target" | "handler"): Definition => ({
   locals: [],
   body: [...proxy(proxyTypeIdx), { op: "struct.get", typeIdx: proxyTypeIdx, fieldIdx: PROXY_FIELD[field] }],
 });

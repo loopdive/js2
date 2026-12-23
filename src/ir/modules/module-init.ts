@@ -119,14 +119,18 @@ export function sourceOwnsModuleInitUnit(sourceFile: ts.SourceFile): boolean {
 }
 
 /** Build the shared void function shape assessed by selection and lowered by integration. */
-export function makeModuleInitSynthetic(population: readonly ts.Statement[]): ts.FunctionDeclaration {
+export const makeModuleInitSynthetic = (population: readonly ts.Statement[]): ts.FunctionDeclaration =>
+  makeUnitSynthetic(MODULE_INIT_UNIT_NAME, population);
+
+/** The void function without parameters a unit is lowered from that is the code of no source function. */
+export function makeUnitSynthetic(name: string, statements: readonly ts.Statement[]): ts.FunctionDeclaration {
   return ts.factory.createFunctionDeclaration(
     /* modifiers */ undefined,
     /* asteriskToken */ undefined,
-    MODULE_INIT_UNIT_NAME,
+    name,
     /* typeParameters */ undefined,
     /* parameters */ [],
     /* type */ undefined,
-    ts.factory.createBlock([...population], /* multiLine */ true),
+    ts.factory.createBlock([...statements], /* multiLine */ true),
   );
 }
