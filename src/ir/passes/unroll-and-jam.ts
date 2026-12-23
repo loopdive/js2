@@ -10,7 +10,7 @@
  * `a[i * n + k]`, the same in all four, is read once. `loop-dependence.ts` proves that the iterations are independent.
  */
 import type { SlotFacts } from "../analysis/affine-index.js";
-import { definitionsOf } from "../analysis/induction.js";
+import { definitionsOf } from "../analysis/value-ranges.js";
 import { type JammableNest, jammableNest } from "../analysis/loop-dependence.js";
 import { slotSsaOf } from "../analysis/slot-ssa.js";
 import {

@@ -4,7 +4,7 @@
  * checker says so and the value does not carry the dynamic value, or it is computed from such values, from elements of
  * vectors and from locals that only ever hold one.
  */
-import type { TypeOracle } from "../../checker/oracle.js";
+import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
@@ -28,6 +28,10 @@ export interface NumberSources {
   readonly isInitializedLocal: (declaration: ts.VariableDeclaration) => declaration is InitializedLocal;
   /** `vector` is one whose elements are numbers. */
   readonly holdsNumbers: (vector: ts.Expression) => boolean;
+  /** (#8537) `call` is a method of such a vector, and what it answers is a number for its user. */
+  readonly isNumberCall: (call: ts.CallExpression) => boolean;
+  /** (#8537) `name` is a parameter such a method hands a number. */
+  readonly isNumberParameter: (name: ts.Identifier) => boolean;
   /** The fixpoint `carries` and `holdsNumbers` are answered by. */
   readonly solved: FixpointQuestions;
 }
@@ -40,16 +44,22 @@ export interface ProvenNumbers {
   readonly onlyHoldsNumbers: (local: InitializedLocal) => boolean;
 }
 
+/** The type holds numbers and nothing else. The type of `test ? 1 : 0` is a union of two numbers. */
+export const isNumberFact = (fact: TypeFact): boolean =>
+  fact.kind === "number" ||
+  (fact.kind === "union" && !fact.nullable && !fact.undefinable && fact.parts.every(isNumberFact));
+
 export function provenNumbers(sources: NumberSources): ProvenNumbers {
   const { oracle, carries, otherWrites, isInitializedLocal, holdsNumbers, solved } = sources;
-  const isTypedNumber = (value: ts.Expression): boolean =>
-    oracle.typeFactOf(value).kind === "number" && !carries(value);
+  const isTypedNumber = (value: ts.Expression): boolean => isNumberFact(oracle.typeFactOf(value)) && !carries(value);
   // Settled per node: a value in a long sum is asked about once for every operand around it.
   const isNoNumber = solved((node: ts.Expression): boolean => !computesNumber(node));
   const isNumber = (value: ts.Expression): boolean => !isNoNumber(skipOuterExpressions(value));
   const computesNumber = (node: ts.Expression): boolean => {
-    if (oracle.typeFactOf(node).kind !== "number") return false;
+    if (!isNumberFact(oracle.typeFactOf(node))) return false;
     if (isMemberRead(node)) return holdsNumbers(node.expression);
+    if (ts.isCallExpression(node) && sources.isNumberCall(node)) return true;
+    if (ts.isIdentifier(node) && sources.isNumberParameter(node)) return true;
     if (ts.isConditionalExpression(node)) return isNumber(node.whenTrue) && isNumber(node.whenFalse);
     if (yieldsRight(node)) return isNumber(node.right);
     if (yieldsOperandOrSum(node)) return isNumber(node.left) && isNumber(node.right);
@@ -61,7 +71,7 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
   // The local's own type counts too: from-ast gives one the checker types `any` the dynamic value, whatever it holds.
   const holdsOther = solved(
     (local: InitializedLocal): boolean =>
-      oracle.typeFactOf(local.name).kind !== "number" ||
+      !isNumberFact(oracle.typeFactOf(local.name)) ||
       !isNumber(local.initializer) ||
       otherWrites(local.name)?.every(storesNumber) !== true,
   );
