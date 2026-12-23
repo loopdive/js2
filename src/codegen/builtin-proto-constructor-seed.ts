@@ -67,6 +67,7 @@ import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { stringConstantExternrefInstrs } from "./native-strings.js";
 import { addStringConstantGlobal } from "./registry/imports.js";
 import { coerceType, flushLateImportShifts } from "./shared.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const EXTERNREF: ValType = { kind: "externref" };
 
@@ -93,7 +94,7 @@ export function pushCompanionConstructorSeed(
   if (!hasBuiltinProtoConstructorCarrier(builtinName)) return false;
 
   const body = seedFctx.body;
-  body.push(...buildPrototypeSeedReceiver());
+  body.push(...neutralToGc(buildPrototypeSeedReceiver()));
   addStringConstantGlobal(ctx, "constructor");
   body.push(...stringConstantExternrefInstrs(ctx, "constructor"));
 
@@ -110,6 +111,6 @@ export function pushCompanionConstructorSeed(
   const defineValueIdx = ctx.funcMap.get("__defineProperty_value");
   if (defineValueIdx === undefined) return false;
 
-  seedFctx.body.push(...buildPrototypeSeedDataTail(defineValueIdx, defineFlags));
+  seedFctx.body.push(...neutralToGc(buildPrototypeSeedDataTail(defineValueIdx, defineFlags)));
   return true;
 }

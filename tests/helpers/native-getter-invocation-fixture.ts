@@ -250,7 +250,7 @@ export function fillActualGetterUnits(f: GetterInvocationFixture, strings?: Nati
   for (const [id, slot] of f.slots) {
     const fn = f.projection.prepared.functions.find((row) => row.unitId === id)!;
     const unitResolver = strings ? { ...resolver, ...preparedNativeStringResolver(f.tx, strings, id) } : resolver;
-    fillPreparedPrimaryUnit(f.tx, fn, slot, f.signatures.get(id)!, unitResolver, "wasmgc", f.sourceOwner);
+    fillPreparedPrimaryUnit(f.tx, fn, slot, f.signatures.get(id)!, unitResolver, f.sourceOwner);
   }
   requireCompletedNativeSourceClosures(f.tx, f.sourceOwner);
 }
