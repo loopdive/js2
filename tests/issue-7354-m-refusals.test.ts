@@ -188,15 +188,19 @@ describe("#7354 M1 — refusals that stay", () => {
   });
 });
 
+// (#7354 O1) Object.defineProperty and its three siblings run (tests/issue-7354-o1-*); (#8505) a static the catalog does
+// not mark native is a value whose call is the named abort.
+it("ends G45: an Object static that is not native at the run-time abort", async () => {
+  await abortsAtRunTime(
+    "var o = {}; Object.assign(o, {});",
+    runnerOptions(),
+    "call of a different builtin through a method value",
+  );
+}, 180_000);
+
 it(
   "answers G45: in through ordinary property lookup",
   () => agreesWithNode("function f(v){ return 'a' in v; } var out = String(f({a:1})) + String(f({}));"),
-  180_000,
-);
-
-it(
-  "answers G45: Object.assign",
-  () => agreesWithNode("var o = {}; Object.assign(o, {a: 1}); var out = String(o.a);"),
   180_000,
 );
 
