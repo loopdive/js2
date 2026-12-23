@@ -56,6 +56,62 @@ repeated with issue 8703 in the base.
 What the 24 programs need beyond the library alone, apart from their own units: string constants, types of closure captures and
 cells, and the RegExp literals above. They are appended.
 
+## Go on or stop: measured 2026-12-23, result "stop" for most files
+
+**The work is paused. PRs 8664 and 8706 stay on hold, main is not merged into them, and step 5 of issue 8374 is not started.**
+Whether they land or stay as branches is not decided.
+
+Setup: 32 sampled files of `built-ins/Temporal`, a local merge of main 5ad7ac0f98 with PRs 8570, 8664, 8706 and 8601 and a scratch
+version of issue 8718. CPU seconds, one run each, two processes at a time, the test runner's self-checks off. `Temporal` came in
+by one extra line, because naming it is issue 8373. The stored library: 8.6 MB, about 2 minutes to compile once.
+
+| Files | From source | On the library |
+|---|---|---|
+| 27 without `temporalHelpers.js`, median / max | 17.2 / 22.6 | 17.5 / 23.8 |
+| the same without the listing of byte keys (PR 8716) | 13.9 / 19.4 | 12.6 / 16.8 |
+| 2 with the helper, also without that listing | 104 and 124 | 57 and 53 |
+
+- The outcome is the same both ways in all 32 files: 26 pass, 1 stops at run time, 5 are refused at compile time.
+- The row with the helper is only a time: its spreads were replaced in a scratch copy so that it compiles, and both files then stop
+  at run time, linked and from source.
+- **The rule set before:** stop if the median is more than half of the time from source. For files without the helper it is 91 %
+  (12.6 of 13.9 s), so this is a stop. They are 3,126 of 4,603. With the helper, linking halves the time.
+- Not filling the runtime's functions again (step 5 of issue 8374) would save 4 to 5 s per file. That gives about 8 s, an
+  **estimate** from a scratch build that stopped at the seal, and is still more than half.
+- Files without the helper are covered from source by issue 8373 (PR 8725).
+
+### Open findings
+
+- **Global names.** The limit is wider than "a script whose global names a function of the realm would have to know". A top-level
+  `var`, `let`, `class` or function in the *library* makes every program fail, even `1;`; so does `this.length = …` in one function
+  together with `.length` elsewhere. Ordinary programs are refused too: a top-level `var` with `for (var k in {})`, or a class with
+  `this.x = x` and a getter together with `var out`. All are refused by name. PR 8688 makes the names data; the program's start
+  function then has to store its table before the library's start runs, the comparison has to leave out that global's initial
+  value, and with `wholeRuntime` the realm's names always have to be given. No pull request does these three yet.
+- **Cost of a program's own code.** 400 small functions are 397 KB and 12 s CPU alone, 2,281 KB and 52 s on the library. 60 functions
+  with one `o.k` each are 149 KB, about 2.4 KB per read.
+- **Shared functions are written again in the program**, because their key holds a running number of their text. In a small Temporal
+  test 60 to 75 % of the program's own code are such copies. They need a key made of the symbol alone; the same holds for
+  `__construct:N`.
+- **None of the last back-end steps runs on a library or on a program on one** except `widenNonDefaultableTypes`.
+- **Options.** What the library lacks for `utf8Storage`, `exceptionKindExport` and `sharedExceptionTag` leaves `compile()` as an
+  exception instead of a result with `success: false`. `propertyReadProfiling` is ignored without a word.
+- **A fourth checked reader of section numbers is left**, `readU32` in `src/optimize-try-table-shape.ts`.
+- **"Cannot access 'expected' before initialization"** stops the compile of 2 of the 32 files, linked and from source. Cause not
+  looked at. The other 3 refusals are `super(...args)` (issue 8167).
+- **Built-ins that walk an iterable write their loop once per kind of value and kind of iterator.** On the complete runtime that makes
+  `Reflect.construct` 575 KB, `Promise.all` and each of its siblings about 170 KB, `new Set(x)` 178 KB. One shared loop would help
+  with and without a library.
+
+### Review of both pull requests by Session O, 2026-12-23
+
+Heads 2d520a55bf (8664) and 1abb4d4be6 (8706): no wrong answer found; release after a merge of main and corrections of the text, which
+are above. Checked: 221 programs against Node 24 on 6 libraries; 14 programs that replace globals on 12 more; 17 cases of options and
+goals; about 45 replaced built-in members in 4 libraries; 400 single-bit flips and 100 cuts of the library file, none accepted; 805
+ordinary programs, of which 23 differ from main 650b259bc2, all of them already with 8664, sizes equal, in the five taken apart only
+internal numbers of built-ins (issue 8703). Not checked: Temporal, test262, `eval` that creates names on a library, a merge with
+today's main.
+
 ## Second pull request: what changed against the plan below
 
 The rest of this file is the plan as reviewed. In these places the code differs, and the code is right:
@@ -72,8 +128,8 @@ The rest of this file is the plan as reviewed. In these places the code differs,
 A program on a library does not install the realm's caller of built-in functions, because the library has done it.
 
 **Not done here:** the program still fills every body of the runtime again, only to compare digests. That is about 5 of the 9 s
-CPU of a small linked compile (step 5 of issue 8374). The real library and the decision "go on or stop" follow after issue
-8718, because nearly every test262 file needs it: `sta.js` alone has a global property that may be created.
+CPU of a small linked compile (step 5 of issue 8374). Nearly every test262 file needs issue 8718 first: `sta.js` alone has a
+global property that may be created.
 
 ### Measured, 2026-12-23
 
