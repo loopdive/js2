@@ -241,7 +241,13 @@ export const whereFunction =
  * has that layout too.
  */
 export const whereSourceClosure =
-  (b: Builders, value: IrValueId, then: Arm, otherwise: Arm, resultType: IrType = CARRIER): Arm =>
+  (
+    b: Pick<Builders, "fresh" | "branch">,
+    value: IrValueId,
+    then: Arm,
+    otherwise: Arm,
+    resultType: IrType = CARRIER,
+  ): Arm =>
   (r) => {
     const layout = b.fresh();
     return [
