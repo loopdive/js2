@@ -268,9 +268,9 @@ guarded export called before it traps.
 
 ### 9. Merge with main (2026-12-23)
 
-Sections 1 to 8 were measured before the branch merged main; this section is the head merged with `150b81f6e0`. A
-second merge the same day (`5e87418923`) had one trivial conflict and gave the same gate and byte results (762
-binaries); Acorn was not measured again.
+Sections 1 to 8 were measured before the branch merged main; this section is the head merged with `150b81f6e0`. Two
+later merges the same day (`5e87418923`, `265d66c019`) each had one small conflict in `program-consumer.ts` and gave the
+same gate and byte results (762 binaries); Acorn was not measured again.
 
 Conflicts were resolved on main's structure (`src/ir/prepared-program/`), with the mechanism above put back in it. What
 changed beyond that:
@@ -279,7 +279,7 @@ changed beyond that:
   `functionImportCount` in the presentation are gone.
 - `joinStartup` asks `moduleGuardHolds` only while the Prepared self-checks are on (`preparedValidationEnabled`). It
   walks every function, and it can only find a fault of the compiler itself. The walk visits a shared body once.
-- `program-consumer.ts` has 1,443 lines (main 1,425), under the 1,500 threshold, because main made it smaller in the meantime.
+- `program-consumer.ts` has 1,449 lines (main 1,431), under the 1,500 threshold, because main made it smaller in the meantime.
   Nothing had to move out of it.
 - The import-cycle grant is 27 instead of 28: main is at 26 two-way `ir->backend` edges.
 
