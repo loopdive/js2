@@ -7,12 +7,13 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { readRows, retainRows, runPool } from "../scripts/ir-census/pool.mts";
 import { loadToolchain, type Toolchain } from "../scripts/ir-census/prepared-toolchain.mts";
 import { listedFiles, OUT_OF_SCOPE, outOfScopeReason, sampleFiles, testFiles } from "../scripts/node-tests/corpus.mts";
 import { checkoutProblem, fetchPinned, git } from "../scripts/node-tests/fetch.mjs";
+import { NodeLibrary } from "../scripts/node-lib/lib-source.mts";
 import { loadTestGraph } from "../scripts/node-tests/graph.mts";
 import { claimOutput, treeIdentity } from "../scripts/node-tests/identity.mts";
 import { measureFile } from "../scripts/node-tests/measure.mts";
@@ -47,21 +48,28 @@ function commitAll(root: string): string {
 /** What the runner knows of `main.js` before compiling it. */
 function graphOf(files: Record<string, string>) {
   const root = checkout(files);
-  return loadTestGraph(join(root, "main.js"), root);
+  return loadTestGraph(join(root, "main.js"), root, new NodeLibrary(root));
 }
 
 const observed = { missingModules: [], conditionalModules: [], unverified: [] };
 
 describe("#8549 modules a test needs", () => {
   it("lists what every load needs in evaluation order, across the files it loads", () => {
-    const { missingModules, conditionalModules, graph, entryKey } = graphOf({
+    const { missingModules, conditionalModules, program, sources } = graphOf({
       "main.js": "const common = require('./common');\nconst fs = require('node:fs');\nconst path = require('path');",
       "common/index.js": "const assert = require('assert');\nmodule.exports = { assert };",
     });
     expect(missingModules).toEqual(["assert", "fs", "path"]);
     expect(conditionalModules).toEqual([]);
-    expect(Object.keys(graph.files).sort()).toEqual(["./common/index.js", "./main.js"]);
-    expect(entryKey).toBe("./main.js");
+    expect(sources.map((file) => basename(file))).toEqual(["main.js", "index.js"]);
+    // The Prepared path has no CommonJS loader, so the program is one script that brings one (#8802).
+    expect(Object.keys(program.files)).toEqual([program.entryKey]);
+  });
+
+  it("compiles the files of an ES module graph as they are", () => {
+    const { program } = graphOf({ "main.js": "import './dep.js';", "dep.js": "export {};" });
+    expect(program.files).toEqual({ "./main.js": "import './dep.js';", "./dep.js": "export {};" });
+    expect(program.entryKey).toBe("./main.js");
   });
 
   it("keeps apart a module only a function, a branch or a try needs, and counts an unknown one", () => {
@@ -337,7 +345,7 @@ describe("#8549 pinned checkout", () => {
     fetchPinned(dir, pin);
     expect(checkoutProblem(dir, pin.commit)).toBeUndefined();
     git(dir, "sparse-checkout", "set", "--no-cone", "/test/common/", "/test/parallel/test-a.js");
-    expect(checkoutProblem(dir, pin.commit)).toContain("lacks, or does not track changes of, 3 files");
+    expect(checkoutProblem(dir, pin.commit)).toContain("lacks, or does not track changes of, 4 files");
     fetchPinned(dir, pin);
     expect(checkoutProblem(dir, pin.commit)).toBeUndefined();
   });

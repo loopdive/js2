@@ -1,0 +1,119 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * Node's own modules as program text: each file of `lib/` unmodified, in the function Node wraps it in, behind a loader
+ * and js2's own bindings (`runtime/`). The text is one expression, a `require` for those modules.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import type { LibraryFile, NodeLibrary } from "./lib-source.mts";
+import { primordialsText } from "./primordials.mts";
+
+const RUNTIME = fileURLToPath(new URL("runtime/", import.meta.url));
+
+/** The parameters of the function around each file of `lib/` (`BuiltinLoader::LookupAndCompile`). */
+const LIBRARY_PARAMETERS = "exports, require, module, process, internalBinding, primordials";
+
+/** The module that is the loader; `runtime/loader.js` stands for it. */
+const LOADER_ID = "internal/bootstrap/realm";
+
+export const wrap = (parameters: string, body: string): string => `function (${parameters}) {\n${body}\n}`;
+
+/** A file of `lib/` as the function Node makes of it. */
+export const wrapLibraryFile = (text: string): string => wrap(LIBRARY_PARAMETERS, text);
+
+/** What `runtime/<name>.js` exports, as an expression. */
+export const own = (name: string): string =>
+  `(${wrap("module", `${readFileSync(join(RUNTIME, `${name}.js`), "utf8")}\nreturn module.exports;`)})({ exports: {} })`;
+
+export const table = (entries: readonly (readonly [string, string])[]): string =>
+  `{\n${entries.map(([key, value]) => `${JSON.stringify(key)}: ${value}`).join(",\n")}\n}`;
+
+/** js2's binding `name`, or undefined when there is none. */
+function bindingSource(name: string): string | undefined {
+  const path = join(RUNTIME, "bindings", `${name}.js`);
+  return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+}
+
+const BINDING_PARAMETERS = "module, absent, absentValues, requireBuiltin";
+
+/** The members of js2's binding `name`, from running its source here. */
+function bindingMembers(name: string): Record<string, unknown> {
+  const module = { exports: {} as Record<string, unknown> };
+  const absent = (object: object, members: readonly string[]): void => {
+    for (const member of members) Object.defineProperty(object, member, { value: undefined });
+  };
+  new Function(...BINDING_PARAMETERS.split(", "), bindingSource(name)!)(module, absent, absent);
+  return module.exports;
+}
+
+/** Whether `object` has the member at `path`, or declares one on the way absent. */
+function answers(object: object, [name, ...rest]: readonly string[]): boolean {
+  if (!(name! in object)) return false;
+  const value = Reflect.get(object, name!) as unknown;
+  return rest.length === 0 || value === undefined || answers(Object(value) as object, rest);
+}
+
+/**
+ * Throws where one of `files` reads a member that js2's binding neither has nor declares absent, or an option without a
+ * default: at run time it would read `undefined` and go on.
+ */
+function checkMembers(files: readonly LibraryFile[]): void {
+  const known = new Map<string, Record<string, unknown>>();
+  const defaults = (bindingMembers("options").getCLIOptionsValues as () => object)();
+  const unknown: string[] = [];
+  for (const { id, bindings, options } of files) {
+    for (const { name, members } of bindings) {
+      if (bindingSource(name) === undefined) continue;
+      if (!known.has(name)) known.set(name, bindingMembers(name));
+      for (const member of members)
+        if (!answers(known.get(name)!, member.split("."))) unknown.push(`${id}: internalBinding('${name}').${member}`);
+    }
+    for (const option of options) if (!(option in defaults)) unknown.push(`${id}: the option ${option}`);
+  }
+  if (unknown.length > 0) throw new Error(`js2's bindings say nothing about ${unknown.join(", ")}`);
+}
+
+const withoutLoader = (files: readonly LibraryFile[]): LibraryFile[] => files.filter(({ id }) => id !== LOADER_ID);
+
+/** The files that run when the public modules `ids` load; `runtime/loader.js` stands for Node's loader. */
+export const libraryFiles = (library: NodeLibrary, ids: readonly string[]): LibraryFile[] =>
+  withoutLoader(library.loadClosure(ids));
+
+/** What loading the module `id` asks for and js2 lacks: modules, and bindings as `internalBinding('x')`. */
+export function missingParts(library: NodeLibrary, id: string): string[] {
+  const { files, missing } = library.closure([id]);
+  const bindings = withoutLoader(files)
+    .flatMap((file) => file.bindings.filter(({ lazy }) => !lazy).map(({ name }) => name))
+    .filter((name) => bindingSource(name) === undefined);
+  return [...missing, ...new Set(bindings.map((name) => `internalBinding('${name}')`))];
+}
+
+/**
+ * An expression: the function `(gaps, cwd) => require` for the public modules `ids`. What the program asks for beyond
+ * the files that load with them, or of a binding js2 lacks, throws and goes to the array `gaps`.
+ */
+export function libraryText(library: NodeLibrary, ids: readonly string[]): string {
+  const files = libraryFiles(library, ids);
+  checkMembers(files);
+  const names = new Set(files.flatMap((file) => file.primordials));
+  const primordials = primordialsText(library.primordialsSource(), names);
+  if (primordials.unknown.length > 0)
+    throw new Error(`no definition for the primordials ${primordials.unknown.join(", ")}`);
+  const bindings = [...new Set(files.flatMap((file) => file.bindings.map(({ name }) => name)))].flatMap((name) => {
+    const source = bindingSource(name);
+    return source === undefined ? [] : [[name, wrap(BINDING_PARAMETERS, source)] as const];
+  });
+  return `function (gaps, cwd) {
+const primordials = {};
+(${wrap("primordials", primordials.text)})(primordials);
+return ${own("loader")}({
+gaps,
+primordials,
+process: ${own("process")}(gaps, cwd),
+bindings: ${table(bindings)},
+builtins: ${table(files.map(({ id, text }) => [id, wrapLibraryFile(text)]))},
+}, ${JSON.stringify(library.ids())});
+}`;
+}
