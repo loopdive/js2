@@ -197,12 +197,6 @@ it("ends G45: an Object static that is not native at the run-time abort", async 
 }, 180_000);
 
 it(
-  "ends G45: an Object static that is not native at the run-time abort",
-  () => abortsAtRunTime("var o = {}; Object.assign(o, {});"),
-  180_000,
-);
-
-it(
   "answers G45: in through ordinary property lookup",
   () => agreesWithNode("function f(v){ return 'a' in v; } var out = String(f({a:1})) + String(f({}));"),
   180_000,
