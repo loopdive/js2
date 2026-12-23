@@ -14,17 +14,15 @@ import type { TimeRecord } from "./time-record.js";
 export const UTC_DESIGNATOR = "Z";
 
 /** An ISO Date-Time Parse Record. `offset` is the UTC offset as written, "Z", or "" where there is none. */
-export interface ParsedDateTime {
-  readonly date: ISODate | undefined;
+interface ParsedDateTime<ParsedISODate = ISODate | undefined> {
+  readonly date: ParsedISODate;
   readonly time: TimeRecord | undefined;
   readonly offset: string;
   readonly annotations: ParsedAnnotations;
 }
 
 /** A Parse Record that has a date. */
-export interface ParsedDate extends ParsedDateTime {
-  readonly date: ISODate;
-}
+export type ParsedDate = ParsedDateTime<ISODate>;
 
 /** DateYear. */
 function takeYear(cursor: TextCursor): number | undefined {
@@ -72,7 +70,10 @@ function parseMonthDay(text: string): ISODate | undefined {
 }
 
 /** Time DateTimeUTCOffset? and the annotations up to the end, after the date if there is one. */
-function parseTimeAndRest(cursor: TextCursor, date: ISODate | undefined): ParsedDateTime | undefined {
+function parseTimeAndRest<ParsedISODate>(
+  cursor: TextCursor,
+  date: ParsedISODate,
+): ParsedDateTime<ParsedISODate> | undefined {
   const time = takeTime(cursor, 60);
   if (time === undefined) return undefined;
   const start = cursor.position;
@@ -106,7 +107,7 @@ function parseAnnotatedTime(text: string): ParsedDateTime | undefined {
 }
 
 /** AnnotatedDateTime, with or without a time. */
-function parseAnnotatedDateTime(text: string): ParsedDateTime | undefined {
+function parseAnnotatedDateTime(text: string): ParsedDate | undefined {
   const cursor = { text, position: 0 };
   const date = takeDate(cursor);
   if (date === undefined) return undefined;
@@ -156,7 +157,7 @@ export function parseTemporalDateTimeString(text: string, isZonedAllowed: boolea
   ) {
     throw rangeError(`${text} is not a valid ISO 8601 date`);
   }
-  return parsed as ParsedDate;
+  return parsed;
 }
 
 /** ParseISODateTime with the goal TemporalYearMonthString. Without a day, the date is the first of the month. */
@@ -181,7 +182,7 @@ export interface ParsedInstant {
 /** ParseISODateTime with the goal TemporalInstantString. */
 export function parseTemporalInstantString(text: string): ParsedInstant {
   const parsed = parseAnnotatedDateTime(text);
-  if (parsed === undefined || parsed.date === undefined || parsed.time === undefined || parsed.offset === "") {
+  if (parsed === undefined || parsed.time === undefined || parsed.offset === "") {
     throw rangeError(`${text} is not a valid ISO 8601 date and time with a UTC offset`);
   }
   const offsetNanoseconds = parsed.offset === UTC_DESIGNATOR ? 0 : parseDateTimeUTCOffset(parsed.offset);
@@ -190,7 +191,7 @@ export function parseTemporalInstantString(text: string): ParsedInstant {
 
 /** ParseISODateTime with all goals that a string for a time zone or a calendar may have. */
 function parseAnyTemporalString(text: string): ParsedDateTime | undefined {
-  let parsed = parseAnnotatedDateTime(text);
+  let parsed: ParsedDateTime | undefined = parseAnnotatedDateTime(text);
   if (parsed === undefined) parsed = parseAnnotatedTime(text);
   if (parsed === undefined) parsed = parseAnnotatedYearMonth(text);
   if (parsed === undefined) parsed = parseAnnotatedMonthDay(text);

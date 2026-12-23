@@ -430,10 +430,16 @@ export const NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
 
 export type NativeAsyncCallableRuntimeProviderId = (typeof NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
-/** One measured grow/store callable; not a prefix registry or async frame intent. */
-export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze(["js.vector.elem-set.externref"] as const);
+/** The grow/store callable of each element carrier; not a prefix registry or async frame intent. */
+export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
+  "js.vector.elem-set.externref",
+  "js.vector.elem-set.f64",
+] as const);
 export type VectorCallableRuntimeFeature = (typeof VECTOR_CALLABLE_RUNTIME_FEATURES)[number];
-export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze(["native.js.vector.elem-set.externref"] as const);
+export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
+  "native.js.vector.elem-set.externref",
+  "native.js.vector.elem-set.f64",
+] as const);
 export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
 /** Semantic declarations only; no physical provider is granted by this catalogue. */
@@ -573,12 +579,20 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.parse-int",
   "js.object.json-parse",
   "js.object.json-quote",
+  "js.object.create-raw-json",
   "js.object.parse-float",
   "js.object.escape",
   "js.object.unescape",
+  "js.object.encode-uri",
+  "js.object.encode-uri-component",
+  "js.object.decode-uri",
+  "js.object.decode-uri-component",
   "js.object.bigint-from-string",
   "js.object.bigint-from-number",
   "js.object.bigint-to-string",
+  "js.object.bigint-arithmetic",
+  "js.object.bigint-compare",
+  "js.object.bigint-compare-number",
   "js.object.is-bigint",
   "js.object.symbol-create",
   "js.object.symbol-for",
@@ -789,12 +803,20 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.parse-int",
   "native.js.object.json-parse",
   "native.js.object.json-quote",
+  "native.js.object.create-raw-json",
   "native.js.object.parse-float",
   "native.js.object.escape",
   "native.js.object.unescape",
+  "native.js.object.encode-uri",
+  "native.js.object.encode-uri-component",
+  "native.js.object.decode-uri",
+  "native.js.object.decode-uri-component",
   "native.js.object.bigint-from-string",
   "native.js.object.bigint-from-number",
   "native.js.object.bigint-to-string",
+  "native.js.object.bigint-arithmetic",
+  "native.js.object.bigint-compare",
+  "native.js.object.bigint-compare-number",
   "native.js.object.is-bigint",
   "native.js.object.symbol-create",
   "native.js.object.symbol-for",
