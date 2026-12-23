@@ -19,6 +19,7 @@
  */
 import type { Instr, ValType } from "../ir/types.js";
 import type { WasmFunction } from "../wasm/model/module-records.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import {
   buildStringCopyTreeDefinition,
   buildStringFlattenDefinition,
@@ -27,7 +28,7 @@ import {
 import { buildStringUtf8ToFlatDefinition } from "../runtime/wasmgc/values/string-utf8-decode-bodies.js";
 import { flushLateImportShifts } from "./expressions/late-imports.js";
 import { addFuncType, getOrRegisterArrayType } from "./registry/types.js";
-import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
+import { mintDefinedFunc, pushDefinedFunc, pushNeutralFunc } from "./func-space.js";
 import { nativeStringLiteralInstrs } from "./native-strings.js";
 import type { NativeStrShared } from "./native-strings-shared.js";
 
@@ -111,13 +112,7 @@ export function emitStrFlattenHelpers(shared: NativeStrShared): void {
     // locals: len(1) code-unit count, byteLen(2), data(3) i8 array, out(4) i16 array,
     //         b(5) byte index, o(6) out index, c0(7) lead byte, cp(8) code point
     const definition = buildStringUtf8ToFlatDefinition(ctx);
-    pushDefinedFunc(ctx, funcIdx, {
-      name: "__str_utf8_to_flat",
-      typeIdx,
-      locals: definition.locals,
-      body: definition.body,
-      exported: false,
-    });
+    pushNeutralFunc(ctx, funcIdx, "__str_utf8_to_flat", typeIdx, definition);
     utf8Decoder = { kind: "present", handle: funcIdx };
   }
 
@@ -125,7 +120,7 @@ export function emitStrFlattenHelpers(shared: NativeStrShared): void {
   // A decoder construction failure propagates before any completion is claimed.
   const copyTreeDefinition = buildStringCopyTreeDefinition(ctx, copyTreeWorklistType, utf8Decoder);
   copyTreeFunction.locals = copyTreeDefinition.locals;
-  copyTreeFunction.body = copyTreeDefinition.body;
+  copyTreeFunction.body = neutralToGc(copyTreeDefinition.body);
 
   // --- $__str_flatten(s: ref $AnyString) -> ref $NativeString ---
   // If s is already a FlatString, returns it. Otherwise flattens the rope tree.
@@ -157,13 +152,7 @@ export function emitStrFlattenHelpers(shared: NativeStrShared): void {
       utf8Decoder,
     });
 
-    pushDefinedFunc(ctx, funcIdx, {
-      name: "__str_flatten",
-      typeIdx,
-      locals: definition.locals,
-      body: definition.body,
-      exported: false,
-    });
+    pushNeutralFunc(ctx, funcIdx, "__str_flatten", typeIdx, definition);
   }
 }
 

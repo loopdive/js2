@@ -3,13 +3,14 @@
  * The flat-string access every native string body shares: its string parameters flattened in place before the scan, and
  * the scan's reads of a flat field cast to the flat type, the locals holding `$AnyString`.
  */
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Each string local of `indices` flattened in place (an already flat string skips the call). */
-export function flattenLocals(flatType: number, flattenHandle: number, indices: readonly number[]): Instr[] {
-  return indices.flatMap<Instr>((index) => [
+export function flattenLocals(flatType: number, flattenHandle: number, indices: readonly number[]): NeutralInstr[] {
+  return indices.flatMap<NeutralInstr>((index) => [
     { op: "local.get", index },
-    { op: "ref.test", typeIdx: flatType },
+    { op: "object.is", type: flatType },
     { op: "i32.eqz" },
     {
       op: "if",
@@ -45,7 +46,7 @@ export function flatStringParams<const P extends string, const L extends string>
   readonly sources: number[];
   readonly slots: Readonly<Record<P | L, number>>;
   readonly locals: LocalDef[];
-  readonly preamble: Instr[];
+  readonly preamble: NeutralInstr[];
 } {
   const slots = Object.fromEntries(
     [...frame.params, ...frame.locals.map((local) => local.name)].map((name, index) => [name, index]),
@@ -56,10 +57,10 @@ export function flatStringParams<const P extends string, const L extends string>
   }
   const scratch = frame.params.length + frame.locals.length;
   const sources = names.map((_, index) => scratch + index);
-  const casts = sources.flatMap<Instr>((local, index) => [
+  const casts = sources.flatMap<NeutralInstr>((local, index) => [
     { op: "local.get", index },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: carrierStringType },
+    { op: "value.to_object" },
+    { op: "object.as", type: carrierStringType },
     { op: "local.set", index: local },
   ]);
   return {
@@ -74,19 +75,19 @@ export function flatStringParams<const P extends string, const L extends string>
 }
 
 /** Every read of a flat string field cast to the flat type, the locals holding `$AnyString`. */
-export function castFlatReads(body: readonly Instr[], flatType: number): Instr[] {
-  return body.flatMap<Instr>((instruction) => {
-    if (instruction.op === "struct.get" && instruction.typeIdx === flatType)
-      return [{ op: "ref.cast", typeIdx: flatType }, instruction];
+export function castFlatReads(body: readonly NeutralInstr[], flatType: number): NeutralInstr[] {
+  return body.flatMap<NeutralInstr>((instruction) => {
+    if (instruction.op === "record.get" && instruction.type === flatType)
+      return [{ op: "object.as", type: flatType }, instruction];
     if (instruction.op === "if")
       return [
         {
           ...instruction,
-          ...(instruction.then ? { then: castFlatReads(instruction.then, flatType) } : {}),
+          then: castFlatReads(instruction.then, flatType),
           ...(instruction.else ? { else: castFlatReads(instruction.else, flatType) } : {}),
         },
       ];
-    if (instruction.op === "block" || instruction.op === "loop" || instruction.op === "try_table")
+    if (instruction.op === "block" || instruction.op === "loop")
       return [{ ...instruction, body: castFlatReads(instruction.body, flatType) }];
     return [instruction];
   });

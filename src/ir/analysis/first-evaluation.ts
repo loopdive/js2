@@ -5,6 +5,9 @@
  * no user code, so the realm's own global properties are still the built-ins there, whatever later code may write.
  */
 import { ts } from "../../ts-api.js";
+import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
+import { constantStringValue } from "../../shared/literal-string-value.js";
+import { namesBeforeScript } from "./ast-scope.js";
 
 /**
  * Whether `reference` precedes any possible user code or global replacement. On
@@ -70,7 +73,7 @@ function runsNothing(statement: ts.Statement): boolean {
 /** In a fresh Script, an ordinary hoisted function and its original prototype
  * have no user setters. No calls, computed writes or replacement of these
  * bindings or prototype links may precede the reference. */
-function inertSetup(script: ts.SourceFile, prefix: readonly ts.Statement[]): boolean {
+export function inertSetup(script: ts.SourceFile, prefix: readonly ts.Statement[]): boolean {
   const functions = new Set<string>();
   for (const statement of script.statements) {
     if (ts.isFunctionDeclaration(statement) && statement.name) {
@@ -127,4 +130,51 @@ function inertSetup(script: ts.SourceFile, prefix: readonly ts.Statement[]): boo
       ts.isPropertyAccessExpression(target) && target.name.text === "prototype" ? target.expression : target;
     return ts.isIdentifier(owner) && functions.has(owner.text);
   });
+}
+
+/**
+ * A string written just before CreateDynamicFunction. Only cross simple
+ * declarations with no user code and the entry of a try block. A fresh
+ * script var creates its own non-configurable data property before any
+ * script code runs. The caller excludes other startup scripts and globals.
+ */
+export function precedingStringBinding(
+  reference: ts.Identifier,
+  site: ts.CallExpression | ts.NewExpression,
+): string | undefined {
+  if (isProvidedGlobalName(reference.text) || namesBeforeScript(reference).has(reference.text)) return;
+  let node: ts.Node = site;
+  while (!ts.isSourceFile(node.parent)) {
+    const parent = node.parent;
+    if (
+      ts.isBlock(parent) &&
+      parent.statements[0] === node &&
+      ts.isTryStatement(parent.parent) &&
+      parent.parent.tryBlock === parent
+    ) {
+      node = parent.parent;
+      continue;
+    }
+    if (!evaluatesFirst(parent, node)) return;
+    node = parent;
+  }
+  if (ts.isExternalModule(node.parent)) return;
+  const statements = node.parent.statements;
+  for (let i = statements.indexOf(node as ts.Statement) - 1; i >= 0; i--) {
+    const statement = statements[i]!;
+    if (
+      !ts.isVariableStatement(statement) ||
+      statement.modifiers?.length ||
+      statement.declarationList.flags & ts.NodeFlags.Using
+    )
+      return;
+    const declarations = statement.declarationList.declarations;
+    for (let j = declarations.length - 1; j >= 0; j--) {
+      const { name, initializer } = declarations[j]!;
+      if (!ts.isIdentifier(name) || !initializer || isProvidedGlobalName(name.text)) return;
+      const text = constantStringValue(initializer);
+      if (text === undefined || name.text === reference.text) return text;
+    }
+  }
+  return;
 }

@@ -20,6 +20,8 @@ assignee: "ttraenkler/codex"
 
 Use the realm's existing function metadata and identity dispatch. Check callability before reading the private source field from plan 8327. A proxy inherits its target's callability but must never expose the target's source. Preserve the unsupported path when there is no source and no native spelling is modeled.
 
+Merged with main on 2026-12-23: a built-in function answers the NativeFunction text of #8631 (`functionSourceText`, which the conversions share). Since the realm now holds `Function.prototype.toString` wherever a conversion reads the key, a conversion recognises it by identity, and the realm can tell a deleted one from one it never held. A program that deletes some other property or names `Reflect` therefore no longer aborts; one whose function chain really lost its `toString` aborts only where the realm's root holds no conversion methods.
+
 ## Verification
 
 On Test262 b363f29d3c43 compare the 18 ES5 and ES2015 Function/prototype/toString files. Check method borrowing, replacement, non-callable receivers and proxies against Node. Compare broader conversion cases on the same inputs.

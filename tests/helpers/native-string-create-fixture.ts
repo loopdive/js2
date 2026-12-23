@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { neutralToGc } from "../../src/wasm/physical/neutral-to-gc.js";
 import { buildOrdinaryObjectLookupDefinition } from "../../src/runtime/wasmgc/values/ordinary-object-access-bodies.js";
 import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
 import { emitBinary } from "../../src/emit/binary.js";
@@ -221,7 +222,7 @@ export function* stringCreateRuntimePhases(
         {
           op: "if",
           blockType: { kind: "empty" },
-          then: [...plan.init, { op: "extern.convert_any" }, { op: "return" }],
+          then: [...neutralToGc(plan.init), { op: "extern.convert_any" }, { op: "return" }],
         },
       ];
     }),

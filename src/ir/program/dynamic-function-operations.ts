@@ -10,6 +10,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 import {
   IR_CLOSURE_ARGUMENTS_LENGTH,
   IR_CLOSURE_PUBLISH_ARGC,
@@ -19,7 +20,7 @@ import {
 } from "../core/closure-invocation-callables.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { closureCall, realmCall, typeErrorThen, vectorOf } from "./dynamic-realm-calls.js";
+import { callWithList, closureCall, realmCall, typeErrorThen, vectorOf } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
@@ -47,7 +48,6 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 
-import { callWithList } from "./dynamic-function-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import { unlessSymbolProtocol } from "./dynamic-symbol.js";
 
@@ -134,26 +134,20 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
 }
 
 /**
- * `new C(…args)` (§13.3.5.1.1 EvaluateNew, after its operands): IsConstructor(C), else a TypeError; then [[Construct]]
- * (§10.2.2): OrdinaryCreateFromConstructor reads C's `prototype` once and links the new object to it if it is an
- * ordinary object (`isOrdinaryObject`; another object kind is the run-time abort) or else to the realm's
- * Object.prototype; the body runs with the new object as `this` (the dispatcher); an object result (`IS_OBJECT`)
- * replaces the new object.
+ * `new C(…args)` (§13.3.5.1.1 EvaluateNew, after its operands), and (#8098) Construct(C, args) (§7.3.15):
+ * IsConstructor(C), else a TypeError; then [[Construct]] (§10.2.2): OrdinaryCreateFromConstructor reads C's
+ * `prototype` once and links the new object to it if it is an ordinary object (`isOrdinaryObject`; another object kind
+ * is the run-time abort) or else to the realm's Object.prototype; the body runs with the new object as `this` (the
+ * dispatcher); an object result (`IS_OBJECT`) replaces the new object.
  *
  * (#7844) Where the program observes new.target (`observesNewTarget`), the call is the last step after the callee is
- * recorded (`js.closure.publish-construct`): the callee's entry takes the record as its new.target, and a class's
+ * recorded (`js.closure.publish-construct`): the callee's entry takes the saved newTarget, and a class's
  * [[Call]] without one throws (`function-declaration-values.ts`).
  *
  * IsConstructor is the function-kind test, then (#7354 O2) the function object's own answer
  * (`js.object.is-constructor`, the bit `init-function` sets from `constructorKindOf`: an accessor has no
  * [[Construct]]), and (#7557) the held built-ins that have none (`Builders.nonConstructors`).
  */
-export function dynamicConstruct(b: Builders, instr: Construct, prototypeMethod?: string): IrInstr[] {
-  b.kinds.learn(instr.result!, b.objects);
-  return constructValue(b, instr, instr.callee, instr.args, prototypeMethod)(instr.result!);
-}
-
-/** (#8098) Construct(`callee`, `args`) (§7.3.15) behind IsConstructor's TypeError: `new`'s steps after operands. */
 export function constructValue(
   b: Builders,
   instr: IrInstr,
@@ -240,12 +234,37 @@ export const whereFunction =
  * has that layout too.
  */
 export const whereSourceClosure =
-  (b: Builders, value: IrValueId, then: Arm, otherwise: Arm, resultType: IrType = CARRIER): Arm =>
+  (
+    b: Pick<Builders, "fresh" | "branch">,
+    value: IrValueId,
+    then: Arm,
+    otherwise: Arm,
+    resultType: IrType = CARRIER,
+  ): Arm =>
   (r) => {
     const layout = b.fresh();
     return [
       realmCall("js.object.has-source-closure-layout", [value], layout),
       b.branch(layout, then, otherwise, r, resultType),
+    ];
+  };
+
+/**
+ * §20.2.3.5: the text of the function `value`: (#8327) the one a source function keeps, (#8631) a built-in's NativeFunction
+ * text, else `unknown` (a bound function, a class).
+ */
+export const functionSourceText =
+  (b: Pick<Builders, "fresh" | "branch" | "text">, value: IrValueId, unknown: Arm): Arm =>
+  (r) => {
+    const hasText = b.fresh();
+    const kept: Arm = (s) => [realmCall("js.object.source-text", [value], s)];
+    const native: Arm = (s) => {
+      const string = b.fresh();
+      return [b.text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
+    };
+    return [
+      realmCall("js.object.has-source-text", [value], hasText),
+      b.branch(hasText, kept, whereSourceClosure(b, value, unknown, native), r, CARRIER),
     ];
   };
 
@@ -283,7 +302,7 @@ export function ordinaryConstruct(
         CARRIER,
         b.admitted,
       ),
-      ...(b.program.observesNewTarget ? [closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [callee], null)] : []),
+      ...(b.program.observesNewTarget ? [closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [callee, newTarget], null)] : []),
       ...invoke(callee, object, answer),
       ...isObject.instrs,
       b.branch(
@@ -355,7 +374,7 @@ const constructorBit =
  * (#7979) §28.1.2 Reflect.construct(target, argumentsList, newTarget) after its operands: IsConstructor(target), then
  * IsConstructor(newTarget) where one is passed, then `withList`'s CreateListFromArrayLike and [[Construct]] of the
  * target over that list. A bound constructor substitutes its target only for a matching newTarget.
- * Keep the existing refusal for built-in targets and distinct observable newTarget values.
+ * Keep the existing refusal for built-in targets.
  */
 export function reflectConstruct(
   b: Builders,
@@ -396,23 +415,7 @@ function constructList(
       (callee, object, answer) => callWithList(callee, object)(args)(answer),
       nt,
     );
-    const checked: Arm =
-      !b.program.observesNewTarget || nt === fn
-        ? construct
-        : (s) => {
-            const same = b.fresh();
-            return [
-              b.intrinsic(instr, "js.value.strict_eq", [nt, fn], same),
-              b.branch(
-                same,
-                construct,
-                (t) => b.abort(instr, "Reflect.construct with a newTarget other than the target", t),
-                s,
-                CARRIER,
-              ),
-            ];
-          };
-    const invoke = whereSourceClosure(b, fn, checked, (s) => b.abort(instr, reason, s));
+    const invoke = whereSourceClosure(b, fn, construct, (s) => b.abort(instr, reason, s));
     const valid = nonConstructor ? constructorBit(b, fn, invoke, nonConstructor) : invoke;
     return [...(walk?.instrs ?? []), ...valid(r)];
   };

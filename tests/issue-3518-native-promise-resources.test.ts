@@ -15,6 +15,7 @@ import { planNativePromiseResources } from "../src/ir/prepared-program/program-p
 import { deriveNativeVectorResourcePlan } from "../src/ir/program/native-vector-resources.js";
 import { reserveNativeVectorTypes } from "../src/backend/wasmgc/resources/native-vectors.js";
 import {
+  CLOSURE_ROOT_KEY,
   reserveNativeClosureResources,
   declareNativeClosureResources,
   reserveNativeClosureResourcesPrefix,
@@ -65,7 +66,6 @@ function prepare(gvnMode: "off" | "on" = "off", replay = false) {
     }),
   );
   const requirements = {
-    anchor: program.inventory.sources.find((row) => row.kind === "entry")!.id,
     functions: program.ir.functions,
     selectedFunctions: program.runtime[0]!.prepared.functions,
     derivedUnits: program.derivedUnits,
@@ -103,7 +103,6 @@ function prerequisites(requests = closureRequests(), settleMetadataRequestId = "
   );
   const vectors = reserveNativeVectorTypes(tx, vectorPlan);
   const closureRequirements: NativeClosureRequirements = {
-    key: "kernel:closures",
     startingClosureCounter: 0,
     requests,
     referenceTypes: [],
@@ -525,14 +524,13 @@ describe("reservation-only Promise pack controls; missing native dependencies re
         { kind: "signature", id: "delay", params: [], results: [], allocationMode: "host-one-shot" },
       ] as const;
       const closurePlan = declareNativeClosureResources({
-        key: "staged",
         startingClosureCounter: 0,
         requests,
         referenceTypeKeys: [],
       });
       const closures = reserveNativeClosureResourcesPrefix(
         tx,
-        { key: "staged", startingClosureCounter: 0, requests, referenceTypes: [] },
+        { startingClosureCounter: 0, requests, referenceTypes: [] },
         closurePlan,
         2,
       );
@@ -561,9 +559,9 @@ describe("reservation-only Promise pack controls; missing native dependencies re
       }
     }
   });
-  it("joins genuine metadata while preserving an alternate first-signature root", () => {
+  it("joins genuine metadata under the common root whatever the first signature is", () => {
     const a = reserve();
-    expect(a.dependencies.closures.root).toBe(a.dependencies.closures.signatures[0]!.binding.type);
+    expect(a.dependencies.closures.root.key).toBe(CLOSURE_ROOT_KEY);
     const b = reserve([
       {
         kind: "signature",
@@ -584,7 +582,8 @@ describe("reservation-only Promise pack controls; missing native dependencies re
       expect(capture.fields[index]).not.toBe(field);
       expect(capture.fields[index]!.type).toBe(field.type);
     });
-    expect(closures.root).toBe(closures.signatures[0]!.binding.type);
+    expect(closures.root.key).toBe(CLOSURE_ROOT_KEY);
+    expect(closures.root.object).toEqual(a.dependencies.closures.root.object);
     expect(closures.metadata[0]!.binding.signature.type).not.toBe(closures.root);
     expect(b.pack.types.settleCapture.object).toMatchObject({
       superTypeIdx: closures.metadata[0]!.binding.type.typeIndex,

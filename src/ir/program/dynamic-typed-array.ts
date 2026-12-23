@@ -10,22 +10,23 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
-import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { indexKey, lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
 import { branded } from "./dynamic-builtin-methods.js";
-import { toIndex } from "./dynamic-buffer.js";
+import { toIndex, viewedBufferBrands } from "./dynamic-buffer.js";
 import { iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import {
   allocated,
   copyElements,
+  copyThroughClone,
   fromBuffer,
   realmElementOf,
   setTypedArrayElement,
 } from "./dynamic-typed-array-elements.js";
-import type { Construct } from "./dynamic-function-operations.js";
+import { getPrototype, whereConstructor, type Construct } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, requiresNew, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { argumentOf, realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
-import { isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
@@ -54,20 +55,23 @@ function fromArrayLike(
  * IterableToList (§7.4.15) of the values `values` yields, into the fresh Array `result`: every value is listed before
  * the first ToNumber, which may change the source.
  */
-export function listOf(b: ObjectStaticBuilders, values: ValueLoop, result: IrValueId): IrInstr[] {
-  const zero = b.fresh();
-  return [
-    numberConst(0, zero),
-    realmCall("js.object.create-array", [zero], result),
-    ...values((value, index) => {
-      const [key, ok] = [b.fresh(), b.fresh()];
-      return [...indexKey(b, index, key), realmCall("js.object.set", [result, key, value, result], ok)];
-    }),
-  ];
-}
+export const listOf =
+  (b: ObjectStaticBuilders) =>
+  (values: ValueLoop): Arm =>
+  (result) => {
+    const zero = b.fresh();
+    return [
+      numberConst(0, zero),
+      realmCall("js.object.create-array", [zero], result),
+      ...values((value, index) => {
+        const [key, ok] = [b.fresh(), b.fresh()];
+        return [...indexKey(b, index, key), realmCall("js.object.set", [result, key, value, result], ok)];
+      }),
+    ];
+  };
 
 /**
- * The object `source` (§23.2.5.1 step 6): a realm ArrayBuffer is viewed; an object with a default iterator the realm
+ * The object `source` (§23.2.5.1 step 6): a realm buffer is viewed; an object with a default iterator the realm
  * runs, or (#8097) a program's iterator, is listed, then copied; an object without `@@iterator` is read as an
  * array-like (`iteratorMethodOf`, whose aborts name any other).
  */
@@ -80,19 +84,30 @@ function fromObject(
   kind: CarrierKind,
 ): IrInstr[] {
   const source = args[0]!;
-  const copy =
-    (from: IrValueId): Arm =>
-    (r) =>
-      fromArrayLike(b, instr, element, from, r);
-  const listed =
-    (values: ValueLoop): Arm =>
-    (r) => {
-      const list = b.fresh();
-      return [...listOf(b, values, list), ...copy(list)(r)];
-    };
-  const iterate = iteratorMethodOf(b, instr, source, kind, "a TypedArray", listed, copy(source));
+  const itself: Arm = (r) => [carried(source, r)];
+  const iterate: Arm = (r) => {
+    const items = b.fresh();
+    return [
+      ...iteratorMethodOf(b, instr, source, kind, "a TypedArray", listOf(b), itself)(items),
+      ...fromArrayLike(b, instr, element, items, r),
+    ];
+  };
   if (kind === "function") return iterate(result);
-  return branded(b, source, REALM_BRAND.arrayBuffer, (r) => fromBuffer(b, instr, element, args, r), iterate)(result);
+  // InitializeTypedArrayFromTypedArray uses internal slots even when the
+  // source shadows length or @@iterator. Equal element types copy raw bytes.
+  const typed: Arm = (r) => {
+    const [count, zero] = [b.fresh(), b.fresh()];
+    return [
+      ...requireInBounds(b, source),
+      realmCall("js.object.typed-array-count", [source], count),
+      ...allocated(count)(element)(r),
+      numberConst(0, zero),
+      ...copyThroughClone(b, instr, "constructor copy", source, [zero, count], r, zero),
+    ];
+  };
+  const other = branded(b, source, REALM_BRAND.typedArray, typed, iterate);
+  const viewed: Arm = (r) => fromBuffer(b, instr, element, args, r);
+  return branded(b, source, viewedBufferBrands(b.program), viewed, other)(result);
 }
 
 /**
@@ -106,11 +121,38 @@ function typedArrayConstruction(
   element: IrValueId,
   args: readonly IrValueId[],
   result: IrValueId,
+  newTarget?: IrValueId,
 ): IrInstr[] {
+  // GetPrototypeFromConstructor precedes iteration and buffer offset coercion,
+  // but follows ToIndex for a primitive length. The result cannot escape before
+  // its link is installed. A primitive prototype keeps the intrinsic default.
+  const create = (build: Arm): Arm =>
+    newTarget === undefined
+      ? build
+      : (r) => {
+          const [proto, array] = [b.fresh(), b.fresh()];
+          return [
+            ...getPrototype(b.functionOperations, newTarget, proto),
+            ...build(array),
+            ...b.kindChain(
+              instr,
+              proto,
+              r,
+              (kind, s) => {
+                if (isOrdinaryObject(kind))
+                  return [realmCall("js.object.set-prototype-link", [array, proto]), carried(array, s)];
+                if (IS_OBJECT[kind]) return b.abort(instr, "exotic TypedArray prototype", s);
+                return [carried(array, s)];
+              },
+              b.functionOperations.admitted,
+              CARRIER,
+            ),
+          ];
+        };
   const first = args[0];
   const ofLength: Arm = (r) => {
     const length = b.fresh();
-    return [...toIndex(b, instr, first, length), ...allocated(length)(element)(r)];
+    return [...toIndex(b, instr, first, length), ...create(allocated(length)(element))(r)];
   };
   if (first === undefined) return ofLength(result);
   return b.kindChain(
@@ -118,7 +160,9 @@ function typedArrayConstruction(
     first,
     result,
     (kind, r) =>
-      isOrdinaryObject(kind) || kind === "function" ? fromObject(b, instr, element, args, r, kind) : ofLength(r),
+      isOrdinaryObject(kind) || kind === "function"
+        ? create((s) => fromObject(b, instr, element, args, s, kind))(r)
+        : ofLength(r),
     b.kinds.kindsOf(first),
     CARRIER,
   );
@@ -147,15 +191,66 @@ export function dynamicTypedArrayConstruction(
  * callee.
  */
 export function constructTypedArrayThroughValue(b: ObjectStaticBuilders, instr: Construct, otherwise: Arm): IrInstr[] {
-  const realm = realmElementOf(b, instr, instr.callee);
-  return [
-    ...realm.instrs,
-    b.branch(
-      realm.found,
-      (r) => typedArrayConstruction(b, instr, realm.element, instr.args, r),
-      otherwise,
-      instr.result!,
-      CARRIER,
+  return throughTypedArray(
+    b,
+    instr,
+    instr.callee,
+    (element) => (r) => typedArrayConstruction(b, instr, element, instr.args, r),
+    otherwise,
+  )(instr.result!);
+}
+
+function throughTypedArray(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  callee: IrValueId,
+  typed: (element: IrValueId) => Arm,
+  otherwise: Arm,
+): Arm {
+  const realm = realmElementOf(b, instr, callee);
+  return (r) => [...realm.instrs, b.branch(realm.found, typed(realm.element), otherwise, r, CARRIER)];
+}
+
+/** §28.1.2. A matching intrinsic is already a constructor. Check an explicit
+ * newTarget before any access to the caller-provided argument list. */
+export function withTypedArrayTarget(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  newTarget: IrValueId | undefined,
+  withList: (then: (list: IrValueId) => Arm) => Arm,
+  otherwise: Arm,
+): Arm {
+  if (!holdsFamily(b.program, "typedArray")) return otherwise;
+  const typed = (element: IrValueId) => {
+    const construct = withList((vector) => reflectTypedArray(b, instr, element, vector, newTarget ?? target));
+    return newTarget === undefined
+      ? construct
+      : whereConstructor(b.functionOperations, instr, newTarget, construct, (s) =>
+          typeErrorAnswer(b, instr, "Value is not a constructor", s),
+        );
+  };
+  return throughTypedArray(b, instr, target, typed, otherwise);
+}
+
+/** The vector has already been materialized in full. Missing arguments read as undefined. */
+function reflectTypedArray(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  element: IrValueId,
+  vector: IrValueId,
+  newTarget: IrValueId,
+): Arm {
+  const args = [0, 1, 2].map((i) => argumentOf(b, vector, i));
+  return (r) => [
+    ...args.flatMap((a) => a.instrs),
+    ...typedArrayConstruction(
+      b,
+      instr,
+      element,
+      args.map((a) => a.value),
+      r,
+      newTarget,
     ),
   ];
 }

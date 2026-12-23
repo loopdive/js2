@@ -27,7 +27,8 @@ import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
-import type { IrFuncRef, IrValueId } from "../nodes.js";
+import { switchCompletion } from "../eval/switch-completion.js";
+import { irDynamic, type IrFuncRef, type IrValueId } from "../nodes.js";
 import { IrInvariantError } from "../outcomes.js";
 import {
   MODULE_INIT_CHUNK_FUNCTION_PREFIX,
@@ -83,6 +84,13 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
   if (tail && ts.isExpressionStatement(tail)) {
     lowerModuleInitStatements(statements.slice(0, -1), cx, lowerStatement);
     return [lowerCompletion(tail.expression, cx)];
+  }
+  const values = switchCompletion(statements);
+  if (values) {
+    const slot = cx.builder.declareSlot("__eval_completion", { kind: "externref" });
+    cx.builder.emitSlotWrite(slot, cx.builder.emitDynUndefined());
+    lowerModuleInitStatements(statements, { ...cx, evalValues: { slot, values } }, lowerStatement);
+    return [cx.builder.emitSlotReadAs(slot, irDynamic())];
   }
   if (!completesWithUndefined(statements))
     throw new IrInvariantError("selection-preparation-mismatch", "build", "eval source lost its final expression");

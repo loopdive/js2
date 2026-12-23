@@ -12,7 +12,7 @@
  * and neither is a call, through which other code could install an own member.
  */
 
-import { isStoreTarget, outermostParenthesized } from "../../shared/binding-writes.js";
+import { isPlainAssignmentTarget, isStoreTarget, outermostParenthesized } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 
 /** One consumer's allow-list. */
@@ -70,16 +70,6 @@ export function isServedUse(reference: ts.Identifier, policy: ServedUsePolicy): 
     return false;
   if (!isStoreTarget(parent) && !ts.isDeleteExpression(user)) return policy.servesMemberRead(parent);
   return isPlainAssignmentTarget(parent) && writerKnowsItsStrictness(parent);
-}
-
-/** `target = v`: a plain assignment, not compound, logical or destructuring. */
-function isPlainAssignmentTarget(target: ts.Expression): boolean {
-  const user = outermostParenthesized(target).parent;
-  return (
-    ts.isBinaryExpression(user) &&
-    user.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    user.left === outermostParenthesized(target)
-  );
 }
 
 /** The write sits in `<module-init>` or a top-level function, the code whose strictness lowering is told. */

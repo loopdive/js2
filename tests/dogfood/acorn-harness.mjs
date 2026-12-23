@@ -29,6 +29,8 @@ import { dirname, join, basename } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 
+import { safeStringifyThrown } from "../../scripts/lib/wasm-exn-render.mjs";
+
 import { compile } from "../../src/index.ts";
 import { wrapExports } from "../../src/runtime.ts";
 import { setupAcorn } from "./setup-acorn.mjs";
@@ -39,6 +41,16 @@ const INPUTS_DIR = join(HERE, "fixtures", "inputs");
 const REPORT_PATH = join(HERE, "report", "acorn-surface.json");
 
 const PARSE_OPTIONS = { ecmaVersion: 2022, sourceType: "module" };
+
+function errorText(value, diagnostic = false) {
+  try {
+    const message = diagnostic || value instanceof Error ? value?.message : undefined;
+    if (typeof message === "string") return message;
+  } catch {
+    // Exotic thrown values can also fail host-side inspection.
+  }
+  return safeStringifyThrown(value);
+}
 
 // ---------------------------------------------------------------------------
 // Error categorization
@@ -111,11 +123,11 @@ export async function runHarness({ quiet = false } = {}) {
     // harness was the one outlier still doing full semantic checking.
     result = await compile(acornSource, { fileName: "acorn.mjs", skipSemanticDiagnostics: true });
   } catch (e) {
-    threw = e instanceof Error ? `${e.message}` : String(e);
+    threw = errorText(e);
   }
   const compileMs = Math.round(performance.now() - t0);
 
-  if (threw) {
+  if (threw !== null) {
     report.compile = { success: false, threw, durationMs: compileMs, errorCount: null, categories: {} };
     report.summary = { headline: "compile() THREW", compileMs };
     log(`[dogfood] compile() THREW after ${compileMs}ms: ${threw}`);
@@ -126,9 +138,10 @@ export async function runHarness({ quiet = false } = {}) {
   /** @type {Record<string, {count:number, sample:string, buckets:Record<string,number>}>} */
   const categories = {};
   for (const e of errors) {
-    const cat = categorizeError(e.message ?? String(e));
-    const norm = normalizeForBucket(e.message ?? String(e));
-    if (!categories[cat]) categories[cat] = { count: 0, sample: e.message ?? String(e), buckets: {} };
+    const message = errorText(e, true);
+    const cat = categorizeError(message);
+    const norm = normalizeForBucket(message);
+    if (!categories[cat]) categories[cat] = { count: 0, sample: message, buckets: {} };
     categories[cat].count++;
     categories[cat].buckets[norm] = (categories[cat].buckets[norm] ?? 0) + 1;
   }
@@ -153,7 +166,7 @@ export async function runHarness({ quiet = false } = {}) {
       await WebAssembly.compile(result.binary);
       validates = true;
     } catch (e) {
-      validationError = e instanceof Error ? e.message : String(e);
+      validationError = errorText(e);
     }
   } else {
     validationError = "no binary emitted";
@@ -206,7 +219,7 @@ export async function runHarness({ quiet = false } = {}) {
           "(compiled-acorn AST marshalling across the JS-host boundary is a #1711 child)";
       }
     } catch (e) {
-      report.diff.skippedReason = `instantiate failed: ${e instanceof Error ? e.message : String(e)}`;
+      report.diff.skippedReason = `instantiate failed: ${errorText(e)}`;
     }
   } else {
     report.diff.skippedReason = "binary did not validate (see validation.firstError)";
@@ -216,14 +229,13 @@ export async function runHarness({ quiet = false } = {}) {
 
   for (const fx of fixtures) {
     const entry = { fixture: fx.name };
-    let oracleAst, oracleErr;
+    let oracleAst;
     try {
       oracleAst = oracleMod.parse(fx.src, PARSE_OPTIONS);
       entry.oracleType = oracleAst?.type ?? null;
       entry.oracleBodyLen = Array.isArray(oracleAst?.body) ? oracleAst.body.length : null;
     } catch (e) {
-      oracleErr = e instanceof Error ? e.message : String(e);
-      entry.oracleError = oracleErr;
+      entry.oracleError = errorText(e);
     }
 
     if (!compiledParse) {
@@ -233,15 +245,12 @@ export async function runHarness({ quiet = false } = {}) {
       continue;
     }
 
-    let compiledAst, compiledErr;
+    let compiledAst;
     try {
       compiledAst = compiledParse(fx.src, PARSE_OPTIONS);
     } catch (e) {
-      compiledErr = e instanceof Error ? e.message : String(e);
-    }
-    if (compiledErr) {
       entry.status = "compiled-parse-threw";
-      entry.compiledError = compiledErr;
+      entry.compiledError = errorText(e);
       report.diff.fixtures.push(entry);
       continue;
     }
@@ -297,7 +306,7 @@ function oracleSelfCheck(oracleMod) {
       sampleDivergence: diff.divergences[0] ?? null,
     };
   } catch (e) {
-    return { passed: false, error: e instanceof Error ? e.message : String(e) };
+    return { passed: false, error: errorText(e) };
   }
 }
 

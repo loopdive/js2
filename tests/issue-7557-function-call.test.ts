@@ -138,6 +138,12 @@ var f = function () { return "f"; }, g = function () { return "g"; };
 var o = { call: function (a) { return this === o ? a : 0; } };
 var out = String(c.call(f)) + f.call() + f.call.call(g) + String(o.call(4)) + typeof ({}).call;`,
     ],
+    // (#8523) It ended at the run-time abort while the shared caller did not know the key.
+    [
+      "an own-property query of Function.prototype through call",
+      `var f = function () {}, has = Object.prototype.hasOwnProperty;
+var out = String(has.call(Function.prototype, "call")) + has.call(Function.prototype, "added") + has.call(f, "call");`,
+    ],
     [
       "a primitive's call is undefined; calling a non-callable throws",
       `var id = function (x) { return x; }; var n = id(5), s = id("s"); var o = {}; o.valueOf = 7;
@@ -311,6 +317,10 @@ var out = "[" + tr.call(" b ") + "]" + te(function () { tr.call(undefined); }) +
       `var g = Function("return 1"); var h = new Function("return 2");
 var out = String(g()) + h() + typeof Function + (g instanceof Function) + (h.constructor === Function);`,
     ],
+    [
+      "an Array.prototype method that changes its receiver, and Function.prototype called by name",
+      `var a = Array(1, 2); var out = String(Array.prototype.reverse.call(a) === a) + a.join() + Function.prototype(1);`,
+    ],
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
@@ -321,10 +331,6 @@ describe("#7557 — what ends at the run-time abort", () => {
       "var n = new Number(255); n.foo = Number.prototype.toString; try { n.foo(37); } catch (e) {}",
     ],
     // (#7737) A sloppy callee's undefined or primitive receiver is the global object or ToObject's wrapper now.
-    [
-      "an own-property query of Function.prototype through call (its key unknown to the site)",
-      'var f = function () {}; Object.prototype.hasOwnProperty.call(Function.prototype, "call");',
-    ],
     [
       "the object tag through a replaced Function.prototype.call",
       'var g = function () { return "g"; }; Function.prototype.call = g;\nvar v = g(); Object.prototype.toString.call(v);',

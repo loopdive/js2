@@ -8,11 +8,9 @@
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  abortBodies,
   abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
-  gapText,
   preparedOptions,
   refusal,
   runPrepared,
@@ -151,10 +149,9 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
       "member delete 'arguments' of a function needs a sloppy function's own arguments object",
     ],
     [
-      // (#7692) A key the receiver lacks answers `true`, but for a member the realm left out of the receiver itself.
-      "an unpinned computed string key",
-      'var k = "map"; var x = delete Array.prototype[k];',
-      "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold",
+      "a function's own arguments on a receiver that is always a function",
+      "function f() {} var x = delete f.arguments;",
+      "member delete 'arguments' of a function needs a sloppy function's own arguments object",
     ],
   ])(
     "ends %s at the run-time abort (#7486: its reason)",
@@ -163,21 +160,23 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
     180_000,
   );
 
-  it.each([
-    [
-      "a function's own arguments",
-      "function f() {} var x = delete f.arguments;",
-      gapText("member delete 'arguments' of a function needs a sloppy function's own arguments object"),
-    ],
-  ])("refuses %s by name", async (_label, source, reason) => {
-    expect(await refusal(source, runnerOptions())).toContain(reason);
-  });
-
-  // (#7609) Script-level `this` is the realm's global object, sealed: the delete of its member never answers.
-  // The name is one no `var` declares: a declared `var` the script observes is now a real global-object property.
+  // (#7609) Script-level `this` is the realm's global object; a name no `var` declares is no property of it.
   it(
-    "ends a delete of `this`'s member at the run-time abort",
-    () => abortsAtRunTime("var out = delete this.y;", runnerOptions(), undefined, (body) => runInNewContext(body, {})),
+    "answers a delete of `this`'s member as node does",
+    () => agreesWithNode('var out = "" + delete this.y;', true, runnerOptions(), freshRealmOut),
+    180_000,
+  );
+
+  // (#7692) A computed key names a built-in member the realm holds: the delete removes it, as in node.
+  it(
+    "answers a delete of a built-in member by a computed key as node does",
+    () =>
+      agreesWithNode(
+        'var k = "map"; var out = "" + (delete Array.prototype[k]) + "," + typeof Array.prototype.map;',
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
     180_000,
   );
 
@@ -201,7 +200,19 @@ describe("#7471 slice 2 — delete of a name", () => {
     ["the statement form", 'var v = 1; delete v; var out = "" + v;'],
     // (#7840) A class is a value on the Prepared path, so its name is a binding the lowering resolves: no refusal.
     ["a class name", 'class C {} var out = "" + (delete C);'],
+    // (#8403) A name nothing binds is an unresolvable reference: `true` (§13.5.1.2 step 3.a).
+    ["an undeclared name", 'var x = delete y; var out = "" + x + typeof y;'],
+    // `arguments` in a non-arrow function is its own binding; (#8269) its entry builds the object, which the delete keeps.
+    ["a function's arguments", 'function f(a) { return delete arguments; } var g = f; var out = "" + g(1);'],
   ])("answers %s as node does", (_label, body) => script(body), 180_000);
+
+  // (#8403) `arguments` at script level names nothing: `true`, in a realm's script (node's `new Function` wrapper
+  // would bind its own `arguments`).
+  it(
+    "answers a delete of arguments at script level as node does",
+    () => agreesWithNode('var x = delete arguments; var out = "" + x;', true, runnerOptions(), freshRealmOut),
+    180_000,
+  );
 
   // (PRV-7471 point 8) An early SyntaxError, before any lowering; the checker reports it too (code 1102).
   it("rejects a delete of a name in strict code early", async () => {
@@ -212,37 +223,16 @@ describe("#7471 slice 2 — delete of a name", () => {
     expect(result.errors.map((error) => error.code)).toContain(1102);
   });
 
-  // `arguments` in a non-arrow function is its own binding, so the delete answers `false`; the Prepared path lowers only
-  // `arguments.length` of it (#7562), so the function is that run-time abort, not the delete's.
-  it("answers a function's arguments, the function aborting at its arguments object", async () => {
-    expect(new Function("function f(a) { return delete arguments; } return f(1);")()).toBe(false);
-    expect(
-      await abortBodies('function f(a) { return delete arguments; } var g = f; var out = "" + g(1);', runnerOptions()),
-    ).toEqual(["f: ir/from-ast: arguments object beyond arguments.length (f)"]);
+  it("refuses a delete of NaN by name", async () => {
+    expect(await refusal("var x = delete NaN;", runnerOptions())).toContain(
+      'ir/from-ast: delete of "NaN", which names no binding this lowering resolves',
+    );
   });
 
-  it.each([
-    [
-      "an undeclared name",
-      "var x = delete y;",
-      'ir/from-ast: delete of "y", which names no binding this lowering resolves',
-    ],
-    ["NaN", "var x = delete NaN;", 'ir/from-ast: delete of "NaN", which names no binding this lowering resolves'],
-    [
-      "arguments at script level",
-      "var x = delete arguments;",
-      'delete of "arguments", which names no binding this lowering resolves',
-    ],
-  ])("refuses %s by name", async (_label, source, reason) => {
-    expect(await refusal(source, runnerOptions())).toContain(reason);
-  });
-
-  // (PRV-7471 B2) A `with` binding is an object environment's, whose [[Delete]] can answer `true` (node: `true`). The
-  // Prepared path lowers no `with` today, so the function is the run-time abort before the delete arm is asked.
-  it("ends a delete of a with-scope binding at its function's abort", async () => {
-    expect(new Function("with ({x: 1}) { return delete x; }")()).toBe(true);
-    expect(
-      await abortBodies("function f() { with ({x: 1}) { return delete x; } } var out = f();", runnerOptions()),
-    ).toEqual(["f: ir/from-ast: unsupported tail statement WithStatement in f"]);
-  });
+  // (PRV-7471 B2) A `with` binding is an object environment's, whose [[Delete]] answers `true`.
+  it(
+    "answers a delete of a with-scope binding as node does",
+    () => script('function f() { with ({x: 1}) { return delete x; } } var out = "" + f();'),
+    180_000,
+  );
 });

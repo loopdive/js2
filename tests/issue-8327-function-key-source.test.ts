@@ -35,7 +35,7 @@ it.each(["delete Function.prototype.toString", "Reflect.deleteProperty(Function.
     await abortsAtRunTime(
       source,
       runnerOptions(),
-      "ToString of a function: its source text, which the closure does not carry",
+      "ToPrimitive of a function whose chain lost Function.prototype's toString: Object.prototype's, which the realm lacks",
       (text) => runInNewContext(text, constants.DONT_CONTEXTIFY),
     );
   },

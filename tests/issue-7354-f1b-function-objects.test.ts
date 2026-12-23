@@ -5,7 +5,7 @@
 // and the harness's module-init statements against stand-in declarations. Each accepted program runs twice: with
 // node's answer (returns) and with a wrong one (throws); a refusal is asserted by its exact text.
 import { describe, expect, it } from "vitest";
-import { refusal, runPrepared, throwsAsNode } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, runnerOptions, runPrepared, throwsAsNode } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
@@ -73,19 +73,19 @@ describe("#7354 F1b — function objects", () => {
     SLOW,
   );
 
-  it("refuses a read of a Function.prototype key the realm does not hold off a function", async () => {
-    await refusal("function a() {} var c = a.toString;");
-  });
-
   it.each([
     [
       "an Object.prototype key the realm does not hold",
       "function a() {} var c = a.valueOf;",
       "member read 'valueOf' of a function needs Function.prototype's properties",
     ],
-  ])("refuses a read of %s off a function by name", async (_label, source, message) => {
-    expect(await refusal(source)).toContain(message);
-  });
+  ])(
+    "ends a read of %s off a function at the run-time abort by name",
+    async (_label, source, reason) => {
+      await abortsAtRunTime(source, runnerOptions(), reason);
+    },
+    SLOW,
+  );
 
   // (#7354 P1) An Object.prototype method the realm holds is found on a function's chain.
   const METHOD = "function a() {} var h = a.hasOwnProperty;\n";
