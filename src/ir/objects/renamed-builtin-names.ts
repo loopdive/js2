@@ -1,0 +1,52 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8805) The built-in methods a Prepared program may reach under a name it builds. `primordials.js` of Node and Deno
+ * copies `Object.freeze` to `primordials.ObjectFreeze` in a loop over `Reflect.ownKeys(Object)`: no source text spells
+ * `freeze`, but a use of the copy spells it behind a prefix. A copy this misses (`primordials[k]`) gives no wrong
+ * answer: the realm's built-in caller aborts by name on a built-in the program does not hold.
+ */
+import { ts } from "../../ts-api.js";
+import { isRealmCatalogKey, realmConstructorId, VALUE_BUILTIN_NAMES } from "../program/builtin-prototype-keys.js";
+
+/**
+ * The longest method name `text` ends in after its first word, its first letter as spelled (`UTC`) or in lower case.
+ * `$freeze` spells none: the harness of test262 marks its own functions so (`assert._toString`).
+ */
+function prefixedMethodName(text: string): string | undefined {
+  const words = text.split(/(?=[A-Z])/);
+  for (let start = 1; start < words.length; start++) {
+    const spelled = words.slice(start).join("");
+    for (const name of [spelled, spelled[0]!.toLowerCase() + spelled.slice(1)])
+      if (VALUE_BUILTIN_NAMES.has(name)) return name;
+  }
+  return undefined;
+}
+
+/** A built-in's own name (`ownKeys`, `getPrototypeOf`, `WeakMap`) spells no other. */
+const isBuiltinName = (text: string): boolean =>
+  VALUE_BUILTIN_NAMES.has(text) || isRealmCatalogKey(text, () => true) || realmConstructorId(text) !== undefined;
+
+/** Whether `node` can name a property to read: a word as a string, a member, a key of an object pattern or literal. */
+function namesProperty(node: ts.Node): node is ts.Identifier | ts.StringLiteralLike {
+  if (ts.isStringLiteralLike(node)) return /^\w+$/.test(node.text);
+  if (!ts.isIdentifier(node)) return false;
+  const { parent } = node;
+  if (ts.isBindingElement(parent))
+    return ts.isObjectBindingPattern(parent.parent) && (parent.propertyName ?? parent.name) === node;
+  return (
+    ts.isShorthandPropertyAssignment(parent) ||
+    ((ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) && parent.name === node)
+  );
+}
+
+/** The methods whose names `sourceFiles` spell behind a prefix as the name of a property. */
+export function renamedBuiltinNames(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    const name = namesProperty(node) && !isBuiltinName(node.text) ? prefixedMethodName(node.text) : undefined;
+    if (name !== undefined) names.add(name);
+    ts.forEachChild(node, visit);
+  };
+  sourceFiles.forEach(visit);
+  return names;
+}

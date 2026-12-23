@@ -82,6 +82,7 @@ import { isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 import { classHeritage } from "../classes/derived-constructors.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
+import { renamedBuiltinNames } from "./renamed-builtin-names.js";
 
 /** The realm's exec result still lacks the match indices requested by a literal's d flag. */
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
@@ -141,6 +142,7 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
         bindings.add(text);
       else reads.add(text);
     },
+    noteRenamed: (name: string) => void reads.add(name),
     reserve(values: Set<string>, families: Set<RealmFamily>, indirect: boolean) {
       // (#8686) An error whose `stack` the source names may be caught, or be the reason of a rejected promise.
       if (reads.has(ERROR_STACK) && (families.has("promise") || sourceFiles.some(readsCatchPayload)))
@@ -567,7 +569,17 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  if (listsOwnKeys) realmFamilies.add("array").add("symbol");
+  if (listsOwnKeys) {
+    realmFamilies.add("array").add("symbol");
+    // (#8805) A method the program may have copied under a name of its own is read as a value.
+    for (const name of renamedBuiltinNames(sourceFiles)) {
+      noteMethodName(name);
+      memberNames.add(name);
+      methods.noteRenamed(name);
+      namesArrayIterationKind ||= isIterationKind(name);
+      replacesWithFunction ||= name === "replace";
+    }
+  }
   if (mathOwnProperties) realmFamilies.add("math");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
