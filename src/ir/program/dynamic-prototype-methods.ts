@@ -91,7 +91,7 @@ import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
-import { MATH_SUM_PRECISE } from "../../shared/contracts/math-methods.js";
+import { MATH_SUM_PRECISE, WRITTEN_FIXED_MATH_METHODS } from "../../shared/contracts/math-methods.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { proxyInvoke } from "./dynamic-proxy-invocation.js";
@@ -116,15 +116,18 @@ import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-i
 import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
 import { jsonStringify } from "./dynamic-json-stringify.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
+import { arrayToReversed, arrayToSpliced, arrayWith } from "./dynamic-array-copies.js";
 import { regexpSymbolSplit } from "./dynamic-regexp-split.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
+import { arrayCopyWithin, arrayFill } from "./dynamic-array-fill.js";
 import { arrayAt } from "./dynamic-array-at.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arrayShift, arrayUnshift } from "./dynamic-array-shift.js";
+import { arrayFlat, arrayFlatMap } from "./dynamic-array-flat.js";
 import { arraySplice } from "./dynamic-array-splice.js";
-import { arraySort } from "./dynamic-array-sort.js";
+import { arraySort, arrayToSorted } from "./dynamic-array-sort.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
 import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
 import {
@@ -152,13 +155,13 @@ export interface BuiltinRung {
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
 /**
- * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max`,
- * (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the console's output
- * methods, (#7979) the native Reflect functions and (#8540) the Atomics functions. A method without one has no rung: a
- * call of it is the run-time abort.
+ * The algorithm of each realm plain object method a call answers, by catalog id: Math's numeric methods this path can
+ * write, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the console's
+ * output methods, (#7979) the native Reflect functions and (#8540) the Atomics functions. A method without one has no
+ * rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
-  ...(["pow", "log", "atan2", "trunc"] as const).map((name): [string, Algorithm] => [
+  ...WRITTEN_FIXED_MATH_METHODS.map((name): [string, Algorithm] => [
     realmMethodId("Math", name),
     (b, call, r) => mathFixed(b, call, name, r),
   ]),
@@ -240,16 +243,26 @@ const ARRAY_ALGORITHMS = {
   some: arrayCallback("some", arrayLikeElements),
   find: arrayCallback("find", arrayLikeElements),
   findIndex: arrayCallback("findIndex", arrayLikeElements),
+  findLast: arrayCallback("findLast", arrayLikeElements),
+  findLastIndex: arrayCallback("findLastIndex", arrayLikeElements),
   filter: arrayCallback("filter", arrayLikeElements),
   map: arrayCallback("map", arrayLikeElements),
   reduce: arrayReduce("reduce", UP)(arrayLikeElements),
   reduceRight: arrayReduce("reduceRight", DOWN)(arrayLikeElements),
+  copyWithin: arrayCopyWithin,
+  fill: arrayFill,
   shift: arrayShift,
   unshift: arrayUnshift,
   slice: arraySlice,
   splice: arraySplice,
+  flat: arrayFlat,
+  flatMap: arrayFlatMap,
   reverse: arrayReverse,
   sort: arraySort(arrayLikeElements),
+  toReversed: arrayToReversed,
+  toSorted: arrayToSorted,
+  toSpliced: arrayToSpliced,
+  with: arrayWith,
   keys: arrayIteratorMethod("keys", arrayLikeElements),
   values: arrayIteratorMethod("values", arrayLikeElements),
   entries: arrayIteratorMethod("entries", arrayLikeElements),
