@@ -44,8 +44,8 @@ import {
 import { IrUnsupportedError } from "../outcomes.js";
 import { moduleDeclares } from "./module-declares.js";
 
-/** The types the resolver has a typed `let`/`const` storage for: none for a union of them or a BigInt. */
-const TYPED_LEXICAL_STORAGE = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.StringLike;
+/** The types a `let`/`const` has a typed global for: none for a union of them, a BigInt or (#8769) a string. */
+const TYPED_LEXICAL_STORAGE = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike;
 
 /**
  * The `scriptVarHome` and (#7831) `lexicalHome` resolver options of a pipeline whose IR owns every top-level
