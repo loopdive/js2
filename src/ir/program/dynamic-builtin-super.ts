@@ -121,6 +121,7 @@ function constructed(b: ObjectStaticBuilders, operands: SuperOperands, ctor: Her
     case "buffer":
     case "sharedBuffer":
     case "typedArray":
+    case "weakHolder":
     case "promise":
       return linked(withArguments(3));
   }

@@ -1,9 +1,10 @@
 ---
 id: 8501
 title: "The call dispatcher's abort for a built-in it cannot run has no name (Prepared)"
-status: ready
+status: done
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: medium
 feasibility: easy
 reasoning_effort: medium
@@ -37,3 +38,8 @@ census and the test262 runner print. The dispatcher can do the same: one reserve
 built-in", called before the `unreachable`. Every program with that arm grows by one small function.
 
 Separately: `Object.entries` as a call is not run at all in these programs; `Object.keys` is.
+
+## Result
+
+Done with #8511 (PR 8525, `tests/issue-8511-ir-builtin-calls-beside-computed-read.test.ts`): the arm ends in `__call_of_a_builtin_this_program_cannot_call_through_a_value`. Measurements
+and limits are in issue 8511.

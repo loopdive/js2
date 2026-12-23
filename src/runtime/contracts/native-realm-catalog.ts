@@ -12,9 +12,11 @@ import {
   DISPOSABLE_STACK_METHODS,
   DISPOSABLE_STACK_PROTOTYPE,
 } from "../../shared/contracts/disposable-stacks.js";
+import { WEAK_HOLDERS, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { ARRAY_UNSCOPABLES } from "../../shared/contracts/array-unscopables.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
-import { MATH_METHOD_LENGTHS, MATH_SUM_PRECISE } from "../../shared/contracts/math-methods.js";
+import { MATH_METHOD_LENGTHS, MATH_METHODS_CALLED_AS_VALUES } from "../../shared/contracts/math-methods.js";
 import {
   NATIVE_PROMISE_METHODS,
   NATIVE_PROMISE_STATICS,
@@ -24,6 +26,11 @@ import {
 } from "../../shared/contracts/promise-members.js";
 import { ATOMICS_OBJECT as ATOMICS } from "../../shared/contracts/atomics-methods.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
+import {
+  ANNEX_B_STRING_FUNCTION_NAMES,
+  HELD_STRING_FUNCTION_NAMES,
+  URI_FUNCTION_NAMES,
+} from "../../shared/contracts/realm-string-functions.js";
 import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
 import {
   INTL_NAMESPACE,
@@ -63,6 +70,7 @@ import {
 } from "./realm-catalog-rows.js";
 import { COMPLETE_ROW_IDS, UNLISTED_MEMBER_ROWS, unlistedProperties } from "./realm-unlisted-members.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
+import { REGEXP_SYMBOL_METHODS } from "./regexp-symbol-methods.js";
 import {
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
@@ -182,14 +190,22 @@ export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
 export const OBJECT_STATIC_NAMES = Object.freeze(objectStatics.map(([name]) => name));
 /** (#7580) The native `Object` statics whose algorithms a call through a value can execute. */
 export const HELD_OBJECT_STATICS: readonly string[] = NATIVE_OBJECT_STATICS;
+const OBJECT_QUERY_METHODS = ["hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable"] as const;
+/** (#8725) §B.2.2.2-5, which define an accessor property and find one on the [[Prototype]] chain. */
+export const OBJECT_ACCESSOR_METHODS = Object.freeze([
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+] as const);
+export type ObjectAccessorMethod = (typeof OBJECT_ACCESSOR_METHODS)[number];
 /**
  * (#7354 P1) The Object.prototype methods the realm populates: each is a built-in function object on the realm's
  * Object.prototype, and the Prepared path writes its algorithm where a call reads it (`dynamic-prototype-methods.ts`).
  */
 export const NATIVE_OBJECT_PROTOTYPE_METHODS = Object.freeze([
-  "hasOwnProperty",
-  "isPrototypeOf",
-  "propertyIsEnumerable",
+  ...OBJECT_QUERY_METHODS,
+  ...OBJECT_ACCESSOR_METHODS,
 ] as const);
 export type NativeObjectPrototypeMethod = (typeof NATIVE_OBJECT_PROTOTYPE_METHODS)[number];
 export const NUMBER_DECIMAL_FORMAT_METHODS = ["toFixed", "toPrecision", "toExponential"] as const;
@@ -205,7 +221,7 @@ export function isNativeNumberDecimalFormatMethod(name: string | undefined): nam
 }
 /**
  * (#7354 P1, #7557) The prototype methods a realm holds by name, by the prototype that holds them: where a key of the
- * program names one, the realm holds that prototype's all, or that one alone ({@link SINGLY_HELD_PROTOTYPE_METHODS};
+ * program names one, the realm holds the prototype's together, or that one alone ({@link SINGLY_HELD_PROTOTYPE_METHODS};
  * `native-realm-requirements.ts`). Object.prototype's P1
  * methods and Function.prototype's `call`, (#7560) `apply` and `bind`.
  */
@@ -214,10 +230,13 @@ export const NATIVE_PROTOTYPE_METHODS = Object.freeze({
   "Function.prototype": Object.freeze(["call", "apply", "bind"] as const),
 });
 /**
- * (#7560) The prototypes of {@link NATIVE_PROTOTYPE_METHODS} whose methods a realm holds one by one, each where a key
- * names it: a program that only calls holds `call` alone.
+ * (#7560) The methods of {@link NATIVE_PROTOTYPE_METHODS} a realm holds one by one, each where a key names it: a
+ * program that only calls holds `call` alone, (#8725) and one that asks `hasOwnProperty` holds no accessor method.
  */
-export const SINGLY_HELD_PROTOTYPE_METHODS: ReadonlySet<string> = new Set(["Function.prototype"]);
+export const SINGLY_HELD_PROTOTYPE_METHODS: ReadonlySet<string> = new Set([
+  ...NATIVE_PROTOTYPE_METHODS["Function.prototype"],
+  ...OBJECT_ACCESSOR_METHODS,
+]);
 /**
  * (#7574) The Object.prototype methods a realm holds with `Object` (§20.1.3.5-7), each as its own row; the Prepared
  * path answers a call of one by identity (`dynamic-builtin-methods.ts`).
@@ -228,6 +247,10 @@ export type NativeObjectPrototypeConversion = (typeof NATIVE_OBJECT_PROTOTYPE_CO
 export const OBJECT_PROTOTYPE_ID = objectPrototype;
 /** (#7557) The catalog id of every function's [[Prototype]]. */
 export const FUNCTION_PROTOTYPE_ID = functionPrototype;
+/** (#8589) §20.2.3.6: Function.prototype[@@hasInstance], which answers OrdinaryHasInstance(this, V). */
+export const HAS_INSTANCE_ID = "%Function.prototype[@@hasInstance]%";
+/** (#8547) §23.1.3.41: the object Array.prototype[@@unscopables] holds. */
+const ARRAY_UNSCOPABLES_ID = "%Array.prototype[@@unscopables]%";
 /** (#7350 B3a) The primitive wrapper constructors (§22.1.1, §21.1.1, §20.3.1). */
 export const NATIVE_WRAPPER_CONSTRUCTORS = Object.freeze(["String", "Number", "Boolean"] as const);
 export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[number];
@@ -260,7 +283,8 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
 }
 export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
-export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
+/** (#8328) §22.1.2.1-2: String's statics the realm calls natively over their argument vector (`dynamic-string-statics.ts`). */
+export const NATIVE_STRING_STATICS = ["fromCharCode", "fromCodePoint"] as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
 /** The catalog id of `next` of the iterator objects of `kind`. */
@@ -292,6 +316,16 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "unshift",
   "at",
   "splice",
+  "flat",
+  "flatMap",
+  "findLast",
+  "findLastIndex",
+  "toReversed",
+  "toSorted",
+  "toSpliced",
+  "with",
+  "fill",
+  "copyWithin",
   ...ITERATION_KINDS,
 ] as const;
 export const REGEXP_ID = "%RegExp%";
@@ -396,6 +430,7 @@ export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALG
 export const BIGINT_ID = "%BigInt%";
 export const BIGINT_PROTOTYPE_ID = "%BigInt.prototype%";
 export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
+export const BIGINT_STATICS = ["asIntN", "asUintN"] as const;
 /** (#7934) §20.4: the Symbol constructor and its prototype's methods answered natively (thisSymbolValue). */
 export const SYMBOL_ID = "%Symbol%";
 export const SYMBOL_PROTOTYPE_ID = "%Symbol.prototype%";
@@ -464,7 +499,7 @@ const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Number: NUMBER_PREDICATES,
   Object: NATIVE_OBJECT_STATICS,
-  String: [STRING_FROM_CHAR_CODE],
+  String: NATIVE_STRING_STATICS,
   "Function.prototype": NATIVE_PROTOTYPE_METHODS["Function.prototype"],
   "Object.prototype": [...NATIVE_OBJECT_PROTOTYPE_METHODS, ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS],
   "Error.prototype": ["toString"],
@@ -476,11 +511,15 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Error: [ERROR_IS_ERROR],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": [...DATE_TIME_METHODS, ...DATE_FIELD_METHODS],
+  BigInt: BIGINT_STATICS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   Symbol: SYMBOL_STATICS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
+  ...Object.fromEntries(
+    WEAK_HOLDERS.map(({ name, methods }) => [`${name}.prototype`, methods.map(([method]) => method)]),
+  ),
   "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS],
   "SharedArrayBuffer.prototype": ["slice"],
   "DataView.prototype": DATA_VIEW_METHODS,
@@ -527,7 +566,6 @@ const functionMethods: readonly Method[] = [
 export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map((name) => realmMethodId("IteratorPrototype", name));
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
-export const REGEXP_SPLIT_ID = "%RegExp.prototype[@@split]%";
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 const regexpMethods: readonly Method[] = [
@@ -536,7 +574,6 @@ const regexpMethods: readonly Method[] = [
   ["toString", 0, ["ToString"]],
 ];
 
-export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
 export const intrinsicId = (name: string) => `%${name}%`;
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
@@ -577,7 +614,6 @@ interface PlainObject {
 export const MATH_ID = intrinsicId("Math");
 const MATH_CONSTANTS = ["E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2"] as const;
 const mathInitialKeys = Object.freeze([...Object.keys(MATH_METHOD_LENGTHS), ...MATH_CONSTANTS]);
-export const REALM_MATH_ALGORITHMS = ["pow", ...MATH_EXTREMA_NAMES] as const;
 export const initialObjectStringKeys = (id: string): readonly string[] | undefined =>
   MODELLED_ROWS.get(id)?.initialStringKeys;
 /** (#8138) Whether the catalog row `id` lists every own key of its object (`NativeRealmIntrinsic.listsEveryOwnKey`). */
@@ -594,7 +630,7 @@ const MATH: PlainObject = {
   methods: Object.entries(MATH_METHOD_LENGTHS).map(
     ([name, length]): Method => [name, length, mathRequires[name] ?? ["ToNumber"]],
   ),
-  nativeMethods: [...REALM_MATH_ALGORITHMS, "atan2", "trunc", MATH_SUM_PRECISE],
+  nativeMethods: MATH_METHODS_CALLED_AS_VALUES,
   tagged: true,
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
@@ -643,20 +679,35 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
 const DISPOSERS: ReadonlyMap<string, string> = new Map([
   [intrinsicId(DISPOSABLE_STACK_PROTOTYPE), realmMethodId(DISPOSABLE_STACK_PROTOTYPE, "dispose")],
 ]);
+/** (#8589) §23.1.3.41: the owner of an `@@unscopables` object, with the object. */
+const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.prototype%", ARRAY_UNSCOPABLES_ID]]);
+/**
+ * (#8589) The values under a well-known symbol that the realm holds only where the source reads the key by name, by
+ * symbol, each with its owner: that read (`Symbol.hasInstance`) names them, and elsewhere their owners are unheld for
+ * the key.
+ */
+export const SPELLED_SYMBOL_KEYED_VALUES: ReadonlyMap<WellKnownSymbolName, ReadonlyMap<string, string>> = new Map([
+  ["hasInstance", new Map([[FUNCTION_PROTOTYPE_ID, HAS_INSTANCE_ID]])],
+  ["unscopables", UNSCOPABLES_OBJECTS],
+]);
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
  * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` and (#8565) a disposer's owner's
- * `@@dispose` (writable, configurable).
+ * `@@dispose` (writable, configurable), (#8589) then an `@@unscopables` owner's object (read-only, configurable).
  */
 function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
   return rows.map((row) => {
-    const [getter, iterator, disposer] = [SPECIES_ROWS, DEFAULT_ITERATORS, DISPOSERS].map((owners) =>
-      owners.get(row.id),
-    );
+    const [getter, iterator, disposer, unscopables] = [
+      SPECIES_ROWS,
+      DEFAULT_ITERATORS,
+      DISPOSERS,
+      UNSCOPABLES_OBJECTS,
+    ].map((owners) => owners.get(row.id));
     const own = [
       ...(getter === undefined ? [] : [symbolKeyed(accessor("", getter), "Symbol.species")]),
       ...(iterator === undefined ? [] : [symbolKeyed(reference("", iterator), "Symbol.iterator")]),
       ...(disposer === undefined ? [] : [symbolKeyed(reference("", disposer), "Symbol.dispose")]),
+      ...(unscopables === undefined ? [] : [symbolKeyed(reference("", unscopables, false), "Symbol.unscopables")]),
     ];
     return own.length === 0 ? row : { ...row, properties: [...row.properties, ...own] };
   });
@@ -733,6 +784,16 @@ const globalObjectRow: NativeRealmIntrinsic = {
   properties: globalValueProperties,
 };
 /**
+ * (#8572) §19.2.6, (#8612) Annex B §B.2.1: the global object's functions of a string, each held alone.
+ * {@link globalValueProperties} omits them: a bare name reads the intrinsic, so a write of the property has to abort
+ * until bare names follow it (#8679).
+ */
+const globalFunctionRows = (names: readonly string[], legacy: boolean): NativeRealmIntrinsic[] =>
+  names.map((name) => {
+    const id = intrinsicId(name);
+    return { ...callable(id, name, 1, name, ["ToString"], [], false, "native", legacy), heldWith: id };
+  });
+/**
  * (#7354 G1) §20.5.1-20.5.3, §20.5.6, (#8096) §20.5.7, (#8459) SuppressedError: a constructor
  * ({@link errorParameters}; own `prototype` read only; every other one's [[Prototype]] is %Error%)
  * and its prototype object (`constructor`, `name`, `message` "", and Error.prototype's `toString`; [[Prototype]]
@@ -805,7 +866,7 @@ const WRAPPER_MEMBERS: Readonly<
 > = {
   String: {
     statics: [
-      [STRING_FROM_CHAR_CODE, 1, ["ToUint16"]],
+      ["fromCharCode", 1, ["ToUint16"]],
       ["fromCodePoint", 1, ["ToNumber", "IsIntegralNumber", "UTF16EncodeCodePoint"]],
       ["raw", 1, ["ToObject", "LengthOfArrayLike", "ToString"]],
     ],
@@ -947,7 +1008,7 @@ const arrayMethods: readonly Method[] = (
 export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
 
 const originalValueIntrinsics: readonly string[] = [
-  ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
+  ...OBJECT_QUERY_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   ...ES5_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
   realmMethodId("Error.prototype", errorToString[0]),
   ...NATIVE_WRAPPER_CONSTRUCTORS.map((name) => `%${name}%`),
@@ -973,10 +1034,11 @@ const originalValueIntrinsics: readonly string[] = [
   DATE_PROTOTYPE_ID,
   ...DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   MATH_ID,
-  ...REALM_MATH_ALGORITHMS.map((name) => realmMethodId("Math", name)),
+  // (#7557) The first Math methods the realm called natively keep their selectors; the other members follow, appended.
+  ...(["pow", ...MATH_EXTREMA_NAMES] as const).map((name) => realmMethodId("Math", name)),
   DATE_NOW_ID,
   DATE_UTC_ID,
-  STRING_FROM_CHAR_CODE_ID,
+  ...NATIVE_STRING_STATICS.map((name) => realmMethodId("String", name)),
   ...plainObjectIds(JSON_OBJECT),
   BIGINT_ID,
   BIGINT_PROTOTYPE_ID,
@@ -1056,7 +1118,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     "length",
     "name",
     ...modelled.map((property) => property.key.value),
-    ...(name === "String" ? [STRING_FROM_CHAR_CODE] : []),
+    ...(name === "String" ? NATIVE_STRING_STATICS : []),
     ...(name === "Number" ? NUMBER_PREDICATES : []),
     "prototype",
   ];
@@ -1148,6 +1210,18 @@ function arrayRows(): NativeRealmIntrinsic[] {
     ]),
     ...members("Array", arrayStatics),
     ...members("Array.prototype", arrayMethods),
+    // (#8547) §23.1.3.41: an object without a prototype, `true` under each method that no `with` scope shows.
+    {
+      id: ARRAY_UNSCOPABLES_ID,
+      aliases: [ARRAY_UNSCOPABLES_ID],
+      prototype: null,
+      extensible: true,
+      immutablePrototype: false,
+      constructible: false,
+      normativeOptional: false,
+      legacy: false,
+      properties: ARRAY_UNSCOPABLES.map((name) => data(name, { kind: "boolean", value: true }, true, true, true)),
+    },
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 function freeze<T>(value: T): T {
@@ -1233,7 +1307,7 @@ function dateRows(): NativeRealmIntrinsic[] {
 }
 /** A family's rows (`dateRows`' shape): an identity-only constructor, a tagged prototype, their members, `getters`. */
 function familyRows(
-  name: "BigInt" | "Symbol" | "Promise" | "DisposableStack" | `Intl.${IntlServiceName}`,
+  name: "BigInt" | "Symbol" | "Promise" | "DisposableStack" | WeakHolderName | `Intl.${IntlServiceName}`,
   length: number,
   requires: readonly string[],
   statics: readonly Method[],
@@ -1319,14 +1393,14 @@ function abstractFunctionRows(
 /** (#8565) DisposableStack and its prototype. */
 const disposableStackRows = (): NativeRealmIntrinsic[] => familyRows(...DISPOSABLE_STACK_FAMILY);
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
-const bigintRows = (): NativeRealmIntrinsic[] =>
-  familyRows(
+function bigintRows(): NativeRealmIntrinsic[] {
+  const [ctor, ...rows] = familyRows(
     "BigInt",
     1,
     ["ToPrimitive", "NumberToBigInt", "ToBigInt"],
     [
-      ["asIntN", 2, ["ToIndex", "ToBigInt"]],
       ["asUintN", 2, ["ToIndex", "ToBigInt"]],
+      ["asIntN", 2, ["ToIndex", "ToBigInt"]],
     ],
     [
       ["toLocaleString", 0, ["ThisBigIntValue"]],
@@ -1334,6 +1408,10 @@ const bigintRows = (): NativeRealmIntrinsic[] =>
       ["valueOf", 0, ["ThisBigIntValue"]],
     ],
   );
+  // The row lists every own property of %BigInt%, so the realm models it whole.
+  const { identityOnly: _whole, ...bigint } = ctor!;
+  return [bigint, ...rows];
+}
 /** Initial own-key order of %Symbol% after its methods, independent of the carrier IDs. */
 const SYMBOL_VALUE_KEYS = [
   "asyncIterator",
@@ -1400,7 +1478,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
         ...methodProperties("RegExp.prototype", regexpMethods),
-        symbolKeyed(reference("", REGEXP_SPLIT_ID), "Symbol.split"),
+        ...REGEXP_SYMBOL_METHODS.map(({ id, key }) => symbolKeyed(reference("", id), key)),
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
       identityOnly: keys,
@@ -1411,10 +1489,9 @@ function regexpRows(): NativeRealmIntrinsic[] {
       guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
-    callable(REGEXP_SPLIT_ID, "[Symbol.split]", 2, "RegExp.prototype [ @@split ]", [
-      "SpeciesConstructor",
-      "RegExpExec",
-    ]),
+    ...REGEXP_SYMBOL_METHODS.map((m) =>
+      callable(m.id, `[${m.key}]`, m.length, `RegExp.prototype [ @@${m.name} ]`, m.operations),
+    ),
     ...REGEXP_ACCESSORS.map((name) =>
       accessorFunction(
         "get",
@@ -1449,6 +1526,11 @@ function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollec
     ...size.map((getter) => accessorFunction("get", getter, "size", `${parent}.size`, [], "native")),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
+/** (#8570) §26.1-26.2: the constructors of the weak holders with their prototypes and methods. */
+const weakHolderRows = (): NativeRealmIntrinsic[] =>
+  WEAK_HOLDERS.flatMap(({ name, methods }) =>
+    familyRows(name, 1, ["CanBeHeldWeakly", "IsCallable", "OrdinaryCreateFromConstructor"], [], methods),
+  );
 /** (#8039) §28.2: the Proxy constructor, which has no `prototype`, and `revocable`, held with it. */
 function proxyRows(): NativeRealmIntrinsic[] {
   const statics = methodProperties("Proxy", PROXY_STATICS);
@@ -1732,10 +1814,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
         ...methodProperties("Function.prototype", functionMethods.slice(0, 3)),
         reference("constructor", "%Function%"),
         ...methodProperties("Function.prototype", functionMethods.slice(3)),
-        {
-          ...reference("", "%Function.prototype[@@hasInstance]%", false, false),
-          key: { kind: "symbol", value: "Symbol.hasInstance" },
-        },
+        symbolKeyed(reference("", HAS_INSTANCE_ID, false, false), "Symbol.hasInstance"),
         accessor("caller", throwTypeError, throwTypeError),
         accessor("arguments", throwTypeError, throwTypeError),
       ],
@@ -1784,9 +1863,19 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     }),
     ...members("Object.prototype", legacyMethods, true),
     ...members("Function.prototype", functionMethods),
-    callable("%Function.prototype[@@hasInstance]%", "[Symbol.hasInstance]", 1, "OrdinaryHasInstance", [
-      "OrdinaryHasInstance",
-    ]),
+    {
+      ...callable(
+        HAS_INSTANCE_ID,
+        "[Symbol.hasInstance]",
+        1,
+        "OrdinaryHasInstance",
+        ["OrdinaryHasInstance"],
+        [],
+        false,
+        "native",
+      ),
+      heldWith: HAS_INSTANCE_ID,
+    },
     ...NATIVE_ERROR_CONSTRUCTORS.flatMap(errorRows),
     ...NATIVE_WRAPPER_CONSTRUCTORS.flatMap(wrapperRows),
     globalObjectRow,
@@ -1813,12 +1902,17 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ),
     ...typedArrayRows(),
     ...abstractFunctionRows(AWAIT_FUNCTIONS, "Await"),
+    // (#8572, #8612) The global object's functions.
+    ...globalFunctionRows(URI_FUNCTION_NAMES, false),
+    ...globalFunctionRows(ANNEX_B_STRING_FUNCTION_NAMES, true),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
-    // (#8136) Last, so no earlier row moves.
+    // (#8136) After every earlier row, so no earlier row moves.
     ...intlRows(),
     ...sharedBufferRows(),
     ...plainObjectRows(ATOMICS),
     ...UNLISTED_MEMBER_ROWS,
+    // (#8570) After them, so no earlier row moves.
+    ...weakHolderRows(),
     ...disposableStackRows(),
   ]);
   return rows.map((row) => ({
@@ -1889,6 +1983,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
       : [],
   ),
   "%Object%",
+  ...OBJECT_ACCESSOR_METHODS.map((name) => realmMethodId("Object.prototype", name)),
+  // (#8572, #8612) The global object's functions; past the second Object selector, whose place is fixed.
+  ...HELD_STRING_FUNCTION_NAMES.map(intrinsicId),
   // (#8039) Appended past the second Object selector, so no earlier selector moves.
   ...proxyRows().map(({ id }) => id),
   // (#8096, #8459) Not with the ES5 Error constructors, whose selectors stay where they are.
@@ -1908,6 +2005,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   // (#8126) Appended, so no earlier selector moves.
   ...COLLECTION_ITERATOR_KINDS.flatMap((kind) => [iteratorPrototypeId(kind), iteratorNextId(kind)]),
+  // (#8570) Beside the collections, whose carrier stores a weak holder.
+  ...weakHolderRows().map(({ id }) => id),
   // (#8129) Appended, so no earlier selector moves.
   iteratorPrototypeId("String"),
   iteratorNextId("String"),
@@ -1931,11 +2030,13 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   speciesGetterId("SharedArrayBuffer"),
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
+  // (#8502) Beside the other registry statics.
+  ...BIGINT_STATICS.map((name) => realmMethodId("BigInt", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
   // (#8571) Beside their family.
   ...BUFFER_TRANSFER_IDS,
   ...NAMED_BUFFER_GETTER_IDS,
-  REGEXP_SPLIT_ID,
+  ...REGEXP_SYMBOL_METHODS.map(({ id }) => id),
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
   // (#8221) Keep every existing selector stable.
@@ -1943,6 +2044,10 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8686) Appended, so no earlier selector moves.
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
+  // (#8589) Appended, so no earlier selector moves.
+  HAS_INSTANCE_ID,
+  // (#8589) Appended alike: the object a read of `Symbol.unscopables` names.
+  ARRAY_UNSCOPABLES_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

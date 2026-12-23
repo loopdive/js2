@@ -10,19 +10,26 @@ import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
+import { replaceTailFrames } from "./tail-frames.js";
 import { outlineFailureArms } from "./cold-branches.js";
 
 /** `WasmModule.javaScriptExports`, for the storage the projection works on. */
 type JavaScriptReadModule = PhysicalModuleStorage & { readonly javaScriptExports?: ReadonlySet<string> };
 
-/** Complete the backend-only projection before the compiler encodes its standalone module. */
+/**
+ * Complete the backend-only projection before the compiler encodes its standalone module. (#8731) It is the one switch
+ * of proper tail calls: the WASI target does not come here, until its engines are tested with them.
+ */
 export function finalizeInternalGcProgram<
   M extends JavaScriptReadModule & { invocationContext?: InvocationContextSlots },
 >(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {
   const closed = internalGcCarriers(mod);
-  if (closed === mod) return profiling ? profileOwnDataReads(mod, profiling) : mod;
+  if (closed === mod) {
+    const complete = replaceTailFrames(mod);
+    return profiling ? profileOwnDataReads(complete, profiling) : complete;
+  }
   return fusePropertyReads(mod, liftInvocationContext(closed), profiling, (fused) =>
-    specializeNumberRegions(mod, outlineFailureArms(fused)),
+    replaceTailFrames(specializeNumberRegions(mod, outlineFailureArms(fused))),
   );
 }
 
