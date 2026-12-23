@@ -15,9 +15,9 @@ import {
 import type { PreparedIrRuntimeManifest } from "../runtime/contracts/prepared.js";
 import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import type { IntrinsicSourceLocation } from "../core/intrinsic-contracts.js";
-import { forEachInstrDeep } from "../core/nodes.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
 import { classifyIrFailure, IrInvariantError } from "../../shared/contracts/ir-preparation-errors.js";
+import { forEachBodyInstruction } from "./body-readers.js";
 import { locatedFailure, preparedIrProgramOwner } from "./owner.js";
 import { preparedIrReadonlyMap } from "./data.js";
 import type { PreparedIrProgramFailure, PreparedIrProgramProducerInput } from "./prepared-contracts.js";
@@ -165,19 +165,13 @@ export function prepareWholeProgramRuntimeManifest(
       if (!requestOwners.has(feature)) requestOwners.set(feature, fn.unitId);
     };
     features.forEach(note);
-    const scan = (roots: IrFunction["blocks"][number]["instrs"]): void => {
-      for (const root of roots)
-        forEachInstrDeep(root, (instr) => {
-          if (instr.kind === "intrinsic" && INTRINSIC_DEFINITIONS[instr.id])
-            note(INTRINSIC_DEFINITIONS[instr.id].feature);
-          if (instr.kind === "call" || instr.kind === "closure.new") {
-            const declaration = irRuntimeCallableDeclaration(instr.kind === "call" ? instr.target : instr.liftedFunc);
-            if (declaration) note(declaration.feature);
-          }
-        });
-    };
-    for (const block of fn.blocks) scan(block.instrs);
-    for (const state of fn.asyncPlan?.states ?? []) scan(state.body);
+    forEachBodyInstruction(fn, (instr) => {
+      if (instr.kind === "intrinsic" && INTRINSIC_DEFINITIONS[instr.id]) note(INTRINSIC_DEFINITIONS[instr.id].feature);
+      if (instr.kind === "call" || instr.kind === "closure.new") {
+        const declaration = irRuntimeCallableDeclaration(instr.kind === "call" ? instr.target : instr.liftedFunc);
+        if (declaration) note(declaration.feature);
+      }
+    });
   }
   for (const unitId of input.demands.keys()) {
     if (!sourceLocationsByUnit.has(unitId))
