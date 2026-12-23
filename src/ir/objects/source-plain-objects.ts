@@ -431,6 +431,10 @@ function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined
   return makesArray ? "array" : undefined;
 }
 
+/** Whether evaluating `node` makes a function value. */
+const makesFunction = (node: ts.Node): boolean =>
+  mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -602,8 +606,7 @@ export function programObjects(
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
-    functions ||=
-      mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
+    functions ||= makesFunction(node);
     const symbolKey =
       ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Symbol"
         ? wellKnownSymbolNamed(node.name.text)
@@ -681,6 +684,8 @@ export function programObjects(
     functions = true;
     present = true;
   }
+  // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
+  if (realmFamilies.has("disposableStack")) functions = true;
   // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
@@ -690,9 +695,7 @@ export function programObjects(
   // concat's body needs. A read of the property alone still returns the builtin.
   if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
   if (readsString) namedStringStatics.forEach((name) => methodValues.add(name));
-  // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
-  // Indirect Object(value) takes an arbitrary primitive too.
-  if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))
+  if (needsPrimitiveWrappers(methodValues, realmFamilies.has("object")))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
@@ -849,4 +852,10 @@ function objectWraps(node: ts.Identifier): readonly NativeWrapperConstructor[] {
   if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
     return [WRAPPER_OF_PRIMITIVE.boolean];
   return Object.values(WRAPPER_OF_PRIMITIVE);
+}
+
+// Object.prototype.valueOf wraps its receiver and Object(value) can take any primitive.
+// String.raw wraps both the template and its raw value.
+function needsPrimitiveWrappers(methods: ReadonlySet<string>, holdsObject: boolean): boolean {
+  return methods.has("raw") || (holdsObject && (methods.has("valueOf") || methods.has("Object")));
 }

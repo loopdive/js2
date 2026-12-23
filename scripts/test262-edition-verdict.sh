@@ -39,6 +39,12 @@ rechecks=()
 recheck() { # <path-list> <label> <override-flag> [compile-timeout-ms]
   [ -s "$1" ] || return 0
   local prefix="test262-recheck-$2" status=0
+  # (#8818) The IR merge job checks out only what a report needs; a re-check
+  # compiles, so it needs the whole tree and the bundles.
+  if [ ! -f scripts/compiler-bundle.mjs ]; then
+    git sparse-checkout disable
+    bash scripts/build-test262-bundles.sh
+  fi
   # The runner appends to its results file; start from an empty one.
   rm -f "benchmarks/results/$prefix-results-$2.jsonl"
   env TEST262_PATH_FILTER_FILE="$1" TEST262_PATH_FILTER="" TEST262_CHUNK_INDEX=0 TEST262_CHUNK_TOTAL=1 \

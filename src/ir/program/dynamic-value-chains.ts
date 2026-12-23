@@ -451,10 +451,10 @@ export function conversionBuilders(
         ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
-      // ToNumber reads any source text as NaN; ToString, `+` and the relational operators need the text
-      // itself. (#8631) A built-in's is the
-      // NativeFunction text, but where the program may delete Function.prototype's `toString` (Reflect's too): the
-      // realm lacks it, so cannot tell.
+      // ToNumber reads any source text as NaN; ToString, `+` and the relational operators need the text itself: (#8327)
+      // the one a source function keeps, (#8631) a built-in's NativeFunction text, else the abort (a bound function, a
+      // class). Where the program may delete Function.prototype's `toString` (Reflect's too) the realm lacks it, so
+      // cannot tell.
       sourceText: (r: IrValueId) => {
         if (hint === "number") return boxedNaN(instr, r);
         const unknown: Arm = (s) => builders.abort(instr, SOURCE_TEXT[hint], s);
@@ -463,7 +463,12 @@ export function conversionBuilders(
           const string = fresh();
           return [text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
         };
-        return whereSourceClosure({ fresh, branch }, value, unknown, native)(r);
+        const kept: Arm = (s) => [realmCall("js.object.source-text", [value], s)];
+        const hasText = fresh();
+        return [
+          realmCall("js.object.has-source-text", [value], hasText),
+          branch(hasText, kept, whereSourceClosure({ fresh, branch }, value, unknown, native), r, CARRIER),
+        ];
       },
       unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
@@ -495,10 +500,11 @@ export function conversionBuilders(
               holdsFamily(program, "weakHolder") ||
               holdsFamily(program, "buffer") ||
               holdsFamily(program, "generator") ||
-              holdsFamily(program, "promise")
+              holdsFamily(program, "promise") ||
+              holdsFamily(program, "disposableStack")
             ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7933, #7932,
-              // #8040) a keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator
-              // object's.
+              // #8040) a keyed collection's, a buffer's, a Promise's or a DisposableStack's tag is its prototype's,
+              // (#8038) and a generator object's.
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
                   tagAnswer(builders, program, instr, object, ["object"])(r),

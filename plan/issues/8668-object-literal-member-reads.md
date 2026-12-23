@@ -104,10 +104,32 @@ passed with the slots `p` and `n` of a library function (`__sh_num_toString_radi
 aborted. The row now names the function with each slot. `g` runs since this change (`n = "abc".length`) and keeps `n` a
 number, `h` keeps `picked` a number, and `f` still aborts (below).
 
+## Follow-up: four writers the proof missed
+
+A member read is a number only where nothing but plain reads reach the literal. Four writers escaped that, and the
+program answered wrong (main dcad3f4e01, 2026-12-23):
+
+| in a function | JavaScript | before |
+| --- | --- | --- |
+| `const o = { x: 1 }; with ({}) { o.x = "s"; } return o.x;`, and `delete o.x` there | `"s"`, `undefined` | wrong |
+| `const o = { x: 1 }; o.q; return o.x;`, where a getter `q` on `Object.prototype` does `this.x = "s"` | `"s"` | wrong |
+| `import { o } from "./a"; o.x = "s";` in another file, a literal with an accessor | `"s"` | wrong |
+| `const o = { x: 1 }; delete (o.x as any); return typeof o.x;` in TypeScript | `"undefined"` | wrong |
+
+- The checker binds no name in a `with` body and gives an imported name a symbol of its own. The references now come from
+  `identifierValueSymbol` and `deAliasedSymbol`, which find the binding in both. An `import { o }` or `export { o }` alone
+  is no use of it.
+- A getter on `Object.prototype` gets the literal as `this`. A key the literal does not define is no plain read any more,
+  but only in a program that may change that prototype: elsewhere the numbers stay unboxed.
+- What a read is part of is now found by `outermostTransparent` and `isStoreTarget`, which look through assertions, instead
+  of a scan of its own.
+
 ## Left
 
 - A number that goes through a literal and back into the same slot aborts in TypeScript (`x = v.x` with `{ x: x + 1 }`
   and an annotated result). It was right before #8492: #8633, next.
+- A tagged template (``o.f`…` ``) hands `o` on as `this`, and `super.x` in a member reads the prototype. The proof takes
+  both for plain reads. Neither can answer wrong today, because the compiler refuses the syntax.
 - A read of `__proto__` from a literal aborts. From an accessor literal with a `__proto__` member it answered wrong.
 - In JavaScript a function that reads a getter's function through its object (`const o = { get v() { return function () {}; } };
   return o.v;`) aborts, before #8492 too: the read keeps the function's type, and boxing it has no descriptor proof.
