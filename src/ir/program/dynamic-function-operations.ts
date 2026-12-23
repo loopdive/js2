@@ -147,10 +147,18 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
  * (`js.object.is-constructor`, the bit `init-function` sets from `constructorKindOf`: an accessor has no
  * [[Construct]]), and (#7557) the held built-ins that have none (`Builders.nonConstructors`).
  */
-export function dynamicConstruct(b: Builders, instr: Construct, prototypeMethod?: string): IrInstr[] {
+export function dynamicConstruct(
+  b: Builders,
+  instr: Construct,
+  prototypeMethod?: string,
+  held?: HeldConstruct,
+): IrInstr[] {
   b.kinds.learn(instr.result!, b.objects);
-  return constructValue(b, instr, instr.callee, instr.args, prototypeMethod)(instr.result!);
+  return constructValue(b, instr, instr.callee, instr.args, prototypeMethod, held)(instr.result!);
 }
+
+/** (#8654) [[Construct]] of the realm constructors a callee may be, `otherwise` where it is none of them. */
+export type HeldConstruct = (otherwise: Arm) => Arm;
 
 /** (#8098) Construct(`callee`, `args`) (§7.3.15) behind IsConstructor's TypeError: `new`'s steps after operands. */
 export function constructValue(
@@ -159,9 +167,11 @@ export function constructValue(
   callee: IrValueId,
   args: readonly IrValueId[],
   prototypeMethod?: string,
+  held?: HeldConstruct,
 ): Arm {
   const typeError = notConstructor(b, instr);
-  return whereFunction(b, instr, callee, construction(b, instr, callee, args, typeError, prototypeMethod), typeError);
+  const construct = construction(b, instr, callee, args, typeError, prototypeMethod, held);
+  return whereFunction(b, instr, callee, construct, typeError);
 }
 
 /**
@@ -198,6 +208,7 @@ function construction(
   args: readonly IrValueId[],
   nonConstructor: Arm,
   prototypeMethod?: string,
+  held?: HeldConstruct,
 ): Arm {
   const direct: Invoke = (fn, object, answer) => [
     {
@@ -216,6 +227,7 @@ function construction(
     ordinaryConstruct(b, instr, callee, direct),
     () => boundConstruct(b, instr, args, callee, nonConstructor),
     nonConstructor,
+    held,
   );
 }
 
@@ -305,6 +317,7 @@ export function ordinaryConstruct(
 /**
  * IsConstructor of the function value `callee`: `construct` where it is a source constructor, `nonConstructor` where
  * it has no [[Construct]]; a bound function's is `bound`'s over its record. Symbol and BigInt have one, which throws.
+ * (#8654) A built-in is asked for as one of the `held` constructors only once it is no source constructor.
  */
 function constructChain(
   b: Builders,
@@ -313,6 +326,7 @@ function constructChain(
   construct: Arm,
   bound: (record: IrValueId) => Arm,
   nonConstructor: Arm,
+  held?: HeldConstruct,
 ): Arm {
   const typeError = notConstructor(b, instr);
   // (#7354 G1) Without a source function no dispatcher exists, and a function value is a built-in the realm holds,
@@ -340,7 +354,16 @@ function constructChain(
       };
     });
   }
-  const source = constructorBit(b, callee, construct, nonConstructor);
+  const source =
+    held === undefined
+      ? constructorBit(b, callee, construct, nonConstructor)
+      : constructorBit(
+          b,
+          callee,
+          construct,
+          held(constructorBit(b, callee, builtin, nonConstructor)),
+          "js.object.is-source-constructor",
+        );
   return builtinMethodChain(b, methods, b.program.objects.functions ? source : builtin, CARRIER);
 }
 
@@ -348,12 +371,18 @@ function constructChain(
 const boundTests = (b: Builders, value: IrValueId, bound: (record: IrValueId) => Arm): (() => BuiltinMethodTest)[] =>
   bindsFunctions(b.program) ? [() => boundFunctionTest(b, value, bound)] : [];
 
-/** `then` where the function object `value` carries the realm's IsConstructor bit, else `otherwise`. */
+/** `then` where the function object `value` passes the realm's IsConstructor test, or a source function's alone. */
 const constructorBit =
-  (b: Builders, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
+  (
+    b: Builders,
+    value: IrValueId,
+    then: Arm,
+    otherwise: Arm,
+    feature: "js.object.is-constructor" | "js.object.is-source-constructor" = "js.object.is-constructor",
+  ): Arm =>
   (r) => {
     const test = b.fresh();
-    return [realmCall("js.object.is-constructor", [value], test), b.branch(test, then, otherwise, r, CARRIER)];
+    return [realmCall(feature, [value], test), b.branch(test, then, otherwise, r, CARRIER)];
   };
 
 /**

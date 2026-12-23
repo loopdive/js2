@@ -114,7 +114,7 @@ import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
 import { bigintLiteral } from "./dynamic-bigint.js";
-import { constructHeldThroughValue, sharedHeldConstruct } from "./dynamic-held-constructors.js";
+import { constructHeldThroughValue, heldConstructOf, sharedHeldConstruct } from "./dynamic-held-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
 import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic-class-heritage.js";
@@ -531,9 +531,15 @@ export function legalizeDynamicValues(
         const ctor = realmConstructorOf(instr.callee, definitions);
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args);
         const candidate = guardSourceEntries ? sourceEntryCandidate(definitions.get(instr.callee)) : undefined;
-        const ordinary = (r: IrValueId) => dynamicConstruct(functionOperations, { ...instr, result: r }, candidate);
+        const ordinary = (r: IrValueId) =>
+          dynamicConstruct(
+            functionOperations,
+            { ...instr, result: r },
+            candidate,
+            heldConstructOf(objectStatics, instr),
+          );
         // (#7978) A TypedArray constructor reached through a value is constructed as one named in the source, (#8142)
-        // (#8654) and so is any other held constructor.
+        // and so is a wrapper's or Object. (#8654) The other held constructors follow the source functions.
         return constructHeldThroughValue(
           objectStatics,
           instr,

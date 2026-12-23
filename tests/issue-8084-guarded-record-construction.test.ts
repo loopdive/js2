@@ -159,7 +159,7 @@ function checkProof(
   return true;
 }
 
-const source = `
+const base = `
   "use strict";
   var out = "";
   function note(value) { out += "|" + value; }
@@ -261,38 +261,52 @@ function exits(captured: WasmModule) {
   return (exports.trace as WebAssembly.Global).value;
 }
 
-it("uses the evaluated constructor operands once and recovers after a prototype miss", async () => {
-  const expected = freshRealmOut(source);
-  const emission = vi.spyOn(binaryEmitter, "emitBinary");
-  const original = construction.specializeConstructors;
-  let verified = false;
-  const pass = vi.spyOn(construction, "specializeConstructors").mockImplementation((...args) => {
-    if (!verified) verified = checkProof(args, original);
-    return original(...args);
-  });
-  try {
-    const result = await compileMultiAfterRpc(
-      {
-        "factory.mjs": `${source}\nexport function verify() { return out === ${JSON.stringify(expected)}; }`,
-        "driver.ts": 'import {verify} from "./factory.mjs"; export function check():number {return +verify();}',
-      },
-      "driver.ts",
-      { ...runnerOptions(), scriptGoal: false },
-    );
-    expect(result.errors.map((error) => error.message)).toEqual([]);
-    expect(requiredPreparedEmission(result)).toBeDefined();
-    expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const wasm = new WebAssembly.Module(Uint8Array.from(result.binary));
-    expect(WebAssembly.Module.imports(wasm)).toEqual([]);
-    const { exports } = new WebAssembly.Instance(wasm);
-    (exports.__module_init as () => void)();
-    expect((exports.check as () => number)()).toBe(1);
-    const captured = emission.mock.calls.at(-1)?.[0];
-    if (!captured) throw new Error("Missing Wasm emission");
-    expect(verified).toBe(true);
-    expect(exits(captured)).toBe(122222111);
-  } finally {
-    pass.mockRestore();
-    emission.mockRestore();
-  }
-}, 180_000);
+// (#8654) A program that may construct a held built-in tests its callees for a source constructor instead.
+const HELD = `
+  var held = [Map];
+  function construct(C) { return new C(); }
+  if (out === "") construct(held[0]);
+`;
+
+it.each([
+  ["", base],
+  [" where the program constructs a held Map", base + HELD],
+])(
+  "uses the evaluated constructor operands once and recovers after a prototype miss%s",
+  async (_, source) => {
+    const expected = freshRealmOut(source);
+    const emission = vi.spyOn(binaryEmitter, "emitBinary");
+    const original = construction.specializeConstructors;
+    let verified = false;
+    const pass = vi.spyOn(construction, "specializeConstructors").mockImplementation((...args) => {
+      if (!verified) verified = checkProof(args, original);
+      return original(...args);
+    });
+    try {
+      const result = await compileMultiAfterRpc(
+        {
+          "factory.mjs": `${source}\nexport function verify() { return out === ${JSON.stringify(expected)}; }`,
+          "driver.ts": 'import {verify} from "./factory.mjs"; export function check():number {return +verify();}',
+        },
+        "driver.ts",
+        { ...runnerOptions(), scriptGoal: false },
+      );
+      expect(result.errors.map((error) => error.message)).toEqual([]);
+      expect(requiredPreparedEmission(result)).toBeDefined();
+      expect(requiredPreparedAbortBodies(result)).toEqual([]);
+      const wasm = new WebAssembly.Module(Uint8Array.from(result.binary));
+      expect(WebAssembly.Module.imports(wasm)).toEqual([]);
+      const { exports } = new WebAssembly.Instance(wasm);
+      (exports.__module_init as () => void)();
+      expect((exports.check as () => number)()).toBe(1);
+      const captured = emission.mock.calls.at(-1)?.[0];
+      if (!captured) throw new Error("Missing Wasm emission");
+      expect(verified).toBe(true);
+      expect(exits(captured)).toBe(122222111);
+    } finally {
+      pass.mockRestore();
+      emission.mockRestore();
+    }
+  },
+  180_000,
+);

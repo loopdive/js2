@@ -376,6 +376,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7354 O2) IsConstructor (§7.2.4) of a function object: false for one `init-function` made without [[Construct]]
   // (an accessor).
   "js.object.is-constructor": declaration("js.object.is-constructor", [EXTERNAL], [BOOLEAN]),
+  // (#8654) The same of a source function in one test: false for every built-in.
+  "js.object.is-source-constructor": declaration("js.object.is-source-constructor", [EXTERNAL], [BOOLEAN]),
   // (#7471) OrdinaryDelete (§10.1.10.1) of a canonical key on an ordinary or function object.
   "js.object.delete": declaration("js.object.delete", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // Internal construction of an unpublished String.fromCharCode result.

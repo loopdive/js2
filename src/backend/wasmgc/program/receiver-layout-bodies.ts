@@ -32,7 +32,8 @@ export interface NativeReceiverSlots {
     readonly initFunction: number;
     readonly prototypeKey: number;
     readonly construction?: {
-      readonly constructible: number;
+      /** The tests a source constructor passes. */
+      readonly constructible: ReadonlySet<number>;
       readonly closureLayout?: number;
       readonly isFunction: number;
       readonly isUndefined: number;

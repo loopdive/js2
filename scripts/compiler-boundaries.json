@@ -15621,6 +15621,14 @@
       "nextBoundary": "N1 moved the closed instruction declarations into wasm/model/instructions.ts. Split remaining Wasm module/type records from compiler metadata before completing the originally planned wasm/model/types.ts boundary; old imports and compiler metadata remain debt."
     },
     {
+      "path": "src/ir/objects/source-constructed-callees.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "What the syntax shows of the callees a Prepared program constructs (#8654): it reads the syntax tree alone and moves with source-held-constructors.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/objects/uncurried-object-alias.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

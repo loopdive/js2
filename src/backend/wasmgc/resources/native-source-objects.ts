@@ -93,6 +93,7 @@ import {
 import {
   buildLinkConstructorHeritageDefinition,
   buildSourceFunctionInitDefinition,
+  buildIsSourceConstructorDefinition,
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import {
@@ -1125,6 +1126,7 @@ const ROWS = {
     body: [{ op: "local.get", index: 0 }, ...hasSourceClosureLayout(kernel)],
   })),
   "js.object.is-constructor": kernelRow([EXTERNREF], I32, buildSourceFunctionIsConstructorDefinition),
+  "js.object.is-source-constructor": kernelRow([EXTERNREF], I32, buildIsSourceConstructorDefinition),
   "js.object.same-value": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }, tx) => ({

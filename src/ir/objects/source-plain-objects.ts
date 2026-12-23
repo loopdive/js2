@@ -399,7 +399,7 @@ export function programObjects(
     if (folded && ctor?.family === "object" && member !== "prototype") foldsObjectStatic = true;
     return folded ? undefined : { ctor, object, member };
   };
-  const heldConstructors = heldConstructorSurvey(realmRead);
+  const heldConstructors = heldConstructorSurvey(sourceFiles, realmRead);
   // `receiver` is the unchanged global `Object`: a member read off it is a static of the constructor.
   const isObjectConstructor = (receiver: ts.Expression): boolean =>
     ts.isIdentifier(receiver) && receiver.text === "Object" && globals.isPristineGlobal(receiver);

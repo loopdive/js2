@@ -156,7 +156,7 @@ export function builtinRoot(d: BuiltinFunctionBodyOperands, local = 0): Instr[] 
   return [get(local), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }];
 }
 /** The bag of the source closure an externref on the stack holds, as an anyref. */
-const closureBag = (d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx">): Instr[] => [
+export const closureBag = (d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx">): Instr[] => [
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: d.rootTypeIdx },
   { op: "struct.get", typeIdx: d.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },

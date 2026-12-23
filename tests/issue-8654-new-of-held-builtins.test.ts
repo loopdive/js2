@@ -2,7 +2,9 @@
 //
 // #8654 — a realm constructor read as a value is constructed and called through that value on the Prepared path: the
 // keyed collections, RegExp, Promise, Array, the Errors, Date, the buffers and Proxy, as String was before (#8142).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as emitter from "../src/emit/binary.js";
+import type { WasmModule } from "../src/ir/types.js";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -11,6 +13,7 @@ import {
   runnerOptions,
 } from "./helpers/prepared-node-agreement.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { counter } from "./helpers/prepared-wasm-counter.js";
 
 const SLOW = 300_000;
 /** `withWrong` once: these programs hold many built-ins, so each compile is slow. */
@@ -105,6 +108,14 @@ export function run() { return top; }`;
       "Reflect.construct with a newTarget",
       `var c = function (f) { Reflect.construct(function () {}, [], f); }; c(Map);`,
     ],
+    ["a local that holds one constructor", `var f = function (m) { var C = RangeError; return new C(m); }; f("m");`],
+    [
+      "a captured const that does",
+      `var f = function (m) { const C = Map, g = () => C; return [g, new C(m)]; }; f([[1, 2]]);`,
+    ],
+    ["a member no one writes a constructor to", `var d = new Date(5); try { new d.toString(); } catch (e) {}`],
+    ["a member written with a function", `var o = {}; o.F = function () {}; new o.F();`],
+    ["a literal", `var x = null; try { new x(); } catch (e) {} try { Reflect.construct({}, []); } catch (e) {}`],
   ])("none for %s", async (_, code) => expect(await held(program(code))).toBe(false), SLOW);
 
   it.each([
@@ -115,9 +126,88 @@ export function run() { return top; }`;
       "a name one scope gives a function and another a value",
       `function F() {} var n = function (F) { new F(); }; n(Map);`,
     ],
+    ["a member written with one", `var f = function (o) { o.F = function () {}; o.F = Map; new o.F(); }; f({});`],
+    ["a member a literal spells", `var o = { F: Map }; new o.F();`],
+    ["a member of a computed name", `var o = {}, n = "F"; o[n] = Map; new o.F();`],
+    ["the constructor member", `var m = new Map(); new m.constructor();`],
+    ["a top-level name of one constructor", `var C = Map; new C();`],
+    [
+      "a variable another function writes",
+      `var f = function () { var C = Map; (() => { C = Set; })(); new C(); }; f();`,
+    ],
+    ["a name in a with body", `var o = { C: Map }; var f = function () { const C = Set; with (o) new C(); }; f();`],
     ["a loop's binding", `for (var C of k) new C();`],
     ["Reflect.construct as a value", `var c = Reflect.construct; c(k[0], []);`],
   ])("one for %s", async (_, code) => expect(await held(program(code))).toBe(true), SLOW);
+});
+
+describe("#8654 the cost of `new` of a source function", () => {
+  it(
+    "asks whether the callee is a source constructor, once, and neither the shared function nor another test",
+    async () => {
+      const news = 50;
+      const emission = vi.spyOn(emitter, "emitBinary");
+      const { success } = await compileAfterRpc(
+        `var held = [Map, Error], F = function (a) { this.a = a; }, make = function (C) { return new C(1); }, sum = 0;
+for (var i = 0; i < ${news}; i++) sum += make(F).a;
+if (sum !== ${news}) throw 1;`,
+        runnerOptions(),
+      );
+      expect(success).toBe(true);
+      const mod = structuredClone(emission.mock.calls.at(-1)?.[0] as WasmModule);
+      emission.mockRestore();
+      const tests = ["is-source-constructor", "is-constructor", "has-source-closure-layout", "__held_construct"];
+      const present = tests.filter((suffix) => {
+        const fn = mod.functions.find(({ name }) => name?.endsWith(suffix));
+        fn?.body.unshift(...counter(mod, suffix));
+        return fn !== undefined;
+      });
+      const binary = Uint8Array.from(emitter.emitBinary(mod));
+      const exports = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
+      (exports.__module_init as () => void)();
+      expect(present).toContain("is-source-constructor");
+      for (const name of present)
+        expect([name, (exports[name] as WebAssembly.Global).value]).toEqual([
+          name,
+          name === "is-source-constructor" ? news : 0,
+        ]);
+    },
+    SLOW,
+  );
+});
+
+describe("#8654 a callee the source shows", () => {
+  it(
+    "constructs a local, a name given twice, a member and a value of an outer `with` as node does",
+    () =>
+      agrees(`var o = { K: Set }, T = Map, later = {};
+var local = function () { var C = RangeError; return new C("m"); };
+var captured = function () { const C = Set, g = () => C; return new C().size === 0 && g() === Set; };
+var twice = function (b) { var C = Map; if (b) { var C = Set; } return new C() instanceof Set; };
+var block = function (a) { for (var i = 0; i < 2; i++) { const C = Array; if (i) return new C(a); } };
+var within = function (K) { with (o) { return new K([1, 1]).size; } };
+function L() { this.n = 7; }
+var swap = new L(L = Array);
+later.K = function () { this.n = 1; };
+var before = new later.K().n;
+later.K = Map;
+var out = [local().message, captured(), twice(true), block(3).length, within(Map), new T([[3, 4]]).get(3),
+  swap.n, new L(4).length, before, new later.K([[5, 6]]).get(5), new o.K([1]).size].join("|");
+try { new (new Date(5)).toString(); } catch (e) { out += "|" + (e instanceof TypeError); }`),
+    SLOW,
+  );
+
+  it(
+    "leaves a function without [[Construct]] its TypeError where the program holds constructors",
+    () =>
+      agrees(`var make = function (u, a) { return new u(a); }, out = make(Map, [[1, 2]]).get(1);
+class K { constructor(a) { this.a = a; } }
+[() => 1, { m() {} }.m, function* () {}, Math.max, Symbol, BigInt, make.bind(null).call, 3].forEach(function (u) {
+  try { make(u, 1); out += "|no"; } catch (e) { out += "|" + (e instanceof TypeError); }
+});
+out += "|" + make(K, 3).a + "|" + make(K.bind(null, 4)).a + "|" + make(function () { return Map; }, 1).name;`),
+    SLOW,
+  );
 });
 
 describe("#8654 a call without `new`, and Reflect.construct", () => {

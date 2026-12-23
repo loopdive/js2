@@ -36,25 +36,36 @@ Each of these constructors is constructed by its family's module when the source
 |---|---|
 | `src/ir/program/builtin-prototype-keys.ts` | `VALUE_CONSTRUCTORS`: the constructors of ten families, a row per family and none per constructor |
 | `src/ir/objects/source-held-constructors.ts` | new: `heldConstructorSurvey`, which constructors the program holds, and `constructorUse`, the test the wrappers already had. `programObjects` gains two calls |
+| `src/ir/objects/source-constructed-callees.ts` | new: `constructedCallees`, what the source shows of each callee it constructs, on the scope analysis of `ast-scope.ts` and the written names of `intrinsic-prototype-writes.ts` |
 | `src/ir/program/dynamic-held-constructors.ts` | the held constructors come from the table. `new`, `Reflect.construct` and a call of an Error or Array constructor ask the shared function `__held_construct(callee, list)` |
 | `src/ir/program/dynamic-list-construction.ts` | new: Construct over an argument vector, moved out of `dynamic-builtin-super.ts`, which had it for `super(…)` |
 | `src/ir/program/to-primitive-variants.ts` | one row for the shared function, lifted by the mechanism of #7777, as `JSON.stringify`'s serializer is |
 | `src/ir/program/dynamic-error-constructors.ts` | `errorOf`: an error's message and cause for any way to make the object, so the shared function writes them once for all plain errors |
-| `src/ir/program/dynamic-function-operations.ts` | `reflectConstruct` takes what constructs a built-in target instead of the abort's text |
+| `src/ir/program/dynamic-function-operations.ts` | `reflectConstruct` takes what constructs a built-in target instead of the abort's text, `dynamicConstruct` what a callee that is no source constructor is asked for |
+| `src/runtime/wasmgc/values/source-function-object-bodies.ts` | `js.object.is-source-constructor`: IsConstructor of a source function in one test, false for a built-in |
 
 Rules:
 
 - **Written once.** Written at every site, as the wrappers' constructions are, a program with 19 held constructors grew
-  by 120 KB and 2.4 s per `new`. A site now asks whether the callee is a source function, and only for a built-in calls
-  the shared function, which answers null for a callee it does not hold. String, Number, Boolean and Object stay at the
+  by 120 KB and 2.4 s per `new`. A site calls the shared function only for a callee that failed the test every source
+  constructor passes; it answers null for a callee it does not hold. String, Number, Boolean and Object stay at the
   site: they are short, and programs that hold only them keep their bytes.
 - **A construction the realm refuses at compile time** (RegExp of a possible object in a program that names `Symbol`) is
   the abort by name inside the shared function, not the refusal of a program that may never construct it.
-- **Held only where it can be constructed.** The program must contain a `new` whose callee is neither a realm constructor's
-  name nor a name that always holds a source function, or a `Reflect.construct` without a newTarget. Without either, a
-  constructor is held only where the source itself shows its call: `Array.apply(…)`, `Error.call(…)`, `list.map(Error)`,
-  `var E = Error; E(m)`. So `assert.throws(TypeError, f)` or `x instanceof C` costs nothing. Names are compared without
-  their scopes: a parameter and a function of one name count as a value, the safe side.
+- **Held only where it can be constructed.** Every constructor read as a value is held only if some `new`, or some
+  `Reflect.construct` without a newTarget, has a callee that may be any of them. It is none if the callee is
+  - a realm constructor's name, a source function or a literal;
+  - a local declared before it with a constructor (`var C = RangeError; new C(m)`): the lowering finds that constructor
+    itself. The local is a `const`, or nothing else writes it and no other function names it;
+  - a name that only ever gets source functions, literals and constructors by their names: the last alone are held. Names
+    are compared without their scopes, so a parameter and a function of one name count as unknown, the safe side;
+  - a member `x.m` that neither the realm (`constructor`, a constructor's name) nor the source can supply a constructor
+    by: `m` is never spelled but as a member read's name or as the target of a function or a literal, nothing is written
+    under a computed name, and no `eval` runs.
+
+  Without such a callee a constructor is held only where the source itself shows its call: `Array.apply(…)`,
+  `Error.call(…)`, `list.map(Error)`, `var E = Error; E(m)`. So `assert.throws(TypeError, f)` or `x instanceof C` costs
+  nothing.
 - **A constructor is held only where a dispatcher exists** (top-level code or a source function). Without one, a program
   that merely lists constructors compiled before and must still compile.
 - **A class heritage is no value.** `class M extends Map` alone keeps its bytes.
@@ -81,53 +92,95 @@ beyond the family table; one construction over an argument vector for `super`, `
 
 ## Result
 
-Measured 2026-12-23 on 4 cores, best of three compiles in one process: main `6fa09e99ad`, this branch before the review
-fix (`705290bc34` with that main merged) and after it.
-
-Programs that construct nothing through a value keep their bytes:
-
-| Program | Main | Before the fix | After |
-|---|--:|--:|--:|
-| `is(x, C)` = `x instanceof C`, called with Map | 27,093 / 0.18 s | 27,977 / 0.26 s | identical |
-| with Map and Array | 30,948 / 0.20 s | 85,561 / 0.92 s | identical |
-| with Error | 27,729 / 0.17 s | 48,740 / 0.38 s | identical |
-| with nine constructors | 117,925 / 0.92 s | 230,877 / 2.93 s | identical |
-| 19 constructors in an array, `new F()` of a source function | 152,923 / 1.29 s | 387,529 / 5.75 s | identical |
-| `Array.apply(null, …)` (aborts on main) | 52,809 / 0.29 s | not measured | 53,472 / 0.32 s |
+Measured 2026-12-23 on 4 cores: main `fbf3924dc4`, this branch before the cost fix (`5b742a9088`, that main merged) and
+after it. Bytes, then the best of three compiles in one process.
 
 Programs that construct through a value (main aborts when they do):
 
-| Program | Main | Before the fix | After |
+| Program | Main | Before | After |
 |---|--:|--:|--:|
-| one site, Map held | 58,824 / 0.39 s | 88,077 / 0.81 s | 88,077 / 0.77 s |
-| one site, Error held | 29,534 / 0.20 s | 50,592 / 0.37 s | 50,578 / 0.33 s |
-| six sites, Map and Set held | 64,263 / 0.49 s | 104,500 / 1.16 s | 104,500 / 1.05 s |
-| one site, seven plain errors held | 58,823 / 0.39 s | 74,483 / 0.65 s | 65,590 / 0.44 s |
-| three sites, 19 constructors held | 160,038 / 1.46 s | 395,304 / 5.68 s | 371,110 / 4.35 s |
+| one site, Map held | 59,320 / 0.50 s | 88,573 / 0.86 s | 88,677 / 0.78 s |
+| one site, Error held | 30,025 / 0.29 s | 51,072 / 0.41 s | 51,175 / 0.40 s |
+| six sites, Map and Set held | 64,759 / 0.57 s | 104,996 / 1.25 s | 105,110 / 1.15 s |
+| one site, seven plain errors held | 59,319 / 0.43 s | 66,086 / 0.57 s | 66,190 / 0.61 s |
+| three sites, 19 constructors held | 160,539 / 1.65 s | 370,638 / 4.83 s | 370,747 / 4.46 s |
 
 **What of this is inherent.** A program that names the same 19 constructors (`new Map(x, y)`, …) costs 416,041 bytes and
-4.8 to 5.2 s on main, more than the one that holds them; `new Map(a)` by name 86,286 against 83,047 for one held Map. The
-growth is the constructions: any iterable iterated once per collection, the pattern compiler (62 kB), ToString of any
-value. Not inherent was one copy of the message conversion per error: the plain errors now share it (shared function of
-seven: 10,576 bytes before).
+4.8 to 5.2 s on main (`6fa09e99ad`), more than the one that holds them; `new Map(a)` by name 86,286 against 83,047 for one
+held Map. The growth is the constructions: any iterable iterated once per collection, the pattern compiler (62 kB),
+ToString of any value.
 
-**What pays without using it.** A program that ran on main grows only if it has a `new` through a value, or a
-`Reflect.construct` without a newTarget, and also reads one of these constructors as a value:
-- test262's `built-ins/**/not-a-constructor.js` (`new date.toString()` is a `new` of a member): 128,193 → 136,866 bytes;
-- a `new` of a source function through a variable: 105,976 → 115,268 bytes in
-  `language/expressions/new/ctorExpr-isCtor-after-args-eval.js`. Its run time goes from about 100 to 115 ns per `new`
-  (3 million, best of 6, four runs), the test whether the callee is a source function;
-- a `new` of a local that holds a constructor all along (`var C = RangeError; new C(m)`), which main resolves:
-  52,493 → 58,127 bytes;
-- one that calls a constructor as `Array.apply`, `Error.call` (58,581 → 63,854 bytes), `list.map(Error)` or by a second
-  name, where that call aborts on main.
+### What a program pays that ran on main
 
-Byte-identical against main: the 805 proving programs (`scripts/prepared-byte-identity.mts`; repeated with the first
-table against main `a1f62dc484`, where all sizes are about 500 bytes higher on both sides), and 76 of 88 test262 files with
-their harness; the other 12 all have a `new` of a value or a `Reflect.construct`, and no verdict changed.
+**Run time: nothing.** The site of a `new` runs the instructions it runs on main, with another function as its one
+IsConstructor test. Everything else is in the arm where main threw its TypeError:
+
+```wat
+;; main                                          ;; branch
+(call $__typeof_function (local.get $1))         (call $__typeof_function (local.get $1))
+(call $…js.object.is-constructor                 (call $…js.object.is-source-constructor
+ (local.get $1))                                  (local.get $1))
+(then get "prototype", create, call, …)          (then get "prototype", create, call, …)   ;; the same
+(else throw TypeError)                           (else __held_construct, or throw TypeError)
+```
+
+`is-constructor` calls `bag`, which calls `match`, then reads the bag's flags. `is-source-constructor` calls `match` itself,
+compares its answer and reads the same flags: one call fewer. The branch before asked `has-source-closure-layout` and
+tested an answer for null on top. It also hid the allocation from the backend's record construction
+(`record-construction.ts`, the fast path for `new` of a plain record); that applies again.
+
+3 million `new` of a source function through a parameter, main and branch alternating, 12 rounds, ns per `new`:
+
+| Program also holds | Main, median / best | Branch, median / best |
+|---|--:|--:|
+| Map | 84.9 / 80.2 | 84.6 / 81.6 |
+| Map, Error | 97.0 / 86.5 | 95.0 / 84.8 |
+| Map, Symbol | 103.8 / 95.8 | 99.1 / 96.3 |
+| Map, and binds a function | 86.4 / 82.1 | 88.2 / 84.7 |
+
+**Size.** Byte-identical to main now:
+
+| Program | Main | Before | After |
+|---|--:|--:|--:|
+| `var C = RangeError; new C(m)` in a function | 52,987 | 58,623 | identical |
+| `new date.toString()`, TypeError read as a value | 63,626 | 68,323 | identical |
+| test262 `Date/prototype/toString/not-a-constructor.js` | 128,689 | 137,362 | identical |
+| test262 `Reflect/construct/target-is-not-constructor-throws.js` | 128,430 | 137,145 | identical |
+| nine constructors, `x instanceof C` | 118,426 | 118,426 | identical |
+| 19 constructors in an array, `new F()` of a source function | 153,424 | 153,424 | identical |
+
+What remains, each with the reason:
+
+| Program | Main | Before | After | Why |
+|---|--:|--:|--:|---|
+| `new u()` of a parameter that only gets source functions, TypeError read as a value | 55,869 | 61,358 | 61,461 | that no caller passes a constructor is a fact about every call of the function, a whole-program flow analysis |
+| the same with Array | 52,805 | 54,251 | 54,354 | the same |
+| the same with Map | 58,570 | 88,229 | 88,333 | the same |
+| a variable that gets a function and, elsewhere, Map (here never constructed) | 61,322 | 94,621 | 88,337 | which of the two it holds at the `new` depends on the order of execution |
+| test262 `new/ctorExpr-isCtor-after-args-eval.js` (`new x(x = Array)`) | 106,472 | 115,764 | 108,285 | the same; only Array is held now |
+| test262 `Object/defineProperties/not-a-constructor.js` | 126,183 | 135,272 | 135,272 | it mentions `defineProperties` other than as a call, which may write any member; so does any `o[k] = v` beside a `new x.m()` |
+| `Array.apply(null, n)` that never runs | 53,304 | 53,971 | 53,971 | the source calls Array there; that it never runs is no fact of the source |
+| `Error.call(this, m)` that never runs | 59,213 | 64,488 | 64,188 | the same |
+| `list.map(Error)` that never runs | 54,511 | 60,369 | 60,369 | the same |
+
+Of 143 test262 files with their harness 130 are byte-identical, and no verdict changed. Of the other 13 two pass (both in
+the table) and eleven fail on main too (`proto-from-ctor-realm`, `$262.createRealm`). The 805 proving programs
+(`scripts/prepared-byte-identity.mts`) are byte-identical.
+
+**What the narrower rule gives back**, each an abort or a refusal on main as well:
+
+- a call through a parameter in a program whose only constructions through a value are of known callees
+  (`var C = Map; new C(); f(Error)` with `f = (u) => u("m")`): #8663, as in a program that constructs nothing;
+- a Map or Set given to a local collection constructor typed `any` where
+  the program constructs none by name (`const C: any = Set; new C(new C([1, 2]))`);
+- a function that ends in the abort "a dynamic value flows into …" and holds the only constructor
+  (`var C = RangeError; new C({ toString() {…} })`): main refuses such a program at compile time (the plan lacks the
+  function dispatcher) and so does this branch again. By name the same construction works.
 
 **Refactoring.** `dynamic-builtin-super.ts` 136 → 73 lines (its construction over an argument vector is now shared);
-`source-plain-objects.ts` 641 → 637 with the new question, since `wrapperUse` moved to the survey's module.
+`source-plain-objects.ts` 641 → 637 with the new question, since `wrapperUse` moved to the survey's module;
+`native-source-objects.ts` 1,579 → 1,572 with the new test, since seven rows that read the realm's kernel alone share
+`kernelRow`.
 
 ## Review
 
@@ -139,6 +192,8 @@ Findings of the adversarial review of `705290bc34`, which found no wrong answer:
    constructed"; the tests look for the shared function in five programs that must not have it and six that must. The rest
    of the growth outside that function was `iterates` forced on and the realm's built-in caller, which any held name brings.
    Both follow the same rule now.
+   The project lead then ruled out any cost for a program that ran on main; the second fix is under "What a program pays
+   that ran on main".
 3. The list below lacked four aborts. Added with their owners.
 4. Comments: the header of `dynamic-list-construction.ts` rewrapped, the one of `dyn.construct` corrected. The shared
    function stays in the table beside `JSON.stringify`'s serializer, which is no conversion either; PR 8571 renames it.
@@ -157,7 +212,7 @@ Findings of the adversarial review of `705290bc34`, which found no wrong answer:
 - A constructor that only a member read reaches (`m.constructor`, `globalThis[name]`), the program holding it nowhere else.
 - A primordials `makeSafe` as a whole. Its `new unsafe()`, copies of the descriptors, `freeze` and `new SafeMap(…)` run (as
   node); it ends at `Object.setPrototypeOf(safe.prototype, null)`, whose receiver is a parameter: #8211 (PR 8296).
-- A call through a parameter or an element in a program that constructs nothing through a value: #8663.
+- A call through a parameter or an element in a program that constructs no unknown callee: #8663.
 - Everything here in a program without top-level code whose functions are all declarations: it has no dispatcher, and a
   constructor in it that no `new` reaches must still compile.
 - `Function`, whose source text is dynamic code.

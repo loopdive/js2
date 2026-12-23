@@ -12,6 +12,8 @@ import { KIND_GENERATOR, KIND_PROTOTYPE_WRITABLE } from "../../../shared/contrac
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import {
   buildFunctionLengthNameSeed,
+  closureBag,
+  hasSourceClosureLayout,
   isConstructorBit,
   markBagFlag,
   markNotConstructor,
@@ -206,5 +208,25 @@ export function buildSourceFunctionIsConstructorDefinition(
   return {
     locals: [],
     body: [...isConstructorBit(kernel, [get(0), { op: "call", funcIdx: kernel.bag }])],
+  };
+}
+
+/**
+ * (#8654) `js.object.is-source-constructor(function) -> i32`: whether a function object is a source function with a
+ * [[Construct]]. The layout test finds the bag, so a source function runs less than `is-constructor`'s own bag read.
+ */
+export function buildIsSourceConstructorDefinition(kernel: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
+  return {
+    locals: [],
+    body: [
+      get(0),
+      ...hasSourceClosureLayout(kernel),
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "i32" } },
+        then: isConstructorBit(kernel, [get(0), ...closureBag(kernel), { op: "extern.convert_any" }]),
+        else: [{ op: "i32.const", value: 0 }],
+      },
+    ],
   };
 }

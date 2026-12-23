@@ -15,7 +15,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { createErrorOf, errorOf } from "./dynamic-error-constructors.js";
-import { whereSourceClosure, type BuiltinConstruct, type Construct } from "./dynamic-function-operations.js";
+import type { BuiltinConstruct, Construct, HeldConstruct } from "./dynamic-function-operations.js";
 import { constructionOfList } from "./dynamic-list-construction.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
@@ -111,25 +111,28 @@ const answeredOr =
   };
 
 /**
- * `new callee(…)` of `instr` where its callee is a held constructor, else `otherwise`, into its result. The program
- * writes the long constructions once, as a shared function; a source function, the common callee, is not asked for it.
+ * `new callee(…)` of `instr` where its callee is a held constructor of a short construction, else `otherwise`, into its
+ * result. The others are {@link heldConstructOf}'s.
  */
 export function constructHeldThroughValue(b: ObjectStaticBuilders, instr: Construct, otherwise: Arm): IrInstr[] {
   const { callee, args } = instr;
-  const { objects } = b.program;
-  const short = identityTests(
-    b,
-    instr,
-    heldConstructors(objects).filter(isShort),
-    callee,
-    (ctor) => (r) => dynamicRealmConstruction(b, { ...instr, result: r }, ctor, args),
-  );
-  const ask = whereSourceClosure(b.functionOperations, callee, noObject, (r) =>
-    sharedConstruct(b, { instr, callee, args }, r),
-  );
-  const rest = sharesHeldConstruct(objects) ? answeredOr(b, ask, otherwise) : otherwise;
-  return builtinMethodChain(b, short, rest, CARRIER)(instr.result!);
+  const short = heldConstructors(b.program.objects).filter(isShort);
+  const construct =
+    (ctor: RealmConstructor): Arm =>
+    (r) =>
+      dynamicRealmConstruction(b, { ...instr, result: r }, ctor, args);
+  return builtinMethodChain(b, identityTests(b, instr, short, callee, construct), otherwise, CARRIER)(instr.result!);
 }
+
+/**
+ * (#8654) `new`'s arm for a callee that is no source constructor, where the program holds a constructor with a long
+ * construction: the program writes those once, as a shared function.
+ */
+export const heldConstructOf = (b: ObjectStaticBuilders, instr: Construct): HeldConstruct | undefined =>
+  sharesHeldConstruct(b.program.objects)
+    ? (otherwise) =>
+        answeredOr(b, (r) => sharedConstruct(b, { instr, callee: instr.callee, args: instr.args }, r), otherwise)
+    : undefined;
 
 /** (#8654) Construct(callee, list) where the callee is a held constructor, else `otherwise` (`Reflect.construct`). */
 export const constructHeldOfList =

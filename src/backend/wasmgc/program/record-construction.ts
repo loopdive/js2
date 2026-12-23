@@ -268,7 +268,7 @@ function ordinaryTail(body: Instr[], checks: Guards, target: Target) {
   const [fn, check, call, save, result] = ops;
   if (
     fn?.op !== "local.get" ||
-    target(check) !== checks.constructible ||
+    !checks.constructible.has(target(check)!) ||
     call?.op !== "if" ||
     !((ops.length === 5 && reload(save, result)) || ops.length === 3)
   )

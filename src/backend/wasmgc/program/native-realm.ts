@@ -1154,12 +1154,15 @@ export function requireCompletedNativeRuntimeSlots(
   const copy = sourceObjects.find((row) => row.feature === "js.object.try-copy-own-data");
   const replace = sourceObjects.find((row) => row.feature === "js.object.try-replace-data-pair");
   const constructible = sourceObjects.find((row) => row.feature === "js.object.is-constructor");
+  const sourceConstructible = sourceObjects.find((row) => row.feature === "js.object.is-source-constructor");
   const closureLayout = sourceObjects.find((row) => row.feature === "js.object.has-source-closure-layout");
   const dynamic = number?.dynamicValues;
   const construction =
     k && values && constructible && dynamic?.isFunction && dynamic.isString && dynamic.isUndefined
       ? {
-          constructible: tx.physicalIndex(constructible.token),
+          constructible: new Set(
+            [constructible, sourceConstructible].flatMap((row) => (row ? [tx.physicalIndex(row.token)] : [])),
+          ),
           closureLayout: closureLayout && tx.physicalIndex(closureLayout.token),
           isFunction: tx.physicalIndex(dynamic.isFunction),
           isUndefined: tx.physicalIndex(dynamic.isUndefined),

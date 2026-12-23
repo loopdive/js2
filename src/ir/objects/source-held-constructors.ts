@@ -1,28 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // Which realm constructors a Prepared program may construct or call through a value of its own (`programObjects`).
 import { ts } from "../../ts-api.js";
-import {
-  isBindingSiteName,
-  isNonReferenceName,
-  isPlainAssignmentTarget,
-  occurrenceIsWriteTarget,
-  outermostParenthesized,
-  skipOuterExpressions,
-} from "../../shared/binding-writes.js";
 import { ARRAY_CALLBACK_METHODS, isInertIntrinsicUse } from "../../shared/intrinsic-prototype-writes.js";
-import {
-  BUILTIN_RUNG_NAMES,
-  VALUE_CONSTRUCTORS,
-  type RealmConstructor,
-  type RealmObject,
-} from "../program/builtin-prototype-keys.js";
-
-/** What an identifier reads of the realm: a constructor or a plain object, and the member read off it. */
-export interface RealmRead {
-  readonly ctor?: RealmConstructor;
-  readonly object?: RealmObject;
-  readonly member?: string;
-}
+import { BUILTIN_RUNG_NAMES, VALUE_CONSTRUCTORS, type RealmConstructor } from "../program/builtin-prototype-keys.js";
+import { aliasOf, constructedCallees, type RealmRead, type RealmReader } from "./source-constructed-callees.js";
 
 const isCallMember = (member: string | undefined): boolean => BUILTIN_RUNG_NAMES.call.some((name) => name === member);
 
@@ -49,80 +30,32 @@ function callsIndirectly(node: ts.Identifier, member: string | undefined): boole
   );
 }
 
-/** The name a declaration or an assignment gives the value read at `node` (`var E = Error`). */
-function aliasOf({ parent }: ts.Identifier): string | undefined {
-  const target = ts.isVariableDeclaration(parent)
-    ? parent.name
-    : ts.isBinaryExpression(parent) && isPlainAssignmentTarget(parent.left)
-      ? parent.left
-      : undefined;
-  return target && ts.isIdentifier(target) ? target.text : undefined;
-}
-
-const isSourceFunction = (value: ts.Node): boolean =>
-  ts.isFunctionExpression(value) ||
-  ts.isFunctionDeclaration(value) ||
-  ts.isArrowFunction(value) ||
-  ts.isClassLike(value);
-
-/** What `node` binds or assigns a value to: that value, or `node` itself for a value the source does not spell there. */
-function storedValue(node: ts.Identifier): ts.Node | undefined {
-  const { parent } = node;
-  if (ts.isVariableDeclaration(parent) && parent.name === node) {
-    const isLoopOrCatch = ts.isCatchClause(parent.parent) || !ts.isVariableStatement(parent.parent.parent);
-    return parent.initializer ?? (isLoopOrCatch ? node : undefined);
-  }
-  if (isBindingSiteName(node)) return parent;
-  if (isPlainAssignmentTarget(node)) return (outermostParenthesized(node).parent as ts.BinaryExpression).right;
-  return !isNonReferenceName(node) && occurrenceIsWriteTarget(node) ? node : undefined;
-}
-
-/** The names the program gives a value, by whether it is always a function the source writes. Scopes are not told apart. */
-function sourceFunctionNames() {
-  const functions = new Set<string>();
-  const others = new Set<string>();
-  return {
-    note(node: ts.Identifier) {
-      const value = storedValue(node);
-      if (value !== undefined)
-        (isSourceFunction(skipOuterExpressions(value as ts.Expression)) ? functions : others).add(node.text);
-    },
-    has: (name: string): boolean => functions.has(name) && !others.has(name),
-  };
-}
-
 /**
- * (#8142, #8654) The realm constructors the source reads as values, where it also constructs through a value: `new u()`
- * of a callee that is neither a realm constructor's name nor a source function's, or `Reflect.construct` without a
- * newTarget. Any other holds only those the source itself shows called: by the read ({@link callsIndirectly}) or by the
- * name it gives one (`var E = Error; E(m)`). A wrapper and `Object` have their own conditions (`programObjects`), and a
- * class heritage is constructed by `super`.
+ * (#8142, #8654) The realm constructors the source reads as values, where it also constructs a callee that may be any of
+ * them ({@link constructedCallees}): by `new u()` or by `Reflect.construct` without a newTarget. Any other holds only
+ * those the source itself shows called or constructed: by the read ({@link callsIndirectly}) or by the name it gives one
+ * (`var E = Error; E(m)`). A wrapper and `Object` have their own conditions (`programObjects`), and a class heritage is
+ * constructed by `super`.
  */
-export function heldConstructorSurvey(realmRead: (node: ts.Identifier) => RealmRead | undefined) {
+export function heldConstructorSurvey(sourceFiles: readonly ts.SourceFile[], realmRead: RealmReader) {
   const read = new Set<RealmConstructor>();
   const called = new Set<RealmConstructor>();
   const aliased: { readonly ctor: RealmConstructor; readonly name: string }[] = [];
   const calledNames = new Set<string>();
-  const constructedNames = new Set<string>();
-  const names = sourceFunctionNames();
-  let constructs = false;
-  const noteConstructed = (target: ts.Expression) => {
-    const callee = skipOuterExpressions(target);
-    if (!ts.isIdentifier(callee)) constructs ||= !isSourceFunction(callee);
-    else if (realmRead(callee)?.ctor === undefined) constructedNames.add(callee.text);
-  };
+  const callees = constructedCallees(sourceFiles, realmRead);
   /** A call `Reflect.construct(target, list)`; any other read of the function may be one. */
   const noteReflectConstruct = (reflect: ts.Identifier, member: string | undefined) => {
     const call = reflect.parent.parent;
-    if (member === undefined || !ts.isCallExpression(call) || call.expression !== reflect.parent) constructs = true;
-    else if (call.arguments.length === 2) noteConstructed(call.arguments[0]!);
+    if (member === undefined || !ts.isCallExpression(call) || call.expression !== reflect.parent) callees.addUnknown();
+    else if (call.arguments.length === 2) callees.add(call.arguments[0]!);
   };
+  const aliasesIn = (names: ReadonlySet<string>) =>
+    aliased.filter(({ name }) => names.has(name)).map(({ ctor }) => ctor);
   return {
     note(node: ts.Node, realm: RealmRead | undefined) {
-      if (ts.isNewExpression(node)) noteConstructed(node.expression);
+      callees.note(node);
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) calledNames.add(node.expression.text);
       if (!ts.isIdentifier(node)) return;
-      names.note(node);
       const { ctor, object, member } = realm ?? {};
       if (object?.family === "reflect" && (member === undefined || member === "construct"))
         noteReflectConstruct(node, member);
@@ -136,11 +69,11 @@ export function heldConstructorSurvey(realmRead: (node: ts.Identifier) => RealmR
     },
     /** Adds the names of those held to `values`; answers whether `new` through one iterates its argument. */
     reserve(values: Set<string>): boolean {
-      constructs ||= [...constructedNames].some((name) => !names.has(name));
-      for (const { ctor, name } of aliased) if (calledNames.has(name)) called.add(ctor);
-      const held = [...(constructs ? read : called)];
+      const isAny = callees.mayBeAny();
+      const constructed = isAny ? [...read] : aliasesIn(callees.constructed);
+      const held = isAny ? constructed : [...called, ...aliasesIn(calledNames), ...constructed];
       for (const { name } of held) values.add(name);
-      return constructs && held.some(({ family }) => family === "collection");
+      return constructed.some(({ family }) => family === "collection");
     },
   };
 }
