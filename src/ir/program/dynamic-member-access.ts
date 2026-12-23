@@ -412,7 +412,8 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         (s) => [
           // The named Get needs the root descriptor even when the source reference to Object was folded.
           ...(inheritsFromRoot ? b.realmIntrinsic(OBJECT_PROTOTYPE_ID, b.fresh()) : []),
-          realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s),
+          // (#8338) `toString` may be deleted from Function.prototype: the root's own is behind it.
+          ...objectRead(b, { recv: instr.recv, key: instr.key, kind: "function", name }, s, abort),
         ],
         abort,
       ),
@@ -1114,5 +1115,5 @@ export function unlessUnpinned(
 }
 
 /** The (#7486) reason of a computed key's run-time abort where it names a member the realm left out (#7692). */
-const UNPINNED_KEY =
+export const UNPINNED_KEY =
   "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold";

@@ -148,7 +148,7 @@ out += ":" + trace;`;
     "a script without top-level code has no initializer to hold a helper, and converts in place",
     async () => {
       const { helpers } = await emitted(
-        'function conv(v) {\n  var o = { toString: function () { return "o"; } };\n  return String(v) + (o + 1);\n}',
+        'function conv(v) {\n  var o = { valueOf: function () { return "o"; } };\n  return String(v) + (o + 1);\n}',
       );
       expect(helpers).toEqual([]);
     },
