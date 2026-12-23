@@ -5,15 +5,30 @@ import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepare
 import { ASYNC_RUNTIME_PROVIDERS } from "../runtime/async-providers.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { FrameDeclarations, frameMachinery } from "./prepared-async-frame-declarations.js";
-import { gap, authenticatedRuntime, primary } from "./prepared-async-frame-layout.js";
+import { gap, authenticatedRuntime, frameOutcome, primary } from "./prepared-async-frame-layout.js";
 import { FrameOperations } from "./prepared-async-frame-operations.js";
+import { settledChecks } from "./settled-verdict.js";
 import type {
   FrameBridge,
   FrameField,
   FrameValue,
   NativeFrameBridge,
   PreparedFrameInput,
+  PreparedFrameOutcome,
+  PreparedNativeFrameInput,
 } from "./prepared-async-frame-contracts.js";
+
+/**
+ * The planner of one native frame kind. The backend plans a frame again at each check that its source is unchanged, so
+ * the outcome is kept for an input that can no longer change; any other input is planned at every call.
+ */
+export function nativeFramePlanner<P, F extends string>(
+  feature: F,
+  plan: (input: PreparedNativeFrameInput) => P,
+): (input: PreparedNativeFrameInput) => PreparedFrameOutcome<P, F> {
+  const outcomes = settledChecks<PreparedNativeFrameInput, PreparedFrameOutcome<P, F>>();
+  return (input) => outcomes.check(input, () => frameOutcome(input, feature, () => plan(input)));
+}
 
 /** A frame layout's rows: its fields and its values. */
 type FrameRows = { readonly fields: readonly FrameField[]; readonly values: readonly FrameValue[] };
