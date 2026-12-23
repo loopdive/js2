@@ -4,7 +4,7 @@ title: "$262.createRealm is wont-fix for --target standalone (6 ES2015 test262 r
 status: wont-fix
 sprint: current
 created: 2026-09-23
-updated: 2026-09-23
+updated: 2026-12-23
 priority: low
 horizon: s
 feasibility: hard
@@ -50,12 +50,14 @@ existence of two realms.
    codegen and instantiated once per module instance. No runtime operation
    mints a second set; doing so would mean instantiating a second module, which
    needs an embedder.
-3. **Even given a second instance, the two realms could not exchange object
-   references usefully.** Each instance has its own rec-group type identities,
-   so a value from instance B satisfies no `ref.test` in instance A — every
-   brand check, every `__typeof_*` classifier and the whole prototype substrate
-   would answer "foreign". The cross-realm *identity* assertions these six rows
-   make are precisely the ones that depend on those checks.
+3. **A second instance would have to share more than its types.** (Corrected
+   2026-12-23; the first version said that a value from instance B satisfies no
+   `ref.test` in instance A.) Two instances of one WasmGC module have the same
+   types, so A recognises B's objects: tried in Node 22 with a small module. But
+   each instance has its own exception tag, so A does not catch what B throws,
+   and its own well-known symbols and `Symbol.for` table. B would have to
+   receive the three from A. #8781 plans a second realm without a second
+   instance and without a host; if that works, this issue is superseded.
 
 ## Scope
 
