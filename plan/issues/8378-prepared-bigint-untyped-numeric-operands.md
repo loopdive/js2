@@ -231,7 +231,8 @@ used `+=` as its one compound form, which hid it. The limit stated for `s -= v` 
    as a method call does. Found by the async lane; refused on main and with #8471, also without a BigInt.
 4. **What a library file declares `number`** ends the question no more for a member of `Number` (`c.valueOf()` of a BigInt is
    the BigInt), a member of a built-in object the program may have replaced (`Math.abs = …`; `foldsBuiltinMember`), or a
-   global function it may have replaced.
+   global function it may have replaced. Nor for a member of a receiver that may be the dynamic value: in
+   `function f(s = "") { return s.length * s.length; }` only the default makes `s` a string, and `f({ length: 2n })` is `4n`.
 
 ### Results
 
