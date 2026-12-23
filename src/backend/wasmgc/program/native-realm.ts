@@ -438,7 +438,7 @@ function beginRealm(
       ...(uses("js.object.set-integrity", "js.object.test-integrity", "js.object.own-symbols", "js.object.own-keys")
         ? { completeOwnKeys: true as const }
         : {}),
-      ...(uses("js.object.prevent-extensions", "js.object.set-integrity")
+      ...(uses("js.object.prevent-extensions", "js.object.set-integrity", "js.object.create-raw-json")
         ? { nonExtensibleObjects: true as const }
         : {}),
       ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),
@@ -500,15 +500,15 @@ export function reserveNativeProgramFoundation(
 
 /**
  * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: (#8327) the bag of a
- * source function with its text, the ASCII method bag, (#8167) a derived constructor's bag, Date's time value.
- * `js.object.has-source-text` tests the first by its type. Its slot is never written, but mutable: that alone keeps the
- * type apart from the extern slots of the others and of a BigInt object where a closed module's `externref` becomes
- * `anyref`; two types that become equal there stop the projection of the whole module.
+ * source function that keeps its text, the ASCII method bag, (#8167) a derived constructor's bag, Date's time value.
+ * A cast sees their structure alone, also after `internalGcCarriers` has turned externref into anyref. So the text's
+ * slot is mutable, though nothing writes it: no other carrier has that layout. The method's and the constructor's bag
+ * do share theirs, which is a defect (#8842).
  */
 const ORDINARY_SLOT_SUBTYPES = {
   "source-function-bag": {
     name: "$SourceFunctionBag",
-    slot: { name: "[[SourceText]]", type: { kind: "anyref" }, mutable: true },
+    slot: { name: "[[SourceText]]", type: { kind: "externref" }, mutable: true },
   },
   "ascii-method-bag": {
     name: "$AsciiMethodBag",

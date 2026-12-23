@@ -67,6 +67,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import {
   functionHasInstance,
+  isRawJson,
   isError,
   isView,
   heldStringFunction,
@@ -133,6 +134,7 @@ import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
+import { rawJson } from "./dynamic-raw-json.js";
 import { jsonStringify } from "./dynamic-json-stringify.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { arrayToReversed, arrayToSpliced, arrayWith } from "./dynamic-array-copies.js";
@@ -190,14 +192,16 @@ const mathAlgorithm = (name: RealmMathAlgorithm): Algorithm => {
 };
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: the Math members the realm calls
- * natively, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the
- * console's output methods, (#7979) the native Reflect functions and (#8540) the Atomics functions. A method without
- * one has no rung: a call of it is the run-time abort.
+ * natively, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` and (#8360) the raw JSON functions (`JSON.stringify` has
+ * a rung of its own), (#7709) the console's output methods, (#7979) the native Reflect functions and (#8540) the
+ * Atomics functions. A method without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ...REALM_MATH_ALGORITHMS.map((name): [string, Algorithm] => [realmMethodId("Math", name), mathAlgorithm(name)]),
   [realmMethodId("Math", MATH_SUM_PRECISE), mathSumPrecise],
   [realmMethodId("JSON", "parse"), jsonParse],
+  [realmMethodId("JSON", "rawJSON"), rawJson],
+  [realmMethodId("JSON", "isRawJSON"), isRawJson],
   ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
   ...Object.entries({ Reflect: REFLECT_ALGORITHMS, Atomics: ATOMICS_ALGORITHMS }).flatMap(([owner, algorithms]) =>
     Object.entries(algorithms).map(([name, algorithm]): [string, Algorithm] => [realmMethodId(owner, name), algorithm]),
@@ -547,7 +551,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
               name: native,
               thisless: true,
               ids: [objectStaticId(native)],
-              test: (b, call) => objectStaticTest(b, call.instr, native, call.callee, call.args),
+              test: (b, call) => objectStaticTest(b, call, native),
             },
           ];
     }),

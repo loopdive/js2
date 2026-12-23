@@ -495,6 +495,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.json-parse": declaration("js.object.json-parse", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#8363) QuoteJSONString (§25.5.2.3) of a native string.
   "js.object.json-quote": declaration("js.object.json-quote", [EXTERNAL], [EXTERNAL]),
+  // (#8360) JSON.rawJSON's frozen object of a checked text.
+  "js.object.create-raw-json": declaration("js.object.create-raw-json", [EXTERNAL], [EXTERNAL]),
   "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),
   // (#8400) Annex B escape (§B.2.1.1) / unescape (§B.2.1.2) of a string the caller has ToString-converted.
   "js.object.escape": declaration("js.object.escape", [EXTERNAL], [EXTERNAL]),

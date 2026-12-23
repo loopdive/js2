@@ -485,6 +485,7 @@
         "src/runtime/wasmgc/values/emit-idioms.ts",
         "src/runtime/wasmgc/values/json-bodies.ts",
         "src/runtime/wasmgc/values/json-parse-errors.ts",
+        "src/runtime/wasmgc/values/raw-json-body.ts",
         "src/runtime/wasmgc/values/decimal-to-binary64.ts",
         "src/runtime/wasmgc/values/json-parse-string.ts",
         "src/runtime/wasmgc/values/json-reviver-bodies.ts",
@@ -3370,6 +3371,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/json-parse-errors.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/raw-json-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -14192,14 +14198,6 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/control-flow/counting-loop.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "8334",
-      "nextBoundary": "Frontend emit helper for a counted loop the lowering writes itself (CopyDataProperties, an array pattern's rest element); moves with from-ast's frontend half."
-    },
-    {
       "path": "src/ir/control-flow/fixed-literal-loop-proof.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20538,6 +20536,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-raw-json.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-concat.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20652,6 +20655,11 @@
       "destination": "ir-core",
       "owner": "7579",
       "nextBoundary": "Source lowering of an array literal on the Prepared path through the function-object host; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/program/dynamic-copy-properties.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-object-constructors.ts",

@@ -25,18 +25,17 @@ const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
 const test = (typeIdx: number): Instr => ({ op: "ref.test", typeIdx });
 const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
 
-// Only the native initializers write the mutable closure bag. No caller may reuse an
-// existing closure as the first argument. Inspect the complete straight-line suffix.
-// A text, an identity or (#8327) a source, may follow the constants: a literal, which a call builds if it is long.
-function fresh(ops: Instr[], i: number) {
-  const text = ops[i - 1]?.op !== "i32.const";
-  const name = i - (text ? 5 : 4);
+// Every native initializer writes the mutable closure bag. No caller may reuse an existing closure as the first
+// argument. Inspect the complete straight-line suffix. An initializer with a sixth operand takes a text: the method's
+// identity or (#8327) the function's source, a literal, which a call builds if it is long.
+function fresh(ops: Instr[], i: number, takesText: boolean) {
+  const name = i - (takesText ? 5 : 4);
   if (
     ops[name]?.op !== "global.get" ||
     ops[name + 1]?.op !== "f64.const" ||
     ops[name + 2]?.op !== "i32.const" ||
     ops[name + 3]?.op !== "i32.const" ||
-    (text && !["global.get", "call"].includes(ops[i - 1]!.op))
+    (takesText && !["global.get", "call"].includes(ops[name + 4]!.op))
   )
     return;
   const last = ops[name - 1],
@@ -56,6 +55,10 @@ function bind(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, cursor: Cu
   const ids = canonicalTypes(mod.types, new Map(), { id: 0 });
   const resolves = (f: number) => physicalFunctionIndex(mod, f);
   const writer = (i: number) => i === initAscii || initFunctions.includes(i);
+  const takesText = (i: number) => {
+    const signature = types[mod.functions[i]!.typeIdx]?.definition;
+    return signature?.kind === "func" && signature.params.length === 6;
+  };
   if (
     mod.exports.some(({ desc }) => desc.kind === "func" && writer(desc.index)) ||
     mod.elements.some((e) => e.funcIndices.some((h) => writer(resolves(h)))) ||
@@ -140,7 +143,7 @@ function bind(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, cursor: Cu
               ops[i + 1]?.op !== "local.tee" ||
               call?.op !== "call" ||
               resolves(call.funcIdx) !== initAscii ||
-              fresh(ops, i + 7) !== o ||
+              fresh(ops, i + 7, true) !== o ||
               literal?.op !== "global.get" ||
               !literalPropertyKey(mod.globals[literal.index], slots.hashedString)
             )
@@ -150,7 +153,7 @@ function bind(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, cursor: Cu
         }
         if (o.op !== "call" && o.op !== "return_call" && o.op !== "ref.func") continue;
         const callee = resolves(o.funcIdx);
-        if (writer(callee) && (o.op !== "call" || !fresh(ops, i))) return;
+        if (writer(callee) && (o.op !== "call" || !fresh(ops, i, takesText(callee)))) return;
         const inputs = hints.get(callee);
         if (o.op !== "call") closed.delete(callee);
         if (!inputs || o.op !== "call") continue;

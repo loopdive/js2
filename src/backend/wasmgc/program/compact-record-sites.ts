@@ -117,8 +117,12 @@ export function specializeRecordAllocations(
       // The allocation knows its lifted entry regardless of capture count,
       // receiver storage or an extra private tag emitted for direct calls.
       const closure = origin?.op === "struct.new" && origin.sourceClosure;
+      const initializer = target(mod, ops[i - 2]);
       const entry =
-        closure && !constructors.has(write.index) && source.initFunctions.includes(target(mod, ops[i - 2])!)
+        closure &&
+        !constructors.has(write.index) &&
+        initializer !== undefined &&
+        source.initFunctions.includes(initializer)
           ? physicalFunctionIndex(mod, closure.target)
           : null;
       constructors.set(write.index, entry);

@@ -33,7 +33,7 @@ export interface NativeReceiverSlots {
   readonly records?: {
     readonly create: number;
     readonly fresh: number;
-    /** The realm's initializers of a source function's bag, (#8327) with its text or without. */
+    /** What makes a new closure a source function object. */
     readonly initFunctions: readonly number[];
     readonly prototypeKey: number;
     readonly construction?: {
