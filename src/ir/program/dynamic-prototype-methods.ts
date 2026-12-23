@@ -10,7 +10,7 @@ import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
-import { dataViewMethod } from "./dynamic-buffer.js";
+import { dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
 import { UINT8_ARRAY_METHOD_ALGORITHMS, UINT8_ARRAY_STATIC_ALGORITHMS } from "./dynamic-uint8-array-text.js";
@@ -121,8 +121,15 @@ import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arrayShift, arrayUnshift } from "./dynamic-array-shift.js";
+import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
+import {
+  ERROR_STACK,
+  ERROR_STACK_GETTER_ID,
+  ERROR_STACK_SETTER_ID,
+} from "../../runtime/contracts/realm-error-family.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -204,6 +211,12 @@ function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, { key: "native-getter" })];
 }
 
+/** `slice` of either buffer that owns its bytes. */
+const bufferSliceRung = (name: ByteBuffer): BuiltinRung =>
+  identityRung(realmMethodId(`${name}.prototype`, "slice"), (b, call, r) => bufferSlice(b, call, name, r), {
+    name: "slice",
+  });
+
 /** (#8083) Array's statics: IsArray reads no `this`, `from` and `of` construct theirs. */
 const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf };
 
@@ -232,6 +245,7 @@ const ARRAY_ALGORITHMS = {
   shift: arrayShift,
   unshift: arrayUnshift,
   slice: arraySlice,
+  splice: arraySplice,
   reverse: arrayReverse,
   sort: arraySort(arrayLikeElements),
   keys: arrayIteratorMethod("keys", arrayLikeElements),
@@ -290,11 +304,19 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...(holdsFamily(program, "error")
-      ? [identityRung(ERROR_IS_ERROR_ID, isError, { name: BUILTIN_RUNG_NAMES.errorIsError, thisless: true })]
+      ? [
+          identityRung(ERROR_IS_ERROR_ID, isError, { name: BUILTIN_RUNG_NAMES.errorIsError, thisless: true }),
+          ...(objects.methodValues.has(ERROR_STACK)
+            ? [
+                identityRung(ERROR_STACK_GETTER_ID, errorStackGetter, {}),
+                identityRung(ERROR_STACK_SETTER_ID, errorStackSetter, {}),
+              ]
+            : []),
+        ]
       : []),
     ...(holdsFamily(program, "buffer")
       ? [
-          identityRung(realmMethodId("ArrayBuffer.prototype", "slice"), bufferSlice, { name: "slice" }),
+          bufferSliceRung("ArrayBuffer"),
           identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
             name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
             thisless: true,
@@ -306,6 +328,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
         ]
       : []),
+    ...(holdsFamily(program, "sharedBuffer") ? [bufferSliceRung("SharedArrayBuffer")] : []),
     ...(holdsFamily(program, "typedArray")
       ? [
           ...BUILTIN_RUNG_NAMES.typedArrayStatics.map((name) =>

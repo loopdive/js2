@@ -149,6 +149,27 @@ export function callable(
     ],
   };
 }
+/** The function of one half of the accessor property `name`, whose algorithm is `half` of `property` (`RegExp.input`). */
+export const accessorFunction = (
+  half: "get" | "set",
+  id: string,
+  name: string,
+  property: string,
+  requires: readonly string[],
+  implementation: NonNullable<NativeRealmIntrinsic["callable"]>["implementation"] = "unavailable",
+  legacy = false,
+): NativeRealmIntrinsic =>
+  callable(
+    id,
+    `${half} ${name}`,
+    half === "get" ? 0 : 1,
+    `${half} ${property}`,
+    requires,
+    [],
+    false,
+    implementation,
+    legacy,
+  );
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
 export const methodProperties = (parent: string, rows: readonly RealmMethod[], enumerable = false) =>
   rows.map(([name]) => reference(name, realmMethodId(parent, name), true, true, enumerable));
