@@ -106,6 +106,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Function.prototype.apply%",
       "%Function.prototype.bind%",
       "%Function.prototype.call%",
+      // (#8589) OrdinaryHasInstance, held where the program reads @@hasInstance
+      "%Function.prototype[@@hasInstance]%",
       // (#7354 G1) the Error family: the constructors and Error.prototype.toString
       "%Error%",
       "%Error.prototype.toString%",
@@ -128,6 +130,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String%",
       "%String.fromCharCode%",
       "%String.fromCodePoint%",
+      "%String.raw%",
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
       "%String.prototype.concat%",
@@ -255,6 +258,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMinutes%",
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
+      "%Date.prototype.toISOString%",
       // (#8621) the component setters
       "%Date.prototype.setDate%",
       "%Date.prototype.setMilliseconds%",
@@ -272,6 +276,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.setUTCHours%",
       "%Date.prototype.getYear%",
       "%Date.prototype.setYear%",
+      // (#8402) the Math members whose intrinsic is exact, and random
       "%Math.abs%",
       "%Math.sqrt%",
       "%Math.floor%",
@@ -291,6 +296,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.log%",
       "%Math.pow%",
       "%Math.atan2%",
+      "%Math.random%",
       // (#8359) Math.sumPrecise
       "%Math.sumPrecise%",
       "%console.log%",
@@ -333,6 +339,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Promise.race%",
       "%Promise.reject%",
       "%Promise.resolve%",
+      // (#8420) Promise.try
+      "%Promise.try%",
       // (#8071) then, catch and the resolving functions' built-ins
       "%Promise.prototype.catch%",
       "%Promise.prototype.finally%",
@@ -420,7 +428,13 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",
+      // (#8571) the getters of a buffer's state, and the transfers
+      "%get ArrayBuffer.prototype.detached%",
+      "%get ArrayBuffer.prototype.maxByteLength%",
+      "%get ArrayBuffer.prototype.resizable%",
       "%ArrayBuffer.prototype.slice%",
+      "%ArrayBuffer.prototype.transfer%",
+      "%ArrayBuffer.prototype.transferToFixedLength%",
       "%ArrayBuffer.isView%",
       "%DataView%",
       "%get DataView.prototype.buffer%",
@@ -505,6 +519,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Uint8ClampedArray%",
       "%AwaitFulfilledFunctions%",
       "%AwaitRejectedFunctions%",
+      // (#8572) the URI functions
+      "%decodeURI%",
+      "%decodeURIComponent%",
+      "%encodeURI%",
+      "%encodeURIComponent%",
+      // (#8612) Annex B's string functions
+      "%escape%",
+      "%unescape%",
       // (#8108) the constructors' `get [Symbol.species]`
       "%get Array[@@species]%",
       "%get ArrayBuffer[@@species]%",
@@ -531,6 +553,20 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Atomics.sub%",
       "%Atomics.wait%",
       "%Atomics.xor%",
+      // (#8570) the weak holders
+      "%WeakRef%",
+      "%WeakRef.prototype.deref%",
+      "%FinalizationRegistry%",
+      "%FinalizationRegistry.prototype.register%",
+      "%FinalizationRegistry.prototype.unregister%",
+      // (#8565) DisposableStack
+      "%DisposableStack%",
+      "%DisposableStack.prototype.adopt%",
+      "%DisposableStack.prototype.defer%",
+      "%DisposableStack.prototype.dispose%",
+      "%DisposableStack.prototype.move%",
+      "%DisposableStack.prototype.use%",
+      "%get DisposableStack.prototype.disposed%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
@@ -594,7 +630,24 @@ describe("semantic native realm catalog and real selected demands", () => {
       enumerable: false,
       configurable: false,
     });
-    expect(intrinsic("%Function.prototype[@@hasInstance]%").callable?.initialName).toBe("[Symbol.hasInstance]");
+    expect(intrinsic("%Function.prototype[@@hasInstance]%").callable).toMatchObject({
+      initialName: "[Symbol.hasInstance]",
+      length: 1,
+    });
+    // (#8589) §23.1.3.41: a read-only, configurable reference to a null-prototype object of `true` properties.
+    expect(property("%Array.prototype%", "Symbol.unscopables")).toMatchObject({
+      value: { kind: "intrinsic", id: "%Array.prototype[@@unscopables]%" },
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
+    expect(intrinsic("%Array.prototype[@@unscopables]%")).toMatchObject({ prototype: null, extensible: true });
+    expect(property("%Array.prototype[@@unscopables]%", "flat")).toMatchObject({
+      value: { kind: "boolean", value: true },
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
     for (const name of ["__proto__", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"])
       expect(property("%Object.prototype%", name)).toMatchObject({ normativeOptional: true, legacy: true });
     expect(intrinsic("%Function.prototype%").aliases).toContain("Function.prototype");

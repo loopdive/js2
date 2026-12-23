@@ -16,6 +16,7 @@ import {
   VALUE,
   writeSlot,
 } from "./dynamic-index-loop.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -128,7 +129,7 @@ export function visitor(
     const boxedIndex = b.fresh();
     const args = [...leading, value, boxedIndex, object];
     return [
-      realmCall("js.object.get", [object, key, object], value),
+      objectOperation(b, "get", [object, key, object], value),
       b.intrinsic(instr, "js.number.box", [index], boxedIndex),
       ...callbackCall(b, instr, "Array", callback, receiver, args, answer),
     ];
@@ -142,7 +143,7 @@ export function visitor(
     ],
     present: (index, key, has) => [
       ...indexKey(b, index, key),
-      dense ? booleanConst(true, has) : realmCall("js.object.has", [object, key], has),
+      dense ? booleanConst(true, has) : objectOperation(b, "has", [object, key], has),
     ],
     call,
     apply: (index, key, value, truth) => {

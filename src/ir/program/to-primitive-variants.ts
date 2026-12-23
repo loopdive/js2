@@ -18,6 +18,7 @@ import {
   NUMERIC_OPERATORS,
   UNARY_NUMERIC_OPERATORS,
 } from "../../shared/contracts/dynamic-operator-helpers.js";
+import { OBJECT_OPERATION_FUNCTIONS } from "./dynamic-object-operations.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { F64 } from "./dynamic-value-types.js";
 
@@ -121,6 +122,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   ]),
   ...operatorRows(NUMERIC_OPERATORS, OPERANDS),
   ...operatorRows(UNARY_NUMERIC_OPERATORS, VALUE),
+  ...OBJECT_OPERATION_FUNCTIONS,
 ]);
 
 /** The shared conversion a helper symbol names, if it names one. ToNumber's slow arms answer a Number. */

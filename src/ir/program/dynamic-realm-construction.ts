@@ -10,6 +10,7 @@ import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
 import { dynamicBufferConstruction } from "./dynamic-buffer.js";
 import { dynamicCollectionConstruction } from "./dynamic-collections.js";
 import { dynamicDateConstruction } from "./dynamic-date.js";
+import { dynamicDisposableStackConstruction } from "./dynamic-disposable-stacks.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
 import { dynamicObjectConstruction } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -19,6 +20,7 @@ import { dynamicPromiseConstruction } from "./dynamic-promise.js";
 import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
 import { dynamicSymbolConstruction } from "./dynamic-symbol.js";
 import { dynamicTypedArrayConstruction } from "./dynamic-typed-array.js";
+import { dynamicWeakHolderConstruction } from "./dynamic-weak-holders.js";
 import { gap } from "./dynamic-value-gap.js";
 import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
 
@@ -56,9 +58,13 @@ export function dynamicRealmConstruction(
       return dynamicTypedArrayConstruction(b, instr, ctor.name, args);
     case "collection":
       return dynamicCollectionConstruction(b, instr, ctor, args);
+    case "weakHolder":
+      return dynamicWeakHolderConstruction(b, instr, ctor, args);
     case "proxy":
       return dynamicProxyConstruction(b, instr, args);
     case "promise":
       return dynamicPromiseConstruction(b, instr, args);
+    case "disposableStack":
+      return dynamicDisposableStackConstruction(b, instr);
   }
 }

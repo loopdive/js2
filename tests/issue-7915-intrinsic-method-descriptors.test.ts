@@ -56,21 +56,21 @@ it("reads a constructor's prototype through folded and run-time keys", async () 
   );
 }, 180_000);
 
-// (#8142) Not a wrapper constructor: `String` read as a value is constructible through it, so its prototype and methods
-// are reachable and a call through an unknown callee tests them.
+// (#8663) Only a member of the constructor is read: one read as a value is constructed through it, so its prototype and
+// methods are reachable.
 it("keeps a named constructor alone when a computed descriptor query reads an unrelated object", async () => {
   const issued = vi.spyOn(realm, "deriveNativeRealmRequirements");
   expect(
     await runPrepared(
-      `var ctor = Array;
+      `var name = String.name;
      function pick(obj, key) { return Object.getOwnPropertyDescriptor(obj, key).value; }
      if (pick({a:73}, "a") !== 73) throw 1;`,
       runnerOptions(),
     ),
   ).toBe("returned");
   const held = issued.mock.results.flatMap((r) => (r.type === "return" ? (r.value?.description.intrinsics ?? []) : []));
-  expect(held).toContain("%Array%");
-  expect(held).not.toContain("%Array.prototype%");
+  expect(held).toContain("%String%");
+  expect(held).not.toContain("%String.prototype%");
 }, 180_000);
 
 it("reads replacements independently of the original shared Date function", async () => {
