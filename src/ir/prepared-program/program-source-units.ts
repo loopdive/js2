@@ -197,7 +197,7 @@ function lowerUnitOnce(
       declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean) ??
       scriptLexical();
     if (!global) return undefined;
-    if (writeValue && (imported || !global.identity.mutable))
+    if (writeValue && !global.identity.mutable)
       demoteToLegacy("type-resolution-unsupported", `write to immutable module binding ${node.text}`);
     return unitBinding(global);
   };

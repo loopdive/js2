@@ -50,4 +50,21 @@ describe("#8758 an array's length set to an object", () => {
       ),
     SLOW,
   );
+
+  // Such a delete makes the realm hold the root's methods, whose valueOf the length's own conversion then calls.
+  it(
+    "answers as node where the root's toString is deleted",
+    () =>
+      agreesWithNode(
+        `${TRY}
+  delete Object.getPrototypeOf({}).toString;
+  setLength({ toString: function () { return "2"; } });
+  setLength({});
+`,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
 });
