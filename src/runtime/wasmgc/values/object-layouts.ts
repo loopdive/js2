@@ -35,8 +35,23 @@ export const OBJECT_FIELD = Object.freeze({
   nextSeq: 5,
 } as const);
 
+/** How many fields an ordinary object has without private elements ({@link OpenObjectTypeKeys}). */
+export const OBJECT_FIELD_COUNT = Object.keys(OBJECT_FIELD).length;
+
+/** The types an ordinary object's fields refer to. */
+export interface OpenObjectTypeKeys {
+  readonly object: string;
+  readonly propMap: string;
+  /** (#8385) Where the program has private elements: the type of an object's list of them, one more field. */
+  readonly privateElements?: string;
+}
+
 /** Self is symbolic until the physical ledger issues this final, parentless type. */
-export function createOpenObjectDeclaration(objectKey: string, mapKey: string): NativeDeclaredType {
+export function createOpenObjectDeclaration({
+  object: objectKey,
+  propMap: mapKey,
+  privateElements,
+}: OpenObjectTypeKeys): NativeDeclaredType {
   return {
     kind: "struct",
     name: "$Object",
@@ -47,13 +62,22 @@ export function createOpenObjectDeclaration(objectKey: string, mapKey: string): 
       { name: "tombstones", type: { kind: "i32" }, mutable: true },
       { name: "flags", type: { kind: "i32" }, mutable: true },
       { name: "nextSeq", type: { kind: "i32" }, mutable: true },
+      ...(privateElements === undefined
+        ? []
+        : [
+            {
+              name: "[[PrivateElements]]",
+              type: { kind: "ref_null" as const, typeKey: privateElements },
+              mutable: true,
+            },
+          ]),
     ],
   };
 }
 
 /** Explicit native-only opt-in for private-slot subtypes; the default layout stays final. */
-export function createExtensibleOpenObjectDeclaration(objectKey: string, mapKey: string): NativeDeclaredType {
-  const ordinary = createOpenObjectDeclaration(objectKey, mapKey);
+export function createExtensibleOpenObjectDeclaration(keys: OpenObjectTypeKeys): NativeDeclaredType {
+  const ordinary = createOpenObjectDeclaration(keys);
   if (ordinary.kind !== "struct") throw new Error("ordinary object declaration is not a struct");
   return { ...ordinary, parent: { kind: "root" }, final: false };
 }
@@ -61,10 +85,10 @@ export function createExtensibleOpenObjectDeclaration(objectKey: string, mapKey:
 /** Extend the exact canonical object fields with a single native internal slot. */
 export function createOpenObjectSubtypeDeclaration(
   name: string,
-  keys: { readonly object: string; readonly propMap: string },
+  keys: OpenObjectTypeKeys,
   slot: Extract<NativeDeclaredType, { readonly kind: "struct" }>["fields"][number],
 ): NativeDeclaredType {
-  const ordinary = createOpenObjectDeclaration(keys.object, keys.propMap);
+  const ordinary = createOpenObjectDeclaration(keys);
   if (ordinary.kind !== "struct") throw new Error("ordinary object declaration is not a struct");
   return {
     kind: "struct",

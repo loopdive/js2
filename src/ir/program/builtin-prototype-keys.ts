@@ -19,6 +19,7 @@ import {
   isProvidedGlobalName,
 } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { EAGER_ITERATOR_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { DATE_FIELD_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
 import {
   KEYED_COLLECTIONS,
@@ -67,6 +68,12 @@ import {
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_METHOD,
   FUNCTION_PROTOTYPE_ID,
+  ASYNC_GENERATOR_FUNCTION_ID,
+  ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
+  ASYNC_GENERATOR_PROTOTYPE_ID,
+  ASYNC_ITERATOR_PROTOTYPE_ID,
+  GENERATOR_FUNCTION_ID,
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   ARRAY_ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
@@ -181,7 +188,8 @@ export const ARRAY_TO_STRING_ID = realmMethodId("Array.prototype", "toString");
  * (#7354 G1) The keys V8 gives the Error constructor that the specification does not: `captureStackTrace`,
  * `stackTraceLimit`, `prepareStackTrace`. Where a value may be an error an access of one refuses by name or (#7692)
  * aborts at run time: the realm answers the specification (absent), the engine the test runs beside answers V8's, and
- * neither answer may pass for the other.
+ * neither answer may pass for the other. (#8804) A realm with the complete %Error% row holds the first two as V8 does,
+ * so there a computed read answers.
  */
 export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
   "captureStackTrace",
@@ -263,7 +271,8 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.
  * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
  * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
- * iterated. (#8333) `asyncFunction`: Await's closures', held where the program has an async function. (#8572)
+ * iterated. (#8333) `asyncFunction`: Await's closures', held where the program has an async function.
+ * (#8386) `asyncGenerator`: %AsyncGeneratorPrototype%'s, held where it has an async generator. (#8572)
  * `globalFunction`: the global functions held as values ({@link heldGlobalFunction}).
  */
 export type RealmFamily =
@@ -271,6 +280,7 @@ export type RealmFamily =
   | RealmObject["family"]
   | "generator"
   | "asyncFunction"
+  | "asyncGenerator"
   | "globalFunction"
   | IteratorObjectFamily;
 /**
@@ -285,13 +295,30 @@ export const NATIVE_GETTER_IDS: readonly (readonly [RealmFamily, readonly string
   ["regexp", REGEXP_GETTER_IDS],
   ["symbol", [SYMBOL_DESCRIPTION_GETTER_ID]],
 ];
+/** (#8386) The generator families, each with its constructor and the [[Prototype]] of its functions. */
+export const GENERATOR_FUNCTIONS = [
+  {
+    family: "generator",
+    id: GENERATOR_FUNCTION_ID,
+    prototype: GENERATOR_FUNCTION_PROTOTYPE_ID,
+    tag: "GeneratorFunction",
+  },
+  {
+    family: "asyncGenerator",
+    id: ASYNC_GENERATOR_FUNCTION_ID,
+    prototype: ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
+    tag: "AsyncGeneratorFunction",
+  },
+] as const;
+type GeneratorFamily = (typeof GENERATOR_FUNCTIONS)[number]["family"];
 /**
- * (#8138) Whether a realm holds %GeneratorFunction%, by the families it `holds`: both the Function family (its
- * [[Prototype]], %Function%) and the generator family (its `prototype`, %GeneratorFunction.prototype%). The
- * legalization asks it of the program's families, the realm requirements of the families its IR uses.
+ * (#8138) The constructors of generator functions a realm holds (%GeneratorFunction%, (#8386)
+ * %AsyncGeneratorFunction%), by the families it `holds`: both the Function family (their [[Prototype]], %Function%)
+ * and their own (their `prototype`). The legalization asks it of the program's families, the realm requirements of the
+ * families its IR uses.
  */
-export const holdsGeneratorFunction = (holds: (family: "function" | "generator") => boolean): boolean =>
-  holds("function") && holds("generator");
+export const heldGeneratorFunctions = (holds: (family: "function" | GeneratorFamily) => boolean): readonly string[] =>
+  holds("function") ? GENERATOR_FUNCTIONS.filter(({ family }) => holds(family)).map(({ id }) => id) : [];
 /** (#8114, #8126, #8129) The family holding the iterator objects of each kind. */
 export const ITERATOR_OBJECT_FAMILIES = {
   Array: "arrayIterator",
@@ -360,6 +387,8 @@ export {
   ARRAY_ITERATOR_PROTOTYPE_ID,
   iteratorNextId,
   DEFAULT_ITERATORS,
+  ASYNC_GENERATOR_PROTOTYPE_ID,
+  ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   GENERATOR_PROTOTYPE_ID,
@@ -373,7 +402,7 @@ export {
   REGEXP_TEST_ID,
   REGEXP_TEST_METHOD,
 } from "../../runtime/contracts/native-realm-catalog.js";
-/** (#7557, #7560) Function.prototype's methods the realm holds by name (`call`, `apply`, `bind`), and one's catalog id. */
+/** (#7557, #7560) Function.prototype's methods the realm holds by name, and one's catalog id. */
 export const FUNCTION_PROTOTYPE_METHODS = NATIVE_PROTOTYPE_METHODS["Function.prototype"];
 export type FunctionPrototypeMethod = (typeof FUNCTION_PROTOTYPE_METHODS)[number];
 export const functionPrototypeMethodId = (name: FunctionPrototypeMethod): string =>
@@ -593,6 +622,8 @@ const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
   ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
+  ASYNC_ITERATOR_PROTOTYPE_ID,
+  ASYNC_GENERATOR_PROTOTYPE_ID,
 ]);
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
@@ -741,11 +772,15 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
   KEYED_COLLECTIONS.filter((collection) => nativeCollectionMembers(collection).some(([member]) => member === name));
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
- * (#8091) with the Promise statics, whose names (`all`, `resolve`) are as common; (#8154) Date.prototype's field methods.
+ * (#8358) with the iterator helpers every iterator inherits, (#8091) with the Promise statics, whose names (`all`,
+ * `resolve`) are as common; (#8154) Date.prototype's field methods.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
-  ["generator", GENERATOR_METHODS],
-  ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map((family) => [family, ITERATOR_OBJECT_METHODS] as const),
+  ["generator", [...GENERATOR_METHODS, ...EAGER_ITERATOR_HELPERS]],
+  ["asyncGenerator", GENERATOR_METHODS],
+  ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map(
+    (family) => [family, [...ITERATOR_OBJECT_METHODS, ...EAGER_ITERATOR_HELPERS]] as const,
+  ),
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
   ["weakHolder", WEAK_HOLDERS.flatMap(({ methods }) => methods.map(([name]) => name))],
   ["symbol", SYMBOL_STATICS],
@@ -795,7 +830,7 @@ export const functionPrototypeHolds = (key: string, family: boolean): boolean =>
 const functionPrototypeKeys = realmStringKeys(FUNCTION_PROTOTYPE_ID);
 
 /**
- * (#7557) Function.prototype's keys the realm may lack (`toString`, …; `constructor`, which only a program that holds
+ * (#7557) Function.prototype's keys the realm may lack (`caller`, …; `constructor`, which only a program that holds
  * the Function family has): an own-property query of it with one of them is unknown, never absent.
  */
 export const FUNCTION_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(

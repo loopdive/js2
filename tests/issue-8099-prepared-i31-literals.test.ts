@@ -4,22 +4,24 @@ import { expect, it, vi } from "vitest";
 import { registerNumberSlots } from "../src/backend/wasmgc/program/number-projection.js";
 import { specializeNumberRegions } from "../src/backend/wasmgc/program/number-regions.js";
 import * as emitter from "../src/emit/binary.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import type { Instr, ValType } from "../src/ir/types.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren } from "../src/wasm/model/instruction-walk.js";
 import { STABLE_FUNC_BASE } from "../src/wasm/physical/function-handles.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 
 const carrier: ValType = { kind: "anyref" };
 const double: ValType = { kind: "f64" };
-const box = (value: number, ordinal = 0): Instr[] => [
+const box = (value: number, ordinal = 0): NeutralInstr[] => [
   { op: "f64.const", value },
   { op: "call", funcIdx: STABLE_FUNC_BASE + ordinal },
   { op: "drop" },
 ];
 
-function fold(body: Instr[], boxer: number | null = 2, result: ValType = carrier) {
-  const mod = createEmptyModule();
+function fold(body: NeutralInstr[], boxer: number | null = 2, result: ValType = carrier) {
+  const mod = neutralModule();
   mod.types.push(
     { kind: "struct", name: "Number", fields: [{ name: "value", type: double, mutable: false }] },
     { kind: "func", params: [carrier], results: [{ kind: "i32" }] },
@@ -52,9 +54,11 @@ function fold(body: Instr[], boxer: number | null = 2, result: ValType = carrier
 
 it("folds exact signed i31 literals in nested blocks without a Number test", () => {
   const values = [-1073741824, -1, 0, 1, 1073741823];
-  const nested = (body: Instr[]): Instr[] => [{ op: "block", blockType: { kind: "empty" }, body }];
+  const nested = (body: NeutralInstr[]): NeutralInstr[] => [{ op: "block", blockType: { kind: "empty" }, body }];
   expect(fold(nested(values.flatMap((x) => box(x))))).toEqual(
-    nested(values.flatMap((value): Instr[] => [{ op: "i32.const", value }, { op: "ref.i31" }, { op: "drop" }])),
+    nested(
+      values.flatMap((value): NeutralInstr[] => [{ op: "i32.const", value }, { op: "integer.box" }, { op: "drop" }]),
+    ),
   );
 });
 
@@ -66,7 +70,7 @@ it("retains the original representation outside the exact i31 domain", () => {
 it("requires the registered native boxer and its closed signature", () => {
   const direct = box(42);
   direct[1] = { op: "call", funcIdx: 2 };
-  expect(fold(direct)).toEqual([{ op: "i32.const", value: 42 }, { op: "ref.i31" }, { op: "drop" }]);
+  expect(fold(direct)).toEqual([{ op: "i32.const", value: 42 }, { op: "integer.box" }, { op: "drop" }]);
   const separated = box(42);
   separated.splice(1, 0, { op: "f64.neg" });
   expect(fold(separated)).toEqual(separated);

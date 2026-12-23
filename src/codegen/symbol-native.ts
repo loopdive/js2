@@ -29,6 +29,7 @@ import { addFuncType, getOrRegisterArrayType } from "./registry/types.js";
 import { compileNativeStringLiteral } from "./string-ops.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js"; // (#4632) $Symbol arm in __any_to_string
 import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /** Initial capacity of the description table (covers small symbol counts without
  *  a grow; ids start at 100 so the very first user symbol already forces one
@@ -112,9 +113,11 @@ export function ensureSymbolCarrier(ctx: CodegenContext): number {
         { name: "existing", type: symNull },
         { name: "grow", type: arrNull },
       ],
-      body: buildSymbolBoxBody(
-        { symIdx, anyStrTypeIdx, internArrTypeIdx, internGlobalIdx },
-        { table: TBL, existing: EXISTING, grow: GROW },
+      body: neutralToGc(
+        buildSymbolBoxBody(
+          { symIdx, anyStrTypeIdx, internArrTypeIdx, internGlobalIdx },
+          { table: TBL, existing: EXISTING, grow: GROW },
+        ),
       ),
       exported: false,
     });

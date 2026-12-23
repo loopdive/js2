@@ -11,6 +11,8 @@ import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 
 import { ts } from "../../src/ts-api.ts";
+import type { LibraryFile } from "../node-lib/lib-source.mts";
+import { LIBRARY_PARAMETERS } from "../node-lib/program.mts";
 
 const EXIT_LISTENER = "process exit listeners do not run (common.mustCall and the leaked-globals check use one)";
 const EXIT_STATUS = "the exit status the program sets is not observable";
@@ -113,6 +115,25 @@ export function unverifiedBy(node: ts.Node, inModule: boolean): string | undefin
   if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword) return HOST_NAME;
   if (!inModule && isModuleThis(node)) return HOST_NAME;
   return ts.isIdentifier(node) || ts.isStringLiteralLike(node) ? unverifiedName(node, inModule) : undefined;
+}
+
+const LIBRARY_NAMES = new Set(LIBRARY_PARAMETERS.split(", "));
+
+/**
+ * The same for a file of Node's `lib/`, which can start a promise for the program. js2 gives it the names of its wrapper,
+ * and what those lack throws by name.
+ */
+export function unverifiedInLibrary({ id, text, primordials }: LibraryFile): ReadonlySet<string> {
+  const reasons = new Set<string>();
+  if (primordials.some((name) => /Promise|Async/.test(name))) reasons.add(REJECTION);
+  const visit = (node: ts.Node): void => {
+    const given = ts.isIdentifier(node) && LIBRARY_NAMES.has(node.text);
+    const reason = given ? undefined : unverifiedBy(node, /*inModule*/ false);
+    if (reason) reasons.add(reason);
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(`${id}.js`, text, ts.ScriptTarget.Latest, true));
+  return reasons;
 }
 
 /** The files of `sources` that Node refuses to load: js2 does not report every early error. */

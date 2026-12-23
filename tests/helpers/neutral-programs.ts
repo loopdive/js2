@@ -4,9 +4,11 @@
 import { lowerToLinearMemory } from "../../src/backend/linear/module-lowering.js";
 import { widenNonDefaultableTypes } from "../../src/compiler/output.js";
 import { emitBinary } from "../../src/emit/binary.js";
-import { createEmptyModule, type WasmModule } from "../../src/ir/types.js";
+import { createEmptyModule } from "../../src/ir/types.js";
 import type { ValType } from "../../src/wasm/model/instructions.js";
 import type { NeutralInstr } from "../../src/wasm/model/neutral-instructions.js";
+import { neutralProgram } from "../../src/wasm/physical/neutral-program.js";
+import { gcProgram } from "../../src/wasm/physical/neutral-to-gc.js";
 import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
 
 export const BACKENDS = ["wasmgc", "linear"] as const;
@@ -22,14 +24,24 @@ export const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeI
 export const constant = (value: number): NeutralInstr => ({ op: "i32.const", value });
 export const INPUT: NeutralInstr = { op: "local.get", index: 0 };
 
-/** The exports of the program `build` writes into a ledger, for the backend that lowers it. */
-export function run(backend: Backend, build: (tx: PhysicalModuleReservations, module: WasmModule) => void): Exports {
+/** An empty module whose bodies a test writes itself, as a program pass takes it. */
+export const neutralModule = () => neutralProgram(createEmptyModule());
+export type NeutralModule = ReturnType<typeof neutralModule>;
+export const emitGc = (program: NeutralModule): Uint8Array => emitBinary(gcProgram(program));
+
+/** The module a backend makes of the program `build` writes into a ledger. */
+export function lower(backend: Backend, build: (tx: PhysicalModuleReservations) => void) {
   const module = createEmptyModule();
-  const tx = new PhysicalModuleReservations(module, backend === "linear" ? "neutral" : "gc");
-  build(tx, module);
+  const tx = new PhysicalModuleReservations(module, "neutral");
+  build(tx);
   tx.seal();
-  if (backend === "wasmgc") widenNonDefaultableTypes(module);
-  const lowered = backend === "linear" ? lowerToLinearMemory(module) : module;
+  widenNonDefaultableTypes(module);
+  const program = neutralProgram(module);
+  return backend === "linear" ? lowerToLinearMemory(program) : gcProgram(program);
+}
+/** The exports of the same module. */
+export function run(backend: Backend, build: (tx: PhysicalModuleReservations) => void): Exports {
+  const lowered = lower(backend, build);
   if (backend === "linear") lowered.exports.push({ name: "memory", desc: { kind: "memory", index: 0 } });
   return instantiate(emitBinary(lowered));
 }

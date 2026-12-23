@@ -22,6 +22,7 @@ import type { Instr, ValType } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import { buildHtmlQuoteEscape } from "../runtime/wasmgc/values/string-html-escape-body.js";
 import { STRING_HTML_METHODS, isStringHtmlMethod } from "../runtime/contracts/native-realm-catalog.js";
 
@@ -73,7 +74,7 @@ export function emitNativeHtmlWrapperHelpers(
     { op: "local.get", index: 0 },
     { op: "call", funcIdx: flattenIdx },
     { op: "local.set", index: 1 },
-    ...escaped,
+    ...neutralToGc(escaped),
   ];
 
   const typeIdx = addFuncType(ctx, [strRef], [flatStrRef]);
