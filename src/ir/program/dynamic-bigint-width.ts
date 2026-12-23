@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** BigInt.asIntN (§21.2.2.1) and BigInt.asUintN (§21.2.2.2) over the realm's exact arithmetic row. */
-import type { BigIntArithmetic } from "../../shared/contracts/bigint-arithmetic.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { bigintOf } from "./dynamic-bigint.js";
@@ -37,38 +36,43 @@ function bitCount(b: ObjectStaticBuilders, instr: IrInstr, bits: IrValueId | und
   ];
 }
 
+/** `value` divided by 2^`bits`, rounded to the nearest, a half up: `((value >> (bits - 1)) + 1) >> 1`. */
+function nearestQuotient(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  bits: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [number, one, less, twice, raised] = Array.from({ length: 5 }, b.fresh);
+  return [
+    numberConst(1, number),
+    realmCall("js.object.bigint-from-number", [number], one),
+    ...bigintArithmetic(b, instr, "subtract", [bits, one], less),
+    ...bigintArithmetic(b, instr, "shiftRight", [value, less], twice),
+    ...bigintArithmetic(b, instr, "add", [twice, one], raised),
+    ...bigintArithmetic(b, instr, "shiftRight", [raised, one], result),
+  ];
+}
+
 /**
  * `BigInt.asIntN(bits, bigint)` (`signed`) or `BigInt.asUintN(bits, bigint)`: the value less its multiple of 2^bits,
- * `v - (q << bits)`. `q` is `v >> bits`; signed it is rounded to the nearest, a half up: `((v >> (bits - 1)) + 1) >> 1`.
- * With 0 bits `q` is `v` in both, and the answer 0.
+ * `v - (q << bits)`. `q` is `v >> bits`, signed {@link nearestQuotient}. With 0 bits `q` is `v` in both, and the
+ * answer 0.
  */
 export const bigintAsWidth =
   (signed: boolean) =>
   (b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] => {
-    const [count, value, bits] = [b.fresh(), b.fresh(), b.fresh()];
-    const steps: IrInstr[] = [];
-    const bigint = (number: IrValueId): IrValueId => {
-      const held = b.fresh();
-      steps.push(realmCall("js.object.bigint-from-number", [number], held));
-      return held;
-    };
-    const step = (operation: BigIntArithmetic, left: IrValueId, right: IrValueId, into = b.fresh()): IrValueId => {
-      steps.push(...bigintArithmetic(b, instr, operation, [left, right], into));
-      return into;
-    };
-    steps.push(
+    const [count, value, bits, quotient, multiple] = Array.from({ length: 5 }, b.fresh);
+    b.kinds.learn(result, ["bigint"]);
+    return [
       ...bitCount(b, instr, args[0], count),
       ...bigintOf(b, instr, args[1], value, "reject"),
       realmCall("js.object.bigint-from-number", [count], bits),
-    );
-    const quotient = (): IrValueId => {
-      if (!signed) return step("shiftRight", value, bits);
-      const number = b.fresh();
-      steps.push(numberConst(1, number));
-      const one = bigint(number);
-      return step("shiftRight", step("add", step("shiftRight", value, step("subtract", bits, one)), one), one);
-    };
-    b.kinds.learn(result, ["bigint"]);
-    step("subtract", value, step("shiftLeft", quotient(), bits), result);
-    return steps;
+      ...(signed
+        ? nearestQuotient(b, instr, value, bits, quotient)
+        : bigintArithmetic(b, instr, "shiftRight", [value, bits], quotient)),
+      ...bigintArithmetic(b, instr, "shiftLeft", [quotient, bits], multiple),
+      ...bigintArithmetic(b, instr, "subtract", [value, multiple], result),
+    ];
   };

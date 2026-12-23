@@ -409,7 +409,7 @@ const BUILTIN_ONLY = "ToPrimitive of an object whose method is a built-in, in a 
 const SOURCE_TEXT = {
   string: "ToString of a function: its source text, which the closure does not carry",
   default: "+ of a function: its source text, which the closure does not carry",
-  order: "ordering of a function: its source text, which the closure does not carry",
+  order: "ordering or ToBigInt of a function: its source text, which the closure does not carry",
 } as const;
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";

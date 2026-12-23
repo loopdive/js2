@@ -2,7 +2,9 @@
 //
 // #8502 — BigInt.asIntN and BigInt.asUintN on the Prepared path. The answers are node's, in a fresh realm.
 import { afterEach, describe, it, vi } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { BIGINT_ABORT } from "../src/ir/program/dynamic-bigint.js";
+import { acceptedOnPrepared as accepted } from "./helpers/prepared-accepted-cases.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -94,5 +96,58 @@ answer(function () { return BigInt.asIntN(8, 255n); });`,
   { valueOf: function () { throw new RangeError("own"); } }];
 for (var i = 0; i < values.length; i++) answer(function () { return BigInt(values[i]); });`,
     );
+  });
+});
+
+describe("#8502 — review: a `Symbol` of the program's own, and a function as the value", () => {
+  // A dynamic `+` would refuse such a program itself (#8037), so each answer is compared.
+  const OWN_SYMBOL = "(function () { var Symbol = 3; if (Symbol !== 3) throw 1; })();\n";
+  accepted([
+    [
+      "BigInt is a function",
+      `${OWN_SYMBOL}if (typeof BigInt !== "function") throw 1;`,
+      ['!== "function"', '!== "undefined"'],
+    ],
+    [
+      "BigInt converts primitives, called by name, through a value and in a function",
+      `${OWN_SYMBOL}var g = BigInt; function f(x) { return BigInt(x); }
+if (BigInt("5") !== 5n || BigInt(5) !== 5n || g("7") !== 7n || f(true) !== 1n || f(4n) !== 4n) throw 1;
+var caught = 0; try { f(1.5); } catch (e) { caught = 1; } if (caught !== 1) throw 1;`,
+      ["!== 7n", "!== 8n"],
+    ],
+    [
+      "with a `Symbol` of the script",
+      'var Symbol = 3; if (Symbol !== 3 || BigInt("5") !== 5n) throw 1;',
+      ["!== 5n", "!== 6n"],
+    ],
+    [
+      "beside a member of the program's own named asIntN",
+      `${OWN_SYMBOL}var own = { asIntN: function (bits, value) { return value; } }; if (own.asIntN(1, 5n) !== 5n) throw 1;`,
+      ["!== 5n", "!== 6n"],
+    ],
+  ]);
+
+  const caught = (call: string) => `try { ${call}; } catch (e) {}`;
+  const stops = (source: string, reason: string) => abortsAtRunTime(source, runnerOptions(), reason);
+
+  it("and stops by name at an object", async () => {
+    await stops(`${OWN_SYMBOL}var o = {}; ${caught("BigInt(o)")}`, BIGINT_ABORT.object);
+  });
+
+  it("a built-in function's text is no BigInt, a function's own conversion is asked", async () => {
+    await agrees(
+      `var out = "", f = function () {};
+[function () { return BigInt(Math.max); }, function () { return BigInt.asUintN(16, Math.max); }].forEach(function (g) {
+  try { out += g(); } catch (e) { out += e.name; }
+});
+f.valueOf = function () { return 7n; };
+out += BigInt(f) + BigInt.asUintN(2, f);`,
+    );
+  });
+
+  it("the text of the program's own functions is not known: a named abort, no wrong error", async () => {
+    const text = "ordering or ToBigInt of a function: its source text, which the closure does not carry";
+    for (const call of ["BigInt(f)", "BigInt.asUintN(16, f)"])
+      await stops(`var f = function () {}; ${caught(call)}`, text);
   });
 });

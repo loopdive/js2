@@ -121,7 +121,7 @@ describe("#7354 L0a — relational operators over the dynamic value", () => {
       await abortsAtRunTime(
         `${before}var f = function () {}; var r = ${comparison};`,
         runnerOptions(),
-        "ordering of a function: its source text, which the closure does not carry",
+        "ordering or ToBigInt of a function: its source text, which the closure does not carry",
       );
     },
   );

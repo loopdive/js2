@@ -19,7 +19,8 @@ import { F64 } from "./dynamic-value-types.js";
  * A receiver of OrdinaryToPrimitive with a hint (§7.1.1: `string` for ToString, `number` for ToNumber, `default` for
  * `+`). Without a symbol protocol, an ordinary object shares the numeric method order for default.
  * A custom method observes the exact hint. A function can also expose its source text, which ToNumber reads as NaN; the
- * relational operators ask with hint `number` too, but compare the text itself, so `order` is their function's variant.
+ * relational operators and ToBigInt ask with hint `number` too, but read the text itself, so `order` is their
+ * function's variant.
  */
 export type ToPrimitiveHint = "string" | "number" | "default" | "order";
 
