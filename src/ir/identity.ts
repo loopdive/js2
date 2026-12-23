@@ -1055,8 +1055,13 @@ class SourceInventoryBuilder {
       displayName,
       compilerOrigin ? compilerClassRole(compilerOrigin) : undefined,
     );
+    const { classValues } = this.options;
+    // A nested class whose members may be units of their own: none where classes are values, whose members are closures.
     const directNestedClass =
-      !topLevelDeclaration && inheritedTerminalOwnerId !== null && lexicalOwnerId === inheritedTerminalOwnerId;
+      !classValues &&
+      !topLevelDeclaration &&
+      inheritedTerminalOwnerId !== null &&
+      lexicalOwnerId === inheritedTerminalOwnerId;
     const anonymousFailure: IrPreparationFailure | undefined = isAnonymousTopLevel
       ? {
           kind: "unsupported",
@@ -1065,7 +1070,6 @@ class SourceInventoryBuilder {
           detail: `${displayName} is an anonymous class, which has no stable IR class identity`,
         }
       : undefined;
-    const { classValues } = this.options;
     const initializerUnit = (placement: ClassPlacement): IrUnitId | undefined => {
       if (!classValues || !topLevelDeclaration || !runsInitializer(node, placement)) return undefined;
       return this.addTerminalUnit(
@@ -1082,9 +1086,8 @@ class SourceInventoryBuilder {
     };
     const staticInitializer = initializerUnit("static");
     const instanceInitializer = initializerUnit("instance");
-    const fieldCallInventoryCandidate =
-      directNestedClass && !classValues && isNestedOrdinaryClassFieldCallInventoryCandidate(node);
-    const liftMethods = liftClassMethods(node, directNestedClass, classValues, fieldCallInventoryCandidate);
+    const fieldCallInventoryCandidate = directNestedClass && isNestedOrdinaryClassFieldCallInventoryCandidate(node);
+    const liftMethods = liftClassMethods(node, directNestedClass, fieldCallInventoryCandidate);
     const fieldCallTerminalMembers: IrNestedClassFieldCallTerminalCandidate[] = [];
     const deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[] = [];
     const definitionExpressions = classDefinitionExpressions(node).map((entry) => entry.expression);
@@ -1166,7 +1169,7 @@ class SourceInventoryBuilder {
       // ("no consistent exact class-implicit-constructor inventory owner").
       const staticCtorMethod = isStatic && ts.isConstructorDeclaration(functionalMember);
       if (ts.isConstructorDeclaration(functionalMember) && !staticCtorMethod) hasExecutableConstructor = true;
-      const promoteNestedMember = promoteClassMember(functionalMember, directNestedClass && !classValues, liftMethods);
+      const promoteNestedMember = promoteClassMember(functionalMember, directNestedClass, liftMethods);
 
       const unit =
         topLevelDeclaration || promoteNestedMember
