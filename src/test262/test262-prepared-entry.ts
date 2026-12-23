@@ -485,6 +485,8 @@ function joinLiteralDynamicCodeSources(
     othersReport(ast.diagnostics) === othersReport(without.diagnostics);
   return quiet ? compileGraph(graph, ast, added) : undefined;
 }
+/** The text of an `import()`, or of a string or comment that spells one. */
+const IMPORT_CALL = /\bimport\s*(?:\/\*[^]*?\*\/\s*)*\(/;
 function present(
   files: Record<string, string>,
   entryFile: string,
@@ -512,6 +514,13 @@ function present(
       "strict compilation does not rewrite source with define substitutions",
       "strict compilation preserves exact source text",
     );
+  // (#8844) What an `import()` loads is a Module: every supplied file but the entry, where one of them has an `import(`.
+  const suppliedNames = Object.keys(exactFiles);
+  const moduleFiles = new Set(
+    suppliedNames.some((name) => IMPORT_CALL.test(exactFiles[name]!))
+      ? suppliedNames.filter((name) => normalizeMultiFileName(name) !== normalizeMultiFileName(entryFile))
+      : [],
+  );
   const analyze = (graph: Record<string, string>) =>
     analyzeMultiSource(
       graph,
@@ -524,6 +533,7 @@ function present(
         jsDocIsComment: profile.target === "standalone",
         requireIsOrdinary: profile.target === "standalone",
         moduleGoal: options.moduleGoal,
+        moduleFiles,
         // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
         platform: options.platform ?? (profile.target === "standalone" ? "none" : undefined),
       },

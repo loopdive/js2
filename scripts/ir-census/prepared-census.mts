@@ -31,7 +31,11 @@ import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { discoverFixtureGraph, hasPinnedNamespaceSelfModuleImport } from "../test262-fixture-graph.mjs";
+import {
+  discoverFixtureGraph,
+  hasPinnedNamespaceSelfModuleImport,
+  loadedFixtureFiles,
+} from "../test262-fixture-graph.mjs";
 import { drainAndCaptureNativeStdout } from "../test262-native-drain.mjs";
 import { asyncRowVerdict } from "../test262-runtime-verdict.mjs";
 import { childLoop, errorText, runPool } from "./pool.mts";
@@ -76,15 +80,18 @@ function gapRow(tools: Toolchain, result: Awaited<ReturnType<Entry["compile"]>>,
 
 /** The compile the worker runs: a module with fixtures, or one that imports itself, as its whole static graph. */
 function compileAsWorker(tools: Toolchain, file: string, body: string, assembled: string, meta: Meta) {
-  const graph = discoverFixtureGraph(file, body, { test262Root: join(tools.tree, "test262") });
+  const roots = { test262Root: join(tools.tree, "test262") };
+  const graph = discoverFixtureGraph(file, body, roots);
+  const loaded = loadedFixtureFiles(file, body, roots);
   const ownGraph =
+    loaded !== undefined ||
     Object.keys(graph.fixtureFiles).length > 0 ||
     graph.requiresEntrySelfImportGraph === true ||
     hasPinnedNamespaceSelfModuleImport(graph.entryFile, body);
   if (!ownGraph) return tools.entry.compile(assembled, options(meta));
   const { fileName: _, ...graphOptions } = options(meta);
   return tools.entry.compileMulti(
-    { ...graph.fixtureFiles, [graph.entryFile]: assembled },
+    { ...graph.fixtureFiles, ...loaded, [graph.entryFile]: assembled },
     graph.entryFile,
     graphOptions,
   );

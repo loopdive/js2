@@ -148,6 +148,8 @@ import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { drainJobs } from "./dynamic-promise-jobs.js";
 import { asyncFunctionStart, asyncOutcome } from "./dynamic-async-functions.js";
+import { dynamicImport } from "./dynamic-import.js";
+import { IR_DYN_IMPORT } from "../../shared/contracts/dynamic-import-helper.js";
 import { IR_DYN_ASYNC_OUTCOME, IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
 import { GLOBAL_OBJECT_ID } from "./builtin-prototype-keys.js";
 import {
@@ -158,6 +160,7 @@ import {
   knownKinds,
   type AbortSite,
 } from "./dynamic-value-chains.js";
+import { BOOLEAN, I32, statementIf } from "./dynamic-value-types.js";
 import {
   NO_OBJECTS,
   KINDS_OF_TYPEOF,
@@ -255,6 +258,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
   [IR_DYN_ASYNC_OUTCOME, asyncOutcome],
+  [IR_DYN_IMPORT, dynamicImport],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
   [REFERENCE_KEY_HELPER, dynamicReferenceKey],
   [COPY_DATA_PROPERTIES_HELPER, dynamicCopyDataProperties],
@@ -650,18 +654,19 @@ interface SourceGlobal {
  * proven typed home) is stored as the carrier. JavaScript hoists such a `var` with the value `undefined`, so
  * its storage owner, the script's module-init, stores `undefined` before its first statement; nothing runs
  * before that, so the physical global's own default (a null externref, outside the admitted set) is never
- * read.
+ * read. (#8844) A module-init that may be called again stores it only where its flag in `evaluations` is still zero.
  */
 export function legalizeDynamicGlobals<Global extends SourceGlobal>(
   functions: readonly IrFunction[],
   globals: readonly Global[],
+  evaluations: ReadonlyMap<IrUnitId, IrGlobalRef> = new Map(),
 ): { readonly functions: readonly IrFunction[]; readonly globals: readonly Global[] } {
   const dynamic = globals.filter((global) => global.binding.type.kind === "dynamic");
   if (dynamic.length === 0) return { functions, globals };
   return {
     functions: functions.map((fn) => {
       const owned = dynamic.filter((global) => global.identity.storageOwnerUnitId === fn.unitId);
-      return owned.length === 0 ? fn : storeUndefinedFirst(fn, owned);
+      return owned.length === 0 ? fn : storeUndefinedFirst(fn, owned, evaluations.get(fn.unitId));
     }),
     globals: globals.map((global) =>
       dynamic.includes(global) ? { ...global, binding: { ...global.binding, type: CARRIER } } : global,
@@ -669,9 +674,14 @@ export function legalizeDynamicGlobals<Global extends SourceGlobal>(
   };
 }
 
-function storeUndefinedFirst(fn: IrFunction, globals: readonly SourceGlobal[]): IrFunction {
+function storeUndefinedFirst(
+  fn: IrFunction,
+  globals: readonly SourceGlobal[],
+  evaluation: IrGlobalRef | undefined,
+): IrFunction {
   const value = fn.valueCount as IrValueId;
-  const prologue: IrInstr[] = [
+  const [state, unstarted] = [value + 1, value + 2] as IrValueId[];
+  const stores: IrInstr[] = [
     {
       kind: "intrinsic",
       id: "js.value.undefined",
@@ -690,6 +700,14 @@ function storeUndefinedFirst(fn: IrFunction, globals: readonly SourceGlobal[]): 
       }),
     ),
   ];
+  const prologue: IrInstr[] = evaluation
+    ? [
+        { kind: "global.get", target: evaluation, result: state!, resultType: I32 },
+        { kind: "unary", op: "i32.eqz", rand: state!, result: unstarted!, resultType: BOOLEAN },
+        statementIf(unstarted!, stores),
+      ]
+    : stores;
   const [entry, ...rest] = fn.blocks;
-  return { ...fn, blocks: [{ ...entry!, instrs: [...prologue, ...entry!.instrs] }, ...rest], valueCount: value + 1 };
+  const valueCount = value + (evaluation ? 3 : 1);
+  return { ...fn, blocks: [{ ...entry!, instrs: [...prologue, ...entry!.instrs] }, ...rest], valueCount };
 }

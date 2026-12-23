@@ -3,7 +3,10 @@
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 
 export type IrModuleInitTarget = "host" | "standalone" | "wasi";
-/** `called`: startup never runs the init; its call site does, once per call (a literal eval's source, #7363). */
+/**
+ * `called`: startup never runs the init; its call site does, once per call (a literal eval's source, #7363; a module
+ * only an `import()` evaluates, #8844).
+ */
 export type IrModuleInitInvocationKind = "none" | "wasm-start" | "deferred-export" | "wasi-start-export" | "called";
 
 export interface IrModuleInitInvocationPolicy {
@@ -108,18 +111,28 @@ export interface IrModuleInitPlan {
    * for a declared function's or a realm global's name, answers the presence test.
    */
   readonly readsUnstoredKeys?: true;
+  /** (#8844) Only an `import()` evaluates the module: its init holds the evaluation's state, whatever its statements. */
+  readonly evaluatedByImport?: true;
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["restrictedGlobalConflict", "createdProperties", "declaredProperties", "readsUnstoredKeys"].filter((field) =>
-    Object.hasOwn(plan, field),
-  ),
+  ...[
+    "restrictedGlobalConflict",
+    "createdProperties",
+    "declaredProperties",
+    "readsUnstoredKeys",
+    "evaluatedByImport",
+  ].filter((field) => Object.hasOwn(plan, field)),
 ];
 
-/** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
+/**
+ * Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit, and
+ * (#8844) a module that an `import()` evaluates binds nothing of the realm's.
+ */
 export function bindsRealm(plan: IrModuleInitPlan): boolean {
+  if (plan.evaluatedByImport) return false;
   return (
     plan.invocation.kind !== "none" ||
     plan.executable ||
@@ -147,7 +160,12 @@ export function runsAtStartup(plan: IrModuleInitPlan): boolean {
 
 /** GlobalDeclarationInstantiation can throw even when there are no initializers. */
 export function hasStartupWork(
-  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict">,
+  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict" | "evaluatedByImport">,
 ): boolean {
-  return plan.evaluations.length > 0 || plan.liveSeeds.length > 0 || plan.restrictedGlobalConflict === true;
+  return (
+    plan.evaluations.length > 0 ||
+    plan.liveSeeds.length > 0 ||
+    plan.restrictedGlobalConflict === true ||
+    plan.evaluatedByImport === true
+  );
 }

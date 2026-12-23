@@ -314,7 +314,7 @@ export function scriptBlockFunctionHomes(
     readonly resolver: { readonly dynamicClosureSignature?: (expression: ts.FunctionLikeDeclaration) => unknown };
     readonly scriptVarProperties?: { readonly owns: OwnsVarProperty };
   },
-  globals: ReadonlyMap<ts.Declaration, FunctionValueGlobal>,
+  globals: ReadonlyMap<ts.Node, FunctionValueGlobal>,
 ): BlockFunctionHomes | undefined {
   const { blockFunctions } = contracts;
   // A script binding's home by its name: a script `var`'s, or F1b's for a top-level function.

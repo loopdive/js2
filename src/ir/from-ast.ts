@@ -265,6 +265,8 @@ import type {
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./numeric/remainder-fast-path.js";
 import { lowerModuleInitBody, type ModuleInitResolver } from "./modules/module-init-chunk-lowering.js";
+import { lowerDynamicImport, type DynamicImportResolver } from "./modules/dynamic-import-lowering.js";
+import { lowerImportMeta } from "./modules/import-meta.js";
 import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
 import { irTypeAssignable } from "./core/type-assignability.js";
 import { describeIrType } from "./describe-ir-type.js";
@@ -777,7 +779,12 @@ export type CodeStrictness = (code: ts.FunctionLikeDeclaration | ts.SourceFile) 
 };
 
 export interface IrFromAstResolver
-  extends PreparedAsyncFromAstResolver, ModuleInitResolver, ClassValueResolver, LiteralDynamicCodeResolver {
+  extends
+    PreparedAsyncFromAstResolver,
+    ModuleInitResolver,
+    DynamicImportResolver,
+    ClassValueResolver,
+    LiteralDynamicCodeResolver {
   /** Exact complete-source proof of a local closure's primordial call/apply member. */
   sourceClosureInvocation?(expression: ts.CallExpression): SourceClosureInvocationPlan | undefined;
   /** Exact higher-order parameter certified by the complete source invocation proof. */
@@ -5250,7 +5257,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     emitBindingReferenceError(cx.builder, expr.text, true);
     return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
   }
-  const environment = environmentRead(expr, cx);
+  const environment = environmentRead(expr, cx) ?? lowerImportMeta(expr, cx.builder, cx.resolver?.importMetaHome);
   if (environment !== undefined) return environment;
   if (ts.isIdentifier(expr)) {
     const read = classifyIdentifierRead(expr, cx);
@@ -7637,6 +7644,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   }
   const literalCode = lowerLiteralDynamicCodeSite(expr, cx, () => functionObjectLoweringHost(cx));
   if (literalCode !== undefined) return literalCode;
+  const loading = lowerDynamicImport(expr, cx, (operand) => lowerDynamicStoreOperand(operand, cx));
+  if (loading !== undefined) return loading;
   if (globalEval && !resolvesToSourceBinding(globalEval.evalIdentifier))
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: eval statement has no eval provider in ${cx.funcName}`);
   const preparedPromiseAll = tryLowerPreparedAsyncPromiseAll({

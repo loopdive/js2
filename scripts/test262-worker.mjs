@@ -40,7 +40,11 @@ import {
 import { poisonRecycleReason } from "./test262-poison-error.mjs";
 import { negativeCompileErrorMatches, negativeCompileSucceededVerdict } from "./negative-verdict.mjs";
 import { asyncRowVerdict, runtimeNegativeThrowAccepted } from "./test262-runtime-verdict.mjs";
-import { hasPinnedEntryValueSelfImport, hasPinnedNamespaceSelfModuleImport } from "./test262-fixture-graph.mjs";
+import {
+  hasPinnedEntryValueSelfImport,
+  hasPinnedNamespaceSelfModuleImport,
+  loadedFixtureFiles,
+} from "./test262-fixture-graph.mjs";
 // (#3613) ONE reader of a thrown value, shared with tests/test262-runner.ts.
 import { readThrownValue, safeStringifyThrown } from "./lib/wasm-exn-render.mjs";
 import {
@@ -2095,7 +2099,13 @@ process.on("message", async (msg) => {
     fixtureFiles: msg.fixtureFiles,
     source,
   });
-  const fixtureGraph = staticFixtureGraph || selfNamespaceGraph || entrySelfImportGraph;
+  // (#8844) The Prepared path evaluates a module when an `import()` loads it, so its graph holds those fixtures too.
+  const loadedFixtures =
+    prepared && originalHarness && !isNegative && typeof msg.entryFile === "string"
+      ? loadedFixtureFiles(msg.entryFile.slice(2), source)
+      : undefined;
+  const fixtureGraph =
+    staticFixtureGraph || selfNamespaceGraph || entrySelfImportGraph || loadedFixtures !== undefined;
   const compileStart = performance.now();
 
   // #3492/#3509/#3494 — Dynamic fixture discovery is transport metadata, not
@@ -2103,7 +2113,7 @@ process.on("message", async (msg) => {
   // module outside the compiled graph settles as a rejected Promise at runtime
   // (#3494). A blanket graph guard false-failed syntax-valid tests whose arrow
   // was never invoked. No dynamic fixture is promoted to a static compileMulti
-  // edge here.
+  // edge here; on the Prepared path (`loadedFixtures`) it is a module of its own, which only its import() evaluates.
 
   // (#5353) The parent computes the PATH-or-`features:` gate (it is the side
   // that knows both) and this worker double-checks the two conditions it owns:
@@ -2158,7 +2168,7 @@ process.on("message", async (msg) => {
       target,
       msg.inferModuleStrictArguments,
       originalHarness,
-      msg.fixtureFiles,
+      loadedFixtures ? { ...msg.fixtureFiles, ...loadedFixtures } : msg.fixtureFiles,
       msg.entryFile,
       fixtureGraph,
       isNegative,

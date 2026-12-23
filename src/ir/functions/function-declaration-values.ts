@@ -38,6 +38,14 @@ import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from 
 import { IrUnsupportedError } from "../outcomes.js";
 import { emitFunctionObjectInit, type FunctionObjectName } from "./function-object-lowering.js";
 import { isSyncGeneratorDeclaration } from "../async/generator-selection.js";
+import type { DynamicImports } from "../modules/dynamic-imports.js";
+import {
+  isEvaluationHome,
+  isModuleStateDeclaration,
+  moduleStateDeclarations,
+  moduleStateName,
+  type ModuleStateDeclaration,
+} from "../modules/module-state-homes.js";
 import { materializesStableArguments } from "../analysis/ast-scope.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "../program/startup.js";
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "../planning-identity.js";
@@ -110,9 +118,15 @@ export function exportsAsValue(
 /**
  * (#7840) A top-level declaration whose binding holds its value in a home: a function declaration read as a value, or
  * a class declaration, or (#8093) an `export default <expression>` another module reads, whose binding is `*default*`,
- * or (#8162) a module whose namespace is read as an object (`module-namespace-objects.ts`).
+ * or (#8162) a module whose namespace is read as an object (`module-namespace-objects.ts`), or (#8844) what declares
+ * another object the module-init keeps for its module (`module-state-homes.ts`).
  */
-export type ValueDeclaration = ts.FunctionDeclaration | ts.ClassDeclaration | ts.ExportAssignment | ts.SourceFile;
+export type ValueDeclaration =
+  | ts.FunctionDeclaration
+  | ts.ClassDeclaration
+  | ts.ExportAssignment
+  | ts.SourceFile
+  | ModuleStateDeclaration;
 
 /** (#7840) A named top-level class declaration with code: its binding holds its constructor's function object. */
 export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclaration {
@@ -125,6 +139,7 @@ export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclarat
  * one, which no source name can spell.
  */
 export function valueBindingName(declaration: ValueDeclaration): string {
+  if (isModuleStateDeclaration(declaration)) return moduleStateName(declaration);
   return ts.isSourceFile(declaration) ? "*namespace*" : (declaration.name?.text ?? "*default*");
 }
 
@@ -158,6 +173,7 @@ export function declarationsReadAsValues(
   moduleExports: ModuleExports,
   supportsModuleHome: (declaration: ts.FunctionDeclaration) => boolean,
   exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean,
+  dynamicImports: DynamicImports,
 ): readonly ValueDeclaration[] {
   const multiple = startupSources.length > 1;
   const modules = startupSources.every(ts.isExternalModule);
@@ -170,7 +186,7 @@ export function declarationsReadAsValues(
     !hasSecondDeclaration(checker, declaration);
   const owners = multiple ? startupSources.filter(moduleExports.initializesBeforeItsReaders) : startupSources;
   if (owners.length === 0) return [];
-  const read = new Set<ts.Declaration>();
+  const read = new Set<ts.Declaration>(dynamicImports.loaded);
   const called = new Set<ts.Declaration>();
   const calledByName = new Set<ts.Declaration>();
   const exported = new Set<ts.Declaration>();
@@ -204,7 +220,8 @@ export function declarationsReadAsValues(
     ts.forEachChild(node, (child) => visit(child, startup));
   };
   // A Script's certified dynamic sources share its bindings: their calls of a name can need its receiver binding.
-  for (const file of modules ? startupSources : sourceFiles) visit(file, startupSources.includes(file));
+  for (const file of modules ? startupSources : sourceFiles)
+    visit(file, startupSources.includes(file) || dynamicImports.deferred.has(file));
   // The set grows while it is walked: an exported namespace is read as an object too.
   for (const module of read)
     if (ts.isSourceFile(module))
@@ -218,7 +235,7 @@ export function declarationsReadAsValues(
   // one: a class has no direct call, and its value's [[Call]] throws.
   return owners.flatMap((source) => [
     ...source.statements.filter(
-      (statement): statement is Exclude<ValueDeclaration, ts.SourceFile> =>
+      (statement): statement is Extract<ValueDeclaration, ts.Statement> =>
         (isClassValueDeclaration(statement) && (read.has(statement) || called.has(statement))) ||
         (modules && isModuleInitDefaultExport(statement) && (read.has(statement) || suspendsAtAwait(statement))) ||
         (ts.isFunctionDeclaration(statement) &&
@@ -233,6 +250,7 @@ export function declarationsReadAsValues(
             (exported.has(statement) && exportedAsValue(statement)))),
     ),
     ...(read.has(source) ? [source] : []),
+    ...moduleStateDeclarations(source, dynamicImports),
   ]);
 }
 
@@ -281,7 +299,10 @@ export function declarationValueBindings(
       mutable: !lexical,
       initialization: lexical ? ("tdz" as const) : ("undefined-at-instantiation" as const),
       globalBindingId: irModuleGlobalBindingId(sourceId, ordinal),
-      tdzBindingId: ts.isExportAssignment(declaration) ? irModuleTdzGlobalBindingId(sourceId, ordinal) : null,
+      tdzBindingId:
+        ts.isExportAssignment(declaration) || isEvaluationHome(declaration)
+          ? irModuleTdzGlobalBindingId(sourceId, ordinal)
+          : null,
       start: declaration.getStart(sourceFile),
       end: declaration.end,
     });
@@ -398,7 +419,7 @@ export function declarationValues(
         throw new IrUnsupportedError(
           "type-resolution-unsupported",
           "build",
-          "the namespace object of a module that runs no top-level code (#8162)",
+          `the ${name} object of a module that runs no top-level code (#8162)`,
         );
       const global = moduleInitDynamicHome(plan.unitId, plan.sourceId, binding.globalBindingId!, name, {
         type: irDynamic(ts.isClassDeclaration(declaration) ? JS_TAG_IDS.Function : undefined),

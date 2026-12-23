@@ -145,8 +145,12 @@ export function irOwnedScriptVarHome(
   };
 }
 
-/** Exclude forwarding until the public ABI can join imports and re-exports to their source-owned homes (#7685 b). */
+/**
+ * Exclude forwarding until the public ABI can join imports and re-exports to their source-owned homes (#7685 b). (#8844)
+ * A Script exports nothing: only an `import()` of it reaches a module's bindings.
+ */
 function entryExportsOnlyLocalBindings(checker: ts.TypeChecker, entry: ts.SourceFile): boolean {
+  if (!ts.isExternalModule(entry)) return true;
   const module = checker.getSymbolAtLocation(entry);
   if (!module) return false;
   try {

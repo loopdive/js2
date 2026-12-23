@@ -45,7 +45,7 @@ export function prepareSourceGlobals(
   identity: ReturnType<typeof buildIrPlanningIdentityContext>,
   moduleResolver: ReturnType<typeof makeIrIdentityModuleBindingResolver>,
   globalById: Map<string, IrProgramSourcePreparation["globals"][number]>,
-  globalByDeclaration: Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>,
+  globalByDeclaration: Map<ts.Node, IrProgramSourcePreparation["globals"][number]>,
   diagnostic: IrPlanningDiagnosticOwner,
   ownsScriptVarProperty: ((node: ts.Node) => boolean) | undefined,
 ): void {
@@ -86,7 +86,7 @@ export function prepareSourceGlobals(
 export function prepareDeclarationValueGlobals(
   values: readonly DeclarationValue[],
   globalById: Map<string, IrProgramSourcePreparation["globals"][number]>,
-  globalByDeclaration: Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>,
+  globalByDeclaration: Map<ts.Node, IrProgramSourcePreparation["globals"][number]>,
 ): void {
   for (const value of values) {
     globalById.set(value.home.globalRef.binding.bindingId, value.global);

@@ -18,3 +18,15 @@ export function parseUserSource(...args: Parameters<typeof ts.createSourceFile>)
     Object.assign(source, { statements: ts.setTextRange(ts.factory.createNodeArray(statements), source.statements) });
   return source;
 }
+
+/** (#8844) `options` for a file that is a Module whatever it contains, as `moduleDetection: "force"` parses every file. */
+export function asModule(options: ts.ScriptTarget | ts.CreateSourceFileOptions): ts.CreateSourceFileOptions {
+  return {
+    ...(typeof options === "object" ? options : { languageVersion: options }),
+    setExternalModuleIndicator: (file) => {
+      // TypeScript's own field, which `ts.isExternalModule` reads: a node with the module syntax, or `true`.
+      const source = file as ts.SourceFile & { externalModuleIndicator?: ts.Node | true };
+      source.externalModuleIndicator ??= true;
+    },
+  };
+}

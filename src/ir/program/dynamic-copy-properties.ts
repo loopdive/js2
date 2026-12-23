@@ -148,7 +148,7 @@ interface Walk {
  * The walk: `source`'s own `keys` once, in order, and `store` for each enumerable one that is none of `excluded`. A
  * string needs no String object: its enumerable own properties are its code units.
  */
-function copyOwnEnumerable(
+export function copyOwnEnumerable(
   b: ObjectStaticBuilders,
   instr: Call,
   source: IrValueId,

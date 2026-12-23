@@ -35,6 +35,8 @@ import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { makeModuleInitSynthetic } from "../modules/module-init.js";
 import { moduleNamespaceObject } from "../modules/module-namespace-objects.js";
+import type { DynamicImports } from "../modules/dynamic-imports.js";
+import { moduleStateResolver } from "../modules/module-state-resolver.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import {
   bigIntOperandOption,
@@ -90,12 +92,14 @@ export interface SourceUnitLowering {
     readonly binding: ModuleBindingGlobal;
     readonly identity: IrModuleBindingIdentity | FunctionValueGlobal["identity"];
   }[];
-  readonly globalByDeclaration: ReadonlyMap<ts.Declaration, SourceUnitLowering["globals"][number]>;
+  readonly globalByDeclaration: ReadonlyMap<ts.Node, SourceUnitLowering["globals"][number]>;
   readonly postStartupUnits: ReadonlySet<IrUnitId>;
   /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
   /** The program's export resolution (`createModuleExports`). */
   readonly moduleExports: ModuleExports;
+  /** (#8844) The program's `import()`s and the modules they load. */
+  readonly dynamicImports: DynamicImports;
   readonly exportedUnits: ReadonlySet<IrUnitId>;
   readonly closureInvocations: ReadonlyMap<ts.CallExpression, SourceClosureInvocationPlan>;
   readonly closureCallableParameters: ReadonlySet<ts.Node | undefined>;
@@ -136,11 +140,19 @@ type LoweredSourceUnit = {
   readonly functions: readonly IrFunction[];
 };
 
-/** (#8722) The sources that run code at startup, in order, without the texts an `eval` or a `Function` call runs. */
-const startupSourcesOf = ({ identity, literalCode }: SourceUnitLowering): readonly ts.SourceFile[] =>
+/**
+ * (#8722) The sources that run code at startup, in order, without the texts an `eval` or a `Function` call runs and
+ * (#8844) the modules only an `import()` evaluates.
+ */
+const startupSourcesOf = ({ identity, literalCode, dynamicImports }: SourceUnitLowering): readonly ts.SourceFile[] =>
   identity.inventory.sources
     .map(({ id }) => identity.sourceFileBySourceId.get(id)!)
-    .filter((source) => identity.moduleInitUnitIdBySourceFile.has(source) && !literalCode.sources.has(source));
+    .filter(
+      (source) =>
+        identity.moduleInitUnitIdBySourceFile.has(source) &&
+        !literalCode.sources.has(source) &&
+        !dynamicImports.deferred.has(source),
+    );
 
 /** `unit`'s body lowered from its AST, and its functions legalized. */
 export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit): LoweredSourceUnit {
@@ -251,6 +263,7 @@ function lowerUnitOnce(
         const global = lowering.globalByDeclaration.get(declaration);
         return global && unitBinding(global);
       }),
+    ...moduleStateResolver(lowering, source, unitBinding),
     isLexicalEvalBlockFunction: (fn) =>
       lowering.literalCode.lexicalBlockEvalSources.has(fn.getSourceFile()) ||
       lowering.literalCode.publishingEvalSources.has(fn.getSourceFile()),

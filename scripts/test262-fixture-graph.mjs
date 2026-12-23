@@ -290,3 +290,40 @@ export function discoverFixtureGraph(testPath, entrySource, { test262Root = TEST
       : {}),
   };
 }
+
+/** Every quoted `_FIXTURE.js` specifier of a source with an `import(`: `import(name)` may be given any of them. */
+function loadableFixtureSpecifiers(masked) {
+  return IMPORT_CALL.test(masked)
+    ? [...masked.matchAll(/(['"])(\.\.?\/[^'"]*_FIXTURE\.js)\1/g)].map((match) => match[2])
+    : [];
+}
+
+const IMPORT_CALL = /\bimport\s*\(/;
+
+/**
+ * (#8844) The fixtures an `import()` of the entry or of one of its fixtures may load, and those that these import: the
+ * graph of the Prepared path, which evaluates such a module when it is imported. One that does not exist is left out;
+ * its import rejects at run time. Undefined for a program without an `import()`.
+ */
+export function loadedFixtureFiles(testPath, entrySource, { test262Root = TEST262_ROOT } = {}) {
+  const testRoot = resolve(test262Root, "test");
+  const loaded = {};
+  const passed = new Set();
+  let importsAtRunTime = false;
+  const visit = (importerPath, source, importerIsLoaded) => {
+    const masked = maskCommentsAndTemplates(source);
+    importsAtRunTime ||= IMPORT_CALL.test(masked);
+    const loadable = new Set(loadableFixtureSpecifiers(masked));
+    for (const specifier of new Set([...loadable, ...staticFixtureSpecifiers(source)])) {
+      const { absolute, fixturePath, exists } = resolveFixture(testRoot, importerPath, specifier, false);
+      const isLoaded = importerIsLoaded || loadable.has(specifier);
+      if (!exists || Object.hasOwn(loaded, `./${fixturePath}`) || (!isLoaded && passed.has(fixturePath))) continue;
+      const text = fs.readFileSync(absolute, "utf8");
+      if (isLoaded) loaded[`./${fixturePath}`] = text;
+      else passed.add(fixturePath);
+      visit(fixturePath, text, isLoaded);
+    }
+  };
+  visit(normalizeTestPath(testPath), entrySource, false);
+  return importsAtRunTime ? loaded : undefined;
+}

@@ -19,7 +19,7 @@ import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
 import { isSyncGeneratorFunction } from "../async/generator-selection.js";
-import { promiseSyntaxFamilies } from "./promise-syntax-families.js";
+import { syntaxRealmFamilies } from "./syntax-realm-families.js";
 import {
   isNonReferenceName,
   isPlainAssignmentTarget,
@@ -568,7 +568,7 @@ export function programObjects(
     if (written !== undefined) realmFamilies.add(written);
     if (readsGlobalFunction(node, globals.isPristineGlobal)) realmFamilies.add("globalFunction");
     if (lane.generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
-    if (lane.generatorObjects) promiseSyntaxFamilies(node).forEach((family) => realmFamilies.add(family));
+    if (lane.generatorObjects) syntaxRealmFamilies(node).forEach((family) => realmFamilies.add(family));
     delegatesYield ||= lane.generatorObjects === true && isSyncDelegation(node);
     const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
     derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;

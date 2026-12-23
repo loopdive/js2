@@ -17,7 +17,7 @@ import { bindRequireResultsAsVariables } from "./ordinary-require.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
-import { parseUserSource } from "./parse-user-source.js";
+import { asModule, parseUserSource } from "./parse-user-source.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
 // This module no longer probes `typeof window` / `typeof process` directly
@@ -488,6 +488,8 @@ export interface AnalyzeOptions {
    * Only consumed by `analyzeMultiSource`.
    */
   moduleGoal?: boolean;
+  /** (#8844) The files of a multi-file graph with the Module goal whatever they contain: an `import()` loads them. */
+  moduleFiles?: ReadonlySet<string>;
 }
 
 /**
@@ -1182,6 +1184,7 @@ export function analyzeMultiSource(
   const normalizedEntry = normalizeMultiFileName(entryFile);
   const rootNames = Array.from(normalizedFiles.keys());
 
+  const moduleFiles = new Set([...(analyzeOptions?.moduleFiles ?? [])].map(normalizeMultiFileName));
   const bareSpecifierLookup = buildBareSpecifierLookup(normalizedFiles, specifierMap);
   const projectResolutionLookup = buildProjectModuleResolutionLookup(projectResolutions);
 
@@ -1191,7 +1194,8 @@ export function analyzeMultiSource(
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
-        return parseUserSource(name, userContent, languageVersion, true, multiFileScriptKind(name));
+        const goal = moduleFiles.has(name) ? asModule(languageVersion) : languageVersion;
+        return parseUserSource(name, userContent, goal, true, multiFileScriptKind(name));
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;

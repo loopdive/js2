@@ -171,6 +171,8 @@ export interface BuildIrUnitInventoryOptions {
    * closure of the code that evaluates the class (`class-values.ts`).
    */
   readonly nestedClassMemberClosures?: boolean;
+  /** (#8844) The sources with a module-init whatever their statements: an `import()` evaluates them. */
+  readonly evaluatedByImport?: ReadonlySet<ts.SourceFile>;
   /** Pre-transform ordinal anchors for same-span retained source units. */
   readonly canonicalUnitOrdinalAt?: (
     sourceFile: ts.SourceFile,
@@ -748,7 +750,11 @@ class SourceInventoryBuilder {
       }
     }
 
-    const anchor = modulePopulation[0] ?? firstStaticInitialization ?? moduleInitExportAssignment(this.sourceFile);
+    const anchor =
+      modulePopulation[0] ??
+      firstStaticInitialization ??
+      moduleInitExportAssignment(this.sourceFile) ??
+      (this.options.evaluatedByImport?.has(this.sourceFile) ? this.sourceFile.endOfFileToken : undefined);
     if (anchor) {
       const terminal = this.addTerminalUnit(
         "module-init",

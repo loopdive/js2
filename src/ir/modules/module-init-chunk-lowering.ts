@@ -29,6 +29,8 @@ import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
+import { emitImportMeta } from "./import-meta.js";
+import { emitModuleEvaluation, type ModuleEvaluation } from "./module-evaluation.js";
 import { emitModuleNamespaceObject, type ModuleNamespaceObject } from "./module-namespace-objects.js";
 import { switchCompletion } from "../eval/switch-completion.js";
 import { irDynamic, type IrFuncRef, type IrValueId } from "../nodes.js";
@@ -49,6 +51,10 @@ export interface ModuleInitResolver {
   moduleInitFunctionValues?(): readonly FunctionDeclarationValue[];
   /** (#8162) The module's namespace object, if some code reads it. */
   moduleInitNamespaceObject?(): ModuleNamespaceObject | undefined;
+  /** (#8844) The module's one evaluation, if some `import()` can reach the module. */
+  moduleEvaluation?(): ModuleEvaluation | undefined;
+  /** (#8844) The module's `import.meta` object's home, if its code reads the object. */
+  importMetaHome?(): ModuleBindingGlobal | undefined;
   /** (#7557) The realm may hold built-ins the program calls through values: install the realm's caller. */
   realmBuiltinCaller?(): boolean;
   /** (#8071) The program may enqueue promise jobs, which run when its startup ends. */
@@ -97,7 +103,7 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
   if (!lowerCompletion) {
     runningJobs(cx, () => {
       const awaiting = statements.findIndex(suspendsAtAwait);
-      if (awaiting < 0) return void lowerModuleInitStatements(statements, cx, lowerStatement);
+      if (awaiting < 0) return void evaluatingOnce(cx, () => lowerModuleInitStatements(statements, cx, lowerStatement));
       lowerModuleInitStatements(statements.slice(0, awaiting), cx, lowerStatement);
       return startCoroutine(statements.slice(awaiting), cx);
     });
@@ -119,6 +125,13 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
     throw new IrInvariantError("selection-preparation-mismatch", "build", "eval source lost its final expression");
   lowerModuleInitStatements(statements, cx, lowerStatement);
   return [cx.builder.emitDynUndefined()];
+}
+
+/** (#8844) `evaluate`, or the module's one evaluation of it where some `import()` can ask for that. */
+function evaluatingOnce({ builder, resolver }: ModuleInitChunkHost, evaluate: () => void): void {
+  const evaluation = resolver?.moduleEvaluation?.();
+  if (evaluation) emitModuleEvaluation(builder, evaluation, evaluate);
+  else evaluate();
 }
 
 /**
@@ -153,6 +166,8 @@ function lowerModuleInitStatements<C extends ModuleInitChunkHost>(
   emitFunctionDeclarationValues(cx, cx.resolver?.moduleInitFunctionValues?.() ?? []);
   const namespace = cx.resolver?.moduleInitNamespaceObject?.();
   if (namespace) emitModuleNamespaceObject(cx, namespace);
+  const importMeta = cx.resolver?.importMetaHome?.();
+  if (importMeta) emitImportMeta(cx.builder, importMeta);
   if (cx.resolver?.realmBuiltinCaller?.() === true) emitRealmBuiltinCaller(cx);
   const chunks = planModuleInitChunks(statements.map((node) => ({ node })));
   if (chunks.length <= 1) {

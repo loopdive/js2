@@ -3280,6 +3280,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/dynamic-import-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/async-function-helper.ts",
       "state": "clean",
       "layer": "foundation"
@@ -14799,6 +14804,54 @@
       "nextBoundary": "Pure TypeScript-AST export-graph resolver (ResolveExport over the program's source files, #8093/#8164); depends only on ts-api. Move with the frontend inventory when it is split from ir-core."
     },
     {
+      "path": "src/ir/modules/dynamic-imports.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8844",
+      "nextBoundary": "The closed graph of import(): what each call may load and which modules only such a call evaluates (#8844). Move with module-init-chunk-lowering.ts when the frontend is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/dynamic-import-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8844",
+      "nextBoundary": "Lowers import() to one runtime helper call with a loader closure (#8844). Move with module-init-chunk-lowering.ts when the frontend is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/import-meta.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8844",
+      "nextBoundary": "Emits and reads a module's import.meta object (#8844). Move with module-init-chunk-lowering.ts when the frontend is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/module-evaluation.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8844",
+      "nextBoundary": "Emits a module-init as the module's one evaluation, with its state and cached error (#8844). Move with module-init-chunk-lowering.ts when the frontend is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/module-state-homes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8844",
+      "nextBoundary": "TypeScript-AST declarations of a module's evaluation state and import.meta object (#8844). Move with module-init-chunk-lowering.ts when the frontend is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/module-state-resolver.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8844",
+      "nextBoundary": "The lowering plan's answers to the import(), module evaluation and import.meta lowerings (#8844). Move with module-init-chunk-lowering.ts when the frontend is split from ir-core."
+    },
+    {
       "path": "src/ir/modules/module-namespace-objects.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20567,12 +20620,12 @@
       "nextBoundary": "Recognizes a primordial iterator key in a TypeScript member expression and emits the native key operand. Move the source recognition with the frontend and retain symbolic key lowering in IR."
     },
     {
-      "path": "src/ir/objects/promise-syntax-families.ts",
+      "path": "src/ir/objects/syntax-realm-families.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
-      "owner": "7354",
-      "nextBoundary": "The checker-and-source predicate whether a Prepared program's objects are plain (#7354 O2): which literals and member writes could change ToPrimitive or a built-in prototype; moves with source-dynamic-contracts.ts under frontend/ts."
+      "owner": "8844",
+      "nextBoundary": "Names the realm families a syntax form needs (#8333, #8722, #8844); moves with source-plain-objects.ts under frontend/ts."
     },
     {
       "path": "src/ir/objects/source-plain-objects.ts",
@@ -21204,6 +21257,11 @@
     },
     {
       "path": "src/ir/program/dynamic-promise-finally.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-import.ts",
       "state": "clean",
       "layer": "ir-program"
     },

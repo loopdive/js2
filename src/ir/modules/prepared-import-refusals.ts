@@ -22,6 +22,8 @@
  * - A namespace member call (`ns.f()`) with no direct-call plan.
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
  *   export with none, or whose exports the reader may read before the exporting module has run, as above.
+ * - (#8844) An `import()` of a module this path cannot evaluate at that time (`unloadableModule`), and a read of a member
+ *   of `import.meta` that Node defines.
  */
 import { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
@@ -29,6 +31,9 @@ import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isResolvedBinding, type ExportResolution, type ModuleExports } from "./module-export-resolution.js";
+import type { DynamicImports } from "./dynamic-imports.js";
+import { hostImportMetaMember } from "./import-meta.js";
+import { importMetaDeclaration, isImportMeta } from "./module-state-homes.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
 
@@ -45,10 +50,11 @@ interface ImportRefusalInput {
     "inventory" | "sourceIdBySourceFile" | "moduleInitUnitIdBySourceFile" | "unitIdByDeclaration" | "terminalByUnitId"
   >;
   readonly moduleExports: ModuleExports;
+  readonly dynamicImports: DynamicImports;
   /** Each source's Prepared module-init statements. */
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
   /** The home each binding's declaration has, which a read lowers to. */
-  readonly globalByDeclaration: ReadonlyMap<ts.Declaration, unknown>;
+  readonly globalByDeclaration: ReadonlyMap<ts.Node, unknown>;
   /** The planned direct calls. */
   readonly directCalls: ReadonlyMap<ts.CallExpression, unknown>;
 }
@@ -169,6 +175,29 @@ function refuseUnlinkedName(input: RefusalContext, node: ts.Node): void {
     );
 }
 
+/**
+ * (#8844) Why the `import()` `call` of `module` is not lowered, if it is not. A guarded evaluation waits for no `await`,
+ * and gives the modules of a cycle, which fail together (§16.2.1.6.1.3 step 9.a), one state each. A Script's own text
+ * would be a second, Module, source; a computed specifier that names it rejects when it runs.
+ */
+function unloadableModule(input: RefusalContext, call: ts.CallExpression, module: ts.SourceFile): string | undefined {
+  if (!ts.isExternalModule(module))
+    return ts.isStringLiteralLike(call.arguments[0]!) ? "import() of a source that is compiled as a Script" : undefined;
+  const { moduleExports, dynamicImports } = input;
+  if ([...dynamicImports.evaluated].some(moduleExports.mayRunBeforeItsImports))
+    return "import() of a module on an import cycle, or that imports one";
+  return module.statements.some(suspendsAtAwait) ? "import() of a module that awaits" : undefined;
+}
+
+/** (#8844) Refuse a read of a member of `import.meta` that Node's host defines and this one does not. */
+function refuseHostImportMeta(input: RefusalContext, meta: ts.MetaProperty): void {
+  const member = hostImportMetaMember(meta);
+  if (member !== undefined) refuse(input, meta, `import.meta.${member}: a compiled module has no file`);
+  const home = importMetaDeclaration(meta.getSourceFile());
+  if (!home || !input.globalByDeclaration.has(home))
+    refuse(input, meta, "import.meta in a module on an import cycle, or that one imports");
+}
+
 /** Refuse what the module comment lists, owned by the unit that holds the refused code (`refuse`). */
 export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrPlanningDiagnosticOwner): void {
   const input: RefusalContext = { ...plan, diagnostic };
@@ -186,6 +215,25 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     )
       refuse(input, node, `${name} is read in code that may run before its export is initialized (an import cycle)`);
   };
+  /** `node` answers `module`'s namespace object, which reads every export's home. */
+  const readsNamespace = (node: ts.Expression, module: ts.SourceFile): void => {
+    readsHome(node, module);
+    const names = moduleExports.exportedNames(module);
+    // [[OwnPropertyKeys]] lists the exports in code unit order; the ordinary object lists its indices first.
+    if (names.length > 1 && names.some((name) => /^\d+$/.test(name)))
+      refuse(input, node, `${node.getText()} is the namespace of a module that exports an index`);
+    for (const name of names) {
+      const exported = moduleExports.resolve(module, name);
+      if (!isResolvedBinding(exported)) refuse(input, node, `export ${name} resolves to no binding (${exported})`);
+      readsHome(node, exported);
+    }
+  };
+  for (const [call, targets] of input.dynamicImports.targets)
+    for (const { module } of targets) {
+      const unloadable = unloadableModule(input, call, module);
+      if (unloadable !== undefined) refuse(input, call, unloadable);
+      if (ts.isExternalModule(module)) readsNamespace(call, module);
+    }
   const evaluated = new Set([...input.moduleInitStatements.values()].flat());
   /** `ns` other than as `ns.name`'s object, or as the expression of an `export default` the module-init leaves out. */
   const namespaceValue = (node: ts.Identifier, namespace: ts.NamespaceImport): void => {
@@ -193,16 +241,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     const unevaluated = ts.isExportAssignment(parent) && !evaluated.has(parent);
     const module = moduleExports.moduleOf(namespace.parent.parent.moduleSpecifier);
     if (!module || unevaluated || !moduleExports.readsNamespaceObject(node)) return;
-    readsHome(node, module);
-    const names = moduleExports.exportedNames(module);
-    // [[OwnPropertyKeys]] lists the exports in code unit order; the ordinary object lists its indices first.
-    if (names.length > 1 && names.some((name) => /^\d+$/.test(name)))
-      refuse(input, node, `${node.text} is the namespace of a module that exports an index`);
-    for (const name of names) {
-      const exported = moduleExports.resolve(module, name);
-      if (!isResolvedBinding(exported)) refuse(input, node, `export ${name} resolves to no binding (${exported})`);
-      readsHome(node, exported);
-    }
+    readsNamespace(node, module);
   };
   const visitIdentifier = (node: ts.Identifier): void => {
     if (!isValueReference(node) || ts.isExportSpecifier(node.parent)) return;
@@ -236,6 +275,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const visit = (node: ts.Node): void => {
     refuseUnlinkedName(input, node);
     if (ts.isIdentifier(node)) visitIdentifier(node);
+    else if (isImportMeta(node)) refuseHostImportMeta(input, node);
     else if (ts.isPropertyAccessExpression(node)) {
       const member = moduleExports.namespaceMember(node);
       if (member) visitNamespaceMember(node, member);

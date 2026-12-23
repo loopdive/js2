@@ -44,6 +44,8 @@ import { buildIrUnitTypeMap } from "../propagate.js";
 import { buildIrModuleInitPlan } from "../modules/module-init-plan.js";
 import { preparedModuleInitPopulations } from "../modules/module-init.js";
 import { createModuleExports } from "../modules/module-export-resolution.js";
+import { programDynamicImports } from "../modules/dynamic-imports.js";
+import { evaluationFlags } from "../modules/module-evaluation.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
@@ -1300,11 +1302,13 @@ function finishSourceMapCatalog(
 function sourceInventoryOptions(
   input: IrProgramSourceInput,
   siteDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>,
+  evaluatedByImport: ReadonlySet<ts.SourceFile>,
 ): BuildIrUnitInventoryOptions {
   return {
     ...input.inventoryOptions,
     entrySource: input.entrySource,
     checker: input.checker,
+    evaluatedByImport,
     nestedClassMemberClosures: createsFunctionObjects(input.policy),
     resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
   };
@@ -1319,7 +1323,9 @@ export function prepareIrProgramSources(
   const nativeStringValues = selectNativeStringValueProjection(input);
   const nativeStringOutput = selectNativeStringOutputProjection(input);
   const code = programLiteralDynamicCode(input);
-  const inventory = buildIrUnitInventory(input.sourceFiles, sourceInventoryOptions(input, code.dependencies));
+  const dynamicImports = programDynamicImports(input);
+  const inventoryOptions = sourceInventoryOptions(input, code.dependencies, dynamicImports.deferred);
+  const inventory = buildIrUnitInventory(input.sourceFiles, inventoryOptions);
   if (sourceMapRequest !== undefined) sourceMapPreflightScannerTree(inventory);
   const identity = buildIrPlanningIdentityContext(inventory);
   const sourceFiles = inventory.sources.map((source) => identity.sourceFileBySourceId.get(source.id)!);
@@ -1340,7 +1346,7 @@ export function prepareIrProgramSources(
   const functions: IrFunction[] = [];
   const derivedUnits: ProgramAbiDerivedUnitRecord[] = [];
   const globalById = new Map<string, IrProgramSourcePreparation["globals"][number]>();
-  const globalByDeclaration = new Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>();
+  const globalByDeclaration = new Map<ts.Node, IrProgramSourcePreparation["globals"][number]>();
   const signatures = new Map<IrUnitId, IrDirectCallSignature>();
   const bodyResults = new Map<IrUnitId, IrType | null>();
   const delayPlans: NativePromiseDelaySourcePlans = {
@@ -1360,7 +1366,9 @@ export function prepareIrProgramSources(
       identityContext: identity,
       moduleExports,
     });
-    const startupSources = sourceFiles.filter((source) => !code.sources.has(source));
+    const startupSources = sourceFiles.filter(
+      (source) => !code.sources.has(source) && !dynamicImports.deferred.has(source),
+    );
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const readBaseOrigin =
@@ -1373,6 +1381,7 @@ export function prepareIrProgramSources(
       identity,
       propertyReadBase: readBase,
       moduleExports,
+      dynamicImports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
     const moduleInitStatements = preparedModuleInitPopulations(identity, dynamicContracts.declarationValues);
@@ -1409,6 +1418,7 @@ export function prepareIrProgramSources(
           declarationValues: dynamicContracts.declarationValues.filter((node) => node.getSourceFile() === sourceFile),
           carrierExports: input,
           called: code.calledSources.has(sourceFile),
+          evaluatedByImport: dynamicImports.deferred.has(sourceFile) || undefined,
           scriptEntry: input.entrySourceGoal === "script" && sourceFile === input.entrySource,
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
@@ -1519,6 +1529,7 @@ export function prepareIrProgramSources(
       postStartupUnits,
       moduleInitStatements,
       moduleExports,
+      dynamicImports,
       exportedUnits,
       closureInvocations,
       closureCallableParameters,
@@ -1584,7 +1595,7 @@ export function prepareIrProgramSources(
       sourceMapProjector === undefined
         ? undefined
         : finishSourceMapCatalog(sourceMapProjector, derivedSourceRows!, derivedUnits);
-    const dynamic = legalizeDynamicGlobals(functions, globals);
+    const dynamic = legalizeDynamicGlobals(functions, globals, evaluationFlags(dynamicImports, globalByDeclaration));
     const prepared: IrProgramSourcePreparation = {
       kind: "prepared",
       ...(sourceMap === undefined ? {} : { sourceMap }),

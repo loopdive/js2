@@ -30,6 +30,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
+import { NO_DYNAMIC_IMPORTS, valueHomeGroups, type DynamicImports } from "../modules/dynamic-imports.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
@@ -548,7 +549,8 @@ export interface DynamicSourceInput {
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
  * (#7777, #8455) `sharedFunctionFallback` owns the shared functions that a program without an entry initializer needs.
  * (#8093) `moduleExports`: the program's export resolution, which
- * names the binding a namespace import's member reads.
+ * names the binding a namespace import's member reads. (#8844) `dynamicImports`: the modules an `import()` loads, whose
+ * namespaces are read, and those of them startup does not run.
  */
 export function programDynamicContracts(
   input: DynamicSourceInput,
@@ -562,6 +564,7 @@ export function programDynamicContracts(
     identity,
     propertyReadBase,
     moduleExports,
+    dynamicImports = NO_DYNAMIC_IMPORTS,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
@@ -569,6 +572,7 @@ export function programDynamicContracts(
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
     readonly moduleExports: ModuleExports;
+    readonly dynamicImports?: DynamicImports;
   },
 ): ProgramDynamicContracts {
   const { checker } = input;
@@ -585,19 +589,22 @@ export function programDynamicContracts(
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
   const functionObjects = createsFunctionObjects(policy);
   const declarationValues = functionObjects
-    ? declarationsReadAsValues(
-        checker,
-        startupSources,
-        sourceFiles,
-        moduleExports,
-        (fn) =>
-          identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
-          !fn.asteriskToken &&
-          !hasModifier(fn, ts.SyntaxKind.AsyncKeyword) &&
-          fn.parameters.every(
-            (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
-          ),
-        exportedAsValue,
+    ? valueHomeGroups(startupSources, dynamicImports).flatMap((group) =>
+        declarationsReadAsValues(
+          checker,
+          group,
+          sourceFiles,
+          moduleExports,
+          (fn) =>
+            identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
+            !fn.asteriskToken &&
+            !hasModifier(fn, ts.SyntaxKind.AsyncKeyword) &&
+            fn.parameters.every(
+              (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
+            ),
+          exportedAsValue,
+          dynamicImports,
+        ),
       )
     : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];
@@ -613,10 +620,14 @@ export function programDynamicContracts(
     isScript &&
     !globalEvalSources.size &&
     !literalCode.isolatedEvalOwners?.size &&
-    sourceFiles.every((source) => source === entry || literalFunctions.has(source));
+    sourceFiles.every(
+      (source) => source === entry || literalFunctions.has(source) || dynamicImports.deferred.has(source),
+    );
   const onlyEntryAndGlobalEval =
     !literalCode.isolatedEvalOwners?.size &&
-    sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
+    sourceFiles.every(
+      (source) => source === entry || globalEvalSources.has(source) || dynamicImports.deferred.has(source),
+    );
   const ownsGlobalObject =
     nativeDynamicLane(policy) && startupSources.length === 1 && (onlyEntryAndGlobalEval || scriptReceiverWrites);
   const repeatedGlobals: RepeatedGlobals =

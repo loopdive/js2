@@ -87,6 +87,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly carrierExports?: CarrierExportProgram;
   /** (#7363) The source holds a literal eval's text: its call site runs it, not startup (`literal-dynamic-code.ts`). */
   readonly called?: boolean;
+  /** (#8844) Only an `import()` evaluates the module: its init is called, and has work whatever its statements. */
+  readonly evaluatedByImport?: true;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptEntry?: boolean;
   readonly scriptVarModel: ScriptVarModel;
@@ -172,13 +174,11 @@ function hasDefaultModifier(node: ts.Node): boolean {
 
 function invocationPolicy(
   executable: boolean,
-  target: IrModuleInitTarget,
-  deferTopLevelInit: boolean,
-  called: boolean,
+  { target, deferTopLevelInit, called, evaluatedByImport }: BuildIrModuleInitPlanInput,
 ): IrModuleInitInvocationPolicy {
   const kind: IrModuleInitInvocationKind = !executable
     ? "none"
-    : called
+    : called || evaluatedByImport
       ? "called"
       : target === "wasi"
         ? "wasi-start-export"
@@ -543,7 +543,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     ),
   );
   bindings.push(...valueBindings);
-  const { blockFunctions = [], scriptVarProperty } = input;
+  const { blockFunctions = [], scriptVarProperty, evaluatedByImport } = input;
   const blockFunctionOrdinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
   bindings.push(
     ...blockFunctionBindings(sourceFile, sourceId, blockFunctions, blockFunctionOrdinal, scriptVarProperty),
@@ -552,7 +552,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   collectLiveSeeds(input, liveSeeds);
   // A bare "let undefined;" throws even though it has no initializer to evaluate.
   const restrictedGlobalConflict = input.scriptEntry && restrictedGlobalLexicalName(sourceFile) ? true : undefined;
-  const executable = hasStartupWork({ liveSeeds, evaluations, restrictedGlobalConflict });
+  const executable = hasStartupWork({ liveSeeds, evaluations, restrictedGlobalConflict, evaluatedByImport });
   const unitId = identityContext.moduleInitUnitIdBySourceFile.get(sourceFile) ?? null;
   if (executable && unitId === null) {
     gaps.push(
@@ -573,7 +573,8 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     liveSeeds: Object.freeze(liveSeeds),
     evaluations: Object.freeze(evaluations),
     exports: Object.freeze(exports),
-    invocation: invocationPolicy(executable, input.target, input.deferTopLevelInit, input.called === true),
+    invocation: invocationPolicy(executable, input),
+    ...(evaluatedByImport ? { evaluatedByImport } : {}),
     gaps: Object.freeze(gaps),
     ...(input.createdProperties?.length ? { createdProperties: Object.freeze([...input.createdProperties]) } : {}),
     ...(input.declaredProperties?.length ? { declaredProperties: Object.freeze([...input.declaredProperties]) } : {}),
