@@ -549,7 +549,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
               name: native,
               thisless: true,
               ids: [objectStaticId(native)],
-              test: (b, call) => objectStaticTest(b, call.instr, native, call.callee, call.args),
+              test: (b, call) => objectStaticTest(b, call, native),
             },
           ];
     }),
