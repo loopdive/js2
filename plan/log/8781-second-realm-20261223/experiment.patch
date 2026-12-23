@@ -1,0 +1,145 @@
+diff --git a/src/backend/wasmgc/resources/native-builtin-functions.ts b/src/backend/wasmgc/resources/native-builtin-functions.ts
+index c7fe93293a..9fd1196b5a 100644
+--- a/src/backend/wasmgc/resources/native-builtin-functions.ts
++++ b/src/backend/wasmgc/resources/native-builtin-functions.ts
+@@ -452,11 +452,12 @@ export function reserveNativeBuiltinFunctionResources(
+     key + ":realm",
+     { kind: "ref_null", typeIdx: realmType.typeIndex },
+     true,
++    true,
+   );
+-  const objectPrototype = tx.reserveGlobal(key + ":global:object-prototype", key + ":object-prototype", ext, true);
+-  const state = tx.reserveGlobal(key + ":global:state", key + ":state", i32, true);
++  const objectPrototype = tx.reserveGlobal(key + ":global:object-prototype", key + ":object-prototype", ext, true, true);
++  const state = tx.reserveGlobal(key + ":global:state", key + ":state", i32, true, true);
+   // Intentionally never raised by kernel completion. The actual standard realm graph is still missing.
+-  const realmReady = tx.reserveGlobal(key + ":global:realm-ready", key + ":realm-ready", i32, false);
++  const realmReady = tx.reserveGlobal(key + ":global:realm-ready", key + ":realm-ready", i32, false, true);
+   const entries = d.requests.requirements.intrinsics.map((row) => {
+     const metadata = d.closures.metadata.find((entry) => entry.id === row.metadataId)!.binding;
+     const prefix = key + ":" + row.id;
+@@ -474,6 +475,7 @@ export function reserveNativeBuiltinFunctionResources(
+       prefix,
+       { kind: "ref_null", typeIdx: type.typeIndex },
+       true,
++      true,
+     );
+     const algorithm = tx.reserveFunction(prefix + ":algorithm", prefix + ":algorithm", {
+       params: [ext, { kind: "ref", typeIdx: input.arguments.carrier.typeIndex }],
+@@ -552,12 +554,12 @@ export function reserveNativeBuiltinFunctionResources(
+         results: [i32],
+       }),
+       // Mutable: a program on a compiled library stores its own table before the realm is initialized.
+-      declared: tx.reserveGlobal(key + ":global:declared-keys", key + ":declared-keys", ext, true),
++      declared: tx.reserveGlobal(key + ":global:declared-keys", key + ":declared-keys", ext, true, true),
+     });
+   const globals = Object.freeze({ realm, objectPrototype, state, realmReady });
+   const objects = Object.freeze(
+     (d.requests.requirements.objects ?? []).map(({ id }) =>
+-      Object.freeze({ id, global: tx.reserveGlobal(key + ":object:" + id, key + ":" + id, ext, true) }),
++      Object.freeze({ id, global: tx.reserveGlobal(key + ":object:" + id, key + ":" + id, ext, true, true) }),
+     ),
+   );
+   const unmodelledRows = unmodelledIds(d.requests).map((id) =>
+diff --git a/src/compiler.ts b/src/compiler.ts
+index ee60c83d7e..99ea8b661b 100644
+--- a/src/compiler.ts
++++ b/src/compiler.ts
+@@ -2,6 +2,7 @@
+ import { ts } from "./ts-api.js";
+ import { bundleArtifactHash } from "./bundle-manifest.js";
+ import { lowerToLinearMemory } from "./backend/linear/module-lowering.js";
++import { copyRealm, REALM_ENTRY } from "./backend/wasmgc/program/second-realm.js";
+ import { finalizeInternalGcProgram } from "./backend/wasmgc/program/internal-gc-carriers.js";
+ import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
+ import {
+@@ -1415,6 +1416,9 @@ function finalizePipelineModule(
+         mod,
+         request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
+       );
++      const secondRealm = (globalThis as { __secondRealm?: { copies: number; report: never } }).__secondRealm;
++      if (secondRealm?.copies && encodingModule.functions.some(({ name }) => name === REALM_ENTRY))
++        encodingModule = copyRealm(encodingModule, secondRealm.copies, secondRealm.report);
+     } else if (input.preparedStartup && targetProfile.backend === "linear") {
+       encodingModule = lowerToLinearMemory(mod);
+     }
+diff --git a/src/ir/objects/source-plain-objects.ts b/src/ir/objects/source-plain-objects.ts
+index 04fa070aac..ed5400a199 100644
+--- a/src/ir/objects/source-plain-objects.ts
++++ b/src/ir/objects/source-plain-objects.ts
+@@ -352,6 +352,7 @@ export function programObjects(
+   const methodValues = new Set<string>();
+   const methods = methodValueSurvey();
+   let computedRead = false;
++  let secondRealm = false;
+   let globalObject = false;
+   let argumentsObjects = false;
+   const familyPrototypes = new Set<FamilyPrimitive>();
+@@ -404,6 +405,9 @@ export function programObjects(
+   const staticValues = new Set<string>();
+   const visit = (node: ts.Node): void => {
+     computedRead ||= computedReadKey(node) !== undefined;
++    // (#8781, experiment) Another realm's code reaches this realm's built-ins as values, whatever the source spells.
++    if (ts.isFunctionDeclaration(node) && node.name?.text === "__js2wasm_realm_globals")
++      secondRealm = computedRead = iteratorKey = iterates = true;
+     argumentsObjects ||= materializesStableArguments(
+       node,
+       hasArgumentsFrame(node) && codeStrictness?.(node) !== undefined,
+@@ -552,6 +556,9 @@ export function programObjects(
+   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
+     methodValues.add("Object");
+   methods.reserve(methodValues, realmFamilies, computedRead || withEnvironment);
++  if (secondRealm)
++    for (const name of VALUE_BUILTIN_NAMES)
++      if (!VALUE_CONSTRUCTORS.some((ctor) => ctor.name === name)) methodValues.add(name);
+   // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
+   // concat's body needs. A read of the property alone still returns the builtin.
+   if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
+diff --git a/src/ir/program/builtin-prototype-keys.ts b/src/ir/program/builtin-prototype-keys.ts
+index 68f70895bd..a6b35ea037 100644
+--- a/src/ir/program/builtin-prototype-keys.ts
++++ b/src/ir/program/builtin-prototype-keys.ts
+@@ -322,7 +322,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
+  * the built-in functions they are (`heldBuiltinRungs`).
+  */
+ export const VALUE_CONSTRUCTORS: readonly RealmConstructor[] = [...REALM_CONSTRUCTORS.values()].filter(
+-  ({ family }) => family !== "function" && family !== "proxy" && family !== "symbol" && family !== "bigint",
++  ({ family }) => family !== "function" && family !== "symbol" && family !== "bigint",
+ );
+ 
+ /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
+diff --git a/src/wasm/model/module-records.ts b/src/wasm/model/module-records.ts
+index ef483299aa..29953a6378 100644
+--- a/src/wasm/model/module-records.ts
++++ b/src/wasm/model/module-records.ts
+@@ -145,4 +145,6 @@ export interface GlobalDef {
+   type: ValType;
+   mutable: boolean;
+   init: Instr[];
++  /** (#8781) The state of one realm: a second realm has its own. */
++  perRealm?: true;
+ }
+diff --git a/src/wasm/physical/module-reservations.ts b/src/wasm/physical/module-reservations.ts
+index 595b516555..509cf2add8 100644
+--- a/src/wasm/physical/module-reservations.ts
++++ b/src/wasm/physical/module-reservations.ts
+@@ -694,11 +694,17 @@ export class PhysicalModuleReservations {
+     return this.#register({ kind: "function", key, object, handle }, position);
+   }
+ 
+-  reserveGlobal(key: PhysicalResourceKey, name: string, type: ValType, mutable: boolean): GlobalReservation {
++  reserveGlobal(
++    key: PhysicalResourceKey,
++    name: string,
++    type: ValType,
++    mutable: boolean,
++    perRealm = false,
++  ): GlobalReservation {
+     this.#require("reserving");
+     this.#key(key);
+     this.#importsClosed = true;
+-    const object: GlobalDef = { name, type, mutable, init: [] };
++    const object: GlobalDef = { name, type, mutable, init: [], ...(perRealm && { perRealm }) };
+     const position = this.#module.globals.length;
+     this.#module.globals.push(object);
+     this.#expected.globals.push(object);

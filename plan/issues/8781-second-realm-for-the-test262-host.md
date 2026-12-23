@@ -96,8 +96,9 @@ copy in the module. Not chosen, because the first way touches no rule.
 
 ## State of the experiment (stopped on 2026-12-23)
 
-Stopped because open work lands first, not because of a finding. Run on main 83115f319d with the changes of issues 8718 and 8663 merged in. The code was
-not pushed: it is a pass of about 240 lines, five marks at reservations, and shortcuts in `source-plain-objects.ts` and `builtin-prototype-keys.ts`.
+Stopped because open work lands first, not because of a finding. Run on main 83115f319d with the changes of issues 8718 and 8663 merged in. The code is
+kept for reading in `plan/log/8781-second-realm-20261223/`: a pass of about 240 lines, five marks at reservations, and shortcuts in
+`source-plain-objects.ts` and `builtin-prototype-keys.ts`.
 
 **The pass over the finished module works.** `Error/isError/errors-other-realm.js` passes. `non-error-objects-other-realm.js` gets as far as
 `new other.Function('')`, which is step 3. Of the 81 files of step 1, 56 pass; on main none does.

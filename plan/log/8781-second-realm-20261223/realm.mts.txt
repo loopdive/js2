@@ -1,0 +1,43 @@
+// realm.mts <copies> <list or .js files>: assemble, compile, run. copies=0: no pass.
+import { readFileSync, writeFileSync } from "node:fs";
+import { compile, requiredPreparedAbortSites, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { abortSiteOf, wasmErrorSite } from "../scripts/lib/wasm-exn-render.mjs";
+const T = "/home/user/js2/.claude/worktrees/ir-8781-second-realm/";
+const NAMES = "Array ArrayBuffer Boolean BigInt DataView Date Function Iterator Map Math Number Object Promise Proxy RegExp Set String Symbol WeakMap WeakSet JSON Reflect Uint8Array SharedArrayBuffer Error EvalError RangeError ReferenceError SyntaxError TypeError URIError AggregateError SuppressedError".split(" ");
+const [mode, ...args] = process.argv.slice(2);
+const files = args.flatMap((a) => (a.endsWith(".txt") ? readFileSync(a, "utf8").trim().split("\n") : [a]));
+const runtime = readFileSync(T + "scripts/test262-fyi-runtime.js", "utf8");
+const a = runtime.indexOf("  createRealm: function () {"), b = runtime.indexOf("  evalScript: function (sourceText)");
+const shim = runtime.slice(0, a) + `  createRealm: function () {
+    return { global: __js2wasm_realm_globals(), evalScript: $262.evalScript, gc: $262.gc, detachArrayBuffer: $262.detachArrayBuffer };
+  },
+` + runtime.slice(b);
+const o: any = { wholeProgram: Object.freeze({ kind: "prepared-program-required", version: 1 }), backend: "wasmgc", target: "standalone", sourceMap: false, optimize: false, emitWat: false, fileName: "test.js", allowJs: true, skipSemanticDiagnostics: true, deferTopLevelInit: true, scriptGoal: true, inferModuleStrictArguments: false };
+for (const f of files) {
+  const test = readFileSync(f.startsWith("test/") ? T + "test262/" + f : f, "utf8");
+  const body = test.replace(/\/\*---[\s\S]*?---\*\//, "").replace(/\/\/[^\n]*/g, "");
+  const names = NAMES.filter((n) => new RegExp(`[.]${n}\\b|[{,]\\s*${n}\\b`).test(body));
+  if (/\w\[TA\.name\]/.test(body)) names.push(..."Uint8Array Int8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Float32Array Float64Array BigInt64Array BigUint64Array".split(" ").filter((n) => !names.includes(n) && (n.startsWith("Big") === f.includes("/BigInt/"))));
+  const copies = Number(mode) && Math.max(1, (body.match(/createRealm\(/g) ?? []).length);
+  const includes = (/includes:\s*\[([^\]]*)\]/.exec(test)?.[1] ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const globals = `function __js2wasm_realm_globals() { return { ${names.map((n) => `${n}: ${n}`).join(", ")} }; }\n`;
+  const h = (n: string) => readFileSync(T + "test262/harness/" + n, "utf8");
+  const isAsync = /flags:.*async/.test(test);
+  const source = (/flags:.*onlyStrict/.test(test) ? '"use strict";\n' : "") + (isAsync ? h("doneprintHandle.js") : "") + includes.map(h).join("") + shim + (process.env.BARE ? "" : h("assert.js") + h("sta.js")) + globals + test;
+  if (process.env.SAVE) writeFileSync(process.env.SAVE, source);
+  const report: any = {};
+  (globalThis as any).__secondRealm = { copies, report };
+  const t = process.cpuUsage();
+  let r: any;
+  try { r = await (compile as any)(source, o); } catch (e: any) { console.log(f, "CRASH", String(e.stack).slice(0, 400)); continue; }
+  const ms = Math.round(process.cpuUsage(t).user / 1000);
+  if (process.env.WASM) writeFileSync(process.env.WASM, r.binary);
+  if (process.env.REPORT) console.log(report.globals, report.copied?.length, report.copied?.join("\n"));
+  if (!r.binary?.length) { console.log(f, ms, "COMPILE", r.errors?.[0]?.message?.slice(0, 220)); continue; }
+  try {
+    const { instance } = instantiatePreparedArtifact(r) as any;
+    try { instance.exports.__module_init(); console.log(f, ms, r.binary.length, "copies " + copies, names.join(","), "RETURNED" + (isAsync ? " async" : "")); }
+    catch (e: any) { console.log(f, ms, r.binary.length, "copies " + copies, names.join(","), "THROWN", JSON.stringify(wasmErrorSite(e, requiredPreparedAbortBodies(r) as any, abortSiteOf(instance, requiredPreparedAbortSites(r) as any) as any))?.slice(0, 500), String(e).slice(0, 100)); }
+  } catch (e: any) { console.log(f, ms, r.binary.length, "INSTANTIATE", String(e).slice(0, 400)); }
+}

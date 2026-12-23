@@ -1,0 +1,242 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#8781, experiment) Copies of the realm's kernel in a finished module: everything that reaches a realm's global. */
+import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+
+const KERNEL = "native-realm:builtins:";
+export const REALM_ENTRY = "__js2wasm_realm_globals";
+
+export interface SecondRealmReport {
+  copied: string[];
+  globals: number;
+  sourceUnits: string[];
+}
+
+export function copyRealm<M extends PhysicalModuleStorage>(mod: M, copies: number, report?: SecondRealmReport): M {
+  if (mod.imports.length) throw new Error("second realm: a module with imports");
+  const functions = [...mod.functions];
+  const globals = [...mod.globals];
+  const declared = [...mod.declaredFuncRefs];
+  const at = (handle: number): number => physicalFunctionIndex(mod, handle);
+  const visit = (ops: readonly Instr[], see: (op: Instr) => void): void => {
+    for (const op of ops) {
+      see(op);
+      if ("body" in op && Array.isArray(op.body)) visit(op.body, see);
+      if ("then" in op) visit(op.then as Instr[], see);
+      if ("else" in op && op.else) visit(op.else as Instr[], see);
+      if ("catches" in op && Array.isArray(op.catches))
+        for (const c of op.catches as { body?: Instr[] }[]) if (c.body) visit(c.body, see);
+      if ("catchAll" in op && op.catchAll) visit(op.catchAll as Instr[], see);
+    }
+  };
+  const isRealm = (index: number): boolean => mod.globals[index]!.perRealm === true;
+  // Which functions reach a global of the realm.
+  const callers: number[][] = mod.functions.map(() => []);
+  const callees: Set<number>[] = mod.functions.map(() => new Set());
+  const reaches = new Set<number>();
+  mod.functions.forEach((fn, index) =>
+    visit(fn.body, (op) => {
+      if ("funcIdx" in op) {
+        const target = at(op.funcIdx as number);
+        callers[target]!.push(index);
+        callees[index]!.add(target);
+      }
+      if ((op.op === "global.get" || op.op === "global.set") && isRealm(op.index)) reaches.add(index);
+    }),
+  );
+  for (const index of reaches) for (const caller of callers[index]!) reaches.add(caller);
+  const named = (name: string): number | undefined => {
+    const index = mod.functions.findIndex((fn) => fn.name === name);
+    return index < 0 ? undefined : index;
+  };
+  const one = (name: string): number => {
+    const index = named(name);
+    if (index === undefined) throw new Error("second realm: no function " + name);
+    return index;
+  };
+  const entry = one(REALM_ENTRY);
+  const match = one(KERNEL + "match");
+  const unmodelled = named(KERNEL + "unmodelled");
+  const routed = mod.functions.flatMap((fn, index) =>
+    fn.name.includes("__realm_builtin_caller")
+      ? [{ index, callee: 1 }]
+      : /__construct:\d+$/.test(fn.name)
+        ? [{ index, callee: 0 }]
+        : [],
+  );
+  // What the copies hold: all that the entry and the routed functions reach and that reaches the realm.
+  const held = new Set<number>([entry, ...routed.map((row) => row.index)].filter((index) => reaches.has(index)));
+  for (const index of held) for (const callee of callees[index]!) if (reaches.has(callee)) held.add(callee);
+  const ordered = [...held].sort((a, b) => a - b);
+  if (report) report.copied = ordered.map((index) => mod.functions[index]!.name);
+
+  const rewrite = (ops: Instr[], functionOf: (index: number) => number, globalOf: (index: number) => number) => {
+    const memo = new Map<Instr[], Instr[]>();
+    const list = (body: Instr[]): Instr[] => {
+      const known = memo.get(body);
+      if (known) return known;
+      const out: Instr[] = [];
+      memo.set(body, out);
+      for (const op of body) {
+        const next = { ...op } as Record<string, unknown> & Instr;
+        if ("funcIdx" in op) next.funcIdx = functionOf(at(op.funcIdx as number)) as never;
+        if (op.op === "global.get" || op.op === "global.set") (next as { index: number }).index = globalOf(op.index);
+        for (const key of ["body", "then", "else", "catchAll"]) if (Array.isArray(next[key])) next[key] = list(next[key]);
+        if (Array.isArray(next.catches))
+          next.catches = (next.catches as { body?: Instr[] }[]).map((c) => (c.body ? { ...c, body: list(c.body) } : c));
+        out.push(next);
+      }
+      return out;
+    };
+    return list(ops);
+  };
+  const add = (fn: WasmFunction): number => functions.push(fn) - 1;
+  const typeOf = (index: number) => {
+    const d = indexPhysicalTypes(mod.types).entries[mod.functions[index]!.typeIdx]!.definition;
+    const t = d.kind === "sub" ? d.type : d;
+    if (t.kind !== "func") throw new Error("second realm: no function type");
+    return t;
+  };
+  // A function that answers for every realm keeps its place; its own realm's body moves to a new one.
+  const moved = new Map<number, number>();
+  for (const index of [match, unmodelled, entry, ...routed.map((row) => row.index)])
+    if (index !== undefined && held.has(index)) {
+      const fn = mod.functions[index]!;
+      moved.set(index, add({ ...fn, name: fn.name + ":realm-0", exported: false }));
+    }
+  // The two that answer from the object, not from the caller's realm, are shared by the copies too.
+  const shared = new Set([match, unmodelled]);
+  const realms: { fn: Map<number, number>; state: number }[] = [];
+  const stateIndex = mod.globals.findIndex((g) => g.name === KERNEL + "state");
+  for (let realm = 1; realm <= copies; realm++) {
+    const global = new Map<number, number>();
+    mod.globals.forEach((g, index) => {
+      if (g.perRealm) global.set(index, globals.push({ ...g, name: g.name + ":realm-" + realm } as GlobalDef) - 1);
+    });
+    const fnOf = new Map<number, number>();
+    for (const index of ordered) fnOf.set(index, functions.length + fnOf.size);
+    for (const index of ordered) {
+      const fn = mod.functions[index]!;
+      add({
+        ...fn,
+        name: fn.name + ":realm-" + realm,
+        exported: false,
+        body: rewrite(
+          fn.body,
+          (target) => (shared.has(target) ? target : (fnOf.get(target) ?? target)),
+          (g) => global.get(g) ?? g,
+        ),
+      });
+    }
+    for (const handle of mod.declaredFuncRefs) {
+      const copy = fnOf.get(at(handle));
+      if (copy !== undefined) declared.push(copy);
+    }
+    realms.push({ fn: fnOf, state: global.get(stateIndex)! });
+    if (report) report.globals = global.size;
+  }
+  const i32: ValType = { kind: "i32" };
+  const get = (index: number): Instr => ({ op: "local.get", index });
+  const params = (index: number): Instr[] => typeOf(index).params.map((_, local) => get(local));
+  const live = (state: number): Instr[] => [
+    { op: "global.get", index: state },
+    { op: "i32.const", value: 0 },
+    { op: "i32.gt_s" },
+  ];
+  const when = (then: Instr[]): Instr => ({ op: "if", blockType: { kind: "empty" }, then });
+  const replace = (index: number, body: Instr[], locals: WasmFunction["locals"] = []) => {
+    functions[index] = { ...mod.functions[index]!, locals, body };
+  };
+  // The realm of a built-in: 0 for this one's and for every other value.
+  const owner = add({
+    name: "realm:owner",
+    typeIdx: mod.functions[match]!.typeIdx,
+    locals: [],
+    exported: false,
+    body: [
+      get(0),
+      { op: "call", funcIdx: moved.get(match)! },
+      { op: "i32.eqz" },
+      when(
+        realms.flatMap(({ fn, state }, index): Instr[] => [
+          ...live(state),
+          when([
+            get(0),
+            { op: "call", funcIdx: fn.get(match)! },
+            when([{ op: "i32.const", value: index + 1 }, { op: "return" }]),
+          ]),
+        ]),
+      ),
+      { op: "i32.const", value: 0 },
+    ],
+  });
+  replace(
+    match,
+    [
+      get(0),
+      { op: "call", funcIdx: moved.get(match)! },
+      { op: "local.tee", index: 1 },
+      when([get(1), { op: "return" }]),
+      ...realms.flatMap(({ fn, state }): Instr[] => [
+        ...live(state),
+        when([
+          get(0),
+          { op: "call", funcIdx: fn.get(match)! },
+          { op: "local.tee", index: 1 },
+          when([get(1), { op: "return" }]),
+        ]),
+      ]),
+      { op: "i32.const", value: 0 },
+    ],
+    [{ name: "ordinal", type: i32 }],
+  );
+  if (unmodelled !== undefined && held.has(unmodelled))
+    replace(unmodelled, [
+      get(0),
+      { op: "call", funcIdx: moved.get(unmodelled)! },
+      ...realms.flatMap(({ fn, state }): Instr[] => [
+        ...live(state),
+        when([get(0), { op: "call", funcIdx: fn.get(unmodelled)! }]),
+      ]),
+    ]);
+  for (const { index, callee } of routed)
+    if (held.has(index))
+      replace(
+        index,
+        [
+          get(callee),
+          { op: "call", funcIdx: owner },
+          { op: "local.tee", index: typeOf(index).params.length },
+          when(
+            realms.flatMap(({ fn }, realm): Instr[] => [
+              get(typeOf(index).params.length),
+              { op: "i32.const", value: realm + 1 },
+              { op: "i32.eq" },
+              when([...params(index), { op: "call", funcIdx: fn.get(index)! }, { op: "return" }]),
+            ]),
+          ),
+          ...params(index),
+          { op: "call", funcIdx: moved.get(index)! },
+        ],
+        [{ name: "realm", type: i32 }],
+      );
+  // Each call of the entry answers from the next copy.
+  const next = globals.push({ name: "realm:next", type: i32, mutable: true, init: [{ op: "i32.const", value: 0 }] }) - 1;
+  replace(entry, [
+    { op: "global.get", index: next },
+    { op: "i32.const", value: 1 },
+    { op: "i32.add" },
+    { op: "global.set", index: next },
+    ...realms.flatMap(({ fn }, realm): Instr[] => [
+      { op: "global.get", index: next },
+      { op: "i32.const", value: realm + 1 },
+      { op: "i32.eq" },
+      when([...params(entry), { op: "call", funcIdx: fn.get(entry)! }, { op: "return" }]),
+    ]),
+    { op: "unreachable" },
+  ]);
+  return { ...mod, functions, globals, declaredFuncRefs: declared };
+}
