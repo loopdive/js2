@@ -683,9 +683,7 @@ export function programObjects(
   // concat's body needs. A read of the property alone still returns the builtin.
   if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
   if (readsString) namedStringStatics.forEach((name) => methodValues.add(name));
-  // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
-  // Indirect Object(value) takes an arbitrary primitive too.
-  if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))
+  if (needsPrimitiveWrappers(methodValues, realmFamilies.has("object")))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
@@ -846,4 +844,10 @@ function objectWraps(node: ts.Identifier): readonly NativeWrapperConstructor[] {
   if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
     return [WRAPPER_OF_PRIMITIVE.boolean];
   return Object.values(WRAPPER_OF_PRIMITIVE);
+}
+
+// Object.prototype.valueOf wraps its receiver and Object(value) can take any primitive.
+// String.raw wraps both the template and its raw value.
+function needsPrimitiveWrappers(methods: ReadonlySet<string>, holdsObject: boolean): boolean {
+  return methods.has("raw") || (holdsObject && (methods.has("valueOf") || methods.has("Object")));
 }

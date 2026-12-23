@@ -534,6 +534,7 @@ export function carrierKindOf(
   if (
     feature === "js.object.get" ||
     feature === "js.object.scan-ascii-word" ||
+    feature === "js.object.date-iso-string" ||
     feature === "js.object.try-array-index-read" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-tail-read"

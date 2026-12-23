@@ -7,12 +7,12 @@ import {
   collectionSizeGetterId,
   type KeyedCollection,
 } from "../../shared/contracts/keyed-collections.js";
-import { WEAK_HOLDERS, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
 import {
   DISPOSABLE_STACK_FAMILY,
   DISPOSABLE_STACK_METHODS,
   DISPOSABLE_STACK_PROTOTYPE,
 } from "../../shared/contracts/disposable-stacks.js";
+import { WEAK_HOLDERS, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { ARRAY_UNSCOPABLES } from "../../shared/contracts/array-unscopables.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
@@ -82,6 +82,7 @@ import {
   type IteratorObjectKind,
 } from "./iterator-objects.js";
 import {
+  accessesBigIntElement,
   BUFFER_ACCESSORS,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
@@ -111,6 +112,7 @@ import {
   bufferGetterId,
   ARRAY_BUFFER_IS_VIEW,
   type BufferAccessorOwner,
+  type DataViewMethod,
   type NamedBufferAccessor,
 } from "./realm-buffer-family.js";
 import {
@@ -291,8 +293,8 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
 }
 export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
-/** (#8328) §22.1.2.1-2: String's statics the realm calls natively over their argument vector (`dynamic-string-statics.ts`). */
-export const NATIVE_STRING_STATICS = ["fromCharCode", "fromCodePoint"] as const;
+/** (#8328, #8215) §22.1.2: String's statics the realm calls natively over their argument vector (`dynamic-string-statics.ts`). */
+export const NATIVE_STRING_STATICS = ["fromCharCode", "fromCodePoint", "raw"] as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
 /** The catalog id of `next` of the iterator objects of `kind`. */
@@ -582,6 +584,8 @@ const regexpMethods: readonly Method[] = [
   ["toString", 0, ["ToString"]],
 ];
 
+/** (#8215) The catalog id of `String.raw`, which a selector names. */
+export const STRING_RAW_ID = realmMethodId("String", "raw");
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
 export const intrinsicId = (name: string) => `%${name}%`;
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
@@ -1015,6 +1019,7 @@ const arrayMethods: readonly Method[] = (
 /** Own read-only key installed by the realm for sloppy plain functions. */
 export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
 
+const dataViewMethodId = (name: DataViewMethod): string => realmMethodId("DataView.prototype", name);
 const originalValueIntrinsics: readonly string[] = [
   ...OBJECT_QUERY_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   ...ES5_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
@@ -1066,7 +1071,7 @@ const originalValueIntrinsics: readonly string[] = [
   SYMBOL_DESCRIPTION_GETTER_ID,
   ...BUFFER_CONSTRUCTORS.flatMap((name) => [intrinsicId(name), `%${name}.prototype%`]),
   ...BUFFER_GETTER_IDS,
-  ...DATA_VIEW_METHODS.map((name) => realmMethodId("DataView.prototype", name)),
+  ...DATA_VIEW_METHODS.filter((name) => !accessesBigIntElement(name)).map(dataViewMethodId),
   ...TYPED_ARRAY_ROW_IDS,
   ...plainObjectIds(REFLECT),
   ...GENERATOR_OBJECT_IDS,
@@ -2040,6 +2045,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
   ...sharedBufferRows().map(({ id }) => id),
   speciesGetterId("SharedArrayBuffer"),
+  // (#8734) With the buffer functions: only the selectors up to the second "%Object%" keep their place.
+  ...DATA_VIEW_METHODS.filter(accessesBigIntElement).map(dataViewMethodId),
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   // (#8502) Beside the other registry statics.
@@ -2061,6 +2068,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   HAS_INSTANCE_ID,
   // (#8589) Appended alike: the object a read of `Symbol.unscopables` names.
   ARRAY_UNSCOPABLES_ID,
+  // (#8215) Appended alike.
+  STRING_RAW_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

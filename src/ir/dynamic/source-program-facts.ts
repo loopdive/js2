@@ -80,7 +80,10 @@ interface ProgramAbsences {
   readonly isolatedSymbolBinding: (node: ts.Identifier) => boolean;
 }
 
-/** The absences the script variables are planned from, before the rest of the facts. */
+/**
+ * The absences the script variables are planned from, before the rest of the facts. (#7672) A `var` in `repeatedGlobals`
+ * leaves its global unchanged.
+ */
 export function programAbsences(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],

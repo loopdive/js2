@@ -585,12 +585,12 @@ type GatedFamily =
   | "collection"
   | "weakHolder"
   | "reflect"
-  | "atomics"
   | "proxy"
   | "typedArray"
   | "intl"
   | "buffer"
   | "sharedBuffer"
+  | "atomics"
   | "disposableStack";
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
@@ -780,9 +780,9 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["bigint", BIGINT_STATICS],
   ["date", DATE_FIELD_METHODS],
   ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD]],
+  ["globalFunction", HELD_STRING_FUNCTION_NAMES],
   ["buffer", [...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHOD, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
   ["disposableStack", DISPOSABLE_STACK_METHODS],
-  ["globalFunction", HELD_STRING_FUNCTION_NAMES],
 ];
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain

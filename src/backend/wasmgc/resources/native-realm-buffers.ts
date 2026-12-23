@@ -233,16 +233,17 @@ export interface NativeRealmBuffers {
 }
 
 /**
- * `holds`: whether the realm holds one of these catalog ids, and `features`: the contracts the program calls, which
- * decide what the realm reserves beyond the buffers' base.
+ * What the realm reserves beyond the buffers' base follows from `held`, the catalog ids of the rows it holds, and
+ * `features`, the contracts the program calls.
  */
 export function reserveNativeRealmBuffers(
   tx: PhysicalModuleReservations,
   key: string,
   object: TypeReservation,
-  holds: (...ids: readonly string[]) => boolean,
+  held: ReadonlySet<string>,
   features: readonly string[],
 ): NativeRealmBuffers {
+  const holds = (...ids: readonly string[]) => ids.some((id) => held.has(id));
   const varies = features.includes(RESIZABLE_BUFFER_CONTRACT);
   const holdsTypedArrays = holds(TYPED_ARRAY_PROTOTYPE_ID);
   const uint8ArrayText = holds(...UINT8_ARRAY_FUNCTION_IDS);
