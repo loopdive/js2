@@ -28,33 +28,39 @@ it("refuses a computed function key without a startup unit", async () => {
     "computed function key without an enclosing initializer",
   );
 });
-it.each(["delete Function.prototype.toString", "Reflect.deleteProperty(Function.prototype,'toString')"])(
-  "does not assume the standard conversion survives %s",
-  async (deletion) => {
-    const source = `var f=function(){}; Function.prototype.toString=function(){return 'own';}; ${deletion}; if(String(f)!=='[object Function]')throw 1;`;
-    await abortsAtRunTime(
-      source,
-      runnerOptions(),
-      "ToPrimitive of a function whose chain lost Function.prototype's toString: Object.prototype's, which the realm lacks",
-      (text) => runInNewContext(text, constants.DONT_CONTEXTIFY),
-    );
-  },
-  180000,
-);
+it("does not assume the standard conversion survives a reflective deletion", async () => {
+  const source = `var f=function(){}; Function.prototype.toString=function(){return 'own';}; Reflect.deleteProperty(Function.prototype,'toString'); if(String(f)!=='[object Function]')throw 1;`;
+  await abortsAtRunTime(
+    source,
+    runnerOptions(),
+    "ToPrimitive of a function whose chain lost Function.prototype's toString: Object.prototype's, which the realm lacks",
+    (text) => runInNewContext(text, constants.DONT_CONTEXTIFY),
+  );
+}, 180000);
 
-// (#8338) Behind a deleted Function.prototype.toString lies the root's own, which the realm holds only with `Object`.
+it("stops a read of the root's toString it lacks after a reflective deletion", async () => {
+  await abortsAtRunTime(
+    "function f(){} Reflect.deleteProperty(Function.prototype,'toString'); var out = typeof f.toString;",
+    runnerOptions(),
+    "member read 'toString' of a function without it: Object.prototype's own, which the realm lacks",
+    (text) => runInNewContext(text, constants.DONT_CONTEXTIFY),
+  );
+}, 180000);
+
+// (#8338) Behind a deleted Function.prototype.toString lies the root's own, which (#8784) a spelled deletion makes the
+// realm hold.
 const DELETED = "function f(){} delete Function.prototype.toString;";
-it.each(["typeof f.toString", "f.toString()", "typeof Math.max.toString"])(
-  "stops a read of the root's toString it lacks: %s",
-  async (read) => {
-    const reason = "member read 'toString' of a function without it: Object.prototype's own, which the realm lacks";
-    await abortsAtRunTime(`${DELETED} var out = ${read};`, runnerOptions(), reason, (text) =>
-      runInNewContext(text, constants.DONT_CONTEXTIFY),
-    );
-  },
-  180000,
-);
-it.each(["String(Number(f))", "String(f < 1) + isNaN(f)", "typeof Object + typeof f.toString + f.toString()"])(
+it.each([
+  "typeof f.toString",
+  "f.toString()",
+  "typeof Math.max.toString",
+  "String(f)",
+  "'' + f + Math.max",
+  "Object.prototype.toString.call(f) + (f < 1)",
+  "String(Number(f))",
+  "String(f < 1) + isNaN(f)",
+  "typeof Object + typeof f.toString + f.toString()",
+])(
   "answers as node after the deletion: %s",
   async (value) => {
     await agreesWithNode(`${DELETED} var out = ${value};`, true, runnerOptions(), freshRealmOut);
