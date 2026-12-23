@@ -203,4 +203,6 @@ module.exports.fs = {
   UV_FS_COPYFILE_FICLONE_FORCE: 4,
   COPYFILE_FICLONE_FORCE: 4,
 };
-absentValues(module.exports, ["crypto", "internal", "trace", "zlib"]);
+// What a Node built without OpenSSL has here (`src/node_constants.cc`), as the binding `config` says of js2.
+module.exports.crypto = { __proto__: null };
+absentValues(module.exports, ["internal", "trace", "zlib"]);

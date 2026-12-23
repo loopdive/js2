@@ -82,5 +82,7 @@ function ranking(library: NodeLibrary, modules: readonly string[], rows: readonl
 }
 
 export function renderCensus(library: NodeLibrary, modules: readonly string[], rows: readonly CensusRow[]): string {
-  return [...fileTable(rows), "", ...ranking(library, modules, rows)].join("\n");
+  const order = library.loadClosure(modules).map(({ id }) => id);
+  const sorted = rows.toSorted((a, b) => order.indexOf(a.file) - order.indexOf(b.file));
+  return [...fileTable(sorted), "", ...ranking(library, modules, sorted)].join("\n");
 }

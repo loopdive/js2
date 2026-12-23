@@ -148,9 +148,9 @@ in `runtime/bindings/`, or counts them above eight.
 ## Census
 
 `npx tsx scripts/node-lib/census.mts` over the closures of `assert`, `path`,
-`util`, `events`, `url`, `querystring` and `buffer`, main `00ae084be9`,
-2026-12-23. Each file is compiled alone in Node's wrapper and never run, so this
-shows compile gaps only. The last column compiles the file with one function
+`util`, `events`, `url`, `querystring` and `buffer`, main `09b167e2e0`,
+2026-12-23 (`00ae084be9` gave the same table). Each file is compiled alone in
+Node's wrapper and never run, so this shows compile gaps only. The last column compiles the file with one function
 kept at a time; `?` means that the top-level code alone is already refused.
 
 | file | lines | status | first blocker | functions that compile alone |
@@ -158,9 +158,10 @@ kept at a time; `?` means that the top-level code alone is already refused.
 | `assert` | 943 | refused | complete synchronous numeric or Boolean function declarations are required | ? / 34 |
 | `internal/errors` | 1999 | refused | class SystemError is read before its definition may have run (`SystemError`, its TDZ: #7842) | ? / 84 |
 | `internal/assert` | 22 | aborts when it loads | ir/from-ast: identifier "error" is not in scope in <module-init>__closure_1__closure_2 | 2 / 3 |
+| `internal/assert/assertion_error` | 422 | aborts when it loads | ir/from-ast: direct call to "ObjectAssign" has no exact AST-site plan in <module-init>__closure_2__closure_3 | 3 / 11 |
 | `internal/util` | 995 | refused | class WeakReference has a field, which the Prepared path does not define yet | ? / 53 |
 | `internal/options` | 228 | aborts when it loads | ir/from-ast: identifier "optionsDict" is not in scope in <module-init>__closure_1__closure_2 | 1 / 8 |
-| `internal/assert/assertion_error` | 422 | aborts when it loads | ir/from-ast: direct call to "ObjectAssign" has no exact AST-site plan in <module-init>__closure_2__closure_3 | 3 / 11 |
+| `internal/util/inspect` | 2807 | aborts when it loads | ir/from-ast: identifier "internalUrl" is not in scope in <module-init>__closure_2__closure_3 | 18 / 74 |
 | `internal/util/types` | 120 | aborts when it loads | ir/from-ast: direct call to "ArrayBufferIsView" has no exact AST-site plan in <module-init>__closure_1__closure_2 | 1 / 15 |
 | `internal/validators` | 699 | aborts when it loads | ir/from-ast: direct call to "RegExpPrototypeExec" has no exact AST-site plan in <module-init>__closure_2__closure_5 | 30 / 33 |
 | `internal/util/colors` | 51 | aborts when it loads | ir/from-ast: identifier "internalTTy" is not in scope in <module-init>__closure_1__closure_2 | 1 / 2 |
@@ -168,45 +169,44 @@ kept at a time; `?` means that the top-level code alone is already refused.
 | `internal/assert/utils` | 83 | aborts when it loads | ir/from-ast: identifier "Error" is not in scope in <module-init>__closure_2__closure_3 | 1 / 3 |
 | `internal/errors/error_source` | 165 | aborts when it loads | ir/from-ast: direct call to "getErrorSourcePositions" has no exact AST-site plan in <module-init>__closure_1__closure_2 | 1 / 3 |
 | `internal/source_map/source_map_cache` | 500 | aborts when it loads | ir/from-ast: identifier "sourceMapsSupport" is not in scope in <module-init>__closure_2__closure_3 | ? / 19 |
-| `internal/util/inspect` | 2807 | aborts when it loads | ir/from-ast: identifier "internalUrl" is not in scope in <module-init>__closure_2__closure_3 | 18 / 74 |
+| `buffer` | 1519 | aborts when it loads | ir/from-ast: assignment to undeclared identifier "poolSize" in <module-init>__closure_2__closure_3 | 34 / 61 |
 | `internal/buffer` | 1127 | refused | class FastBuffer is read before its definition may have run (`new FastBuffer(size)`, its TDZ: #7842) | 17 / 80 |
 | `util/types` | 3 | compiles |  | 0 / 0 |
 | `internal/v8/startup_snapshot` | 148 | aborts when it loads | ir/from-ast: identifier "isBuildingSnapshotBuffer" is not in scope in <module-init>__closure_1__closure_2 | 0 / 12 |
 | `internal/util/debuglog` | 533 | aborts when it loads | ir/from-ast: assignment to undeclared identifier "debugImpls" in <module-init>__closure_2__closure_3 | 3 / 14 |
 | `internal/constants` | 56 | compiles |  | 0 / 0 |
 | `fs` | 3549 | aborts when it loads | ir/from-ast: identifier "Utf8Stream" is not in scope in <module-init>__closure_2__closure_3 | ? / 122 |
-| `buffer` | 1519 | aborts when it loads | ir/from-ast: assignment to undeclared identifier "poolSize" in <module-init>__closure_2__closure_3 | 34 / 61 |
+| `path` | 1710 | aborts when it loads | ir/from-ast: identifier "CHAR_FORWARD_SLASH" is not in scope in <module-init>__closure_2__closure_3 | 3 / 11 |
 | `internal/blob` | 672 | refused | complete synchronous numeric or Boolean function declarations are required | ? / 13 |
 | `internal/encoding` | 622 | refused | class TextDecoder has a private name, which the Prepared path does not define yet | ? / 9 |
 | `internal/encoding/single-byte` | 155 | aborts when it loads | ir/from-ast: direct call to "TypedArrayFrom" has no exact AST-site plan in <module-init>__closure_2__closure_3 | ? / 6 |
 | `internal/encoding/util` | 72 | aborts when it loads | ir/from-ast: unknown class "Uint8Array" in <module-init>__closure_1__closure_3 | 1 / 2 |
 | `internal/url` | 1762 | refused | class URLContext has a field, which the Prepared path does not define yet | ? / 28 |
-| `path` | 1710 | aborts when it loads | ir/from-ast: identifier "CHAR_FORWARD_SLASH" is not in scope in <module-init>__closure_2__closure_3 | 3 / 11 |
 | `internal/querystring` | 119 | aborts when it loads | ir/from-ast: direct call to "StringPrototypeCharCodeAt" has no exact AST-site plan in <module-init>__closure_1__closure_2 | 0 / 1 |
 | `internal/process/per_thread` | 556 | refused | dynamic operation ToPrimitive of an object in a program that names 'Symbol' has no Prepared intrinsic | ? / 8 |
+| `diagnostics_channel` | 478 | refused | class WeakRefMap has a field, which the Prepared path does not define yet | 4 / 16 |
 | `internal/worker/js_transferable` | 150 | aborts when it loads | ir/from-ast: direct call to "setDeserializerCreateObjectFunction" has no exact AST-site plan in <module-init>__closure_1__closure_2 | 1 / 4 |
 | `internal/webidl` | 1128 | aborts when it loads | ir/from-ast: unknown class "TypeError" in <module-init>__closure_2__closure_3 | ? / 32 |
-| `diagnostics_channel` | 478 | refused | class WeakRefMap has a field, which the Prepared path does not define yet | 4 / 16 |
 | `internal/data_url` | 367 | aborts when it loads | ir/from-ast: identifier "encoder" is not in scope in <module-init>__closure_1__closure_2 | 5 / 13 |
 | `internal/mime` | 517 | refused | class MIMEParams has a field, which the Prepared path does not define yet | ? / 9 |
 | `querystring` | 615 | aborts when it loads | ir/from-ast: direct call to "StringPrototypeIndexOf" has no exact AST-site plan in <module-init>__closure_2__closure_3 | 2 / 12 |
+| `timers` | 277 | aborts when it loads | ir/from-ast: direct call to "cleanTimer" has no exact AST-site plan in <module-init>__closure_2__closure_3 | 8 / 15 |
 | `internal/linkedlist` | 55 | compiles |  | 5 / 5 |
 | `internal/timers` | 822 | refused | class Timeout is read before its definition may have run (`new Timeout(callback, after, undefined, false, false)`, its TDZ: #7842) | ? / 23 |
-| `timers` | 277 | aborts when it loads | ir/from-ast: direct call to "cleanTimer" has no exact AST-site plan in <module-init>__closure_2__closure_3 | 8 / 15 |
+| `internal/async_hooks` | 639 | refused | dynamic operation ToPrimitive of an object in a program that names 'Symbol' has no Prepared intrinsic | 1 / 44 |
 | `internal/priority_queue` | 119 | refused | class PriorityQueue has a field, which the Prepared path does not define yet | 0 / 1 |
 | `internal/async_context_frame` | 71 | refused | class AsyncContextFrame is read before its definition may have run (`AsyncContextFrame.current`, its TDZ: #7842) | 1 / 7 |
 | `internal/process/task_queues` | 196 | refused | class TickObject is read before its definition may have run (`new TickObject(callback, args, asyncId, triggerAsyncId)`, its TDZ: #7842) | 2 / 9 |
-| `internal/async_hooks` | 639 | refused | dynamic operation ToPrimitive of an object in a program that names 'Symbol' has no Prepared intrinsic | 1 / 44 |
+| `internal/process/promises` | 497 | refused | class UnhandledPromiseRejection has a field, which the Prepared path does not define yet | 3 / 23 |
 | `internal/fixed_queue` | 127 | refused | class FixedQueue has a field, which the Prepared path does not define yet | 1 / 2 |
 | `async_hooks` | 309 | refused | class AsyncHook is read before its definition may have run (`new AsyncHook(fns)`, its TDZ: #7842) | ? / 4 |
 | `internal/fs/utils` | 1039 | refused | class Dirent is read before its definition may have run (`new Dirent(names[i], types[i], path)`, its TDZ: #7842) | ? / 53 |
-| `internal/process/promises` | 497 | refused | class UnhandledPromiseRejection has a field, which the Prepared path does not define yet | 3 / 23 |
 | `internal/process/permission` | 60 | compiles |  | 1 / 1 |
 | `internal/assert/calltracker` | 153 | refused | class CallTrackerContext has a field, which the Prepared path does not define yet | 0 / 2 |
 | `util` | 697 | aborts when it loads | ir/from-ast: identifier "utilColors" is not in scope in <module-init>__closure_2__closure_3 | ? / 27 |
+| `internal/streams/utils` | 363 | aborts when it loads | ir/from-ast: identifier "SymbolAsyncIterator" is not in scope in <module-init>__closure_2__closure_11 | 20 / 26 |
 | `events` | 1256 | refused | complete synchronous numeric or Boolean function declarations are required | ? / 42 |
 | `internal/events/abort_listener` | 57 | aborts when it loads | ir/from-ast: unknown class "ERR_INVALID_ARG_TYPE" in <module-init>__closure_1__closure_2 | 0 / 1 |
-| `internal/streams/utils` | 363 | aborts when it loads | ir/from-ast: identifier "SymbolAsyncIterator" is not in scope in <module-init>__closure_2__closure_11 | 20 / 26 |
 | `url` | 1049 | aborts when it loads | ir/from-ast: identifier "urlParseWarned" is not in scope in <module-init>__closure_2__closure_4 | 8 / 14 |
 
 ### Causes, by how much they hold up, with the open PR that owns each
@@ -222,11 +222,12 @@ the closures of `path` and `events`). Each program is the whole repro.
 | 3 | A function declared before a class creates it: `function f() { return new A(); } class A {} f();` in a function is refused (TDZ, #7842) | 7 | 9 | none found |
 | 4 | Class fields | 7 | 8 | PR 8411; private names PR 8573 |
 | 5 | A class with `super(…)` in a program that has `new.target` anywhere (#8167): `internal/util` has one in `deprecate`, `primordials` has `SafeMap`. The first refusal of the whole `path` program | 7 | whole programs | **none** |
-| 6 | `class SafeMap extends Map` where `Map` is a local that holds the built-in | 7 | `primordials` | PRs 8578 and 8662 touch the refusal's text; not confirmed |
+| 6 | `class SafeMap extends Map` where `Map` is a local that holds the built-in | 7 | `primordials` | PR 8578 touches the refusal's text; not confirmed |
 | 7 | BigInt operands the types do not show (`internal/buffer`) | 5 | 1 | PR 8727 |
 | 8 | An `async function` with a parameter inside a function: `(function () { async function f(a) { return a; } })()` is refused, `complete synchronous numeric or Boolean function declarations are required` | 2 | 3 | **none**. `src/compiler/ir-program-presentation.ts` |
-| 9 | Spread in `super(…)` (`internal/errors`, seen in the whole `path` program) and in array literals | 7 | 2 | PR 8484 |
-| 10 | `new` and calls through a value | not counted | | PRs 8679, 8691 |
+| 9 | Spread in `super(…)` (`internal/errors`, seen in the whole `path` program) and in array literals | 7 | 2 | PR 8484, merged today, for `super(…)` |
+| 10 | `new` through a value | not counted | | PR 8679, merged today; PR 8691 |
+| 11 | `Object.assign` through a value (`const f = Object.assign; f(o, p)` aborts): where `constants` stops | not counted | | PR 8429 |
 
 Causes 1, 2, 3 and 5 stop every one of the seven modules, `path` first. Behind
 1, on the head of 8532, come `redeclaration of 'start'` (`path`), classes in a
@@ -237,12 +238,12 @@ The census as the script prints it:
 | blocker | modules held up | files | functions | example |
 | --- | ---: | ---: | ---: | --- |
 | identifier "x" is not in scope | 7 / 7 | 29 | 120 | `internal/assert`, function lazyError |
-| direct call to "x" has no exact AST-site plan | 7 / 7 | 24 | 172 | `internal/options`, function generateConfigJsonSchema |
+| direct call to "x" has no exact AST-site plan | 7 / 7 | 24 | 172 | `internal/assert/assertion_error`, function addEllipsis |
 | dynamic operation ToPrimitive of an object in a program that names 'x' has no Prepared intrinsic | 7 / 7 | 10 | 16 | `internal/errors`, top-level code |
 | class x is read before its definition may have run (`x`, its TDZ: #7842) | 7 / 7 | 9 | 12 | `internal/errors`, whole file |
 | class x has a field, which the Prepared path does not define yet | 7 / 7 | 8 | 8 | `internal/util`, whole file |
 | assignment to undeclared identifier "x" | 7 / 7 | 5 | 6 | `internal/options`, function refreshOptions |
-| unknown class "x" | 6 / 7 | 11 | 23 | `internal/assert/myers_diff`, function myersDiff |
+| unknown class "x" | 6 / 7 | 11 | 23 | `internal/util/inspect`, function formatArrayBuffer |
 | closure … reads "x", a local of its enclosing function x after the closure is created | 5 / 7 | 4 | 5 | `buffer`, function fromString |
 | dynamic numeric operator on a BigInt operand in … (#7526) | 5 / 7 | 1 | 2 | `internal/buffer`, function writeBigInt64BE |
 | complete synchronous numeric or Boolean function x are required | 2 / 7 | 3 | 3 | `assert`, top-level code |
@@ -253,7 +254,7 @@ The census as the script prints it:
 
 ## Result
 
-Main `00ae084be9` plus this branch, Node v24.24.0's `lib/` and tests, 2026-12-23.
+Main `09b167e2e0` plus this branch, Node v24.24.0's `lib/` and tests, 2026-12-23.
 
 **The runner's figure is still 0 of 138.** Same sample as #8549
 (`--sample 150 --jobs 2 --timeout-s 180`): 138 refused, 12 out of scope, first
@@ -280,7 +281,7 @@ What runs where:
 | `path` | loads and works | refused: cause 5 |
 | `events`, `buffer`, `querystring`, `string_decoder` | load and work | not reached: they need causes 1 to 5 |
 | `util/types` | loads | aborts: cause 1 |
-| `constants` | stops by name: no `crypto` constants | aborts by name |
+| `constants` | loads and works | its source and the bindings run up to `ObjectAssign(…)`, then it aborts: cause 11 |
 | `punycode` | stops by name: `isInsideNodeModules` | aborts: cause 1 |
 | `util`, `assert`, `url`, `fs` | stop by name at the first binding js2 lacks: `trace_events`, `errors`, `url_pattern`, `fs` | not provided |
 
@@ -291,7 +292,8 @@ Checks of js2's own parts against the real ones:
   24 and 25.
 - The `buffer` binding against Node 24.24's own in 20,000 random rounds: no
   difference.
-- The `constants` binding equals Node's (`os`, `fs`); the rest throws.
+- The `constants` binding equals Node's (`os`, `fs`). `crypto` is empty, as in a
+  Node without OpenSSL; the rest throws.
 - Node's own tests in real Node 24.24 with these `path`, `events`, `querystring`
   and `buffer` in place of its own: 93 files as before, 42 differ. 36 of those
   end at something absent by name (lazy modules such as `internal/event_target`,

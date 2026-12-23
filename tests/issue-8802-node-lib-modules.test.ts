@@ -175,7 +175,7 @@ describe("#8802 Node's modules behind js2's loader", () => {
     ["a module outside the program", "() => require('internal/lazy')", "the module 'internal/lazy'"],
     ["a binding js2 lacks", "() => internalBinding('nope')", "internalBinding('nope')"],
     ["a function of a binding", "internalBinding('util').getProxyDetails", "internalBinding('util').getProxyDetails"],
-    ["a value of a binding", "() => internalBinding('constants').crypto", "internalBinding('constants').crypto"],
+    ["a value of a binding", "() => internalBinding('constants').zlib", "internalBinding('constants').zlib"],
     ["a method of process", "() => process.nextTick()", "process.nextTick"],
   ])("throws for %s, and records it", (_what, use, name) => {
     const { require, gaps } = load({ a: `module.exports = ${use};` }, "a");
