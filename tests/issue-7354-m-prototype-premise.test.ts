@@ -5,7 +5,7 @@
 // For reachable prototypes, exercise the actual realm identity instead (#7979).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
-import { abortBodies, abortsAtRunTime, agreesWithNode, runPrepared } from "./helpers/prepared-node-agreement.js";
+import { abortBodies, abortsAtRunTime, agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 const options = (): Test262CompileOptions =>
   ({
@@ -77,11 +77,13 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
     ["Object.getPrototypeOf of a primitive", "function f(){ return Object.getPrototypeOf(1); } f();"],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
 
-  // (#7608, #8143) globalThis is a value. Since #8143 made it a realm object, its [[Prototype]] is the realm's
-  // Object.prototype: ES5 §15.1 leaves the global object's [[Prototype]] to the implementation (node's is another
-  // object, so this is no Node agreement).
-  it("answers the global object's prototype with the realm's Object.prototype", async () => {
-    const source = "function f(){ return Object.getPrototypeOf(globalThis); } if (f() !== Object.prototype) throw 1;";
-    expect(await runPrepared(source)).toBe("returned");
-  }, 180_000);
+  // (#8505) node's global object has a prototype of its host's between itself and Object.prototype.
+  it(
+    "answers the global object's prototype with an object whose chain ends at Object.prototype",
+    () =>
+      agreesWithNode(
+        "function f(){ return Object.getPrototypeOf(globalThis); } var out = typeof f() + (f() !== null) + Object.prototype.isPrototypeOf(globalThis);",
+      ),
+    180_000,
+  );
 });
