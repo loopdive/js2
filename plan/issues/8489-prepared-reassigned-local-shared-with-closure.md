@@ -16,6 +16,10 @@ language_feature: closures
 goal: ir-full-coverage
 sprint: current
 related: [7354, 8490, 8477, 8466, 8471, 8348]
+# 2026-12-23 (#8489): `lowerBitwiseOperands`, 16 lines net, taken over word for word from #8471 so that both meet; it
+# belongs beside `lowerBitwiseOperand`, its one callee.
+loc-budget-allow:
+  - src/ir/from-ast.ts
 ---
 
 # #8489 — `let k = 1; const g = () => k; k = 2;`
@@ -94,3 +98,9 @@ Measured on main b8631823f1 against this change, 2026-12-22.
   so, none that was refused by name throws out of the compile now, and none prints a new wrong answer.
 - 20 million calls of a closure that adds one to the counter: a `let` takes 25 ms, a parameter in the same place 130 ms
   (27 and 133 ms before).
+
+## Bitwise operands (2026-12-23)
+
+A shared local's value is dynamic, so a function this issue admits could reach `n = (n + g()) | 0` over an int32 counter,
+where the lowering threw out of the compile ("Phase 1 requires matching operand types for '|'"). The cure is the
+`from-ast.ts` part of 3db0eeb7d5 from #8471, `lowerBitwiseOperands`, taken over word for word so that both meet.

@@ -6,8 +6,9 @@
  * `for-of` head and a catch parameter.
  */
 import { ts } from "../../ts-api.js";
-import { hasDynamicScope, identifierValueSymbol, isLexicalBindingWrite } from "../../shared/binding-writes.js";
+import { hasDynamicScope, identifierValueSymbol } from "../../shared/binding-writes.js";
 import { argumentsUsePlan } from "../analysis/ast-scope.js";
+import { storesBinding } from "../bindings/const-binding-writes.js";
 
 /** A declaration that binds a local name. */
 export type LocalDeclaration = ts.VariableDeclaration | ts.BindingElement | ts.ParameterDeclaration;
@@ -58,7 +59,7 @@ function sharedSymbols(region: ts.Node, checker: ts.TypeChecker): SharedSymbols 
     const symbol = ts.isIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
     if (symbol !== undefined) {
       if (inside) shared.add(symbol);
-      if (isLexicalBindingWrite(node as ts.Identifier)) written.add(symbol);
+      if (storesBinding(node as ts.Identifier)) written.add(symbol);
     }
     ts.forEachChild(node, (part) => visit(part, inside || (node !== region && runsLater(part, node))));
   };

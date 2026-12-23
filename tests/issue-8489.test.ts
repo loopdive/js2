@@ -158,3 +158,16 @@ it.each([
   },
   SLOW,
 );
+
+agrees(
+  "a shared local as an operand of a bitwise operator: both operands are evaluated before either becomes a number",
+  "let k = 1; const g = () => k; k = 6; let n = 0; for (let i = 0; i < 3; i++) { n = (n + g()) | 0; } return n;",
+  "let k = 1; const g = () => k; k = 7; let n = 0; for (let i = 0; i < 2; i++) { n = (g() >>> 1) | 0; } return n;",
+  "let k = 1; const log = []; const g = (v) => { log.push(v); return { valueOf() { log.push('v' + v); return v + k; } }; }; k = 2; let n = 0; for (let i = 0; i < 2; i++) { n = g(i) | g(8); } return n + log.join();",
+);
+
+agrees(
+  "a shared local on the right of `|=` over a counter",
+  "let k = 1; const g = () => k; k = 6; let r = 1; for (let i = 0; i < 3; i++) { r |= g(); r &= 14; } return r;",
+  "let r = 0; const g = () => ({ valueOf() { throw new TypeError('x'); } }); try { r |= g(); } catch (e) { return e.name + r; }",
+);

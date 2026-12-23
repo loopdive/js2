@@ -13,6 +13,7 @@ import {
   isForOfVarHeadList,
   isInWithBody,
   isVarDeclarationList,
+  namesSimpleCatchParameter,
   withBodyReferenceSymbol,
 } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
@@ -31,6 +32,11 @@ import { sharedStorage } from "./shared-bindings.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
 
+/**
+ * The binding in `scope` that a `var` declarator writes where it stands: its function's var ({@link bodyVarBinding}), or
+ * (#8299, B.3.5) the simple catch parameter of the same name around it, a slot no function body marks. Not for
+ * `arguments`: its `var` names the function's arguments object, and that declaration keeps its refusal.
+ */
 export function matchingVarBinding(
   declaration: ts.VariableDeclaration,
   scope: ReadonlyMap<string, ScopeBinding>,
@@ -38,7 +44,11 @@ export function matchingVarBinding(
   const { name, parent } = declaration;
   if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent))
     return undefined;
-  return bodyVarBinding(scope.get(name.text), enclosingFunctionBody(declaration));
+  const binding = scope.get(name.text);
+  return (
+    bodyVarBinding(binding, enclosingFunctionBody(declaration)) ??
+    (name.text !== "arguments" && namesSimpleCatchParameter(name) ? bodyVarBinding(binding, undefined) : undefined)
+  );
 }
 
 /**
@@ -445,9 +455,10 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
     // Skip nested function bodies — their writes belong to their own
     // scope. The outer `mutatedLets` only governs outer-scope `let`s.
     if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node)) return;
-    if (ts.isMethodDeclaration(node)) {
+    // (#8329) A class's constructor and accessors are closures as its methods are.
+    if (ts.isMethodDeclaration(node) || (prepared && ts.isClassElement(node) && ts.isFunctionLike(node))) {
       // (#8489) A computed key runs in this scope.
-      if (prepared && ts.isComputedPropertyName(node.name)) visit(node.name);
+      if (prepared && node.name && ts.isComputedPropertyName(node.name)) visit(node.name);
       return;
     }
     if (prepared && ts.isForInStatement(node)) {

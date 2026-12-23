@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { hasAsyncModifier } from "./promise-delay.js";
 import { ts } from "../../ts-api.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -62,12 +63,31 @@ export const isSyncGeneratorFunction = (
   !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
 
 /**
- * (#8124) A class generator method: a unit of its own that leads with its function object (`leadingFunctionObject`),
- * since a class evaluation makes a new one each time.
+ * (#8124) A class generator method, (#8364) or a class async method: a unit of its own that leads with its function
+ * object (`leadingFunctionObject`), since a class evaluation makes a new one each time, and whose frame's object
+ * `gen.start` makes from it.
  */
-export const isClassGeneratorMethod = (node: ts.Node): node is ts.MethodDeclaration =>
-  ts.isMethodDeclaration(node) && ts.isClassLike(node.parent) && isSyncGeneratorFunction(node);
+export const isClassFrameMethod = (node: ts.Node): node is ts.MethodDeclaration =>
+  ts.isMethodDeclaration(node) &&
+  ts.isClassLike(node.parent) &&
+  (isSyncGeneratorFunction(node) || isAsyncFunction(node));
 
 /** (#8038) A sync `function*` declaration: a top-level one is a unit of its own, with a module home. */
 export const isSyncGeneratorDeclaration = (node: ts.Node): boolean =>
   ts.isFunctionDeclaration(node) && isSyncGeneratorFunction(node);
+
+/**
+ * (#8333) An async function that is no generator: a declaration, expression, arrow or method whose call answers a
+ * promise, which the Prepared path admits as a function value over a coroutine (`generator-closures.ts`).
+ */
+export const isAsyncFunction = (node: ts.Node): node is ts.FunctionLikeDeclaration =>
+  ts.isFunctionLike(node) && !(node as ts.FunctionLikeDeclaration).asteriskToken && hasAsyncModifier(node);
+
+/**
+ * (#8333) Whether an async function's parameter binding can throw (a default's initializer, a pattern's read). Its
+ * entry binds before its coroutine starts, so the throw would leave the call where §27.7.5.1 rejects the promise: such
+ * a function is refused by name until its binding runs in the coroutine.
+ */
+export const asyncEntryCanThrow = (node: ts.Node): boolean =>
+  isAsyncFunction(node) &&
+  node.parameters.some((parameter) => parameter.initializer !== undefined || !ts.isIdentifier(parameter.name));
