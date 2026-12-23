@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { localGet as get, localTee as tee, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { guardExistingRecord } from "./compact-record-access.js";
-import { lastInline, loadValue, nullable, storeValue, type RecordLayout } from "./compact-record-storage.js";
+import { lastInline, loadValue, storeValue, type RecordLayout } from "./compact-record-storage.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
 type Children = (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
@@ -102,7 +102,11 @@ export function replaceCompactRecordPairs(
     ? {
         ...fn,
         body,
-        locals: [...fn.locals, { name: "pairOwner", type: nullable(d.record) }, { name: "pairPrevious", type: anyref }],
+        locals: [
+          ...fn.locals,
+          { name: "pairOwner", type: nullableRef(d.record) },
+          { name: "pairPrevious", type: anyref },
+        ],
       }
     : fn;
 }

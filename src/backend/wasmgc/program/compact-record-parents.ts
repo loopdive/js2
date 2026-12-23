@@ -5,6 +5,12 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  globalGet,
+  globalSet,
+  recordGet,
+  objectNull,
+  nullableRef,
+  recordSet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
@@ -15,24 +21,13 @@ import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instr
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { literalPropertyKey } from "./literal-property-key.js";
-import {
-  appendWitnessField,
-  RECORD_WIDTH,
-  field,
-  nil,
-  nullable,
-  shapeKey,
-  store,
-  type RecordLayout,
-} from "./compact-record-storage.js";
+import { appendWitnessField, RECORD_WIDTH, shapeKey, type RecordLayout } from "./compact-record-storage.js";
 
 const cacheWidth = 256;
 const eq = { op: "object.same" } as const;
 const isNull = { op: "object.is_null" } as const;
 const eqz = { op: "i32.eqz" } as const;
 const and = { op: "i32.and" } as const;
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
-const put = (index: number): PlainInstr => ({ op: "global.set", index });
 
 /** Tie private prototype witnesses to the same storage and realm publication barriers. */
 export function addPrototypeRetirement(
@@ -71,9 +66,9 @@ export function installParentAbsence(
     const last = first + 1;
     const shape = first + 2;
     globals.push(
-      { name: name + "First", type: nullable(d.object), mutable: true, init: [nil(d.object)] },
-      { name: name + "Last", type: nullable(d.object), mutable: true, init: [nil(d.object)] },
-      { name: name + "Row", type: nullable(d.shape), mutable: true, init: [nil(d.shape)] },
+      { name: name + "First", type: nullableRef(d.object), mutable: true, init: [objectNull(d.object)] },
+      { name: name + "Last", type: nullableRef(d.object), mutable: true, init: [objectNull(d.object)] },
+      { name: name + "Row", type: nullableRef(d.shape), mutable: true, init: [objectNull(d.shape)] },
     );
     return { first, last, shape };
   }
@@ -82,7 +77,7 @@ export function installParentAbsence(
   const generation = globals.length;
   globals.push({ name: "recordParentGeneration", type: { kind: "i32" }, mutable: true, init: [n(1)] });
   const keys = indexPhysicalTypes(types).entries.length;
-  types.push({ kind: "array", name: "$AbsentRecordKeys", element: nullable(d.hashedString), mutable: true });
+  types.push({ kind: "array", name: "$AbsentRecordKeys", element: nullableRef(d.hashedString), mutable: true });
   const table = globals.length;
   globals.push({
     name: "recordParentAbsentKeys",
@@ -92,22 +87,22 @@ export function installParentAbsence(
   });
   const shared = d.initializers.some((id) => id !== d.records?.fresh) ? reserveRow("recordSharedParent") : undefined;
   const clearRow = ({ first, last, shape }: Row): NeutralInstr[] => [
-    nil(d.object),
-    put(first),
-    nil(d.object),
-    put(last),
-    nil(d.shape),
-    put(shape),
+    objectNull(d.object),
+    globalSet(first),
+    objectNull(d.object),
+    globalSet(last),
+    objectNull(d.shape),
+    globalSet(shape),
   ];
   const clearDistinct: NeutralInstr[] = [
     ...clearRow(distinct),
     // Zero disables append witnesses permanently. A retired generation
     // must never become current again, even after i32 overflow.
-    global(generation),
-    ifEmpty([global(generation), n(1), { op: "i32.add" }, put(generation)]),
-    global(table),
+    globalGet(generation),
+    ifEmpty([globalGet(generation), n(1), { op: "i32.add" }, globalSet(generation)]),
+    globalGet(table),
     n(0),
-    nil(d.hashedString),
+    objectNull(d.hashedString),
     n(cacheWidth),
     { op: "sequence.fill", type: keys },
   ];
@@ -116,7 +111,7 @@ export function installParentAbsence(
       functions,
       d,
       retire,
-      [get(0), global(first), eq, get(0), global(last), eq, { op: "i32.or" }],
+      [get(0), globalGet(first), eq, get(0), globalGet(last), eq, { op: "i32.or" }],
       clear,
       children,
     );
@@ -144,9 +139,9 @@ export function installParentAbsence(
     const index = globals.length;
     globals.push({
       name: "recordConstructorShape" + proven.size,
-      type: nullable(d.shape),
+      type: nullableRef(d.shape),
       mutable: true,
-      init: [nil(d.shape)],
+      init: [objectNull(d.shape)],
     });
     proven.set(key, index);
     return index;
@@ -154,15 +149,15 @@ export function installParentAbsence(
 
   const current = (owner: number, first: number): NeutralInstr[] => [
     get(owner),
-    field(d.object, O.proto),
-    global(first),
+    recordGet(d.object, O.proto),
+    globalGet(first),
     eq,
-    global(first),
+    globalGet(first),
     isNull,
     eqz,
     and,
   ];
-  const entry = (hash: number): NeutralInstr[] => [global(table), get(hash), n(cacheWidth - 1), and];
+  const entry = (hash: number): NeutralInstr[] => [globalGet(table), get(hash), n(cacheWidth - 1), and];
   const remember = (key: number, hash: number): NeutralInstr[] => [
     ...entry(hash),
     get(key),
@@ -173,8 +168,8 @@ export function installParentAbsence(
     appendProven(owner: number, shape: number, scratch: number): NeutralInstr[] {
       return [
         get(shape),
-        field(d.shape, appendWitnessField),
-        global(generation),
+        recordGet(d.shape, appendWitnessField),
+        globalGet(generation),
         tee(scratch),
         { op: "i32.eq" },
         get(scratch),
@@ -182,8 +177,8 @@ export function installParentAbsence(
         eqz,
         and,
         get(owner),
-        field(d.object, O.proto),
-        global(distinct.first),
+        recordGet(d.object, O.proto),
+        globalGet(distinct.first),
         eq,
         and,
       ];
@@ -191,7 +186,7 @@ export function installParentAbsence(
     rememberAppend(owner: number, shape: number): NeutralInstr[] {
       return [
         ...current(owner, distinct.first),
-        ifEmpty([get(shape), global(generation), store(d.shape, appendWitnessField)]),
+        ifEmpty([get(shape), globalGet(generation), recordSet(d.shape, appendWitnessField)]),
       ];
     },
     constructorRow(
@@ -213,21 +208,28 @@ export function installParentAbsence(
         isNull,
         eqz,
         reject,
-        ...literals.flatMap((literal, position) => [get(row), shapeKey(d, position), global(literal), eq, eqz, reject]),
+        ...literals.flatMap((literal, position) => [
+          get(row),
+          shapeKey(d, position),
+          globalGet(literal),
+          eq,
+          eqz,
+          reject,
+        ]),
       ];
       return [
         get(prototype),
-        global(first),
+        globalGet(first),
         eq,
         eqz,
         miss,
-        global(shape),
+        globalGet(shape),
         tee(row),
         isNull,
         miss,
         ...(proof === undefined
           ? check
-          : [get(row), global(proof), eq, eqz, ifEmpty([...check, get(row), put(proof)])]),
+          : [get(row), globalGet(proof), eq, eqz, ifEmpty([...check, get(row), globalSet(proof)])]),
       ];
     },
     single(owner: number, key: number, hash: number, knownPair: number, guard: NeutralInstr[]): NeutralInstr[] {
@@ -255,7 +257,7 @@ export function installParentAbsence(
       const { first, last, shape } = row;
       return [
         ...current(owner, first),
-        global(shape),
+        globalGet(shape),
         isNull,
         eqz,
         and,
@@ -263,11 +265,11 @@ export function installParentAbsence(
           op: "if",
           blockType: { kind: "val", type: { kind: "i32" } },
           then: [
-            global(shape),
+            globalGet(shape),
             shapeKey(d, group.length),
             isNull,
             ...group.flatMap(({ key }, i): NeutralInstr[] => [
-              global(shape),
+              globalGet(shape),
               shapeKey(d, i),
               get(key),
               { op: "object.as", type: d.hashedString },
@@ -280,7 +282,7 @@ export function installParentAbsence(
         {
           op: "if",
           blockType: { kind: "empty" },
-          then: [global(shape), set(pending)],
+          then: [globalGet(shape), set(pending)],
           else: [
             ...guard,
             buildRow,
@@ -289,7 +291,7 @@ export function installParentAbsence(
             { op: "i32.eq" },
             ifEmpty([
               get(owner),
-              field(d.object, O.proto),
+              recordGet(d.object, O.proto),
               set(parent.next),
               get(parent.next),
               { op: "object.is", type: d.record },
@@ -302,10 +304,10 @@ export function installParentAbsence(
                 ...(rememberKeys
                   ? [
                       get(parent.next),
-                      global(first),
+                      globalGet(first),
                       eq,
                       get(parent.cursor),
-                      global(last),
+                      globalGet(last),
                       eq,
                       and,
                       eqz,
@@ -313,11 +315,11 @@ export function installParentAbsence(
                     ]
                   : []),
                 get(parent.next),
-                put(first),
+                globalSet(first),
                 get(parent.cursor),
-                put(last),
+                globalSet(last),
                 get(pending),
-                put(shape),
+                globalSet(shape),
                 ...(rememberKeys ? group.flatMap(({ key, keyHash }) => remember(key, keyHash)) : []),
               ]),
             ]),

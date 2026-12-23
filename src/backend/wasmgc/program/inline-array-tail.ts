@@ -5,6 +5,11 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  nullableRef,
+  objectIs,
+  objectAs,
+  globalGet,
+  recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { buildObjectHintedIndex } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import {
@@ -58,15 +63,6 @@ const eqz: NeutralInstr = { op: "i32.eqz" };
 const any: ValType = { kind: "anyref" };
 const i32: ValType = { kind: "i32" };
 const empty = { kind: "empty" } as const;
-const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
-const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
-const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
 const local = (ins: NeutralInstr | undefined, index: number) => ins?.op === "local.get" && ins.index === index;
 
 function sites(
@@ -196,7 +192,7 @@ export function inlineArrayTail(
   });
   const checkedTable = (): NeutralInstr[] => [
     get(at.object),
-    field(object, OBJECT_FIELD.props),
+    recordGet(object, OBJECT_FIELD.props),
     tee(at.map),
     isNull,
     miss,
@@ -216,18 +212,18 @@ export function inlineArrayTail(
     isNull,
     miss,
     get(at.entry),
-    field(propEntry, PROP_ENTRY_FIELD.key),
+    recordGet(propEntry, PROP_ENTRY_FIELD.key),
     get(at.key),
     equal,
   ];
   const checkedValue = (): NeutralInstr[] => [
     get(at.entry),
-    field(propEntry, PROP_ENTRY_FIELD.flags),
+    recordGet(propEntry, PROP_ENTRY_FIELD.flags),
     n(flags.accessor | flags.tombstone),
     { op: "i32.and" },
     miss,
     get(at.entry),
-    field(propEntry, PROP_ENTRY_FIELD.value),
+    recordGet(propEntry, PROP_ENTRY_FIELD.value),
   ];
   // The Array brand and live table are the native tail helper's own lookup
   // preconditions. On a hint miss, compare the already evaluated key by value.
@@ -249,7 +245,7 @@ export function inlineArrayTail(
       { op: "br_if", depth: 1 },
     ],
   };
-  const key = (idx: number): NeutralInstr[] => [global(idx), cast(hashedString), set(at.key)];
+  const key = (idx: number): NeutralInstr[] => [globalGet(idx), objectAs(hashedString), set(at.key)];
   return [
     set(at.view),
     set(at.method),
@@ -263,28 +259,28 @@ export function inlineArrayTail(
           blockType: empty,
           body: [
             get(at.method),
-            test(plan.targetType),
+            objectIs(plan.targetType),
             eqz,
             miss,
             get(at.method),
-            cast(plan.targetType),
-            field(plan.targetType, plan.targetField),
+            objectAs(plan.targetType),
+            recordGet(plan.targetType, plan.targetField),
             n(plan.tag),
             { op: "i32.ne" },
             miss,
-            global(slots.state),
+            globalGet(slots.state),
             n(BUILTIN_REALM_INITIALIZED),
             { op: "i32.ne" },
             miss,
             ...(projectedMiss === undefined
               ? [
                   get(at.receiver),
-                  test(layout.receiverType),
+                  objectIs(layout.receiverType),
                   eqz,
                   miss,
                   get(at.receiver),
-                  cast(layout.receiverType),
-                  field(layout.receiverType, layout.receiverField),
+                  objectAs(layout.receiverType),
+                  recordGet(layout.receiverType, layout.receiverField),
                   get(at.view),
                   equal,
                   eqz,
@@ -292,7 +288,7 @@ export function inlineArrayTail(
                 ]
               : [
                   get(at.view),
-                  global(projectedMiss),
+                  globalGet(projectedMiss),
                   receiverViewRealmComparison(layout.receiverType, receiverViewType(slots), projectedMiss),
                   miss,
                 ]),
@@ -300,9 +296,9 @@ export function inlineArrayTail(
             isNull,
             miss,
             get(at.receiver),
-            cast(object),
+            objectAs(object),
             tee(at.object),
-            field(object, OBJECT_FIELD.flags),
+            recordGet(object, OBJECT_FIELD.flags),
             miss,
             ...(at.proof === undefined ? [] : [get(at.object), set(at.proof)]),
             get(at.view),
@@ -312,7 +308,7 @@ export function inlineArrayTail(
             isNull,
             miss,
             get(at.entry),
-            field(propEntry, PROP_ENTRY_FIELD.flags),
+            recordGet(propEntry, PROP_ENTRY_FIELD.flags),
             tee(at.descriptorFlags),
             n(flags.tombstone),
             { op: "i32.and" },
@@ -321,14 +317,14 @@ export function inlineArrayTail(
               blockType: empty,
               then: [
                 get(at.object),
-                global(plan.key),
+                globalGet(plan.key),
                 n(plan.slot),
                 { op: "call", funcIdx: layout.refillOwn },
                 tee(at.entry),
                 isNull,
                 { op: "br_if", depth: 1 },
                 get(at.entry),
-                field(propEntry, PROP_ENTRY_FIELD.flags),
+                recordGet(propEntry, PROP_ENTRY_FIELD.flags),
                 set(at.descriptorFlags),
               ],
             },
@@ -337,15 +333,15 @@ export function inlineArrayTail(
             { op: "i32.and" },
             miss,
             get(at.entry),
-            field(propEntry, PROP_ENTRY_FIELD.value),
+            recordGet(propEntry, PROP_ENTRY_FIELD.value),
             tee(at.value),
-            test(object),
+            objectIs(object),
             eqz,
             miss,
             get(at.value),
-            cast(object),
+            objectAs(object),
             tee(at.object),
-            field(object, OBJECT_FIELD.flags),
+            recordGet(object, OBJECT_FIELD.flags),
             n(flags.arrayExotic),
             { op: "i32.and" },
             eqz,
@@ -358,11 +354,11 @@ export function inlineArrayTail(
             miss,
             ...checkedValue(),
             tee(at.value),
-            test(SMALL_INTEGER),
+            objectIs(SMALL_INTEGER),
             eqz,
             miss,
             get(at.value),
-            cast(SMALL_INTEGER),
+            objectAs(SMALL_INTEGER),
             { op: "integer.unbox" },
             n(1),
             { op: "i32.sub" },
@@ -370,10 +366,10 @@ export function inlineArrayTail(
             n(SMALL_INDEX_KEY_COUNT),
             { op: "i32.ge_u" },
             miss,
-            global(indexKeys.global),
+            globalGet(indexKeys.global),
             get(at.index),
             { op: "sequence.get", type: indexKeys.arrayType },
-            cast(hashedString),
+            objectAs(hashedString),
             set(at.key),
             indexEntry,
             ...checkedValue(),
@@ -660,16 +656,16 @@ export function inlineGuardedArrayTails<
     const at = {
       receiver: add("tailReceiver", any),
       method: add("tailMethod", any),
-      view: add("tailView", nullable(receiverViewType(slots))),
-      object: add("tailObject", nullable(slots.object)),
-      map: add("tailMap", nullable(slots.propMap)),
-      entry: add("tailEntry", nullable(slots.propEntry)),
+      view: add("tailView", nullableRef(receiverViewType(slots))),
+      object: add("tailObject", nullableRef(slots.object)),
+      map: add("tailMap", nullableRef(slots.propMap)),
+      entry: add("tailEntry", nullableRef(slots.propEntry)),
       value: add("tailValue", any),
       mask: add("tailMask", i32),
       index: add("tailIndex", i32),
-      key: add("tailKey", nullable(slots.hashedString)),
+      key: add("tailKey", nullableRef(slots.hashedString)),
       descriptorFlags: add("tailDescriptorFlags", i32),
-      proof: forwardProof ? add("tailCheckedReceiver", nullable(slots.object)) : undefined,
+      proof: forwardProof ? add("tailCheckedReceiver", nullableRef(slots.object)) : undefined,
     };
     const body = [
       ...fn.body.slice(0, selected.index),
@@ -690,7 +686,7 @@ export function inlineGuardedArrayTails<
   if (!changed) return mod;
   if (!sharesProof || !dispatcher || !dispatchSig || !checkedBody) return { ...mod, functions };
   const typeIdx = types.length;
-  const checkedSig = { ...dispatchSig, params: [...dispatchSig.params, nullable(slots.object)] };
+  const checkedSig = { ...dispatchSig, params: [...dispatchSig.params, nullableRef(slots.object)] };
   functions[projectedDispatch] = {
     ...dispatcher,
     locals: [],

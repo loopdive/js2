@@ -22,6 +22,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { literalPropertyKey } from "./literal-property-key.js";
+import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 
 export interface AsciiWordProofLayout {
   readonly dispatch: number;
@@ -41,7 +42,6 @@ export interface AsciiWordValueSite {
 }
 
 const i32 = { kind: "i32" } as const;
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 const local = (op: NeutralInstr | undefined) => (op?.op === "local.get" ? op.index : undefined);
 const integer = (op: NeutralInstr | undefined) => (op?.op === "i32.const" ? op.value : undefined);

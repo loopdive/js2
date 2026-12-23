@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { i32Const as n, localGet as get, recordGet, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
@@ -36,13 +36,11 @@ import { inlineCompactRecordSites } from "./compact-record-inline.js";
 import { installParentAbsence } from "./compact-record-parents.js";
 import {
   allocateRecord,
-  field,
   mapRead,
   materializer,
   recordType,
   shapeType,
   tailType,
-  nullable,
   type RecordLayout,
 } from "./compact-record-storage.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -90,8 +88,8 @@ function exposeMap(
     ...fn,
     locals: [
       ...fn.locals,
-      { name: "mapOwner", type: nullable(d.object) },
-      { name: "originalTable", type: nullable(d.propMap) },
+      { name: "mapOwner", type: nullableRef(d.object) },
+      { name: "originalTable", type: nullableRef(d.propMap) },
     ],
     body: rewrite(fn.body),
   };
@@ -118,7 +116,7 @@ function allocation(fn: WasmFunction<NeutralInstr>, mod: PhysicalModuleStorage<N
     return [
       get(prototype),
       cast,
-      field(d.object, O.count),
+      recordGet(d.object, O.count),
       n(MIN_PROTOTYPE_SIZE),
       { op: "i32.lt_u" },
       {
@@ -211,10 +209,10 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const expand = functions.length,
     absent = expand + 1;
   types.push(
-    { kind: "func", params: [nullable(record)], results: [nullable(d.propMap)] },
+    { kind: "func", params: [nullableRef(record)], results: [nullableRef(d.propMap)] },
     {
       kind: "func",
-      params: [nullable(d.object), nullable(d.hashedString), { kind: "i32" }],
+      params: [nullableRef(d.object), nullableRef(d.hashedString), { kind: "i32" }],
       results: [{ kind: "i32" }],
     },
   );
@@ -224,8 +222,8 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
       inline,
       {
         kind: "func",
-        params: [nullable(packed.type)],
-        results: [nullable(d.propMap)],
+        params: [nullableRef(packed.type)],
+        results: [nullableRef(d.propMap)],
       },
       { kind: "array", name: "$ArrayElements", element: { kind: "anyref" }, mutable: true },
       {
@@ -233,7 +231,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
         name: "$DenseArray",
         final: true,
         superTypeIdx: packed.type,
-        fields: [...inline.fields, { name: "elements", type: nullable(packed.vector), mutable: true }],
+        fields: [...inline.fields, { name: "elements", type: nullableRef(packed.vector), mutable: true }],
       },
     );
   }

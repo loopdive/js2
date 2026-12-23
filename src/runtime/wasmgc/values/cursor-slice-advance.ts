@@ -1,6 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
-import { i32Const as n, localGet as get, localSet as set, localTee as tee } from "./emit-idioms.js";
+import {
+  i32Const as n,
+  localGet as get,
+  localSet as set,
+  localTee as tee,
+  objectIs,
+  objectAs,
+  recordGet,
+} from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   maskOwnDataEntryFlags,
@@ -16,13 +24,6 @@ import {
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
-const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
-const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
 const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 
 /** The substring allocates before the position write. Only failed pure guards
@@ -45,11 +46,11 @@ export function buildCursorSliceAdvance(
   const eqz = { op: "i32.eqz" } as const;
   const checkedCast = (typeIdx: number): NeutralInstr[] => [
     tee(raw),
-    test(typeIdx),
+    objectIs(typeIdx),
     eqz,
     miss,
     get(raw),
-    cast(typeIdx),
+    objectAs(typeIdx),
   ];
   const ownData = (key: number, writable: boolean): NeutralInstr[] => [
     get(receiver),
@@ -63,7 +64,7 @@ export function buildCursorSliceAdvance(
     ...(writable ? [n(flags.writable), { op: "i32.ne" } as const] : []),
     miss,
     get(cell),
-    field(entry, PROP_ENTRY_FIELD.value),
+    recordGet(entry, PROP_ENTRY_FIELD.value),
   ];
   const i31: NeutralInstr = { op: "integer.unbox" };
   return {
@@ -89,7 +90,7 @@ export function buildCursorSliceAdvance(
           from,
           ...checkedCast(obj),
           tee(receiver),
-          field(obj, OBJECT_FIELD.flags),
+          recordGet(obj, OBJECT_FIELD.flags),
           miss,
           ...ownData(1, false),
           ...checkedCast(string),
@@ -104,7 +105,7 @@ export function buildCursorSliceAdvance(
           ...checkedCast(COMPARABLE_OBJECT),
           call(slice),
           from,
-          cast(COMPARABLE_OBJECT),
+          objectAs(COMPARABLE_OBJECT),
           { op: "object.same" },
           eqz,
           miss,
@@ -133,7 +134,7 @@ export function buildCursorSliceAdvance(
           miss,
           get(end),
           get(input),
-          field(string, 0),
+          recordGet(string, 0),
           { op: "i32.gt_u" },
           miss,
           get(input),

@@ -5,6 +5,9 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  objectIs,
+  objectAs,
+  recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
@@ -59,30 +62,23 @@ const eqCarrier: NeutralInstr = { op: "object.as", type: COMPARABLE_OBJECT, null
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 const zero: NeutralInstr = { op: "i32.eqz" };
 const isGet = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
-const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
-const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 const ret: NeutralInstr = { op: "return" };
 
 function checkMethod(method: number, guard: Guard): NeutralInstr[] {
   return [
     get(method),
-    test(guard.tagType),
+    objectIs(guard.tagType),
     zero,
     miss,
     get(method),
-    cast(guard.tagType),
-    field(guard.tagType, guard.tagField),
+    objectAs(guard.tagType),
+    recordGet(guard.tagType, guard.tagField),
     n(guard.tag),
     { op: "i32.ne" },
     miss,
     get(method),
-    test(guard.self),
+    objectIs(guard.self),
     zero,
     miss,
   ];
@@ -107,7 +103,7 @@ function cachedData(
     { op: "object.is_null" },
     miss,
     get(cell),
-    field(slots.propEntry, PROP_ENTRY_FIELD.value),
+    recordGet(slots.propEntry, PROP_ENTRY_FIELD.value),
     set(value),
   ];
 }
@@ -209,13 +205,13 @@ function checkedComparison(
   return [
     ...checkMethod(method, guard),
     get(arg),
-    test(COMPARABLE_OBJECT),
+    objectIs(COMPARABLE_OBJECT),
     zero,
     miss,
     ...checkView(slots, view, guard.field),
     ...cachedData(slots, view, guard.field, cell, value),
     get(value),
-    test(slots.object),
+    objectIs(slots.object),
     zero,
     miss,
     get(value),
@@ -246,7 +242,7 @@ function recoveryWrapper(
       ? [{ op: "br", depth: 1 }]
       : [
           get(1),
-          cast(guard.self),
+          objectAs(guard.self),
           ...guard.inputs.map(get),
           get(value),
           invoke,
@@ -687,7 +683,7 @@ export function groupGuardedFieldMisses(
         ...checkMethod(method, guard),
         ...cached(view, guard.field, subject),
         get(subject),
-        test(slots.object),
+        objectIs(slots.object),
         zero,
         miss,
         n(1),
@@ -733,7 +729,7 @@ export function groupGuardedFieldMisses(
                 // actual control-flow edge. Only a pure miss retains the proof.
                 ...cached(site.arg.view, site.arg.slot, argument),
                 get(argument),
-                test(COMPARABLE_OBJECT),
+                objectIs(COMPARABLE_OBJECT),
                 zero,
                 miss,
                 get(method),
@@ -795,7 +791,7 @@ export function groupGuardedFieldMisses(
         0,
         body.length,
         get(method),
-        cast(guard.self),
+        objectAs(guard.self),
         ...guard.inputs.map((i) => get(inputs[i]!)),
         get(subject),
         invoke,

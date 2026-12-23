@@ -6,6 +6,13 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  objectIs,
+  objectAs,
+  recordGet,
+  globalGet,
+  globalSet,
+  objectNull,
+  nullableRef,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
@@ -23,21 +30,10 @@ import { literalPropertyKey } from "./literal-property-key.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const i32 = { kind: "i32" } as const;
-const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
-const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
 const eqz: NeutralInstr = { op: "i32.eqz" };
 const isNull: NeutralInstr = { op: "object.is_null" };
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 const eq: NeutralInstr = { op: "object.same" };
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
-const put = (index: number): PlainInstr => ({ op: "global.set", index });
-const nil = (typeIdx: number): NeutralInstr => ({ op: "object.null", type: typeIdx });
-const nullable = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
 const isMiss = (op: NeutralInstr | undefined) => op?.op === "br_if" && op.depth === 0;
 const objectField = (op: NeutralInstr | undefined, slots: NativeReceiverSlots, key: number) =>
   op?.op === "record.get" && op.type === slots.object && op.field === key;
@@ -182,11 +178,16 @@ function installParentProbe(
   const owner = mod.globals.length;
   const cell = owner + 1;
   mod.globals.push(
-    { name: "sourceCallParent", type: nullable(slots.object), mutable: true, init: [nil(slots.object)] },
-    { name: "sourceCallDescriptor", type: nullable(slots.propEntry), mutable: true, init: [nil(slots.propEntry)] },
+    { name: "sourceCallParent", type: nullableRef(slots.object), mutable: true, init: [objectNull(slots.object)] },
+    {
+      name: "sourceCallDescriptor",
+      type: nullableRef(slots.propEntry),
+      mutable: true,
+      init: [objectNull(slots.propEntry)],
+    },
   );
-  const clear = [nil(slots.propEntry), put(cell), nil(slots.object), put(owner)];
-  addPrototypeRetirement(mod.functions, slots, retire, [get(0), global(owner), eq], clear, rewriteChildren);
+  const clear = [objectNull(slots.propEntry), globalSet(cell), objectNull(slots.object), globalSet(owner)];
+  addPrototypeRetirement(mod.functions, slots, retire, [get(0), globalGet(owner), eq], clear, rewriteChildren);
   const hit: NeutralInstr = {
     op: "block",
     blockType: { kind: "empty" },
@@ -195,12 +196,12 @@ function installParentProbe(
       eqz,
       { op: "br_if", depth: 0 },
       get(base.index),
-      cast(slots.object),
-      global(owner),
+      objectAs(slots.object),
+      globalGet(owner),
       eq,
       eqz,
       { op: "br_if", depth: 0 },
-      global(cell),
+      globalGet(cell),
       tee(entry.index),
       isNull,
       { op: "br_if", depth: 0 },
@@ -212,7 +213,13 @@ function installParentProbe(
       ret,
     ],
   };
-  const remember = ifEmpty([get(base.index), cast(slots.object), put(owner), get(entry.index), put(cell)]);
+  const remember = ifEmpty([
+    get(base.index),
+    objectAs(slots.object),
+    globalSet(owner),
+    get(entry.index),
+    globalSet(cell),
+  ]);
   const slow = [
     ...suffix.slice(0, mapAt),
     hit,
@@ -267,11 +274,11 @@ function installParentProbe(
         },
       ];
   const warm: NeutralInstr[] = [
-    global(cell),
+    globalGet(cell),
     tee(parentEntry),
     isNull,
     miss,
-    global(owner),
+    globalGet(owner),
     set(parentOwner),
     ...sameParent,
     eqz,
@@ -379,7 +386,7 @@ export function installSourceClosureCallProof(
   const { typeIdx, fieldIdx, types } = marked;
   const ids = canonicalTypes(types, new Map(), { id: 0 });
   if (ids.indexOf(ids[typeIdx]!) !== ids.lastIndexOf(ids[typeIdx]!)) return;
-  const clear = ifEmpty([get(0), cast(typeIdx), n(0), { op: "record.set", type: typeIdx, field: fieldIdx }]);
+  const clear = ifEmpty([get(0), objectAs(typeIdx), n(0), { op: "record.set", type: typeIdx, field: fieldIdx }]);
   let writes = 0;
   let ownerChanged = false;
   walkInstructionDag(insert.body, (op) => {
@@ -396,7 +403,7 @@ export function installSourceClosureCallProof(
     for (const op of ops) {
       // Only a new key can break an absence proof. Rehash and tombstones
       // retain or remove existing keys, and descriptor payload writes do not add one.
-      if (op.op === "sequence.set" && op.type === slots.propMap) updated.push(get(0), test(typeIdx), clear);
+      if (op.op === "sequence.set" && op.type === slots.propMap) updated.push(get(0), objectIs(typeIdx), clear);
       updated.push(rewriteChildren(op, retire));
     }
     return updated;
@@ -455,17 +462,17 @@ export function installSourceClosureCallProof(
             blockType: { kind: "empty" },
             body: [
               get(bag),
-              test(typeIdx),
+              objectIs(typeIdx),
               eqz,
               miss,
               get(bag),
-              cast(typeIdx),
-              field(typeIdx, fieldIdx),
+              objectAs(typeIdx),
+              recordGet(typeIdx, fieldIdx),
               eqz,
               miss,
               get(key),
-              cast(COMPARABLE_OBJECT),
-              global(site.callKey),
+              objectAs(COMPARABLE_OBJECT),
+              globalGet(site.callKey),
               eq,
               eqz,
               miss,
@@ -477,18 +484,18 @@ export function installSourceClosureCallProof(
       : [];
   const guarded: NeutralInstr[] = [
     get(bag),
-    test(typeIdx),
+    objectIs(typeIdx),
     {
       op: "if",
       blockType: { kind: "val", type: i32 },
-      then: [get(key), cast(COMPARABLE_OBJECT), { op: "global.get", index: site.callKey }, { op: "object.same" }],
+      then: [get(key), objectAs(COMPARABLE_OBJECT), { op: "global.get", index: site.callKey }, { op: "object.same" }],
       else: [n(0)],
     },
     { op: "local.tee", index: eligible },
     {
       op: "if",
       blockType: { kind: "val", type: i32 },
-      then: [get(bag), cast(typeIdx), field(typeIdx, fieldIdx)],
+      then: [get(bag), objectAs(typeIdx), recordGet(typeIdx, fieldIdx)],
       else: [n(0)],
     },
     eqz,
@@ -507,7 +514,7 @@ export function installSourceClosureCallProof(
               },
       ),
       get(eligible),
-      ifEmpty([get(bag), cast(typeIdx), n(1), { op: "record.set", type: typeIdx, field: fieldIdx }]),
+      ifEmpty([get(bag), objectAs(typeIdx), n(1), { op: "record.set", type: typeIdx, field: fieldIdx }]),
     ]),
   ];
   mod.types.splice(0, mod.types.length, ...types);
@@ -521,8 +528,8 @@ export function installSourceClosureCallProof(
       ...(warm.length
         ? [
             { name: "callParentBag", type: { kind: "anyref" } as const },
-            { name: "callParentEntry", type: nullable(slots.propEntry) },
-            { name: "callParentOwner", type: nullable(slots.object) },
+            { name: "callParentEntry", type: nullableRef(slots.propEntry) },
+            { name: "callParentOwner", type: nullableRef(slots.object) },
           ]
         : []),
     ],

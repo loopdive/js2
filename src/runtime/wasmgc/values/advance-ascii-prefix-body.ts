@@ -44,7 +44,16 @@ import {
   NATIVE_STR_FIELD_OFF,
   type NativeStringLayout,
 } from "./string-layouts.js";
-import { localGet } from "./emit-idioms.js";
+import {
+  localGet,
+  localGet as get,
+  localSet as set,
+  localTee as tee,
+  i32Const as n,
+  objectIs,
+  objectAs,
+  recordGet,
+} from "./emit-idioms.js";
 import { buildFlatStringView } from "./string-substring-body.js";
 
 import { buildAsciiRadixReduction } from "./ascii-radix-reduction.js";
@@ -59,18 +68,7 @@ interface CursorOperands {
   readonly charCodeAtKey: readonly NeutralInstr[];
   readonly flatten: FuncHandle;
 }
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const set = (index: number): PlainInstr => ({ op: "local.set", index });
-const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
-const n = (value: number): PlainInstr => ({ op: "i32.const", value });
 const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
-const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
-const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
 const miss = (depth = 0): PlainInstr => ({ op: "br_if", depth });
 const empty = { kind: "empty" } as const;
 const i32 = { kind: "i32" } as const;
@@ -115,13 +113,13 @@ function verifyStringMethod(
   return [
     { op: "global.get", index: d.stringPrototype },
     { op: "value.to_object" },
-    cast(obj),
+    objectAs(obj),
     ...structuredClone(key),
     call(d.kernel.findOrdinary),
     set(property),
     ...checkDescriptor(property, false, depth),
     get(property),
-    field(entry, PROP_ENTRY_FIELD.value),
+    recordGet(entry, PROP_ENTRY_FIELD.value),
     { op: "value.from_object" },
     call(getter),
     call(d.kernel.sameValue),
@@ -165,21 +163,21 @@ function checkWordInputs(stringType: number, raw: number, start: number): Neutra
     get(7),
     { op: "value.to_object" },
     tee(raw),
-    test(stringType),
+    objectIs(stringType),
     { op: "i32.eqz" },
     miss(),
     get(raw),
-    cast(stringType),
-    field(stringType, 0),
+    objectAs(stringType),
+    recordGet(stringType, 0),
     miss(),
     get(8),
     { op: "value.to_object" },
     tee(raw),
-    test(SMALL_INTEGER),
+    objectIs(SMALL_INTEGER),
     { op: "i32.eqz" },
     miss(),
     get(raw),
-    cast(SMALL_INTEGER),
+    objectAs(SMALL_INTEGER),
     { op: "integer.unbox" },
     get(start),
     { op: "i32.ne" },
@@ -410,11 +408,11 @@ function readTerminator(raw: number, terminator: number): NeutralInstr[] {
     get(3),
     { op: "value.to_object" },
     tee(raw),
-    test(SMALL_INTEGER),
+    objectIs(SMALL_INTEGER),
     { op: "i32.eqz" },
     miss(),
     get(raw),
-    cast(SMALL_INTEGER),
+    objectAs(SMALL_INTEGER),
     { op: "integer.unbox" },
     tee(terminator),
     n(128),
@@ -604,7 +602,7 @@ function cursorOperations(d: CursorOperands, mode: CursorMode, frame: ReturnType
   const prototype: NeutralInstr[] = [
     { op: "global.get", index: d.stringPrototype },
     { op: "value.to_object" },
-    cast(obj),
+    objectAs(obj),
   ];
   // The method subset is seeded by the linked realm. The guard covers own
   // writes, and the parent check covers a changed prototype link.
@@ -618,16 +616,16 @@ function cursorOperations(d: CursorOperands, mode: CursorMode, frame: ReturnType
           blockType: { kind: "val", type: i32 },
           then: [
             ...prototype,
-            field(obj, OBJECT_FIELD.flags),
+            recordGet(obj, OBJECT_FIELD.flags),
             n(BUILTIN_GUARDED_FLAG),
             { op: "i32.and" },
             { op: "i32.eqz" },
             { op: "i32.eqz" },
             ...prototype,
-            field(obj, OBJECT_FIELD.proto),
+            recordGet(obj, OBJECT_FIELD.proto),
             { op: "global.get", index: k.objectPrototype },
             { op: "value.to_object" },
-            cast(obj),
+            objectAs(obj),
             { op: "object.same" },
             { op: "i32.and" },
           ],
@@ -660,7 +658,7 @@ function cursorOperations(d: CursorOperands, mode: CursorMode, frame: ReturnType
         { op: "object.is_null" },
         miss(depth + 1),
         get(parent),
-        field(obj, OBJECT_FIELD.flags),
+        recordGet(obj, OBJECT_FIELD.flags),
         miss(depth + 1),
         ...find(parent, key),
         set(property),
@@ -668,22 +666,22 @@ function cursorOperations(d: CursorOperands, mode: CursorMode, frame: ReturnType
     },
     ...checkDescriptor(property, false, depth),
     get(property),
-    field(entry, PROP_ENTRY_FIELD.value),
+    recordGet(entry, PROP_ENTRY_FIELD.value),
     tee(raw),
-    test(k.rootTypeIdx),
+    objectIs(k.rootTypeIdx),
     { op: "i32.eqz" },
     miss(depth),
     get(raw),
-    cast(k.rootTypeIdx),
-    field(k.rootTypeIdx, CLOSURE_BAG_FIELD_IDX),
+    objectAs(k.rootTypeIdx),
+    recordGet(k.rootTypeIdx, CLOSURE_BAG_FIELD_IDX),
     { op: "value.to_object" },
     tee(raw),
-    test(methodBag),
+    objectIs(methodBag),
     { op: "i32.eqz" },
     miss(depth),
     get(raw),
-    cast(methodBag),
-    field(methodBag, k.firstSlot),
+    objectAs(methodBag),
+    recordGet(methodBag, k.firstSlot),
     get(source),
     call(k.sameValue),
     { op: "i32.eqz" },
@@ -721,13 +719,13 @@ function cursorOperations(d: CursorOperands, mode: CursorMode, frame: ReturnType
   const publish = writePosition(entry, position, cursor);
   const ordinaryOperand = (local: number, depth = 0): NeutralInstr[] => [
     tee(raw),
-    test(obj),
+    objectIs(obj),
     { op: "i32.eqz" },
     miss(depth),
     get(raw),
-    cast(obj),
+    objectAs(obj),
     tee(local),
-    field(obj, OBJECT_FIELD.flags),
+    recordGet(obj, OBJECT_FIELD.flags),
     miss(depth),
   ];
   const checkedEntry = (base: number, key: number, to: number, writable = false, depth = 0): NeutralInstr[] => [
@@ -738,12 +736,12 @@ function cursorOperations(d: CursorOperands, mode: CursorMode, frame: ReturnType
   const readData = (base: number, key: number, depth = 0): NeutralInstr[] => [
     ...checkedEntry(base, key, property, false, depth),
     get(property),
-    field(entry, PROP_ENTRY_FIELD.value),
+    recordGet(entry, PROP_ENTRY_FIELD.value),
   ];
   const falsy = (base: number, key: number, proof: Extract<CursorMode, { kind: "dispatch" }>): NeutralInstr[] => {
     const same = (index: number): NeutralInstr[] => [
       get(raw),
-      cast(COMPARABLE_OBJECT),
+      objectAs(COMPARABLE_OBJECT),
       { op: "global.get", index },
       { op: "object.same" },
       miss(1),
@@ -755,11 +753,17 @@ function cursorOperations(d: CursorOperands, mode: CursorMode, frame: ReturnType
         ? []
         : [
             get(raw),
-            test(proof.boxedBoolean),
+            objectIs(proof.boxedBoolean),
             {
               op: "if",
               blockType: empty,
-              then: [get(raw), cast(proof.boxedBoolean), field(proof.boxedBoolean, 0), miss(2), { op: "br", depth: 1 }],
+              then: [
+                get(raw),
+                objectAs(proof.boxedBoolean),
+                recordGet(proof.boxedBoolean, 0),
+                miss(2),
+                { op: "br", depth: 1 },
+              ],
             },
           ];
     return [
@@ -771,7 +775,7 @@ function cursorOperations(d: CursorOperands, mode: CursorMode, frame: ReturnType
         body: [
           ...booleanPayload,
           get(raw),
-          test(COMPARABLE_OBJECT),
+          objectIs(COMPARABLE_OBJECT),
           {
             op: "if",
             blockType: empty,
@@ -860,7 +864,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
               ...readData(receiver, ASCII_WORD_ENTRY_OPTIONS, 1),
               ...ordinaryOperand(dispatchOptions, 1),
               ...readData(dispatchOptions, ASCII_WORD_ENTRY_VERSION, 1),
-              test(SMALL_INTEGER),
+              objectIs(SMALL_INTEGER),
               { op: "i32.eqz" },
               miss(1),
             ],
@@ -883,7 +887,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
           ...ordinaryOperand(context),
           ...falsy(context, asciiTokenRegionOperand("override"), mode),
           ...readData(dispatchOptions, asciiTokenRegionOperand("version")),
-          test(SMALL_INTEGER),
+          objectIs(SMALL_INTEGER),
           { op: "i32.eqz" },
           miss(),
         ]
@@ -894,14 +898,14 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
   ];
   const positionKey = cursorArgument("position", 1);
   const inputKey = cursorArgument("input", 2);
-  const readPosition: NeutralInstr[] = [get(position), field(entry, PROP_ENTRY_FIELD.value)];
-  const saveCursor: NeutralInstr[] = [cast(SMALL_INTEGER), { op: "integer.unbox" }, tee(start), tee(cursor)];
-  const saveInput: NeutralInstr[] = [cast(anyStrTypeIdx), tee(input), field(anyStrTypeIdx, 0), tee(length)];
+  const readPosition: NeutralInstr[] = [get(position), recordGet(entry, PROP_ENTRY_FIELD.value)];
+  const saveCursor: NeutralInstr[] = [objectAs(SMALL_INTEGER), { op: "integer.unbox" }, tee(start), tee(cursor)];
+  const saveInput: NeutralInstr[] = [objectAs(anyStrTypeIdx), tee(input), recordGet(anyStrTypeIdx, 0), tee(length)];
   const directFlat = mode.kind === "dispatch" || mode.kind === "radix";
   const readInputLength = (depth: number): NeutralInstr[] => {
     const checked: NeutralInstr[] = [
       directFlat ? get(raw) : tee(raw),
-      test(anyStrTypeIdx),
+      objectIs(anyStrTypeIdx),
       { op: "i32.eqz" },
       miss(depth + (directFlat ? 1 : 0)),
       get(raw),
@@ -912,11 +916,17 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     // length, offset and data that flatten would return.
     return [
       tee(raw),
-      test(nativeStrTypeIdx),
+      objectIs(nativeStrTypeIdx),
       {
         op: "if",
         blockType: { kind: "val", type: i32 },
-        then: [get(raw), cast(nativeStrTypeIdx), tee(flat), field(nativeStrTypeIdx, NATIVE_STR_FIELD_LEN), tee(length)],
+        then: [
+          get(raw),
+          objectAs(nativeStrTypeIdx),
+          tee(flat),
+          recordGet(nativeStrTypeIdx, NATIVE_STR_FIELD_LEN),
+          tee(length),
+        ],
         else: checked,
       },
     ];
@@ -926,7 +936,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     ...checkedEntry(receiver, positionKey, position, true, depth),
     ...readPosition,
     tee(raw),
-    test(SMALL_INTEGER),
+    objectIs(SMALL_INTEGER),
     { op: "i32.eqz" },
     miss(depth),
     get(raw),
@@ -966,7 +976,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
               { op: "object.is_null" },
               miss(1),
               get(property),
-              field(entry, PROP_ENTRY_FIELD.value),
+              recordGet(entry, PROP_ENTRY_FIELD.value),
               ...saveInput,
               { op: "drop" },
             ],
@@ -1031,7 +1041,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
           { op: "value.to_object" },
           ...ordinaryOperand(receiver),
           get(receiver),
-          field(obj, OBJECT_FIELD.proto),
+          recordGet(obj, OBJECT_FIELD.proto),
           set(parent),
           ...cursorEntry,
           ...(mode.kind === "terminator" ? readTerminator(raw, terminator) : []),
@@ -1061,10 +1071,10 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
               ] satisfies NeutralInstr[])
             : flattenInput),
           get(flat),
-          field(nativeStrTypeIdx, NATIVE_STR_FIELD_DATA),
+          recordGet(nativeStrTypeIdx, NATIVE_STR_FIELD_DATA),
           set(data),
           get(flat),
-          field(nativeStrTypeIdx, NATIVE_STR_FIELD_OFF),
+          recordGet(nativeStrTypeIdx, NATIVE_STR_FIELD_OFF),
           set(offset),
           ...answer,
           { op: "return" },
@@ -1109,27 +1119,27 @@ export function buildScannerLookaheadDefinition(d: CursorOperands): BuiltinFunct
     set(property),
     ...checkDescriptor(property),
     get(property),
-    field(entry, PROP_ENTRY_FIELD.value),
+    recordGet(entry, PROP_ENTRY_FIELD.value),
     tee(raw),
   ];
   const fastMethod = [
     { op: "global.get", index: d.stringPrototype } as const,
     { op: "value.to_object" } as const,
-    cast(object),
+    objectAs(object),
   ];
   const originalMethod: NeutralInstr[] = d.guardedStringMethods
     ? [
         ...fastMethod,
-        field(object, OBJECT_FIELD.flags),
+        recordGet(object, OBJECT_FIELD.flags),
         n(BUILTIN_GUARDED_FLAG),
         { op: "i32.and" },
         { op: "i32.eqz" },
         { op: "i32.eqz" },
         ...fastMethod,
-        field(object, OBJECT_FIELD.proto),
+        recordGet(object, OBJECT_FIELD.proto),
         { op: "global.get", index: d.kernel.objectPrototype },
         { op: "value.to_object" },
-        cast(object),
+        objectAs(object),
         { op: "object.same" },
         { op: "i32.and" },
         { op: "i32.eqz" },
@@ -1181,43 +1191,43 @@ export function buildScannerLookaheadDefinition(d: CursorOperands): BuiltinFunct
           get(0),
           { op: "value.to_object" },
           tee(raw),
-          test(object),
+          objectIs(object),
           { op: "i32.eqz" },
           miss(),
           get(raw),
-          cast(object),
+          objectAs(object),
           tee(receiver),
-          field(object, OBJECT_FIELD.flags),
+          recordGet(object, OBJECT_FIELD.flags),
           miss(),
           ...readField(2),
-          test(string),
+          objectIs(string),
           { op: "i32.eqz" },
           miss(),
           get(raw),
-          cast(string),
+          objectAs(string),
           set(flat),
           ...readField(1),
-          test(SMALL_INTEGER),
+          objectIs(SMALL_INTEGER),
           { op: "i32.eqz" },
           miss(),
           get(raw),
-          cast(SMALL_INTEGER),
+          objectAs(SMALL_INTEGER),
           { op: "integer.unbox" },
           tee(cursor),
           n(0),
           { op: "i32.lt_s" },
           miss(),
           get(flat),
-          field(string, NATIVE_STR_FIELD_LEN),
+          recordGet(string, NATIVE_STR_FIELD_LEN),
           set(length),
           ...valid(3),
           ...valid(4),
           ...originalMethod,
           get(flat),
-          field(string, NATIVE_STR_FIELD_DATA),
+          recordGet(string, NATIVE_STR_FIELD_DATA),
           set(data),
           get(flat),
-          field(string, NATIVE_STR_FIELD_OFF),
+          recordGet(string, NATIVE_STR_FIELD_OFF),
           set(offset),
           ...unit(3),
           ...unit(4),

@@ -4,10 +4,8 @@ import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-protot
 import { entryField } from "./builtin-function-property-bodies.js";
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
+import { localGet as get, localSet as set, i32Const as n } from "./emit-idioms.js";
 
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const set = (index: number): PlainInstr => ({ op: "local.set", index });
-const n = (value: number): PlainInstr => ({ op: "i32.const", value });
 const empty = { kind: "empty" } as const;
 
 export interface HashedProbeLocals {

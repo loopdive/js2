@@ -6,6 +6,8 @@ import {
   ifEmpty,
   localGet as get,
   localSet as set,
+  globalGet,
+  globalSet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
@@ -16,8 +18,6 @@ import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { addPrototypeRetirement } from "./compact-record-parents.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
-const put = (index: number): PlainInstr => ({ op: "global.set", index });
 const eq: NeutralInstr = { op: "object.same" };
 const isNull: NeutralInstr = { op: "object.is_null" };
 const eqz: NeutralInstr = { op: "i32.eqz" };
@@ -34,7 +34,7 @@ function pushPrefix(
 ) {
   const calls = directCallMatcher(mod);
   const field = (fieldIdx: number): NeutralInstr => ({ op: "record.get", type: slots.object, field: fieldIdx });
-  const parent = (binding: number): NeutralInstr[] => [global(binding), { op: "object.as", type: slots.object }];
+  const parent = (binding: number): NeutralInstr[] => [globalGet(binding), { op: "object.as", type: slots.object }];
   const link = (receiver: number, binding: number, scratch: number): NeutralInstr[] => [
     get(receiver),
     field(OBJECT_FIELD.proto),
@@ -82,7 +82,10 @@ function pushPrefix(
         const actual = ops[i + 2 + offset];
         return op.op === "call"
           ? calls(actual, op.funcIdx)
-          : actual && Object.entries(op).every(([key, value]) => Reflect.get(actual, key) === value);
+          : actual &&
+              // Without it a nullable cast would pass for the cast of the template.
+              !("nullable" in actual) &&
+              Object.entries(op).every(([key, value]) => Reflect.get(actual, key) === value);
       })
     )
       return;
@@ -125,15 +128,15 @@ export function checkArrayPushIndex(proof: PushProof, index: () => NeutralInstr[
   return [
     ...copy(links),
     ...index(),
-    global(frontier),
+    globalGet(frontier),
     { op: "i32.ge_u" },
     ifEmpty([
       ...(lazyKey === undefined ? [] : [...index(), call(lazyKey), set(proof.indexKey)]),
       ...copy(absences),
       ...index(),
-      global(frontier),
+      globalGet(frontier),
       { op: "i32.eq" },
-      ifEmpty([...copy(normalParents), ifEmpty([...index(), n(1), { op: "i32.add" }, put(frontier)])]),
+      ifEmpty([...copy(normalParents), ifEmpty([...index(), n(1), { op: "i32.add" }, globalSet(frontier)])]),
     ]),
   ];
 }
@@ -187,14 +190,14 @@ export function installArrayPushAbsence(
     slots,
     retireParents,
     [
-      global(frontier),
+      globalGet(frontier),
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "i32" } },
         then: [
           ...bindings.flatMap((binding): NeutralInstr[] => [
             get(0),
-            global(binding),
+            globalGet(binding),
             { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
             eq,
           ]),
@@ -203,7 +206,7 @@ export function installArrayPushAbsence(
         else: [n(0)],
       },
     ],
-    [n(0), put(frontier)],
+    [n(0), globalSet(frontier)],
     children,
     bindings,
   );

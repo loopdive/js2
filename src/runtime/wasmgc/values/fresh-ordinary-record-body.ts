@@ -12,6 +12,7 @@ import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
+import { localGet as get, localSet as set, i32Const as num } from "./emit-idioms.js";
 
 type Lookup = {
   readonly objectType: TypeHandle;
@@ -26,9 +27,6 @@ type Bindings = Lookup & {
 const slots = FRESH_RECORD_OPERANDS + 1;
 const [object, table, cursor, next, depth] = [slots + 1, slots + 2, slots + 3, slots + 4, slots + 5];
 const empty = { kind: "empty" } as const;
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const set = (index: number): PlainInstr => ({ op: "local.set", index });
-const num = (value: number): PlainInstr => ({ op: "i32.const", value });
 const failIf: NeutralInstr = { op: "if", blockType: empty, then: [num(0), { op: "return" }] };
 const field = (d: Lookup, receiver: number, fieldIdx: number): NeutralInstr[] => [
   get(receiver),

@@ -311,7 +311,7 @@ class FunctionLowering implements FunctionLocals {
       }
       case "br_on_non_null": {
         // The branch takes the reference along; behind it nothing is left of the null.
-        const held = this.#locals.push(this.#label(instr.depth).types[0]!) - 1;
+        const held = this.#locals.push(withNull(this.#label(instr.depth).types.at(-1)!)) - 1;
         const steps: NeutralInstr[] = [
           { op: "local.tee", index: held },
           { op: "local.get", index: held },

@@ -26,6 +26,7 @@ import {
   type OwnKeyWalkOperands,
   type PartialOwnKeyReceiver,
 } from "./own-key-walk-bodies.js";
+import { localGet as get, localSet as set, localTee as tee, i32Const as i32 } from "./emit-idioms.js";
 
 /** The realm string literals the array bodies read. */
 export const REALM_ARRAY_LITERALS = Object.freeze([
@@ -66,11 +67,7 @@ export interface RealmArrayOperands extends LengthConversion {
 }
 type Definition = { locals: LocalDef[]; body: NeutralInstr[] };
 
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const set = (index: number): PlainInstr => ({ op: "local.set", index });
-const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
 const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
-const i32 = (value: number): PlainInstr => ({ op: "i32.const", value });
 const f64 = (value: number): PlainInstr => ({ op: "f64.const", value });
 const empty = { kind: "empty" } as const;
 

@@ -5,6 +5,8 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  recordGet,
+  nullableRef,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
@@ -13,7 +15,6 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { field, nullable } from "./compact-record-storage.js";
 import { hintedPropertyCell } from "./literal-field-tests.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
@@ -46,20 +47,20 @@ function hintedLookup(slots: NativeReceiverSlots, at: Probe, call: NeutralInstr)
     set(at.key),
     set(at.owner),
     guarded(
-      nullable(slots.propEntry),
+      nullableRef(slots.propEntry),
       [
         get(at.key),
         { op: "object.is", type: slots.hashedString },
         eqz,
         miss,
         get(at.owner),
-        field(slots.object, OBJECT_FIELD.props),
+        recordGet(slots.object, OBJECT_FIELD.props),
         tee(at.map),
         { op: "object.is_null" },
         miss,
         ...hintedPropertyCell(slots, at, at.key),
         get(at.cell),
-        field(slots.propEntry, PROP_ENTRY_FIELD.flags),
+        recordGet(slots.propEntry, PROP_ENTRY_FIELD.flags),
         n(flags.tombstone),
         { op: "i32.and" },
         miss,
@@ -150,10 +151,10 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage<NeutralIn
           const hintLength = pushLength?.function === index && key?.op === "global.get" && key.index === pushLength.key;
           if (target === slots.findOwn && (lookups.has(index) || hintLength)) {
             probe ??= {
-              owner: local("cursorOwner", nullable(slots.object)),
+              owner: local("cursorOwner", nullableRef(slots.object)),
               key: local("cursorKey", anyref),
-              map: local("cursorMap", nullable(slots.propMap)),
-              cell: local("cursorCell", nullable(slots.propEntry)),
+              map: local("cursorMap", nullableRef(slots.propMap)),
+              cell: local("cursorCell", nullableRef(slots.propEntry)),
             };
             const use = isCursor && descriptorUse(ops, i + 1, slots.propEntry);
             if (use) {
@@ -170,7 +171,7 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage<NeutralIn
                       eqz,
                       miss,
                       get(probe.owner),
-                      field(slots.object, OBJECT_FIELD.props),
+                      recordGet(slots.object, OBJECT_FIELD.props),
                       tee(probe.map),
                       { op: "object.is_null" },
                       miss,

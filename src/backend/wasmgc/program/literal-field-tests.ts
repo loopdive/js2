@@ -9,6 +9,8 @@ import {
   localSlotTable,
   i32Const as n,
   ifEmpty,
+  nullableRef,
+  recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
@@ -28,12 +30,6 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
-const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 const eqz: NeutralInstr = { op: "i32.eqz" };
 const ret: NeutralInstr = { op: "return" };
@@ -65,13 +61,13 @@ export function checkedMap(
         ] satisfies NeutralInstr[])),
     get(value),
     { op: "object.as", type: object },
-    field(object, OBJECT_FIELD.flags),
+    recordGet(object, OBJECT_FIELD.flags),
     ...flagMask,
     decline,
     // A lazy record has no ordinary map until materialization.
     get(value),
     { op: "object.as", type: object },
-    field(object, OBJECT_FIELD.props),
+    recordGet(object, OBJECT_FIELD.props),
     tee(map),
     { op: "object.is_null" },
     ...missingMap,
@@ -111,7 +107,7 @@ export function liveField(
     ...maskOwnDataEntryFlags(propEntry, at.cell),
     decline,
     get(at.cell),
-    field(propEntry, PROP_ENTRY_FIELD.value),
+    recordGet(propEntry, PROP_ENTRY_FIELD.value),
   ];
 }
 
@@ -146,7 +142,7 @@ export function emitFalseFieldTests(
           nestedMiss,
           get(at.value),
           { op: "object.as", type: test.boolean },
-          field(test.boolean, 0),
+          recordGet(test.boolean, 0),
         ]
       : [
           get(at.value),
@@ -205,7 +201,7 @@ function fieldTruth(
   return [
     tee(value),
     { op: "object.is", type: test.boolean },
-    ifEmpty([get(value), { op: "object.as", type: test.boolean }, field(test.boolean, 0), done(1)]),
+    ifEmpty([get(value), { op: "object.as", type: test.boolean }, recordGet(test.boolean, 0), done(1)]),
     get(value),
     { op: "object.is_null" },
     ifEmpty([n(0), done(1)]),
@@ -228,8 +224,8 @@ function reader(
 ): WasmFunction<NeutralInstr> {
   const { propMap, propEntry } = s;
   const { at, locals } = localSlotTable(3, {
-    map: { name: "map", type: nullable(propMap) },
-    cell: { name: "cell", type: nullable(propEntry) },
+    map: { name: "map", type: nullableRef(propMap) },
+    cell: { name: "cell", type: nullableRef(propEntry) },
   });
   const value = 3 + locals.length;
   if (test) locals.push({ name: "value", type: anyref });
@@ -240,7 +236,7 @@ function reader(
     const length = owner + 1,
       keyHash = owner + 2;
     locals.push(
-      { name: "record", type: nullable(d.record) },
+      { name: "record", type: nullableRef(d.record) },
       { name: "length", type: i32 },
       { name: "keyHash", type: i32 },
     );
@@ -255,7 +251,7 @@ function reader(
       get(0),
       { op: "object.as", type: d.record },
       tee(owner),
-      field(s.object, OBJECT_FIELD.flags),
+      recordGet(s.object, OBJECT_FIELD.flags),
       compactSlow,
       get(1),
       { op: "object.is_null" },
@@ -367,7 +363,7 @@ export function fuseFieldTests<M extends PhysicalModuleStorage<NeutralInstr>>(
     extra.push(reader(slots, convert ? test : undefined, fused, sig + signatures.length, compact, undefinedGlobal));
     signatures.push({
       kind: "func",
-      params: [anyref, nullable(slots.hashedString), i32],
+      params: [anyref, nullableRef(slots.hashedString), i32],
       results: [convert ? i32 : anyref],
     });
     publish?.(target, convert);
@@ -536,9 +532,9 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
       sig = types[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") continue;
     const { at, locals } = localSlotTable(sig.params.length + fn.locals.length, {
-      map: { name: "testMap", type: nullable(slots.propMap) },
-      cell: { name: "testEntry", type: nullable(slots.propEntry) },
-      key: { name: "testKey", type: nullable(slots.hashedString) },
+      map: { name: "testMap", type: nullableRef(slots.propMap) },
+      cell: { name: "testEntry", type: nullableRef(slots.propEntry) },
+      key: { name: "testKey", type: nullableRef(slots.hashedString) },
       value: { name: "testValue", type: anyref },
     });
     const before = budget;

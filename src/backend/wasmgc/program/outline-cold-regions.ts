@@ -2,6 +2,7 @@
 
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import {
+  isTailCall,
   isLocalAccess,
   rewriteChildren,
   walkChildren,
@@ -171,7 +172,7 @@ export function outlineColdRegions<M extends PhysicalModuleStorage<NeutralInstr>
         const cold = side && op[side];
         if (!side || !cold?.length || parents.get(cold) !== 1) continue;
         const end = cold.at(-1);
-        const terminal = end?.op === "return" || end?.op === "return_call" || end?.op === "function.tail_call";
+        const terminal = end !== undefined && (end.op === "return" || isTailCall(end));
         const { size, used, written } = accesses(cold);
         if (size < minimum || size > (terminal ? 8000 : 2400) || used.size > (terminal ? 1024 : 64)) continue;
         if (escaped(terminal ? cold.slice(0, -1) : cold)) continue;

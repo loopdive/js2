@@ -9,6 +9,9 @@ import {
   localSet as set,
   localTee as tee,
   i32Const as n,
+  recordGet,
+  nullableRef,
+  globalGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
@@ -21,17 +24,10 @@ import { descriptorValueStore, literalPropertyKey } from "./literal-property-key
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
 const miss: NeutralInstr = { op: "br_if", depth: 0 },
   eqz: NeutralInstr = { op: "i32.eqz" };
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
-const obj = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 const any: ValType = { kind: "anyref" };
-const G = (index: number): PlainInstr => ({ op: "global.get", index });
 function match(
   mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
@@ -129,7 +125,7 @@ export function planGroups(
       const params: ValType[] = Array(p).fill(any);
       const warm = keys.flatMap((key): NeutralInstr[] => [
         get(owner),
-        G(key),
+        globalGet(key),
         ...lookup.resolve({ key }),
         { op: "drop" },
       ]);
@@ -142,17 +138,17 @@ export function planGroups(
             { op: "object.is", type: lookup.receiver },
             eqz,
             miss,
-            G(slots.state),
+            globalGet(slots.state),
             n(BUILTIN_REALM_INITIALIZED),
             { op: "i32.ne" },
             miss,
             get(0),
             { op: "object.as", type: lookup.receiver },
             tee(owner),
-            field(object, OBJECT_FIELD.flags),
+            recordGet(object, OBJECT_FIELD.flags),
             miss,
             get(owner),
-            field(lookup.receiver, lookup.resolved),
+            recordGet(lookup.receiver, lookup.resolved),
             set(layout),
             {
               op: "block",
@@ -161,7 +157,7 @@ export function planGroups(
                 ...check(a, keys[0]!, pair),
                 ...check(b, keys[1]!, true),
                 get(a),
-                field(propEntry, PROP_ENTRY_FIELD.value),
+                recordGet(propEntry, PROP_ENTRY_FIELD.value),
                 tee(prev),
                 { op: "object.is_null" },
                 miss,
@@ -175,7 +171,7 @@ export function planGroups(
           ],
         },
         get(0),
-        ...keys.map(G),
+        ...keys.map(globalGet),
         ...(pair ? [get(1), get(2)] : []),
         call(target),
       ];
@@ -186,7 +182,13 @@ export function planGroups(
           typeIdx: next++,
           body,
           exported: false,
-          locals: [obj(lookup.receiver), obj(propMap), obj(propEntry), obj(propEntry), any].map((type, i) => ({
+          locals: [
+            nullableRef(lookup.receiver),
+            nullableRef(propMap),
+            nullableRef(propEntry),
+            nullableRef(propEntry),
+            any,
+          ].map((type, i) => ({
             name: "g" + i,
             type,
           })),

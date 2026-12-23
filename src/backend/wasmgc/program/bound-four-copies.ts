@@ -1,7 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
-import { i32Const as n, localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  i32Const as n,
+  localGet as get,
+  localTee as tee,
+  nullableRef,
+  globalGet,
+  recordGet,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
   maskOwnDataEntryFlags,
@@ -21,13 +28,6 @@ import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bo
 
 const keyCount = 8;
 const empty = { kind: "empty" } as const;
-const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 const isNull: NeutralInstr = { op: "object.is_null" };
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
@@ -72,7 +72,11 @@ function copyHelper(
   const { object, propEntry } = slots;
   const propMap = receiverViewType(slots);
   const loadCell = (slot: number): NeutralInstr[] => [get(view), n(slot), { op: "sequence.get", type: propMap }];
-  const resolve = (key: number): NeutralInstr[] => [get(owner), global(key), ...lookup.resolve({ key, proven: true })];
+  const resolve = (key: number): NeutralInstr[] => [
+    get(owner),
+    globalGet(key),
+    ...lookup.resolve({ key, proven: true }),
+  ];
   const check = (cell: number, index: number, depth: number): NeutralInstr[] => {
     const writable = index % 2 !== 0;
     return [
@@ -93,7 +97,7 @@ function copyHelper(
             return [
               get(owner),
               { op: "object.non_null" },
-              global(key),
+              globalGet(key),
               call(slots.findOwn),
               tee(cell),
               ...check(cell, index, 0),
@@ -142,7 +146,7 @@ function copyHelper(
     writes.push(
       ...descriptor(source + 1),
       ...descriptor(source),
-      field(propEntry, PROP_ENTRY_FIELD.value),
+      recordGet(propEntry, PROP_ENTRY_FIELD.value),
       descriptorValueStore(mod, slots, keys[source + 1]),
     );
   return {
@@ -150,11 +154,11 @@ function copyHelper(
     typeIdx,
     exported: false,
     locals: [
-      { name: "owner", type: nullable(lookup.receiver) },
-      { name: "view", type: nullable(propMap) },
+      { name: "owner", type: nullableRef(lookup.receiver) },
+      { name: "view", type: nullableRef(propMap) },
       ...Array.from({ length: marker === undefined ? keyCount : 1 }, (_, i) => ({
         name: "cell" + i,
-        type: nullable(propEntry),
+        type: nullableRef(propEntry),
       })),
     ],
     body: [
@@ -162,7 +166,7 @@ function copyHelper(
         op: "block",
         blockType: empty,
         body: [
-          global(slots.state),
+          globalGet(slots.state),
           n(BUILTIN_REALM_INITIALIZED),
           { op: "i32.ne" },
           miss,
@@ -173,14 +177,14 @@ function copyHelper(
           get(0),
           { op: "object.as", type: lookup.receiver },
           tee(owner),
-          field(object, OBJECT_FIELD.flags),
+          recordGet(object, OBJECT_FIELD.flags),
           miss,
           get(owner),
-          field(object, OBJECT_FIELD.props),
+          recordGet(object, OBJECT_FIELD.props),
           isNull,
           miss,
           get(owner),
-          field(lookup.receiver, lookup.resolved),
+          recordGet(lookup.receiver, lookup.resolved),
           tee(view),
           isNull,
           miss,
@@ -191,7 +195,7 @@ function copyHelper(
         ],
       },
       get(0),
-      ...keys.map(global),
+      ...keys.map(globalGet),
       call(target),
     ],
   };

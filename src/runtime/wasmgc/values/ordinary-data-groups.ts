@@ -12,12 +12,8 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "./ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
+import { localGet as get, localSet as set, localTee as tee, i32Const as i32, nullableRef } from "./emit-idioms.js";
 
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const set = (index: number): PlainInstr => ({ op: "local.set", index });
-const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
-const i32 = (value: number): PlainInstr => ({ op: "i32.const", value });
-const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 const empty = { kind: "empty" } as const;
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 
@@ -62,9 +58,9 @@ export function buildOrdinaryOwnDataRead(
   const [owner, scratch, entry, length] = [2, 3, 4, 5];
   return {
     locals: [
-      { name: "owner", type: nullable(d.objectTypeIdx) },
+      { name: "owner", type: nullableRef(d.objectTypeIdx) },
       { name: "scratch", type: { kind: "anyref" } },
-      { name: "entry", type: nullable(d.entryTypeIdx) },
+      { name: "entry", type: nullableRef(d.entryTypeIdx) },
       ...(excluded.size ? [{ name: "length", type: { kind: "i32" } as const }] : []),
     ],
     body: [
@@ -186,12 +182,12 @@ export function buildOrdinaryDataGroup(
   const external = (index: number): NeutralInstr[] => [get(index), { op: "value.to_object" }];
   return {
     locals: [
-      { name: "owner", type: nullable(d.objectTypeIdx) },
-      { name: "entries", type: nullable(d.mapTypeIdx) },
+      { name: "owner", type: nullableRef(d.objectTypeIdx) },
+      { name: "entries", type: nullableRef(d.mapTypeIdx) },
       { name: "mask", type: { kind: "i32" } },
       { name: "key", type: { kind: "anyref" } },
-      { name: "firstEntry", type: nullable(d.entryTypeIdx) },
-      { name: "secondEntry", type: nullable(d.entryTypeIdx) },
+      { name: "firstEntry", type: nullableRef(d.entryTypeIdx) },
+      { name: "secondEntry", type: nullableRef(d.entryTypeIdx) },
       { name: "previous", type: { kind: "anyref" } },
     ],
     body: [
@@ -303,13 +299,13 @@ export function buildOrdinaryFourCopies(d: BuiltinFunctionPrototypeOperands): {
   ]);
   return {
     locals: [
-      { name: "owner", type: nullable(d.objectTypeIdx) },
+      { name: "owner", type: nullableRef(d.objectTypeIdx) },
       { name: "key", type: { kind: "anyref" } },
-      { name: "entries", type: nullable(d.mapTypeIdx) },
+      { name: "entries", type: nullableRef(d.mapTypeIdx) },
       { name: "mask", type: { kind: "i32" } },
       ...pairs.flatMap(({ name }) => [
-        { name: `${name}Source`, type: nullable(d.entryTypeIdx) },
-        { name: `${name}Target`, type: nullable(d.entryTypeIdx) },
+        { name: `${name}Source`, type: nullableRef(d.entryTypeIdx) },
+        { name: `${name}Target`, type: nullableRef(d.entryTypeIdx) },
       ]),
     ],
     body: [

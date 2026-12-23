@@ -5,6 +5,10 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  objectNull,
+  nullableRef,
+  recordGet,
+  recordSet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { Packed } from "./packed-arrays.js";
 import { findVacantPropertySlot } from "../../../runtime/wasmgc/values/object-key-bodies.js";
@@ -30,8 +34,6 @@ const inlineWidth = 7;
 export const lastInline = inlineWidth - 1;
 const inlineSlots = recordSlots.slice(0, inlineWidth);
 const tailSlots = recordSlots.slice(lastInline);
-export const nil = (typeIdx: number): NeutralInstr => ({ op: "object.null", type: typeIdx });
-export const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 
 export interface RecordLayout extends NativeReceiverSlots {
   readonly packed?: Packed;
@@ -43,19 +45,9 @@ export interface RecordLayout extends NativeReceiverSlots {
   readonly offset: number;
   readonly appendWitness?: true;
 }
-export const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
-export const store = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.set",
-  type: typeIdx,
-  field: fieldIdx,
-});
 export const appendWitnessField = 3 + RECORD_WIDTH;
-export const shapeKey = (d: RecordLayout, index: number) => field(d.shape, 3 + index);
-export const readKey = (d: RecordLayout, index: number) => [field(d.record, d.offset), shapeKey(d, index)];
+export const shapeKey = (d: RecordLayout, index: number) => recordGet(d.shape, 3 + index);
+export const readKey = (d: RecordLayout, index: number) => [recordGet(d.record, d.offset), shapeKey(d, index)];
 const valueSlot = (d: RecordLayout, index: number) => d.offset + 1 + index;
 const valueField = (i: number) => ({ name: "value" + i, type: { kind: "anyref" } as const, mutable: true });
 
@@ -70,7 +62,7 @@ export function tailType(): StructTypeDef {
 }
 
 function inlineValue(d: RecordLayout, owner: number, i: number): NeutralInstr[] {
-  return [get(owner), field(d.record, valueSlot(d, i))];
+  return [get(owner), recordGet(d.record, valueSlot(d, i))];
 }
 
 function tailRef(d: RecordLayout, owner: number): NeutralInstr[] {
@@ -80,12 +72,12 @@ function tailRef(d: RecordLayout, owner: number): NeutralInstr[] {
 // Count is the discriminant, never the dynamic type of a user-supplied value.
 // Compact records grow monotonically. Delete and descriptor edits materialize.
 function hasTail(d: RecordLayout, owner: number): NeutralInstr[] {
-  return [get(owner), field(d.object, O.count), n(inlineWidth), { op: "i32.gt_u" }];
+  return [get(owner), recordGet(d.object, O.count), n(inlineWidth), { op: "i32.gt_u" }];
 }
 
 export function loadValue(d: RecordLayout, owner: number, i: number): NeutralInstr[] {
   if (i < lastInline) return inlineValue(d, owner, i);
-  const spilled = [...tailRef(d, owner), field(d.tail, i - lastInline)];
+  const spilled = [...tailRef(d, owner), recordGet(d.tail, i - lastInline)];
   if (i > lastInline) return spilled;
   return [
     ...hasTail(d, owner),
@@ -107,19 +99,19 @@ export function storeValue(
   value: number,
   mode: "append" | "replace",
 ): NeutralInstr[] {
-  const inline = () => [get(owner), get(value), store(d.record, valueSlot(d, i))];
+  const inline = () => [get(owner), get(value), recordSet(d.record, valueSlot(d, i))];
   if (i < lastInline || (i === lastInline && mode === "append")) return inline();
   if (mode === "append" && i === inlineWidth) {
     return [
       get(owner),
       ...inlineValue(d, owner, lastInline),
       get(value),
-      ...tailSlots.slice(2).map(() => nil(flags.noneHeap)),
+      ...tailSlots.slice(2).map(() => objectNull(flags.noneHeap)),
       { op: "record.new", type: d.tail },
-      store(d.record, valueSlot(d, lastInline)),
+      recordSet(d.record, valueSlot(d, lastInline)),
     ];
   }
-  const spilled = [...tailRef(d, owner), get(value), store(d.tail, i - lastInline)];
+  const spilled = [...tailRef(d, owner), get(value), recordSet(d.tail, i - lastInline)];
   return i === lastInline ? [...hasTail(d, owner), ifEmpty(spilled, inline())] : spilled;
 }
 
@@ -130,10 +122,10 @@ export function shapeType(d: RecordLayout): StructTypeDef {
     final: true,
     superTypeIdx: -1,
     fields: [
-      { name: "parent", type: nullable(d.shape), mutable: false },
-      { name: "added", type: nullable(d.hashedString), mutable: false },
+      { name: "parent", type: nullableRef(d.shape), mutable: false },
+      { name: "added", type: nullableRef(d.hashedString), mutable: false },
       { name: "hash", type: { kind: "i32" }, mutable: false },
-      ...recordSlots.map((i) => ({ name: "key" + i, type: nullable(d.hashedString), mutable: false })),
+      ...recordSlots.map((i) => ({ name: "key" + i, type: nullableRef(d.hashedString), mutable: false })),
       ...(d.appendWitness ? [{ name: "appendGeneration", type: { kind: "i32" } as const, mutable: true }] : []),
     ],
   };
@@ -163,7 +155,7 @@ export function allocateRecord(
   return [
     get(prototype),
     { op: "object.as", type: d.object },
-    nil(d.propMap),
+    objectNull(d.propMap),
     n(initial?.values.length ?? 0),
     n(0),
     n(0),
@@ -171,7 +163,7 @@ export function allocateRecord(
     ...(initial
       ? [get(initial.shape), { op: "object.non_null" } as const]
       : [{ op: "global.get", index: d.emptyShape } as const]),
-    ...inlineSlots.flatMap((i) => initial?.values[i] ?? [nil(flags.noneHeap)]),
+    ...inlineSlots.flatMap((i) => initial?.values[i] ?? [objectNull(flags.noneHeap)]),
     { op: "record.new", type: d.record },
   ];
 }
@@ -183,7 +175,7 @@ function copySlot(d: RecordLayout, i: number): NeutralInstr[] {
   return [
     get(0),
     ...readKey(d, i),
-    field(hashedString, HASHED_STRING_HASH_FIELD),
+    recordGet(hashedString, HASHED_STRING_HASH_FIELD),
     n(capacity - 1),
     { op: "i32.and" },
     set(2),
@@ -195,8 +187,8 @@ function copySlot(d: RecordLayout, i: number): NeutralInstr[] {
     ...loadValue(d, 0, i),
     n(data),
     n(i),
-    nil(flags.noneHeap),
-    nil(flags.noneHeap),
+    objectNull(flags.noneHeap),
+    objectNull(flags.noneHeap),
     { op: "record.new", type: propEntry },
     { op: "sequence.set", type: propMap },
   ];
@@ -210,7 +202,7 @@ export function materializer(d: RecordLayout, typeIdx: number): WasmFunction<Neu
     typeIdx,
     exported: false,
     locals: [
-      { name: "table", type: nullable(d.propMap) },
+      { name: "table", type: nullableRef(d.propMap) },
       { name: "probe", type: { kind: "i32" } },
     ],
     body: [
@@ -219,20 +211,20 @@ export function materializer(d: RecordLayout, typeIdx: number): WasmFunction<Neu
       set(1),
       ...recordSlots.flatMap((i): NeutralInstr[] => [
         get(0),
-        field(d.object, O.count),
+        recordGet(d.object, O.count),
         n(i),
         { op: "i32.gt_u" },
         ifEmpty(copySlot(d, i)),
       ]),
       // Copy the entire logical row before dropping the shared last slot.
       // No tail ever escapes so unlinking it releases all spilled references.
-      ...inlineSlots.flatMap((i) => [get(0), nil(flags.noneHeap), store(d.record, valueSlot(d, i))]),
+      ...inlineSlots.flatMap((i) => [get(0), objectNull(flags.noneHeap), recordSet(d.record, valueSlot(d, i))]),
       get(0),
       { op: "global.get", index: d.emptyShape },
-      store(d.record, d.offset),
+      recordSet(d.record, d.offset),
       get(0),
       get(1),
-      store(d.object, O.props),
+      recordSet(d.object, O.props),
       get(1),
     ],
   };
@@ -243,18 +235,18 @@ export function materializer(d: RecordLayout, typeIdx: number): WasmFunction<Neu
 export function mapRead(d: RecordLayout, expand: number, base: number, table: number): NeutralInstr[] {
   return [
     tee(base),
-    field(d.object, O.props),
+    recordGet(d.object, O.props),
     tee(table),
     { op: "object.is_null" },
     {
       op: "if",
-      blockType: { kind: "val", type: nullable(d.propMap) },
+      blockType: { kind: "val", type: nullableRef(d.propMap) },
       then: [
         get(base),
         { op: "object.is", type: d.record },
         {
           op: "if",
-          blockType: { kind: "val", type: nullable(d.propMap) },
+          blockType: { kind: "val", type: nullableRef(d.propMap) },
           then: [get(base), { op: "object.as", type: d.record }, { op: "call", funcIdx: expand }],
           else: d.packed
             ? [
@@ -262,7 +254,7 @@ export function mapRead(d: RecordLayout, expand: number, base: number, table: nu
                 { op: "object.is", type: d.packed.type },
                 {
                   op: "if",
-                  blockType: { kind: "val", type: nullable(d.propMap) },
+                  blockType: { kind: "val", type: nullableRef(d.propMap) },
                   then: [get(base), { op: "object.as", type: d.packed.type }, { op: "call", funcIdx: d.packed.expand }],
                   else: [get(table)],
                 },

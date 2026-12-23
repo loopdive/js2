@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { localGet as get, i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { localGet as get, i32Const as n, recordGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import {
   createObjectPropertyEntryDeclaration,
   PROP_ENTRY_FIELD as field,
@@ -8,7 +8,7 @@ import {
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { closedScalarInterface, projectionRewriter } from "./closed-projection.js";
@@ -20,14 +20,13 @@ const eq: ValType = { kind: "eqref" };
 const i32: ValType = { kind: "i32" };
 const local = (op: NeutralInstr | undefined) => (op?.op === "local.get" ? op.index : undefined);
 const literal = (op: NeutralInstr | undefined) => (op?.op === "i32.const" ? op.value : undefined);
-const load = (entry: number, fieldIdx: number): NeutralInstr => ({ op: "record.get", type: entry, field: fieldIdx });
 
 // A prior hash load on this straight-line path proves its operand is a
 // non-null struct. Only then can a key cast move before a flags rejection.
 function knownKey(ops: NeutralInstr[], at: number, key: number, stringType: number) {
   for (let i = at - 1; i >= 0; i--) {
     const op = ops[i]!;
-    if (op.op === "if" || op.op === "loop" || op.op === "block" || op.op === "try_table") return false;
+    if ("body" in op || op.op === "if") return false;
     if ((op.op === "local.tee" || op.op === "local.set") && op.index === key) {
       const def = ops[i - 1];
       return def?.op === "object.as" && !def.nullable && def.type === stringType;
@@ -106,7 +105,7 @@ function fieldHelpers(entry: number, def: StructTypeDef, types: TypeDef[], typeI
       get(1),
       { op: "record.set", type: entry, field: field.flags },
       get(0),
-      ...keyFor(1, [get(0), load(entry, field.key)]),
+      ...keyFor(1, [get(0), recordGet(entry, field.key)]),
       { op: "record.set", type: entry, field: live },
     ],
   };
@@ -172,7 +171,7 @@ export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
       const match = op.op === "local.get" && guardPair(a, i, entry, stringType);
       if (match) {
         const { key, end } = match;
-        for (const x of a.slice(key.at, key.end)) out.push(x === key.read ? load(entry, live) : x);
+        for (const x of a.slice(key.at, key.end)) out.push(x === key.read ? recordGet(entry, live) : x);
         i = end - 1;
         hits++;
         continue;
@@ -186,7 +185,7 @@ export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
   const globals = m.globals.map((g) => {
     const a = g.init;
     const nullRef = (x: NeutralInstr | undefined) =>
-      x?.op === "object.null" && (x.type === COMPARABLE_OBJECT || x.type === flags.noneHeap);
+      x?.op === "object.null" && [COMPARABLE_OBJECT, ANY_OBJECT].includes(x.type ?? ANY_OBJECT);
     let creates = false;
     walkInstructionDag(a, (op) => {
       if (op.op === "record.new" && op.type === entry) creates = true;

@@ -6,6 +6,8 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  nullableRef,
+  globalGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
@@ -29,8 +31,6 @@ import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bo
 
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
-const ref = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const exit: NeutralInstr = { op: "br_if", depth: 0 };
 const ret: NeutralInstr = { op: "return" };
 const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
@@ -224,7 +224,7 @@ function appendNestedRefill(
   const nil: NeutralInstr = { op: "object.null", type: flags.noneHeap };
   const body: NeutralInstr[] = [
     get(0),
-    global(sentinel + 1),
+    globalGet(sentinel + 1),
     { op: "object.same" },
     exit,
     ...checkedMap(s, 1, 2, true),
@@ -233,11 +233,11 @@ function appendNestedRefill(
     body.push(
       get(1),
       { op: "object.as", type: s.object },
-      global(key),
+      globalGet(key),
       { op: "call", funcIdx: s.findOwn },
       tee(3),
       { op: "object.is_null" },
-      ifEmpty([global(sentinel), set(3)]),
+      ifEmpty([globalGet(sentinel), set(3)]),
       ...store(slot),
     );
   // A fresh private marker owns the exact nested object, never its
@@ -259,15 +259,15 @@ function appendNestedRefill(
   body.push(...publish, n(1), ret);
 
   const typeIdx = indexPhysicalTypes(mod.types).entries.length;
-  mod.types.push({ kind: "func", params: [ref(view), anyref], results: [i32] });
+  mod.types.push({ kind: "func", params: [nullableRef(view), anyref], results: [i32] });
   return (
     mod.functions.push({
       name: "__bind_nested_fields",
       exported: false,
       typeIdx,
       locals: [
-        { name: "nestedMap", type: ref(s.propMap) },
-        { name: "nestedEntry", type: ref(entry) },
+        { name: "nestedMap", type: nullableRef(s.propMap) },
+        { name: "nestedEntry", type: nullableRef(entry) },
       ],
       body: [block(body), n(0)],
     }) - 1
@@ -319,7 +319,7 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
     const truth: NeutralInstr[] = predicate
       ? [tee(4), { op: "object.is_null" }, ifEmpty([n(0), ret]), get(4), { op: "call", funcIdx: s.fieldTest!.truth }]
       : [];
-    const fallback: NeutralInstr[] = [get(1), global(key)];
+    const fallback: NeutralInstr[] = [get(1), globalGet(key)];
     if (target !== plan.fused) fallback.push({ op: "object.as", type: s.hashedString });
     fallback.push(get(2), { op: "call", funcIdx: target });
     const refill: NeutralInstr[] = [get(0), get(1), { op: "call", funcIdx: bind }, { op: "i32.eqz" }];
@@ -329,9 +329,9 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
         : predicate
           ? "__test_nested_field"
           : "__read_nested_field",
-      [ref(view), anyref, i32],
+      [nullableRef(view), anyref, i32],
       [predicate ? i32 : anyref],
-      [ref(entry), ...(predicate ? [anyref] : [])],
+      [nullableRef(entry), ...(predicate ? [anyref] : [])],
       [
         block([
           ...(cold
@@ -420,8 +420,8 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
                 if (inline) {
                   if (predicate) predicateBudget--;
                   else valueBudget--;
-                  owner ??= scratch("nestedOwner", ref(s.object));
-                  cell ??= scratch("nestedCell", ref(entry));
+                  owner ??= scratch("nestedOwner", nullableRef(s.object));
+                  cell ??= scratch("nestedCell", nullableRef(entry));
                   const output = { kind: "val", type: predicate ? i32 : anyref } as const;
                   const probe: NeutralInstr[] = [
                     ...warmOwner(s, plan, read.view, save.index, owner),
@@ -592,7 +592,7 @@ export function nestedCursorSites(
   });
   if (!safe) return;
   const refill = appendNestedRefill(mod, s, plan, sentinel);
-  const cells = probes.map(() => local(ref(s.propEntry)));
+  const cells = probes.map(() => local(nullableRef(s.propEntry)));
   const load = (view: number, slot: number): NeutralInstr[] => [
     get(view),
     n(slot),

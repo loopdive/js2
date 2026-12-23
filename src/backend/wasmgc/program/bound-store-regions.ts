@@ -6,6 +6,9 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  recordGet,
+  globalGet,
+  nullableRef,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
@@ -47,14 +50,7 @@ const miss: NeutralInstr = { op: "br_if", depth: 0 };
 const isNull: NeutralInstr = { op: "object.is_null" };
 const eqz: NeutralInstr = { op: "i32.eqz" };
 const equal: NeutralInstr = { op: "object.same" };
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const local = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
-const ref = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 
 function groupResult(ops: NeutralInstr[], start: number) {
   const [save, raw, nil, fallback, finish] = ops.slice(start, start + 5);
@@ -185,16 +181,16 @@ export function combineBoundStores(
 
       const locals = [...fn.locals];
       const add = (name: string, type: ValType) => sig.params.length + locals.push({ name, type }) - 1;
-      const owner = add("storeReceiver", ref(object));
+      const owner = add("storeReceiver", nullableRef(object));
       const cursor = add("storeCursor", any);
       const previous = add("storePrevious", any);
-      const cells = own.map(() => add("storeCell", ref(propEntry)));
+      const cells = own.map(() => add("storeCell", nullableRef(propEntry)));
       const option = add("storeOption", any);
       const scratch = {
         value: add("storeField", any),
-        map: add("storeMap", ref(propMap)),
-        cell: add("storeFieldCell", ref(propEntry)),
-        key: add("storeFieldKey", ref(slots.hashedString)),
+        map: add("storeMap", nullableRef(propMap)),
+        cell: add("storeFieldCell", nullableRef(propEntry)),
+        key: add("storeFieldKey", nullableRef(slots.hashedString)),
       };
       const checkedCell = (slot: number, cell: number): NeutralInstr[] => [
         get(view),
@@ -226,7 +222,7 @@ export function combineBoundStores(
         { op: "object.as", type: layout.receiverType },
         tee(owner),
         { op: "object.as", type: layout.receiverType },
-        field(layout.receiverType, layout.field),
+        recordGet(layout.receiverType, layout.field),
         get(view),
         equal,
         eqz,
@@ -234,7 +230,7 @@ export function combineBoundStores(
       ];
       // Receiver flags remain live. Even on a marker hit read the actual
       // current flags on the identity-checked object before any payload store.
-      const liveFlags = [get(owner), field(object, OBJECT_FIELD.flags), miss];
+      const liveFlags = [get(owner), recordGet(object, OBJECT_FIELD.flags), miss];
       const proof: NeutralInstr[] = [];
       if (marker === undefined) proof.push(...liveFlags, ...checks);
       else {
@@ -268,7 +264,7 @@ export function combineBoundStores(
           replace(validate, [get(receiver), { op: "object.is", type: COMPARABLE_OBJECT }, eqz, miss]);
           replace(testOwner, [
             get(view),
-            field(viewTypeIdx, marker),
+            recordGet(viewTypeIdx, marker),
             tee(owner),
             get(receiver),
             { op: "object.as", type: COMPARABLE_OBJECT },
@@ -304,7 +300,7 @@ export function combineBoundStores(
         : optionTests;
       const nonNull = (cell: number, value: number): NeutralInstr[] => [
         get(cell),
-        field(propEntry, PROP_ENTRY_FIELD.value),
+        recordGet(propEntry, PROP_ENTRY_FIELD.value),
         tee(value),
         isNull,
         miss,
@@ -321,7 +317,7 @@ export function combineBoundStores(
         descriptorValueStore(mod, slots, destinations[i]),
       ];
       const success: NeutralInstr[] = [
-        global(slots.state),
+        globalGet(slots.state),
         n(BUILTIN_REALM_INITIALIZED),
         { op: "i32.ne" },
         miss,

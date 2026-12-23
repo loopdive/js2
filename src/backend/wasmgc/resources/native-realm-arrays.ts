@@ -1,15 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
-import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
-import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
-import type { NativeSourceObjectRow as Row } from "./native-source-objects.js";
-import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 /**
  * (#7354 A1) The arrays of a realm that holds the Array family: ArrayCreate (`js.object.create-array`) and the one
  * ArrayDefineOwnProperty every realm define of an array goes through (`realm-array-bodies.ts`). Both are reserved
  * before the descriptor pack, whose boundary defines call the latter, and filled once the kernel they read exists. A
  * realm that holds no Array family reserves neither, and its pack's defines are what they were.
  */
+import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
+import {
+  buildForInKeysDefinition,
+  type PartialOwnKeyReceiver,
+} from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
+import type { NativeSourceObjectRow as Row } from "./native-source-objects.js";
+import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import type {
   FunctionReservation,
   GlobalReservation,
@@ -20,7 +23,6 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import { OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
-import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
@@ -29,7 +31,6 @@ import {
   buildOwnKeyListDefinition,
   type RealmArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
-import type { PartialOwnKeyReceiver } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import {
   heldPrototype,
   nativeBuiltinFunctionOperands,
@@ -47,7 +48,6 @@ import {
   selectNativeStringLiteral,
 } from "../../../runtime/wasmgc/values/string-literal-bodies.js";
 import { nativeStringLiteralReservationInventory, requireNativeStringLiteral } from "./native-string-literals.js";
-
 import {
   NATIVE_OBJECT_INITIAL_CAPACITY,
   nativeStringLiteralHash,
@@ -188,7 +188,7 @@ export function fillNativeRealmArrays(
     length.kind === "global" &&
     !length.global.object.mutable &&
     length.global.object.type.kind === "ref" &&
-    preparedIrDataMismatch(length.global.object.init.at(-1), makeHashed) === undefined
+    JSON.stringify(length.global.object.init.at(-1)) === JSON.stringify(makeHashed)
       ? {
           global: tx.physicalIndex(length.global),
           slot: nativeStringLiteralHash(length.text) & (NATIVE_OBJECT_INITIAL_CAPACITY - 1),

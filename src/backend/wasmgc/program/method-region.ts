@@ -6,6 +6,7 @@ import {
   localSet as set,
   localTee as tee,
   i32Const as n,
+  recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { isLocalAccess, walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -15,7 +16,6 @@ import type { HelperLookup } from "./receiver-helper-lookup.js";
 import { checkReceiverParent, inheritedPair, resolveInheritedPair } from "./inherited-layout-pair.js";
 import { descriptorUse } from "./own-layout-read.js";
 import type { cursorMethodTags } from "./cursor-method-tags.js";
-import { field } from "./compact-record-storage.js";
 import { outline } from "./outlined-method-region.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
@@ -165,7 +165,7 @@ export function methodGroup(
       miss,
       get(temp),
       { op: "object.as", type: tag.type },
-      field(tag.type, tag.field),
+      recordGet(tag.type, tag.field),
       n(tag.tag),
       { op: "i32.ne" },
       miss,

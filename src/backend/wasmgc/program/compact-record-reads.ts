@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { localGet as get, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
@@ -14,7 +14,7 @@ import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { inspectReceiverSites, literalLocals } from "./receiver-helper-sites.js";
 import { guardExistingRecord } from "./compact-record-access.js";
-import { loadValue, nullable, recordSlots, RECORD_WIDTH, type RecordLayout } from "./compact-record-storage.js";
+import { loadValue, recordSlots, RECORD_WIDTH, type RecordLayout } from "./compact-record-storage.js";
 
 type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 const empty = { kind: "empty" } as const;
@@ -94,7 +94,7 @@ export function groupRecordReads(
     return out;
   }
   const body = rewrite(fn.body);
-  return used ? { ...fn, locals: [...fn.locals, { name: "readGroupOwner", type: nullable(d.record) }], body } : fn;
+  return used ? { ...fn, locals: [...fn.locals, { name: "readGroupOwner", type: nullableRef(d.record) }], body } : fn;
 }
 
 /** Constructor and initializer order only predict the slot. Neither the
@@ -186,7 +186,7 @@ function slotReader(d: RecordLayout, fused: number, position: number, typeIdx: n
     name: "__read_compact_slot_" + position,
     typeIdx,
     exported: false,
-    locals: [{ name: "owner", type: nullable(d.record) }],
+    locals: [{ name: "owner", type: nullableRef(d.record) }],
     body: [
       {
         op: "block",

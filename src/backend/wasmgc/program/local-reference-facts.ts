@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isTailCall, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import {
   ANY_OBJECT,
@@ -373,7 +373,7 @@ function inventory(body: NeutralInstr[], writesReference: (write: StructWrite) =
       if (op.op === "record.set" && writesReference(op)) referenceStores.add(ops);
       if (op.op === "local.set" || op.op === "local.tee") locals.add(op.index);
       if (canExit(op)) escapes.add(ops);
-      if (op.op === "return" || op.op === "return_call" || op.op === "function.tail_call") returns.add(ops);
+      if (op.op === "return" || isTailCall(op)) returns.add(ops);
       walkChildren(op, (child) => {
         for (const index of visit(child)) locals.add(index);
         if (escapes.has(child)) escapes.add(ops);
@@ -1150,6 +1150,8 @@ function referenceScanner(ctx: FunctionFacts) {
             frame,
             at,
           ));
+          // A scan computes in variables of its own, which may hold a value of the caller before it.
+          if (op.op === "sequence.scan") for (const index of writes.get(op.body)!) state?.locals.delete(index);
       }
       if (operands) {
         const effect = signatureEffect ?? operandEffect(op);

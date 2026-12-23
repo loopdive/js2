@@ -924,7 +924,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
 // ---------------------------------------------------------------------------
 function knownBugsFor(name) {
   const map = {
-    acorn: [{ issue: 3780, summary: "Acorn self-parse performance relative to native Node" }],
+    acorn: [{ issue: 3780, summary: "runtime-dynamic Acorn remains slower than native Node" }],
     marked: [{ issue: 3715, summary: "TS 'evolving array type' inference unimplemented — blocks compile entirely" }],
     clsx: [{ issue: 3749, summary: "for...in over an array of heterogeneously-shaped object literals derefs null" }],
     cookie: [

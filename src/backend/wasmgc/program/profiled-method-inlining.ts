@@ -2,13 +2,14 @@
 
 import { localSet as set } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import {
+  isTailCall,
   isLocalAccess,
   rewriteChildren,
   walkChildren,
   walkInstructionDag,
 } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -73,7 +74,7 @@ function zero(type: ValType): NeutralInstr | undefined {
     case "eqref":
       return { op: "object.null", type: COMPARABLE_OBJECT };
     case "anyref":
-      return { op: "object.null", type: -18 };
+      return { op: "object.null", type: ANY_OBJECT };
     case "externref":
       return { op: "value.null" };
     case "funcref":
@@ -98,8 +99,7 @@ function foldReturns(ops: NeutralInstr[], depth: number, budget: { left: number 
     if (
       op.op === "try_table" ||
       op.op === "rethrow" ||
-      op.op === "return_call" ||
-      op.op === "function.tail_call" ||
+      isTailCall(op) ||
       op.op === "end" ||
       ("depth" in op && op.depth >= depth) ||
       (op.op === "br_table" && [op.defaultDepth, ...op.targets].some((d) => d >= depth))

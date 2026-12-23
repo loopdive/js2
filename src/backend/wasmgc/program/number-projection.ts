@@ -4,6 +4,7 @@ import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/mod
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { localGet as get, i32Const as bit } from "../../../runtime/wasmgc/values/emit-idioms.js";
 
 export interface NativeNumberSlots {
   readonly methodIdentity?: {
@@ -34,9 +35,6 @@ export function copyNumberSlots(original: readonly TypeDef[], copy: readonly Typ
   const slots = slotsByTypes.get(original);
   if (slots) registerNumberSlots(copy, slots);
 }
-
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const bit = (value: number): PlainInstr => ({ op: "i32.const", value });
 
 /** Classify the immutable carrier without running coercion. The payload is
  * meaningful only on a hit. It preserves NaN, infinities and the sign of zero. */

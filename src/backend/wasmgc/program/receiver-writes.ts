@@ -7,6 +7,7 @@ import {
   localGet as get,
   localSlotTable,
   localTee as tee,
+  nullableRef,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
@@ -26,7 +27,6 @@ import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bo
 import type { HelperLookup } from "./receiver-helper-lookup.js";
 
 type Children = (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
-const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 
 // Keep the four evaluated Set arguments intact. The literal and own-only slot are
 // a prediction. A cached Get can point into a prototype and is never a write proof.
@@ -40,8 +40,8 @@ function writeBody(
 ): WasmFunction<NeutralInstr> {
   const { receiver, resolved, direct } = lookup;
   const { at, locals } = localSlotTable(6, {
-    owner: { name: "owner", type: nullable(receiver) },
-    entry: { name: "entry", type: nullable(slots.propEntry) },
+    owner: { name: "owner", type: nullableRef(receiver) },
+    entry: { name: "entry", type: nullableRef(slots.propEntry) },
   });
   const miss: NeutralInstr = { op: "br_if", depth: 0 };
   const eqz: NeutralInstr = { op: "i32.eqz" };
@@ -231,7 +231,7 @@ export function planReceiverWrites(
     const types = [...complete.types];
     types.push({
       kind: "func",
-      params: [...sig.params, nullable(slots.hashedString), { kind: "i32" }],
+      params: [...sig.params, nullableRef(slots.hashedString), { kind: "i32" }],
       results: sig.results,
     });
     functions.push(writeBody(complete, slots, lookup, setter, typeIdx));

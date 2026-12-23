@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { i32Const as n, localGet as get, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { guardExistingRecord } from "./compact-record-access.js";
-import { lastInline, nullable, storeValue, type RecordLayout } from "./compact-record-storage.js";
+import { lastInline, storeValue, type RecordLayout } from "./compact-record-storage.js";
 import { inspectReceiverSites, literalLocals } from "./receiver-helper-sites.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
@@ -19,7 +19,7 @@ function replaceSlot(d: RecordLayout, setter: number, typeIdx: number, position:
     name: "__replace_compact_slot_" + position,
     typeIdx,
     exported: false,
-    locals: [{ name: "owner", type: nullable(d.record) }],
+    locals: [{ name: "owner", type: nullableRef(d.record) }],
     body: [
       {
         op: "block",

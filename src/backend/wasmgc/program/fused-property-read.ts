@@ -36,6 +36,7 @@ import { specializeArrayMethodReads } from "./array-method-reads.js";
 import { inlineGuardedArrayTails } from "./inline-array-tail.js";
 import { forwardAsciiWordValues } from "./ascii-word-values.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { localGet as local, globalGet, i32Const as constant } from "../../../runtime/wasmgc/values/emit-idioms.js";
 
 interface ReadSlots {
   readonly probes?: readonly number[];
@@ -49,9 +50,6 @@ type PropertyReadSlots = ReadSlots | (ReadSlots & { readonly guard: number; read
 const slotsByTypes = new WeakMap<readonly TypeDef[], PropertyReadSlots>();
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
-const local = (index: number): PlainInstr => ({ op: "local.get", index });
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
-const constant = (value: number): PlainInstr => ({ op: "i32.const", value });
 
 /** Only the finalized presentation can supply the native contracts and private normalizer. */
 export function registerPropertyReadSlots(types: readonly TypeDef[], slots: PropertyReadSlots): void {
@@ -183,7 +181,7 @@ function preparePropertyReads<
     if (existing !== undefined) return existing;
     const index = diagnosticSlots.length;
     second.set(nullMessage, index);
-    diagnosticSlots.push(global(undefinedMessage), global(nullMessage));
+    diagnosticSlots.push(globalGet(undefinedMessage), globalGet(nullMessage));
     return index;
   };
   const owners = training && new Set<number>();
@@ -260,7 +258,7 @@ function preparePropertyReads<
   const shift = (ops: NeutralInstr[]): NeutralInstr[] =>
     ops.map((op) => (isLocalAccess(op) && op.index >= 2 ? { ...op, index: op.index + 1 } : rewriteChildren(op, shift)));
   const readMessage = (offset: number): NeutralInstr[] => [
-    global(table),
+    globalGet(table),
     local(2),
     ...(offset ? [constant(offset), { op: "i32.add" } as const] : []),
     { op: "sequence.get", type: tableType },

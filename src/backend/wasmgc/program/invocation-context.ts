@@ -108,8 +108,9 @@ export function liftInvocationContext<
             }
             break;
           case "function.call":
+          case "function.tail_call":
           case "call_indirect": {
-            const callee = op.op === "function.call" ? op.type : op.typeIdx;
+            const callee = "type" in op ? op.type : op.typeIdx;
             const need = typeMasks[callee]!;
             if (!need) break;
             // Stack order: original operands, target. Spill only the target.

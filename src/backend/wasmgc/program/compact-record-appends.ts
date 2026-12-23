@@ -6,6 +6,10 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  globalGet,
+  objectAs,
+  recordGet,
+  nullableRef,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
@@ -19,7 +23,7 @@ import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { guardLiveRecord, installRecordShape, publishRecordLength } from "./compact-record-access.js";
 import type { ParentAbsence } from "./compact-record-parents.js";
 import { LOOKUP_ONLY_ORDINAL } from "./compact-record-shapes.js";
-import { field, nullable, RECORD_WIDTH, shapeKey, storeValue, type RecordLayout } from "./compact-record-storage.js";
+import { RECORD_WIDTH, shapeKey, storeValue, type RecordLayout } from "./compact-record-storage.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { inspectReceiverSites, receiverPrologue } from "./receiver-helper-sites.js";
 
@@ -28,8 +32,6 @@ const empty = { kind: "empty" } as const;
 const zero: NeutralInstr = { op: "i32.eqz" };
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 const rebindMiss: NeutralInstr = { op: "br_if", depth: 1 };
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
-const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 
 const initialWidth = FRESH_RECORD_VALUES[DISTINCT_RECORD_INITIALIZER].length;
@@ -53,7 +55,11 @@ function appendBody(
   const next = 8;
   const scratch = 9;
   const rebind = 10;
-  const prepareHash: NeutralInstr[] = [get(literals), field(d.hashedString, HASHED_STRING_HASH_FIELD), set(scratch)];
+  const prepareHash: NeutralInstr[] = [
+    get(literals),
+    recordGet(d.hashedString, HASHED_STRING_HASH_FIELD),
+    set(scratch),
+  ];
   const requireAbsence: NeutralInstr[] = [get(owner), get(literals), get(scratch), call(absent), zero];
   const bind = (decline: NeutralInstr): NeutralInstr[] => [
     get(parent),
@@ -71,7 +77,7 @@ function appendBody(
     { op: "object.same" },
     zero,
     decline,
-    global(cache),
+    globalGet(cache),
     get(slot),
     get(next),
     { op: "sequence.set", type: cacheType },
@@ -81,9 +87,9 @@ function appendBody(
     typeIdx: signature,
     exported: false,
     locals: [
-      { name: "owner", type: nullable(d.record) },
-      { name: "parent", type: nullable(d.shape) },
-      { name: "next", type: nullable(d.shape) },
+      { name: "owner", type: nullableRef(d.record) },
+      { name: "parent", type: nullableRef(d.shape) },
+      { name: "next", type: nullableRef(d.shape) },
       { name: "hashOrGeneration", type: i32 },
       ...(parents ? [{ name: "rebindShape", type: i32 }] : []),
     ],
@@ -94,7 +100,7 @@ function appendBody(
         body: [
           ...guardLiveRecord(d, 0, owner),
           get(owner),
-          field(d.object, OBJECT_FIELD.count),
+          recordGet(d.object, OBJECT_FIELD.count),
           n(ordinal),
           { op: "i32.ne" },
           miss,
@@ -103,16 +109,16 @@ function appendBody(
           zero,
           miss,
           get(1),
-          cast(d.hashedString),
+          objectAs(d.hashedString),
           get(literals),
           { op: "object.same" },
           zero,
           miss,
           ...(parents ? [] : prepareHash),
           get(owner),
-          field(d.record, d.offset),
+          recordGet(d.record, d.offset),
           set(parent),
-          global(cache),
+          globalGet(cache),
           get(slot),
           { op: "sequence.get", type: cacheType },
           tee(next),
@@ -123,11 +129,11 @@ function appendBody(
             then: [n(1)],
             else: [
               get(next),
-              field(d.shape, 0),
+              recordGet(d.shape, 0),
               get(parent),
               { op: "object.same" },
               get(next),
-              field(d.shape, 1),
+              recordGet(d.shape, 1),
               get(literals),
               { op: "object.same" },
               { op: "i32.and" },
@@ -315,7 +321,7 @@ export function specializeCompactRecordAppends<M extends PhysicalModuleStorage<N
       const at = sites.get(ops);
       for (const [i, op] of ops.entries()) {
         const site = at?.get(i);
-        if (site) out.push(global(site.key), cast(d.hashedString), n(site.slot), call(site.helper));
+        if (site) out.push(globalGet(site.key), objectAs(d.hashedString), n(site.slot), call(site.helper));
         else out.push(rewriteChildren(op, rewrite));
       }
       return out;
@@ -328,8 +334,8 @@ export function specializeCompactRecordAppends<M extends PhysicalModuleStorage<N
     functions,
     types: [
       ...mod.types,
-      { kind: "array", name: "$CompactAppendEdges", element: nullable(d.shape), mutable: true },
-      { kind: "func", params: [...signature.params, nullable(d.hashedString), i32], results: signature.results },
+      { kind: "array", name: "$CompactAppendEdges", element: nullableRef(d.shape), mutable: true },
+      { kind: "func", params: [...signature.params, nullableRef(d.hashedString), i32], results: signature.results },
     ],
     globals: [
       ...mod.globals,

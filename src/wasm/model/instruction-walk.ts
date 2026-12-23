@@ -88,6 +88,9 @@ export function walkChildren<I extends AnyInstr>(instr: I, fn: (children: I[]) =
   if (a.catchAll && Array.isArray(a.catchAll)) fn(a.catchAll);
 }
 
+/** Whether a call gives up its caller's frame: nothing of the caller runs behind it. */
+export const isTailCall = (op: NeutralInstr): boolean => op.op === "return_call" || op.op === "function.tail_call";
+
 /** local.get, local.set and local.tee: the instructions that name a local by index. */
 export function isLocalAccess<I extends AnyInstr>(
   op: I,

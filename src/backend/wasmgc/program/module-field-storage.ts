@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { localGet as get, localSet as set } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { localGet as get, localSet as set, globalGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -16,7 +16,6 @@ export interface ModuleFieldStorage {
 
 type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 const empty = { kind: "empty" } as const;
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const maxFields = 128;
 const maxClearedFields = 384;
 
@@ -28,7 +27,7 @@ function bindSlot(typeIdx: number, plan: ModuleFieldStorage, index: number, entr
   for (let fieldIdx = 0; fieldIdx < plan.length; fieldIdx++)
     dispatch = [
       { op: "block", blockType: empty, body: dispatch },
-      global(plan.vector),
+      globalGet(plan.vector),
       get(entry),
       { op: "record.set", type: typeIdx, field: fieldIdx },
       { op: "br", depth: plan.length - fieldIdx },

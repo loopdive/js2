@@ -6,6 +6,10 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  recordGet,
+  globalGet,
+  objectAs,
+  objectIs,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { buildExactObjectKeyMatch } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
@@ -52,14 +56,6 @@ const branch = (type: ValType, then: NeutralInstr[], alternate: NeutralInstr[]):
   then,
   else: alternate,
 });
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
-const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
-const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 const recheck: NeutralInstr = { op: "br_if", depth: 1 };
 const zero: NeutralInstr = { op: "i32.eqz" };
@@ -276,20 +272,20 @@ export function specializeContextFields(
           [n(1)],
           [
             get(value),
-            test(boolean),
+            objectIs(boolean),
             branch(
               i32,
-              [get(value), cast(boolean), field(boolean, 0), zero],
+              [get(value), objectAs(boolean), recordGet(boolean, 0), zero],
               [
                 get(value),
-                test(COMPARABLE_OBJECT),
+                objectIs(COMPARABLE_OBJECT),
                 branch(
                   i32,
                   [
                     get(value),
-                    cast(COMPARABLE_OBJECT),
-                    global(r.undefinedGlobal),
-                    cast(COMPARABLE_OBJECT),
+                    objectAs(COMPARABLE_OBJECT),
+                    globalGet(r.undefinedGlobal),
+                    objectAs(COMPARABLE_OBJECT),
                     { op: "object.same" },
                   ],
                   [n(0)],
@@ -300,12 +296,12 @@ export function specializeContextFields(
         ),
       ];
       const read = (literal: number, destination: number): NeutralInstr[] => [
-        global(literal),
-        cast(s.hashedString),
+        globalGet(literal),
+        objectAs(s.hashedString),
         set(key),
         get(table),
         get(key),
-        field(s.hashedString, HASHED_STRING_HASH_FIELD),
+        recordGet(s.hashedString, HASHED_STRING_HASH_FIELD),
         get(mask),
         { op: "i32.and" },
         { op: "sequence.get", type: s.propMap },
@@ -318,7 +314,7 @@ export function specializeContextFields(
         zero,
         miss,
         get(entry),
-        field(s.propEntry, PROP_ENTRY_FIELD.value),
+        recordGet(s.propEntry, PROP_ENTRY_FIELD.value),
         set(destination),
       ];
       const { write } = plan;
@@ -343,33 +339,33 @@ export function specializeContextFields(
             op: "if",
             blockType: empty,
             then: [
-              global(plan.moduleMap),
+              globalGet(plan.moduleMap),
               n(plan.moduleSlot),
               { op: "sequence.get", type: s.propMap },
               tee(entry),
               { op: "object.is_null" },
               recheck,
               get(entry),
-              field(s.propEntry, PROP_ENTRY_FIELD.value),
+              recordGet(s.propEntry, PROP_ENTRY_FIELD.value),
               tee(moduleValue),
-              test(s.object),
+              objectIs(s.object),
               zero,
               recheck,
               get(plan.previous),
-              test(s.object),
+              objectIs(s.object),
               zero,
               recheck,
               get(moduleValue),
-              cast(s.object),
+              objectAs(s.object),
               get(plan.previous),
-              cast(s.object),
+              objectAs(s.object),
               { op: "object.same" },
               recheck,
             ],
           },
           ...read(plan.second, callable),
           get(callable),
-          test(r.closure),
+          objectIs(r.closure),
           { op: "if", blockType: empty, then: [n(1), set(mode), { op: "br", depth: 1 }] },
           ...falsy(callable),
           zero,
@@ -390,20 +386,20 @@ export function specializeContextFields(
           { op: "i32.ne" },
           miss,
           get(receiver),
-          test(r.owner),
+          objectIs(r.owner),
           zero,
           miss,
-          global(s.state),
+          globalGet(s.state),
           n(BUILTIN_REALM_INITIALIZED),
           { op: "i32.ne" },
           miss,
           get(receiver),
-          cast(r.owner),
-          field(s.object, OBJECT_FIELD.flags),
+          objectAs(r.owner),
+          recordGet(s.object, OBJECT_FIELD.flags),
           miss,
           get(receiver),
-          cast(r.owner),
-          field(r.owner, r.resolved),
+          objectAs(r.owner),
+          recordGet(r.owner, r.resolved),
           tee(view),
           { op: "object.is_null" },
           miss,

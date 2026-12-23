@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
-import { i32Const as n, localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  i32Const as n,
+  localGet as get,
+  localTee as tee,
+  globalGet,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
@@ -19,7 +24,6 @@ interface Sites extends BuiltinSingletonReadSlots {
 }
 const sitesByTypes = new WeakMap<readonly TypeDef[], Sites>();
 const i32 = { kind: "i32" } as const;
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const maxSitesPerFunction = 24;
 
 export function registerBuiltinSingletonReads(types: readonly TypeDef[], slots: Sites): void {
@@ -150,7 +154,7 @@ export function planBuiltinSingletonReads(original: PhysicalModuleStorage<Neutra
               priorCheck = -1;
               out.push(get(local));
             } else {
-              out.push(global(realmState), n(BUILTIN_REALM_INITIALIZED), { op: "i32.eq" });
+              out.push(globalGet(realmState), n(BUILTIN_REALM_INITIALIZED), { op: "i32.eq" });
               priorCheck = out.length;
             }
             // A false cached result only takes the original getter. It cannot

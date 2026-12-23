@@ -5,11 +5,11 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { field } from "./compact-record-storage.js";
 import type { HelperLookup } from "./receiver-helper-lookup.js";
 import type { HelperSites } from "./receiver-helper-sites.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -113,10 +113,10 @@ export function checkReceiverParent(owner: number, parent: number, slots: Native
     { op: "object.is_null" },
     miss,
     get(parent),
-    field(slots.object, OBJECT_FIELD.flags),
+    recordGet(slots.object, OBJECT_FIELD.flags),
     miss,
     get(owner),
-    field(slots.object, OBJECT_FIELD.proto),
+    recordGet(slots.object, OBJECT_FIELD.proto),
     get(parent),
     same,
     eqz,
@@ -177,7 +177,7 @@ function warmPair(
     ...load(slotOf(inherited)),
     tee(cell),
     ...(check ?? [
-      field(slots.propEntry, PROP_ENTRY_FIELD.flags),
+      recordGet(slots.propEntry, PROP_ENTRY_FIELD.flags),
       n(flags.tombstone),
       { op: "i32.and" } as NeutralInstr,
     ]),

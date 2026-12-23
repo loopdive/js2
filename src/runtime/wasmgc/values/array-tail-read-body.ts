@@ -2,7 +2,7 @@
 
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import { type NeutralInstr, type PlainInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
-import { counterLoopInstrs } from "./emit-idioms.js";
+import { counterLoopInstrs, localGet as get, localSet as set, localTee as tee, i32Const as n } from "./emit-idioms.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import { exactUnsignedIndex } from "./emit-idioms.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
@@ -16,10 +16,6 @@ import {
   testBrand,
 } from "./ordinary-object-descriptor-common.js";
 
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const set = (index: number): PlainInstr => ({ op: "local.set", index });
-const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
-const n = (value: number): PlainInstr => ({ op: "i32.const", value });
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 
 type Operands = Pick<

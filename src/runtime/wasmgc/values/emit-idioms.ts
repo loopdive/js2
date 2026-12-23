@@ -84,6 +84,14 @@ export const localTee = (index: number): PlainInstr => ({ op: "local.tee", index
 export const i32Const = (value: number): PlainInstr => ({ op: "i32.const", value });
 export const i64Const = (value: bigint): PlainInstr => ({ op: "i64.const", value });
 export const f64Const = (value: number): PlainInstr => ({ op: "f64.const", value });
+export const globalGet = (index: number): PlainInstr => ({ op: "global.get", index });
+export const globalSet = (index: number): PlainInstr => ({ op: "global.set", index });
+export const recordGet = (type: number, field: number): NeutralInstr => ({ op: "record.get", type, field });
+export const recordSet = (type: number, field: number): NeutralInstr => ({ op: "record.set", type, field });
+export const objectIs = (type: number): NeutralInstr => ({ op: "object.is", type });
+export const objectAs = (type: number): NeutralInstr => ({ op: "object.as", type });
+export const objectNull = (type: number): NeutralInstr => ({ op: "object.null", type });
+export const nullableRef = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
 
 /**
  * The i32 in local `position` clamped to `[0, length]`, pushed: `max(0, min(position, length))`. Leaves `position`

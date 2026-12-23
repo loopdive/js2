@@ -2,6 +2,7 @@
 
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import {
+  isTailCall,
   type AnyInstr,
   isLocalAccess,
   rewriteChildren,
@@ -254,7 +255,7 @@ function receiverView(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, d: Recei
   let unsafe = false,
     used = false;
   walkInstructionDag(rest, (op) => {
-    if (op.op === "return_call") unsafe = true;
+    if (isTailCall(op)) unsafe = true;
     if (!isLocalAccess(op)) return;
     if (op.op !== "local.get" && (op.index === owner.index || op.index === save.index || op.index === arg.index))
       unsafe = true;
@@ -997,7 +998,7 @@ function inlinePredicate(
         "depth" in op ||
         op.op === "br_table" ||
         op.op === "try_table" ||
-        op.op === "return_call" ||
+        isTailCall(op) ||
         op.op === "loop"
       )
         return;

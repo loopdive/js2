@@ -6,10 +6,13 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  recordGet,
+  nullableRef,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { SHARED_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
 import {
+  isTailCall,
   isLocalAccess,
   rewriteChildren,
   walkChildren,
@@ -21,7 +24,7 @@ import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-recor
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { allocateRecord, field, nullable, type RecordLayout } from "./compact-record-storage.js";
+import { allocateRecord, type RecordLayout } from "./compact-record-storage.js";
 import { checkedMap, liveField } from "./literal-field-tests.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { guardedBridge, remapReceiverLocals } from "./receiver-arguments.js";
@@ -61,7 +64,7 @@ function undefinedResult(mod: PhysicalModuleStorage<NeutralInstr>, fn: WasmFunct
         if (result?.op !== "global.get" || result.index !== global) return false;
       }
       if (
-        op.op === "return_call" ||
+        isTailCall(op) ||
         op.op === "br_table" ||
         op.op === "try_table" ||
         ((op.op === "br" || op.op === "br_if") && op.depth >= depth)
@@ -206,11 +209,11 @@ function buildHelper(
     row = count + 5;
   const locals: LocalDef[] = [
     { name: "bag", type: anyref },
-    { name: "map", type: nullable(s.propMap) },
-    { name: "cell", type: nullable(s.propEntry) },
+    { name: "map", type: nullableRef(s.propMap) },
+    { name: "cell", type: nullableRef(s.propEntry) },
     { name: "key", type: anyref },
     { name: "proto", type: anyref },
-    ...(initialized ? [{ name: "constructorShape", type: nullable(s.shape) }] : []),
+    ...(initialized ? [{ name: "constructorShape", type: nullableRef(s.shape) }] : []),
   ];
   const local = (name: string, type: ValType) => count + locals.push({ name, type }) - 1;
   const finish: NeutralInstr[] = [];
@@ -219,7 +222,7 @@ function buildHelper(
     finish.push(set(0));
     if (guard) {
       const closure = local("initializedClosure", guard.closure);
-      const view = local("initializedView", nullable(s.viewMap ?? s.propMap));
+      const view = local("initializedView", nullableRef(s.viewMap ?? s.propMap));
       const scratch = count + locals.length;
       locals.push(...guard.scratch);
       finish.push(
@@ -255,12 +258,12 @@ function buildHelper(
           ...block.body.slice(0, 10),
           get(1),
           { op: "object.as", type: self },
-          field(self, CLOSURE_BAG_FIELD_IDX),
+          recordGet(self, CLOSURE_BAG_FIELD_IDX),
           set(bag),
           ...checkedMap(s, bag, map),
           get(bag),
           { op: "object.as", type: s.object },
-          field(s.object, OBJECT_FIELD.flags),
+          recordGet(s.object, OBJECT_FIELD.flags),
           n(NOT_CONSTRUCTOR),
           { op: "i32.and" },
           miss,
@@ -279,7 +282,7 @@ function buildHelper(
                   body: [
                     get(proto),
                     { op: "object.as", type: s.object },
-                    field(s.object, OBJECT_FIELD.count),
+                    recordGet(s.object, OBJECT_FIELD.count),
                     n(MIN_PROTOTYPE_SIZE),
                     { op: "i32.ge_u" },
                     miss,

@@ -30,7 +30,7 @@ export function planInvocationContext(
     family = (t: number) => n + identities[t]!;
   const target = (i: NeutralInstr) => {
     if (i.op === "call" || i.op === "return_call") return physicalFunctionIndex(mod, i.funcIdx);
-    if (i.op === "function.call") return family(i.type);
+    if (i.op === "function.call" || i.op === "function.tail_call") return family(i.type);
     if (i.op === "call_indirect") return family(i.typeIdx);
     return -1;
   };

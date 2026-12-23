@@ -1,9 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { i32Const as n, ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  i32Const as n,
+  ifEmpty,
+  localGet as get,
+  recordGet,
+  nullableRef,
+  globalGet,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isTailCall, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -15,18 +22,11 @@ import { projectionRewriter } from "./closed-projection.js";
 import type { NestedReceiverPlan } from "./nested-receiver-fields.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
 const nil: NeutralInstr = { op: "object.is_null" };
 const equal: NeutralInstr = { op: "object.same" };
 const exit: NeutralInstr = { op: "br_if", depth: 0 };
 const zero: NeutralInstr = { op: "i32.eqz" };
-const ref = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 const i32 = { kind: "i32" } as const;
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
 
 export interface NestedProof {
   active: number;
@@ -52,7 +52,7 @@ export function checkedNestedPredicates(
     mod.globals.push({
       name: "checkedNestedView",
       mutable: true,
-      type: ref(view),
+      type: nullableRef(view),
       init: [{ op: "object.null", type: view }],
     });
   }
@@ -72,7 +72,7 @@ export function checkedNestedPredicates(
 }
 
 export function proofHit(proof: NestedProof, view: number): NeutralInstr[] {
-  return [get(view), { op: "object.non_null" }, global(proof.active), equal];
+  return [get(view), { op: "object.non_null" }, globalGet(proof.active), equal];
 }
 
 // Activate only once projection has proved all private owner indices.
@@ -104,8 +104,8 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
   }
   const watched = [plan.rootSlot, ...Array.from(predicates, (key) => plan.fields.get(key)!)];
   const cells = new Set([...watched, ...Array.from(live, (key) => plan.fields.get(key)!)]);
-  const read = (index: number) => field(view, index);
-  const payload = field(entry, PROP_ENTRY_FIELD.value);
+  const read = (index: number) => recordGet(view, index);
+  const payload = recordGet(entry, PROP_ENTRY_FIELD.value);
   const clear: NeutralInstr[] = [
     { op: "object.null", type: view },
     { op: "global.set", index: active },
@@ -119,7 +119,7 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
       exit,
       get(0),
       read(slot),
-      field(entry, PROP_ENTRY_FIELD.flags),
+      recordGet(entry, PROP_ENTRY_FIELD.flags),
       n(flags.accessor | flags.tombstone),
       { op: "i32.and" },
       exit,
@@ -144,7 +144,7 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
     exit,
   ];
   check.push(...matches(plan.rootSlot, [get(0), read(plan.marker)], false));
-  for (const key of predicates) check.push(...matches(plan.fields.get(key)!, [global(boxedFalse)], true));
+  for (const key of predicates) check.push(...matches(plan.fields.get(key)!, [globalGet(boxedFalse)], true));
   check.push(get(0), { op: "global.set", index: active });
 
   const functions = [...mod.functions],
@@ -155,7 +155,7 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
     const existing = helpers.get(key);
     if (existing) return existing;
     const typeIdx = types.length + definitions.length - mod.types.length;
-    definitions.push({ kind: "func", params: [ref(store.type), value], results: [] });
+    definitions.push({ kind: "func", params: [nullableRef(store.type), value], results: [] });
     const call: NeutralInstr = { op: "call", funcIdx: functions.length };
     functions.push({
       name: "__write_nested_guard_" + store.type + "_" + store.field,
@@ -167,7 +167,7 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
     helpers.set(key, call);
     return call;
   };
-  const ifActive = (body: NeutralInstr[]): NeutralInstr[] => [global(active), nil, zero, ifEmpty(body)];
+  const ifActive = (body: NeutralInstr[]): NeutralInstr[] => [globalGet(active), nil, zero, ifEmpty(body)];
 
   const subclasses = objectSubclasses(types, slots.object);
   subclasses.add(slots.object);
@@ -192,7 +192,7 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
             if (key === undefined || names.has(key)) {
               const group = f === PROP_ENTRY_FIELD.flags ? [...cells] : watched;
               const guards: NeutralInstr[] = group.flatMap((slot) => [
-                global(active),
+                globalGet(active),
                 read(slot),
                 get(0),
                 equal,
@@ -203,18 +203,17 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
             }
           }
           if (subclasses.has(t) && f === OBJECT_FIELD.flags) {
-            out.push(write(op, i32, ifActive([global(active), read(plan.marker), get(0), equal, ifEmpty(clear)])));
+            out.push(write(op, i32, ifActive([globalGet(active), read(plan.marker), get(0), equal, ifEmpty(clear)])));
             continue;
           }
           if (t === view && (cells.has(f) || f === plan.marker)) {
             if (refillWrites.has(op)) out.push(op);
-            else out.push(write(op, fields[f]!.type, [get(0), global(active), equal, ifEmpty(clear)]));
+            else out.push(write(op, fields[f]!.type, [get(0), globalGet(active), equal, ifEmpty(clear)]));
             if (publish.has(op)) out.push({ op: "block", blockType: { kind: "empty" }, body: check });
             continue;
           }
         }
-        if (exported && (op.op === "return" || op.op === "return_call" || op.op === "function.tail_call"))
-          out.push(...clear);
+        if (exported && (op.op === "return" || isTailCall(op))) out.push(...clear);
         out.push(rewriteChildren(op, child));
       }
       return out;

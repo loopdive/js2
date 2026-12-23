@@ -6,11 +6,8 @@ import {
   type NeutralInstr,
   type PlainInstr,
 } from "../../../wasm/model/neutral-instructions.js";
+import { localGet as get, localSet as set, localTee as tee, i32Const as n } from "./emit-idioms.js";
 
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const set = (index: number): PlainInstr => ({ op: "local.set", index });
-const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
-const n = (value: number): PlainInstr => ({ op: "i32.const", value });
 const wide = (value: bigint): PlainInstr => ({ op: "i64.const", value });
 const miss = (depth: number): PlainInstr => ({ op: "br_if", depth });
 const empty = { kind: "empty" } as const;

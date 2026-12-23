@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { asciiTokenRegionOperand } from "../../../shared/contracts/ascii-token-region.js";
-import { i32Const as n, localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  i32Const as n,
+  localGet as get,
+  localTee as tee,
+  recordGet,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
@@ -18,11 +23,6 @@ const empty = { kind: "empty" } as const;
 const eqz: NeutralInstr = { op: "i32.eqz" };
 const local = (op: NeutralInstr | undefined) => (op?.op === "local.get" ? op.index : undefined);
 const literal = (op: NeutralInstr | undefined) => (op?.op === "i32.const" ? op.value : undefined);
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
 
 export const writesDescriptorFlags = (op: NeutralInstr, slots: NativeReceiverSlots) =>
   op.op === "record.set" && op.type === slots.propEntry && op.field === PROP_ENTRY_FIELD.flags;
@@ -269,7 +269,7 @@ export function appendCursorDescriptorRetirement(
           then: [
             get(0),
             { op: "object.as", type: lookup.receiver },
-            field(lookup.receiver, lookup.resolved),
+            recordGet(lookup.receiver, lookup.resolved),
             ...(save ? [tee(1)] : []),
             ...markers.flatMap((marker, index): NeutralInstr[] => [
               ...(index > 0 ? [get(1)] : []),

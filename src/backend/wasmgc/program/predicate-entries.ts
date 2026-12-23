@@ -3,7 +3,7 @@
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
-import { isLocalAccess, walkChildren, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { isTailCall, isLocalAccess, walkChildren, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -95,7 +95,7 @@ export function predicateShape(
         else if (forwards(ops[j - 1])) forwardedReturns++;
         else boxed = false;
       }
-      if (op.op === "return_call") tail = true;
+      if (isTailCall(op)) tail = true;
       if (op.op === "try_table" || op.op === "br_table" || ("depth" in op && op.depth >= depth)) boxed = false;
       walkChildren(op, (child) => visit(child, depth + 1));
     }

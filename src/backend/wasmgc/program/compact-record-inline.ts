@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { localSet as set } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { localSet as set, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -7,7 +7,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { compactSlotRead } from "./compact-record-reads.js";
-import { nullable, type RecordLayout } from "./compact-record-storage.js";
+import { type RecordLayout } from "./compact-record-storage.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
 const maxReads = 384;
@@ -74,7 +74,7 @@ export function inlineCompactRecordSites<M extends PhysicalModuleStorage<Neutral
             diag?.op === "i32.const" &&
             literalPropertyKey(mod.globals[key.index], d.hashedString)
           ) {
-            owner ??= local("inlineRecordOwner", nullable(d.record));
+            owner ??= local("inlineRecordOwner", nullableRef(d.record));
             out.push({
               op: "block",
               blockType: value,

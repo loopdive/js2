@@ -8,6 +8,11 @@ import {
   localSet as set,
   localSlotTable,
   localTee as tee,
+  objectAs,
+  recordGet,
+  recordSet,
+  objectNull,
+  nullableRef,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
@@ -15,7 +20,6 @@ import { CACHED_INDEX_KEY_LIMIT, SMALL_INDEX_KEY_COUNT } from "../../../runtime/
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { checkArrayPushIndex } from "./array-push-absence.js";
-import { field, store, nil, nullable } from "./compact-record-storage.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 export interface Packed {
@@ -35,17 +39,16 @@ export interface Packed {
 export const slots = [0, 1, 2, 3];
 export const base = Object.keys(O).length;
 export const vectorSlot = base + slots.length;
-const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 
 export function vec(p: Packed, local: number): NeutralInstr[] {
-  return [get(local), cast(p.dense), field(p.dense, vectorSlot)];
+  return [get(local), objectAs(p.dense), recordGet(p.dense, vectorSlot)];
 }
 
 // Only after excluding $DenseArray and proving count > slots.length + 1.
 // Testing the user value in slot zero would be ambiguous.
 export function spilledVector(p: Packed, local: number): NeutralInstr[] {
-  return [get(local), cast(p.type), field(p.type, base), cast(p.vector)];
+  return [get(local), objectAs(p.type), recordGet(p.type, base), objectAs(p.vector)];
 }
 
 export function packedArrayGuard(s: NativeReceiverSlots, type: number, owner?: number): NeutralInstr[] {
@@ -55,14 +58,14 @@ export function packedArrayGuard(s: NativeReceiverSlots, type: number, owner?: n
     { op: "i32.eqz" },
     miss,
     get(0),
-    cast(type),
+    objectAs(type),
     ...(owner === undefined ? [] : [tee(owner)]),
-    field(s.object, O.props),
+    recordGet(s.object, O.props),
     { op: "object.is_null" },
     { op: "i32.eqz" },
     miss,
-    ...(owner === undefined ? [get(0), cast(type)] : [get(owner)]),
-    field(s.object, O.flags),
+    ...(owner === undefined ? [get(0), objectAs(type)] : [get(owner)]),
+    recordGet(s.object, O.flags),
     n(flags.arrayExotic),
     { op: "i32.ne" },
     miss,
@@ -74,7 +77,12 @@ export function packedArrayGuard(s: NativeReceiverSlots, type: number, owner?: n
 }
 
 export function publishCount(s: NativeReceiverSlots, at: number, count: NeutralInstr[]): NeutralInstr[] {
-  return [O.count, O.nextSeq].flatMap((f): NeutralInstr[] => [get(at), cast(s.object), ...count, store(s.object, f)]);
+  return [O.count, O.nextSeq].flatMap((f): NeutralInstr[] => [
+    get(at),
+    objectAs(s.object),
+    ...count,
+    recordSet(s.object, f),
+  ]);
 }
 
 interface PushLocals {
@@ -93,13 +101,13 @@ function firstSpill(p: Packed, { owner, items }: PushLocals): NeutralInstr[] {
       get(items),
       n(i),
       get(owner),
-      field(p.type, base + i),
+      recordGet(p.type, base + i),
       { op: "sequence.set", type: p.vector },
-      ...(i === 0 ? [] : [get(owner), nil(flags.noneHeap), store(p.type, base + i)]),
+      ...(i === 0 ? [] : [get(owner), objectNull(flags.noneHeap), recordSet(p.type, base + i)]),
     ]),
     get(owner),
     get(items),
-    store(p.type, base),
+    recordSet(p.type, base),
   ];
 }
 
@@ -127,7 +135,7 @@ function growSpill(p: Packed, { owner, count, items, previous }: PushLocals): Ne
       { op: "sequence.copy", to: p.vector, from: p.vector },
       get(owner),
       get(items),
-      store(p.type, base),
+      recordSet(p.type, base),
     ]),
   ];
 }
@@ -135,7 +143,7 @@ function growSpill(p: Packed, { owner, count, items, previous }: PushLocals): Ne
 function appendPacked(p: Packed, at: PushLocals): NeutralInstr[] {
   const { owner, count, items } = at;
   const write = (i: number): NeutralInstr[] => {
-    const put = [get(owner), get(1), store(p.type, base + i)];
+    const put = [get(owner), get(1), recordSet(p.type, base + i)];
     if (i === slots.length - 1) return put;
     return [get(count), n(i + 1), { op: "i32.eq" }, ifEmpty(put, write(i + 1))];
   };
@@ -166,10 +174,10 @@ export function packedPush(
   p: Packed,
 ): WasmFunction<NeutralInstr> {
   const { at, locals } = localSlotTable(2 + fn.locals.length, {
-    owner: { name: "packed", type: nullable(p.type) },
+    owner: { name: "packed", type: nullableRef(p.type) },
     count: { name: "elementsPlusLength", type: { kind: "i32" } },
-    items: { name: "elements", type: nullable(p.vector) },
-    previous: { name: "previous", type: nullable(p.vector) },
+    items: { name: "elements", type: nullableRef(p.vector) },
+    previous: { name: "previous", type: nullableRef(p.vector) },
   });
   const { owner, count } = at;
   const index = (): NeutralInstr[] => [get(count), n(1), { op: "i32.sub" }];
@@ -183,7 +191,7 @@ export function packedPush(
         body: [
           ...packedArrayGuard(s, p.type, owner),
           get(owner),
-          field(s.object, O.count),
+          recordGet(s.object, O.count),
           set(count),
           get(owner),
           { op: "object.is", type: p.dense },

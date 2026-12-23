@@ -9,6 +9,9 @@ import {
   localSet as set,
   localSlotTable,
   localTee as tee,
+  nullableRef,
+  globalGet,
+  recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
@@ -146,13 +149,6 @@ export const receiverViewLength = (slots: NativeReceiverSlots): NeutralInstr[] =
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
 const empty = { kind: "empty" } as const;
-const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
 const unavailable = flags.accessor | flags.tombstone;
 
 // Limit the per-instance allocation to receivers of large prototypes. This is a cost heuristic only.
@@ -184,7 +180,7 @@ function promoteReceiver(
       { op: "i32.eqz" },
       ifEmpty([
         get(0),
-        field(object, OBJECT_FIELD.count),
+        recordGet(object, OBJECT_FIELD.count),
         n(MIN_PROTOTYPE_SIZE),
         { op: "i32.ge_u" },
         ifEmpty([...original.body.slice(0, -1), ...table, make, { op: "return" }]),
@@ -223,7 +219,7 @@ function resolveEntry(
       ? miss
       : ifEmpty([
           get(at.owner),
-          field(object, OBJECT_FIELD.proto),
+          recordGet(object, OBJECT_FIELD.proto),
           tee(at.parent),
           { op: "object.is_null" },
           parentMiss,
@@ -251,19 +247,19 @@ function resolveEntry(
     get(3),
     { op: "sequence.get", type: propMap },
     tee(at.entry),
-    field(propEntry, PROP_ENTRY_FIELD.flags),
+    recordGet(propEntry, PROP_ENTRY_FIELD.flags),
     n(flags.tombstone),
     { op: "i32.and" },
     ifEmpty(resolve),
     get(at.entry),
-    field(propEntry, PROP_ENTRY_FIELD.flags),
+    recordGet(propEntry, PROP_ENTRY_FIELD.flags),
     n(flags.accessor),
     { op: "i32.and" },
     ifEmpty([
       // As in buildAccessorCall, authenticate the *current* source closure.
       // Builtins and absent getters continue through ordinary Get.
       get(at.entry),
-      field(propEntry, PROP_ENTRY_FIELD.get),
+      recordGet(propEntry, PROP_ENTRY_FIELD.get),
       tee(at.closure),
       { op: "call", funcIdx: getter.match },
       n(getter.source),
@@ -289,18 +285,18 @@ function bindLayout(
   const { object, propEntry } = slots;
   const ownerType = moduleFields === undefined ? subtype : object;
   const { at, locals } = localSlotTable(4, {
-    owner: { name: "owner", type: nullable(ownerType) },
-    entry: { name: "entry", type: nullable(propEntry) },
-    parent: { name: "parent", type: nullable(object) },
+    owner: { name: "owner", type: nullableRef(ownerType) },
+    entry: { name: "entry", type: nullableRef(propEntry) },
+    parent: { name: "parent", type: nullableRef(object) },
     closure: { name: "getter", type: anyref },
   });
   const miss: NeutralInstr = { op: "br_if", depth: 0 };
   const identityOnly: NeutralInstr[] = [
-    field(object, OBJECT_FIELD.flags),
+    recordGet(object, OBJECT_FIELD.flags),
     n(BUILTIN_IDENTITY_ONLY_FLAG),
     { op: "i32.and" },
   ];
-  const layout = moduleFields === undefined ? [get(at.owner), field(subtype, slot)] : [global(moduleFields)];
+  const layout = moduleFields === undefined ? [get(at.owner), recordGet(subtype, slot)] : [globalGet(moduleFields)];
   return {
     name:
       moduleFields !== undefined
@@ -320,7 +316,7 @@ function bindLayout(
           { op: "object.is", type: ownerType },
           { op: "i32.eqz" },
           miss,
-          global(slots.state),
+          globalGet(slots.state),
           n(BUILTIN_REALM_INITIALIZED),
           { op: "i32.ne" },
           miss,
@@ -332,10 +328,10 @@ function bindLayout(
           // Module fields are own-only. Avoid forcing a lazy record into ordinary storage.
           ...(moduleFields === undefined
             ? []
-            : [get(at.owner), field(object, OBJECT_FIELD.props), { op: "object.is_null" } as const, miss]),
+            : [get(at.owner), recordGet(object, OBJECT_FIELD.props), { op: "object.is_null" } as const, miss]),
           ...resolveEntry(slots, at, layout, identityOnly, moduleFields !== undefined),
           get(at.entry),
-          field(propEntry, PROP_ENTRY_FIELD.value),
+          recordGet(propEntry, PROP_ENTRY_FIELD.value),
           { op: "return" },
         ],
       },
@@ -355,7 +351,7 @@ export function boundFieldValue(slots: NativeReceiverSlots, layout: NeutralInstr
     layout,
     n(index),
     { op: "sequence.get", type: layout.op === "global.get" ? slots.propMap : receiverViewType(slots) },
-    field(slots.propEntry, PROP_ENTRY_FIELD.value),
+    recordGet(slots.propEntry, PROP_ENTRY_FIELD.value),
   ];
 }
 
@@ -516,7 +512,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage<Neutr
   const nil: NeutralInstr = { op: "object.null", type: flags.noneHeap };
   const view = receiverViewType(slots);
   const table = (length = size, typeIdx = view): NeutralInstr[] => [
-    global(sentinel),
+    globalGet(sentinel),
     n(length),
     { op: "sequence.new", type: typeIdx },
   ];
@@ -542,9 +538,9 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage<Neutr
         ifEmpty([
           get(0),
           { op: "object.as", type: subtype },
-          field(subtype, slot),
+          recordGet(subtype, slot),
           n(0),
-          global(sentinel),
+          globalGet(sentinel),
           n(size),
           { op: "sequence.fill", type: view },
         ]),
@@ -566,7 +562,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage<Neutr
         // after field projection). Only the separate miss arm may supply null.
         fields: [...parent.fields, { name: "resolved", type: { kind: "ref", typeIdx: view }, mutable: false }],
       },
-      { kind: "func", params: [nullable(object)], results: [] },
+      { kind: "func", params: [nullableRef(object)], results: [] },
       signature(targets.fused === undefined ? anyref : i32),
     ],
     globals: [
@@ -622,7 +618,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage<Neutr
         },
         bind: bindLayout(slots, subtype + 2, subtype, slot, targets, index),
         clear(start: number, count: number): NeutralInstr[] {
-          return [global(index), n(start), global(sentinel), n(count), { op: "sequence.fill", type: propMap }];
+          return [globalGet(index), n(start), globalGet(sentinel), n(count), { op: "sequence.fill", type: propMap }];
         },
       };
     },
@@ -632,9 +628,9 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage<Neutr
         { op: "object.is", type: subtype },
         {
           op: "if",
-          blockType: { kind: "val", type: nullable(view) },
-          then: [get(receiver), { op: "object.as", type: subtype }, field(subtype, slot)],
-          else: nullableMiss ? [{ op: "object.null", type: view }] : [global(misses)],
+          blockType: { kind: "val", type: nullableRef(view) },
+          then: [get(receiver), { op: "object.as", type: subtype }, recordGet(subtype, slot)],
+          else: nullableMiss ? [{ op: "object.null", type: view }] : [globalGet(misses)],
         },
         set(layout),
       ];

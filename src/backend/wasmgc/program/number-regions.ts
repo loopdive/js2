@@ -4,8 +4,8 @@ import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instr
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { numericProjection, type NumericProjection } from "./number-projection.js";
+import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
 interface Demand {
   flag?: number;
   payload?: number;
