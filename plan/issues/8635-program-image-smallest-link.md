@@ -172,6 +172,10 @@ on one machine, one process each, reading the image included. Rules in this orde
 2. Go on: every file under 30 s and the median under 10 s, the two limits of the test runner.
 3. Otherwise the session lead decides, with the profile of the slowest file.
 
+Baseline from source, measured by Session H and reported by the session lead on 2026-12-23: without `temporalHelpers.js` 41 to 66 s
+CPU, 50 on average; with it 190 to 329 s, 251 on average, at a peak of 5.6 to 12.2 GB. All 4,603 files take about 146 h CPU. It
+is measured again next to the linked runs, because the rules need both from one machine.
+
 The sample: the 21 files above and five with `propertyHelper.js`, all lowered with the facts of the image. The prototype needed
 209 s for `length.js` with operations written in place and 5.4 s with calls (issue 8374). If one of the five takes more than
 30 s, issue 8509 comes first. Consumers are modules in this step, so files that need a script are replaced and named.
