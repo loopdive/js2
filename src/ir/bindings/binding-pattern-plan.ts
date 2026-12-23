@@ -44,13 +44,6 @@ export function patternRootDeclaration(leaf: ts.BindingElement): ts.Node {
   return node;
 }
 
-/** Whether `leaf` is bound under an array pattern, at any depth. */
-export function underArrayPattern(leaf: ts.BindingElement): boolean {
-  let node: ts.Node = leaf;
-  while (ts.isBindingElement(node) || ts.isObjectBindingPattern(node)) node = node.parent;
-  return ts.isArrayBindingPattern(node);
-}
-
 /** The `var`/`let`/`const` list a variable declaration or a pattern leaf belongs to. */
 export function bindingDeclarationList(
   declaration: ts.VariableDeclaration | ts.BindingElement,

@@ -604,7 +604,6 @@ import {
   isGeneratorFunction,
   type IrGeneratorLoweringOptions,
 } from "./async/generator-selection.js";
-import { framePatternLeaves, type PatternLeaves } from "./async/frame-pattern-leaves.js";
 import * as generatorClosures from "./async/generator-closures.js";
 import type { FrameKind } from "./async/generator-closures.js";
 
@@ -3158,6 +3157,7 @@ export type ScopeBinding =
  * subsequent outer reads/writes go through the cell).
  */
 interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLoweringPlans {
+  readonly evalValues?: { slot: number; values: ReadonlySet<ts.ExpressionStatement> };
   readonly builder: IrFunctionBuilder;
   /** Builder identity prevents a main-body proof leaking into lifted/nested bodies. */
   readonly booleanReturnBuilder?: IrFunctionBuilder;
@@ -4105,9 +4105,7 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
   }
   // (#7928) A dynamic source reads each element by an ordinary [[Get]], at any depth.
   if (cx.builder.typeOf(source).kind === "dynamic") {
-    const bind = localLeafBinder(isConst, cx);
-    const inFrame = cx.funcKind === "generator" && cx.resolver?.iteratesByProtocol?.();
-    lowerDynamicPattern(pattern, source, inFrame ? framePatternLeaves(cx, bind) : { bind }, cx);
+    lowerDynamicPattern(pattern, source, localLeafBinder(isConst, cx), cx);
     return;
   }
   if (ts.isObjectBindingPattern(pattern)) {
@@ -4120,14 +4118,12 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
 }
 
 /** (#7928) Bind `pattern`'s leaves through `bind` from the dynamic `source`. */
-function lowerDynamicPattern(
-  pattern: ts.BindingPattern,
-  source: IrValueId,
-  { bind, iterated }: PatternLeaves,
-  cx: LowerCtx,
-): void {
-  const host = dynamicPatternHost<BindingLeaf>(cx, (leaf) => (value) => bind(leaf, value));
-  lowerDynamicBindingPattern(pattern, source, { ...host, iterated });
+function lowerDynamicPattern(pattern: ts.BindingPattern, source: IrValueId, bind: LeafBinder, cx: LowerCtx): void {
+  lowerDynamicBindingPattern(
+    pattern,
+    source,
+    dynamicPatternHost(cx, (leaf) => (value) => bind(leaf, value)),
+  );
 }
 
 /** (#8113) Assign `pattern`'s targets from the dynamic `source`, each through its reference's PutValue. */
@@ -4145,8 +4141,7 @@ function dynamicPatternHost<Leaf>(
   reference: DynamicPatternHost<Leaf>["reference"],
 ): DynamicPatternHost<Leaf> {
   return {
-    builder: cx.builder,
-    funcName: cx.funcName,
+    ...cx,
     reference,
     lowerDynamic: (e) => lowerDynamicStoreOperand(e, cx),
     iteratesByProtocol: cx.resolver?.iteratesByProtocol?.() === true,
@@ -4200,7 +4195,7 @@ function typeErrorMaker(cx: LowerCtx): TypeErrorMaker {
   return functionObjects.onPreparedDynamicLane(cx.resolver) ? REALM_TYPE_ERROR : "__new_TypeError";
 }
 
-export type LeafBinder = (leaf: BindingLeaf, value: IrValueId) => void;
+type LeafBinder = (leaf: BindingLeaf, value: IrValueId) => void;
 
 /** A leaf binds as its declaration binds a name, a redeclaration demoting like one. */
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
@@ -4341,7 +4336,7 @@ function lowerDeclarationPattern(d: PatternDeclaration, isConst: boolean, cx: Lo
   // (#7106 S5) A module-init `var` pattern writes its leaves' module globals.
   if (cx.moduleBindings && listBindsModuleInitGlobals(bindingDeclarationList(d), moduleInitScriptVarModel(cx))) {
     if (literalPlan) lowerPatternPlan(literalPlan, patternLoweringHost(cx, readsNoSource, moduleLeafBinder(cx)));
-    else lowerDynamicPattern(pattern, lowerDynamicStoreOperand(d.initializer, cx), { bind: moduleLeafBinder(cx) }, cx);
+    else lowerDynamicPattern(pattern, lowerDynamicStoreOperand(d.initializer, cx), moduleLeafBinder(cx), cx);
     return;
   }
   // (#3142 Slice 2) Any other top-level destructuring in the module-init
@@ -12045,7 +12040,7 @@ function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueI
   if (isVarDeclarationList(init))
     return ts.isIdentifier(head)
       ? (value, bodyCx) => assignmentTargetReference(head, bodyCx)(value)
-      : (value, bodyCx) => lowerDynamicPattern(head, value, { bind: varLeafBinder(bodyCx) }, bodyCx);
+      : (value, bodyCx) => lowerDynamicPattern(head, value, varLeafBinder(bodyCx), bodyCx);
   const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
   // A head name the iterable reads is in its TDZ there (§14.7.5.6 step 2), a ReferenceError this lowering does not
   // raise.
@@ -12481,17 +12476,13 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
     return;
   }
   if (ts.isExpressionStatement(stmt)) {
-    if (ts.isCallExpression(stmt.expression)) {
-      lowerDiscardedExpression(stmt.expression, cx);
-      return;
-    }
+    if (cx.evalValues?.values.has(stmt))
+      return void cx.builder.emitSlotWrite(cx.evalValues.slot, lowerDynamicStoreOperand(stmt.expression, cx));
+    if (ts.isCallExpression(stmt.expression)) return void lowerDiscardedExpression(stmt.expression, cx);
     // Slice 7a (#1169f): `yield <expr>;` inside a for-of body. The
     // selector accepts this shape; the lowerer enforces the enclosing
     // function is a generator via `lowerYield`.
-    if (ts.isYieldExpression(stmt.expression)) {
-      lowerYield(stmt.expression, cx);
-      return;
-    }
+    if (ts.isYieldExpression(stmt.expression)) return void lowerYield(stmt.expression, cx);
     if (lowerStatementMutation(stmt.expression, cx)) return;
     // (#4459) Value-discarding statement inside a body buffer — the same
     // `lowerDiscardedExpression` the top-level walker uses. A discarded
@@ -15511,10 +15502,17 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const rightU = isUndefinedCompareOperand(expr.right, isShadowed);
   if (!leftU && !rightU) return null;
   const other = leftU ? expr.right : expr.left;
+  const v = lowerExpr(other, cx, irVal({ kind: "externref" }));
+  const t = cx.builder.typeOf(v);
   // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof. (#8269) On the Prepared lane any
   // receiver that lowers to the carrier does; elsewhere only a name, so the ordinary pipeline compiles as before.
   if (
     ts.isElementAccessExpression(other) &&
+    !(
+      functionObjects.onPreparedDynamicLane(cx.resolver) &&
+      ts.isCallExpression(other.expression) &&
+      cx.builder.isLastDynamicMemberRead(v)
+    ) &&
     argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
@@ -15529,8 +15527,6 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
       `ir/from-ast: unproven indexed read cannot be compared with undefined (${cx.funcName})`,
     );
   }
-  const v = lowerExpr(other, cx, irVal({ kind: "externref" }));
-  const t = cx.builder.typeOf(v);
   // #2949 S5.2 — a dynamic (boxed-any) operand: strict `=== undefined` /
   // `!== undefined` is the exact Undefined-partition tag test (cheaper and
   // more precise than boxing `undefined` into the carrier + the general

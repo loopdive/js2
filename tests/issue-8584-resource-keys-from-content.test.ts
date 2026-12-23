@@ -115,6 +115,24 @@ describe("#8584 resource keys from content", () => {
       for (const key of words(single.keys())) expect(both.get(key)).toBe(single.get(key));
   });
 
+  it("(#8640) gives the functions that take a literal's number one key per table, and the rest one key", async () => {
+    const letters = "var a = /a+/g; if (a.lastIndex !== 0) throw a;";
+    const one = await ledger("one.js", letters);
+    const same = await ledger("same.js", `var n = 1; ${letters}`);
+    const flags = await ledger("flags.js", letters.replace("/a+/g", "/a+/i"));
+    const pattern = await ledger("pattern.js", letters.replace("/a+/g", "/b+/g"));
+    const two = await ledger("two.js", `${letters} var b = /b+/g; if (b.lastIndex !== 0) throw b;`);
+    const reversed = await ledger("reversed.js", `var b = /b+/g; if (b.lastIndex !== 0) throw b; ${letters}`);
+    const numbered = (keys: Iterable<string>) => [...keys].filter((key) => key.includes(":regexp:matcher:")).sort();
+    const wrap = (keys: Iterable<string>) => [...keys].filter((key) => key.endsWith(":regexp:wrap"));
+    expect(numbered(one.keys())).toHaveLength(2);
+    expect(numbered(same.keys())).toEqual(numbered(one.keys()));
+    const tables = [one, flags, pattern, two, reversed];
+    expect(new Set(tables.flatMap((table) => numbered(table.keys()))).size).toBe(2 * tables.length);
+    expect(wrap(one.keys())).toHaveLength(1);
+    for (const table of tables) expect(wrap(table.keys())).toEqual(wrap(one.keys()));
+  });
+
   it("keeps the brand of a value in the key", async () => {
     const keys = closureKeys((await ledger("brand.js", FUNCTIONS[2]!)).keys());
     expect(keys.filter((key) => key.startsWith("closure-capture:") && key.includes('["boolean",true]'))).toHaveLength(
