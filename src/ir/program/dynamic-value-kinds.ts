@@ -253,6 +253,8 @@ export interface ProgramObjects {
   readonly delegatesYield?: true;
   /** (#8167) A class has a heritage other than `null`: a constructor's [[Prototype]] may be a program function. */
   readonly derivedClasses?: true;
+  /** (#8360) The source names `rawJSON`, so a value may be a raw JSON object. */
+  readonly rawJson?: true;
   /**
    * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
    * heritage, whose object a `super(…)` makes, and (#8593) those a `Reflect.construct` names as its target.
@@ -343,7 +345,8 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperCo
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
  * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
  * without `new` is the caller's named abort, or (#8347) may build an argument list from an array-like
- * (`argumentLists`), which the dispatcher's list loop reads through the caller.
+ * (`argumentLists`), which the dispatcher's list loop reads through the caller, or (#8602) names `Proxy`: the caller
+ * runs a proxy's [[Call]].
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
@@ -352,6 +355,7 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
   objects.realmFamilies.has("intl") ||
+  objects.realmFamilies.has("proxy") ||
   objects.argumentLists === true;
 
 /** Whether `families` hold iterator objects of any kind. */

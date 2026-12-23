@@ -22,7 +22,7 @@ import {
   type FunctionOperationBuilders,
 } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { proxyBase } from "./dynamic-proxy-invocation.js";
+import { whereBaseConstructs } from "./dynamic-proxy-invocation.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -59,11 +59,8 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
   };
   const notConstructor = throwing(f, "Class extends value is not a constructor or null", undefinedInto(f, instr));
   /** (#8693) A proxy has a [[Construct]] where its innermost target has one (§10.5.14). */
-  const ofProxy: Arm = (r) => {
-    const { base, instrs } = proxyBase(b, instr, heritage);
-    const proxyOfConstructor: Arm = (s) => f.abort(instr, "a class heritage that is a proxy of a constructor", s);
-    return [...instrs, ...whereConstructor(f, instr, base, proxyOfConstructor, notConstructor)(r)];
-  };
+  const proxyOfConstructor: Arm = (r) => f.abort(instr, "a class heritage that is a proxy of a constructor", r);
+  const ofProxy = whereBaseConstructs(b, instr, heritage, proxyOfConstructor, notConstructor);
   const evaluated = (kind: CarrierKind): Arm => {
     switch (kind) {
       case "null":

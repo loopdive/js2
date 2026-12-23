@@ -23,7 +23,6 @@ import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js
 import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { unlessProxy } from "./proxy-target-checks.js";
-import { proxyInvoke, whereCallableProxy } from "./dynamic-proxy-invocation.js";
 import { regexpSearchResult } from "./regexp-search-result.js";
 import { flagsString, globalMatch } from "./regexp-global-match.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
@@ -256,14 +255,8 @@ function execDispatch(
   builtin: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const [name, key, exec, callable, different, override] = [
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-  ];
+  const [name, key, exec, different, override] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const callable = b.callable(instr, exec);
   const native = identityTest(b, instr, REGEXP_EXEC_ID, exec, builtin);
   const call: Arm = (r) => [
     {
@@ -274,34 +267,15 @@ function execDispatch(
       resultType: CARRIER,
     },
   ];
-  const unproxied: Arm = (r) => [
-    ...native.instrs,
-    ...b.anyKind(instr, ["function"], exec, callable),
-    { kind: "unary", op: "i32.eqz", rand: native.cond, result: different, resultType: BOOLEAN },
-    { kind: "binary", op: "i32.and", lhs: callable, rhs: different, result: override, resultType: BOOLEAN },
-    b.branch(override, programExec(b, instr, call, answer), native.answer, r, CARRIER),
-  ];
-  const proxied: Arm = (r) =>
-    whereCallableProxy(
-      b,
-      instr,
-      exec,
-      programExec(b, instr, proxyInvoke(b, instr, exec, [subject], regexp), answer),
-      builtin,
-    )(r);
   return [
     b.text("exec", name),
     carried(name, key),
     realmCall("js.object.get", [regexp, key, regexp], exec),
-    ...b.answeringProxies.splitKinds(
-      instr,
-      exec,
-      (kind) => kind === "proxy",
-      proxied,
-      () => unproxied,
-      result,
-      CARRIER,
-    ),
+    ...native.instrs,
+    ...callable.instrs,
+    { kind: "unary", op: "i32.eqz", rand: native.cond, result: different, resultType: BOOLEAN },
+    { kind: "binary", op: "i32.and", lhs: callable.cond, rhs: different, result: override, resultType: BOOLEAN },
+    b.branch(override, programExec(b, instr, call, answer), native.answer, result, CARRIER),
   ];
 }
 

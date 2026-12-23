@@ -31,6 +31,7 @@ import {
 import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import { buildJsonQuoteDefinition } from "../../../runtime/wasmgc/values/json-bodies.js";
+import { buildRawJsonDefinition } from "../../../runtime/wasmgc/values/raw-json-body.js";
 import {
   FRESH_RECORD_OPERANDS,
   SHARED_RECORD_INITIALIZER,
@@ -201,7 +202,7 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
-import { PROXY_ROWS, proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
+import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -386,7 +387,6 @@ function sourceFunctionInit(
   dependencies: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
   methodBagType?: number,
-  sourceText = false,
 ) {
   const key = literalKey(tx, dependencies);
   const kernel = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
@@ -398,7 +398,6 @@ function sourceFunctionInit(
     prototypeKey: key("prototype"),
     constructorKey: key("constructor"),
     callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
-    sourceText,
     ...(methodBagType !== undefined && { methodBagType }),
     ...(generatorPrototype !== undefined && { generatorPrototype }),
   });
@@ -966,6 +965,17 @@ const ROWS = {
         nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
         flatten.flatten.handle,
       ),
+  },
+  "js.object.create-raw-json": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    literals: ["rawJSON"],
+    body: (dependencies, tx) =>
+      buildRawJsonDefinition({
+        objectTypeIdx: dependencies.layouts.object.typeIndex,
+        createNull: dependencies.storage.createNull.handle,
+        defineData: dependencies.descriptors.defineData.handle,
+        rawJsonKey: literalKey(tx, dependencies)("rawJSON"),
+      }),
   },
   "js.object.parse-int": {
     signature: { params: [EXTERNREF, F64], results: [F64] },
@@ -1587,6 +1597,7 @@ export function fillNativeSourceObjectResources(
       buildToPropertyDescriptorDefinition(
         objectStaticOperands(owner.dependencies, tx),
         owner.dependencies.toBoolean!.handle,
+        realmCallableTest(pack.served, owner.dependencies.kernel),
       ),
     );
   if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);

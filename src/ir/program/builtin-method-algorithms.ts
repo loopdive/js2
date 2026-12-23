@@ -163,18 +163,25 @@ export function mathSumPrecise(b: ObjectStaticBuilders, { instr, args }: Builtin
   ];
 }
 
-/** (#7771) JSON.parse: ToString of the text, then the realm's parser and reviver; an operand not passed is `undefined`. */
+/** (#7771) JSON.parse: ToString of the text, then the realm's parser with the reviver, null for one not callable. */
 export function jsonParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
-  const operands = [args[0], args[1]].map((value) => {
-    const id = value ?? b.fresh();
-    return { id, body: value === undefined ? [b.intrinsic(instr, "js.value.undefined", [], id)] : [] };
-  });
-  const [text, boxedText] = [b.fresh(), b.fresh()];
+  const [source, second] = [operand(b, instr, args[0]), operand(b, instr, args[1])];
+  const callable = b.callable(instr, second.value);
+  const [text, boxedText, reviver] = [b.fresh(), b.fresh(), b.fresh()];
   return [
-    ...operands.flatMap(({ body }) => body),
-    ...b.stringOf(instr, operands[0]!.id, text),
+    ...source.instrs,
+    ...second.instrs,
+    ...b.stringOf(instr, source.value, text),
     carried(text, boxedText),
-    realmCall("js.object.json-parse", [boxedText, operands[1]!.id], result),
+    ...callable.instrs,
+    b.branch(
+      callable.cond,
+      (r) => [carried(second.value, r)],
+      (r) => [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: r, resultType: CARRIER }],
+      reviver,
+      CARRIER,
+    ),
+    realmCall("js.object.json-parse", [boxedText, reviver], result),
   ];
 }
 
@@ -285,7 +292,7 @@ export function objectToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall,
 }
 
 /** Whether a carrier of the given kind has one of the realm's brands `brands`. */
-const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brands: RealmBrand): Arm =>
+export const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brands: RealmBrand): Arm =>
   isOrdinaryObject(kind) ? (r) => hasBrand(b, value, brands, r) : constant(false);
 
 /** Whether a carrier of the given kind has the realm's Array brand. */
@@ -308,6 +315,9 @@ const argumentBranded =
 
 /** (#8353) §20.5.2.1 Error.isError: whether the call's first argument has an [[ErrorData]]. */
 export const isError = argumentBranded(REALM_BRAND.error);
+
+/** (#8360) JSON.isRawJSON: whether the call's first argument has an [[IsRawJSON]]. */
+export const isRawJson = argumentBranded(REALM_BRAND.rawJson);
 
 /** (#8168) §25.1.5.1 ArrayBuffer.isView: whether the call's first argument has a [[ViewedArrayBuffer]]. */
 export const isView = argumentBranded(anyBrand(REALM_BRAND.dataView, REALM_BRAND.typedArray));
