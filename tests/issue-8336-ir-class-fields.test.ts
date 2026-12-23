@@ -5,8 +5,7 @@
 // derived one, and its static initializer, which runs once every element exists and the class's binding holds it. Each
 // unit is strict and sees the class's scope with a `this`, nothing of the constructor's. A field is an own data
 // property made by [[DefineOwnProperty]], so no inherited setter runs. An
-// auto-accessor, a `super` or direct `eval` in an initializer and a static block stay refused at select. Each compile
-// takes seconds, so the sub-checks are batched.
+// auto-accessor and a `super` or direct `eval` in an initializer stay refused at select. Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { ts } from "../src/ts-api.js";
@@ -248,7 +247,6 @@ it.each([
     "class C { static [(() => 'x')()] = 1; }",
     "has a computed key that makes a function",
   ],
-  ["a static block", "class C { static x = 1; static { C.x = 2; } }", "static block"],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),

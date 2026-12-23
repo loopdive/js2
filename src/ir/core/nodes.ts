@@ -1263,7 +1263,7 @@ export interface IrInstrCoerceToExternref extends IrInstrBase {
   readonly kind: "coerce.to_externref";
   readonly value: IrValueId;
   /**
-   * (#8348) The result is the view a native frame holds of a cell or a closure, read only by
+   * (#8348) The result is the view a native frame holds of a reference (`frame-forms.ts`), read only by
    * {@link IrInstrCoerceFromExternref}: it is no value of the language, so no carrier kind has to admit it.
    */
   readonly frameView?: true;
@@ -1271,7 +1271,7 @@ export interface IrInstrCoerceToExternref extends IrInstrBase {
 
 /**
  * (#8348) The inverse of {@link IrInstrCoerceToExternref} for a reference a native frame holds as its `externref`
- * view (`frameView`): `value` is that view of a cell or a closure of exactly `resultType`, which this derives again.
+ * view (`frameView`): `value` is that view of a reference of exactly `resultType`, which this derives again.
  * Lowering: `any.convert_extern`, then a downcast to `resultType`'s reference type. The cast cannot fail and the
  * instruction is pure, so the frame producer runs it again in every helper that reads its result.
  */

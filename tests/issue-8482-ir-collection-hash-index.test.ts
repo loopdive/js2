@@ -8,7 +8,7 @@ import { OBJECT_FIELD_COUNT, OPTIONAL_OBJECT_FIELD } from "../src/runtime/wasmgc
 import type { WasmFunction, WasmModule } from "../src/wasm/model/module-records.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 
 const SLOW = 600_000;
@@ -116,6 +116,93 @@ for (var pass = 0; pass < 2; pass++) for (var l = 0; l < lengths.length; l++) {
 var out = [wrong, m.size === n, n].join();`,
   ],
 ])("%s", (_, source) => agreesWithNode(source), SLOW);
+
+it.each(["union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"])(
+  // §24.2.4: what a method adds and removes is found, or not found, by the later look-ups in its answer and its receiver.
+  "Set.prototype.%s keeps the index in step with the entries",
+  (name) =>
+    agreesWithNode(
+      `var pool = [], log = [];
+for (var i = 0; i < 14; i++) pool.push(i, "k" + i, { i: i });
+function some(step, from) { var s = new Set(); for (var i = from; i < pool.length; i += step) s.add(pool[i]); return s; }
+function show(s) { var t = []; s.forEach(function (k) { t.push(pool.indexOf(k)); }); return t.join("."); }
+function held(s) { return pool.map(function (k) { return s.has(k) ? 1 : 0; }).join(""); }
+function use(s) {
+  log.push(s.size, show(s), held(s));
+  for (var i = 0; i < pool.length; i += 3) s.delete(pool[i]);
+  log.push(s.size, held(s));
+  for (var i = 0; i < pool.length; i++) s.add(pool[i]);
+  log.push(s.size, show(s), held(s));
+}
+function meddling(own) {
+  var calls = 0;
+  return { size: 100, keys: function () { return pool.slice(5, 30).values(); }, has: function (k) {
+    if (++calls <= 12) { own.delete(pool[calls * 2]); own.add("new" + calls); own.add(pool[calls * 3]); }
+    return ${name === "isSubsetOf"} || (${name !== "isDisjointFrom"} && calls % 2 === 0);
+  } };
+}
+[function () { return some(3, 0); }, function () { return some(11, 1); }, function () { return some(1, 0); }, meddling].forEach(function (other) {
+  var own = some(2, 1), answer = own.${name}(other(own));
+  if (answer instanceof Set) use(answer); else log.push(answer);
+  use(own);
+  log.push(own.has("new1"), own.has("new12"), own.has("new13"));
+});
+var out = log.join();`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+/** §24.1.3.7-8 as a script, for the node this suite runs on, which has no upsert. */
+const UPSERT = `[Map, WeakMap].forEach(function (Collection) {
+  Collection.prototype.getOrInsert = function (key, value) { if (!this.has(key)) this.set(key, value); return this.get(key); };
+  Collection.prototype.getOrInsertComputed = function (key, make) {
+    if (this.has(key)) return this.get(key);
+    var value = make(key);
+    this.set(key, value);
+    return value;
+  };
+});`;
+
+it.each([
+  [
+    "getOrInsert",
+    `for (var i = 0; i < 40; i++) r.push(m.getOrInsert(keys[i], i), w.getOrInsert(objects[i], i));
+for (var i = 0; i < 40; i++) r.push(m.getOrInsert(keys[i], -1), w.getOrInsert(objects[i], -1));`,
+  ],
+  [
+    // The callback makes the index, fills it so that it is made anew, adds the key itself, or drops the index.
+    "getOrInsertComputed",
+    `function make(i) { return function (key) {
+  if (i === 2) for (var j = 100; j < 110; j++) m.set(j, j);
+  if (i === 5) for (var j = 110; j < 180; j++) m.set(j, j);
+  if (i === 9) { m.set(key, "early"); w.set(objects[i], "early"); }
+  if (i === 20) m.clear();
+  if (i === 21) { for (var j = 0; j < 12; j++) m.set("again" + j, j); m.set(key, 1); m.delete(key); }
+  return i;
+}; }
+for (var i = 0; i < 40; i++) r.push(m.getOrInsertComputed(keys[i], make(i)), m.size, w.getOrInsertComputed(objects[i], make(-i)));
+for (var i = 0; i < 40; i++) r.push(m.getOrInsertComputed(keys[i], make(-1)), w.getOrInsertComputed(objects[i], make(-1)));`,
+  ],
+])(
+  "%s keeps the index in step with the entries",
+  (_, calls) =>
+    agreesWithNode(
+      `var m = new Map(), w = new WeakMap(), keys = [], objects = [], r = [];
+for (var i = 0; i < 40; i++) { objects.push({}); keys.push(i % 3 === 0 ? i : i % 3 === 1 ? "k" + i : objects[i]); }
+${calls}
+var order = [];
+m.forEach(function (v, k) { order.push(keys.indexOf(k) + ":" + v); });
+for (var i = 0; i < 40; i += 2) r.push(m.delete(keys[i]), w.delete(objects[i]));
+for (var i = 0; i < 40; i++) r.push(m.has(keys[i]), m.get(keys[i]), w.has(objects[i]));
+var out = r.concat(order, [m.size]).join();`,
+      true,
+      runnerOptions(),
+      (source) => freshRealmOut(`${UPSERT}\n${source}`),
+    ),
+  SLOW,
+);
 
 /** The module `source` compiles to, before it is encoded. */
 async function emittedModule(source: string): Promise<WasmModule> {

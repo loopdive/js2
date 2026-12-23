@@ -6,7 +6,7 @@
  * `vec.new_fixed` allocates a backing array of a COMPILE-TIME count (the
  * WasmGC emitter lowers it to `array.new_fixed`, and the linear emitter to a
  * fixed `[header][len][cap][elements…]` block — see
- * `src/ir/backend/wasmgc-emitter.ts` `emitVecNewFixed`). There is no dynamic
+ * `src/ir/backend/neutral-emitter.ts` `emitVecNewFixed`). There is no dynamic
  * `vec.new(n)` primitive in the IR today, so the only spread sources the IR
  * can lower WITHOUT inventing a new IR node kind are ones whose element count
  * is provable at compile time. Those expand element-wise into the existing
@@ -45,7 +45,7 @@
  * a wrong "yes" would miscompile, so every uncertain use rejects.
  */
 import { forEachChild, ts } from "../../ts-api.js";
-import { isFunctionScopeBoundary } from "../analysis/ast-scope.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /** How a spread operand's elements are recovered at lowering time. */
 export type SpreadSourceShape =

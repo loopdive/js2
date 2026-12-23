@@ -111,11 +111,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-date": declaration("js.object.create-date", [FLAGS], [EXTERNAL]),
   "js.object.date-time": declaration("js.object.date-time", [EXTERNAL], [FLAGS]),
   "js.object.set-date-time": declaration("js.object.set-date-time", [EXTERNAL, FLAGS], [FLAGS]),
-  "js.object.date-utc": declaration(
-    "js.object.date-utc",
-    DATE_UTC_DEFAULTS.map(() => FLAGS),
-    [FLAGS],
-  ),
+  // The clipped time of seven fields; the flag: whether the years 0 to 99 count from 1900 (MakeFullYear).
+  "js.object.date-utc": declaration("js.object.date-utc", [...DATE_UTC_DEFAULTS.map(() => FLAGS), I32], [FLAGS]),
   // One field of a time value, by its position in `DATE_COMPONENTS`.
   "js.object.date-component": declaration("js.object.date-component", [FLAGS, I32], [FLAGS]),
   // (#7932) The buffer family. `to-index` is ToIndex of a Number (§7.1.22), the RangeError included. A view is created
@@ -164,6 +161,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.uint8-array-decode": declaration("js.object.uint8-array-decode", [EXTERNAL, I32, I32, EXTERNAL], [FLAGS]),
   "js.object.uint8-array-encode": declaration("js.object.uint8-array-encode", [EXTERNAL, I32, BOOLEAN], [EXTERNAL]),
+  // (#8365) A zero-filled SharedArrayBuffer of a checked byte length, as `create-array-buffer`'s.
+  "js.object.create-shared-array-buffer": declaration("js.object.create-shared-array-buffer", [FLAGS], [EXTERNAL]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (negative for none), the next live index at or after one (-1
   // at the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry where the
@@ -181,6 +180,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.generator-resume": declaration("js.object.generator-resume", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.generator-done": declaration("js.object.generator-done", [EXTERNAL], [BOOLEAN]),
   "js.object.generator-delegated": declaration("js.object.generator-delegated", [EXTERNAL], [BOOLEAN]),
+  // (#8386) Whether it stopped at an `await` of an async generator; and a new async generator over its record (the
+  // coroutine, the state and the request queue), then that record.
+  "js.object.generator-awaited": declaration("js.object.generator-awaited", [EXTERNAL], [BOOLEAN]),
+  "js.object.create-async-generator": declaration("js.object.create-async-generator", [EXTERNAL], [EXTERNAL]),
+  "js.object.async-generator-record": declaration("js.object.async-generator-record", [EXTERNAL], [EXTERNAL]),
   // (#8114) A new array iterator over an object, of the kind `selector` (`ITERATION_KINDS`), and (#8126) a new
   // Map or Set iterator over a collection; an iterator's [[IteratedObject]] (`null` once exhausted), next index and
   // kind; and the write of the first two.

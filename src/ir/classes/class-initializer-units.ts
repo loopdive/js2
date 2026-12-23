@@ -7,8 +7,8 @@
  * Its contract, the entry of its lowering (`this-binding.ts`) and its body ask here, so this module imports none of
  * the class value modules, which are built on that entry.
  */
-import type { ts } from "../../ts-api.js";
-import { classFields, classInitializerPlacement, type ClassPlacement } from "../../shared/class-syntax.js";
+import { ts } from "../../ts-api.js";
+import { classInitializerPlacement, initializerElements, type ClassPlacement } from "../../shared/class-syntax.js";
 import type { IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -56,9 +56,11 @@ export function runInitializer(
   else builder.emitCall(code, operands, null);
 }
 
-/** The source code an initializer unit runs. */
-export const classInitializerCode = ({ node, placement }: ClassInitializer): readonly ts.Expression[] =>
-  classFields(node, placement).flatMap(({ initializer }) => initializer ?? []);
+/** The source code an initializer unit runs: its fields' initializers and its static blocks. */
+export const classInitializerCode = ({ node, placement }: ClassInitializer): readonly (ts.Expression | ts.Block)[] =>
+  initializerElements(node, placement).flatMap((element) =>
+    ts.isPropertyDeclaration(element) ? (element.initializer ?? []) : element.body,
+  );
 
 /**
  * The scope name of a nested derived class's instance initializer, which its constructor's closure captures and runs

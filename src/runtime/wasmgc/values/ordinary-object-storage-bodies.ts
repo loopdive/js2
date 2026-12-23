@@ -27,6 +27,7 @@ export interface OrdinaryObjectGrowResources {
   readonly tombstoneFlag: number;
 }
 
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
 import { OBJECT_FIELD_COUNT } from "./object-layouts.js";
 import { asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
@@ -75,7 +76,7 @@ interface NativeObjectHeaderOperands {
 export const nativeObjectHeader = (
   { objectTypeIdx, mapTypeIdx, firstSlot }: NativeObjectHeaderOperands,
   prototype: readonly Instr[],
-  brand = 0,
+  brand?: RealmBrand,
 ): Instr[] => [
   ...prototype,
   ...asOrdinaryObject(objectTypeIdx),

@@ -6,10 +6,10 @@
  * - (#7488) A definition that runs code the value path does not (a decorator) or (#7500) an exported class.
  * - (#7840) A class takes part in the value path when it has members with code, a read of its binding, or is an
  *   expression. Such a class is refused outside a program's only source (#7842), off the standalone native lane, or
- *   for a member the path does not make yet: (#8336) a field `fieldRefusal` names, a static block, a private field, an
- *   async method, or a static method named `constructor`. (#8329) It may be anywhere: in a block, a function or
- *   another class. A read of its binding must follow the class statement, and one of its name must not be one its
- *   definition evaluates (their TDZ, #7842); nothing may write the binding.
+ *   for a member the path does not make yet: (#8336) a field `fieldRefusal` names, a static block, or a static method
+ *   named `constructor`. (#8329) It may be anywhere: in a block, a function or another class. A read of its binding must
+ *   follow the class statement, and one of its name must not be one its definition evaluates (their TDZ, #7842);
+ *   nothing may write the binding.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
  *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
@@ -17,12 +17,7 @@
  *   `arguments`, or calls `eval` directly.
  */
 import { ts } from "../../ts-api.js";
-import {
-  isLogicalAssignmentTarget,
-  isNonReferenceName,
-  isTypePosition,
-  outermostParenthesized,
-} from "../../shared/binding-writes.js";
+import { isNonReferenceName, isTypePosition, outermostParenthesized } from "../../shared/binding-writes.js";
 import { ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { isMetaPropertyName, isNewTargetMeta } from "../../shared/new-target-reads.js";
@@ -44,6 +39,7 @@ import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
+import { asyncEntryCanThrow } from "../async/generator-selection.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
 export interface ClassRefusal {
@@ -199,7 +195,10 @@ const unitsOnly = (
 function memberRefusal(member: ts.ClassElement): string | undefined {
   if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member)) return undefined;
   if (ts.isPropertyDeclaration(member)) return isErasedField(member) ? undefined : fieldRefusal(member);
-  if (ts.isClassStaticBlockDeclaration(member)) return "a static block";
+  if (ts.isClassStaticBlockDeclaration(member))
+    return anyNode(member.body, declaresResources)
+      ? "a `using` declaration in a static block"
+      : initializerRefusal(member.body, "a static block");
   if (!ts.isMethodDeclaration(member) && !ts.isAccessor(member) && !ts.isConstructorDeclaration(member))
     return `a ${ts.SyntaxKind[member.kind]}`;
   if (!member.body) return undefined;
@@ -210,7 +209,7 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
       ts.getCombinedModifierFlags(parameter) & ts.ModifierFlags.ParameterPropertyModifier;
     if (member.parameters.some(isParameterProperty)) return "a parameter property";
   } else {
-    if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async) return "an async method";
+    if (asyncEntryCanThrow(member)) return "an async method whose parameter binding can throw";
     // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
     if (evaluatedKey(member.name) && holds(member.name, ts.isFunctionLike))
       return "a computed key that makes a function";
@@ -222,25 +221,32 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
 
 /**
  * (#8336) A field the value path does not define (`class-initializers.ts`): an auto-accessor (its own step), a
- * computed key that makes a function (as a method's, #8159) or refers to a private name, an initializer with a `super`
- * property (the home object) or a direct `eval`.
+ * computed key that makes a function (as a method's, #8159) or refers to a private name, or what
+ * {@link initializerRefusal} names.
  */
 function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
   if (ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Accessor) return "an auto-accessor";
   if (evaluatedKey(field.name) && holds(field.name, ts.isFunctionLike)) return "a computed key that makes a function";
   if (evaluatedKey(field.name) && refersToPrivateName(field.name)) return "a private name in a computed key";
-  if (!field.initializer) return undefined;
-  if (anyNode(field.initializer, (node) => node.kind === ts.SyntaxKind.SuperKeyword))
-    return "a `super` reference in a field initializer";
-  if (anyNode(field.initializer, isDirectEvalCall)) return "a direct `eval` call in a field initializer";
-  return privateLogicalAssignment(field.initializer);
+  return field.initializer && initializerRefusal(field.initializer, "a field initializer");
+}
+
+/** A `using` or `await using` declaration, which no lowering disposes yet. */
+const declaresResources = (node: ts.Node): boolean =>
+  ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Using) !== 0;
+
+/** What the code of an initializer (`where`) has no lowering for: a `super` property (the home object), a direct `eval`. */
+function initializerRefusal(code: ts.Node, where: string): string | undefined {
+  if (anyNode(code, (node) => node.kind === ts.SyntaxKind.SuperKeyword)) return `a \`super\` reference in ${where}`;
+  return anyNode(code, isDirectEvalCall) ? `a direct \`eval\` call in ${where}` : undefined;
 }
 
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
  * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), a `super` reference (its
- * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a sync generator method with a supported entry frame, and a direct `eval` (a program with a literal
- * eval site is refused above, so any other has no eval provider).
+ * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a sync generator method with a
+ * supported entry frame, and a direct `eval` (a program with a literal eval site is refused above, so any other has no
+ * eval provider).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   const parameter = entryBindingRefusal(member.parameters, member.body!);
@@ -248,19 +254,8 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   const derived = derivedConstructorRefusal(member);
   if (derived) return derived;
   if (ownArgumentsObjectUse(member) !== "none" && !readsOwnArgumentsEntry(member)) return "an `arguments` use";
-  if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
-  return privateLogicalAssignment(member.body!);
+  return holds(member, isDirectEvalCall) ? "a direct `eval` call" : undefined;
 }
-
-/** (#8385) A logical assignment to a private name, which has no lowering, as one to a property has none. */
-const privateLogicalAssignment = (root: ts.Node): string | undefined =>
-  anyNode(
-    root,
-    (node) =>
-      ts.isPropertyAccessExpression(node) && ts.isPrivateIdentifier(node.name) && isLogicalAssignmentTarget(node),
-  )
-    ? "a logical assignment to a private name"
-    : undefined;
 
 /** Whether the member's code, nested functions and arrows included (a nested class's not), holds a node `test` accepts. */
 function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {

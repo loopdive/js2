@@ -145,6 +145,7 @@
         "src/ir/analysis/promise-plan-abi.ts",
         "src/ir/analysis/generator-plan-abi.ts",
         "src/ir/analysis/lattice.ts",
+        "src/ir/analysis/least-fixpoint.ts",
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
         "src/ir/analysis/escape.ts",
@@ -2413,6 +2414,14 @@
       "nextBoundary": "Frontend emit helper for the iteration a dynamic for-of and array pattern run (GetIterator, steps, IteratorClose in a try); separate the realm contract binding from the pure IR calls when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/async/async-iteration.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8401",
+      "nextBoundary": "Frontend emit helper for the async iteration a coroutine's frame runs (`for await`, `yield*`); moves with dynamic-iteration.ts, whose iteration steps it answers."
+    },
+    {
       "path": "src/ir/bindings/destructuring-pattern-shape.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2555,6 +2564,11 @@
       "destination": "ir-core",
       "owner": "7106-stage2-function-objects",
       "nextBoundary": "Frontend source-node/callback-driven lowering into symbolic IR; separate source admission from representation-neutral call construction."
+    },
+    {
+      "path": "src/ir/program/dynamic-addition.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/function-value-dependency.ts",
@@ -2852,6 +2866,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/native-string-values.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/native-value-selection.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -3236,6 +3255,16 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/dynamic-async-iteration-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/async-function-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/dynamic-string-call-helper.ts",
       "state": "clean",
       "layer": "foundation"
@@ -3421,6 +3450,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/shared-operator-site.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/source-map-position.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -3492,6 +3526,16 @@
     },
     {
       "path": "src/ir/core/async-plan.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/frame-forms.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/frame-held-values.ts",
       "state": "clean",
       "layer": "ir-core"
     },
@@ -3693,6 +3737,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "New #8573 leaf of src/checker/index.ts (marks the parsed source before the binder runs); it depends only on the TS wrapper and moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
+      "path": "src/checker/program-type-checker.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8526",
+      "nextBoundary": "Import the static TypeScript namespace of src/frontend/typescript.ts with the other checker modules; importing it alone makes a new two-way directory pair of value imports."
     },
     {
       "path": "src/checker/ts5-trace.ts",
@@ -12854,6 +12906,11 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/analysis/least-fixpoint.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/lattice.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -12926,6 +12983,14 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/analysis/ir-operand-family.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7144-ir-shared-operand-admissibility-predicate",
+      "nextBoundary": "Take the boolean and void proofs of an operand as facts instead of its TS syntax, so the mapping leaves the frontend wrapper."
     },
     {
       "path": "src/ir/analysis/operand-admissibility.ts",
@@ -13115,6 +13180,14 @@
       "destination": "ir-core",
       "owner": "8137",
       "nextBoundary": "The protected regions (try/catch/finally handlers and completion records) of a suspending body's state graph (#8137): pure IR over the plan contract; moves with suspending-state-graph.ts."
+    },
+    {
+      "path": "src/ir/async/suspending-write-order.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8714",
+      "nextBoundary": "The order in which a buffer of a suspending body writes slots and uses values: pure IR; moves with suspending-state-graph.ts."
     },
     {
       "path": "src/ir/async/generator-closures.ts",
@@ -13341,7 +13414,7 @@
       "nextBoundary": "Explicit Wasm convenience assembly owns concrete-emitter selection; generic lowering must not import this wrapper or reach it through the compatibility facade."
     },
     {
-      "path": "src/ir/backend/wasmgc-emitter.ts",
+      "path": "src/ir/backend/neutral-emitter.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13371,6 +13444,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "AST-only test for an ambient (declare / .d.ts) declaration, shared by the unit inventory, the Prepared select refusals (#7500) and the restricted-global-lexical predicate (#7519); moves with the AST inventory to frontend/ts."
+    },
+    {
+      "path": "src/shared/var-scopes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "AST-only tests for the nodes that open a function's scope or a scope for `var` (#8760), shared by the codegen front end, the Annex B rules and the IR's scope analyses; moves with the AST inventory to frontend/ts."
     },
     {
       "path": "src/shared/private-names.ts",
@@ -16444,6 +16525,11 @@
       "layer": "wasm-physical"
     },
     {
+      "path": "src/wasm/physical/canonical-types.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
       "path": "src/wasm/physical/exception-control.ts",
       "state": "clean",
       "layer": "wasm-physical"
@@ -18712,6 +18798,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/program-accessor-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/builtin-function-property-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18773,6 +18864,11 @@
     },
     {
       "path": "src/runtime/contracts/realm-error-family.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
+      "path": "src/runtime/contracts/realm-error-stack.ts",
       "state": "clean",
       "layer": "runtime-contracts"
     },
@@ -19438,6 +19534,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-iterator-helpers.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-iterator-record.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19454,6 +19555,11 @@
     },
     {
       "path": "src/ir/program/dynamic-array-shift.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-splice.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -19494,6 +19600,11 @@
     },
     {
       "path": "src/ir/program/regexp-global-match.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/regexp-function-replace.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -19821,6 +19932,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/own-key-loop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/own-property-guards.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20071,14 +20187,6 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Pure TS-AST write-to-const scan feeding the IR lowerer's legacy demotion (#7014 wave 15); move behind the frontend-ts boundary with the mutation pre-pass."
-    },
-    {
-      "path": "src/ir/bindings/logical-assignment-name-targets.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Pure TS-AST scan of logical-assignment NamedEvaluation targets feeding the IR lowerer's legacy demotion (#7040); move behind the frontend-ts boundary with the mutation pre-pass."
     },
     {
       "path": "src/ir/control-flow/logical-select.ts",
@@ -20372,6 +20480,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/realm-brands.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/realm-species.ts",
       "state": "clean",
       "layer": "foundation"
@@ -20422,6 +20535,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-realm-iterator-accessors.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/shared/contracts/reflect-methods.ts",
       "state": "clean",
       "layer": "foundation"
@@ -20435,6 +20553,24 @@
       "path": "src/shared/contracts/realm-method.ts",
       "state": "clean",
       "layer": "foundation"
+    },
+    {
+      "path": "src/ir/bindings/catch-payload.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8686",
+      "nextBoundary": "Frontend source-shape reader (#8686, moved out of source-dynamic-contracts.ts): whether a catch clause reads its payload; move with the other source-admission helpers when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/program/dynamic-error-stack.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/prototype-ignoring-setter.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-reflect.ts",
@@ -20458,6 +20594,11 @@
     },
     {
       "path": "src/shared/contracts/promise-members.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/iterator-members.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -20502,6 +20643,31 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-async-functions.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-generator-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-generator-queue.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-generators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-iterator-record.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/runtime/wasmgc/values/private-element-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -20532,6 +20698,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-proxy-tag.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-iterators.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20557,6 +20728,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-collection-entries.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-set-algebra.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-collection-iterators.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20568,6 +20749,11 @@
     },
     {
       "path": "src/ir/program/dynamic-held-constructors.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-construct.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20601,6 +20787,11 @@
     },
     {
       "path": "src/backend/linear/function-lowering.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/function-table.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
@@ -20668,6 +20859,16 @@
       "path": "src/wasm/physical/numeric-signatures.ts",
       "state": "clean",
       "layer": "wasm-physical"
+    },
+    {
+      "path": "src/shared/contracts/atomics-methods.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/ir/program/dynamic-atomics.ts",
+      "state": "clean",
+      "layer": "ir-program"
     }
   ]
 }

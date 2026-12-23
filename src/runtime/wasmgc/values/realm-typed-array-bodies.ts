@@ -16,7 +16,7 @@ import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } fr
 import {
   MAX_BYTE_LENGTH,
   allocate,
-  arrayBufferOf,
+  byteBufferOf,
   byElement,
   carrierLocal,
   carrierOf,
@@ -117,7 +117,7 @@ export function buildTypedArrayCreateDefinition(d: RealmTypedArrayOperands): Def
       ...elementSize([get(element)]),
       { op: "i32.mul" },
       set(byteLength),
-      ...arrayBufferOf(d, [get(byteLength)]),
+      ...byteBufferOf(d, "arrayBuffer", [get(byteLength)]),
       set(buffer),
       ...typedArrayOn(d, element, buffer, [i32(0)], [get(byteLength)]),
     ],
@@ -300,8 +300,7 @@ export function buildTypedArrayGetDefinition(d: RealmTypedArrayOperands): Defini
     locals: access.locals,
     body: [
       ...atElement(d, access, value({ kind: "f64" }), d.undefinedValue, ({ size, decode }) => [
-        ...readBits(d, view, start, size, LITTLE_ENDIAN),
-        ...decode,
+        ...decode(readBits(d, view, start, size, LITTLE_ENDIAN)),
       ]),
       { op: "call", funcIdx: d.boxNumber },
     ],

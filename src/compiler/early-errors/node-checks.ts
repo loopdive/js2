@@ -35,6 +35,7 @@ import {
   isInsideMethod,
   isInsideAnyFunction,
   isInsideNestedFunction,
+  isPropertyKeyName,
   isInvalidAssignmentTarget,
   isStatementPosition,
   isStrictMode,
@@ -831,19 +832,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
     // Skip if this is the yield/await *expression* (keyword usage, not identifier)
     const parent = node.parent;
     if (parent && !ts.isYieldExpression(parent) && !ts.isAwaitExpression(parent)) {
-      // Skip if this is a property name in a member expression or declaration
-      const isPropertyName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node) ||
-          (ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isSetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isEnumMember(parent) && parent.name === node) ||
-          (ts.isPropertySignature(parent) && parent.name === node) ||
-          (ts.isMethodSignature(parent) && parent.name === node));
-      if (!isPropertyName) {
+      if (!isPropertyKeyName(node)) {
         if (node.text === "await" && isInsideAsyncFunction(node)) {
           ctx.addError(node, "'await' is not allowed as an identifier in an async function");
         }
@@ -863,16 +852,6 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
     if (STRICT_RESERVED_WORDS.has(node.text)) {
       // Skip property names — they're fine in strict mode
       const parent = node.parent;
-      const isPropertyName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node) ||
-          (ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isSetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertySignature(parent) && parent.name === node) ||
-          (ts.isMethodSignature(parent) && parent.name === node));
       // Also skip if used as a label name (label: statement)
       const isLabel = parent && ts.isLabeledStatement(parent) && parent.label === node;
       // Skip break/continue target labels
@@ -880,7 +859,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
         parent &&
         ((ts.isBreakStatement(parent) && parent.label === node) ||
           (ts.isContinueStatement(parent) && parent.label === node));
-      if (!isPropertyName && !isLabel && !isBreakContinueTarget) {
+      if (!isPropertyKeyName(node) && !isLabel && !isBreakContinueTarget) {
         // Flag when used as a binding name (variable, parameter, function name)
         // or as a shorthand property (IdentifierReference context)
         const isBinding =
@@ -1397,6 +1376,12 @@ on([ts.SyntaxKind.ObjectLiteralExpression], (ctx, node) => {
   }
 });
 
+// (#8364) No MethodDefinition is an async accessor (§15.4): TypeScript parses `async get x() {}` as a getter with the
+// modifier. `async get() {}` is the async method `get`.
+on([ts.SyntaxKind.GetAccessor, ts.SyntaxKind.SetAccessor], (ctx, node) => {
+  if (ts.isAccessor(node) && hasAsyncModifier(node)) ctx.addError(node, "An accessor may not be async");
+});
+
 // ── Getter with parameters ─────────────────────────────────────
 // ES spec: A getter must have exactly zero parameters.
 on([ts.SyntaxKind.GetAccessor], (ctx, node) => {
@@ -1766,18 +1751,8 @@ on([ts.SyntaxKind.YieldExpression], (ctx, node) => {
 // 1214 is downgraded for sloppy-mode compat, so check explicitly.
 on([ts.SyntaxKind.Identifier], (ctx, node) => {
   if (ts.isIdentifier(node) && node.text === "yield") {
-    if (isInsideClassStaticBlock(node) && !isInsideGeneratorFunction(node)) {
-      const parent = node.parent;
-      // Skip property names (obj.yield, { yield: x })
-      const isPropertyName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node));
-      if (!isPropertyName) {
-        ctx.addError(node, "'yield' is not allowed in class static initialization blocks");
-      }
+    if (isInsideClassStaticBlock(node) && !isInsideGeneratorFunction(node) && !isPropertyKeyName(node)) {
+      ctx.addError(node, "'yield' is not allowed in class static initialization blocks");
     }
   }
 });
@@ -1900,18 +1875,8 @@ on([ts.SyntaxKind.CallExpression], (ctx, node) => {
 // nested within a ClassStaticBlock and StringValue of Identifier is "await".
 on([ts.SyntaxKind.Identifier], (ctx, node) => {
   if (ts.isIdentifier(node) && node.text === "await") {
-    if (isInsideClassStaticBlock(node) && !isInsideAsyncFunction(node)) {
-      const parent = node.parent;
-      // Skip property names
-      const isPropertyName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node));
-      if (!isPropertyName) {
-        ctx.addError(node, "'await' is not allowed as an identifier in a class static initializer block");
-      }
+    if (isInsideClassStaticBlock(node) && !isInsideAsyncFunction(node) && !isPropertyKeyName(node)) {
+      ctx.addError(node, "'await' is not allowed as an identifier in a class static initializer block");
     }
   }
 });

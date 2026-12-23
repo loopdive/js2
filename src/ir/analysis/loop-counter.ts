@@ -22,14 +22,7 @@ import {
 import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import {
-  bindingOf,
-  bindsBelow,
-  isFunctionScopeBoundary,
-  lexicalVariableDeclarationOf,
-  namesakesOf,
-  unwrittenBindingOf,
-} from "./ast-scope.js";
+import { bindingOf, bindsBelow, lexicalVariableDeclarationOf, namesakesOf, unwrittenBindingOf } from "./ast-scope.js";
 import {
   fitsInt32,
   I32_MAX,
@@ -41,6 +34,7 @@ import {
 import { isInside, isStoredTo } from "./loop-shape.js";
 import { isBitwiseOperator } from "./operand-admissibility.js";
 import { staticIntegerRange, type StaticIntegerRange, type StaticIntegerRangeContext } from "./static-numeric-range.js";
+import { isFunctionScopeBoundary, opensVarScope } from "../../shared/var-scopes.js";
 
 /** The greatest bound a check lets through. No JS engine has a longer string, but an array may claim any `length`. */
 export const MAX_CHECKED_BOUND = 2 ** 30;
@@ -406,9 +400,7 @@ function constantStored(node: ts.Node): number | undefined {
 /** The function, class static block or file whose `var`s `stmt` sees first. */
 export function varScopeOf(stmt: ts.ForStatement): ts.Node {
   let scope: ts.Node = stmt.parent;
-  while (!ts.isSourceFile(scope) && !ts.isClassStaticBlockDeclaration(scope) && !isFunctionScopeBoundary(scope)) {
-    scope = scope.parent;
-  }
+  while (!ts.isSourceFile(scope) && !opensVarScope(scope)) scope = scope.parent;
   return scope;
 }
 
@@ -417,7 +409,8 @@ const varScopeAnswers = new WeakMap<ts.Node, Map<string, boolean>>();
 /**
  * Whether all of `scope` leaves an int32 in its `var` counter `name`. All declarations of a `var` share one local
  * (#3419), so each must head a loop with its own proof, and no store outside those loops may be anything but an int32
- * constant.
+ * constant. A function declaration of that name stores a function (#8639): on entry to `scope`, or where sloppy code
+ * reaches it in a block (B.3.2). In strict code it stays in its block; the counter loses its proof there too.
  */
 function varScopeKeepsInt32(scope: ts.Node, name: string): boolean {
   const answers = varScopeAnswers.get(scope) ?? new Map<string, boolean>();
@@ -437,6 +430,7 @@ function storesInVarScope(scope: ts.Node, name: string): boolean {
         ts.isForStatement(loop) && loop.initializer === node.parent && counterInLoop(loop, NOTHING_CHECKED) !== null
       );
     }
+    if (!nested && node !== scope && ts.isFunctionDeclaration(node) && node.name?.text === name) return false;
     for (const { target } of identifierWritesOf(node)) {
       if (isHere(target) && (nested || constantStored(node) === undefined) && !isInCounterLoop(node, name))
         return false;

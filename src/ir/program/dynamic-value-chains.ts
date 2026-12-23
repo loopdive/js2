@@ -2,8 +2,7 @@
 /**
  * (#7354 D1, Str2, Str2-c, O2, O2b, M2) The instruction builders of the dynamic-value legalization
  * (`dynamic-value-legalization.ts`): the kinds a value is proven to hold, the per-kind chains over the carrier, the
- * conversions (ToString, ToNumber) and the dynamic `+`. The pass decides which operation to rewrite; these build its
- * replacement.
+ * conversions (ToString, ToNumber). The pass decides which operation to rewrite; these build its replacement.
  */
 import type { irValueTypes } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -21,7 +20,7 @@ import {
   toPrimitiveVariantOfHelper,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
-import { isArrayLiteralCall, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
+import { hasBrand, isArrayLiteralCall, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
@@ -62,7 +61,7 @@ export function boxedBoolean(
   return [...test(value), b.intrinsic(instr, "js.boolean.box", [value], result)];
 }
 
-const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
+export const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
 export const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 /** The constant i32 `value` into `result`: a selector, or a flag a realm contract takes as one. */
 export const i32Const = (value: number, result: IrValueId): IrInstr => ({
@@ -503,8 +502,7 @@ export function conversionBuilders(
             : {}),
       ...(holdsFamily(program, "date")
         ? {
-            isDate: (object: IrValueId, r: IrValueId) =>
-              builders.selectorCall("js.object.has-brand", [object], REALM_BRAND.date, r),
+            isDate: (object: IrValueId, r: IrValueId) => hasBrand(builders, object, REALM_BRAND.date, r),
           }
         : {}),
     };
@@ -696,98 +694,4 @@ export function conversionBuilders(
     if (variant !== undefined) return toPrimitiveBody(instr, instr.args[0]!, variant, instr.result!);
   };
   return { stringOf, keyTextOf, toNumber, primitivesOf, sharedConversion };
-}
-
-/**
- * (#7354 Str2-c, F2) The dynamic `+` of two once-evaluated operands (`ADD_ROLE`): each operand's ToPrimitive first
- * (`primitiveOf`, left then right), then a string on either side concatenates their ToStrings, otherwise the ToNumbers
- * are summed; either answer is boxed back into the carrier. An operand of a known kind takes only its own arms: a
- * known string makes the whole addition a concatenation without a test, and only a side that may hold a string is
- * tested.
- */
-export function additionBuilder(builders: ChainBuilders, conversions: ReturnType<typeof conversionBuilders>) {
-  const { kinds, intrinsic, fresh, kindTest, branch, disjunction } = builders;
-  /** The tests of the kinds of `operands` whose `+` role is `role`, each answering into its own value. */
-  const roleTests = (instr: IrInstr, operands: readonly IrValueId[], role: (typeof ADD_ROLE)[CarrierKind]) =>
-    operands.flatMap((value) =>
-      kinds
-        .kindsOf(value)
-        .filter((kind) => ADD_ROLE[kind] === role)
-        .map((kind) => (r: IrValueId) => kindTest(instr, kind, value, r, TEST_RESULT)),
-    );
-  const { stringOf, primitivesOf } = conversions;
-  const concat = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] => {
-    const [left, right, text] = [fresh(), fresh(), fresh()];
-    return [
-      ...stringOf(instr, operands[0]!, left),
-      ...stringOf(instr, operands[1]!, right),
-      builders.concat(left, right, text),
-      carried(text, r),
-    ];
-  };
-  const numberSum = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] => {
-    const [left, right, total] = [fresh(), fresh(), fresh()];
-    return [
-      intrinsic(instr, "js.number.unbox", [operands[0]!], left),
-      intrinsic(instr, "js.number.unbox", [operands[1]!], right),
-      { kind: "binary", op: "f64.add", lhs: left, rhs: right, result: total, resultType: F64 },
-      intrinsic(instr, "js.number.box", [total], r),
-    ];
-  };
-  /** `otherwise`, unless an operand's `+` role is `role`: then `answer`. */
-  const unlessRole = (
-    instr: IrInstr,
-    operands: readonly IrValueId[],
-    role: (typeof ADD_ROLE)[CarrierKind],
-    answer: Arm,
-    otherwise: Arm,
-  ): Arm => {
-    const tests = roleTests(instr, operands, role);
-    if (tests.length === 0) return otherwise;
-    return (r) => {
-      const { instrs, cond } = disjunction(tests);
-      return [...instrs, branch(cond, answer, otherwise, r, CARRIER)];
-    };
-  };
-  // (#7934) A Symbol operand's numeric `+` is ToNumber's TypeError, (#7732) a BigInt's the run-time abort.
-  const sum = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] =>
-    unlessRole(
-      instr,
-      operands,
-      "type-error",
-      (s) => typeErrorAnswer(builders, instr, SYMBOL_CONVERSION.number, s),
-      unlessRole(
-        instr,
-        operands,
-        "abort",
-        (s) => builders.abort(instr, BIGINT_ABORT.sum, s, true),
-        (s) => numberSum(instr, operands, s),
-      ),
-    )(r);
-  return (instr: IrInstr, values: readonly IrValueId[], result: IrValueId): IrInstr[] => {
-    const { instrs: prelude, values: operands } = primitivesOf(instr, values);
-    const roles = operands.map((value) => kinds.kindsOf(value).map((kind) => ADD_ROLE[kind]));
-    if (roles.some((role) => role.every((r) => r === "concat"))) {
-      // A concatenation is a known string to the next `+` of a chain (`"a" + v + "b"`). Legalization meets a value's
-      // definition before its uses, so the next site reads this.
-      kinds.learn(result, ["string"]);
-      return [...prelude, ...concat(instr, operands, result)];
-    }
-    // Only a side that may hold a string is tested. (#7354 L0b) Since the Prepared lane boxes a known primitive (a
-    // `null`, a Boolean) into the `+`, neither side may: then the addition is the sum.
-    const tests = roleTests(instr, operands, "concat");
-    if (tests.length === 0) return [...prelude, ...sum(instr, operands, result)];
-    const { instrs, cond } = disjunction(tests);
-    return [
-      ...prelude,
-      ...instrs,
-      branch(
-        cond,
-        (r) => concat(instr, operands, r),
-        (r) => sum(instr, operands, r),
-        result,
-        CARRIER,
-      ),
-    ];
-  };
 }

@@ -7,7 +7,7 @@
 // threading an EarlyErrorContext and importing the shared predicate helpers.
 import { ts, forEachChild } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
-import { findInnermostNodeAtPosition, isInYieldParamContext, isStrictMode } from "./predicates.js";
+import { findInnermostNodeAtPosition, isInYieldParamContext, isPropertyKeyName, isStrictMode } from "./predicates.js";
 
 /**
  * `export default const/var/let` — always a SyntaxError.
@@ -248,26 +248,19 @@ export function checkScriptGoalModuleItems(ctx: EarlyErrorContext): void {
  *   static { (class { [arguments]() {} }); } — a computed key, evaluated in the
  *                                             static block's own scope
  *
- * The walk descends through ARROW functions — `Contains` is transparent for
- * them, which is exactly what the second row depends on — and stops at ordinary
- * functions, methods and accessors, which introduce their own `arguments` and
- * their own [Await] parameterisation. A function's own NAME is stepped past
+ * The walk descends through ARROW functions, whose parameters are read as the
+ * block's code (the second row). An arrow's body is parsed without [Await]
+ * (§15.3 ConciseBody), so `await` is a name there, while `arguments` stays an
+ * error (ContainsArguments). It stops at ordinary functions, methods and
+ * accessors, which introduce their own `arguments` and their own [Await]
+ * parameterisation. A function's own NAME is stepped past
  * rather than skipped: `function await() {}` declares `await` IN the static
  * block, which is the first row.
  */
 export function checkClassStaticBlockReservedNames(ctx: EarlyErrorContext): void {
-  const RESERVED = new Set(["await", "arguments"]);
-  const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && RESERVED.has(node.text)) {
-      const parent = node.parent;
-      // A property/member NAME is not a reference (`o.arguments`, `{arguments: 1}`).
-      const isMemberName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node));
-      if (!isMemberName) {
+  const visit = (node: ts.Node, awaitIsName: boolean): void => {
+    if (ts.isIdentifier(node) && (node.text === "arguments" || (node.text === "await" && !awaitIsName))) {
+      if (!isPropertyKeyName(node)) {
         ctx.addError(node, `'${node.text}' is not allowed in a class static initialization block`);
         return;
       }
@@ -276,7 +269,7 @@ export function checkClassStaticBlockReservedNames(ctx: EarlyErrorContext): void
       // A DECLARATION's BindingIdentifier is declared in the enclosing scope —
       // the static block — so `static { function await() {} }` is an error even
       // though the body is not inspected.
-      if (node.name) visit(node.name);
+      if (node.name) visit(node.name, awaitIsName);
       return;
     }
     if (
@@ -292,14 +285,15 @@ export function checkClassStaticBlockReservedNames(ctx: EarlyErrorContext): void
       // `expressions/generators/static-init-await-binding.js`, whose whole
       // point is that `static { (function * await (await) {}); }` is LEGAL.
       // A computed method key is still inspected below via its own node.
-      if (node.name && ts.isComputedPropertyName(node.name)) visit(node.name);
+      if (node.name && ts.isComputedPropertyName(node.name)) visit(node.name, awaitIsName);
       return;
     }
-    forEachChild(node, visit);
+    const awaitIsNameInBody = !ts.isClassStaticBlockDeclaration(node) && awaitIsName;
+    forEachChild(node, (child) => visit(child, awaitIsNameInBody || (ts.isArrowFunction(node) && child === node.body)));
   };
   const walk = (node: ts.Node): void => {
     if (ts.isClassStaticBlockDeclaration(node)) {
-      forEachChild(node.body, visit);
+      visit(node.body, false);
       return;
     }
     forEachChild(node, walk);
@@ -506,27 +500,11 @@ export function checkReservedIdentifiers(ctx: EarlyErrorContext): void {
   const sourceFileIsModule = ts.isExternalModule(sourceFile);
   const walk = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && (node.text === "yield" || node.text === "await")) {
-      // Skip cases where the identifier is a member / property name or
-      // import / export name — those are IdentifierName positions and are
-      // always allowed.
-      const parent = node.parent;
-      if (parent) {
-        if (
-          (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isQualifiedName(parent) && parent.right === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isSetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node) ||
-          (ts.isImportSpecifier(parent) && parent.propertyName === node) ||
-          (ts.isExportSpecifier(parent) && parent.propertyName === node) ||
-          (ts.isExportSpecifier(parent) && parent.name === node) ||
-          (ts.isImportSpecifier(parent) && parent.name === node)
-        ) {
-          return; // property / import / export name position — allowed
-        }
-      }
+      // An IdentifierName: a property's, a qualified name's, an import's or an export's.
+      const { parent } = node;
+      if (isPropertyKeyName(node)) return;
+      if (parent && ts.isQualifiedName(parent) && parent.right === node) return;
+      if (parent && (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent))) return;
 
       const name = node.text;
       if (name === "yield") {

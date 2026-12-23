@@ -5,19 +5,8 @@
 
 import { isNonReferenceName } from "../../shared/binding-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { opensVarScope, parametersOf } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
-
-function isFunctionBoundary(node: ts.Node): boolean {
-  return (
-    ts.isFunctionDeclaration(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isGetAccessor(node) ||
-    ts.isSetAccessor(node) ||
-    ts.isConstructorDeclaration(node)
-  );
-}
 
 function nodeIsWithin(node: ts.Node, region: ts.Node): boolean {
   for (let current: ts.Node | undefined = node; current; current = current.parent) {
@@ -50,7 +39,7 @@ function collectBindings(
   const varDeclarations: ts.VariableDeclaration[] = [];
   let containsForOf = false;
   const visit = (node: ts.Node): void => {
-    if (node !== body && isFunctionBoundary(node)) {
+    if (node !== body && opensVarScope(node)) {
       if (ts.isFunctionDeclaration(node) && node.name) {
         bindingCounts.set(node.name.text, (bindingCounts.get(node.name.text) ?? 0) + 1);
       }
@@ -86,24 +75,19 @@ const repeatedFunctionVars = new WeakMap<ts.Node, ReadonlySet<string>>();
 export function isRepeatedVarBinding(declaration: ts.VariableDeclaration, name: string): boolean {
   if (!ts.isVariableDeclarationList(declaration.parent) || !isVarDeclarationList(declaration.parent)) return false;
   let owner: ts.Node = declaration;
-  while (owner.parent && !isFunctionBoundary(owner)) owner = owner.parent;
+  while (owner.parent && !opensVarScope(owner)) owner = owner.parent;
   // A var declared directly in the function body cannot be inside the catch
   // whose parameter shadows it. The handler installs a fresh payload slot
   // and restores the enclosing scope on exit. Keep the conservative count
   // for nested vars, especially var initializers within a same-name catch.
   const statement = declaration.parent.parent;
-  const separateCatch =
-    isFunctionBoundary(owner) &&
-    ts.isVariableStatement(statement) &&
-    statement.parent === (owner as ts.FunctionLikeDeclaration).body;
+  const separateCatch = opensVarScope(owner) && ts.isVariableStatement(statement) && statement.parent === owner.body;
   const cache = separateCatch ? repeatedFunctionVars : repeatedNames;
   let names = cache.get(owner);
   if (!names) {
-    const body = isFunctionBoundary(owner) ? (owner as ts.FunctionLikeDeclaration).body! : owner;
+    const body = opensVarScope(owner) ? owner.body! : owner;
     const parameters = new Map<string, number>();
-    if (isFunctionBoundary(owner))
-      for (const parameter of (owner as ts.FunctionLikeDeclaration).parameters)
-        addBindingNames(parameter.name, parameters);
+    if (opensVarScope(owner)) for (const parameter of parametersOf(owner)) addBindingNames(parameter.name, parameters);
     const { bindingCounts } = collectBindings(body, parameters.keys(), separateCatch);
     names = new Set([...bindingCounts].flatMap(([name, count]) => (count > 1 ? [name] : [])));
     cache.set(owner, names);
@@ -158,7 +142,7 @@ export function collectIrSafeVarDeclarationLists(
     let safe = true;
     const scanReferences = (node: ts.Node, insideNestedFunction = false): void => {
       if (!safe) return;
-      const nested = insideNestedFunction || (node !== body && isFunctionBoundary(node));
+      const nested = insideNestedFunction || (node !== body && opensVarScope(node));
       if (ts.isIdentifier(node) && node.text === name && !isNonReferenceName(node)) {
         if (nested || node.getStart() < declaration.end || !nodeIsWithin(node, region)) {
           safe = false;

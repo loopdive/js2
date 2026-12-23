@@ -7,6 +7,7 @@
  * which is no program value), so an entry's index never changes and an iteration in progress passes over it; the
  * vectors only grow. Keys are compared by SameValue: the caller canonicalizes -0.
  */
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import {
   findIndexed,
@@ -17,6 +18,7 @@ import {
 } from "./collection-index-bodies.js";
 import { counterLoopInstrs, i32Const, i32If, i32Local, ifEmpty, localGet, localSet, localTee } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
+import { testBrand } from "./ordinary-object-descriptor-common.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
@@ -139,7 +141,7 @@ const newVector = (d: CollectionOperands): Instr[] => [
  * A new, empty collection whose [[Prototype]] `prototype` pushes (an ordinary object's externref) and whose brand is
  * `brand`, as an externref.
  */
-export function createRealmCollection(d: CollectionOperands, prototype: readonly Instr[], brand: number): Instr[] {
+export function createRealmCollection(d: CollectionOperands, prototype: readonly Instr[], brand: RealmBrand): Instr[] {
   return [
     ...nativeObjectHeader(d, prototype, brand),
     ...newVector(d),
@@ -324,24 +326,19 @@ export function buildCollectionClear(d: CollectionOperands): SourceObjectDefinit
  */
 export function buildCollectionSize(
   d: Pick<CollectionOperands, "collectionTypeIdx" | "firstSlot">,
-  brand: number,
+  brand: RealmBrand,
   boxNumber: FuncHandle,
   incompatible: readonly Instr[],
 ): SourceObjectDefinition {
   const typed: Instr[] = [localGet(0), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.collectionTypeIdx }];
-  const branded: Instr[] = [
-    ...typed,
-    { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: OBJECT_FIELD.flags },
-    i32Const(brand),
-    { op: "i32.and" },
-  ];
+  const flags: Instr[] = [...typed, { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: OBJECT_FIELD.flags }];
   return {
     locals: [],
     body: [
       localGet(0),
       { op: "any.convert_extern" },
       { op: "ref.test", typeIdx: d.collectionTypeIdx },
-      i32If(branded, [i32Const(0)]),
+      i32If(testBrand(flags, brand), [i32Const(0)]),
       { op: "i32.eqz" },
       ifEmpty([...incompatible]),
       ...typed,

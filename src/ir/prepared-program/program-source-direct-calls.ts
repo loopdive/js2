@@ -8,6 +8,7 @@
  * A receiver-reading declaration with a prepared function home uses its value.
  * The dispatcher supplies undefined for a bare name call and restores its own call state.
  */
+import { isInitializerElement } from "../../shared/class-syntax.js";
 import { ts } from "../../ts-api.js";
 import { preparedIrProgramCallableResults } from "../program-callable-contract.js";
 import { someReturnedValue } from "../functions/function-returns.js";
@@ -125,10 +126,10 @@ export function prepareSourceDirectCalls(
   /** `inClosure`: the node lies in a closure of the unit, whose calls the call graph does not plan. */
   const visit = (ownerUnitId: IrUnitId, node: ts.Node, inClosure: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node.parent.kind === ts.SyntaxKind.SourceFile) return;
-    // (#7961) The code of a class element that another terminal unit runs, a member (its own) or (#8336) a field's
-    // initializer, is planned under that unit (below), not the code its class is defined in; (#8159) its computed key
-    // is that code's, which evaluates it.
-    if (isClassMemberDeclaration(node) || ts.isPropertyDeclaration(node)) {
+    // (#7961) The code of a class element that another terminal unit runs, a member (its own), (#8336) a field's
+    // initializer or (#8760) a static block, is planned under that unit (below), not the code its class is defined in;
+    // (#8159) its computed key is that code's, which evaluates it.
+    if (isClassMemberDeclaration(node) || isInitializerElement(node)) {
       const codeUnitId = identity.unitIdByDeclaration.get(node);
       const owner = codeUnitId && identity.unitByUnitId.get(codeUnitId)!.terminalOwnerId;
       if (owner && owner !== ownerUnitId) {

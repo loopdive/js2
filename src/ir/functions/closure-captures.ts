@@ -13,7 +13,7 @@ import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { asVal, irVal, irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, type IrUnsupportedCode } from "../outcomes.js";
 import { arrowInheritedBindings } from "./this-binding.js";
-import { isDerivedConstructor, isFieldInitializer } from "../../shared/class-syntax.js";
+import { isDerivedConstructor, isInitializerCode } from "../../shared/class-syntax.js";
 import {
   classInitializerCode,
   instanceInitializerName,
@@ -214,7 +214,7 @@ export function collectFreeBindings(roots: readonly ts.Node[], fn: ts.Node, chec
       ts.isFunctionDeclaration(node) ||
       ts.isArrowFunction(node) ||
       ts.isFunctionExpression(node) ||
-      isFieldInitializer(node);
+      isInitializerCode(node);
     forEachChild(node, (child) => visit(child, descendant));
   };
   for (const root of roots) visit(root, false);

@@ -43,6 +43,7 @@
  * (`*-skip-param`, `*-skip-early-err` without a suffix).
  */
 import { isStrictContext } from "./is-strict-function.js";
+import { opensVarScope } from "./var-scopes.js";
 import { ts } from "../ts-api.js";
 
 export interface AnnexBCancelSite {
@@ -63,20 +64,9 @@ interface AnnexBFunctionScopeSite {
   outerScopeStart: number;
 }
 
-/** Is `node` a var-scope boundary (function-like or the source file)? */
-function isVarScopeBoundary(node: ts.Node): boolean {
-  return (
-    ts.isFunctionDeclaration(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isConstructorDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node) ||
-    ts.isSetAccessorDeclaration(node) ||
-    ts.isSourceFile(node) ||
-    ts.isModuleBlock(node)
-  );
-}
+/** Is `node` a var-scope boundary (a function, a static block or the source file)? */
+const isVarScopeBoundary = (node: ts.Node): boolean =>
+  opensVarScope(node) || ts.isSourceFile(node) || ts.isModuleBlock(node);
 
 /** Collect the identifier names bound by a binding name (identifier or pattern). */
 function collectBoundNames(name: ts.BindingName, out: Set<string>): void {

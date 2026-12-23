@@ -20,7 +20,6 @@ import type { ClosureInfo, CodegenContext, FunctionContext } from "../context/ty
 import type { Instr, ValType } from "../../ir/types.js";
 import { addFuncType, destructureParamArray, destructureParamObject, getOrRegisterRefCellType } from "../index.js";
 import { addFunctionOwnLocals } from "../../ir/analysis/binding-info.js";
-import { isFunctionScopeBoundary } from "../../ir/analysis/ast-scope.js";
 import {
   closureArityField,
   closureBagField,
@@ -57,6 +56,7 @@ import {
   isOwnParamName,
   runtimeParameters,
 } from "../closures.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 export type ArrowClosureCapture = {
   name: string;

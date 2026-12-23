@@ -180,9 +180,6 @@ if (r === 7) throw 1;
   );
 
   it.each([
-    // (#8124) A sync generator method is defined; an async generator method is an async method.
-    ["an async generator method", "class C { async *g() {} }\nnew C();", "has an async method"],
-    ["an async method", "class C { async m() {} }\nnew C();", "has an async method"],
     ["an auto-accessor", "class C { accessor x = 1; }\nnew C();", "has an auto-accessor"],
     ["a read before the class statement", "var c = new C();\nclass C { m() {} }", "is read before its definition"],
     ["a written binding", "class C { m() {} }\nC = 1;", "has a binding the program writes (#7842)"],
