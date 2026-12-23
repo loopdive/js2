@@ -25,6 +25,7 @@ describe("#8631 — the source text of a built-in function", () => {
       "a message a function appends to",
       `function add(m) { m += " "; return m; } var out = frame(add(Error)) + add("a");`,
     ],
+    ["a wrapper constructor", `var out = frame(String(Number)) + frame(String(Array));`],
     ["a number conversion", `var out = String(+Error);`],
     [
       "a toString of its own",

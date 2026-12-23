@@ -27,3 +27,5 @@ Merged with main on 2026-12-23: a built-in function answers the NativeFunction t
 On Test262 b363f29d3c43 compare the 18 ES5 and ES2015 Function/prototype/toString files. Check method borrowing, replacement, non-callable receivers and proxies against Node. Compare broader conversion cases on the same inputs.
 
 Against the combined parent with explicit newTarget, the focused run reached 11/18 from 0/18, including nine ES5 and two ES2015 gains. Seven ES2015 cases still refuse because the native carrier for closure captures is unavailable. The comparison with main on 266 files before adding proxy receiver unwrapping reached 233 passes (92/96 ES5 and 141/170 ES2015) from 205, without losses.
+
+Comparing 295 test files with main found one wrong text that `String(f)` already gave on main and `f.toString()` would have given now: a function of `Function("return 1")` showed the internal name of its declaration. It now stands under the name `anonymous`, as CreateDynamicFunction assembles it. Five test rows expected an abort for what works now, or numbered closures without the realm's caller of built-ins, which a program that spells `toString` holds.

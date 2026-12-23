@@ -210,6 +210,7 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
     expect(objects("export const o = { a: 1, toString: 1 }; export const v = o.a;")).toEqual({
       ...empty,
       present: true,
+      prototypeMethodNames: new Set(["toString"]),
     });
   });
 
