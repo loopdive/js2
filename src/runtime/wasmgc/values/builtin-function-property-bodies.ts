@@ -407,16 +407,13 @@ export function buildBuiltinFunctionDefine(
 ): BuiltinFunctionDefinition {
   const count = kind === "accessor" ? 5 : kind === "data" ? 4 : 3;
   const bindings = d.moduleBindings === true && kind !== "attributes";
-  const [value, word, entry, bits, getter] = [2, count - 1, count, count + 1, count + 2];
-  const local = { value, word, entry, bits };
+  const [value, word, entry, bits, getter, current] = [2, count - 1, count, count + 1, count + 2, count + 3];
+  const local = { value, word, entry, bits, current };
+  const adjustDefine = kind === "accessor" ? refuseModuleBindingAccessor : relaxModuleBindingDefine;
   return {
     locals: bindings ? moduleBindingDefineLocals(d.entryTypeIdx) : [],
     body: [
-      ...(!bindings
-        ? []
-        : kind === "accessor"
-          ? refuseModuleBindingAccessor(d, local)
-          : relaxModuleBindingDefine(d, local, readModuleBinding(d, 0, entry, getter))),
+      ...(bindings ? adjustDefine(d, local, readModuleBinding(d, 0, entry, getter)) : []),
       ...beforeEffectiveWrite(d, bag(d)),
       ...(holdsIdentityOnly(d) ? [get(0), get(1), call(d.findOwn), { op: "drop" } as NeutralInstr] : []),
       get(0),

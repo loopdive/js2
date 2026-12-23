@@ -107,6 +107,17 @@ describe("#8162 module namespace objects", { timeout: 240_000 }, () => {
     });
   });
 
+  it("reads an export before it looks at the descriptor of a define", async () => {
+    await modulesAgreeWithNode({
+      "entry.mjs": `import * as ns from "./entry.mjs"; ${NAME} var out = "";
+        for (const d of [{}, { enumerable: true }, { writable: true }, { writable: false }, { set: undefined }, { value: 1 }])
+          out += name(() => { Object.defineProperty(ns, "l", d); });
+        export let l = 1;
+        for (const d of [{}, { writable: true }, { value: 1 }, { writable: false }, { set: undefined }, { value: 2 }])
+          out += name(() => { Object.defineProperty(ns, "l", d); });`,
+    });
+  });
+
   it("refuses the object of a module that runs no top-level code", async () => {
     const refusal = await modulesRefusal({
       "leaf.mjs": `export function f() { return 1; }`,

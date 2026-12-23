@@ -3651,6 +3651,11 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/type-assignability.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/frame-forms.ts",
       "state": "clean",
       "layer": "ir-core"
@@ -3874,6 +3879,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "New #8573 leaf of src/checker/index.ts (marks the parsed source before the binder runs); it depends only on the TS wrapper and moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
+      "path": "src/checker/parse-user-source.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #8722 leaf of src/checker/index.ts (the parse of a user source with each statement once); it depends only on the TS wrapper and moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
       "path": "src/checker/program-type-checker.ts",

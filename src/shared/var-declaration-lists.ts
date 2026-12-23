@@ -20,6 +20,11 @@ export function isVarDeclarationList(list: ts.VariableDeclarationList): boolean 
   return (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const | ts.NodeFlags.Using | ts.NodeFlags.AwaitUsing)) === 0;
 }
 
+/** An `await using` list, whose resources the end of its scope disposes of and awaits. */
+export function isAwaitUsingDeclarationList(list: ts.VariableDeclarationList): boolean {
+  return (list.flags & ts.NodeFlags.AwaitUsing) === ts.NodeFlags.AwaitUsing;
+}
+
 /**
  * `node` is the `X` of a `var X` without an initializer in its file's global scope. A `for (var X in o)` or `of` head
  * is one too, though its loop writes `X`. Only a function, a static block (§15.7.11) and a namespace have a `var`

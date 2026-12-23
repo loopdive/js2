@@ -22,6 +22,7 @@ import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
+import { suspendsAtAwait } from "../async/generator-selection.js";
 import { isModuleInitDefaultExport } from "../modules/module-init.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
@@ -153,9 +154,10 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * for that call (OrdinaryCallBindThis), which a direct call does not. (#8038) So does a generator: each of its
  * calls reads its function object's `prototype` (`ownFunctionObject` in from-ast), and (#8151) so may one whose entry
  * builds its arguments object, whose `callee` it is. (#8093) In a Module graph, so does an
- * `export default <expression>` that an importer reads. (#8162) So does a module whose namespace is read as an object,
- * which reads every binding it exports. (#8300) A Script's name reads its live declaration (the last of the name). A
- * call that reads its binding (`callReadsBinding`) reads the home: it has no direct call.
+ * `export default <expression>` that an importer reads or (#8722) that awaits. (#8162) So does a module whose
+ * namespace is read as an object, which reads every binding it exports. (#8300) A Script's name reads its live
+ * declaration (the last of the name). A call that reads its binding (`callReadsBinding`) reads the home: it has no
+ * direct call.
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
@@ -234,7 +236,7 @@ export function declarationsReadAsValues(
     ...source.statements.filter(
       (statement): statement is Exclude<ValueDeclaration, ts.SourceFile> =>
         (isClassValueDeclaration(statement) && (read.has(statement) || called.has(statement))) ||
-        (modules && isModuleInitDefaultExport(statement) && read.has(statement)) ||
+        (modules && isModuleInitDefaultExport(statement) && (read.has(statement) || suspendsAtAwait(statement))) ||
         (ts.isFunctionDeclaration(statement) &&
           liveFunctionDeclaration(statement) === statement &&
           (!multiple || supportsModuleHome(statement)) &&

@@ -27,6 +27,7 @@ import {
   isAsyncFunction,
   isAsyncGeneratorFunction,
   isSyncGeneratorFunction,
+  suspendsAtAwait,
 } from "../async/generator-selection.js";
 import {
   isNonReferenceName,
@@ -829,13 +830,17 @@ export function programObjects(
   };
 }
 
+const ASYNC_FUNCTION_FAMILIES = ["generator", "function", "promise", "asyncFunction"] as const;
+
 /**
  * What `node`'s call reaches where it is a coroutine, a generator frame: (#8333) an async function's answers a promise,
  * and (#8386) an async generator's methods answer promises.
  */
 function coroutineFamilies(node: ts.Node): readonly RealmFamily[] {
   if (isSyncGeneratorFunction(node)) return ["generator", "function"];
-  if (isAsyncFunction(node)) return ["generator", "function", "promise", "asyncFunction"];
+  if (isAsyncFunction(node)) return ASYNC_FUNCTION_FAMILIES;
+  // (#8722) A module that awaits runs as a coroutine too; its evaluation fails with an Error if it never settles.
+  if (ts.isSourceFile(node)) return suspendsAtAwait(node) ? [...ASYNC_FUNCTION_FAMILIES, "error"] : [];
   return isAsyncGeneratorFunction(node) ? ["generator", "function", "promise", "asyncGenerator"] : [];
 }
 

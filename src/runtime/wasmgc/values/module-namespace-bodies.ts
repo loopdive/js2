@@ -71,10 +71,23 @@ export const moduleBindingDescriptor = (read: NeutralInstr[], absent: () => Neut
   { op: "return" },
 ];
 
-/** Where a define's key names an exported binding: `adjust` on the descriptor word's bits, in the i32 `bits`. */
+/** The locals of a define of an export; `current` holds the binding's value. */
+interface ModuleBindingDefineLocals {
+  readonly word: number;
+  readonly entry: number;
+  readonly bits: number;
+  readonly current: number;
+}
+
+/**
+ * Where a define's key names an exported binding: `adjust` on the descriptor word's bits, in the i32 `bits`. `read`
+ * leaves the binding's value: §10.4.6.6 step 2 describes the export first, which throws while it is uninitialized,
+ * whatever the descriptor asks.
+ */
 function adjustModuleBindingWord(
   d: { readonly entryTypeIdx: TypeHandle; readonly findOwn: FuncHandle },
-  local: { readonly word: number; readonly entry: number; readonly bits: number },
+  local: ModuleBindingDefineLocals,
+  read: NeutralInstr[],
   adjust: NeutralInstr[],
 ): NeutralInstr[] {
   return [
@@ -86,6 +99,8 @@ function adjustModuleBindingWord(
     { op: "i32.eqz" },
     when(
       whereModuleBinding(d.entryTypeIdx, local.entry, [
+        ...read,
+        { op: "local.set", index: local.current },
         get(local.word),
         { op: "i32.trunc_f64_s" },
         { op: "local.set", index: local.bits },
@@ -104,9 +119,10 @@ function adjustModuleBindingWord(
  */
 export const refuseModuleBindingAccessor = (
   d: { readonly entryTypeIdx: TypeHandle; readonly findOwn: FuncHandle },
-  local: { readonly word: number; readonly entry: number; readonly bits: number },
+  local: ModuleBindingDefineLocals,
+  read: NeutralInstr[],
 ): NeutralInstr[] =>
-  adjustModuleBindingWord(d, local, [
+  adjustModuleBindingWord(d, local, read, [
     get(local.bits),
     n(flags.configurable | flags.configurableSpecified),
     { op: "i32.or" },
@@ -120,7 +136,7 @@ export const refuseModuleBindingAccessor = (
  */
 export function relaxModuleBindingDefine(
   d: { readonly entryTypeIdx: TypeHandle; readonly findOwn: FuncHandle; readonly sameValue: FuncHandle },
-  local: { readonly value: number; readonly word: number; readonly entry: number; readonly bits: number },
+  local: ModuleBindingDefineLocals & { readonly value: number },
   read: NeutralInstr[],
 ): NeutralInstr[] {
   const has = (bits: number): NeutralInstr[] => [
@@ -136,12 +152,12 @@ export function relaxModuleBindingDefine(
     { op: "i32.and" },
     { op: "local.set", index: local.bits },
   ];
-  return adjustModuleBindingWord(d, local, [
+  return adjustModuleBindingWord(d, local, read, [
     ...has(flags.writable | flags.writableSpecified),
     when(clear(flags.writable | flags.writableSpecified)),
     ...has(flags.hasValue),
     when([
-      ...read,
+      get(local.current),
       get(local.value),
       { op: "call", funcIdx: d.sameValue },
       when([...clear(flags.hasValue), { op: "value.null" }, { op: "local.set", index: local.value }]),
@@ -154,4 +170,5 @@ export const moduleBindingDefineLocals = (entryTypeIdx: TypeHandle): LocalDef[] 
   { name: "entry", type: { kind: "ref_null", typeIdx: entryTypeIdx } },
   { name: "bits", type: { kind: "i32" } },
   { name: "getter", type: { kind: "externref" } },
+  { name: "current", type: { kind: "externref" } },
 ];

@@ -18,11 +18,13 @@
  * - A read of a default import of `export default <identifier>` whose binding is written: the `*default*` binding
  *   holds the value the statement read (§16.2.3.7), but the read resolves to the identifier's own home, which
  *   follows its later writes (#8163).
+ * - A module that awaits and that another module imports; an `await` in a Script, where it is no keyword.
  * - A namespace member call (`ns.f()`) with no direct-call plan.
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
  *   export with none, or whose exports the reader may read before the exporting module has run, as above.
  */
 import { ts } from "../../ts-api.js";
+import { suspendsAtAwait } from "../async/generator-selection.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
@@ -32,7 +34,12 @@ import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityCo
 
 /** The slice of the Prepared lowering plan (`SourceUnitLowering`) the refusals read. */
 interface ImportRefusalInput {
-  readonly input: { readonly checker: ts.TypeChecker; readonly sourceFiles: readonly ts.SourceFile[] };
+  readonly input: {
+    readonly checker: ts.TypeChecker;
+    readonly sourceFiles: readonly ts.SourceFile[];
+    readonly entrySource: ts.SourceFile;
+    readonly entrySourceGoal?: "script" | "module";
+  };
   readonly identity: Pick<
     IrPlanningIdentityContext,
     "inventory" | "sourceIdBySourceFile" | "moduleInitUnitIdBySourceFile" | "unitIdByDeclaration" | "terminalByUnitId"
@@ -76,8 +83,7 @@ function refuse({ identity, diagnostic }: RefusalContext, node: ts.Node, detail:
  * Refuse an `export default <expression>` that is not one of `moduleInitStatements` and is not observably inert: a
  * literal, a function or arrow expression, an array or object literal of inert values, or a name initialized by then
  * (a `var`, a function, a declaration of its module before the statement, a namespace import, or an import of a
- * function declaration). One that awaits is #8161's: refusing an `await` would turn test262's top-level-await syntax
- * passes into compile errors.
+ * function declaration).
  */
 function refuseDroppedDefaultExport(input: RefusalContext): void {
   for (const [sourceFile, statements] of input.moduleInitStatements) {
@@ -87,16 +93,23 @@ function refuseDroppedDefaultExport(input: RefusalContext): void {
         ts.isExportAssignment(statement) &&
         !statement.isExportEquals &&
         !evaluated.has(statement) &&
-        !awaits(statement.expression) &&
         !inertExpression(input, statement.expression, statement)
       )
         refuse(input, statement, "`export default <expression>` is evaluated only for an importer's read of its home");
   }
 }
 
-function awaits(node: ts.Node): boolean {
-  if (ts.isAwaitExpression(node)) return true;
-  return !ts.isFunctionLike(node) && ts.forEachChild(node, (child) => awaits(child) || undefined) === true;
+/**
+ * Refuse a module other than the entry that awaits: its importers run without waiting for it (§16.2.1.6.1.3.5); and an
+ * entry that awaits with the Script goal: a SyntaxError.
+ */
+function refuseAwaitedModule(input: RefusalContext): void {
+  for (const [sourceFile, statements] of input.moduleInitStatements) {
+    const entry = sourceFile === input.input.entrySource;
+    if (entry && input.input.entrySourceGoal !== "script") continue;
+    const awaiting = statements.find(suspendsAtAwait);
+    if (awaiting) refuse(input, awaiting, entry ? "a Script awaits" : "a module that another module imports awaits");
+  }
 }
 
 function inertExpression(input: RefusalContext, expression: ts.Expression, statement: ts.Statement): boolean {
@@ -160,6 +173,7 @@ function refuseUnlinkedName(input: RefusalContext, node: ts.Node): void {
 export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrPlanningDiagnosticOwner): void {
   const input: RefusalContext = { ...plan, diagnostic };
   refuseDroppedDefaultExport(input);
+  refuseAwaitedModule(input);
   const { moduleExports, globalByDeclaration, directCalls } = input;
   const { checker, sourceFiles } = input.input;
   const readsHome = (node: ts.Expression, declaration: ts.Declaration): void => {
