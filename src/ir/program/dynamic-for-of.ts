@@ -248,7 +248,7 @@ const byProtocol =
  * String iterator over ToString(`object`), which runs by the protocol, and is the one default a String (`kind`) runs in
  * place: any other method is called with it. Only an ordinary object carries a realm brand.
  */
-function iterationByMethod(
+export function iterationByMethod(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
@@ -319,15 +319,11 @@ function iterationByMethod(
 }
 
 /**
- * (#8083) GetMethod(`object`, @@iterator) (§7.3.10) for a built-in that iterates an object with an iterator and reads
- * any other as an array-like (Array.from), as far as the realm answers it. A method that is `undefined` or `null` is
- * `arrayLike`, any other answers {@link iterationByMethod}. `iterated` is told the loop over the values and the
- * family of the iterator. A walk through an identity-only object is the run-time abort for `what`, except (#8097) a
- * generator object's that reaches %GeneratorPrototype%, whose @@iterator is %IteratorPrototype%'s. `kind` is the object's: a function carries no realm
- * brand (`js.object.has-brand` reads an ordinary object's flags), so it is neither a TypedArray nor a generator object;
- * (#8129) a String's method is String.prototype's @@iterator, read with the String as the receiver.
+ * (#8083) {@link iteratorMethod} for a built-in that iterates an object with an iterator and reads any other as an
+ * array-like (Array.from), `arrayLike`: the method answers {@link iterationByMethod}. `iterated` is told the loop over the
+ * values and the family of the iterator.
  */
-export function iteratorMethodOf(
+export const iteratorMethodOf = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
@@ -335,17 +331,43 @@ export function iteratorMethodOf(
   what: string,
   iterated: Iterated,
   arrayLike: Arm,
+): Arm =>
+  iteratorMethod(
+    b,
+    instr,
+    object,
+    kind,
+    what,
+    (method) => iterationByMethod(b, instr, object, kind, what, iterated, method),
+    arrayLike,
+  );
+
+/**
+ * GetMethod(`object`, @@iterator) (§7.3.10), as far as the realm answers it: `found` of the method, or `absent` where it is
+ * `undefined` or `null`. A walk through an identity-only object is the run-time abort for `what`, except (#8097) a
+ * generator object's that reaches %GeneratorPrototype%, whose @@iterator is %IteratorPrototype%'s. `kind` is the object's: a function carries no realm
+ * brand (`js.object.has-brand` reads an ordinary object's flags), so it is neither a TypedArray nor a generator object;
+ * (#8129) a String's method is String.prototype's @@iterator, read with the String as the receiver.
+ */
+export function iteratorMethod(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  kind: CarrierKind,
+  what: string,
+  found: (method: IrValueId) => Arm,
+  absent: Arm,
 ): Arm {
   const key = b.fresh();
   const brands = isOrdinaryObject(kind);
   const byValue =
     (read: (value: IrValueId) => IrInstr[]): Arm =>
     (r) => {
-      const [value, absent] = [b.fresh(), b.fresh()];
+      const [value, missing] = [b.fresh(), b.fresh()];
       return [
         ...read(value),
-        ...b.anyKind(instr, ["undefined", "null"], value, absent),
-        b.branch(absent, arrayLike, iterationByMethod(b, instr, object, kind, what, iterated, value), r, CARRIER),
+        ...b.anyKind(instr, ["undefined", "null"], value, missing),
+        b.branch(missing, absent, found(value), r, CARRIER),
       ];
     };
   const method = byValue((value) => wellKnownSymbolGet(b.memberAccess, instr, object, "iterator", key, value));
@@ -362,7 +384,7 @@ export function iteratorMethodOf(
   if (kind === "string") return (r) => [...wellKnownSymbol(b, "iterator", key), ...inherited(STRING_PROTOTYPE)(r)];
   if (!brands && kind !== "function") {
     const base = primitiveBase(b.memberAccess, kind);
-    return base === undefined ? arrayLike : (r) => [...wellKnownSymbol(b, "iterator", key), ...inherited(base)(r)];
+    return base === undefined ? absent : (r) => [...wellKnownSymbol(b, "iterator", key), ...inherited(base)(r)];
   }
   const reaches: Arm = (r) => {
     const walk = keyPathReaches(b, object, GENERATOR_PROTOTYPE_ID, key);

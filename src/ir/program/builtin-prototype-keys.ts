@@ -19,6 +19,7 @@ import {
   type GlobalObjectEnumeration,
 } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { HELPER_OBJECT_KINDS } from "../../shared/contracts/iterator-members.js";
 import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
 import {
   KEYED_COLLECTIONS,
@@ -96,7 +97,9 @@ import {
 import {
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECT_METHODS,
+  LAZY_ITERATOR_KINDS,
   iteratorPrototypeId,
+  lazyIteratorPrototypeId,
   type IteratorObjectKind,
 } from "../../runtime/contracts/iterator-objects.js";
 import { NATIVE_PROMISE_METHODS, NATIVE_PROMISE_STATICS } from "../../shared/contracts/promise-members.js";
@@ -250,9 +253,15 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.
  * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
  * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
- * iterated.
+ * iterated. (#8361) `lazyIterator`: the iterators made over others, held where an iterator program names a method
+ * making one ({@link isLazyIteratorName}).
  */
-export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator" | IteratorObjectFamily;
+export type RealmFamily =
+  | keyof RealmFamilyNames
+  | RealmObject["family"]
+  | "generator"
+  | IteratorObjectFamily
+  | "lazyIterator";
 /**
  * (#8157) The getters whose algorithms the realm runs natively (`NativeBuiltinFunctionDependencies.algorithms`), by
  * the family whose realm holds them: a call of one is the kernel's own call of the built-in.
@@ -280,6 +289,9 @@ export const ITERATOR_OBJECT_FAMILIES = {
   String: "stringIterator",
 } as const satisfies Record<IteratorObjectKind, string>;
 type IteratorObjectFamily = (typeof ITERATOR_OBJECT_FAMILIES)[IteratorObjectKind];
+const LAZY_ITERATOR_NAMES: ReadonlySet<string> = new Set(HELPER_OBJECT_KINDS);
+/** (#8361) Whether `name` is that of a method making an iterator over others. */
+export const isLazyIteratorName = (name: string): boolean => LAZY_ITERATOR_NAMES.has(name);
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
@@ -324,6 +336,7 @@ export {
   ARRAY_ITERATOR_NEXT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
   iteratorNextId,
+  lazyIteratorMethodId,
   DEFAULT_ITERATORS,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
@@ -464,8 +477,11 @@ export {
   ITERATOR_OBJECTS,
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECT_METHODS,
+  LAZY_ITERATOR_METHODS,
+  LAZY_ITERATOR_OBJECTS,
   collectionIteratorKind,
   iteratorPrototypeId,
+  lazyIteratorPrototypeId,
   type CollectionIteratorKind,
   type IterationKind,
   type IteratorObjectKind,
@@ -533,6 +549,7 @@ const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
  */
 const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
+  ...LAZY_ITERATOR_KINDS.map(lazyIteratorPrototypeId),
   ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
 ]);

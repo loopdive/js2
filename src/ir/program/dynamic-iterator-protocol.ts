@@ -157,7 +157,7 @@ export function selfIterator(b: ObjectStaticBuilders, iterator: IrValueId): Reco
 }
 
 /** `steps`, and where they throw, `close` before the error is rethrown (IfAbruptCloseIterator, §7.4.13). */
-function closingOnThrow(b: ObjectStaticBuilders, what: string, close: IrInstr[], steps: IrInstr[]): IrInstr {
+export function closingOnThrow(b: ObjectStaticBuilders, what: string, close: IrInstr[], steps: IrInstr[]): IrInstr {
   return attempt(b, `${what} step error`, steps, (error) => [
     ...close,
     { kind: "throw", value: error, result: null, resultType: null },

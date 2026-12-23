@@ -19219,6 +19219,21 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-iterator-concat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-helper-object.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-lazy-iterators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-iterator-record.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20165,6 +20180,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-realm-iterator-accessors.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/shared/contracts/reflect-methods.ts",
       "state": "clean",
       "layer": "foundation"
@@ -20201,6 +20221,11 @@
     },
     {
       "path": "src/shared/contracts/promise-members.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/iterator-members.ts",
       "state": "clean",
       "layer": "foundation"
     },

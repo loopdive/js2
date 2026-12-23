@@ -24,7 +24,7 @@ import { successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { i32Const, type Arm } from "./dynamic-value-chains.js";
-import { CARRIER, booleanConst, booleanOf, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, booleanConst, booleanOf, nullConst, numberConst } from "./dynamic-value-types.js";
 
 const [NEXT] = ITERATOR_OBJECT_METHODS;
 
@@ -118,7 +118,7 @@ function stepValue(
 }
 
 /** CreateIterResultObject(`undefined`, true) into `result`. */
-function exhausted(b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId): IrInstr[] {
+export function exhausted(b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId): IrInstr[] {
   const value = b.fresh();
   return [b.intrinsic(instr, "js.value.undefined", [], value), ...doneResult(b, instr, value, result)];
 }
@@ -153,11 +153,7 @@ export function iteratorObjectNext(
           ...iterResult(b, instr, value, done, s),
         ];
       };
-      const ended: Arm = (s) => [
-        { kind: "const", value: { kind: "null", ty: CARRIER }, result: none, resultType: CARRIER },
-        advance(none, index),
-        ...exhausted(b, instr, s),
-      ];
+      const ended: Arm = (s) => [nullConst(none), advance(none, index), ...exhausted(b, instr, s)];
       return [
         realmCall("js.object.iterator-index", [receiver], index),
         ...next.instrs,

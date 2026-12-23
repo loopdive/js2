@@ -173,6 +173,7 @@ import {
   nativeSymbolCarrierReservationInventory,
 } from "../resources/native-symbol-carrier.js";
 import { reserveNativeRealmSymbols } from "../resources/native-realm-symbols.js";
+import { reserveNativeRealmIteratorAccessors } from "../resources/native-realm-iterator-accessors.js";
 import { reserveNativeRealmSpecies } from "../resources/native-realm-species.js";
 import {
   declareNativeObjectLayouts,
@@ -657,6 +658,7 @@ function reserveKernelResources(
   const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
+  const iteratorAccessors = reserveNativeRealmIteratorAccessors(tx, key, intrinsics);
   const asciiMethodBag = holdsAsciiMethodBag
     ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "ascii-method-bag")
     : undefined;
@@ -741,6 +743,7 @@ function reserveKernelResources(
       ...buffers?.algorithms,
       ...realmSymbols.algorithms,
       ...species?.algorithms,
+      ...iteratorAccessors?.algorithms,
     },
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
@@ -803,6 +806,7 @@ function reserveKernelResources(
     promises,
     realmSymbols,
     species,
+    iteratorAccessors,
     asciiMethodBag,
     derivedConstructorBag,
     lookup,
@@ -895,6 +899,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(buffers?.functions ?? []),
     ...k.realmSymbols.functions,
     ...(k.species?.functions ?? []),
+    ...(k.iteratorAccessors?.functions ?? []),
   ];
   const types: TypeReservation[] = [
     ...substrate.types,
@@ -1042,6 +1047,7 @@ export function fillNativeRealmResources(
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
     });
     k.species?.fill();
+    k.iteratorAccessors?.fill(k.kernel);
     const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
     return realmValues;

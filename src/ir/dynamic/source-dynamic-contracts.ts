@@ -190,6 +190,24 @@ export const stringTypedOf =
   (node: ts.Expression): boolean =>
     mayBeString(checker.getTypeAtLocation(node));
 
+/** The interfaces that declare the members of an iterator and of %Iterator%. */
+const ITERATOR_INTERFACES: ReadonlySet<string> = new Set(["Iterator", "IteratorObject", "IteratorConstructor"]);
+/**
+ * (#8361) Whether `member` may read a property of an iterator or of %Iterator%: not where `checker` finds it declared
+ * by another type (an Array's `concat`, a String's, a property of the program's). Where the value is an iterator all the
+ * same, its call aborts: by name where the program holds the built-in caller, else by a bare `unreachable`.
+ */
+const mayReadIteratorMember =
+  (checker: ts.TypeChecker) =>
+  (member: ts.PropertyAccessExpression | ts.ElementAccessExpression): boolean => {
+    const name = ts.isPropertyAccessExpression(member) ? member.name : member.argumentExpression;
+    const declarations = checker.getSymbolAtLocation(name)?.declarations ?? [];
+    return (
+      declarations.length === 0 ||
+      declarations.some(({ parent }) => ts.isInterfaceDeclaration(parent) && ITERATOR_INTERFACES.has(parent.name.text))
+    );
+  };
+
 /**
  * Whether `declaration`'s contracts are on the native lane, which is for synchronous functions no host calls: an
  * `export` modifier (also `export default`) leaves it here, unless (#7833) the export is the declaration's function
@@ -637,6 +655,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
+      mayReadIteratorMember: mayReadIteratorMember(checker),
     },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.

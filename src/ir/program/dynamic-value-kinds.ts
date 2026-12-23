@@ -235,6 +235,8 @@ export interface ProgramObjects {
   readonly namesSymbol: boolean;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
   readonly iteratorKey?: true;
+  /** (#8361) The source may hold an iterator object: it has a generator, or names what answers one. */
+  readonly holdsIterators?: true;
   /** (#8139) A sync generator delegates (`yield*`): a generator's `next` may answer its inner iterator's result. */
   readonly delegatesYield?: true;
   /** (#8167) A class has a heritage other than `null`: a constructor's [[Prototype]] may be a program function. */
@@ -284,6 +286,8 @@ export interface ProgramObjects {
    * (`var S = String`, `[].map(String)`), which are held for the same reason (`dynamic-held-constructors.ts`).
    */
   readonly methodValues: ReadonlySet<string>;
+  /** (#8361) The names of the methods making an iterator over others that the source may read off %Iterator%. */
+  readonly lazyIteratorNames: ReadonlySet<string>;
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
    * taken to end in: it deletes a property (a held built-in prototype's `toString`, whose objects carry their own
@@ -319,7 +323,7 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperCo
  * built-in's name as a value, names `Function`, whose prototype is callable, or (#7979) names `Reflect`: a call of one
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
  * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
- * without `new` is the caller's named abort.
+ * without `new` is the caller's named abort, or (#8361) makes a lazy iterator, whose `next` only the caller runs.
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
@@ -327,10 +331,11 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("function") ||
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
-  objects.realmFamilies.has("intl");
+  objects.realmFamilies.has("intl") ||
+  objects.realmFamilies.has("lazyIterator");
 
 /** Whether `families` hold iterator objects of any kind. */
-const holdsIteratorObjects = (families: ReadonlySet<RealmFamily>): boolean =>
+export const holdsIteratorObjects = (families: ReadonlySet<RealmFamily>): boolean =>
   Object.values(ITERATOR_OBJECT_FAMILIES).some((family) => families.has(family));
 
 /**
@@ -391,6 +396,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
+  lazyIteratorNames: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
   regexpUnbuiltMatchParts: new Set<RegExpMatchPart>(),
@@ -407,6 +413,12 @@ export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): 
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
   holdsFamily(program, "generator") || holdsIteratorObjects(program.objects.realmFamilies);
+/**
+ * (#8361) Whether a call of the program may reach %IteratorPrototype%'s own functions: it holds the object, and not only
+ * for the iterators the realm makes and drops itself (`new Set([1])`).
+ */
+export const reachesIteratorPrototype = (program: LegalizationProgram): boolean =>
+  program.objects.holdsIterators === true && holdsIteratorPrototype(program);
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
  * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.
