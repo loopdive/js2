@@ -17,7 +17,7 @@ sprint: current
 related: [8119, 8129, 7934, 7560, 7354]
 loc-budget-allow:
   - src/runtime/contracts/native-realm-catalog.ts
-  # 2026-12-23 (#8589, merge with #8547): +30 lines. Catalog data only: the two exported ids, the
+  # 2026-12-23 (#8589, merge with #8547): +34 lines. Catalog data only: the two ids, the `UNSCOPABLES_OBJECTS` table, the
   # %Array.prototype[@@unscopables]% row (moved here from realm-unlisted-members.ts, now a key of the base row), the
   # native @@hasInstance row, Array.prototype's symbol key in `withSymbolKeys` and one appended selector.
   - src/ir/from-ast.ts
@@ -111,9 +111,9 @@ allocation and the %Array.prototype[@@unscopables]% row, as an *unlisted* member
 Array.prototype's own keys). Resolution: main's backend as is (this branch's `SEEDED_SYMBOLS`, `boxedBooleanTypeIdx`
 operand and allocation change dropped); main's row moves into `arrayRows` with its names from
 `src/shared/contracts/array-unscopables.ts` (the one list, which the `with` refusal reads too), and Array.prototype's
-`@@unscopables` joins `withSymbolKeys`, so the key is the base row's in every program (and, as before, after
-`@@iterator` in a complete row). `UNSCOPABLES_OBJECTS` and the unscopables selector are gone (#8547's
-`COMPLETE_ROW_VALUES` holds a non-selector row); `HAS_INSTANCE_ID` keeps its appended selector (the identity test
-reads it). On the merge (main 583772d322): the 76-file set 72 pass, the ES5 98-file subset 98 → 98 (0 lost vs
+`@@unscopables` joins `withSymbolKeys` through `UNSCOPABLES_OBJECTS` (review finding 7's table), so the key is the
+base row's in every program (and, as before, after `@@iterator` in a complete row). The unscopables selector is gone
+(#8547's `COMPLETE_ROW_VALUES` holds a non-selector row); `HAS_INSTANCE_ID` keeps its appended selector (the identity
+test reads it). On the merge (main 583772d322): the 76-file set 72 pass, the ES5 98-file subset 98 → 98 (0 lost vs
 `w15/s5-base.jsonl`). A no-feature program is main's bytes less main's dead `[Symbol.hasInstance]` literal global
 (-88 B): the native @@hasInstance row is held with itself, no longer in every realm.
