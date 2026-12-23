@@ -65,7 +65,15 @@ Measured on main `dfa39cd247`, 2026-12-23. `Object.prototype` was held only wher
 
 ## Results
 
-@@RESULTS@@
+2026-12-23, main `4abe773296` merged, `prepared-census.mts --harness real`.
+
+| Files | main | This change |
+|---|---|---|
+| the 77 files that ended at one of these reads or tests on an earlier main | 5 pass | 15 pass; 61 need an `eval` plan, 1 calls a Proxy |
+| 320 files that name one of the three methods and passed on `dfa39cd247` | not run again | 320 pass |
+| 118 control programs, binaries | | all 118 byte-identical |
+
+`print(({}).toString())`, which aborts on main, grows from 47,036 to 50,194 bytes: ten more functions with their types and names, once per program. A second call adds 178 bytes. A program that reads only its own `toString`, and `new Error("a").toString()`, keep their bytes.
 
 ## Limits
 
