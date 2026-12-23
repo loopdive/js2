@@ -20,7 +20,7 @@ describe("#8758 an array's length set to an object", () => {
     ["a child of an array", "setLength({ __proto__: [2] });"],
     ["a valueOf that answers an object", "setLength({ valueOf: function () { return {}; } });"],
     ["a deleted root toString", "delete Object.getPrototypeOf({}).toString; setLength({});"],
-    ["a define", 'Object.defineProperty([1], "length", { value: {} });'],
+    ["a define", 'try { Object.defineProperty([1], "length", { value: {} }); } catch (e) { out += e.name; }'],
   ])(
     "aborts where the realm does not hold the toString it needs: %s",
     (_name, body) => abortsAtRunTime(TRY + body, runnerOptions(), undefined, freshRealmOut),

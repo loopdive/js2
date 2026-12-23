@@ -69,7 +69,7 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
   // names them, or one the program deleted. Nothing here tells which, so no answer is given.
   const unheldToString: Instr[] = k.rootProperties.some(({ key }) => key === "toString")
     ? []
-    : [get(status), n(ROOT_MISS), { op: "i32.eq" }, { op: "if", blockType: empty, then: [{ op: "unreachable" }] }];
+    : [get(l.cursor), n(ROOT_MISS), { op: "i32.eq" }, { op: "if", blockType: empty, then: [{ op: "unreachable" }] }];
   return [
     ...lookup([n(WELL_KNOWN_SYMBOL_IDS.toPrimitive), call(k.boxFamilySymbol)]),
     get(l.method),
