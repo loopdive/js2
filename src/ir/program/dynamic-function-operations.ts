@@ -28,7 +28,6 @@ import {
   typeErrorThen,
   vectorOf,
 } from "./dynamic-realm-calls.js";
-import { gap } from "./dynamic-value-gap.js";
 import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
   IS_OBJECT,
@@ -438,12 +437,9 @@ function siteVector(b: Builders, args: readonly IrValueId[], result: IrValueId):
 }
 
 /**
- * `v instanceof C` (§13.10.2 InstanceofOperator). `@@hasInstance` is reachable only by naming `Symbol`, which refuses
- * by name unless the realm holds `Symbol` (#7934).
+ * `v instanceof C` (§13.10.2 InstanceofOperator).
  */
 export function dynamicInstanceOf(b: Builders, instr: InstanceOf): IrInstr[] {
-  if (b.program.objects.namesSymbol && !b.admitted.includes("symbol"))
-    gap("instanceof in a program that names 'Symbol'");
   return instanceofOperator(b, instr, instr.value, instr.target, true)(instr.result!);
 }
 

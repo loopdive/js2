@@ -26,8 +26,7 @@ import {
   wrapperKindChain,
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { gap } from "./dynamic-value-gap.js";
-import { holdsFamily, namesUnheldSymbol, type CarrierKind } from "./dynamic-value-kinds.js";
+import { holdsFamily, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import {
   accumulator,
@@ -389,15 +388,12 @@ export function sharedJsonSerialize(b: ObjectStaticBuilders, instr: Call): IrIns
 }
 
 /**
- * One-argument `JSON.stringify(v)` (`dyn.json_stringify`): its string, or `undefined`. The serializer converts objects, so
- * a program that names `Symbol` without holding the realm's refuses here, in the calling function: no function owns a
- * refusal of the shared helper's body.
+ * One-argument `JSON.stringify(v)` (`dyn.json_stringify`): its string, or `undefined`.
  */
 export function dynamicJsonStringify(
   b: ObjectStaticBuilders,
   instr: Extract<IrInstr, { kind: "dyn.json_stringify" }>,
 ): IrInstr[] {
-  if (namesUnheldSymbol(b.program.objects)) gap(`${METHOD} in a program that names 'Symbol'`);
   b.kinds.learn(instr.result!, SERIALIZED);
   const { key, stack, instrs } = root(b);
   return [...instrs, serialize(instr, instr.value, key, { stack }, instr.result!)];
