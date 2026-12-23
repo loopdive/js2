@@ -800,13 +800,13 @@ function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet
 /** (#8551) What a program holds that may read every built-in the global object names as a value. */
 function reserveGlobalNames(
   realmFamilies: Set<RealmFamily>,
-  wrappers: Set<NativeWrapperConstructor>,
+  wrappers: Set<PrimitiveObjectConstructor>,
   methodValues: Set<string>,
 ): void {
   for (const { family } of HELD_GLOBALS) realmFamilies.add(family);
-  for (const wrapper of Object.values(WRAPPER_OF_PRIMITIVE)) {
+  for (const wrapper of Object.values(OBJECT_OF_PRIMITIVE)) {
     wrappers.add(wrapper);
-    methodValues.add(wrapper);
+    if (VALUE_CONSTRUCTORS.some(({ name }) => name === wrapper)) methodValues.add(wrapper);
   }
 }
 
