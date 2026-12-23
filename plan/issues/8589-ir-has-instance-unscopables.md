@@ -134,7 +134,7 @@ Two conflicts, both resolved as main's structure with this branch folded in:
 ## Size fix: hold @@hasInstance / @@unscopables only where the source spells the key (2026-12-23)
 
 Built as #8740 (id reserved by the allocator) and absorbed here, so the PR that added the growth also removes it;
-there is no `plan/issues/8740-*.md`, and its test is `tests/issue-8589-spelled-symbol-keyed-values.test.ts`.
+#8740 has no issue file of its own, and its test is `tests/issue-8589-spelled-symbol-keyed-values.test.ts`.
 The numbers below were taken on 05307c6cea + the change; the re-measurement on the merge with main d92547eaee is the
 last subsection.
 
