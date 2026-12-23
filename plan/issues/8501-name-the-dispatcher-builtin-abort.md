@@ -41,5 +41,5 @@ Separately: `Object.entries` as a call is not run at all in these programs; `Obj
 
 ## Result
 
-Done with #8511 (PR 8525): the arm ends in `__call_of_a_builtin_this_program_cannot_call_through_a_value`. Measurements
+Done with #8511 (PR 8525, `tests/issue-8511-ir-builtin-calls-beside-computed-read.test.ts`): the arm ends in `__call_of_a_builtin_this_program_cannot_call_through_a_value`. Measurements
 and limits are in issue 8511.
