@@ -11,7 +11,13 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { taggedArity } from "../core/closure-invocation-callables.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
 import { constructValue, whereSourceClosure, type Construct } from "./dynamic-function-operations.js";
-import { constructHeldThroughValue, heldConstructOf, holdsShortConstructors } from "./dynamic-held-constructors.js";
+import {
+  HELD_CONSTRUCT_HELPER,
+  constructHeldThroughValue,
+  heldConstructFunction,
+  heldConstructOf,
+  holdsShortConstructors,
+} from "./dynamic-held-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { realmConstructorOf } from "./dynamic-realm-calls.js";
@@ -25,13 +31,14 @@ type Call = Extract<IrInstr, { kind: "call" }>;
 
 /** The helper symbol of the shared function that constructs with so many arguments: the callee, then the arguments. */
 const CONSTRUCT_HELPER = "__ir_construct:";
-export const isConstructHelper = (symbol: string): boolean => taggedArity(symbol, CONSTRUCT_HELPER) !== undefined;
 
 /**
- * The shared function a construct helper symbol names, if it is one: a third family beside the conversions and the
- * built-ins (`objects/shared-functions.ts`), under the same program flag, `sharedToPrimitive`.
+ * The shared function a construct helper symbol names, if it is one: `new`'s of an operand count, or (#8654) the held
+ * constructors'. A third family beside the conversions and the built-ins (`objects/shared-functions.ts`), under the same
+ * program flag, `sharedToPrimitive`.
  */
 export const sharedConstruct = (symbol: string): SharedFunction | undefined => {
+  if (symbol === HELD_CONSTRUCT_HELPER) return { name: "__held_construct", parameters: ["callee", "list"] };
   const arity = taggedArity(symbol, CONSTRUCT_HELPER);
   if (arity === undefined) return undefined;
   const args = Array.from({ length: arity }, (_, index) => `argument${index}`);
@@ -57,11 +64,19 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   return whereSourceClosure(b.functionOperations, callee, ofSource, shared)(result);
 }
 
-/** The body of the shared function a call of its helper symbol stands for. */
-export function constructFunction(b: ObjectStaticBuilders, call: Call): IrInstr[] {
+/** The body of the shared function of an operand count, which a call of its helper symbol stands for. */
+function constructFunction(b: ObjectStaticBuilders, call: Call): IrInstr[] {
   const [callee, ...args] = call.args as [IrValueId, ...IrValueId[]];
   return generalConstruct(b, { kind: "dyn.construct", callee, args, result: call.result, resultType: CARRIER });
 }
+
+/** What writes the body of the shared function `symbol` names ({@link sharedConstruct}). */
+export const constructFunctionOf = (symbol: string): typeof constructFunction | undefined =>
+  symbol === HELD_CONSTRUCT_HELPER
+    ? heldConstructFunction
+    : taggedArity(symbol, CONSTRUCT_HELPER) === undefined
+      ? undefined
+      : constructFunction;
 
 const mayBeTypedArray = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>
   holdsFamily(b.program, "typedArray") && b.kinds.kindsOf(callee).includes("function");
@@ -85,7 +100,14 @@ const testsBeforeSource = (b: ObjectStaticBuilders, callee: IrValueId): boolean 
 /** Every callee `instr` may have; `candidate` as in {@link dynamicConstruct}. */
 function generalConstruct(b: ObjectStaticBuilders, instr: Construct, candidate?: string): IrInstr[] {
   const { callee, args } = instr;
-  const ofSource = constructValue(b.functionOperations, instr, callee, args, candidate, heldConstructOf(b, instr));
+  const ofSource = constructValue(
+    b.functionOperations,
+    instr,
+    callee,
+    args,
+    candidate,
+    heldConstructOf(b, { instr, callee, args }),
+  );
   const unproxied: Arm = (result) =>
     constructHeldThroughValue(
       b,

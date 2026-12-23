@@ -69,9 +69,6 @@ export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
 /** (#8474) The dynamic `+`'s shared algorithm, which a site calls where an operand is no Number. */
 export const SHARED_ADDITION_HELPER = `${IR_DYN_ADD_FN}_shared`;
 
-/** (#8654) Construct of a held realm constructor over an argument list (`dynamic-held-constructors.ts`). */
-export const HELD_CONSTRUCT_HELPER = "__ir_held_construct";
-
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
 /** The variant a helper symbol converts by, if it is one. */
@@ -91,7 +88,6 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", parameters: VALUE }],
   [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],
   [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"] }],
-  [HELD_CONSTRUCT_HELPER, { name: "__held_construct", parameters: ["callee", "list"] }],
   [SHARED_ADDITION_HELPER, { name: "__dynamic_add", parameters: ["left", "right"] }],
   ...VARIANTS.map((variant): [string, SharedFunction] => [
     toPrimitiveHelper(variant),

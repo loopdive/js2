@@ -15,7 +15,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { createErrorOf, errorOf } from "./dynamic-error-constructors.js";
-import type { BuiltinConstruct, Construct, HeldConstruct } from "./dynamic-function-operations.js";
+import type { Construct, HeldConstruct } from "./dynamic-function-operations.js";
 import { constructionOfList } from "./dynamic-list-construction.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
@@ -25,7 +25,10 @@ import type { Arm } from "./dynamic-value-chains.js";
 import { DynamicValueGap } from "./dynamic-value-gap.js";
 import { holdsFamily, type LegalizationProgram, type ProgramObjects } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
-import { HELD_CONSTRUCT_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
+import { sharedConversionCall } from "./to-primitive-variants.js";
+
+/** The helper symbol of the shared function that constructs a held constructor over an argument list. */
+export const HELD_CONSTRUCT_HELPER = "__ir_held_construct";
 
 /** The realm constructors a value of a program with `objects` may be whose call and `new` the realm answers. */
 const heldConstructors = (objects: ProgramObjects): readonly RealmConstructor[] =>
@@ -43,8 +46,8 @@ const sharesHeldConstruct = (objects: ProgramObjects): boolean =>
   heldConstructors(objects).some((ctor) => !isShort(ctor));
 
 /**
- * `construct` of the held constructor `name`, behind the test of its identity. A program that reaches it with operands the realm has
- * no intrinsic for ends there by name; its function is not refused for a callee it may never meet.
+ * `construct` of the held constructor `name`, behind the test of its identity. A program that reaches it with operands
+ * the realm has no intrinsic for ends there by name; its function is not refused for a callee it may never meet.
  */
 const orAbort =
   (b: ObjectStaticBuilders, instr: IrInstr, name: string, construct: Arm): Arm =>
@@ -86,7 +89,7 @@ function calledThroughValue(
   const called = (args: readonly IrValueId[]): Arm =>
     orAbort(b, call.instr, ctor.name, (r) => dynamicRealmConstruction(b, { ...call.instr, result: r }, ctor, args));
   // A call of these constructs (§20.5.1.1, §23.1.1.1 step 1).
-  if (ctor.family === "error" || ctor.family === "array") return sharedConstruct(b, call, result);
+  if (ctor.family === "error" || ctor.family === "array") return callHeldConstruct(b, call, result);
   if (call.argumentVector === undefined) return called(call.args)(result);
   const passed = b.fresh();
   const first = passedArgument(b, call, 0, passed);
@@ -128,33 +131,22 @@ export function constructHeldThroughValue(b: ObjectStaticBuilders, instr: Constr
   return builtinMethodChain(b, identityTests(b, instr, short, callee, construct), otherwise, CARRIER)(instr.result!);
 }
 
+/** What a site constructs or calls: `callee` over its operands `args`, or over an argument vector. */
+type HeldCall = Pick<BuiltinCall, "callee" | "args" | "argumentVector"> & { readonly instr: IrInstr };
+
 /**
- * (#8654) `new`'s arm for a callee that is no source constructor, where the program holds a constructor with a long
- * construction: the program writes those once, as a shared function.
+ * (#8654) The arm of `call` for a callee that is no source constructor, where the program holds a constructor with a
+ * long construction: the program writes those once, as a shared function.
  */
-export const heldConstructOf = (b: ObjectStaticBuilders, instr: Construct): HeldConstruct | undefined =>
+export const heldConstructOf = (b: ObjectStaticBuilders, call: HeldCall): HeldConstruct | undefined =>
   sharesHeldConstruct(b.program.objects)
-    ? (otherwise) =>
-        answeredOr(b, (r) => sharedConstruct(b, { instr, callee: instr.callee, args: instr.args }, r), otherwise)
+    ? (otherwise) => answeredOr(b, (r) => callHeldConstruct(b, call, r), otherwise)
     : undefined;
 
-/** (#8654) Construct(callee, list) where the callee is a held constructor, else `otherwise` (`Reflect.construct`). */
-export const constructHeldOfList =
-  (b: ObjectStaticBuilders, instr: IrInstr, otherwise: Arm): BuiltinConstruct =>
-  (callee, list) =>
-    sharesHeldConstruct(b.program.objects)
-      ? answeredOr(b, (r) => sharedConstruct(b, { instr, callee, args: [], argumentVector: list }, r), otherwise)
-      : otherwise;
-
 /** The shared function's call for `callee` over the call's argument vector, or one of its `args`. */
-function sharedConstruct(
+function callHeldConstruct(
   b: ObjectStaticBuilders,
-  {
-    instr,
-    callee,
-    args,
-    argumentVector,
-  }: Pick<BuiltinCall, "callee" | "args" | "argumentVector"> & { readonly instr: IrInstr },
+  { instr, callee, args, argumentVector }: HeldCall,
   result: IrValueId,
 ): IrInstr[] {
   const ask = (list: IrValueId): IrInstr =>
@@ -203,7 +195,7 @@ function plainErrorTest(
 }
 
 /** `HELD_CONSTRUCT_HELPER(callee, list)`, the shared function's body: the new object, or null for another callee. */
-export function sharedHeldConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+export function heldConstructFunction(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [callee, list] = instr.args as [IrValueId, IrValueId];
   const held = heldConstructors(b.program.objects);
   const errors = held.filter(isPlainError);

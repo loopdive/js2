@@ -39,9 +39,9 @@ Each of these constructors is constructed by its family's module when the source
 | `src/ir/objects/source-constructed-callees.ts` | new: `constructedCallees`, what the source shows of each callee it constructs, on the scope analysis of `ast-scope.ts` and the written names of `intrinsic-prototype-writes.ts` |
 | `src/ir/program/dynamic-held-constructors.ts` | the held constructors come from the table. `new`, `Reflect.construct` and a call of an Error or Array constructor ask the shared function `__held_construct(callee, list)` |
 | `src/ir/program/dynamic-list-construction.ts` | new: Construct over an argument vector, moved out of `dynamic-builtin-super.ts`, which had it for `super(…)` |
-| `src/ir/program/to-primitive-variants.ts` | one row for the shared function, lifted by the mechanism of #7777, as `JSON.stringify`'s serializer is |
+| `src/ir/program/dynamic-construct.ts` | #8585's module names the shared function beside its own `__construct:<operand count>`; its general form ends in the question for the held constructors |
 | `src/ir/program/dynamic-error-constructors.ts` | `errorOf`: an error's message and cause for any way to make the object, so the shared function writes them once for all plain errors |
-| `src/ir/program/dynamic-function-operations.ts` | `reflectConstruct` takes what constructs a built-in target instead of the abort's text, `dynamicConstruct` what a callee that is no source constructor is asked for |
+| `src/ir/program/dynamic-function-operations.ts` | `reflectConstruct` takes what constructs a built-in target instead of the abort's text, `constructValue` what a callee that is no source constructor is asked for |
 | `src/runtime/wasmgc/values/source-function-object-bodies.ts` | `js.object.is-source-constructor`: IsConstructor of a source function in one test, false for a built-in |
 
 Rules:
@@ -76,9 +76,10 @@ beyond the family table; one construction over an argument vector for `super`, `
 
 ### Neighbours
 
-- #8585 (PR 8571, on hold) shares a whole `new` per operand count. This change fits under it: that function's body calls
-  `constructHeldThroughValue`, which is now short. It renames `SharedConversion`'s fields and `sharedConversionCall`, so
-  whichever lands second adapts one table row and one call.
+- #8585 (PR 8571, merged) shares a whole `new` per operand count. Its function tests proxy, wrapper or Object, TypedArray
+  and source function, in that order; where the callee is no source constructor, main's TypeError or abort, it now asks
+  `__held_construct` first. A site main writes in place (a function with a direct entry, a TypedArray of a length) asks
+  the same way. Which sites write in place is decided as on main, by the wrappers and `Object` alone.
 - #8455 (PR 8536) gives each built-in called through a value a function of its own. The [[Call]] rungs here are ordinary
   rungs of its ladder.
 - #8663 (ready) asks for the same calls and constructions. Open after this change: a call through a parameter or an element
@@ -92,18 +93,18 @@ beyond the family table; one construction over an argument vector for `super`, `
 
 ## Result
 
-Measured 2026-12-23 on 4 cores: main `fbf3924dc4`, this branch before the cost fix (`5b742a9088`, that main merged) and
-after it. Bytes, then the best of three compiles in one process.
+Measured 2026-12-23 on 4 cores: main `f0aaa67440` (with #8585) and this branch with that main merged. Bytes, then the
+best of three compiles in one process.
 
 Programs that construct through a value (main aborts when they do):
 
-| Program | Main | Before | After |
-|---|--:|--:|--:|
-| one site, Map held | 59,320 / 0.50 s | 88,573 / 0.86 s | 88,677 / 0.78 s |
-| one site, Error held | 30,025 / 0.29 s | 51,072 / 0.41 s | 51,175 / 0.40 s |
-| six sites, Map and Set held | 64,759 / 0.57 s | 104,996 / 1.25 s | 105,110 / 1.15 s |
-| one site, seven plain errors held | 59,319 / 0.43 s | 66,086 / 0.57 s | 66,190 / 0.61 s |
-| three sites, 19 constructors held | 160,539 / 1.65 s | 370,638 / 4.83 s | 370,747 / 4.46 s |
+| Program | Main | Branch |
+|---|--:|--:|
+| one site, Map held | 59,347 / 0.41 s | 88,695 / 0.65 s |
+| one site, Error held | 30,051 / 0.22 s | 51,211 / 0.31 s |
+| six sites, Map and Set held | 62,707 / 0.44 s | 102,778 / 0.87 s |
+| one site, seven plain errors held | 59,346 / 0.43 s | 66,226 / 0.46 s |
+| three sites, 19 constructors held | 160,953 / 1.21 s | 371,053 / 3.37 s |
 
 **What of this is inherent.** A program that names the same 19 constructors (`new Map(x, y)`, …) costs 416,041 bytes and
 4.8 to 5.2 s on main (`6fa09e99ad`), more than the one that holds them; `new Map(a)` by name 86,286 against 83,047 for one
@@ -112,7 +113,7 @@ ToString of any value.
 
 ### What a program pays that ran on main
 
-**Run time: nothing.** The site of a `new` runs the instructions it runs on main, with another function as its one
+**Run time: nothing.** A `new`, in its shared function or at its site, runs the instructions it runs on main, with another function as its one
 IsConstructor test. Everything else is in the arm where main threw its TypeError:
 
 ```wat
@@ -125,47 +126,52 @@ IsConstructor test. Everything else is in the arm where main threw its TypeError
 ```
 
 `is-constructor` calls `bag`, which calls `match`, then reads the bag's flags. `is-source-constructor` calls `match` itself,
-compares its answer and reads the same flags: one call fewer. The branch before asked `has-source-closure-layout` and
-tested an answer for null on top. It also hid the allocation from the backend's record construction
-(`record-construction.ts`, the fast path for `new` of a plain record); that applies again.
+compares its answer and reads the same flags: one call fewer. The backend's record construction (`record-construction.ts`,
+the fast path for `new` of a plain record) knows both tests.
 
 3 million `new` of a source function through a parameter, main and branch alternating, 12 rounds, ns per `new`:
 
 | Program also holds | Main, median / best | Branch, median / best |
 |---|--:|--:|
-| Map | 84.9 / 80.2 | 84.6 / 81.6 |
-| Map, Error | 97.0 / 86.5 | 95.0 / 84.8 |
-| Map, Symbol | 103.8 / 95.8 | 99.1 / 96.3 |
-| Map, and binds a function | 86.4 / 82.1 | 88.2 / 84.7 |
+| Map | 86.4 / 84.0 | 89.2 / 87.7 |
+| Map, Error | 94.0 / 92.7 | 91.9 / 87.8 |
+| Map, Symbol | 96.2 / 92.4 | 99.5 / 96.2 |
+| Map, and binds a function | 87.8 / 85.5 | 88.0 / 86.0 |
+| Map, String | 89.2 / 87.3 | 91.1 / 88.3 |
+| Map, Uint8Array | 167.0 / 161.0 | 171.0 / 163.8 |
 
-**Size.** Byte-identical to main now:
+The differences are noise: over 24 rounds with a copy of main's module as a third, Map took 85.6 (main), 86.7 (branch) and
+86.3 (copy), Map and Symbol 95.8, 96.3 and 95.3, Map and String 91.1, 91.9 and 92.2. When each instance has already run
+the loop once, single runs move the median by −8 % to +7 %, in either direction.
 
-| Program | Main | Before | After |
-|---|--:|--:|--:|
-| `var C = RangeError; new C(m)` in a function | 52,987 | 58,623 | identical |
-| `new date.toString()`, TypeError read as a value | 63,626 | 68,323 | identical |
-| test262 `Date/prototype/toString/not-a-constructor.js` | 128,689 | 137,362 | identical |
-| test262 `Reflect/construct/target-is-not-constructor-throws.js` | 128,430 | 137,145 | identical |
-| nine constructors, `x instanceof C` | 118,426 | 118,426 | identical |
-| 19 constructors in an array, `new F()` of a source function | 153,424 | 153,424 | identical |
+**Size.** Byte-identical to main:
+
+| Program | Bytes |
+|---|--:|
+| `var C = RangeError; new C(m)` in a function | 52,987 |
+| `new date.toString()`, TypeError read as a value | 63,696 |
+| test262 `Date/prototype/toString/not-a-constructor.js` | 126,753 |
+| test262 `Reflect/construct/target-is-not-constructor-throws.js` | 126,472 |
+| nine constructors, `x instanceof C` | 117,695 |
+| 19 constructors in an array, `new F()` of a source function | 154,655 |
 
 What remains, each with the reason:
 
-| Program | Main | Before | After | Why |
-|---|--:|--:|--:|---|
-| `new u()` of a parameter that only gets source functions, TypeError read as a value | 55,869 | 61,358 | 61,461 | that no caller passes a constructor is a fact about every call of the function, a whole-program flow analysis |
-| the same with Array | 52,805 | 54,251 | 54,354 | the same |
-| the same with Map | 58,570 | 88,229 | 88,333 | the same |
-| a variable that gets a function and, elsewhere, Map (here never constructed) | 61,322 | 94,621 | 88,337 | which of the two it holds at the `new` depends on the order of execution |
-| test262 `new/ctorExpr-isCtor-after-args-eval.js` (`new x(x = Array)`) | 106,472 | 115,764 | 108,285 | the same; only Array is held now |
-| test262 `Object/defineProperties/not-a-constructor.js` | 126,183 | 135,272 | 135,272 | it mentions `defineProperties` other than as a call, which may write any member; so does any `o[k] = v` beside a `new x.m()` |
-| `Array.apply(null, n)` that never runs | 53,304 | 53,971 | 53,971 | the source calls Array there; that it never runs is no fact of the source |
-| `Error.call(this, m)` that never runs | 59,213 | 64,488 | 64,188 | the same |
-| `list.map(Error)` that never runs | 54,511 | 60,369 | 60,369 | the same |
+| Program | Main | Branch | Why |
+|---|--:|--:|---|
+| `new u()` of a parameter that only gets source functions, TypeError read as a value | 55,897 | 61,496 | that no caller passes a constructor is a fact about every call of the function, a whole-program flow analysis |
+| the same with Array | 52,833 | 54,385 | the same |
+| the same with Map | 58,597 | 88,357 | the same |
+| a variable that gets a function and, in a branch never taken, Map | 58,181 | 87,969 | which of the two it holds at the `new` depends on the order of execution |
+| test262 `new/ctorExpr-isCtor-after-args-eval.js` (`new x(x = Array)`) | 104,222 | 105,489 | the same |
+| test262 `Object/defineProperties/not-a-constructor.js` | 123,377 | 131,903 | it mentions `defineProperties` other than as a call, which may write any member; so does any `o[k] = v` beside a `new x.m()` |
+| `Array.apply(null, n)` that never runs | 53,304 | 53,971 | the source calls Array there; that it never runs is no fact of the source |
+| `Error.call(this, m)` that never runs | 59,213 | 64,196 | the same |
+| `list.map(Error)` that never runs | 54,511 | 60,377 | the same |
 
 Of 143 test262 files with their harness 130 are byte-identical, and no verdict changed. Of the other 13 two pass (both in
-the table) and eleven fail on main too (`proto-from-ctor-realm`, `$262.createRealm`). The 805 proving programs
-(`scripts/prepared-byte-identity.mts`) are byte-identical.
+the table) and eleven fail on main too (`proto-from-ctor-realm`, `$262.createRealm`). The 805 rows of
+`scripts/prepared-byte-identity.mts` are equal.
 
 **What the narrower rule gives back**, each an abort or a refusal on main as well:
 
@@ -178,9 +184,11 @@ the table) and eleven fail on main too (`proto-from-ctor-realm`, `$262.createRea
   function dispatcher) and so does this branch again. By name the same construction works.
 
 **Refactoring.** `dynamic-builtin-super.ts` 136 → 73 lines (its construction over an argument vector is now shared);
-`source-plain-objects.ts` 641 → 637 with the new question, since `wrapperUse` moved to the survey's module;
+`source-plain-objects.ts` 699 → 695 with the new question, since `wrapperUse` moved to the survey's module;
 `native-source-objects.ts` 1,579 → 1,572 with the new test, since seven rows that read the realm's kernel alone share
-`kernelRow`.
+`kernelRow`. With #8585 the shared function moved from the conversions' table to `dynamic-construct.ts`, so one module
+names both construct functions, and `new` and `Reflect.construct` ask for a held constructor through one arm
+(`heldConstructOf`), which were two.
 
 ## Review
 
@@ -196,7 +204,7 @@ Findings of the adversarial review of `705290bc34`, which found no wrong answer:
    that ran on main".
 3. The list below lacked four aborts. Added with their owners.
 4. Comments: the header of `dynamic-list-construction.ts` rewrapped, the one of `dyn.construct` corrected. The shared
-   function stays in the table beside `JSON.stringify`'s serializer, which is no conversion either; PR 8571 renames it.
+   function now stands beside #8585's.
 
 ## What stays an abort by name
 

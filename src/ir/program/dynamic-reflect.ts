@@ -26,7 +26,7 @@ import {
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { reflectConstruct, type BuiltinConstruct } from "./dynamic-function-operations.js";
-import { constructHeldOfList } from "./dynamic-held-constructors.js";
+import { heldConstructOf } from "./dynamic-held-constructors.js";
 import { withArgumentList } from "./dynamic-function-methods.js";
 import { argumentCount, callWithList, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
@@ -142,8 +142,11 @@ const construct: Algorithm = (b, call, result) => {
   const unserved: Arm = (r) => b.abort(instr, "Reflect.construct of a built-in target", r);
   const constructWith = (newTarget: IrValueId | undefined): Arm => {
     // A built-in's object takes its prototype from its own constructor, so another newTarget is not served.
-    const builtin: BuiltinConstruct =
-      newTarget === undefined ? constructHeldOfList(b, instr, unserved) : () => unserved;
+    const builtin: BuiltinConstruct = (callee, argumentVector) => {
+      const held =
+        newTarget === undefined ? heldConstructOf(b, { instr, callee, args: [], argumentVector }) : undefined;
+      return held?.(unserved) ?? unserved;
+    };
     return (r) =>
       b.answeringProxies.splitKinds(
         instr,

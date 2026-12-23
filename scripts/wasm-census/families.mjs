@@ -42,7 +42,7 @@ const FAMILIES = [
     "__extern_is_undefined",
     "__closure_is_undefined",
     "NR:builtins:match",
-    SO + "(is-ordinary-carrier|is-constructor|has-source-closure-layout|has-brand)",
+    SO + "(is-ordinary-carrier|is-(source-)?constructor|has-source-closure-layout|has-brand)",
     "__realm_is_regexp",
     "NR:builtins:(isExtensible|realmIdentity)",
   ]),
@@ -91,7 +91,7 @@ const FAMILIES = [
     "NR:builtins:.*:(algorithm|lifted)",
     "NR:builtins:unmodelled(:.*)?",
     "__realm_builtin:.*", // added: the shared function of a built-in called through a value (#8455)
-    "__construct:\\d+", // added: the shared function of `new` of a value (#8585)
+    "__(construct:\\d+|held_construct)", // added: the shared functions of `new` of a value (#8585, #8654)
   ]),
   family("scan", "Fused scanner helpers (pattern-matched tokenizer loops)", [
     SO +

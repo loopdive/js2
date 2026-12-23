@@ -158,6 +158,7 @@ describe("#8014 families and the command line", () => {
     expect(familyOf("__realm_builtin_caller_491")).toBe("call"); // Binaryen's renamed copy in the O4 module
     expect(familyOf("__realm_builtin:Array.prototype.sort")).toBe("builtin"); // #8455, newer than the census
     expect(familyOf("__construct:1")).toBe("builtin"); // #8585, newer than the census
+    expect(familyOf("__held_construct")).toBe("builtin"); // #8654, too
   });
 
   it("prints the rows a committed census compares with after grep -v '^#', in index order", () => {

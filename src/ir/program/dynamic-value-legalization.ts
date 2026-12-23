@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
+import { constructFunctionOf, dynamicConstruct } from "./dynamic-construct.js";
 import { proxiesOf } from "./dynamic-proxy.js";
 import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
@@ -82,7 +82,6 @@ import { dynamicJsonStringify, sharedJsonSerialize } from "./dynamic-json-string
 import {
   ARRAY_TO_LOCALE_STRING_HELPER,
   ARRAY_TO_STRING_HELPER,
-  HELD_CONSTRUCT_HELPER,
   JSON_SERIALIZE_HELPER,
   SHARED_ADDITION_HELPER,
 } from "./to-primitive-variants.js";
@@ -113,7 +112,6 @@ import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
 import { bigintLiteral } from "./dynamic-bigint.js";
-import { sharedHeldConstruct } from "./dynamic-held-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
 import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic-class-heritage.js";
@@ -261,7 +259,6 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ARRAY_TO_STRING_HELPER, sharedArrayToString],
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
   [JSON_SERIALIZE_HELPER, sharedJsonSerialize],
-  [HELD_CONSTRUCT_HELPER, sharedHeldConstruct],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
 ]);
 
@@ -548,7 +545,8 @@ export function legalizeDynamicValues(
         if (helper !== undefined) return helper(objectStatics, instr);
         const builtin = symbol === undefined ? undefined : builtinOfHelper(symbol);
         if (builtin !== undefined) return dynamicBuiltinFunction(objectStatics, instr, builtin);
-        if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr);
+        const construct = symbol === undefined ? undefined : constructFunctionOf(symbol);
+        if (construct !== undefined) return construct(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
         const conversion = symbol === undefined ? undefined : conversions.sharedConversion(instr, symbol);
