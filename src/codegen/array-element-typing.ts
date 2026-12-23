@@ -23,6 +23,7 @@
  */
 import { ts, forEachChild } from "../ts-api.js";
 import type { TypeOracle } from "../checker/oracle.js";
+import { isI32LoopVarRead } from "../ir/analysis/loop-counter.js";
 import { staticIntegerRange } from "../ir/analysis/static-numeric-range.js";
 
 /**
@@ -91,8 +92,8 @@ function isNonNegativeStaticI32Expression(expr: ts.Expression, oracle: TypeOracl
  *              function-body.ts — the scalar-local sibling, now aligned on
  *              the #2789 unary-minus verdict V1);
  *   Q-WRAP   — evaluate-in-i32 wrap-equivalence UNDER a ToInt32 context
- *              (`isI32PureExpr`/`isI32MulSafe`, binary-ops.ts) — accepts
- *              `+`/`-`/gated `*` and `>>>` that Q-CANON must reject (V2/V3);
+ *              (`isI32PureExpr`, binary-ops.ts) — accepts
+ *              `+`/`-`/`*` within 2^53 and `>>>` that Q-CANON must reject (V2/V3);
  *   Q-TAG    — static JS tag (oracle `isBooleanProducing` /
  *              `isSyntacticallyBooleanExpr`, src/checker/oracle.ts).
  * These CANNOT merge into one predicate — `a + b` is Q-WRAP-safe but
@@ -145,7 +146,7 @@ export function isI32SafeExprForArray(
   }
 
   if (ts.isIdentifier(expr)) {
-    return i32Locals.has(expr.text);
+    return i32Locals.has(expr.text) || isI32LoopVarRead(expr);
   }
 
   if (ts.isPrefixUnaryExpression(expr)) {
@@ -250,42 +251,6 @@ function isQualifyingInit(init: ts.Expression | undefined): boolean {
   return false;
 }
 
-/** Match the syntactic for-counter pattern that detectI32LoopVar promotes. */
-function collectForCounterNames(decl: ts.FunctionLikeDeclaration): Set<string> {
-  const out = new Set<string>();
-  if (!decl.body) return out;
-
-  function visit(node: ts.Node): void {
-    if (
-      node !== decl &&
-      (ts.isFunctionDeclaration(node) ||
-        ts.isFunctionExpression(node) ||
-        ts.isArrowFunction(node) ||
-        ts.isMethodDeclaration(node) ||
-        ts.isAccessor(node) ||
-        ts.isConstructorDeclaration(node))
-    ) {
-      return;
-    }
-    if (ts.isForStatement(node) && node.initializer && ts.isVariableDeclarationList(node.initializer)) {
-      const isLetConst = (node.initializer.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
-      if (isLetConst) {
-        for (const v of node.initializer.declarations) {
-          if (ts.isIdentifier(v.name) && v.initializer && ts.isNumericLiteral(v.initializer)) {
-            const n = Number(v.initializer.text.replace(/_/g, ""));
-            if (Number.isInteger(n) && n >= -2147483648 && n <= 2147483647) {
-              out.add(v.name.text);
-            }
-          }
-        }
-      }
-    }
-    forEachChild(node, visit);
-  }
-  visit(decl.body);
-  return out;
-}
-
 /**
  * Compute the set of `let arr: number[] = []`-style locals in `decl` whose
  * element storage can safely lower to `i32` instead of `f64`.
@@ -318,11 +283,6 @@ export function collectI32SpecializedArrays(
 ): Set<string> {
   const result = new Set<string>();
   if (!decl.body || !ts.isBlock(decl.body)) return result;
-
-  const forCounters = collectForCounterNames(decl);
-  // The combined view of "things that read as i32 in expressions". This drives
-  // the i32-shape test for RHS expressions on `arr[i] = E` / `arr.push(E)`.
-  const i32Locals = new Set<string>([...i32CoercedLocals, ...forCounters]);
 
   // Step 1: gather candidates.
   const candidates = new Set<string>();
@@ -408,7 +368,7 @@ export function collectI32SpecializedArrays(
       candidates.has(node.left.expression.text) &&
       !insideNested
     ) {
-      if (!isI32SafeExprForArray(node.right, i32Locals, oracle)) {
+      if (!isI32SafeExprForArray(node.right, i32CoercedLocals, oracle)) {
         disqualified.add(node.left.expression.text);
       }
     }
@@ -457,7 +417,7 @@ export function collectI32SpecializedArrays(
       const method = node.expression.name.text;
       if (method === "push") {
         for (const arg of node.arguments) {
-          if (ts.isSpreadElement(arg) || !isI32SafeExprForArray(arg, i32Locals, oracle)) {
+          if (ts.isSpreadElement(arg) || !isI32SafeExprForArray(arg, i32CoercedLocals, oracle)) {
             disqualified.add(arrName);
             break;
           }
@@ -467,7 +427,7 @@ export function collectI32SpecializedArrays(
         node.arguments.length >= 1 &&
         node.arguments.length <= 2 &&
         !ts.isSpreadElement(node.arguments[0]!) &&
-        isI32SafeExprForArray(node.arguments[0]!, i32Locals, oracle)
+        isI32SafeExprForArray(node.arguments[0]!, i32CoercedLocals, oracle)
       ) {
         // Read-only and representation-transparent when the strict-equality
         // search value is itself an exact signed int32. A fractional, `-0`, or

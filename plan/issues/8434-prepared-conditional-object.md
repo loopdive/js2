@@ -13,7 +13,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [8371, 8705]
+related: [8371, 8468, 8705]
 ---
 
 # #8434 — `c ? { v: 1 } : { w: 2 }` as the dynamic value
@@ -32,7 +32,7 @@ just made, raw references of one type, and nothing says what their join holds. `
 1. `joinsOnCarrier` (`src/ir/dynamic/conditional-carrier-join.ts`, #7686) already decides when the arms of a conditional join on the dynamic value.
    It says so for every pair that no typed representation holds together, and for a raw object reference.
    It asks for the Prepared lane itself.
-2. `lowerShortCircuit` asks the same rule for `&&`, `||` and `??`.
+2. `selectShortCircuit` (`src/ir/control-flow/logical-select.ts`, #8468) asks the same rule for `&&`, `||`, `??` and the logical assignments.
 
 **Code quality.** One rule for both kinds of join; no arm at the box, none in `carrierKindOf`.
 

@@ -33,6 +33,12 @@ describe("#8434 — arms that join on the dynamic value", () => {
        print(({ a: 1 } && { v: 1 }).v); print(({ a: 4 } || { a: 5 }).a); print(({ a: 6 } ?? { a: 7 }).a);`,
     ],
     [
+      "as what a logical assignment keeps or stores",
+      `function f(c) { let o = c ? { v: 1 } : null; o ||= { w: 2 }; return o.v + ":" + o.w; } print(f(1)); print(f(0));
+       var p = { v: 1 }; print((p &&= { v: 2 }).v + p.v); var q; q ??= { v: 3 }; q ??= { v: 4 }; print(q.v);
+       var o = { a: { v: 1 } }; print((o.a ||= { v: 2 }).v + (o.b ??= { v: 3 }).v + (o.a &&= { v: 4 }).v);`,
+    ],
+    [
       "destructured, stored in a binding that a later write changes, as a property's value and as an element",
       `function d(c) { var { v, w = 5 } = c ? { v: 1 } : { v: 2, w: 3 }; return v + ":" + w; } print(d(1)); print(d(0));
        function s(c) { let o = c ? { v: 1 } : null; o = { z: 3 }; return o.z; } print(s(1)); let o = o1() ? { v: 1 } : null; o = { z: 4 }; print(o.z);
