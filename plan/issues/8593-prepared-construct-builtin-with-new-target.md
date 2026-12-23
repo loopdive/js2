@@ -95,3 +95,6 @@ TypedArray's length (§23.2.5.1 differs); `Object`'s construction in every progr
 test on every RegExp in a program with `Reflect.construct(RegExp, …)`; the missing test of DataView's second check; two
 styles of the default allocation. Kept: `dynamicRealmConstruction` takes an `allocate` that seven families do not use,
 because their whole construction precedes or follows the read and the caller writes it around them; its comment says so.
+
+**With main b3cc71b1 (2026-12-23).** #8652's `constructList` takes this issue's `builtin` arm; #8822's shared
+`super(…)` of a built-in asks `newTargetConstructors`; #8211's check of a RegExp's prototype asks it too.
