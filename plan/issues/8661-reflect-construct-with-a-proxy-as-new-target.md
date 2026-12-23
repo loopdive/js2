@@ -1,9 +1,10 @@
 ---
 id: 8661
 title: "Reflect.construct with a Proxy only as the third argument throws a TypeError"
-status: ready
+status: wont-fix
 created: 2026-12-23
 updated: 2026-12-23
+completed: 2026-12-23
 priority: medium
 horizon: s
 feasibility: easy
@@ -11,10 +12,12 @@ task_type: bugfix
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [7979, 8652]
+related: [7979, 8645, 8652]
 ---
 
 # Reflect.construct with a Proxy only as the third argument throws a TypeError
+
+**Duplicate of issue 8645**, which covers the constructors of proxies as a whole. The analysis below is input for it.
 
 Found in the review of issue 8652; the fault is on main too (373a3c8478, 2026-12-22).
 
