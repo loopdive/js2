@@ -4,19 +4,19 @@
  * count; a call without it collects its arguments at run time and goes through the callee's value. A built-in's call
  * goes through the value with any spread argument.
  */
-import { sourceWritesPrototype } from "../../shared/intrinsic-prototype-writes.js";
+import { sourceMayReplaceArrayIterator } from "../../shared/intrinsic-prototype-writes.js";
 import { ts } from "../../ts-api.js";
 
 /**
  * The argument expressions, the elements of a dense array literal in the place of its spread (`f(a, ...[b, c])` passes
- * three); `undefined` where another spread leaves the count to run time, or the source writes a member of
- * `Array.prototype`, which may be the iterator the spread takes the elements from (#8604).
+ * three); `undefined` where another spread leaves the count to run time, or the file may replace the iterator the
+ * spread takes the elements from (a replacement in another file: #8604).
  */
 export function countedArguments(args: readonly ts.Expression[]): readonly ts.Expression[] | undefined {
   const expressions = args.flatMap((argument) =>
     ts.isSpreadElement(argument) &&
     ts.isArrayLiteralExpression(argument.expression) &&
-    !sourceWritesPrototype(argument.getSourceFile(), "Array")
+    !sourceMayReplaceArrayIterator(argument.getSourceFile())
       ? [...argument.expression.elements]
       : [argument],
   );

@@ -166,17 +166,35 @@ function annotatedAny(checker: ts.TypeChecker, annotation: ts.TypeNode | undefin
   return annotation !== undefined && checker.getTypeFromTypeNode(annotation) === checker.getAnyType();
 }
 
+/** The primitive types, each of which one typed slot holds. */
+const SLOT_TYPES = [
+  ts.TypeFlags.NumberLike,
+  ts.TypeFlags.StringLike,
+  ts.TypeFlags.BooleanLike,
+  ts.TypeFlags.BigIntLike,
+  ts.TypeFlags.ESSymbolLike,
+  ts.TypeFlags.VoidLike,
+  ts.TypeFlags.Null,
+];
+
+/** Whether `type` is a union of primitives that no one typed slot holds: `"negative" | 1`, `number | undefined`. */
+function mixesPrimitives(type: ts.Type): boolean {
+  if (!type.isUnion()) return false;
+  const held = type.types.map((part) => SLOT_TYPES.find((flags) => (part.flags & flags) !== 0));
+  return held.every((slot) => slot !== undefined) && new Set(held).size > 1;
+}
+
 /**
  * A value an unannotated body returns that the checker cannot vouch for: the checker says `any`, or `never` of a
- * function that only returns its own calls (`function f(n) { if (n > 2) throw n; return f(n + 1); }`), the body can
- * also run off its end, which returns `undefined`, or (#7354 H) a returned value may be the dynamic value
- * whatever the checker infers for it. (#7667) A JSDoc `@returns` is not parsed on this lane, so the result is typed
- * from the body.
+ * function that only returns its own calls (`function f(n) { if (n > 2) throw n; return f(n + 1); }`), or a type
+ * without one typed slot ({@link mixesPrimitives}), the body can also run off its end, which returns `undefined`, or
+ * (#7354 H) a returned value may be the dynamic value whatever the checker infers for it. (#7667) A JSDoc `@returns`
+ * is not parsed on this lane, so the result is typed from the body.
  */
-function uncheckedResult(body: ts.Block, checkerKnowsNoValue: boolean, carries: Carries): boolean {
+function uncheckedResult(body: ts.Block, checkerKnowsNoSlot: boolean, carries: Carries): boolean {
   return (
     irFunctionBodyReturnsValue(body) &&
-    (checkerKnowsNoValue || !functionBodyAlwaysTerminates(body) || someReturnedValue(body, carries))
+    (checkerKnowsNoSlot || !functionBodyAlwaysTerminates(body) || someReturnedValue(body, carries))
   );
 }
 
@@ -257,7 +275,11 @@ function sourceDynamicResult(
   const annotation = syntacticAnnotation(declaration);
   const dynamic = annotation
     ? annotatedAny(checker, annotation) && resultIsAny
-    : uncheckedResult(declaration.body!, resultIsAny || result === checker.getNeverType(), carries);
+    : uncheckedResult(
+        declaration.body!,
+        resultIsAny || result === checker.getNeverType() || mixesPrimitives(result),
+        carries,
+      );
   return dynamic ? { kind: "dynamic" } : undefined;
 }
 
@@ -448,7 +470,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly closureCodeStrictness?: CodeStrictness;
     /**
      * (#7557) Where closures are function objects and a call through a value may reach a built-in
-     * (`callsBuiltinsThroughValues`), module-init installs the realm's built-in caller.
+     * (`callsBuiltinsThroughValues`), module-init installs the realm's built-in caller. Without one there is none.
      */
     readonly realmBuiltinCaller?: () => boolean;
     /** (#8071) The program holds the Promise family: module-init ends with the drain of the realm's job queue. */
@@ -767,7 +789,8 @@ export function programDynamicContracts(
           },
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
-          realmBuiltinCaller: () => builtinCaller,
+          realmBuiltinCaller: () =>
+            builtinCaller && startupSources.some((file) => identity.moduleInitUnitIdBySourceFile.has(file)),
           realmJobs: () => builtinCaller && source.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,

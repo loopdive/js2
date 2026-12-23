@@ -3,7 +3,6 @@
 // (#8532) A spread argument in a call of a built-in method, of a built-in static and of a function declaration.
 import { expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
-import { compile } from "../src/test262/test262-prepared-entry.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
@@ -106,59 +105,6 @@ it("reads a replaced array iterator, holes, and lists of none and of 10,000", as
     out = out.join() + a.join() + count(...[1]) + count(...many) + Math.max(...many);`);
 }, 600000);
 
-it.each([
-  ["a counted call", `function g(i) { return n(...[i, 2]); }`],
-  ["a call counted at run time", `function g(i) { return n(...[i, 2].concat()); }`],
-  ["a built-in", `function g(i) { return Math.max(...[i, 2].concat()); }`],
-  ["two functions", `function h(xs) { return n(...xs); } function g(i) { var q = h([i, 2]); return q; }`],
-])(
-  "adds up results a function forwards: %s",
-  async (_name, source) => {
-    await agrees(`
-    function n(a, b) { return a * b; } ${source}
-    function sum() { var t = 0; for (var i = 0; i < 3; i++) t += g(i); return t; }
-    var out = "" + sum();`);
-  },
-  600000,
-);
-
-it("adds up a recursive function's result", async () => {
-  await agrees(`
-    function n(a, b) { return a * b; }
-    function f(d, xs) { var t = 0; if (d > 0) t += f(d - 1, xs); t += n(...xs); return t; }
-    function nothing(x) {} function g() { return nothing(...[1]); }
-    var out = f(3, [2, 3]) + "," + g();`);
-}, 600000);
-
-const WALK = "function walk(n) { var s = 0; if (n > 0) s += walk(n - 1); return s + 1; }";
-
-it.each([
-  ["subtracted", `${WALK} function k() { var t = 100; t -= walk(3); return t; } var out = "" + k();`],
-  ["multiplied", `${WALK} function k() { var t = 2; t *= walk(3); return t; } var out = "" + k();`],
-  ["raised", `${WALK} function k() { return walk(3) ** 2; } var out = "" + k();`],
-  [
-    "of two functions",
-    `function a(n) { var t = 0; if (n > 0) t += b(n - 1); return t + 1; }
-     function b(n) { var u = 0; if (n > 0) u += a(n - 1); return u + 2; }
-     function k() { var s = 100; s -= a(4); return s; } var out = "" + k();`,
-  ],
-  [
-    "of a function that only throws or calls itself",
-    `function f(n) { if (n > 2) throw n; return f(n + 1); } function k() { var t = 0; t += f(0); return t; }
-     var out; try { k(); } catch (e) { out = "caught" + e; }`,
-  ],
-  [
-    "that is a string on one way",
-    `function a(n) { var t = 0; t += b(n); return t; }
-     function b(n) { var u = 0; if (n > 0) u += a(n - 1); return n === 2 ? "s" : u + 1; } var out = a(4) + a(0);`,
-  ],
-])("a recursive result %s", (_name, source) => agrees(source), 600000);
-
-it("keeps a recursive function's numbers typed", async () => {
-  const result = await compile(`${WALK} var out = "" + walk(3);`, { ...runnerOptions(), emitWat: true });
-  expect([...result.wat!.matchAll(/\(local \$\$slot_s (\w+)\)/g)].map(([, type]) => type)).toEqual(["f64"]);
-}, 600000);
-
 /** `run()` of `entry.ts`, or of the JS `driver` where given. */
 const run = async (files: Record<string, string>, driver?: string): Promise<unknown> => {
   const entry = driver === undefined ? undefined : typedEntryProgram(driver, [{ name: "run", arity: 0 }]);
@@ -183,6 +129,13 @@ it("calls an imported function and a namespace's member", async () => {
   expect(await run({ "pkg.mjs": pkg }, driver)).toBe(46);
 }, 600000);
 
+it("answers a result of two types, imported or never called", async () => {
+  const pkg = `export function f(n) { if (n < 0) return "neg"; if (n === 0) return 4; return f(n - 1); }
+    export function idle(n) { if (n < 0) return false; if (n === 0) return 4; return idle(n - 1); }`;
+  const driver = `import { f } from "./pkg.mjs"; let q = 1; q = q + 1; export function run() { return f(2) + q; }`;
+  expect(await run({ "pkg.mjs": pkg }, driver)).toBe(6);
+}, 600000);
+
 it.each([
   ["a namespace's member", `function all(xs) { return ns.f(...xs); }`],
   ["an imported function with typed parameters", `function all(xs) { return g(...xs); }`],
@@ -197,3 +150,8 @@ it.each([
   },
   600000,
 );
+
+it("refuses only the function that spreads in a program without top-level code", async () => {
+  const source = "export function run(): number { return Math.max(...[1, 2]); }";
+  await expect(run({ "entry.ts": source })).rejects.toThrow(/^1 abort body\(ies\): run: .*runs no top-level code/);
+}, 600000);

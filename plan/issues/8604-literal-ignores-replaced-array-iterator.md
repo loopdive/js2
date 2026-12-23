@@ -26,16 +26,16 @@ Array.prototype[Symbol.iterator] = function () {
   return { next: function () { return { value: 9, done: n++ >= 2 }; } };
 };
 var [a, b] = [1, 2];
-function f(a, b) { return "" + a + b; }
 a + "" + b; // node: 99, Prepared: 12
-f(...[1, 2]); // node: 99, Prepared: 12
 ```
 
-Both answers are silently wrong, measured on main fa8a250c62. The compiler takes the elements from the source instead of
-asking the iterator. An iterator replaced on a variable's array (`f(...xs)`) is honoured since #8532.
+The answer is silently wrong, measured on main a8997cdcec, 2026-12-23, also where `%ArrayIteratorPrototype%.next` is
+replaced. The compiler takes the elements from the source instead of asking the iterator. A spread in a call
+(`f(...[1, 2])`) asks it since #8532, but only where the replacement stands in the same file; a replacement in another
+file of the program is not seen.
 
 ## Direction
 
-One question to the program, "may the array iterator be replaced?", which a survey answers once. Where it may, a
-literal pattern and `countedArguments` (`src/ir/functions/counted-arguments.ts`) take the iterator path. Programs that
-write no such member keep their bytes.
+`sourceMayReplaceArrayIterator` (`src/shared/intrinsic-prototype-writes.ts`) answers the question for one file. Ask it
+of the program, once. Where the answer is yes, a literal pattern and `countedArguments`
+(`src/ir/functions/counted-arguments.ts`) take the iterator path. Programs that write no such member keep their bytes.

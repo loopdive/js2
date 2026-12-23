@@ -33,6 +33,9 @@
  *     object under a name the source does not spell: `this`, `globalThis`,
  *     `self`, `window` or `global` anywhere but an inert use (`this[k] = v`,
  *     `Object.assign(this, …)`).
+ *   - {@link sourceMayReplaceArrayIterator}: the IR's calls (#8532) take the
+ *     elements of a spread literal from the source unless this file may
+ *     replace the iterator the spread asks.
  *   - {@link sourceRunsDynamicCode}: the same consumers ask whether code the
  *     walk cannot see may run (`eval`, `Function`, by any name route).
  *   - The IR's own-property tests (#7339) ask whether any object may carry an
@@ -67,6 +70,10 @@ interface PrototypeUse {
   readonly dynamicCodeReferences: ts.Expression[];
   /** A member may be installed under a name the source does not spell ({@link installsUnspelledMember}). */
   unspelledWrite: boolean;
+  /** The part of `unspelledWrite` that changes an object which exists, and a removal under such a name. */
+  unspelledChange: boolean;
+  /** Names read, written or called as a member: `x.k`. */
+  readonly memberNames: Set<string>;
   /** Names spelled other than as a member read's name: string literals, bindings, keys, references. */
   readonly spelledNames: Set<string>;
   /** The prototype operand of every mention of `Object.create`; `null` where it is not called directly. */
@@ -197,6 +204,33 @@ export function sourceWritesMemberNamed(sourceFile: ts.SourceFile, name: string)
   return prototypeUse(sourceFile).writtenNames.has(name);
 }
 
+/** Names that give a program a symbol key it does not make itself. */
+const SYMBOL_KEY_ROUTES = ["Symbol", "getOwnPropertySymbols", "getOwnPropertyDescriptors", "ownKeys"];
+/** Names that give a program an array's iterator, through which it reaches `%ArrayIteratorPrototype%`. */
+const ARRAY_ITERATOR_ROUTES = ["Symbol", "values", "keys", "entries"];
+/** Names that copy the members of a literal onto an object which exists. */
+const MEMBER_COPIERS = ["assign", "defineProperties"];
+
+/**
+ * (#8532) Whether the source may replace what a spread takes an array's elements from: the
+ * `Symbol.iterator` member of `Array.prototype`, or `next` of `%ArrayIteratorPrototype%`, which only a
+ * {@link REFLECTIVE_NAMES} route reaches. A symbol key is always a computed one, so a member added to
+ * `Array.prototype` under a spelled name does not count, nor does a member of a class or a literal (`{ next() {} }`,
+ * `class { *[Symbol.iterator]() {} }`) that nothing copies. Neither code run from text nor another file is seen.
+ */
+export function sourceMayReplaceArrayIterator(sourceFile: ts.SourceFile): boolean {
+  const use = prototypeUse(sourceFile);
+  const names = (routes: readonly string[]): boolean =>
+    routes.some((name) => use.spelledNames.has(name) || use.memberNames.has(name));
+  const copies = names(MEMBER_COPIERS);
+  const ownIterator = (use.unspelledChange || (copies && use.unspelledWrite)) && names(SYMBOL_KEY_ROUTES);
+  const next =
+    use.writtenNames.has("next") ||
+    (copies && use.spelledNames.has("next")) ||
+    (use.unspelledChange && names(ARRAY_ITERATOR_ROUTES));
+  return (ownIterator && (use.reflective || use.mayPatch.has("Array"))) || (next && use.reflective);
+}
+
 function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
   let use = cache.get(sourceFile);
   if (!use) {
@@ -210,6 +244,8 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       globalObjectEscapes: false,
       dynamicCodeReferences: [],
       unspelledWrite: false,
+      unspelledChange: false,
+      memberNames: new Set(),
       spelledNames: new Set(),
       createPrototypes: [],
     };
@@ -242,6 +278,8 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         if (!ts.isIdentifier(node)) found.writtenMemberNames.add(written);
       }
       found.unspelledWrite ||= installsUnspelledMember(node);
+      found.unspelledChange ||= changesUnspelledMember(node) || removesUnspelledMember(node);
+      if (ts.isPropertyAccessExpression(node)) found.memberNames.add(node.name.text);
       if (ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && !isMemberName(node))) {
         found.spelledNames.add(node.text);
       }
@@ -447,17 +485,10 @@ const DEFINE_NAMES: ReadonlySet<string> = new Set(["defineProperty", "defineProp
  *     `JSON.stringify` (assert.js's value formatter).
  */
 function installsUnspelledMember(node: ts.Node): boolean {
-  if (ts.isElementAccessExpression(node) && isStoreTarget(node)) return !isConstantKey(node.argumentExpression);
+  if (changesUnspelledMember(node)) return true;
   if (ts.isComputedPropertyName(node)) return !isConstantKey(node.expression);
   const name = referencedName(node);
-  if (name === undefined) return false;
-  if (DEFINE_NAMES.has(name) || reflectKeyedWrite(node) === "installs") {
-    const use = outermost(node as ts.Expression);
-    const call = use.parent;
-    if (!ts.isCallExpression(call) || call.expression !== use) return true;
-    const key = call.arguments[1];
-    return name !== "defineProperties" && key !== undefined && !isConstantKey(key);
-  }
+  if (name === undefined || DEFINE_NAMES.has(name) || reflectKeyedWrite(node) === "installs") return false;
   if (name === "Reflect" && ts.isIdentifier(node)) {
     const member = memberOn(node);
     return !isTypeofOperand(node) && (member === undefined || referencedName(member) === undefined);
@@ -474,6 +505,27 @@ function installsUnspelledMember(node: ts.Node): boolean {
 
 /** `node` (through wrappers) is the operand of `typeof`. */
 const isTypeofOperand = (node: ts.Expression): boolean => ts.isTypeOfExpression(outermost(node).parent);
+
+/** The first two routes of {@link installsUnspelledMember} but a literal's key: the object exists already. */
+function changesUnspelledMember(node: ts.Node): boolean {
+  if (ts.isElementAccessExpression(node) && isStoreTarget(node)) return !isConstantKey(node.argumentExpression);
+  const name = referencedName(node);
+  if (name === undefined || !(DEFINE_NAMES.has(name) || reflectKeyedWrite(node) === "installs")) return false;
+  const use = outermost(node as ts.Expression);
+  const call = use.parent;
+  if (!ts.isCallExpression(call) || call.expression !== use) return true;
+  const key = call.arguments[1];
+  return name !== "defineProperties" && key !== undefined && !isConstantKey(key);
+}
+
+/** `delete x[e]` and `Reflect.deleteProperty(x, e)` whose `e` is no constant. */
+function removesUnspelledMember(node: ts.Node): boolean {
+  if (ts.isElementAccessExpression(node))
+    return ts.isDeleteExpression(outermost(node).parent) && !isConstantKey(node.argumentExpression);
+  if (!ts.isCallExpression(node) || reflectKeyedWrite(node.expression) !== "removes") return false;
+  const key = node.arguments[1];
+  return key !== undefined && !isConstantKey(key);
+}
 
 /** What a mention of `Object.create` (by any spelling the walk reads) makes from: its prototype, `null` if not called. */
 function createdFrom(node: ts.Node): ts.Expression | null | undefined {

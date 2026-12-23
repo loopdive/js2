@@ -7464,6 +7464,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     createsFunctionObjects: () => functionObjects.createsFunctionObjects(cx.resolver),
     isPristineGlobal: (identifier) => cx.resolver?.isPristineBuiltinGlobal?.(identifier) === true,
     foldsBuiltinMember: (identifier) => cx.resolver?.foldsBuiltinMember?.(identifier) === true,
+    realmBuiltinCaller: () => cx.resolver?.realmBuiltinCaller?.() === true,
     requireOwner: (ownerUnitId) =>
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
     lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),

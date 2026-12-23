@@ -136,8 +136,9 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * Top-level function declarations read as values at startup. In a Module graph, a declaration in a leaf is
  * initialized before an importer can observe it. A sole Script also includes Annex B block-function writes. A function's
  * call is no value read: it stays the declaration's direct call; (#8532) one whose arguments are counted at run time
- * takes the value where the declaration can have a home. (#7844) A class's call is a read, since a class has no direct call. (#7354 C2) `new`'s constructor is one: [[Construct]]
- * takes the function object, its `prototype` included. (#7829) So is an exported declaration, which a local `export { … }` list names or (#7833)
+ * takes the value where the declaration can have a home. (#7844) A class's call is a read, since a class has no direct
+ * call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object, its `prototype` included.
+ * (#7829) So is an exported declaration, which a local `export { … }` list names or (#7833)
  * an `export` modifier marks (`export default function` included), whose export is its value (`exportedAsValue`:
  * `exportsAsValue`). Its export has no other presentation, so a home its contract cannot have refuses by name
  * (`declarationValues`), not by its export's join. (#7737) A Script's declaration that reads its own receiver and is
