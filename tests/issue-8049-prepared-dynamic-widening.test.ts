@@ -26,12 +26,16 @@ function counter() { var src = [1]; var s = 0;
 out += sum([1, 2, 3]) + "," + sum(["a", 1]) + "," + local() + "," + mixed() + "," + each() + ",";
 out += chars() + "," + counter();`;
 
-/** The slot types of the function-level locals `names` in `source` (WAT). */
+/** The slot types of the locals `names` in `source` (WAT), each named with its function: `f.x`. */
 async function slots(source: string, names: readonly string[], options: Test262CompileOptions): Promise<string[]> {
   await yieldToRpc();
   const result = await compile(source, { ...options, emitWat: true } as Test262CompileOptions);
-  const found = [...(result.wat ?? "").matchAll(/\(local \$\$slot_(\w+) (\w+)\)/g)];
-  return found.filter(([, slot]) => names.includes(slot!)).map(([, slot, type]) => `${slot}:${type}`);
+  return (result.wat ?? "").split("(func $").flatMap((fn) =>
+    [...fn.matchAll(/\(local \$\$slot_(\w+) (\w+)\)/g)]
+      .map(([, slot, type]) => [`${/^\w+/.exec(fn)}.${slot}`, type] as const)
+      .filter(([name]) => names.includes(name))
+      .map(([name, type]) => `${name}:${type}`),
+  );
 }
 
 describe("#8049 a typed local, result or consumer that receives the dynamic value widens", () => {
@@ -46,9 +50,9 @@ describe("#8049 a typed local, result or consumer that receives the dynamic valu
       function h() { var o = { x: 1 }; var picked = 0; picked = o.x; return picked; }
       var r = f([1, 2]) + g() + h();`;
     // A compound's dynamic operand is read with ToNumber (#8369), so its local holds numbers only. A data-only object
-    // literal's member is read typed (`preparedOrdinaryPropertyRead`), so `picked` stays f64.
+    // literal's member is read typed (`preparedOrdinaryPropertyRead`), so `picked` stays f64. (#8668)
     expect(await abortBodies(source, script())).toEqual([]);
-    const names = ["diff", "product", "letters", "picked"];
+    const names = ["f.diff", "f.product", "g.letters", "h.picked"];
     expect(await slots(source, names, script())).toEqual(names.map((name) => `${name}:f64`));
   }, 120_000);
 
