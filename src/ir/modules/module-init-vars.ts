@@ -62,23 +62,6 @@ export function isBareFunctionVar(node: ts.Node): boolean {
   return known.has(node);
 }
 
-/** An ES module that imports and re-exports nothing: its initializer runs before every module that imports it. */
-export function isLeafModule(
-  source: ts.SourceFile,
-  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
-): boolean {
-  return (
-    ts.isExternalModule(source) &&
-    !resolvedDependencies?.get(source)?.length &&
-    !source.statements.some(
-      (statement) =>
-        ts.isImportDeclaration(statement) ||
-        ts.isImportEqualsDeclaration(statement) ||
-        (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined),
-    )
-  );
-}
-
 /** The modelled `var` lists ({@link moduleInitVarLists}) of every module-init statement. */
 export function collectIrSafeModuleVarDeclarationLists(
   statements: readonly ts.Statement[],

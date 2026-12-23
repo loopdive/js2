@@ -60,6 +60,70 @@ describe("#8569 top-level bindings of an importing module", { timeout: 240_000 }
     });
   });
 
+  const NAME = "function name(f) { try { return String(f()); } catch (e) { return e.name; } }";
+
+  it("throws a ReferenceError for a module's own default export read before its statement", async () => {
+    await modulesAgreeWithNode({
+      "leaf.mjs": LEAF,
+      "middle.mjs": `import { count } from "./leaf.mjs"; import own from "./middle.mjs"; ${NAME}
+        function read() { return own; } export var early = name(read) + name(() => own.x);
+        export default { x: count }; export var late = name(() => read().x);`,
+      "entry.mjs": `import { count } from "./leaf.mjs"; import { early, late } from "./middle.mjs";
+        import own from "./entry.mjs"; import * as self from "./entry.mjs"; ${NAME}
+        var out = early + late + name(() => own) + name(() => self.default);
+        export default count + 4; out += name(() => own + self.default);`,
+    });
+  });
+
+  it("reads undefined from a module's own exported var before its initializer", async () => {
+    await modulesAgreeWithNode({
+      "leaf.mjs": LEAF,
+      "middle.mjs": `import { count } from "./leaf.mjs"; import * as self from "./middle.mjs";
+        function kind() { return typeof self.n; } export var early = kind() + self.n; export var n = 5 + count;
+        export var late = kind() + self.n;`,
+      "entry.mjs": `import { early, late } from "./middle.mjs"; import * as self from "./entry.mjs";
+        var out = early + late + self.n; export var n = 3; out += self.n;`,
+    });
+  });
+
+  it.each([
+    ["n++", "an exported number"],
+    ["--o", "an exported object"],
+    ["c += 1", "an exported const"],
+    ["f++", "an exported function"],
+    ["d -= 1", "a default export"],
+    ["[n] = [1]", "a pattern target"],
+    ["n = 2", "a plain assignment"],
+  ])("refuses `%s`, a write to an imported binding: %s", async (write) => {
+    const refusal = await modulesRefusal({
+      "leaf.mjs": `export var n = 1; export var o = { x: 1 }; export const c = { x: 1 }; export function f() {} export default 4;`,
+      "entry.mjs": `import d, { n, o, c, f } from "./leaf.mjs"; var out = "no";
+        try { ${write}; } catch (e) { out = e.name; }`,
+    });
+    expect(refusal).toContain("writes an import binding");
+  });
+
+  it.each([
+    [`import { nope } from "./leaf.mjs";`, "import of nope resolves to no binding (missing)"],
+    [`import nope from "./leaf.mjs";`, "import of nope resolves to no binding (missing)"],
+    [`import "./missing.mjs";`, "export of nope resolves to no binding (missing)"],
+    [`import "./ambiguous.mjs";`, "export of x resolves to no binding (ambiguous)"],
+    [`import { x } from "./stars.mjs";`, "import of x resolves to no binding (ambiguous)"],
+  ])("refuses a name that does not link: %s", async (head, refusal) => {
+    const files = {
+      "leaf.mjs": `export var x = 1;`,
+      "other.mjs": `export var x = 2;`,
+      "stars.mjs": `export * from "./leaf.mjs"; export * from "./other.mjs";`,
+      "missing.mjs": `export { nope } from "./leaf.mjs";`,
+      "ambiguous.mjs": `export { x } from "./stars.mjs";`,
+      "entry.mjs": `${head} var out = "ran";`,
+    };
+    const reached = Object.entries(files).filter(
+      ([name]) => name === "entry.mjs" || head.includes(name) || (name !== "missing.mjs" && name !== "ambiguous.mjs"),
+    );
+    expect(await modulesRefusal(Object.fromEntries(reached) as typeof files)).toContain(refusal);
+  });
+
   it("refuses the bindings of a module on a cycle, and of a module reached from one", async () => {
     const ring = `import { back } from "./entry.mjs"; import { d } from "./dep.mjs"; back(d());
       export function a() { return 1; }`;

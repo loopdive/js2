@@ -2,7 +2,6 @@
 
 import { ts } from "../../ts-api.js";
 import { occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
-import { isLeafModule } from "./module-init-vars.js";
 
 /**
  * (#8093) Export resolution over the program's own modules (§16.2.1.6.3 ResolveExport), the one answer the call graph,
@@ -54,11 +53,11 @@ export interface ModuleExports {
   mayRunBeforeItsImports(module: ts.SourceFile): boolean;
   /**
    * `module`'s initializer runs before any other module's code that reads its bindings: it is on no import cycle and
-   * no module on one imports it, directly or not, so its own prologue may create them. A module that imports nothing
-   * counts too: the reads of it that could run early refuse (`prepared-import-refusals.ts`).
+   * no module on one imports it, directly or not, so its own prologue may create them. A module that imports no other
+   * counts too, although one on a cycle may import it: this path evaluates it before every module that does (#8616).
    */
   initializesBeforeItsReaders(module: ts.SourceFile): boolean;
-  /** (#8162) Whether `module` imports itself: code of it may read a binding of it before the initializer, unspelled. */
+  /** Whether `module` imports itself, so that code of it may read its bindings under other names. */
   importsItself(module: ts.SourceFile): boolean;
 }
 
@@ -92,9 +91,12 @@ export function createModuleExports(
     if (resolution === undefined) byName.set(name, (resolution = resolveExport(checker, moduleOf, module, name)));
     return resolution;
   };
+  let graph: ImportGraph | undefined;
+  const imports = (): ImportGraph => (graph ??= importGraph(sourceFiles, moduleOf, resolvedDependencies));
   let early: ReadonlySet<ts.SourceFile> | undefined;
+  const importsOf = (module: ts.SourceFile): readonly ts.SourceFile[] => imports().get(module)!;
   const mayRunBeforeItsImports = (module: ts.SourceFile): boolean =>
-    (early ??= modulesRunnableBeforeTheirImports(sourceFiles, moduleOf, resolvedDependencies)).has(module);
+    (early ??= modulesRunnableBeforeTheirImports(imports())).has(module);
   const namespaceMember = (access: ts.PropertyAccessExpression): ExportResolution | undefined => {
     if (!ts.isIdentifier(access.expression) || !ts.isIdentifier(access.name)) return undefined;
     const namespace = symbolAt(checker, access.expression)?.declarations?.find(ts.isNamespaceImport);
@@ -123,8 +125,9 @@ export function createModuleExports(
     },
     mayRunBeforeItsImports,
     initializesBeforeItsReaders: (module) =>
-      ts.isExternalModule(module) && (isLeafModule(module, resolvedDependencies) || !mayRunBeforeItsImports(module)),
-    importsItself: (module) => module.statements.some((statement) => importedModule(moduleOf, statement) === module),
+      ts.isExternalModule(module) &&
+      (!mayRunBeforeItsImports(module) || importsOf(module).every((other) => other === module)),
+    importsItself: (module) => importsOf(module).includes(module),
   };
 }
 
@@ -140,27 +143,32 @@ function importedModule(moduleOf: ModuleOf, statement: ts.Statement): ts.SourceF
 }
 
 type ResolvedDependencies = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+/** The program modules each module imports or re-exports from, itself included. */
+type ImportGraph = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
 type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
+
+function importGraph(
+  sourceFiles: readonly ts.SourceFile[],
+  moduleOf: ModuleOf,
+  resolvedDependencies: ResolvedDependencies | undefined,
+): ImportGraph {
+  return new Map(
+    sourceFiles.map((source) => {
+      const imported = source.statements.map((statement) => importedModule(moduleOf, statement));
+      const edges = [...imported, ...(resolvedDependencies?.get(source) ?? [])];
+      return [source, edges.filter((edge) => edge !== undefined)];
+    }),
+  );
+}
 
 /**
  * The modules on a cycle of the program's import graph (a module importing only itself is on none), and the modules
  * those import, directly or not.
  */
-function modulesRunnableBeforeTheirImports(
-  sourceFiles: readonly ts.SourceFile[],
-  moduleOf: ModuleOf,
-  resolvedDependencies: ResolvedDependencies | undefined,
-): ReadonlySet<ts.SourceFile> {
-  const imports = new Map(
-    sourceFiles.map((source) => {
-      const imported = source.statements.map((statement) => importedModule(moduleOf, statement));
-      const edges = [...imported, ...(resolvedDependencies?.get(source) ?? [])];
-      return [source, edges.filter((edge) => edge !== undefined && edge !== source) as ts.SourceFile[]];
-    }),
-  );
+function modulesRunnableBeforeTheirImports(imports: ImportGraph): ReadonlySet<ts.SourceFile> {
   const reachable = (from: ts.SourceFile): Set<ts.SourceFile> => {
     const seen = new Set<ts.SourceFile>();
-    const pending = [...(imports.get(from) ?? [])];
+    const pending = (imports.get(from) ?? []).filter((imported) => imported !== from);
     for (let next = pending.pop(); next; next = pending.pop()) {
       if (seen.has(next)) continue;
       seen.add(next);
@@ -169,7 +177,7 @@ function modulesRunnableBeforeTheirImports(
     return seen;
   };
   const early = new Set<ts.SourceFile>();
-  for (const source of sourceFiles) {
+  for (const source of imports.keys()) {
     const reached = reachable(source);
     if (reached.has(source)) for (const module of reached) early.add(module);
   }
@@ -252,7 +260,10 @@ function localExport(
   name: string,
   resolveIn: (specifier: ts.Expression | undefined, importName: string) => ExportResolution,
 ): ExportResolution {
-  if (ts.isExportAssignment(statement)) return !statement.isExportEquals && name === "default" ? statement : "missing";
+  if (ts.isExportAssignment(statement)) {
+    if (statement.isExportEquals) return "unmodelled";
+    return name === "default" ? statement : "missing";
+  }
   if (ts.isExportDeclaration(statement)) {
     if (statement.isTypeOnly || !statement.exportClause) return "missing";
     if (ts.isNamespaceExport(statement.exportClause))
@@ -280,7 +291,12 @@ function localExport(
       ? statement
       : "missing";
   }
-  if (ts.isEnumDeclaration(statement) || ts.isModuleDeclaration(statement))
+  if (
+    ts.isEnumDeclaration(statement) ||
+    ts.isModuleDeclaration(statement) ||
+    ts.isInterfaceDeclaration(statement) ||
+    ts.isTypeAliasDeclaration(statement)
+  )
     return statement.name.text === name ? "unmodelled" : "missing";
   if (!ts.isVariableStatement(statement)) return "missing";
   for (const declaration of statement.declarationList.declarations) {

@@ -53,9 +53,8 @@ import type { ModuleExports } from "./module-export-resolution.js";
  * program shares one global scope, and the reads proof walks only the declaration's file, so a typed home needs that
  * file to be the program's only startup source: a read in another script or module that runs first would otherwise
  * go unseen. The dynamic home needs it too: each script's module-init stores the hoisted `undefined` into its own
- * globals, so a script that runs first would read the carrier's null. (#7715, #7685) A dependency-free module's
- * private bindings and Prepared's internal exports meet both rules (`ownsStartup`). A called eval
- * source declares nothing; a `Function` source declares only its function, under a synthesized name no other code
+ * globals, so a script that runs first would read the carrier's null. (#7715, #7685, #8569) The bindings of
+ * a module that `initializesBeforeItsReaders` meet both rules (`ownsStartup`). A called eval source declares nothing; a `Function` source declares only its function, under a synthesized name no other code
  * spells. Neither stores into an identifier (a text that does is no site, `literal-dynamic-code.ts`: the write walks
  * see only the declaring file), so neither stores a hoisted `undefined`, owns a binding asked about here or writes
  * one. An eval source runs only from its site, after the startup source's prologue; a function source's body only
@@ -124,7 +123,7 @@ export function irOwnedScriptVarHome(
     // never the dynamic one. A store of a value the checker types `any` into it is then refused by the resolver's
     // retype rule ("unsupported"), which names the binding.
     const annotated = declaration.type !== undefined && type !== checker.getAnyType();
-    // (#8162) A module that imports itself reads its bindings under other spellings, which the reads proof misses.
+    // (#8569) A module that imports itself reads its bindings under other spellings, which the reads proof misses.
     if (
       (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0 &&
       scriptVarReadsFollowInitializer(checker, declaration) &&

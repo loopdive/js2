@@ -8,8 +8,8 @@
  * Every read of the name is that home's read, so two reads are the same value. The closure's function is a
  * trampoline that calls the declaration's unit with its own arguments and puts the result into the carrier.
  *
- * A Script must be the only startup source. In a Module graph, a dependency-free module initializes its declarations
- * before an importer can read them; the declaring source owns the home. (#7363 A3) A called eval source
+ * A Script must be the only startup source. In a Module graph, a module that `initializesBeforeItsReaders`
+ * owns the homes of its declarations. (#7363 A3) A called eval source
  * runs only from its site, after that prologue, declares no function and stores into no identifier: a text that does
  * is no site (`literal-dynamic-code.ts`), since the write walk below sees only the declaring file. (#7354 H2) The
  * binding is writable (§9.1.1.4.18): where an identifier writes it (`preparedBindingRewritten`, which sees every write on this
@@ -128,8 +128,8 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
 }
 
 /**
- * Top-level function declarations read as values at startup. In a Module graph, a declaration in a leaf is
- * initialized before an importer can observe it. A sole Script also includes Annex B block-function writes. A function's
+ * Top-level function declarations read as values at startup. In a Module graph, a declaration takes part
+ * when its module `initializesBeforeItsReaders`. A sole Script also includes Annex B block-function writes. A function's
  * call is no value read: it stays the declaration's direct call; (#7844) a class's call is one, since a class has no
  * direct call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object,
  * its `prototype` included. (#7829) So is an exported declaration, which a local `export { … }` list names or (#7833)
@@ -139,7 +139,7 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * called by name, in the Script or in a certified dynamic source, needs its value too: the dispatcher binds `this`
  * for that call (OrdinaryCallBindThis), which a direct call does not. (#8038) So does a sync generator: each of its
  * calls reads its function object's `prototype` (`ownFunctionObject` in from-ast), and (#8151) so may one whose entry
- * builds its arguments object, whose `callee` it is. (#8093) In a Module, so does an
+ * builds its arguments object, whose `callee` it is. (#8093) In a Module graph, so does an
  * `export default <expression>` that an importer reads. (#8162) So does a module whose namespace is read as an object,
  * which reads every binding it exports.
  */
@@ -249,7 +249,7 @@ const isCallee = (callee: ts.Expression): boolean =>
  * InitializeBoundName), with no TDZ slot since select admits no read that may precede that, and not mutable since
  * select admits no write either (`prepared-class-refusals.ts`). The source binding is `let`-like; #7842, which admits
  * a write and an earlier read, gives it both. (#8093) A `*default*` binding is initialized at its statement too, and
- * no identifier writes it; (#8162) it has a TDZ slot, since a module that imports itself may read it before.
+ * no identifier writes it; (#8569) it has a TDZ slot, since a module that imports itself may read it before.
  */
 export function declarationValueBindings(
   sourceFile: ts.SourceFile,
