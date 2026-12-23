@@ -182,7 +182,7 @@ if (oracleProblems.length > 0) {
 try {
   const { decodePreparedIrProgram, digestEncodedPreparedIrProgram, encodePreparedIrProgram } =
     await import("../src/ir/prepared-program/program-codec.ts");
-  const { emittedStartupAdapterIndex, emittedSupportFunctionReceipts } =
+  const { emittedModuleBoundary, emittedSupportFunctionReceipts } =
     await import("../src/ir/prepared-program/program-consumer.ts");
 
   const text = readFileSync(encodedPath, "utf8");
@@ -204,15 +204,20 @@ try {
       const rows = await compareExportsAsync(run.exports, oracle.calls);
       const receipts = run.emitted.emittedUnitIds;
       const projection = run.accepted.runtime.prepared.functions.map((fn) => fn.unitId);
-      const adapterIndex = emittedStartupAdapterIndex(run.emitted);
+      // (#8016) The boundary's functions (start-up, entries, `__module_closed`) are one class beside support and units.
+      const boundary = emittedModuleBoundary(run.emitted);
+      const boundaryIndices = new Set(boundary?.functions);
       const supportReceipts = emittedSupportFunctionReceipts(run.emitted);
       const supportIndices = new Set(supportReceipts.map((receipt) => receipt.index));
-      if (supportIndices.size !== supportReceipts.length || supportIndices.has(adapterIndex))
+      if (
+        supportIndices.size !== supportReceipts.length ||
+        [...boundaryIndices].some((index) => supportIndices.has(index))
+      )
         fail(`${key}: duplicate or overlapping physical support receipts`);
       const importedFunctions = run.emitted.module.imports.filter((entry) => entry.desc.kind === "func").length;
       const ownedFunctions = run.emitted.module.functions.filter(
         (_, position) =>
-          importedFunctions + position !== adapterIndex && !supportIndices.has(importedFunctions + position),
+          !boundaryIndices.has(importedFunctions + position) && !supportIndices.has(importedFunctions + position),
       ).length;
       report.targets[key] = {
         kind: "ran",
@@ -220,7 +225,8 @@ try {
         emittedUnits: receipts.length,
         projectionUnits: projection.length,
         moduleFunctions: run.emitted.module.functions.length,
-        startupAdapterIndex: adapterIndex,
+        startupAdapterIndex: boundary?.startup,
+        boundaryFunctions: boundary?.functions ?? [],
         supportFunctions: supportReceipts,
         moduleExports: run.emitted.module.exports.length,
         rows,

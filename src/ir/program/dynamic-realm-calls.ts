@@ -261,8 +261,8 @@ export function namedKey(b: Pick<ChainBuilders, "fresh" | "text">, name: string)
 
 /**
  * OrdinaryObjectCreate(%Object.prototype%) into `result`, then CreateDataProperty of each of `properties` in order:
- * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`. (#8686) With `create-null`, an
- * object whose properties nothing inherited joins: a property descriptor.
+ * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`. (#8686, #8690) With
+ * `create-null`, an object whose properties nothing inherited joins: a property descriptor.
  */
 export function dataObject(
   b: Pick<ChainBuilders, "fresh" | "text">,
