@@ -4,7 +4,7 @@ title: "Object.assign on the Prepared path"
 status: done
 completed: 2026-12-22
 created: 2026-12-21
-updated: 2026-12-22
+updated: 2026-12-23
 priority: medium
 horizon: s
 feasibility: medium
@@ -108,3 +108,14 @@ the census); the 205 computed-key files 136 as before; `built-ins/Object/assign`
   program that only holds `Object.assign` as a value, such as the guarded polyfill, grows from 53,277 to 150,118,
   because the call through a value holds the whole walk. #8355 (one function per program) is the remedy.
 - **Gap:** an `arguments` source in a program without a Symbol traps without a name (#8354), as for spread and rest.
+
+### Merge with main, 2026-12-23
+
+- `arrayRest` is main's `iterationArray` (its shared collector for a rest and a spread); the loop this branch had written
+  out in its place is gone.
+- The three operations of `Object.keys` and its siblings that main moved onto a String object (#8399) are main's;
+  `Object.assign` keeps its own walk.
+- `tests/native-intrinsic-selector-order.test.ts` pins the selectors up to the second `%Object%` only. New rows go after
+  it, next to their family, which the first version's pin over the whole list forbade.
+- `tests/issue-7354-m-refusals.test.ts`: its row expected `Object.assign` to be refused at compile time. Main had already
+  turned that into a run-time abort of a static the realm cannot call; the row now asks it of `Object.fromEntries`.
