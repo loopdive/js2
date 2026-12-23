@@ -10,11 +10,11 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BIGINT_ARITHMETIC, type BigIntArithmetic } from "../../shared/contracts/bigint-arithmetic.js";
 import type { NumericOperator } from "../../shared/contracts/dynamic-operator-helpers.js";
-import { NUMERIC_OPERATORS } from "../../shared/contracts/dynamic-operator-helpers.js";
+import { IR_DYN_NEGATE_FN, NUMERIC_OPERATORS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { SYMBOL_CONVERSION } from "./dynamic-symbol.js";
 import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
-import type { Arm, ChainBuilders, conversionBuilders } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders, conversionBuilders, OperatorExpansion } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
 
@@ -39,10 +39,6 @@ const numberOf = (
     result,
     b.kinds.kindsOf(value).filter((kind) => !besides.includes(kind)),
   );
-
-/** The numeric operator the front-end helper `symbol` stands for, if it is one. */
-export const numericOfHelper = (symbol: string): NumericOperator | undefined =>
-  Object.values(NUMERIC_OPERATORS).find((operator) => operator.helper === symbol);
 
 /** `left <operation> right` of two BigInts into `result`. */
 function arithmetic(b: ChainBuilders, operation: BigIntArithmetic, [left, right]: Pair, result: IrValueId): IrInstr[] {
@@ -221,5 +217,13 @@ export function numericOperatorBuilders(builders: ChainBuilders, conversions: Re
     };
     return [...instrs, ...choose(builders, big, ofBigInt, ofNumber, result, CARRIER)];
   };
-  return { binary, negate };
+  const expansions = new Map<string, OperatorExpansion>([
+    ...Object.values(NUMERIC_OPERATORS).map((operator): [string, OperatorExpansion] => [
+      operator.helper,
+      (instr) => binary(instr, operator, [instr.args[0]!, instr.args[1]!], instr.result!),
+    ]),
+    [IR_DYN_NEGATE_FN, (instr) => negate(instr, instr.args[0]!, instr.result!)],
+  ]);
+  /** The expansion of the front-end helper `symbol`, if it is a numeric operator's. */
+  return { expansionOf: (symbol: string) => expansions.get(symbol) };
 }

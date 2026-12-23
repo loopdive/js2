@@ -41,9 +41,9 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { typeofComparisons } from "./typeof-comparisons.js";
-import { IR_DYN_ADD_FN, IR_DYN_NEGATE_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
-import { comparisonBuilders, relationalOfHelper } from "./dynamic-comparisons.js";
-import { numericOfHelper, numericOperatorBuilders } from "./dynamic-numeric-operators.js";
+import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
+import { comparisonBuilders } from "./dynamic-comparisons.js";
+import { numericOperatorBuilders } from "./dynamic-numeric-operators.js";
 import {
   IR_DYN_DELETE_SLOPPY_HELPER,
   IR_DYN_DELETE_STRICT_HELPER,
@@ -69,6 +69,9 @@ import {
   dynamicInstanceOf,
 } from "./dynamic-function-operations.js";
 import {
+  dynamicCopySource,
+  dynamicEvaluatedKey,
+  dynamicCopySourceKeys,
   dynamicHasProperty,
   dynamicWithBinding,
   dynamicObjectStatic,
@@ -78,7 +81,12 @@ import {
 } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
 import { sharedArrayToLocaleString, sharedArrayToString } from "./dynamic-array-join.js";
-import { ARRAY_TO_LOCALE_STRING_HELPER, ARRAY_TO_STRING_HELPER } from "./to-primitive-variants.js";
+import { dynamicJsonStringify, sharedJsonSerialize } from "./dynamic-json-stringify.js";
+import {
+  ARRAY_TO_LOCALE_STRING_HELPER,
+  ARRAY_TO_STRING_HELPER,
+  JSON_SERIALIZE_HELPER,
+} from "./to-primitive-variants.js";
 import {
   IR_DYN_FOR_OF_ARRAY,
   IR_DYN_ITERATOR_CLOSE,
@@ -108,13 +116,20 @@ import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buff
 import { bigintLiteral } from "./dynamic-bigint.js";
 import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
+import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
 import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic-class-heritage.js";
+import { argumentArrayCall } from "./dynamic-array-like.js";
 import {
+  ARGUMENT_ARRAY_HELPER,
   BIGINT_LITERAL_HELPER,
   CLASS_HERITAGE_HELPER,
+  LITERAL_PROTOTYPE_HELPER,
   DERIVED_RESULT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
+  COPY_SOURCE_HELPER,
+  EVALUATED_KEY_HELPER,
+  COPY_SOURCE_KEYS_HELPER,
   SUPER_CONSTRUCT_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
@@ -230,13 +245,19 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
+  [COPY_SOURCE_HELPER, dynamicCopySource],
+  [EVALUATED_KEY_HELPER, dynamicEvaluatedKey],
+  [COPY_SOURCE_KEYS_HELPER, dynamicCopySourceKeys],
   [BIGINT_LITERAL_HELPER, bigintLiteral],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
+  [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
   [DERIVED_RESULT_HELPER, derivedResult],
+  [ARGUMENT_ARRAY_HELPER, argumentArrayCall],
   [ARRAY_TO_STRING_HELPER, sharedArrayToString],
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
+  [JSON_SERIALIZE_HELPER, sharedJsonSerialize],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
 ]);
 
@@ -472,6 +493,9 @@ export function legalizeDynamicValues(
       // (#7354 M1, B-tag) `Object.prototype.toString.call(v)`, which from-ast intercepts (`dynamic-object-tag.ts`).
       case "dyn.object_tag":
         return dynamicObjectTag(objectStatics, program, instr);
+      // (#8363) One-argument `JSON.stringify(v)`, which from-ast intercepts (`dynamic-json-stringify.ts`).
+      case "dyn.json_stringify":
+        return dynamicJsonStringify(objectStatics, instr);
       case "string.const":
         return typeofs.consumed.has(instr.result!) ? [] : [instr];
       case "dyn.undefined":
@@ -525,13 +549,8 @@ export function legalizeDynamicValues(
         if (instr.target.binding.kind === "runtime" && instr.target.binding.symbol === IR_DYN_ADD_FN)
           return addition(instr, instr.args, instr.result!);
         const symbol = instr.target.binding.kind === "runtime" ? instr.target.binding.symbol : undefined;
-        const relational = symbol === undefined ? undefined : relationalOfHelper(symbol);
-        if (relational !== undefined)
-          return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);
-        const numeric = symbol === undefined ? undefined : numericOfHelper(symbol);
-        if (numeric !== undefined)
-          return numerics.binary(instr, numeric, [instr.args[0]!, instr.args[1]!], instr.result!);
-        if (symbol === IR_DYN_NEGATE_FN) return numerics.negate(instr, instr.args[0]!, instr.result!);
+        const operator = symbol && (comparisons.expansionOf(symbol) ?? numerics.expansionOf(symbol));
+        if (operator) return operator(instr);
         if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
         const helper = symbol === undefined ? undefined : HELPER_ALGORITHMS.get(symbol);
@@ -567,7 +586,8 @@ export function legalizeDynamicValues(
       case "coerce.to_externref": {
         const target = instr.resultType;
         const toCarrier = target?.kind === "dynamic" || (target?.kind === "val" && target.val.kind === "externref");
-        return !toCarrier || carrierKindOf(instr.value, types, definitions) !== undefined
+        // (#8348) A frame's view of a cell or a closure is no value of the language, so no kind admits it.
+        return !toCarrier || instr.frameView || carrierKindOf(instr.value, types, definitions) !== undefined
           ? [instr]
           : gap(`coerce.to_externref of ${unadmittedValue(instr.value, types, definitions)}`);
       }

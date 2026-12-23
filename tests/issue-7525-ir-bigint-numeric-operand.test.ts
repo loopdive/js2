@@ -120,8 +120,12 @@ describe("#7525 — the Prepared path refuses the same operators by name", () =>
     }) as Test262CompileOptions;
 
   it.each([
+    [
+      "binary **",
+      'function f(t, u) { if (typeof t === "bigint" && typeof u === "bigint") return typeof (t ** u); return "o"; }',
+    ],
     ["++", 'function f(t) { if (typeof t === "bigint") { t++; return typeof t; } return "o"; }'],
-    ...["*=", "+=", "-=", "<<="].map(
+    ...["*=", "**=", "+=", "-=", "<<="].map(
       (op) =>
         [
           `${op}`,
