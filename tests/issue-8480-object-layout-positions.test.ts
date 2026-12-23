@@ -17,8 +17,8 @@ import { derivedConstructorPrototype } from "../src/runtime/wasmgc/values/builti
 import { buildPrimitiveWrapperDataDefinition } from "../src/runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { buildLinkConstructorHeritageDefinition } from "../src/runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildStringOwnKeysDefinition } from "../src/runtime/wasmgc/values/string-own-keys-body.js";
-import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { FieldDef } from "../src/wasm/model/module-records.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 
