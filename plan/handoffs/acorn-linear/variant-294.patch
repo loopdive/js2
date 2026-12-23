@@ -1,0 +1,248 @@
+diff --git a/src/backend/linear/argument-flow.ts b/src/backend/linear/argument-flow.ts
+--- a/src/backend/linear/argument-flow.ts
++++ b/src/backend/linear/argument-flow.ts
+@@ -9,6 +9,19 @@
+ // A missing row is bottom (no reachable caller yet). Each reachable edge can
+ // only widen the row. Host and indirect edges supply no extra information.
+ export function argumentFacts(program: PhysicalModuleStorage<NeutralInstr>, module: FunctionModule) {
++  // Every round starts at the real entry points. A result may only
++  // participate in argument inference once it was proved on all exits in
++  // the previous, more general program. Cycles cannot seed themselves.
++  const returned=new Map<number,Known>();
++  for (;;) {
++    let changed=false;
++    const pass=propagate(program,module,returned,()=>{changed=true;});
++    if(!changed)return pass;
++  }
++}
++
++function propagate(program:PhysicalModuleStorage<NeutralInstr>,module:FunctionModule,
++    returned: Map<number,Known>, refined:()=>void) {
+   const {types} = module;
+   const facts = new Map<number, Known[]>();
+   const pending = new Set<number>();
+@@ -56,13 +69,12 @@
+     visits++;
+     lowerFunction(module,{
+       signature:types.signature(fn.typeIdx),locals:fn.locals,body:fn.body,
+-      incoming:facts.get(index)!.slice(),onCall:enqueue,exported:false
++      incoming:facts.get(index)!.slice(),returned,onCall:enqueue,exported:false
+     });
+   }
+   console.log("argument flow",facts.size,visits,"typed",Array.from(facts.values()).flat().filter(f=>f.type!==undefined).length);
+   // Begin with no return evidence. Narrow only from grounded normal exits.
+   // A recursive cycle without a grounded result never creates a proof.
+-  const returned=new Map<number,Known>();
+   const callers=program.functions.map(()=>new Set<number>());
+   for(const index of facts.keys()) {
+     const fn=program.functions[index]!;
+@@ -84,9 +96,14 @@
+         const old=returned.get(index);
+         if(!result.nonNull && result.type===undefined)return;
+         if(old?.type===result.type && !!old?.nonNull===!!result.nonNull)return;
+-        if(old?.nonNull && !result.nonNull)throw Error("weaker non-null proof");
+-        if(old?.type!==undefined && old.type!==result.type && (result.type===undefined || old.type<0 || result.type<0 || !types.isSubtype(result.type,old.type)))throw Error("weaker return proof");
+-        returned.set(index,result);
++        // A more precise input may change which local simplifications
++        // fire. Retain the old proof whenever the new walk loses detail.
++        const type=old?.type===undefined ? result.type :
++          result.type!==undefined && result.type>=0 &&
++          ((old.type>=0 && types.isSubtype(result.type,old.type) && !types.isSubtype(old.type,result.type))) ? result.type : old.type;
++        const nonNull=!!(result.nonNull || old?.nonNull);
++        if(type===old?.type && nonNull===!!old?.nonNull)return;
++        returned.set(index,{type,nonNull});refined();
+         for(const caller of callers[index]!)pending.add(caller);
+       }
+     });
+diff --git a/src/backend/linear/function-lowering.ts b/src/backend/linear/function-lowering.ts
+--- a/src/backend/linear/function-lowering.ts
++++ b/src/backend/linear/function-lowering.ts
+@@ -47,6 +47,7 @@
+   readonly returned?: ReadonlyMap<number,Known>;
+   readonly collect?: (result:Known)=>void;
+   readonly incoming?: readonly Known[];
++  readonly specialize?: (index:number,params:Known[])=>number;
+   readonly onCall?: (index:number,params:Known[])=>void;
+   readonly signature: FuncTypeDef;
+   readonly locals: readonly LocalDef[];
+@@ -346,11 +347,13 @@
+       }
+       case "call": {
+         const { index, signature } = this.#module.callee(instr.funcIdx);
+-        if (this.#fn.onCall) {
++        let target=index;
++        if (this.#fn.onCall || this.#fn.specialize) {
+           const inputs=[...signature.params].reverse().map(t=>this.#objects.popAs(stack,t).known).reverse();
+-          this.#fn.onCall(index,inputs);
++          this.#fn.onCall?.(index,inputs);
++          target=this.#fn.specialize?.(index,inputs)??index;
+         } else this.#popAll(stack, signature.params);
+-        stack.emit([call(index)]);
++        stack.emit([call(target)]);
+         const type = this.#module.allocation(index);
+         if (type !== undefined) stack.push(signature.results[0]!, { known: { type, nonNull: true } });
+         else if(signature.results.length===1 && this.#fn.returned?.has(index))stack.push(signature.results[0]!,{known:this.#fn.returned.get(index)!});
+@@ -441,12 +444,14 @@
+         break;
+       case "return_call": {
+         const { index, signature } = this.#module.callee(instr.funcIdx);
+-        if (this.#fn.onCall) {
++        let target=index;
++        if (this.#fn.onCall || this.#fn.specialize) {
+           const inputs=[...signature.params].reverse().map(t=>this.#objects.popAs(stack,t).known).reverse();
+-          this.#fn.onCall(index,inputs);
++          this.#fn.onCall?.(index,inputs);
++          target=this.#fn.specialize?.(index,inputs)??index;
+         } else this.#popAll(stack, signature.params);
+         if(signature.results.length===1)this.#labels[0]!.values.push(this.#fn.returned?.get(index)??{});
+-        stack.emit([{ op: "return_call", funcIdx: index }]);
++        stack.emit([{ op: "return_call", funcIdx: target }]);
+         return false;
+       }
+       case "throw":
+diff --git a/src/backend/linear/module-lowering.ts b/src/backend/linear/module-lowering.ts
+--- a/src/backend/linear/module-lowering.ts
++++ b/src/backend/linear/module-lowering.ts
+@@ -1,3 +1,5 @@
++import type {Known} from "./local-facts.js";
++import {walkChildren} from "../../wasm/model/instruction-walk.js";
+ import {adjacentChildren} from "./adjacent-children.js";
+ import {RelativeCells,trainRelative} from "./relative-cells.js";
+ import {argumentFacts} from "./argument-flow.js";
+@@ -157,16 +159,71 @@
+       this.layouts.adjacent.set(t,layout);
+       console.log("linear adjacency",t,layout);
+     }
++    // A private variant keeps the ordinary calling convention. Only
++    // calls which prove its input facts may branch to it. Never change
++    // the table, exported entry points, or generic recursive calls.
++    const constants=new Set<number>();
++    for(const global of this.#program.globals){
++      const o=global.init.at(-1);
++      if(!global.mutable&&o?.op==="record.new")constants.add(o.type);
++    }
++    for(const fn of functions)walkInstructionDag(fn.body,o=>{if(o.op==="record.new")constants.delete(o.type)});
++    const candidates=functions.map(fn=>{
++      const arity=this.types.signature(fn.typeIdx).params.length;
++      const used=new Set<number>();
++      const lists=new Set([fn.body]);
++      let size=0;
++      for(const ops of lists)for(const [i,o] of ops.entries()){
++        size++;
++        if(o.op==="local.get" && o.index<arity && ops[i+1]?.op==="object.is")used.add(o.index);
++        walkChildren(o,child=>lists.add(child));
++      }
++      return {used,size};
++    });
++    let budget=functions.reduce((n,_,i)=>n+candidates[i]!.size,0)*0.07;
++    const versions=new Map<string,{index:number;target:number;args:Known[]}>();
++    const specialize=(target:number,inputs:Known[])=>{
++      const general=incoming.facts.get(target),fn=functions[target]!;
++      const {used,size}=candidates[target]!;
++      if(!general||!used.size||exported.has(target)||fn.exported||!this.types.privateTags)return target;
++      const args=general.slice(),keys=[];
++      for(const i of used){
++        const {type,nonNull}=inputs[i]!,old=general[i]!;
++        if(type===undefined||type<0||!nonNull||old.type===type&&old.nonNull)continue;
++        if(!this.types.primitive(type) && !constants.has(type))continue;
++        if(old.type!==undefined&&old.type>=0&&!this.types.isSubtype(type,old.type))continue;
++        args[i]={type,nonNull:true};
++        keys.push(i+"_"+type);
++      }
++      if(!keys.length)return target;
++      const key=target+"_"+keys.join("_");
++      const prior=versions.get(key);
++      if(prior)return prior.index;
++      if(size>budget || versions.size>=80)return target;
++      budget-=size;
++      const index=functions.length+this.#added.length;
++      this.#added.push(this.#function(fn.name+"__typed_"+keys.join("_"),this.types.signature(fn.typeIdx),[],[]));
++      versions.set(key,{index,target,args});
++      return index;
++    };
+     const lowered = functions.map((fn, index) => {
+       const signature = this.types.signature(fn.typeIdx);
+       const { locals, body } = lowerFunction(this, {
+         signature,
+         locals: fn.locals,
+         body: fn.body,
+-        incoming:incoming.facts.get(index),returned:incoming.returned,exported: exported.has(index),
++        incoming:incoming.facts.get(index),returned:incoming.returned,exported: exported.has(index),specialize,
+       });
+       return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
+     });
++    for(const {index,target,args} of versions.values()){
++      const fn=functions[target]!,signature=this.types.signature(fn.typeIdx);
++      const {locals,body}=lowerFunction(this,{signature,locals:fn.locals,body:fn.body,
++          incoming:args,returned:incoming.returned,exported:false,specialize});
++      const at=index-functions.length;
++      this.#added[at]=this.#function(this.#added[at]!.name,signature,locals,body);
++    }
++    console.log("typed entries",versions.size,Array.from(versions.values(),v=>this.#added[v.index-functions.length]!.name).join(" "));
+     console.log("field reads reused",reuse.hits,reuse.saved);
+     const roots = this.#globals.filter(({ mutable }) => mutable);
+     const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry.desc, roots) }));
+diff --git a/tests/result-arguments293.test.ts b/tests/result-arguments293.test.ts
+new file mode 100644
+--- /dev/null
++++ b/tests/result-arguments293.test.ts
+@@ -0,0 +1,59 @@
++// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
++import {it,expect} from "vitest";
++import {lower,instantiate,I32,constant as n,INPUT,type Backend} from "./helpers/scan-neutral.js";
++import type {NeutralInstr as Op} from "../src/wasm/model/neutral-instructions.js";
++import {emitBinary} from "../src/emit/binary.js";
++import {buildBoxBooleanType} from "../src/runtime/wasmgc/values/primitive-layouts.js";
++
++function graph(backend:Backend) {
++ const mod=lower(backend,tx=>{
++  const bool=tx.reserveType("b",buildBoxBooleanType()).typeIndex;
++  const eq={kind:"eqref"} as const;
++  const make=tx.reserveFunction("make","make",{params:[I32],results:[eq]});
++  const pass=tx.reserveFunction("pass","pass",{params:[eq],results:[eq]});
++  const cycle=tx.reserveFunction("cycle","cycle",{params:[eq,I32],results:[eq]});
++  const check=tx.reserveFunction("check","check",{params:[eq],results:[I32]});
++  const general=tx.reserveFunction("general","general",{params:[eq],results:[I32]});
++  const api=["direct","wide","indirect","loop","wrong"].map(name=>tx.reserveFunction(name,name,{params:[I32],results:[I32]}));
++  const call=(f:typeof make):Op=>({op:"call",funcIdx:f.handle});
++  const boxed=(v:number):Op[]=>[n(v),{op:"record.new",type:bool}];
++  const test:Op={op:"object.is",type:bool};
++  const get=(index:number):Op=>({op:"local.get",index});
++  const other:Op[]=[n(12),{op:"integer.box"}];
++  tx.freezeReservations();
++  tx.declareFunctionReference(general);
++  tx.fillFunction(make,{locals:[],body:[INPUT,{op:"if",blockType:{kind:"val",type:eq},then:boxed(1),else:boxed(0)}]});
++  tx.fillFunction(pass,{locals:[],body:[INPUT]});
++  tx.fillFunction(cycle,{locals:[],body:[get(1),{op:"if",blockType:{kind:"val",type:eq},then:[INPUT,get(1),n(1),{op:"i32.sub"},call(cycle)],else:[INPUT]}]});
++  for(const f of [check,general])tx.fillFunction(f,{locals:[],body:[INPUT,test]});
++  const through:Op[]=[INPUT,call(make),call(pass)];
++  const bodies:Op[][]=[
++    [...through,call(check)],
++    [...through,call(general)],
++    [...other,{op:"function.value",function:general.handle},{op:"function.call",type:general.object.typeIdx}],
++    [...through,INPUT,call(cycle),call(general)],
++    [...other,call(general)]
++  ];
++  api.forEach((f,i)=>{tx.fillFunction(f,{locals:[],body:bodies[i]!});tx.defineExport("out"+i,f.object.name,f)});
++ });
++ return {mod,e:instantiate(emitBinary(mod))};
++}
++it.each(["linear","wasmgc"] as const)("preserves mixed, recursive and indirect inputs on %s",backend=>{
++ const {e}=graph(backend);
++ for(const i of [0,1,5,50]){
++  expect(e.direct!(i)).toBe(1);expect(e.wide!(i)).toBe(1);
++  expect(e.indirect!(i)).toBe(0);expect(e.wrong!(i)).toBe(0);expect(e.loop!(i)).toBe(1);
++ }
++});
++it("propagates a returned Boolean through an identity call into a later argument",()=>{
++ const {mod}=graph("linear");
++ const check=mod.functions.find(f=>f.name==="check")!;
++ expect(check.body.at(-1)).toEqual({op:"i32.const",value:1});
++ expect(mod.functions.find(f=>f.name==="general")!.body.at(-1)).not.toEqual({op:"i32.const",value:1});
++});
++it("keeps the proven direct edge separate from the public predicate",()=>{
++ const {mod}=graph("linear");
++ const version=mod.functions.find(f=>f.name.startsWith("general__typed_"));
++ expect(version?.body.at(-1)).toEqual({op:"i32.const",value:1});
++ expect(mod.functions.find(f=>f.name==="wide")!.body).toContainEqual({op:"call",funcIdx:mod.functions.indexOf(version!)});
++});

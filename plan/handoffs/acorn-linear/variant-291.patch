@@ -1,0 +1,130 @@
+diff --git a/src/backend/linear/function-lowering.ts b/src/backend/linear/function-lowering.ts
+--- a/src/backend/linear/function-lowering.ts
++++ b/src/backend/linear/function-lowering.ts
+@@ -1,3 +1,4 @@
++import {matchKeyGroup} from "./key-group.js";
+ import {delimiterPrefix} from "./delimiter.js";
+ import {scan} from "./scan.js";
+ // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+@@ -128,6 +129,28 @@
+     const stack = new OperandStack();
+     for (let i=0;i<body.length;i++) {
+       const instr=body[i]!,next=body[i+1];
++      if(instr.op==="local.get" && next?.op==="local.get"){
++        const group=matchKeyGroup(this.#module,this.#locals,body,i);
++        if(group){
++          for(const prefix of group.prefix)this.#instruction(prefix,stack);
++          stack.pop();
++          const keys=this.#locals.push({kind:"v128"})-1;
++          const matches=this.#locals.push({kind:"v128"})-1;
++          stack.emit([{op:"v128.load",align:2,offset:group.offset},set(keys),get(keys),get(instr.index),
++                      op("i32x4.splat"),op("i32x4.eq"),set(matches)]);
++          for(const [lane,hit] of group.hits.entries()){
++            // Preserve each tee at its original point, including early exits.
++            stack.emit([get(keys),{op:"i32x4.extract_lane",lane}]);
++            stack.push(group.keyType);
++            this.#instruction({op:"local.set",index:hit.saved},stack);
++            stack.emit([get(matches),{op:"i32x4.extract_lane",lane}]);
++            stack.push(I32);
++            this.#instruction(hit.branch,stack);
++          }
++          i=group.end-1;
++          continue;
++        }
++      }
+       const relative=this.#module.layouts.relative;
+       if(instr.op==="local.get" && relative?.matches(body,i)){
+         const t=this.#locals[instr.index]!;
+diff --git a/src/backend/linear/key-group.ts b/src/backend/linear/key-group.ts
+new file mode 100644
+--- /dev/null
++++ b/src/backend/linear/key-group.ts
+@@ -0,0 +1,50 @@
++// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
++import type { FunctionModule } from "./function-lowering.js";
++import type { ValType } from "../../wasm/model/instructions.js";
++import type { NeutralInstr as Op } from "../../wasm/model/neutral-instructions.js";
++import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
++
++// Four adjacent immutable address fields on the same record. A matching arm
++// exits the group. No speculative descriptor, payload or prototype reads.
++export function matchKeyGroup(mod:FunctionModule,locals:ValType[],a:readonly Op[],i:number) {
++  const key=a[i],base=a[i+1];
++  if(key?.op!=="local.get"||base?.op!=="local.get")return;
++  const keyType=locals[key.index]!;
++  if(keyType.kind!=="ref_null" || keyType.typeIdx<0 || mod.types.isValue(keyType))return;
++  const link=a[i+2],keep=a[i+3];
++  let shape=base.index,j=i+2;
++  if(link?.op==="record.get" && keep?.op==="local.tee"){
++    const ref=mod.types.record(link.type).fields[link.field]!.type;
++    if(ref.kind!=="ref"||mod.types.isValue(ref)||keep.index===key.index)return;
++    shape=keep.index;j+=2;
++  }
++  if(j===i+2 && a[j]?.op==="object.non_null")j++;
++  const owner=locals[shape]!,first=a[j];
++  if(first?.op!=="record.get" || (owner.kind!=="ref_null"&&owner.kind!=="ref") ||
++     owner.typeIdx!==first.type || mod.types.isValue(owner))return;
++  if(j===i+2 && owner.kind!=="ref")return;
++  const fields=mod.layouts.record(first.type).fields, offset=fields[first.field]!.offset;
++  if(offset<0 || mod.layouts.adjacent.has(first.type))return;
++  const prefix=a.slice(i+1,j),hits=[];
++  for(let lane=0;lane<4;lane++){
++    if(lane){
++      const k=a[j++],s=a[j++];
++      if(k?.op!=="local.get"||k.index!==key.index||s?.op!=="local.get"||s.index!==shape)return;
++      if(a[j]?.op==="object.non_null")j++;
++    }
++    const field=a[j++],save=a[j++],equal=a[j++],branch=a[j++];
++    if(field?.op!=="record.get"||field.type!==first.type||field.field!==first.field+lane ||
++       save?.op!=="local.tee"||save.index===key.index||save.index===shape||equal?.op!=="object.same"||
++       branch?.op!=="if" ||branch.blockType.kind!=="empty"||branch.else?.length)return;
++    const def=mod.types.record(first.type).fields[field.field]!,physical=fields[field.field]!,dest=locals[save.index]!;
++    if(def.mutable || def.type.kind!=="ref_null" ||def.type.typeIdx!==keyType.typeIdx||
++       dest.kind!=="ref_null"||dest.typeIdx!==keyType.typeIdx||physical.storage!=="i32"||physical.offset!==offset+4*lane)return;
++    const exit=branch.then.at(-1);
++    if(exit?.op!=="br"||exit.depth<1)return;
++    let unsafe=false;
++    walkInstructionDag(branch.then.slice(0,-1),o=>{if(o.op.startsWith("br")||o.op==="try_table")unsafe=true});
++    if(unsafe)return;
++    hits.push({saved:save.index,branch});
++  }
++  return {prefix,keyType,hits,offset,end:j};
++}
+diff --git a/tests/key290.test.ts b/tests/key290.test.ts
+new file mode 100644
+--- /dev/null
++++ b/tests/key290.test.ts
+@@ -0,0 +1,33 @@
++import {it,expect} from "vitest";
++import {lower, instantiate, I32, INPUT, constant as n, nullable, outcome, type Backend} from "./helpers/scan-neutral.js";
++import type {NeutralInstr as Op} from "../src/wasm/model/neutral-instructions.js";
++import {emitBinary} from "../src/emit/binary.js";
++function build(mode:string,backend:Backend) {
++ const mod=lower(backend,tx=>{
++  const key=tx.reserveType("key",{kind:"struct",name:"key",fields:[{name:"x",type:I32,mutable:false}],superTypeIdx:-1}).typeIndex;
++  const shape=tx.reserveType("shape",{kind:"struct",name:"shape",fields:Array.from({length:4},(_,i)=>({name:"k"+i,type:nullable(key),mutable:mode==="mutable"})),superTypeIdx:-1}).typeIndex;
++  const owner=tx.reserveType("owner",{kind:"struct",name:"owner",superTypeIdx:-1,fields:[{name:"s",type:{kind:"ref",typeIdx:shape},mutable:true}]}).typeIndex;
++  const f=tx.reserveFunction("test","test",{params:[I32],results:[I32]});
++  tx.freezeReservations();tx.defineExport("exTest","test",f);
++  const get=(index:number):Op=>({op:"local.get",index}),set=(index:number):Op=>({op:"local.set",index});
++  const args:Op[]=[],probes:Op[]=[];
++  for(let i=0;i<4;i++){
++    args.push(INPUT,n(i),{op:"i32.eq"},{op:"if",blockType:{kind:"val",type:nullable(key)},then:[get(1)],else:mode==="duplicates"?[get(1)]:[{op:"object.null",type:key}]});
++    probes.push(get(1),get(2),{op:"record.get",type:owner,field:0},{op:"record.get",type:shape,field:mode==="reverse"?3-i:i},{op:"local.tee",index:i+3},{op:"object.same"},{op:"if",blockType:{kind:"empty"},then:[n(i+1),{op:"br",depth:mode==="fallthrough"?0:1}].slice(mode==="fallthrough"?1:0) as Op[]});
++  }
++  tx.fillFunction(f,{locals:[key,owner,key,key,key,key].map((t,i)=>({name:"l"+i,type:nullable(t)})),body:[
++   n(19),{op:"record.new",type:key},set(1),
++   ...args,{op:"record.new",type:shape},{op:"record.new",type:owner},set(2),
++   {op:"block",blockType:{kind:"val",type:I32},body:[...probes,n(-1)]}
++  ]});
++ });
++ return {vector:JSON.stringify(mod.functions[0]!.body,(_,v)=>typeof v==="bigint"?String(v):v).includes("i32x4.eq"),e:instantiate(emitBinary(mod))};
++}
++it.each(["normal","duplicates","mutable","reverse","fallthrough"])("four key matching %s",mode=>{
++ const {e,vector}=build(mode,"linear"),gc=build(mode,"wasmgc").e;
++ expect(vector).toBe(["normal","duplicates"].includes(mode));
++ for(const k of [-1,0,1,2,3,4]) {
++  const x=outcome(()=>e.test(k));expect(x).toBe(outcome(()=>gc.test(k)));
++  expect(x).toBe(mode==="fallthrough"?-1:mode==="duplicates"?1:k<0||k>3?-1:mode==="reverse"?4-k:k+1);
++ }
++});

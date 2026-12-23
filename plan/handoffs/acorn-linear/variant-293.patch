@@ -1,0 +1,114 @@
+diff --git a/src/backend/linear/argument-flow.ts b/src/backend/linear/argument-flow.ts
+--- a/src/backend/linear/argument-flow.ts
++++ b/src/backend/linear/argument-flow.ts
+@@ -9,6 +9,19 @@
+ // A missing row is bottom (no reachable caller yet). Each reachable edge can
+ // only widen the row. Host and indirect edges supply no extra information.
+ export function argumentFacts(program: PhysicalModuleStorage<NeutralInstr>, module: FunctionModule) {
++  // Every round starts at the real entry points. A result may only
++  // participate in argument inference once it was proved on all exits in
++  // the previous, more general program. Cycles cannot seed themselves.
++  const returned=new Map<number,Known>();
++  for (;;) {
++    let changed=false;
++    const pass=propagate(program,module,returned,()=>{changed=true;});
++    if(!changed)return pass;
++  }
++}
++
++function propagate(program:PhysicalModuleStorage<NeutralInstr>,module:FunctionModule,
++    returned: Map<number,Known>, refined:()=>void) {
+   const {types} = module;
+   const facts = new Map<number, Known[]>();
+   const pending = new Set<number>();
+@@ -56,13 +69,12 @@
+     visits++;
+     lowerFunction(module,{
+       signature:types.signature(fn.typeIdx),locals:fn.locals,body:fn.body,
+-      incoming:facts.get(index)!.slice(),onCall:enqueue,exported:false
++      incoming:facts.get(index)!.slice(),returned,onCall:enqueue,exported:false
+     });
+   }
+   console.log("argument flow",facts.size,visits,"typed",Array.from(facts.values()).flat().filter(f=>f.type!==undefined).length);
+   // Begin with no return evidence. Narrow only from grounded normal exits.
+   // A recursive cycle without a grounded result never creates a proof.
+-  const returned=new Map<number,Known>();
+   const callers=program.functions.map(()=>new Set<number>());
+   for(const index of facts.keys()) {
+     const fn=program.functions[index]!;
+@@ -84,9 +96,14 @@
+         const old=returned.get(index);
+         if(!result.nonNull && result.type===undefined)return;
+         if(old?.type===result.type && !!old?.nonNull===!!result.nonNull)return;
+-        if(old?.nonNull && !result.nonNull)throw Error("weaker non-null proof");
+-        if(old?.type!==undefined && old.type!==result.type && (result.type===undefined || old.type<0 || result.type<0 || !types.isSubtype(result.type,old.type)))throw Error("weaker return proof");
+-        returned.set(index,result);
++        // A more precise input may change which local simplifications
++        // fire. Retain the old proof whenever the new walk loses detail.
++        const type=old?.type===undefined ? result.type :
++          result.type!==undefined && result.type>=0 &&
++          ((old.type>=0 && types.isSubtype(result.type,old.type) && !types.isSubtype(old.type,result.type))) ? result.type : old.type;
++        const nonNull=!!(result.nonNull || old?.nonNull);
++        if(type===old?.type && nonNull===!!old?.nonNull)return;
++        returned.set(index,{type,nonNull});refined();
+         for(const caller of callers[index]!)pending.add(caller);
+       }
+     });
+diff --git a/tests/result-arguments293.test.ts b/tests/result-arguments293.test.ts
+new file mode 100644
+--- /dev/null
++++ b/tests/result-arguments293.test.ts
+@@ -0,0 +1,53 @@
++// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
++import {it,expect} from "vitest";
++import {lower,instantiate,I32,constant as n,INPUT,type Backend} from "./helpers/scan-neutral.js";
++import type {NeutralInstr as Op} from "../src/wasm/model/neutral-instructions.js";
++import {emitBinary} from "../src/emit/binary.js";
++import {buildBoxBooleanType} from "../src/runtime/wasmgc/values/primitive-layouts.js";
++
++function graph(backend:Backend) {
++ const mod=lower(backend,tx=>{
++  const bool=tx.reserveType("b",buildBoxBooleanType()).typeIndex;
++  const eq={kind:"eqref"} as const;
++  const make=tx.reserveFunction("make","make",{params:[I32],results:[eq]});
++  const pass=tx.reserveFunction("pass","pass",{params:[eq],results:[eq]});
++  const cycle=tx.reserveFunction("cycle","cycle",{params:[eq,I32],results:[eq]});
++  const check=tx.reserveFunction("check","check",{params:[eq],results:[I32]});
++  const general=tx.reserveFunction("general","general",{params:[eq],results:[I32]});
++  const api=["direct","wide","indirect","loop","wrong"].map(name=>tx.reserveFunction(name,name,{params:[I32],results:[I32]}));
++  const call=(f:typeof make):Op=>({op:"call",funcIdx:f.handle});
++  const boxed=(v:number):Op[]=>[n(v),{op:"record.new",type:bool}];
++  const test:Op={op:"object.is",type:bool};
++  const get=(index:number):Op=>({op:"local.get",index});
++  const other:Op[]=[n(12),{op:"integer.box"}];
++  tx.freezeReservations();
++  tx.declareFunctionReference(general);
++  tx.fillFunction(make,{locals:[],body:[INPUT,{op:"if",blockType:{kind:"val",type:eq},then:boxed(1),else:boxed(0)}]});
++  tx.fillFunction(pass,{locals:[],body:[INPUT]});
++  tx.fillFunction(cycle,{locals:[],body:[get(1),{op:"if",blockType:{kind:"val",type:eq},then:[INPUT,get(1),n(1),{op:"i32.sub"},call(cycle)],else:[INPUT]}]});
++  for(const f of [check,general])tx.fillFunction(f,{locals:[],body:[INPUT,test]});
++  const through:Op[]=[INPUT,call(make),call(pass)];
++  const bodies:Op[][]=[
++    [...through,call(check)],
++    [...through,call(general)],
++    [...other,{op:"function.value",function:general.handle},{op:"function.call",type:general.object.typeIdx}],
++    [...through,INPUT,call(cycle),call(general)],
++    [...other,call(general)]
++  ];
++  api.forEach((f,i)=>{tx.fillFunction(f,{locals:[],body:bodies[i]!});tx.defineExport("out"+i,f.object.name,f)});
++ });
++ return {mod,e:instantiate(emitBinary(mod))};
++}
++it.each(["linear","wasmgc"] as const)("preserves mixed, recursive and indirect inputs on %s",backend=>{
++ const {e}=graph(backend);
++ for(const i of [0,1,5,50]){
++  expect(e.direct!(i)).toBe(1);expect(e.wide!(i)).toBe(1);
++  expect(e.indirect!(i)).toBe(0);expect(e.wrong!(i)).toBe(0);expect(e.loop!(i)).toBe(1);
++ }
++});
++it("propagates a returned Boolean through an identity call into a later argument",()=>{
++ const {mod}=graph("linear");
++ const check=mod.functions.find(f=>f.name==="check")!;
++ expect(check.body.at(-1)).toEqual({op:"i32.const",value:1});
++ expect(mod.functions.find(f=>f.name==="general")!.body.at(-1)).not.toEqual({op:"i32.const",value:1});
++});
