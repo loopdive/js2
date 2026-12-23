@@ -21,6 +21,7 @@ import {
   createNativeCombinatorElementShape,
 } from "../../../runtime/wasmgc/promise/delay-combinator-layouts.js";
 import {
+  CLOSURE_ROOT_KEY,
   declareNativeClosureResources,
   nativeClosureReservationInventory,
   type NativeClosureDeclarationPlan,
@@ -145,7 +146,7 @@ function checkedDeclarationInputs(
   same(
     declareNativePromiseResources(r.promiseRequirements, {
       argumentArrayKey: d.vectorArrayKey,
-      closureRootKey: d.closurePlan.rootKey,
+      closureRootKey: CLOSURE_ROOT_KEY,
       settleMetadataKey: metadata.typeKey,
     }),
     d.promisePlan,
@@ -159,7 +160,7 @@ function checkedDeclarationInputs(
   );
   if (!d.vectorCarrierKey || !d.vectorArrayKey || d.vectorCarrierKey === d.vectorArrayKey) fail("invalid vector keys");
   const base = {
-    closureRootKey: d.closurePlan.rootKey,
+    closureRootKey: CLOSURE_ROOT_KEY,
     settleMetadataKey: metadata.typeKey,
     promiseTypeKey: promise.key,
     vectorCarrierKey: d.vectorCarrierKey,
@@ -192,7 +193,7 @@ function checkedDeclarationInputs(
   if (step.kind !== "intern-signature") fail("wrong lifted step");
   same(
     step.signature,
-    { params: [{ kind: "ref", typeKey: d.closurePlan.rootKey }], results: [] },
+    { params: [{ kind: "ref", typeKey: CLOSURE_ROOT_KEY }], results: [] },
     "wrong lifted root signature",
   );
   return {
