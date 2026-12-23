@@ -295,3 +295,20 @@ log("proxy as prototype", function () {
   return [o[0], o[3], 3 in o, 0 in o, delete o[0], o[0]].join();
 });`,
 );
+
+agrees(
+  "entries by their index: an array, an array-like, a proxy and no object",
+  `${LOG}${SHOW}${KEYS}function traced(target) {
+  return new Proxy(target, { get: function (t, k) { trace += "g" + typeof k + String(k); return t[k]; } });
+}
+log("fromEntries", function () { var o = Object.fromEntries([["a", 1], { 0: "b", 1: 2 }, traced(["c", 3]), new String("de")]); return [keys(o), o.a, o.b, o.c, o.d].join(); });
+log("fromEntries of no object", function () { return Object.fromEntries([1]); });
+log("Map", function () { var m = new Map([["a", 1], traced(["c", 3])]); return [m.size, m.get("a"), m.get("c")].join(); });
+log("groupBy", function () { var g = Object.groupBy([1, 2, 3, 4], function (n, i) { return i % 2 ? "odd" : "even"; }); return g.even.join() + "|" + g.odd.join(); });
+log("match of an exec", function () {
+  var r = /b/g, left = 2;
+  r.exec = function () { return left-- ? traced(["m" + left]) : null; };
+  return r[Symbol.match]("abab").join();
+});
+log("matchAll", function () { var all = ""; for (var m of "abcb".matchAll(/b/g)) all += m[0] + m.index; return all; });`,
+);

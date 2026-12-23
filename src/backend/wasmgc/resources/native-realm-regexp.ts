@@ -116,12 +116,14 @@ export function reserveNativeRealmRegExpResources(
     readonly literals: ReturnType<typeof reserveNativeRegExpLiteralResources>;
     /** (#7699) Where the program constructs a RegExp from strings: the run-time pattern compiler. */
     readonly compiler?: NativeRegExpPatternCompiler;
+    /** (#8423) Whether the program gives a RegExp another matcher ({@link adoptRegExpMatcher}). */
+    readonly recompiles: boolean;
   },
 ) {
-  const { object, propMap, compiler } = inputs;
+  const { object, propMap, compiler, recompiles } = inputs;
   const { carrier: matcher, matcher: createMatcher } = inputs.literals;
   const carrier = reserveSlotCarrier(tx, key + ":object", "$RegExpObject", object, [
-    { name: "[[RegExpMatcher]]", type: { kind: "ref", typeIdx: matcher.typeIndex }, mutable: false },
+    { name: "[[RegExpMatcher]]", type: { kind: "ref", typeIdx: matcher.typeIndex }, mutable: recompiles },
   ]);
   const recipe = declareNativeRealmRegExpResources(
     key,
@@ -203,6 +205,31 @@ export function reserveNativeRealmRegExpResources(
     construct: construction?.construct,
     fill,
   });
+}
+
+/** (#8423) The body of `js.object.regexp-adopt-matcher`: its operands are realm RegExps. */
+export function adoptRegExpMatcher({
+  carrier,
+  matcherField,
+}: Pick<ReturnType<typeof reserveNativeRealmRegExpResources>, "carrier" | "matcherField">): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
+  const held = (index: number): NeutralInstr[] => [
+    { op: "local.get", index },
+    { op: "value.to_object" },
+    { op: "object.as", type: carrier.typeIndex },
+  ];
+  return {
+    locals: [],
+    body: [
+      ...held(0),
+      ...held(1),
+      { op: "record.get", type: carrier.typeIndex, field: matcherField },
+      { op: "record.set", type: carrier.typeIndex, field: matcherField },
+      { op: "local.get", index: 0 },
+    ],
+  };
 }
 
 export interface NativeRealmRegExpConstruction {

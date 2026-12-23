@@ -9,9 +9,6 @@ import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
   ARRAY_BUFFER_PROTOTYPE_ID,
-  SHARED_ARRAY_BUFFER_PROTOTYPE_ID,
-  TYPED_ARRAY_PROTOTYPE_ID,
-  UINT8_ARRAY_FUNCTION_IDS,
   DATE_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
@@ -32,6 +29,7 @@ import {
   usesCollectionStorage,
 } from "../resources/native-realm-collections.js";
 import { reserveNativeRealmGenerators } from "../resources/native-realm-generators.js";
+import { holdsDisposableStacks, reserveNativeRealmDisposables } from "../resources/native-realm-disposables.js";
 import { ITERATOR_PROTOTYPE_IDS, reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
 import { usesPrivateElements } from "../resources/native-realm-private-elements.js";
 import { realmCallableTest, reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
@@ -546,8 +544,9 @@ const SOURCE_TEXT_FEATURES = [
 /** What the realm holds and the features it uses, which decide the resources the kernel reserves. */
 function heldFamilies({ requirements: { description }, strings }: NativeRealmReservations) {
   const { features } = description,
-    heldRows = heldCatalogRows(description);
-  const holds = (...ids: readonly string[]) => heldRows.some(({ id }) => ids.includes(id));
+    heldRows = heldCatalogRows(description),
+    heldIds: ReadonlySet<string> = new Set(heldRows.map(({ id }) => id));
+  const holds = (...ids: readonly string[]) => ids.some((id) => heldIds.has(id));
   const wrapperKinds = heldWrapperKinds(heldRows, features.includes("js.object.create-wrapper"));
   // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
   const collectionSizes = heldCollectionSizes(description.intrinsics);
@@ -565,9 +564,10 @@ function heldFamilies({ requirements: { description }, strings }: NativeRealmRes
     holdsGenerators: holds(GENERATOR_PROTOTYPE_ID),
     holdsIterators: holds(...ITERATOR_PROTOTYPE_IDS),
     holdsPromises: usesPromises(features),
+    holdsDisposables: holdsDisposableStacks(description.intrinsics),
   };
   return {
-    holds,
+    heldIds,
     features,
     wrapperKinds,
     collectionSizes,
@@ -612,7 +612,7 @@ function reserveKernelLayouts(
   held: HeldFamilies,
   { symbols }: KernelValues,
 ) {
-  const { holds, features, wrapperKinds, extendsObject, holdsArrays, holdsWrappers, holdsDate, holdsBuffers } = held;
+  const { heldIds, features, wrapperKinds, extendsObject, holdsArrays, holdsWrappers, holdsDate, holdsBuffers } = held;
   const { holdsPrivateElements } = held;
   const { key } = pack.requirements.description,
     strings = pack.strings.strings;
@@ -639,13 +639,7 @@ function reserveKernelLayouts(
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
   const date = holdsDate ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "date") : undefined;
-  const buffers = holdsBuffers
-    ? reserveNativeRealmBuffers(tx, key, layouts.object, {
-        typedArrays: holds(TYPED_ARRAY_PROTOTYPE_ID),
-        uint8ArrayText: holds(...UINT8_ARRAY_FUNCTION_IDS),
-        sharedBuffers: holds(SHARED_ARRAY_BUFFER_PROTOTYPE_ID),
-      })
-    : undefined;
+  const buffers = holdsBuffers ? reserveNativeRealmBuffers(tx, key, layouts.object, heldIds, features) : undefined;
   return { indexKeys, arrays, layoutPlan, layouts, wrappers, date, buffers };
 }
 type KernelLayouts = ReturnType<typeof reserveKernelLayouts>;
@@ -683,6 +677,7 @@ function reserveKernelRegExp(
         object: layouts.object,
         propMap: layouts.propMap,
         literals: regexpLiterals,
+        recompiles: features.includes("js.object.regexp-adopt-matcher"),
         ...(regexpCompiler ? { compiler: regexpCompiler } : {}),
       })
     : undefined;
@@ -722,6 +717,7 @@ function reserveKernelFamilies(
     holdsIterators,
     holdsProxies,
     holdsPromises,
+    holdsDisposables,
     holdsSourceBag,
     holdsAsciiMethodBag,
     holdsDerivedConstructors,
@@ -747,6 +743,9 @@ function reserveKernelFamilies(
   const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
   const proxies = holdsProxies ? reserveNativeRealmProxies(tx, key + ":proxies", layouts) : undefined;
   const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
+  const disposables = holdsDisposables
+    ? reserveNativeRealmDisposables(tx, key + ":disposables", layouts.object)
+    : undefined;
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
   const iteratorAccessors = reserveNativeRealmIteratorAccessors(tx, key, intrinsics);
@@ -766,6 +765,7 @@ function reserveKernelFamilies(
     iterators,
     proxies,
     promises,
+    disposables,
     realmSymbols,
     species,
     iteratorAccessors,
@@ -879,7 +879,7 @@ function reserveKernelResources(
   const model = reserveKernelObjectModel(tx, pack, inputs, held, values, objects, families);
   const { layouts, wrappers, arrays, indexKeys, date, buffers } = objects;
   const { regexp, regexpMatch, regexpAccessors } = regexps;
-  const { collections, generators, iterators, proxies, promises, realmSymbols, species } = families;
+  const { collections, generators, iterators, proxies, promises, disposables, realmSymbols, species } = families;
   const { iteratorAccessors, sumPrecise, sourceBag, asciiMethodBag, derivedConstructorBag } = families;
   const { storage, descriptors, descriptorDependencies } = model;
   const kernelDependencies = {
@@ -903,9 +903,11 @@ function reserveKernelResources(
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
     ...(proxies ? { proxies } : {}),
+    ...(disposables ? { disposable: disposables.carrier } : {}),
     algorithms: {
       ...regexpAccessors?.algorithms,
       ...collections?.algorithms,
+      ...disposables?.algorithms,
       ...buffers?.algorithms,
       ...realmSymbols.algorithms,
       ...species?.algorithms,
@@ -944,6 +946,7 @@ function reserveKernelResources(
     ...(iterators ? { iterators } : {}),
     ...(proxies ? { proxies } : {}),
     ...(promises ? { promises } : {}),
+    ...(disposables ? { disposables } : {}),
     ...(sumPrecise ? { sumPrecise } : {}),
   });
   return { ...values, ...objects, ...regexps, ...families, ...model, kernel, kernelDependencies, sourceObjects };
@@ -1024,6 +1027,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexpAccessors?.functions ?? []),
     ...(k.collections?.functions ?? []),
     ...(k.generators?.functions ?? []),
+    ...(k.disposables?.functions ?? []),
     ...(buffers?.functions ?? []),
     ...k.realmSymbols.functions,
     ...(k.species?.functions ?? []),
@@ -1050,6 +1054,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.iterators ? [k.iterators] : []),
     ...(k.proxies ? [k.proxies] : []),
     ...(k.promises ? [k.promises.carrier] : []),
+    ...(k.disposables ? [k.disposables.carrier, k.disposables.capability] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),
     ...(indexKeys?.types ?? []),
     ...(k.regexpMatch?.types ?? []),
@@ -1162,6 +1167,7 @@ export function fillNativeRealmResources(
     if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel);
     if (k.buffers)
       fillNativeRealmBuffers(tx, k.buffers, k.kernel, {
+        bigints: k.bigints,
         flatten: pack.strings.number!.flatten,
         values: pack.strings.number!.values,
       });
@@ -1178,6 +1184,7 @@ export function fillNativeRealmResources(
     k.collections?.fill(nativeBuiltinFunctionOperands(tx, k.kernel));
     k.generators?.fill(k.kernel, k.layouts, k);
     k.promises?.fill();
+    k.disposables?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), pack.strings.number!.values.types.boxedBoolean);
     k.realmSymbols.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
       wrapper: k.wrappers && realmWrapperKinds(tx, k.wrappers).find(({ kind }) => kind === "Symbol"),

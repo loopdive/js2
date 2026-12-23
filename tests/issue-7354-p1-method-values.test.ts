@@ -6,7 +6,7 @@
 // the realm's built-in caller (the same algorithm, by identity). A value that is not callable keeps the dispatcher's
 // catchable TypeError.
 import { afterEach, describe, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { CATCHES } from "./helpers/object-static-probes.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -110,8 +110,8 @@ var out = String(s.hasOwnProperty("length")) + "|" + s.propertyIsEnumerable("len
 );
 
 it(
-  "Object.prototype's other keys stay C2-D1's own-or-abort",
-  () => abortsAtRunTime(PRELUDE + "var o = {}; String(o.toString);", runnerOptions()),
+  "(#8600) reads Object.prototype's toString",
+  () => agrees("var o = {}; var out = typeof o.toString + o.toString.call([]);"),
   SLOW,
 );
 

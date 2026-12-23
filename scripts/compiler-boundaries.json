@@ -559,6 +559,7 @@
         "src/runtime/wasmgc/values/ordinary-object-access-bodies.ts",
         "src/runtime/wasmgc/values/arguments-object-body.ts",
         "src/runtime/wasmgc/values/mapped-argument-bodies.ts",
+        "src/runtime/wasmgc/values/module-namespace-bodies.ts",
         "src/runtime/wasmgc/values/source-object-bodies.ts",
         "src/runtime/wasmgc/values/kernel-get-body.ts",
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
@@ -2309,6 +2310,14 @@
       "nextBoundary": "Frontend switch case-test admission shared by the selector and from-ast; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/functions/counted-arguments.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "A question about the call's syntax (#8532); it moves behind the frontend-ts boundary with its users."
+    },
+    {
       "path": "src/ir/functions/direct-call-arity.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2459,6 +2468,14 @@
       "destination": "ir-core",
       "owner": "8401",
       "nextBoundary": "Frontend emit helper for the async iteration a coroutine's frame runs (`for await`, `yield*`); moves with dynamic-iteration.ts, whose iteration steps it answers."
+    },
+    {
+      "path": "src/ir/dynamic/dynamic-disposal.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8591",
+      "nextBoundary": "Frontend emit helper for the scope of using declarations (resources added, disposed in a try); separate the TypeScript questions about declaration lists from the pure IR calls when the frontend inventory is split from ir-core."
     },
     {
       "path": "src/ir/bindings/destructuring-pattern-shape.ts",
@@ -2627,6 +2644,11 @@
       "destination": "ir-core",
       "owner": "7106-stage2-function-objects",
       "nextBoundary": "Frontend source-node/callback-driven lowering into symbolic IR; separate source admission from representation-neutral call construction."
+    },
+    {
+      "path": "src/ir/program/dynamic-iterated-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-addition.ts",
@@ -3648,6 +3670,11 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/type-assignability.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/frame-forms.ts",
       "state": "clean",
       "layer": "ir-core"
@@ -3871,6 +3898,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "New #8573 leaf of src/checker/index.ts (marks the parsed source before the binder runs); it depends only on the TS wrapper and moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
+      "path": "src/checker/parse-user-source.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #8722 leaf of src/checker/index.ts (the parse of a user source with each statement once); it depends only on the TS wrapper and moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
       "path": "src/checker/program-type-checker.ts",
@@ -14807,6 +14842,14 @@
       "nextBoundary": "Frontend source-shape admission for the uses of a RegExp match result (an `.exec` call or a `regexp-match` script var, #7106 levers R2/S2); move with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/regexp/regexp-pattern-operands.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8496",
+      "nextBoundary": "Frontend source question for the operands of `match` and `search` (#8496); move with the other source-admission helpers when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/ir/modules/module-binding-value-kinds.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14997,6 +15040,14 @@
       "destination": "frontend-ts",
       "owner": "8093",
       "nextBoundary": "Pure TypeScript-AST export-graph resolver (ResolveExport over the program's source files, #8093/#8164); depends only on ts-api. Move with the frontend inventory when it is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/module-namespace-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8162",
+      "nextBoundary": "Emits a module's namespace object in its module-init from the export-graph resolver's names (#8162). Move with module-init-chunk-lowering.ts and module-export-resolution.ts when the frontend is split from ir-core."
     },
     {
       "path": "src/ir/modules/prepared-import-refusals.ts",
@@ -18042,6 +18093,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/module-namespace-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/fresh-ordinary-record-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -20187,6 +20243,14 @@
       "nextBoundary": "Checker-and-source proof that a program leaves the Array and Object prototypes as the realm made them (#8369); moves with source-number-vectors.ts under frontend/ts."
     },
     {
+      "path": "src/ir/dynamic/source-member-owners.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8600",
+      "nextBoundary": "Checker answers of which object a member read reaches its member on, for the realm prototypes programObjects holds (#8588, #8600); moves with source-dynamic-contracts.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/program/dynamic-value-legalization.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20322,6 +20386,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/string-search-replace.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/regexp-species.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/string-operands.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20368,6 +20442,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/realm-buffer-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-buffer-resize-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -20557,6 +20636,31 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-match-all.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/regexp-string-iterator.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/is-regexp.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/regexp-compile.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/regexp-to-string.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/get-substitution.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20648,6 +20752,11 @@
     },
     {
       "path": "src/ir/program/dynamic-typed-array-elements.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-typed-array-resize.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -21579,6 +21688,16 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/disposable-stacks.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/dynamic-disposal-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/realm-brands.ts",
       "state": "clean",
       "layer": "foundation"
@@ -21832,7 +21951,17 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-disposable-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-realm-iterators.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-disposables.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -21853,6 +21982,16 @@
     },
     {
       "path": "src/ir/program/dynamic-set-algebra.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-dispose.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-disposable-stacks.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -21903,6 +22042,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/bigint-bit-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-element-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

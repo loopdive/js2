@@ -25,7 +25,6 @@ const CONTRACTS = [
   ["js.object.create-index", [REF, FLAGS, REF], []],
   ["js.object.delete-index", [REF, FLAGS], [BOOL]],
   ["js.object.has", [REF, REF], [BOOL]],
-  ["js.object.has-resolved", [REF, REF], [BOOL]],
   // (#7354 O4) the dynamic-value legalization's RequireObjectCoercible TypeError
   ["js.object.create-type-error", [REF], [REF]],
   // (#7350 B3e) its RangeError twin, Number.prototype.toString's radix outside 2–36

@@ -5,6 +5,7 @@
  * `dynamic-function-methods.ts`), the visit of a possibly absent element and its copy, Set / DeletePropertyOrThrow with
  * `true` of an element, which (#8552) its index names, never a text key, and the Set of `length`.
  */
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
@@ -300,6 +301,17 @@ export function emptyArray(b: ObjectStaticBuilders, array: IrValueId, count?: nu
     realmCall("js.object.create-array", [length], array),
     ...(count === undefined ? [] : [writeSlot(count, length)]),
   ];
+}
+
+/** CreateDataProperty(`object`, `key`, `value`) on an ordinary object that takes it. */
+export function createDataProperty(
+  b: Pick<ObjectStaticBuilders, "fresh">,
+  object: IrValueId,
+  key: IrValueId,
+  value: IrValueId,
+): IrInstr[] {
+  const word = b.fresh();
+  return [numberConst(FULL_DATA_DESCRIPTOR, word), realmCall("js.object.define-data", [object, key, value, word])];
 }
 
 /**

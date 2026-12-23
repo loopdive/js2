@@ -238,16 +238,6 @@ function pairOperations(
         "parameter map position changed across projection",
       );
     }
-    if (row.feature === "js.object.has-resolved") {
-      const hasValueOfKey = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>): boolean => {
-        const key = nativeValueOriginal(call.args[1]!, definitions, () =>
-          fail("cyclic resolved presence key"),
-        )?.instruction;
-        return key?.kind === "string.const" && key.value === "valueOf";
-      };
-      if (!hasValueOfKey(original.call, semanticDefs) || !hasValueOfKey(row.call, projectedDefs))
-        fail("resolved HasProperty needs its exact valueOf key");
-    }
     if (row.feature === SHARED_RECORD_INITIALIZER || row.feature === DISTINCT_RECORD_INITIALIZER) {
       same(
         requireFreshRecordKeys(original.call, semanticDefs, row.feature),

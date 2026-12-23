@@ -15,7 +15,7 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { abortsAtRunTime, agreesWithNode, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const options = (): Test262CompileOptions =>
   ({
@@ -109,10 +109,10 @@ describe("#7354 O4 — a member read of the dynamic value", () => {
 
   // (#7354 C2, C2-D1) A script var's home may also hold `undefined` or `null`, whose arm answers (the TypeError), so the
   // kind the realm cannot answer for is the run-time abort; it refused at compile time before C2. (#7693) A string's own
-  // `length`, the abort here before, answers.
-  it.each([["an Object.prototype method", "var o = { a: 1 }; var t = o.toString;"]])(
-    "ends %s at the run-time abort",
-    (_label, source) => abortsAtRunTime(source),
+  // `length` and (#8600) an Object.prototype method, the abort here before, answer.
+  it(
+    "reads an Object.prototype method",
+    () => agreesWithNode("var o = { a: 1 }; var t = o.toString; var out = typeof t + t.call([]);"),
     180_000,
   );
   it("reads a string's length", () => agreesWithNode('var s = "a"; var out = String(s.length);'), 180_000);
