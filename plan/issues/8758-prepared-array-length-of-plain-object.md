@@ -50,8 +50,7 @@ property.
 
 - No object as a length has a wrong answer because the realm lacks a method: the programs above abort.
 - The programs that agree with node today keep their answer, with one exception. A program that sets such a length and
-  never looks at the error it catches was right by luck and aborts now, and so does one that deleted the root's
-  `toString` through `Object.getPrototypeOf({})`.
+  never looks at the error it catches was right by luck and aborts now.
 - No test262 file that sets a length loses its pass.
 
 ## Result
@@ -62,6 +61,12 @@ answers):
 - 428 test262 files that set a length: 417 pass before and after, and no file changes its verdict.
 - Two reviews with fresh context. The first stopped the version that answered the RangeError; the second found no wrong
   answer left.
+
+**2026-12-23, merged with main 97dabd64b6.** The merge queue found the row of a deleted root `toString` red. Since #8523
+the realm holds the root's methods in a program with `delete Object.getPrototypeOf({}).toString`, so ArraySetLength calls
+`%Object.prototype.valueOf%`, whose body was only the abort. Main has the fault without this change: `list.length =
+{ toString() { return "2"; } }` aborts there after such a delete, and agreed with node before #8523. The method now has a
+body that answers an ordinary object with itself (written for #8784, moved here). Both programs agree with node.
 
 ## Left for later issues
 

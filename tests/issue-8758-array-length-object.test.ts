@@ -20,13 +20,12 @@ describe("#8758 an array's length set to an object", () => {
     ["an array", "list.length = [2];"],
     ["a child of an array", "list.length = Object.create([2]);"],
     ["a valueOf that answers an object", "list.length = { valueOf: function () { return {}; } };"],
-    ["a deleted root toString", "delete Object.getPrototypeOf({}).toString; list.length = {};", "valueOf%:algorithm"],
     ["a define", 'Object.defineProperty(list, "length", { value: {} });'],
   ])(
     "aborts where the realm does not hold the toString it needs: %s",
-    async (_name, write, site = "array-define") => {
+    async (_name, write) => {
       const program = `var out = "", list = [1, 2, 3]; try { ${write} } catch (e) { out = e.name; }`;
-      expect(await abortsAtRunTime(program, runnerOptions(), undefined, freshRealmOut)).toContain(site);
+      expect(await abortsAtRunTime(program, runnerOptions(), undefined, freshRealmOut)).toContain("array-define");
     },
     SLOW,
   );
@@ -44,6 +43,23 @@ describe("#8758 an array's length set to an object", () => {
   setLength(Object.create(null));
   setLength(Object.create(Object.create(null)));
   setLength(new Number(1));
+`,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+
+  // Such a delete makes the realm hold the root's methods, whose valueOf the length's own conversion then calls.
+  it(
+    "answers as node where the root's toString is deleted",
+    () =>
+      agreesWithNode(
+        `${TRY}
+  delete Object.getPrototypeOf({}).toString;
+  setLength({ toString: function () { return "2"; } });
+  setLength({});
 `,
         true,
         runnerOptions(),
