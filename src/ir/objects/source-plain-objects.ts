@@ -272,7 +272,7 @@ function memberKeyOf(
 }
 
 /** What `programObjects` reads of the program's lane, each documented there. */
-interface ProgramLane {
+export interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;

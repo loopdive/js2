@@ -57,32 +57,38 @@ describe("#7354 F1 — the function kind", () => {
     SLOW,
   );
 
-  // D6: Function.prototype.toString (the source text) is not built. A function value's ToString without an own
-  // conversion method ends at the run-time abort ((#7354 F2) an own method is called: it is a run-time fact of the
-  // value, so even a value that may only be a function compiles). Where the value may also be a kind that answers (a
-  // parameter, a caught value), that kind answers first: a kind that answers wrongly throws 1 before the abort, so
-  // each row of the function kind's conversion tables changed alone fails here.
   it.each([
     [
-      "`+` through a parameter that is also a number and a string",
-      'function op(v) { return v + 1; } var f = function () {}; if (op(1) !== 2 || op("a") !== "a1") throw 1; op(f);',
+      "addition",
+      "function op(v){ return v+1; } var f=function () {}; if (op(1)!==2 || op('a')!=='a1') throw 1;",
+      "op(f)",
+      "function () {}1",
     ],
     [
-      "ToString through a parameter, beside ToNumber of a function (NaN)",
-      'function str(v) { return "" + v; } function num(v) { return +v; } var f = function () {};\n' +
-        'if (str(1) !== "1" || str(true) !== "true" || num(f) === num(f) || num(2) !== 2) throw 1; str(f);',
+      "a parameter",
+      "function str(v){return ''+v;} function num(v){return +v;} var f=function () {}; if(str(1)!=='1'||str(true)!=='true'||num(f)===num(f)||num(2)!==2)throw 1;",
+      "str(f)",
+      "function () {}",
     ],
     [
-      "ToString of a caught function value",
-      'var f = function () {}; var c; try { throw f; } catch (e) { c = e; } if (c !== f) throw 1; var s = "" + c;',
+      "caught function",
+      "var f=function () {}; var c; try{throw f;}catch(e){c=e;} if(c!==f)throw 1;",
+      "''+c",
+      "function () {}",
     ],
-    ...["f + 1", "String(f)"].map((use) => [
-      `ToString of a value that is only a function (${use})`,
-      `var f = function () { return 1; }; ${use};`,
-    ]),
-    // (#7354 F1b) `+` with a function operand takes its ToPrimitive: without an own method the source text's abort,
-    // never a sum.
-    ["`+` of a function value through a parameter", "function op(v) { return v + 1; } var x = op(function () {});"],
+    ["a function operand", "var f=function () { return 1; };", "f+1", "function () { return 1; }1"],
+    ["String conversion", "var f=function () { return 1; };", "String(f)", "function () { return 1; }"],
+    ["a literal argument", "function op(v){return v+1;}", "op(function () {})", "function () {}1"],
+  ])(
+    "preserves source spelling through %s",
+    (_label, prefix, expr, want) => {
+      const source = prefix + " if((" + expr + ") !== ";
+      return agrees(source + JSON.stringify(want) + ") throw 1;", source + "'wrong') throw 1;");
+    },
+    SLOW,
+  );
+
+  it.each([
     // (#7354 C2, C2-D1) `__proto__`'s setter is the realm's lack, but `undefined` and `null` answer (the TypeError):
     // a refusal at compile time became the abort of the kinds that cannot answer.
     [
