@@ -54,9 +54,10 @@ the module as it is.
 
 Acceptance
 
-- Correctness: a module compiled with exactly the test262 worker's options holds no `extern.convert_any` and no
+- Correctness: a module compiled with the test262 worker's inspection options holds no `extern.convert_any` and no
   `any.convert_extern`; the thrown value's name and constructor are read as before. A user's module is byte-identical.
-- The pin reads the options from the worker, so an option added there is covered.
+- The pin reads `HARNESS_INSPECTION` from the worker, so an option added there is covered; the other compile options
+  are the tests' own `runnerOptions()`.
 - Verdicts and CPU time of 300 ES5 and ES2015 files, before and after.
 - Quality: no list of names in the step, no conversion code.
 
@@ -70,13 +71,14 @@ Acceptance
 - 300 test262 files, 150 with an `es5id` and 150 with an `es6id` (random, seed 8773), IR path, standalone, 2 workers:
   263 pass, 25 fail, 12 compile errors before and after. **No verdict and no message changes, in either direction**, so
   the step hid no fault in these files.
-- Time of the same files, one run per side, 1-minute load 2 to 2.5 on 4 cores. The run before had light other work
-  beside it, so differences of a few percent mean nothing:
+- The 300 files are a sample; the queue's ES5 run is the first complete check.
+- Time of the same files, one run per side on an otherwise idle machine (4 cores, 2 workers). Compile time and CPU are
+  equal; the tests run about 5 % faster:
 
 | | before | after |
 |---|---|---|
-| compile, sum | 600.6 s | 569.8 s |
-| compile, slowest file | 23.1 s | 20.4 s |
-| run, sum | 46.6 s | 40.9 s |
-| CPU of the whole run | 828.7 s | 897.3 s |
+| compile, sum | 525.0 s | 522.0 s |
+| compile, slowest file | 18.5 s | 17.5 s |
+| run, sum (median file) | 42.2 s (83.5 ms) | 39.9 s (78.5 ms) |
+| CPU of the whole run | 829.7 s | 832.5 s |
 | modules, sum (256 files) | 45.8 MB | 45.0 MB |

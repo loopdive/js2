@@ -32,7 +32,8 @@ const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);
 /** Project a closed Prepared Standalone module's extern carrier onto the GC hierarchy at emission.
  * The embedding only handles numbers or memory. An internal, unexported exception tag cannot be
  * supplied to Exception.getArg outside the module. Imported/exported tags and reference boundaries
- * keep the original model, except (#8773) the exports only JavaScript reads. Preserve producer-owned instructions and sharing between nested bodies.
+ * keep the original model, except (#8773) the exports only JavaScript reads. Preserve producer-owned
+ * instructions and sharing between nested bodies.
  */
 export function internalGcCarriers<M extends JavaScriptReadModule>(mod: M): M {
   if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref"))

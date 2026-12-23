@@ -1258,7 +1258,9 @@ function materializePhysicalProgram(
   const kernel =
     realm && reserveNativeRealmKernel(reservations, realm, exceptionTag, sourceClosures?.types, invocationPack);
   const realmInventory = realm ? nativeRealmReservationInventory(reservations, realm) : undefined;
-  const inspection = reserveExceptionReader(reservations, realm, kernel, accepted.options.exceptionKindExport);
+  const inspection = accepted.options.exceptionKindExport
+    ? reserveExceptionReader(reservations, realm, kernel, exceptionTag)
+    : undefined;
   const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows], nativeFunctions, [
     ...invocationFunctions,
     ...(realmInventory?.functions ?? []),
@@ -1367,7 +1369,7 @@ function materializePhysicalProgram(
   // 5. Startup adapter and ABI export aliases (by their planned index space).
   fillStartupAdapter(startAdapter, plan, slots, reservations);
   publishPhysicalExports(plan, abi, reconciliation);
-  if (inspection) module.javaScriptExports = inspection.fill(exceptionTag);
+  if (inspection) module.javaScriptExports = inspection.fill();
 
   if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
   if (linear) module.neutral = { recordRoles: stringTypes?.recordRoles ?? new Map() };

@@ -72,9 +72,9 @@ export function reserveExceptionReader(
   tx: PhysicalModuleReservations,
   realm: NativeRealmReservations | undefined,
   kernel: NativeBuiltinFunctionReservations | undefined,
-  enabled?: boolean,
+  exceptionTag: TagReservation | TagImportReservation | undefined,
 ) {
-  if (!enabled || !realm || !kernel) return;
+  if (!realm || !kernel || !exceptionTag) return;
   const { strings, number } = realm.strings;
   if (!number || !["constructor", "name"].every((text) => strings.literals.some((l) => l.text === text))) return;
   const { nativeStrTypeIdx: flatTypeIdx, nativeStrDataTypeIdx: dataTypeIdx } = strings.layout;
@@ -88,14 +88,14 @@ export function reserveExceptionReader(
   return {
     functions,
     /** Answers the exports whose signature holds the thrown value, which only the harness reads (#8773). */
-    fill(exceptionTag: TagReservation | TagImportReservation | undefined): ReadonlySet<string> {
+    fill(): ReadonlySet<string> {
       const flatGlobalIdx = tx.physicalIndex(buf);
       tx.fillGlobal(buf, [{ op: "ref.null", typeIdx: flatTypeIdx }]);
       tx.fillFunction(kind, { locals: [], body: kindBody(tx, realm, kernel, flatGlobalIdx) });
       tx.fillFunction(chr, buildStdoutCharDefinition({ flatGlobalIdx, flatTypeIdx, dataTypeIdx }));
       tx.defineExport("inspection:kind-export", KIND, kind);
       tx.defineExport("inspection:char-export", CHAR, chr);
-      if (exceptionTag) tx.defineExport("publication:exception", TAG, exceptionTag);
+      tx.defineExport("publication:exception", TAG, exceptionTag);
       return new Set([KIND, TAG]);
     },
     complete(slots: EmittedNativeRealmSlots): EmittedNativeRealmSlots {
