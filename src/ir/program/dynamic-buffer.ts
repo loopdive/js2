@@ -9,11 +9,11 @@
  * length or a value, ToBoolean of `littleEndian`); the realm's bodies own every step on the internal slots, the
  * RangeErrors included (`realm-buffer-bodies.ts`).
  */
+import { REALM_BRAND, anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   BUFFER_CREATION,
   DATA_VIEW_ACCESSES,
-  REALM_BRAND,
   SHARED_BUFFER_CREATION,
   type BufferTransferMethod,
   type DataViewMethod,
@@ -48,8 +48,10 @@ export const BYTE_BUFFERS = {
 export type ByteBuffer = keyof typeof BYTE_BUFFERS;
 
 /** The brands of the buffers a view of `program` may be on. */
-export const viewedBufferBrands = (program: LegalizationProgram): number =>
-  BYTE_BUFFERS.ArrayBuffer.brand | (holdsFamily(program, "sharedBuffer") ? BYTE_BUFFERS.SharedArrayBuffer.brand : 0);
+export const viewedBufferBrands = (program: LegalizationProgram): RealmBrand =>
+  holdsFamily(program, "sharedBuffer")
+    ? anyBrand(BYTE_BUFFERS.ArrayBuffer.brand, BYTE_BUFFERS.SharedArrayBuffer.brand)
+    : BYTE_BUFFERS.ArrayBuffer.brand;
 
 type Arm = (result: IrValueId) => IrInstr[];
 type Call = Extract<IrInstr, { kind: "call" }>;

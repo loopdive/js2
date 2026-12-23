@@ -10,7 +10,7 @@ import { AWAIT_FUNCTIONS, PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contra
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
-import { bindsRealm } from "./startup.js";
+import { startupScripts } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
@@ -991,9 +991,8 @@ function calculate(
     ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
   ].filter((key) => !scriptProperties.includes(key));
   if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
-  // (#8143) A literal Function body's source is no Script: its declaration-only unit binds nothing of the realm.
-  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
-  const script = startupScripts.length === 1 ? startupScripts[0]! : undefined;
+  const scripts = startupScripts(program.startup);
+  const script = scripts.length === 1 ? scripts[0]! : undefined;
   // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
   // realm's globals name is an own miss, and (#8414) one they name is an own property.
   const globalEnumeration =
