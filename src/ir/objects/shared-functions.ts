@@ -2,10 +2,10 @@
 /**
  * (#7777, #8455) A program's shared functions: one derived function of the entry's initializer per helper symbol a
  * site calls (a conversion of `program/to-primitive-variants.ts`, a built-in of `program/dynamic-builtin-call.ts`,
- * (#8474) an operator of `program/dynamic-addition.ts`), whose body the dynamic-value legalization writes as the
- * algorithm. The functions are lifted once every unit is lowered, from the calls the units hold: a symbol no site calls
- * has no function, so it asks nothing of the program (its algorithm may call through the dispatcher, which a program
- * with a closure that is not dispatchable cannot hold).
+ * (#8474, #8835) the `+` of `program/dynamic-addition.ts` and the `==` of `program/dynamic-comparisons.ts`), whose body
+ * the dynamic-value legalization writes as the algorithm. The functions are lifted once every unit is lowered, from the
+ * calls the units hold: a symbol no site calls has no function, so it asks nothing of the program (its algorithm may
+ * call through the dispatcher, which a program with a closure that is not dispatchable cannot hold).
  *
  * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too.
  */

@@ -4,7 +4,7 @@
 // The answers are checked against node, the sharing is read from the emitted module.
 import { describe, expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
@@ -76,7 +76,35 @@ var out = [eq(1n, 1n), eq(1n, 2n), eq(1n, null), eq(1n, 1), eq("2", 2n), eq(1.5,
 var target = {}, p = new Proxy(target, {});
 var out = [eq(p, p), eq(p, target), eq(target, p), eq(p, null)].join();`,
     ],
+    [
+      "both sides can only be objects: this, literals, a proxy",
+      `var o = { same: function () { return this == this; }, not: function () { return this != this; },
+  other: function (p) { return this == p; } };
+var a = new Proxy({}, {}), b = {}, c = [];
+function local() { var p = new Proxy({}, {}); return p == p; }
+var out = [o.same(), o.not(), o.other(o), o.other({}), o.other(1), a == a, a != a, a == b, b == b, b == c, {} == {},
+  local()].join();`,
+    ],
   ])("%s", async (_, source) => agreesWithNode(source, freshRealmOut(source)), SLOW);
+
+  it(
+    "aborts by the name of the comparison where a proxy would be converted",
+    async () => {
+      const source = `function eq(a, b) { return a == b; }\nvar out = eq(new Proxy({}, {}), 1);`;
+      await abortsAtRunTime(source, runnerOptions(), "dyn.eq of a Proxy", freshRealmOut);
+    },
+    SLOW,
+  );
+
+  it(
+    "stays the identity in place where both sides can only be objects",
+    async () => {
+      const wat = await emitted(`var o = { m: function () { return this == this; } };
+if (!o.m()) throw 1;`);
+      expect(watFunctionNames(wat).filter((name) => /^(__loose_equals|__to_primitive)/.test(name))).toEqual([]);
+    },
+    SLOW,
+  );
 
   it(
     "is one function of the program; a comparison with null or undefined calls none",

@@ -20,9 +20,9 @@ const NUMBER: readonly CarrierKind[] = ["number"];
 
 /**
  * The operator `helper` of `instr` over its once-evaluated `operands` into `result`: `ofNumbers`, or the shared
- * function's answer. (#8835) Where an operand cannot be a Number, that answer alone. Both
- * operands are tested before the one branch: a second call of the shared function would keep V8 from inlining a small
- * function that is only this operator.
+ * function's answer. `instr`'s own result is another value under `!=` and has another type under `+` (the carrier's).
+ * (#8835) Where an operand cannot be a Number, that answer alone. Both operands are tested before the one branch: a
+ * second call of the shared function would keep V8 from inlining a small function that is only this operator.
  */
 export const numbersOrShared = (
   b: ChainBuilders,
