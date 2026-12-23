@@ -73,7 +73,7 @@ import {
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
-import { stripParens } from "../../shared/binding-writes.js";
+import { isNonReferenceName, storesRightOperand, stripParens } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
@@ -937,9 +937,9 @@ function destructuredValue(value: ts.Expression): boolean {
 }
 
 /**
- * `value` lands where the dynamic value is held, whatever the checker types that place: stored by a plain `=` into a
- * binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker types an
- * unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
+ * `value` lands where the dynamic value is held, whatever the checker types that place: stored by `=` or a logical
+ * assignment into a binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker
+ * types an unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
  * dynamic value, so the flow into it stays checked; (#7667) an unannotated binding's initializer and an unannotated
  * function's returned value generally have no contextual type, since no JSDoc tag is parsed on this lane.
  * For a return, use its lowered source signature to check where the value lands.
@@ -953,7 +953,7 @@ function landsInCarrier(
 ) {
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
-    return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
+    return parent.right === value && storesRightOperand(parent.operatorToken.kind) && carries(parent.left);
   if (destructuredValue(value)) return true;
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
