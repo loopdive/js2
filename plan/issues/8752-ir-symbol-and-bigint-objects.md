@@ -1,7 +1,8 @@
 ---
 id: 8752
 title: "Prepared path: Symbol and BigInt objects (ToObject of a symbol or a bigint)"
-status: in-progress
+status: done
+completed: 2026-12-23
 created: 2026-12-23
 updated: 2026-12-23
 priority: medium
@@ -13,7 +14,7 @@ language_feature: primitive-wrappers
 goal: ir-full-coverage
 sprint: current
 parent: 7354
-related: [7561, 7732, 7934, 8399, 8634]
+related: [7561, 7732, 7934, 8399, 8634, 8766]
 ---
 
 # Symbol and BigInt objects
@@ -67,3 +68,26 @@ Acceptance
 - Size: a program that holds neither a symbol nor a bigint is byte-identical; the growth of those that do is measured on a
   random sample.
 - Quality: no second list of "primitive with an object", and fewer branches on `isFamilyPrimitive` than before.
+
+## Result
+
+Measured 2026-12-23, standalone, IR path, this change against its base main 83115f319d.
+
+| Run | Base | Change |
+|---|---|---|
+| the 208 files | 50 pass | 69 pass, none lost |
+| ES2026 outside Temporal (310 files) | 173 pass | 173 pass, none lost |
+| the 805 proving programs | | byte-identical |
+| binary size, random corpus sample without Temporal (136 programs) | 37,343,080 bytes | +0.09 % |
+| binary size, every third of the 208 files (57 programs) | 15,404,181 bytes | +0.54 % |
+| compile time of the 136 | 558.2 s | 556.5 s |
+
+- Two lists became one: `ProgramObjects.familyPrototypes` is gone, `wrappers` holds all five constructors.
+- thisSymbolValue and thisBigIntValue are one function, `thisFamilyValue`.
+- Object.prototype.toString reads a live @@toStringTag for every object and for a Symbol or BigInt primitive, where the
+  program can name the key. Before, an own or inherited tag of most objects was the run-time abort, and a changed tag of
+  a primitive's prototype was not seen.
+- ToPrimitive of a Symbol object is a named run-time abort until #8766. Without it `String(Object(s))` would answer
+  "Symbol(d)" where the specification throws.
+- Not done: `Object.prototype.toString.call(o)` of any wrapper object whose prototype was set to null still aborts, as it
+  did for a Number object.

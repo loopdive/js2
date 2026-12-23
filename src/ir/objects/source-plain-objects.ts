@@ -14,6 +14,10 @@
  * When Object escapes and every static call reads the current method, the realm can allow ordinary writes.
  * Calls through a saved function value still dispatch by its intrinsic identity.
  */
+import {
+  PRIMITIVE_OBJECT_CONSTRUCTORS,
+  type PrimitiveObjectConstructor,
+} from "../../runtime/contracts/primitive-object-constructors.js";
 import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
@@ -51,7 +55,7 @@ import {
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
-  WRAPPER_OF_PRIMITIVE,
+  OBJECT_OF_PRIMITIVE,
   isFamilyPrimitive,
   isHeritageConstructor,
   realmConstructorId,
@@ -62,7 +66,6 @@ import {
   type RealmFamily,
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
-import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
 import {
   OBJECT_STATIC_NAMES,
@@ -349,7 +352,6 @@ export function programObjects(
   let computedRead = false;
   let globalObject = false;
   let argumentsObjects = false;
-  const familyPrototypes = new Set<FamilyPrimitive>();
   let deletes = false;
   let createsFromPrototype = false;
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
@@ -375,7 +377,7 @@ export function programObjects(
   let callsStringMethods = false;
   let readsNumberFormat = false;
   const realmFamilies = new Set<RealmFamily>();
-  const wrappers = new Set<NativeWrapperConstructor>();
+  const wrappers = new Set<PrimitiveObjectConstructor>();
   // (#7354 G1) The realm constructor or (#7709) plain object `node` reads as the unchanged global (`identifier-read.ts`
   // reads it the same way, through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a
   // label or a binding of the same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`),
@@ -452,13 +454,11 @@ export function programObjects(
     if (builtinHeritage && isHeritageConstructor(builtinHeritage)) builtinHeritages.add(builtinHeritage);
     if (ts.isRegularExpressionLiteral(node))
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
-    if (ctor?.family === "wrapper") {
+    if (ctor?.family === "wrapper" || ctor?.family === "symbol" || ctor?.family === "bigint") {
       const use = wrapperUse(node as ts.Identifier, read?.member);
       if (use !== undefined) wrappers.add(ctor.name);
-      if (use === "value") methodValues.add(ctor.name);
+      if (use === "value" && ctor.family === "wrapper") methodValues.add(ctor.name);
     }
-    if (ctor !== undefined && isFamilyPrimitive(ctor.family) && wrapperUse(node as ts.Identifier, read?.member))
-      familyPrototypes.add(ctor.family);
     if (ctor?.family === "object") {
       readsObjectValue ||= !isInertIntrinsicUse(node as ts.Identifier);
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
@@ -552,7 +552,7 @@ export function programObjects(
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   // Indirect Object(value) takes an arbitrary primitive too.
   if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))
-    Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
+    PRIMITIVE_OBJECT_CONSTRUCTORS.forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
   if (escapes || [...staticValues].some((name) => ownKeyListOf("Object", name))) realmFamilies.add("array");
@@ -593,7 +593,6 @@ export function programObjects(
     mathOwnProperties,
     mutableObjectStatics: readsObjectValue && !foldsObjectStatic,
     wrappers,
-    familyPrototypes,
     mayHoldStringObjects,
     staticValues: heldStatics,
     deletes,
@@ -604,7 +603,7 @@ export function programObjects(
 
 function reserveArrayWrappers(
   realmFamilies: Set<RealmFamily>,
-  wrappers: Set<NativeWrapperConstructor>,
+  wrappers: Set<PrimitiveObjectConstructor>,
   memberNames: ReadonlySet<string>,
   methodValues: ReadonlySet<string>,
 ): void {
@@ -613,34 +612,34 @@ function reserveArrayWrappers(
   if (realmFamilies.has("array") && memberNames.has(BUILTIN_RUNG_NAMES.localeString)) {
     realmFamilies.add("object");
     realmFamilies.add("wrapper");
-    Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
+    PRIMITIVE_OBJECT_CONSTRUCTORS.forEach((kind) => wrappers.add(kind));
   }
   // (#8590) %TypedArray%.prototype.toLocaleString performs GetV on each Number element.
   if (realmFamilies.has("typedArray") && memberNames.has(BUILTIN_RUNG_NAMES.localeString)) {
     realmFamilies.add("wrapper");
-    wrappers.add(WRAPPER_OF_PRIMITIVE.number);
+    wrappers.add(OBJECT_OF_PRIMITIVE.number);
   }
-  // A borrowed array method boxes Boolean and Number receivers, which can escape through an inherited length accessor.
-  // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
-  // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The
-  // two wrappers cost about 8 KB per such program (measured in the #7694 issue notes). It follows the Array family's
-  // last source (including RegExp.prototype.exec) so a borrowed call there still boxes.
+  // A borrowed array method boxes every primitive receiver but a String, which can escape through an inherited length
+  // accessor. (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value,
+  // though no call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan
+  // lacks. The two wrappers cost about 8 KB per such program (measured in the #7694 issue notes). It follows the Array
+  // family's last source (including RegExp.prototype.exec) so a borrowed call there still boxes.
   if (BUILTIN_RUNG_NAMES.array.some((name) => methodValues.has(name)) && realmFamilies.has("array")) {
-    wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
-    wrappers.add(WRAPPER_OF_PRIMITIVE.number);
-    if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
+    for (const name of PRIMITIVE_OBJECT_CONSTRUCTORS)
+      if (name !== "String" || methodValues.has("concat")) wrappers.add(name);
   }
 }
 
 // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
-function objectWraps(node: ts.Identifier): readonly NativeWrapperConstructor[] {
+function objectWraps(node: ts.Identifier): readonly PrimitiveObjectConstructor[] {
   const site = node.parent;
   if (!(ts.isCallExpression(site) || ts.isNewExpression(site)) || site.expression !== node) return [];
   const [argument] = site.arguments ?? [];
   if (argument === undefined) return [];
-  if (ts.isStringLiteralLike(argument)) return [WRAPPER_OF_PRIMITIVE.string];
-  if (ts.isNumericLiteral(argument)) return [WRAPPER_OF_PRIMITIVE.number];
+  if (ts.isStringLiteralLike(argument)) return [OBJECT_OF_PRIMITIVE.string];
+  if (ts.isBigIntLiteral(argument)) return [OBJECT_OF_PRIMITIVE.bigint];
+  if (ts.isNumericLiteral(argument)) return [OBJECT_OF_PRIMITIVE.number];
   if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
-    return [WRAPPER_OF_PRIMITIVE.boolean];
-  return Object.values(WRAPPER_OF_PRIMITIVE);
+    return [OBJECT_OF_PRIMITIVE.boolean];
+  return PRIMITIVE_OBJECT_CONSTRUCTORS;
 }

@@ -1,0 +1,92 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8752 — on the Prepared path ToObject of a Symbol or a BigInt is an object, wherever a program can reach it. Each
+// program computes `out`; node evaluates the same source for the answer.
+import { afterEach, it, vi } from "vitest";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const SLOW = 180_000;
+const THROWN = `function thrown(f) { try { f(); return "none"; } catch (e) { return e.name + ": " + e.message; } }
+`;
+
+it.each([
+  [
+    "a Symbol object: identity, prototype, data and description",
+    `var s = Symbol("d"), o = Object(s);
+var out = [typeof o, o === s, Object(o) === o, Object(s) === o, o instanceof Symbol,
+  Object.getPrototypeOf(o) === Symbol.prototype, o.valueOf() === s, o.toString(), o.description,
+  Object.keys(o).length].join();`,
+  ],
+  [
+    "a BigInt object, whose radix and conversions are its value's",
+    `var o = Object(255n);
+var out = [typeof o, o === 255n, o instanceof BigInt, Object.getPrototypeOf(o) === BigInt.prototype,
+  o.valueOf() === 255n, o.toString(16), String(o)].join();`,
+  ],
+  [
+    "an object is ordinary, and its prototype is the one a primitive reads through",
+    `var s = Symbol("d"), o = Object(s);
+Object.getPrototypeOf(o).shared = 7;
+o.own = 2;
+var out = [s.shared, o.shared, o.own, Object.keys(o).join()].join();`,
+  ],
+  [
+    "Object.prototype.toString reads the live tag",
+    `function tag(v) { return Object.prototype.toString.call(v); }
+var o = Object(1n), s = Object(Symbol()), before = [tag(o), tag(s)].join();
+Object.defineProperty(BigInt.prototype, Symbol.toStringTag, { value: "Mine", configurable: true });
+Object.defineProperty(Symbol.prototype, Symbol.toStringTag, { value: null });
+var out = before + [tag(o), tag(s), tag(1n), tag(Symbol())].join();`,
+  ],
+  [
+    "a method called on another value is its TypeError",
+    `var sym = Object(Symbol()), big = Object(1n), names = [];
+var values = [1, "a", {}, undefined, sym, big];
+for (var i = 0; i < values.length; i++) {
+  names.push(thrown(function () { Symbol.prototype.valueOf.call(values[i]); }));
+  names.push(thrown(function () { BigInt.prototype.toString.call(values[i]); }));
+}
+var out = names.join("|");`,
+  ],
+  [
+    "the description getter takes an object",
+    `var get = Object.getOwnPropertyDescriptor(Symbol.prototype, "description").get;
+var out = [get.call(Object(Symbol("x"))), get.call(Symbol("y")), get.call(Object(Symbol())),
+  thrown(function () { get.call(Object(1n)); }).slice(0, 9)].join();`,
+  ],
+  [
+    "JSON.stringify writes a Symbol object and throws for a BigInt object",
+    `var out = [JSON.stringify([Object(Symbol())]),
+  thrown(function () { JSON.stringify(Object(1n)); }).slice(0, 9)].join();`,
+  ],
+  [
+    "functions that name neither kind are given one as an unknown value",
+    `function box() { return this; }
+function count(v) { return Array.prototype.indexOf.call(v, 1); }
+var values = [Symbol("q"), 3n, 4, true], out = [];
+for (var i = 0; i < values.length; i++)
+  out.push(typeof box.call(values[i]), box.call(values[i]).valueOf() === values[i], count(values[i]),
+    typeof Object.prototype.valueOf.call(values[i]));
+out = out.join();`,
+  ],
+])(
+  "%s",
+  async (_, source) => {
+    await agreesWithNode(THROWN + source, true, runnerOptions());
+  },
+  SLOW,
+);
+
+it.each(["o == s", "({})[o]", "[thrown(function () { String(o); })]"])(
+  "ToPrimitive of a Symbol object is the named run-time abort, without the realm's @@toPrimitive: %s",
+  async (use) => {
+    await abortsAtRunTime(
+      `${THROWN}var s = Symbol("k"), o = Object(s); var out = String(${use});`,
+      runnerOptions(),
+      "ToPrimitive of a Symbol object: Symbol.prototype[@@toPrimitive], which the realm lacks",
+    );
+  },
+  SLOW,
+);

@@ -95,7 +95,7 @@ import { TYPED_ARRAY_PROTOTYPE_ID } from "../../../runtime/contracts/realm-buffe
 import { WELL_KNOWN_SYMBOL_IDS as symbolIds } from "../../../runtime/contracts/well-known-symbols.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
-import { realmWrapperKinds, realmWrapperRepresentation, type NativeRealmWrappers } from "./native-realm-wrappers.js";
+import { converting, realmWrapperOperands, type NativeRealmWrappers } from "./native-realm-wrappers.js";
 
 export { declareNativeBuiltinFunctionRequests as declareNativeBuiltinFunctionResources };
 export interface NativeBuiltinFunctionDependencies {
@@ -807,14 +807,15 @@ function operands(
     sameValue: dd.sameValue.sameValue.handle,
     ...(pack.unmodelled && { unmodelled: pack.unmodelled.dispatch.handle }),
     ...(wrappers && {
-      wrapperAllocation: (id, primitiveData, prototype) =>
-        wrapperOfConstant(
-          realmWrapperRepresentation(values, input.strings.layout.anyStrTypeIdx),
-          realmWrapperKinds(tx, wrappers).find(({ kind }) => id === `%${kind}.prototype%`)!,
-          primitiveData,
-          prototype,
-          (text) => literal(text),
-        ),
+      wrapperAllocation: (id, primitiveData, prototype) => {
+        const operands = realmWrapperOperands(
+          tx,
+          { values, symbols: lookup.symbols, wrappers },
+          input.strings.layout.anyStrTypeIdx,
+        );
+        const kind = operands.kinds.find((row) => id === `%${row.kind}.prototype%`)!;
+        return wrapperOfConstant(operands, kind, primitiveData, prototype, (text) => literal(text));
+      },
     }),
     ...(calls && { accessorCalls: [calls.get.handle, calls.set.handle] as const }),
     ...(owner.dependencies.derivedConstructor && {
@@ -871,21 +872,20 @@ export function fillNativeBuiltinFunctionResources(
   if (pack.errorCreate) tx.fillFunction(pack.errorCreate, buildErrorCreateDefinition(errorCreateOperands(d)));
   // Select by intrinsic identity only. Calling an overridden method still
   // goes through the normal lookup and source closure dispatcher.
-  const wrappers = owner.dependencies.wrappers;
-  const kinds = wrappers ? realmWrapperKinds(tx, wrappers) : [];
-  const representation =
-    wrappers &&
-    realmWrapperRepresentation(
-      owner.dependencies.descriptorDependencies.sameValueDependencies.values,
-      nativeBuiltinFunctionRequestDependencies(tx, pack.requests).strings.layout.anyStrTypeIdx,
-    );
+  const { values } = owner.dependencies.descriptorDependencies.sameValueDependencies;
+  const wrappers = realmWrapperOperands(
+    tx,
+    { values, symbols: lookup.symbols, wrappers: owner.dependencies.wrappers },
+    nativeBuiltinFunctionRequestDependencies(tx, pack.requests).strings.layout.anyStrTypeIdx,
+  );
+  const kinds = converting(wrappers.kinds);
   pack.entries.forEach((entry, index) => {
     tx.fillGlobal(entry.singleton, [{ op: "ref.null", typeIdx: entry.type.typeIndex }]);
     const wrapper = kinds.find((row) => entry.id === realmMethodId(row.kind + ".prototype", "valueOf"));
     tx.fillFunction(
       entry.algorithm,
-      wrapper && representation
-        ? { locals: [], body: wrapperThisValue(representation, wrapper, builtinFailure(d)) }
+      wrapper
+        ? { locals: [], body: wrapperThisValue(wrappers, wrapper, builtinFailure(d)) }
         : buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!),
     );
     tx.fillFunction(entry.lifted, buildBuiltinFunctionLiftedDefinition(d, d.entries[index]!, index));

@@ -103,6 +103,7 @@ import {
 import {
   fillNativeRealmWrappers,
   heldWrapperKinds,
+  realmWrapperKinds,
   nativeRealmWrapperInventory,
   reserveNativeRealmWrappers,
 } from "../resources/native-realm-wrappers.js";
@@ -542,11 +543,11 @@ function reserveKernelResources(
   const symbols = reserveNativeSymbolCarrierResources(tx, key + ":symbols", strings);
   // Keep ordinary storage extensible only when the realm reserves an object subtype.
   const heldRows = heldCatalogRows(pack.requirements.description);
-  const wrapperKinds = heldWrapperKinds(heldRows);
+  const { features, intrinsicSelectors } = pack.requirements.description;
+  const wrapperKinds = heldWrapperKinds(heldRows, features.includes("js.object.create-wrapper"));
   const holdsDate = heldRows.some(({ id }) => id === DATE_PROTOTYPE_ID);
   const holdsBuffers = heldRows.some(({ id }) => id === ARRAY_BUFFER_PROTOTYPE_ID);
   const regexpLiterals = pack.strings.regexp?.literals;
-  const { features, intrinsicSelectors } = pack.requirements.description;
   const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
   const holdsDerivedConstructors = features.includes("js.object.link-constructor-heritage");
   // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
@@ -1038,6 +1039,7 @@ export function fillNativeRealmResources(
     k.promises?.fill();
     k.realmSymbols.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
+      wrapper: k.wrappers && realmWrapperKinds(tx, k.wrappers).find(({ kind }) => kind === "Symbol"),
     });
     k.species?.fill();
     k.sumPrecise?.fill();

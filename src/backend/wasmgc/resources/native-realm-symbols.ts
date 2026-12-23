@@ -24,6 +24,8 @@ import {
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { NativeSymbolCarrierReservations } from "./native-symbol-carrier.js";
 
+import type { RealmWrapperKind } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
+
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
 
@@ -56,7 +58,10 @@ export function reserveNativeRealmSymbols(
   const description = called("js.object.symbol-description") ? reserve("description", EXT) : undefined;
   const getter = holdsSymbolDescriptionGetter(intrinsics) ? reserve("description_getter", EXT) : undefined;
 
-  function fill(kernel: BuiltinFunctionPropertyOperands, d: { readonly anyStringTypeIdx: number }): void {
+  function fill(
+    kernel: BuiltinFunctionPropertyOperands,
+    d: { readonly anyStringTypeIdx: number; readonly wrapper: RealmWrapperKind | undefined },
+  ): void {
     const symbol = symbols.types.symbol.typeIndex;
     if (isSymbol) tx.fillFunction(isSymbol, buildIsSymbolDefinition(symbol));
     if (create && lastId) {
@@ -84,6 +89,7 @@ export function reserveNativeRealmSymbols(
           kernel.text,
           builtinUndefined(kernel),
           builtinFailure(kernel),
+          d.wrapper,
         ),
       );
   }

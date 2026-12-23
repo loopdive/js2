@@ -27,12 +27,12 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
 import { ts } from "../../ts-api.js";
-import { NATIVE_WRAPPER_CONSTRUCTORS } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
@@ -682,7 +682,7 @@ export function programDynamicContracts(
         functions,
         present: true,
         globalObject: true,
-        wrappers: new Set(NATIVE_WRAPPER_CONSTRUCTORS),
+        wrappers: new Set(PRIMITIVE_OBJECT_CONSTRUCTORS),
         mayHoldStringObjects: true,
       }
     : { ...source, functions };

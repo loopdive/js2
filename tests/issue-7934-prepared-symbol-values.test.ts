@@ -111,9 +111,8 @@ var out = [
 );
 
 it(
-  "honours @@toPrimitive and still refuses unsupported protocols",
+  "honours @@toPrimitive and @@toStringTag, and still refuses @@hasInstance",
   async () => {
-    const unread = (name: string) => `an object's @@${name}, which the realm does not honour`;
     await agreesWithNode(
       `var o = { valueOf: function () { return 1; } };
 o[Symbol.toPrimitive] = function () { return 2; };
@@ -126,14 +125,14 @@ var out = String(o + 1);`,
 H[Symbol.hasInstance] = function () { return true; };
 var is = 1 instanceof H;`,
       runnerOptions(),
-      unread("hasInstance"),
+      "an object's @@hasInstance, which the realm does not honour",
     );
-    await abortsAtRunTime(
+    await agreesWithNode(
       `var o = {};
 o[Symbol.toStringTag] = "T";
-var tag = Object.prototype.toString.call(o);`,
+var out = Object.prototype.toString.call(o);`,
+      true,
       runnerOptions(),
-      unread("toStringTag"),
     );
   },
   SLOW,
@@ -165,7 +164,7 @@ var out = g.call(Symbol("q"));`,
 );
 
 it(
-  "a family primitive's prototype has its own @@toStringTag, which an heir answers or (naming Symbol) aborts on",
+  "a family primitive's prototype has its own @@toStringTag, which an heir answers",
   async () => {
     await agreesWithNode(
       `function tag(v) { return Object.prototype.toString.call(v); }
@@ -182,11 +181,11 @@ var out = [
       true,
       runnerOptions(),
     );
-    await abortsAtRunTime(
+    await agreesWithNode(
       `var s = Symbol(), heir = Object.create(BigInt.prototype);
 var out = Object.prototype.toString.call(heir);`,
+      true,
       runnerOptions(),
-      "an object's @@toStringTag, which the realm does not honour",
     );
   },
   SLOW,

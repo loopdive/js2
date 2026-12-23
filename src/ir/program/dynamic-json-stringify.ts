@@ -96,7 +96,7 @@ function unwrapped(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId): S
   const primitive = b.fresh();
   // The conversions run on the object `value`: only ToNumber's and ToString's object arms are written.
   const arm = (kind: CarrierKind, data: IrValueId, r: IrValueId): IrInstr[] => {
-    if (kind === "boolean") return [carried(data, r)];
+    if (kind === "boolean" || kind === "bigint") return [carried(data, r)];
     if (kind !== "number" && kind !== "string") return [carried(value, r)];
     const converted = b.fresh();
     return kind === "number"

@@ -15,7 +15,7 @@ import {
   MUTABLE_OBJECT_SELECTOR,
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
-import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
+import { canMakeWrapper, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
 import type { SharedFunction } from "./to-primitive-variants.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
@@ -35,7 +35,8 @@ import {
   realmConstructorId,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   WRAPPER_DATA,
-  WRAPPER_OF_PRIMITIVE,
+  OBJECT_OF_PRIMITIVE,
+  type FamilyPrimitive,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
@@ -537,8 +538,8 @@ export function accessFunctionArguments(
 type StringObjectBuilders = Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">;
 
 /**
- * `data` := the realm's `js.object.wrapper-data` of `object`: its primitive where it is a Number, String or Boolean
- * object, else `undefined`; `absent` carries the `null` the realm answers for no wrapper.
+ * `data` := the realm's `js.object.wrapper-data` of `object`: its primitive where ToObject made it of one, else
+ * `undefined`; `absent` carries the `null` the realm answers for no wrapper.
  */
 const readWrapperData = (
   b: Pick<ChainBuilders, "selectorCall">,
@@ -564,11 +565,44 @@ export function wrapperKindChain(
   type: IrType = STRING,
 ): IrInstr[] {
   const [absent, data] = [b.fresh(), b.fresh()];
-  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in WRAPPER_OF_PRIMITIVE);
+  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in OBJECT_OF_PRIMITIVE);
   return [
     ...readWrapperData(b, object, absent, data),
     ...b.kindChain(instr, data, result, (kind, r) => arm(kind, data, r), slots, type),
   ];
+}
+
+/**
+ * (#8752) thisSymbolValue (§20.4.3) and thisBigIntValue (§21.2.3) of `receiver` (of `kinds`) into `value`: a primitive
+ * of `kind` is itself, its object's is the data, and any other value is the method's TypeError.
+ */
+export function thisFamilyValue(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  kind: FamilyPrimitive,
+  method: string,
+  receiver: IrValueId,
+  kinds: readonly CarrierKind[],
+  value: IrValueId,
+): IrInstr[] {
+  const name = OBJECT_OF_PRIMITIVE[kind];
+  const incompatible: Arm = (r) =>
+    typeErrorAnswer(b, instr, `${name}.prototype.${method} requires that 'this' be a ${name}`, r);
+  b.kinds.learn(value, [kind]);
+  return b.answeringProxies.kindChain(
+    instr,
+    receiver,
+    value,
+    (held, r) => {
+      if (held === kind) return [carried(receiver, r)];
+      if (held !== "object" || !canMakeWrapper(b.program.objects, name)) return incompatible(r);
+      const ofData = (data: CarrierKind, primitive: IrValueId, s: IrValueId) =>
+        data === kind ? [carried(primitive, s)] : incompatible(s);
+      return wrapperKindChain(b, instr, receiver, ofData, r, CARRIER);
+    },
+    kinds,
+    CARRIER,
+  );
 }
 
 /** The test of a String object: its instructions, the Boolean `string`, and the wrapped `data` it reads. */

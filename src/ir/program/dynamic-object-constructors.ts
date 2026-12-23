@@ -12,9 +12,12 @@
  * ignored. Any other callee holding the constructor (through a variable) reaches the dispatcher, whose built-in arm is
  * the run-time abort.
  */
+import {
+  type PrimitiveObjectConstructor,
+  primitiveObjectSelector,
+} from "../../runtime/contracts/primitive-object-constructors.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { WRAPPER_OF_PRIMITIVE, isFamilyPrimitive, realmConstructorId } from "./builtin-prototype-keys.js";
-import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
+import { OBJECT_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
 import {
   realmCall,
   typeErrorThen,
@@ -22,17 +25,10 @@ import {
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
-import {
-  IS_OBJECT,
-  OBJECT_TAG,
-  article,
-  canMakeWrapper,
-  type CarrierKind,
-  type ProgramObjects,
-} from "./dynamic-value-kinds.js";
+import { IS_OBJECT, canMakeWrapper, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
 
 /**
- * ToObject (§7.1.18) of `value` held as `kind`, into `result`: an object is itself, a string, number or Boolean its
+ * ToObject (§7.1.18) of `value` held as `kind`, into `result`: an object is itself, a primitive its
  * wrapper (`wrapper`: the kind's constructor); `undefined` for a kind ToObject has no object for here.
  */
 export function toObjectOf(
@@ -40,14 +36,14 @@ export function toObjectOf(
   value: IrValueId,
   kind: CarrierKind,
   result: IrValueId,
-): { readonly wrapper?: NativeWrapperConstructor; readonly instrs: IrInstr[] } | undefined {
+): { readonly wrapper?: PrimitiveObjectConstructor; readonly instrs: IrInstr[] } | undefined {
   if (IS_OBJECT[kind]) return { instrs: [carried(value, result)] };
-  const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
+  const wrapper = OBJECT_OF_PRIMITIVE[kind as keyof typeof OBJECT_OF_PRIMITIVE];
   return wrapper === undefined
     ? undefined
     : {
         wrapper,
-        instrs: b.selectorCall("js.object.create-wrapper", [value], realmConstructorId(wrapper)!.selector, result),
+        instrs: b.selectorCall("js.object.create-wrapper", [value], primitiveObjectSelector(wrapper), result),
       };
 }
 
@@ -75,12 +71,7 @@ export function dynamicObjectConstruction(
   const value = args[0];
   const empty = (r: IrValueId): IrInstr[] => [realmCall("js.object.create-default", [], r)];
   if (value === undefined) return empty(instr.result!);
-  // (#7732, #7934) A BigInt and a Symbol have no wrapper object on this path.
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    toObjectOf(b, value, kind, r)?.instrs ??
-    (isFamilyPrimitive(kind)
-      ? b.abort(instr, `Object(v) of ${article(kind)}: ${OBJECT_TAG[kind]} objects are not implemented`, r)
-      : empty(r));
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => toObjectOf(b, value, kind, r)?.instrs ?? empty(r);
   return b.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
 }
 

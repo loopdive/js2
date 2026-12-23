@@ -15,6 +15,7 @@ import {
   BUFFER_CONSTRUCTORS,
   SHARED_BUFFER_CONSTRUCTORS,
   FAMILY_PRIMITIVES,
+  isFamilyPrimitive,
   type FamilyPrimitive,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
@@ -86,6 +87,14 @@ export function objectTagOf(
       if (kind === "object" && namesUnheldSymbol(program.objects))
         gap("Object.prototype.toString of an object in a program that names 'Symbol'");
       if (kind === "object") return objectTag(b, program, instr, value, r);
+      if (isFamilyPrimitive(kind) && b.admitted.includes("symbol")) {
+        const prototype = b.fresh();
+        const plain: Arm = (s) => [b.text(`[object ${OBJECT_TAG.object}]`, s)];
+        return [
+          ...b.realmIntrinsic(FAMILY_PRIMITIVES[kind].prototype, prototype),
+          ...liveTag(b, instr, value, plain, prototype)(r),
+        ];
+      }
       return kind === "function"
         ? functionTag(b, program, instr, value, r)
         : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)];
@@ -99,12 +108,12 @@ export function objectTagOf(
  * is the tag where it is a String; else the `builtin` one is.
  */
 const liveTag =
-  (b: ChainBuilders, instr: IrInstr, value: IrValueId, builtin: Arm): Arm =>
+  (b: ChainBuilders, instr: IrInstr, value: IrValueId, builtin: Arm, base = value): Arm =>
   (r) => {
     const [key, tag, string, text] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
     return [
       ...wellKnownSymbol(b, "toStringTag", key),
-      ...readSymbolProperty(b, instr, value, key, ["string"], tag, string),
+      ...readSymbolProperty(b, instr, value, key, ["string"], tag, string, base),
       b.branch(
         string,
         (t) => [b.intrinsic(instr, "js.value.as_string", [tag], text), ...b.framed("[object ", text, "]", t)],
@@ -162,9 +171,10 @@ function objectTag(
         inherited: family === "math" && program.objects.mathOwnProperties,
         answer: (r) => [b.text(`[object ${name}]`, r)],
       });
+  const symbols = b.admitted.includes("symbol");
   // (#7732, #7934) §21.2.3.5, §20.4.3.6: a family primitive's prototype has its own @@toStringTag.
   for (const kind of Object.keys(FAMILY_PRIMITIVES) as FamilyPrimitive[])
-    if (holdsFamily(program, kind))
+    if (!symbols && holdsFamily(program, kind))
       tagged.push({
         id: FAMILY_PRIMITIVES[kind].prototype,
         inherited: true,
@@ -172,7 +182,6 @@ function objectTag(
       });
   // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25, (#8040) §27.2.5.5, (#8136) ECMA-402
   // §10.3.2 and its siblings: a collection, buffer, Promise or Intl service prototype's own @@toStringTag.
-  const symbols = b.admitted.includes("symbol");
   const prototypeTagged = [
     ...(!symbols && holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
     ...(!symbols && holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
@@ -200,10 +209,10 @@ function objectTag(
    * have a tag of its own.
    */
   const unlessTagged = (answer: Arm): Arm =>
-    b.admitted.includes("symbol")
+    symbols
       ? (r) => unlessSymbolProtocol(b, instr, value, "toStringTag", answer, r, STRING, (s) => [b.text("", s)])
       : answer;
-  const ordinary = unlessTagged((r) => ownTag(b, program, instr, value, r));
+  const own: Arm = (r) => ownTag(b, program, instr, value, r);
   return tagged.reduceRight(
     (otherwise, { id, inherited, answer }) =>
       (r) => {
@@ -223,11 +232,8 @@ function objectTag(
           b.branch(same, answer, heir, r),
         ];
       },
-    // A collection, buffer or TypedArray tag is a configurable property, not a brand: read it on the receiver.
-    symbols &&
-      (holdsFamily(program, "buffer") || holdsFamily(program, "collection") || holdsFamily(program, "typedArray"))
-      ? liveTag(b, instr, value, (r) => ownTag(b, program, instr, value, r))
-      : ordinary,
+    // Any other tag is a configurable property, not a brand: read it on the receiver.
+    symbols ? liveTag(b, instr, value, own) : own,
   )(result);
 }
 
@@ -278,7 +284,8 @@ function ownTag(
     b,
     instr,
     value,
-    (kind, _data, r) => (kind === "undefined" ? plain(r) : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)]),
+    (kind, _data, r) =>
+      kind === "undefined" || isFamilyPrimitive(kind) ? plain(r) : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)],
     result,
   );
 }
