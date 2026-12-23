@@ -26,6 +26,10 @@ loc-budget-allow:
   - src/codegen/index.ts
   - src/codegen/expressions/calls-closures.ts
   - src/codegen/expressions/calls.ts
+standalone-arms-allow:
+  # 2026-12-23: one WASI line. The WASI printer writes `[object]` for a dynamic value, so a
+  # widened result is wrong there where the narrow slot is right. It goes when the printer can.
+  - src/codegen/strict-eq-stale-type.ts
 func-budget-allow:
   # 2026-12-22: the same calls, inside the function that decides the slot.
   - src/codegen/typeof-delete.ts::compileTypeofExpression
@@ -88,23 +92,24 @@ One verdict stays in `src/codegen/strict-eq-stale-type.ts`; every site asks it.
 - IR overlay: class descriptors describe a widened result as `dynamic`; the
   selector leaves the member's body to the ordinary path, because it has no
   override-map entry that could give it the carrier.
-- WASI: the native `__typeof` result is typed as the string it is. The WASI
-  printer writes `[object]` for an opaque reference.
+- The native `__typeof` result is typed as the string it is, on every target. The
+  WASI printer writes `[object]` for an opaque reference.
 
 ### Acceptance criteria
 
 - The shapes above return the value and its `typeof` on standalone.
 - A program that is right on main stays right.
 - Programs without a retyped returned binding compile to identical bytes, except
-  for the type of a runtime `typeof` on WASI.
+  for the type of a runtime `typeof`.
 - No second copy of the verdict and no per-shape special case.
 
 ## Result
 
 - `tests/issue-8524-widened-result-slots.test.ts`.
 - Of 1,008 programs (playground, benchmark suites, examples, equivalence tests),
-  1,005 were compared with main d80713a39e: 916 compile to identical bytes, and 89
-  fail with the same error.
+  1,006 were compared with main on 2026-12-23: 912 compile to identical bytes, 89 fail
+  with the same error, and 5 differ in the type of a runtime `typeof`.
+- 33 test files about `typeof` (735 tests) pass and fail in the same places as on main.
 
 Not covered, unchanged from main: a getter; `toString` and `[Symbol.toPrimitive]`; a
 function that is a value (in a property, an element, a callback, a variable assigned
