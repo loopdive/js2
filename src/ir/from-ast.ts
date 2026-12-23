@@ -3664,7 +3664,8 @@ const IR_BOOL: IrType = irBool();
 
 /**
  * (#8049) A local in the dynamic carrier (`widensLocalToDynamic`), or (#8377) created with a BigInt, is never an i32-pure
- * name; nor (#8378) is a variable of the module's initialization that a function of the module writes.
+ * name; nor (#8378) is a variable of the module's initialization with a dynamic home, or one a function of the module
+ * writes.
  */
 function i32PureNamesOf(
   fn: ts.FunctionLikeDeclaration,
@@ -3677,7 +3678,7 @@ function i32PureNamesOf(
     (d) =>
       widensLocalToDynamic(d, resolver, widenedStringLocals) ||
       writtenInTopLevelFunction(d) ||
-      (ts.isIdentifier(d.name) && computesWithBigInt(d.name, resolver?.mayBeBigInt)) ||
+      (ts.isIdentifier(d.name) && resolver?.resolveModuleBinding?.(d.name)?.type.kind === "dynamic") ||
       (d.initializer !== undefined && computesWithBigInt(d.initializer, resolver?.mayBeBigInt)),
     checked,
   );
