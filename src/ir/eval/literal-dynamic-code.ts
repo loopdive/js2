@@ -8,7 +8,7 @@
  *   with it: the call sits in global code of a sloppy Script under no scope that binds names of its own, and the
  *   text is a valid Script that declares nothing and writes no identifier.
  * - `lexical-block-eval`: a discarded global eval instantiates fresh block functions without publishing a var.
- * - `completion-eval`: a standalone Script of expression statements returns its final value to the eval site.
+ * - `completion-eval`: a standalone Script returns its final expression, switch completion or proven undefined.
  * - `activation-eval` (#7363): an ordinary function runs a verified text with its current parameter values. The
  *   evaluation instantiates its own functions before statements and preserves caller values until an assignment
  *   or Annex B copy executes. Callees originating outside this evaluation can observe its frame and are refused.
@@ -25,6 +25,7 @@
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { constantStringValue, primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
+import { switchCompletion } from "./switch-completion.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
@@ -53,6 +54,7 @@ import { identifierWritesOf, isCommaExpression } from "../../shared/binding-writ
 import { moduleInitChunksRequired } from "../../shared/module-init-chunk-plan.js";
 import { namesBeforeScript, resolvesBelowScript, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { isolatedEvalOwner, hasIsolatedEvalBindings, lexicalEvalBlockText } from "./isolated-activation-eval.js";
+import { provenBlockPublication } from "./block-publication.js";
 import { MODULE_INIT_UNIT_NAME } from "../modules/module-init.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
@@ -425,6 +427,9 @@ export function literalDynamicCodeSiteRefusal(
     literalFunctionSites(code).length > 0 &&
     contracts.ambientThisMayBeGlobal &&
     (!checker || mayWriteGlobalKey(checker, sources, "Function", literalDynamicCodeCallees(code)));
+  const proven = code.publishingEvalSources?.size
+    ? provenBlockPublication(soleStartupScript(code, sources), code, contracts.resolver.isPristineBuiltinGlobal)
+    : undefined;
   const kinds = [
     ["eval", literalEvalSites(code), contracts.ambientThisMayBeGlobal],
     ["function", literalFunctionSites(code), receiverMayWriteFunction],
@@ -433,8 +438,9 @@ export function literalDynamicCodeSiteRefusal(
   // script is found only when a receiver may write.
   let startup: { readonly script: ts.SourceFile | undefined } | undefined;
   const firstEvaluation = (site: ts.Node, name: ts.Expression): boolean =>
-    site.getSourceFile() === (startup ??= { script: soleStartupScript(code, sources) }).script &&
-    readsBeforeAnyCode(name);
+    site === proven?.site ||
+    (site.getSourceFile() === (startup ??= { script: soleStartupScript(code, sources) }).script &&
+      readsBeforeAnyCode(name));
   for (const [kind, sites, receiverMayWrite] of kinds)
     for (const site of sites) {
       const name = literalSiteCallee(site);
@@ -477,6 +483,7 @@ export function literalDynamicCodeSiteRefusal(
         contracts.scriptVarProperties,
         literalDynamicCodeCallees(code),
         contracts.resolver.foldsBuiltinMember,
+        proven,
       ))
   )
     return siteRefusal("global eval declarations: unmodelled binding or global object mutation (#7363)");
@@ -1174,6 +1181,7 @@ function evalScriptText({ script, names, mayThrow }: LiteralEvalSite, needsCompl
   )
     return undefined;
   if (!needsCompletion || (statements.length > 0 && statements.every(ts.isExpressionStatement))) return sourceFile.text;
+  if (switchCompletion(statements)) return sourceFile.text;
   if (!completesWithUndefined(statements)) return undefined;
   // Only the original statements determine completion. Keep the inherited strict directive for lowering,
   // but give the called unit an explicit undefined result so the directive cannot supply a value.
