@@ -62,6 +62,7 @@
  *      new legacy fallback, no fallback-budget growth).
  */
 import { forEachChild, ts } from "../../ts-api.js";
+import { assignedIdentifier } from "../../shared/binding-writes.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import type { IrBinop } from "../nodes.js";
 import { collectI32CoercedLocals } from "./i32-coerced-locals.js";
@@ -406,7 +407,7 @@ function writeShapesAreLowerable(
   let ok = true;
   walkBindingScope(scope, excluded, (node) => {
     if (!ok) return;
-    if (ts.isBinaryExpression(node) && ts.isIdentifier(node.left) && node.left.text === name) {
+    if (ts.isBinaryExpression(node) && assignedIdentifier(node)?.text === name) {
       const k = node.operatorToken.kind;
       // (#5163 S3) This write is a link in a chained assignment `a = b = e`.
       // The chain lowering stores ONE shared value into every target, so a

@@ -25,6 +25,7 @@
  *     just leaves an existing regression unfixed for that shape.
  */
 import { forEachChild, ts } from "../../ts-api.js";
+import { assignedIdentifier } from "../../shared/binding-writes.js";
 import {
   countedStringAppendCandidateLoops,
   type IrCountedStringAppendPlan,
@@ -272,16 +273,8 @@ export function collectOwnedStringAppendSymbols(
 
     let laterWrite = false;
     const visitLater = (node: ts.Node): void => {
-      if (ts.isBinaryExpression(node) && ts.isIdentifier(node.left)) {
-        const op = node.operatorToken.kind;
-        if (
-          checker.getSymbolAtLocation(node.left) === symbol &&
-          (op === ts.SyntaxKind.EqualsToken ||
-            (op >= ts.SyntaxKind.PlusEqualsToken && op <= ts.SyntaxKind.CaretEqualsToken))
-        ) {
-          laterWrite = true;
-        }
-      }
+      const assigned = assignedIdentifier(node);
+      if (assigned && checker.getSymbolAtLocation(assigned) === symbol) laterWrite = true;
       if (
         (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
         (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&

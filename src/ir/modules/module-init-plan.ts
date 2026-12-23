@@ -13,6 +13,7 @@ import {
   type ValueDeclaration,
 } from "../functions/function-declaration-values.js";
 import { blockFunctionBindings, blockFunctionFirstOrdinal } from "../functions/annexb-block-function-values.js";
+import { assignedIdentifier } from "../../shared/binding-writes.js";
 import { annexBBlockFunctions, type AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
 import { moduleBindingDeclarations, type IrModuleBindingDeclaration } from "./module-bindings.js";
 import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
@@ -192,13 +193,9 @@ function collectReassignedTopLevelFunctions(
   const reassigned = new Set<ts.FunctionDeclaration>();
   const declarationSet = new Set(declarations);
   const visit = (node: ts.Node): void => {
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-      ts.isIdentifier(node.left)
-    ) {
-      const symbol = checker.getSymbolAtLocation(node.left);
+    const assigned = assignedIdentifier(node);
+    if (assigned) {
+      const symbol = checker.getSymbolAtLocation(assigned);
       for (const declaration of symbol?.declarations ?? []) {
         // (#8300) A Script's redeclared name has one binding, its live declaration's.
         if (ts.isFunctionDeclaration(declaration) && declarationSet.has(declaration))

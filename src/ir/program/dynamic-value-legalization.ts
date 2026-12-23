@@ -39,6 +39,7 @@ import {
 import type { IrType } from "../core/types.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
+import type { TagId } from "../core/tag-refinement.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { typeofComparisons } from "./typeof-comparisons.js";
 import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
@@ -155,6 +156,7 @@ import {
   carrierKindOf,
   holdsFamily,
   objectKinds,
+  type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
@@ -255,6 +257,13 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
   [JSON_SERIALIZE_HELPER, sharedJsonSerialize],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
+]);
+
+/** The carrier kind a source tag probe (`tag.test`) asks for. */
+const PROBED_KINDS: ReadonlyMap<TagId | undefined, CarrierKind> = new Map([
+  [JS_TAG_IDS.Undefined, "undefined"],
+  [JS_TAG_IDS.Null, "null"],
+  [JS_TAG_IDS.NumberF64, "number"],
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
@@ -448,12 +457,11 @@ export function legalizeDynamicValues(
         if (!isDynamic(instr.value)) return [instr];
         if (instr.tagId === JS_TAG_IDS.NumberF64) return [intrinsic(instr, "js.number.unbox", [instr.value])];
         return gap(`unbox of tag ${instr.tagId}`);
-      // Only the `undefined` and `null` probes have a source producer here; the number and Boolean tests come
-      // from a `typeof` comparison (the `string.eq` arm below).
+      // The `undefined`, `null` and (#8691) number probes have a source producer here; the Boolean test comes from a
+      // `typeof` comparison (the `string.eq` arm below).
       case "tag.test": {
         if (!isDynamic(instr.value)) return [instr];
-        const kind =
-          instr.tagId === JS_TAG_IDS.Undefined ? "undefined" : instr.tagId === JS_TAG_IDS.Null ? "null" : undefined;
+        const kind = PROBED_KINDS.get(instr.tagId);
         return kind === undefined
           ? gap(`tag.test of tag ${instr.tagId}`)
           : kindTest(instr, kind, instr.value, instr.result!);

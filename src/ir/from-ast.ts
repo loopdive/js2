@@ -76,10 +76,12 @@ import { bindLexicalForInKey, forInDeclaration, type ForInHead } from "./binding
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
+  assignedIdentifier,
   updatedIdentifier,
   isCommaExpression,
   isLexicalBindingWrite,
   isNonReferenceName,
+  outermostParenthesized,
   skipOuterExpressions,
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
@@ -3489,10 +3491,11 @@ function collectPotentialStringEncodingWrites(root: ts.Node): readonly Potential
       // Assignment-expression side effects in the RHS happen before the outer
       // identifier write, so record them first for the abstract transfer.
       visit(node.right);
-      if (ts.isIdentifier(node.left)) {
+      const assigned = assignedIdentifier(node);
+      if (assigned) {
         const op = node.operatorToken.kind;
         writes.push({
-          name: node.left.text,
+          name: assigned.text,
           ...(op === ts.SyntaxKind.EqualsToken || op === ts.SyntaxKind.PlusEqualsToken ? { rhs: node.right } : {}),
           append: op === ts.SyntaxKind.PlusEqualsToken,
         });
@@ -6843,8 +6846,8 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
   const recv = lowerExpr(lhs.expression, cx, irVal({ kind: "f64" }));
   const recvType = cx.builder.typeOf(recv);
   if ((recvType.kind === "object" || recvType.kind === "class") && ts.isStringLiteralLike(lhs.argumentExpression)) {
-    const assignment = lhs.parent;
-    if (!ts.isBinaryExpression(assignment) || assignment.left !== lhs || assignment.right !== rhs)
+    const assignment = outermostParenthesized(lhs).parent;
+    if (!ts.isBinaryExpression(assignment) || assignment.right !== rhs)
       throw new Error("element store lost its source assignment");
     return lowerPropertyAssignment(assignment, cx, recv);
   }
@@ -9016,6 +9019,9 @@ function staticPredicateHost(cx: LowerCtx): IrStaticPredicateHost {
       const value = lowerExpr(operand, cx, IR_F64);
       return { value, family: irOperandFamily(typeOfValue(value, cx), operand) };
     },
+    ...(functionObjects.onPreparedDynamicLane(cx.resolver)
+      ? { carrier: (value, operand) => carrierOperand(value, operand, functionObjectLoweringHost(cx)) }
+      : {}),
   };
 }
 
@@ -10099,7 +10105,7 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr) {
     return withNodeSourceSite(cx, expr, () => lowerPropertyAssignment(expr, cx, receiver));
   }
-  const lhs = expr.left;
+  const lhs = peelParensExpr(expr.left);
   // #3000 — private-field write (`this.#x = v`). Same mangling as the read
   // path so the write targets the identical legacy struct slot.
   const fieldName = ts.isPropertyAccessExpression(lhs)
@@ -10511,8 +10517,9 @@ function lowerStatementMutation(expression: ts.Expression, cx: LowerCtx): boolea
 function lowerCompoundTarget(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId | null {
   const op = expr.operatorToken.kind;
   if (!isNumberCompoundAssignOperator(op)) return null;
-  if (ts.isIdentifier(expr.left)) return lowerCompoundAssignment(expr.left, op, expr.right, cx);
-  return lowerMemberCompound(expr.left, op, expr.right, cx)?.updated ?? null;
+  const target = peelParensExpr(expr.left);
+  if (ts.isIdentifier(target)) return lowerCompoundAssignment(target, op, expr.right, cx);
+  return lowerMemberCompound(target, op, expr.right, cx)?.updated ?? null;
 }
 
 /** `++` / `--` of an identifier or a member; `null` for any other unary operator or operand. */
@@ -10523,7 +10530,7 @@ function lowerUpdateTarget(
   if (expr.operator !== ts.SyntaxKind.PlusPlusToken && expr.operator !== ts.SyntaxKind.MinusMinusToken) return null;
   const operand = peelParensExpr(expr.operand);
   if (ts.isIdentifier(operand)) return lowerIncrementDecrement(operand, expr, cx);
-  return lowerMemberCompound(expr.operand, expr.operator, null, cx);
+  return lowerMemberCompound(operand, expr.operator, null, cx);
 }
 
 /**
@@ -14233,8 +14240,10 @@ function provenAdditiveOperands(expr: ts.BinaryExpression, cx: LowerCtx): Additi
   const lProof = additiveOperandProof(expr.left, cx);
   const rProof = additiveOperandProof(expr.right, cx);
   if (lProof === null || rProof === null) return UNPROVEN_ADDITION;
+  const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
+  if (prepared && (lProof === "unprovable" || rProof === "unprovable")) return { carrier: true };
   if (!additiveOperandsProvable(expr, lProof, rProof, additiveLaneOf(cx))) {
-    if (functionObjects.onPreparedDynamicLane(cx.resolver)) return { carrier: true };
+    if (prepared) return { carrier: true };
     throw new IrUnsupportedError(
       "operand-coercion-unsupported",
       "build",
@@ -14771,7 +14780,7 @@ function lowerPreparedAsyncConcat(expr: ts.BinaryExpression, cx: LowerCtx): IrVa
 
 /** `x op= v` as a value, and (#7690) on the Prepared lane `o.x op= v`; `null` for any other binary expression. */
 function lowerCompoundAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId | null {
-  const claimed = ts.isIdentifier(expr.left) || functionObjects.onPreparedDynamicLane(cx.resolver);
+  const claimed = assignedIdentifier(expr) !== undefined || functionObjects.onPreparedDynamicLane(cx.resolver);
   return claimed ? lowerCompoundTarget(expr, cx) : null;
 }
 
@@ -14781,9 +14790,10 @@ function lowerCompoundAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): 
  */
 function lowerAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId | null {
   const { left, right } = expr;
-  if (ts.isIdentifier(left)) return lowerIdentifierAssignment(left, right, cx);
-  if (ts.isPropertyAccessExpression(left)) return lowerPropertyAssignment(expr, cx);
-  if (ts.isElementAccessExpression(left)) return lowerElementStore(left, right, cx);
+  const target = peelParensExpr(left);
+  if (ts.isIdentifier(target)) return lowerIdentifierAssignment(target, right, cx);
+  if (ts.isPropertyAccessExpression(target)) return lowerPropertyAssignment(expr, cx);
+  if (ts.isElementAccessExpression(target)) return lowerElementStore(target, right, cx);
   if (!isAssignmentPattern(left) || !functionObjects.onPreparedDynamicLane(cx.resolver)) return null;
   const source = lowerDynamicStoreOperand(right, cx);
   lowerDynamicAssignment(left, source, cx);
@@ -14902,8 +14912,11 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   }
   const operandsAdmissible = binaryOperandsAdmissible(op, leftFamily, rightFamily);
   const host = functionObjectLoweringHost(cx);
-  if (additive.carrier)
-    return emitDynamicAdd(carrierOperand(lhs, expr.left, host)!, carrierOperand(rhs, expr.right, host)!, cx);
+  if (additive.carrier) {
+    const carried = (value: IrValueId, operand: ts.Expression, side: "left" | "right") =>
+      functionObjects.operatorOperandCarrier(value, operand, side, "+", host);
+    return emitDynamicAdd(carried(lhs, expr.left, "left"), carried(rhs, expr.right, "right"), cx);
+  }
   if (
     ((lt.kind === "dynamic" || rt.kind === "dynamic") && operandsAdmissible) ||
     comparisonTakesCarrier(op, lt, rt, host)
@@ -15387,7 +15400,7 @@ function lowerShortCircuit(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: Low
       `ir/from-ast: operator '${opName}' cannot test this operand in ${cx.funcName}`,
     );
   const carrier = (value: IrValueId, operand: ts.Expression, side: "left" | "right", ctx: LowerCtx): IrValueId =>
-    functionObjects.logicalOperandCarrier(value, operand, side, opName, functionObjectLoweringHost(ctx));
+    functionObjects.operatorOperandCarrier(value, operand, side, opName, functionObjectLoweringHost(ctx));
   const constant = isNullish ? undefined : literalLogicalTruth(peelParensExpr(expr.left));
   if (constant !== undefined) {
     const arm = constant === rightWhenHeld ? expr.right : expr.left;

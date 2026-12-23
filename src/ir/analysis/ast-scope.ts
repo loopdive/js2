@@ -38,7 +38,12 @@ import {
   isScriptVarFunction,
 } from "../../shared/annexb-block-functions.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
-import { occurrenceIsWriteTarget, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  isPlainAssignmentTarget,
+  occurrenceIsWriteTarget,
+  outermostParenthesized,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
@@ -515,7 +520,6 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
       if (bodyFunction || (namesBinding(node) && bindingScope(node, false) === fn)) observed.add(node.text);
     }
     if (!nestedArguments) {
-      if (ts.isWithStatement(node)) return true;
       if (
         ts.isIdentifier(node) &&
         node.text === "arguments" &&
@@ -625,9 +629,9 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
 
 /**
  * (#8269) How an occurrence of a function's own `arguments` writes the binding rather than the object: `"rebind"` for a
- * `var` statement's declarator (the binding the entry made, §10.2.11 step 27; only an initializer writes it) or an
- * unparenthesized `=` target, the two forms the lowering stores; `"other"` for any other write: a compound or update
- * target, a parenthesized target, a pattern, a loop head. `undefined` when the binding keeps its value: a use of the
+ * `var` statement's declarator (the binding the entry made, §10.2.11 step 27; only an initializer writes it) or an `=`
+ * target, the two forms the lowering stores; `"other"` for any other write: a compound or update target, a pattern, a
+ * loop head. `undefined` when the binding keeps its value: a use of the
  * object, or the operand of `delete`, which DeleteBinding of a declarative binding answers `false` for (strict code
  * rejects the form early).
  */
@@ -635,8 +639,7 @@ function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefi
   const { parent } = node;
   if (ts.isVariableDeclaration(parent) && parent.name === node)
     return ts.isVariableStatement(parent.parent.parent) ? "rebind" : "other";
-  if (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-    return "rebind";
+  if (isPlainAssignmentTarget(node)) return "rebind";
   if (ts.isDeleteExpression(outermostParenthesized(node).parent)) return undefined;
   return occurrenceIsWriteTarget(node) ? "other" : undefined;
 }

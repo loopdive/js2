@@ -462,8 +462,8 @@ export function carrierOperand(
   return cx.builder.typeOf(carried).kind === "dynamic" ? carried : null;
 }
 
-/** An `&&` / `||` / `??` operand on the carrier ({@link storedCarrierValue}). A value with no carrier refuses by name. */
-export function logicalOperandCarrier(
+/** An operand of `+`, `&&`, `||` or `??` on the carrier ({@link storedCarrierValue}). One with no carrier refuses by name. */
+export function operatorOperandCarrier(
   value: IrValueId,
   operand: ts.Expression,
   side: "left" | "right",
@@ -473,7 +473,7 @@ export function logicalOperandCarrier(
   return (
     carrierOperand(value, operand, cx) ??
     demoteToLegacy(
-      "logical-value-unsupported",
+      opName === "+" ? "operand-coercion-unsupported" : "logical-value-unsupported",
       `ir/from-ast: operator '${opName}' ${side} operand of ${describeIrType(cx.builder.typeOf(value))} has no dynamic carrier in ${cx.funcName}`,
     )
   );

@@ -2,18 +2,23 @@
 /**
  * (#7354 O1) Whether an identifier reads the global built-in its name names, unchanged: the checker's symbol is
  * declared in lib files only (#7350: or by an expando statement on it; (#7608) for `globalThis`, the checker's own
- * symbol, which no file declares), no source declares a binding of that name at
- * any level (a `var`, `let`, `const`, `function`, `class`, parameter, pattern element, import, enum, namespace, …:
+ * symbol, which no file declares), no source declares a binding of that name the global environment may hold (a
+ * script-level `var`, `let`, `const`, `function`, `class`, pattern element, import, enum, namespace, …:
  * the checker resolves a script's top-level `function Object(){}` reference to the lib's symbol, so the declaration is
- * looked for by name), and no source assigns the name:
+ * looked for by name), no scope around the read binds the name (#8691), and no source assigns the global:
  * `Object = …`, a compound assignment, `++` / `--`, `delete`, a destructuring target, or a write through a
- * global-object alias (`globalThis.Object = …`).
+ * global-object alias (`globalThis.Object = …`). A binding below the script in another source counts too: that source
+ * may be the caller of a direct eval, whose text reads the caller's scopes.
  * The one answer for "this is the global `Object`" of the native statics' call form and of the flow rule beside it.
  * (#7350) Its second answer is the member rule ({@link foldsBuiltinMember}): whether a fold of a writable member of
  * the name still reads the built-in's.
  */
 import { annexBBlockFunctions, cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
-import { resolvesInFunctionVarEnvironment, resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import {
+  resolvesBelowScript,
+  resolvesInFunctionVarEnvironment,
+  resolvesToSourceBinding,
+} from "../analysis/ast-scope.js";
 import { ts } from "../../ts-api.js";
 import {
   sourceDirectEvalCallees,
@@ -206,7 +211,8 @@ function keepsValue(reference: ts.Identifier): boolean {
  * One walk over `sourceFiles`: `bindings`, every binding and assignment of a name, by text ({@link declaredBinding},
  * the implicit `arguments` of every function that is no arrow function, assignments, `++` / `--`, `delete` and for-in /
  * for-of targets); `declarations`, per source, the declared names that can introduce a global binding
- * ({@link mayIntroduceGlobal}); `stores`, the writes that can; `escaped`, every name some reference of which lets its
+ * ({@link mayIntroduceGlobal}); `stores`, the writes that can; `scoped`, per name, the sources of the bindings and
+ * assignments that stay below the script, or `"global"` once one may reach the global binding; `escaped`, every name some reference of which lets its
  * value escape ({@link keepsValue});
  * `writes`, the stores and definitions they make (`memberWrites`); `createCallees`, the `Object` of every
  * `Object.create(…)` call.
@@ -215,6 +221,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   readonly bindings: ReadonlyMap<string, readonly NameBinding[]>;
   readonly stores: ReadonlySet<string>;
   readonly declarations: ReadonlyMap<ts.SourceFile, ReadonlySet<string>>;
+  readonly scoped: ReadonlyMap<string, ReadonlySet<ts.SourceFile> | "global">;
   readonly escaped: ReadonlySet<string>;
   readonly writes: readonly MemberWrite[];
   readonly createCallees: readonly ts.Identifier[];
@@ -223,11 +230,20 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   const stores = new Set<string>();
   const declarations = new Map<ts.SourceFile, Set<string>>();
   let declared: Set<string>;
+  const scoped = new Map<string, Set<ts.SourceFile> | "global">();
+  let source: ts.SourceFile;
   const escaped = new Set<string>();
   const writes: MemberWrite[] = [];
   const createCallees: ts.Identifier[] = [];
-  const bind = (name: string, binding: NameBinding, introduces?: Set<string>): void => {
+  const reach = (name: string, global: boolean): void => {
+    const sources = scoped.get(name);
+    if (global) scoped.set(name, "global");
+    else if (sources === undefined) scoped.set(name, new Set([source]));
+    else if (sources !== "global") sources.add(source);
+  };
+  const bind = (name: string, binding: NameBinding, global: boolean, introduces?: Set<string>): void => {
     introduces?.add(name);
+    reach(name, global);
     const list = bindings.get(name);
     if (list) list.push(binding);
     else bindings.set(name, [binding]);
@@ -235,7 +251,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   const targetsAny = (target: ts.Expression, introduces = true): void => {
     const names = new Set<string>();
     targetNames(target, names);
-    names.forEach((name) => bind(name, ANY, introduces ? stores : undefined));
+    names.forEach((name) => bind(name, ANY, true, introduces ? stores : undefined));
   };
   const assigns = (target: ts.Expression, value: ts.Expression, introduces: boolean): void => {
     const name = skipOuterExpressions(target);
@@ -243,6 +259,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
       bind(
         name.text,
         { kind: "assigned", value },
+        !resolvesBelowScript(name),
         introduces && !resolvesInFunctionVarEnvironment(name) ? stores : undefined,
       );
     else targetsAny(target, introduces);
@@ -252,14 +269,17 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return;
     if (ts.isIdentifier(node)) {
       const binding = declaredBinding(node);
-      if (binding) bind(node.text, binding, mayIntroduceGlobal(node) ? declared : undefined);
+      if (binding) {
+        const global = mayIntroduceGlobal(node);
+        bind(node.text, binding, global, global ? declared : undefined);
+      }
       if (!isNonReferenceName(node) && !keepsValue(node)) escaped.add(node.text);
     }
     memberWrites(node, (write) => writes.push(write));
     const createCallee = ts.isCallExpression(node) ? objectCreateCallee(node) : undefined;
     if (createCallee) createCallees.push(createCallee);
     if (ts.isFunctionLike(node) && !ts.isArrowFunction(node) && "body" in node && node.body)
-      bind("arguments", ANY, declared);
+      bind("arguments", ANY, true, declared);
     if (ts.isBinaryExpression(node) && isAssignment(node.operatorToken.kind))
       assigns(
         node.left,
@@ -282,9 +302,10 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   for (const file of sourceFiles) {
     declared = new Set<string>();
     declarations.set(file, declared);
+    source = file;
     visit(file);
   }
-  return { bindings, stores, declarations, escaped, writes, createCallees };
+  return { bindings, stores, declarations, scoped, escaped, writes, createCallees };
 }
 
 /**
@@ -318,11 +339,18 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   const known = programFacts.get(sourceFiles);
   if (known) return known;
   const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando");
-  const { bindings, stores, declarations, escaped, writes, createCallees } = bindingFacts(sourceFiles);
+  const { bindings, stores, declarations, scoped, escaped, writes, createCallees } = bindingFacts(sourceFiles);
   // (#7608) The lib declares no `globalThis`: the checker's own symbol has no declaration, which `no-user` accepts.
   const noUser = makeIrAmbientBindingPredicate(checker, "no-user");
+  /** No binding or assignment of the name can be the one `identifier` reads. */
+  const unbound = (identifier: ts.Identifier): boolean => {
+    const sources = scoped.get(identifier.text);
+    if (sources === undefined) return true;
+    if (sources === "global" || sources.size !== 1 || !sources.has(identifier.getSourceFile())) return false;
+    return !resolvesToSourceBinding(identifier);
+  };
   const pristine = (identifier: ts.Identifier) =>
-    !bindings.has(identifier.text) && (libOnly(identifier) || (identifier.text === "globalThis" && noUser(identifier)));
+    unbound(identifier) && (libOnly(identifier) || (identifier.text === "globalThis" && noUser(identifier)));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
   const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
@@ -365,7 +393,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         const name = identifier.text;
         const file = identifier.getSourceFile();
         const inherited = inheritedGlobalKey(name);
-        const unbound =
+        const isUnbound =
           !visible.has(name) &&
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
@@ -373,7 +401,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
           // (#7978) A provided global the realm does not hold is unbound where only the lib declares it.
           (!hasBinding(identifier) || (isUnheldGlobalName(name) && libOnly(identifier))) &&
           sourceFiles.includes(file);
-        if (!unbound) return undefined;
+        if (!isUnbound) return undefined;
         const unwritten =
           writtenKeys?.has("__proto__") === false &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&

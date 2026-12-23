@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { updatedIdentifier } from "../../shared/binding-writes.js";
+import { assignedIdentifier, updatedIdentifier } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 
 /**
@@ -42,44 +42,22 @@ export function collectDynamicStringLocalWidening(
 
   const writes = new Map<string, ts.Expression[]>();
   const invalid = new Set<string>();
-  const assignmentOperators = new Set<ts.SyntaxKind>([
-    ts.SyntaxKind.EqualsToken,
-    ts.SyntaxKind.PlusEqualsToken,
-    ts.SyntaxKind.MinusEqualsToken,
-    ts.SyntaxKind.AsteriskEqualsToken,
-    ts.SyntaxKind.SlashEqualsToken,
-    ts.SyntaxKind.PercentEqualsToken,
-    ts.SyntaxKind.AsteriskAsteriskEqualsToken,
-    ts.SyntaxKind.LessThanLessThanEqualsToken,
-    ts.SyntaxKind.GreaterThanGreaterThanEqualsToken,
-    ts.SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
-    ts.SyntaxKind.AmpersandEqualsToken,
-    ts.SyntaxKind.BarEqualsToken,
-    ts.SyntaxKind.CaretEqualsToken,
-    ts.SyntaxKind.QuestionQuestionEqualsToken,
-    ts.SyntaxKind.AmpersandAmpersandEqualsToken,
-    ts.SyntaxKind.BarBarEqualsToken,
-  ]);
 
   const visit = (node: ts.Node, parent?: ts.Node): void => {
     if (node !== fn.body && ts.isFunctionLike(node)) return;
-    if (
-      ts.isBinaryExpression(node) &&
-      assignmentOperators.has(node.operatorToken.kind) &&
-      ts.isIdentifier(node.left) &&
-      candidates.has(node.left.text)
-    ) {
+    const assigned = assignedIdentifier(node)?.text;
+    if (ts.isBinaryExpression(node) && assigned !== undefined && candidates.has(assigned)) {
       if (
         node.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
         !parent ||
         !ts.isExpressionStatement(parent) ||
         parent.expression !== node
       ) {
-        invalid.add(node.left.text);
+        invalid.add(assigned);
       } else {
-        const list = writes.get(node.left.text);
+        const list = writes.get(assigned);
         if (list) list.push(node.right);
-        else writes.set(node.left.text, [node.right]);
+        else writes.set(assigned, [node.right]);
       }
     } else if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
       const target = updatedIdentifier(node);

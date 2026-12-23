@@ -75,15 +75,24 @@ it(
         `
 function compound() { arguments += 1; return arguments; }
 function update() { arguments++; return arguments; }
-function parenthesized() { (arguments) = 1; return arguments; }
-var out = compound() + ":" + update() + ":" + parenthesized();
+var out = compound() + ":" + update();
 `,
         runnerOptions(),
       ),
     ).toEqual([
       "compound: ir/from-ast: arguments object beyond arguments.length (compound)",
       "update: ir/from-ast: arguments object beyond arguments.length (update)",
-      "parenthesized: ir/from-ast: arguments object beyond arguments.length (parenthesized)",
     ]),
+  SLOW,
+);
+
+it(
+  "(#8691) a parenthesized `=` rebinds as a bare one does",
+  () =>
+    agreesWithNode(
+      `function f() { (arguments) = 1; return arguments; } var out = f() + ":" + f(2);`,
+      true,
+      runnerOptions(),
+    ),
   SLOW,
 );

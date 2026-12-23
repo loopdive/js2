@@ -7,7 +7,7 @@
  * ToPropertyKey (the program's own ToString, which can call a key's `toString`), in the specification's order.
  * (#7580) The same algorithm answers a call through the realm's static as a value (`objectStaticTest`).
  */
-import { wellKnownSymbol } from "./dynamic-symbol.js";
+import { wellKnownSymbol, wellKnownSymbolOf } from "./dynamic-symbol.js";
 import type { FunctionOperationBuilders } from "./dynamic-function-operations.js";
 import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -322,6 +322,8 @@ function ordinaryHasProperty(
 ): IrInstr[] {
   const resolved = known === "valueOf" && holdsFamily(b.program, "object");
   const safeMiss = known !== undefined && !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family));
+  // (#8691) A key the site spells as a well-known symbol asks only for the built-ins that leave that one out.
+  const wellKnown = wellKnownSymbolOf(operand, b.definitions, (name) => knownKeyOf(b, name));
   const [key, found] = [b.fresh(), b.fresh()];
   const query = [
     ...toPropertyKey(b, instr, operand, key, known),
@@ -351,20 +353,20 @@ function ordinaryHasProperty(
     ];
   };
   const miss: Arm = (s) => {
-    if (known !== undefined) return refuse(s);
-    if (!b.admitted.includes("symbol")) return named(s);
+    if (known !== undefined || !b.admitted.includes("symbol")) return named(s);
     // ToPropertyKey has run exactly once. A symbol miss can still hide a well-known protocol property.
-    const string = b.fresh();
     const symbol: Arm = (r) =>
       accessSymbolKey(
         b.memberAccess,
         { instr, recv: receiver, key, mode: { kind: "read", receiver } },
-        undefined,
+        wellKnown,
         r,
         BOOLEAN,
         absent,
         (_reason, t) => refuse(t),
       );
+    if (wellKnown !== undefined) return symbol(s);
+    const string = b.fresh();
     return [b.intrinsic(instr, "js.value.is_string", [key], string), b.branch(string, named, symbol, s, BOOLEAN)];
   };
   return [...query, b.branch(found, (s) => [booleanConst(true, s)], miss, result, BOOLEAN)];

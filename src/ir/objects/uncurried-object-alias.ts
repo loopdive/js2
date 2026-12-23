@@ -19,6 +19,7 @@
  */
 
 import { ts } from "../../ts-api.js";
+import { assignedIdentifier } from "../../shared/binding-writes.js";
 import type { IrBackendTargetCapability } from "../backend/legality.js";
 import type { OwnPropertyTest } from "../nodes.js";
 import { OWN_PROPERTY_TEST_ROW, storedObjectStaticRow } from "./object-statics.js";
@@ -209,13 +210,9 @@ function isAssignmentOperator(op: ts.SyntaxKind): boolean {
 function withdrawRewrittenAliases(sourceFile: ts.SourceFile, candidates: Map<string, ObjectAlias>): void {
   const visit = (node: ts.Node): void => {
     if (candidates.size === 0) return;
-    if (
-      ts.isBinaryExpression(node) &&
-      ts.isIdentifier(node.left) &&
-      candidates.has(node.left.text) &&
-      isAssignmentOperator(node.operatorToken.kind)
-    ) {
-      candidates.delete(node.left.text);
+    const assigned = assignedIdentifier(node);
+    if (assigned) {
+      candidates.delete(assigned.text);
     } else if (
       (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
       ts.isIdentifier(node.operand) &&

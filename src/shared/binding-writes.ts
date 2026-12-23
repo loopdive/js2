@@ -382,6 +382,15 @@ function assignmentWrites(node: ts.BinaryExpression): readonly IdentifierWrite[]
   return out;
 }
 
+/** The name an assignment, plain, compound or logical, stores into, parenthesized or not (`(x) = v`, §13.15.1). */
+export function assignedIdentifier(node: ts.Node): ts.Identifier | undefined {
+  if (!ts.isBinaryExpression(node)) return undefined;
+  const operator = node.operatorToken.kind;
+  if (operator < ts.SyntaxKind.FirstAssignment || operator > ts.SyntaxKind.LastAssignment) return undefined;
+  const target = skipOuterExpressions(node.left);
+  return ts.isIdentifier(target) ? target : undefined;
+}
+
 /** Binding written by an update, including a parenthesized identifier. */
 export function updatedIdentifier(
   node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression,
