@@ -236,9 +236,8 @@ function assertIntrinsicProviders(projection: PreparedIrProgramRuntimeProjection
 
 const checkedPrograms = settledChecks<PreparedIrProgram>();
 
-/** Backend acceptance and emission both authenticate the same program. Only reuse a successful
- * default check on an immutable typed transaction. Issuance alone does not imply validation:
- * the compiler can skip its optional stage checks. Decoded data and audits always run in full. */
+/** Only reuse a successful default check on an immutable typed transaction. Issuance alone does not imply
+ * validation: a compile runs this only as a self-check (#7380). Decoded data and audits always run in full. */
 export function assertPreparedIrProgram(program: PreparedIrProgram, options?: IrVerificationOptions): void {
   if (
     options !== undefined ||

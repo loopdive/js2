@@ -40,6 +40,7 @@ export type {
 export interface PreparedIrBackendOptions {
   readonly backend: RuntimeManifestPolicy["backend"];
   readonly target: RuntimeManifestPolicy["target"];
+  readonly exceptionKindExport?: boolean;
   readonly sharedExceptionTag: boolean;
   readonly utf8Storage: boolean;
   readonly sourceMap: boolean;
