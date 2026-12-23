@@ -3,8 +3,8 @@
  * (#7354 O1) The call form of a built-in the realm serves: `Object.<name>(…)` with `Object` the unshadowed global and
  * `%Object.<name>%` native in the catalog (`NATIVE_OBJECT_STATICS`), on the lane where the realm holds the program's
  * objects (closures are function objects there). Every argument is lowered as a carrier in source order, an extra one
- * is evaluated and dropped, a missing one is `undefined`; the call is one front-end helper, which the dynamic-value
- * legalization expands (`program/dynamic-object-statics.ts`).
+ * is evaluated and dropped (`Object.assign` reads every one), a missing one is `undefined`; the call is one front-end
+ * helper, which the dynamic-value legalization expands (`program/dynamic-object-statics.ts`).
  *
  * The receiver must be the unchanged global `Object` (`builtin-global-binding.ts`: lib-declared only, never assigned).
  * (#7580) The fold reads no member, and stays right where `Object` is a value because the kernel aborts every write
@@ -37,7 +37,7 @@ import { MATH_RANDOM, mathParameters } from "../../shared/contracts/math-methods
 import type { RealmStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { REALM_STRING_FUNCTIONS } from "../program/realm-string-function-contracts.js";
-import { objectStaticHelper } from "../program/dynamic-object-statics.js";
+import { objectStaticHelper, readsEveryArgument } from "../program/dynamic-object-statics.js";
 import {
   identityOnlyKeyRefusal,
   isNativeStringStatic,
@@ -220,10 +220,16 @@ export function realmToNumber(value: IrValueId, operand: ts.Expression, host: Fu
  * (#7934) `String(value)` of a carrier on the realm's lane, or null where `value` is none: §22.1.1.1 describes a
  * Symbol where ToString throws, so the call is its own helper (`program/dynamic-wrapper-constructors.ts`).
  */
-export function realmStringCall(value: IrValueId, host: FunctionObjectLoweringHost): IrValueId | null {
-  return createsFunctionObjects(host) && host.builder.typeOf(value).kind === "dynamic"
-    ? host.builder.emitCall(irRuntimeFuncRef(IR_DYN_STRING_CALL), [value], { kind: "string" })!
-    : null;
+export function realmStringCall(
+  value: IrValueId,
+  operand: ts.Expression,
+  host: FunctionObjectLoweringHost,
+): IrValueId | null {
+  if (!createsFunctionObjects(host)) return null;
+  const kind = host.builder.typeOf(value).kind;
+  if (kind !== "dynamic" && kind !== "closure") return null;
+  const carried = kind === "closure" ? dynamicStoreOperand(value, operand, host, "conversion operand") : value;
+  return host.builder.emitCall(irRuntimeFuncRef(IR_DYN_STRING_CALL), [carried], { kind: "string" })!;
 }
 
 /** The two answers of `builtin-global-binding.ts` a realm call asks: the name is pristine; `X.k` folds. */
@@ -303,11 +309,6 @@ function knownMathInput(input: ts.Expression | undefined, host: RealmGlobals): n
 /** ECMA-262 §21.3.2. Interior inputs still require the regular provider. */
 function exactUnaryBoundary(intrinsic: IrMathMethodPlan["intrinsic"], x: number): number | undefined {
   switch (intrinsic) {
-    case "math.sin":
-    case "math.cos":
-    case "math.tan":
-      if (!Number.isFinite(x)) return NaN;
-      return x === 0 ? (intrinsic === "math.cos" ? 1 : x) : undefined;
     case "math.asinh":
     case "math.sinh":
     case "math.cbrt":
@@ -488,7 +489,7 @@ export function tryLowerRealmStaticCall(call: ts.CallExpression, host: FunctionO
     dynamicStoreOperand(host.lowerExpression(argument), argument, host, "Object static argument"),
   );
   const args = Array.from(
-    { length },
+    { length: readsEveryArgument(name) ? Math.max(length, values.length) : length },
     (_, index) => values[index] ?? host.builder.emitDynUndefined(JS_TAG_IDS.Undefined),
   );
   return host.builder.emitCall(irRuntimeFuncRef(objectStaticHelper(name)), args, irDynamic());

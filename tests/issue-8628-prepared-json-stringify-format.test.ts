@@ -52,6 +52,14 @@ note("cyclefn", function () { var n = 0; return JSON.stringify({}, function () {
 note("delete", function () { var o = { get a() { delete this.b; return 1; }, b: 2 }; return JSON.stringify(o, function (k, v) { return k === "b" ? String(v) : v; }); });
 `));
 
+  it("writes a raw JSON object's text through a replacer, a list and a space", () =>
+    agrees(`
+note("list", function () { return JSON.stringify({ a: JSON.rawJSON("1e3"), b: JSON.rawJSON("2") }, ["a"], 2); });
+note("answer", function () { return JSON.stringify([1, { a: 2 }], function (k, v) { return v === 2 ? JSON.rawJSON('"r"') : v; }, "-"); });
+note("holder", function () { var seen = []; JSON.stringify([JSON.rawJSON("7")], function (k, v) { seen.push(k + JSON.isRawJSON(v)); return v; }); return seen; });
+note("space", function () { return JSON.stringify([1], null, JSON.rawJSON("3")); });
+`));
+
   it("reads the list, then the space, then the value, and is a function value", () =>
     agrees(`
 note("order", function () { var l = []; var rep = { get length() { l.push("len"); return 0; } }; var sp = new Number(1); sp.valueOf = function () { l.push("space"); return 3; }; var v = { toJSON: function () { l.push("json"); return [1]; } }; var a = ["a"]; Object.defineProperty(a, "0", { get: function () { l.push("0"); return "a"; } }); var r = JSON.stringify(v, a, sp); return r + l.join(); });

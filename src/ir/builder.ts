@@ -53,6 +53,7 @@ import type { IrCountedStringAppendSiteId } from "./strings/counted-string-appen
 // defaulting to `producer.ts`'s) instead of reaching for the global inside
 // `emitUnbox`, and `emitUnbox`/`emitTagTest` take a neutral `TagId`. `js-tag.ts`
 // is no longer imported: the builder names no ECMAScript partition.
+import { loweringTrace } from "./lowering/lowering-trace.js";
 import { defaultTagDomain } from "./producer.js";
 import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
@@ -264,7 +265,7 @@ export class IrFunctionBuilder {
       blockArgs: cur.blockArgs,
       blockArgTypes: cur.blockArgTypes,
       instrs: cur.instrs,
-      terminator,
+      terminator: loweringTrace.placed(terminator),
     });
     this.current = null;
   }
@@ -1707,11 +1708,8 @@ export class IrFunctionBuilder {
    * the surrounding block's instr list.
    */
   private pushInstr(instr: IrInstr): void {
-    if (this.bodyBuffer !== null) {
-      this.bodyBuffer.push(instr);
-      return;
-    }
-    this.requireBlock().instrs.push(instr);
+    const buffer = this.bodyBuffer ?? this.requireBlock().instrs;
+    buffer.push(loweringTrace.placed(instr));
   }
 
   // --- slot allocation (slice 6 — #1169e) ---------------------------------
