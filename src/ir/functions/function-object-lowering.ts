@@ -88,6 +88,8 @@ export interface FunctionObjectLoweringHost {
    * closures are function objects, a call through a value is the native dispatcher `js.closure.call:N`.
    */
   readonly createsFunctionObjects: () => boolean;
+  /** (#8349) The program holds the realm's BigInt family: a dynamic value may be a BigInt. */
+  readonly holdsBigInts: () => boolean;
   /** (#7354 O1) The identifier reads the unchanged global built-in of its name (`builtin-global-binding.ts`). */
   readonly isPristineGlobal: (identifier: ts.Identifier) => boolean;
   /** (#7350) The member rule (`foldsBuiltinMember`): a fold of `X.k`, the identifier being `X`, reads the built-in. */
@@ -908,7 +910,7 @@ export function callNativeMemberWithValues(
   );
 }
 
-function nativeClosureWithValues(
+export function nativeClosureWithValues(
   builder: IrFunctionBuilder,
   callee: IrValueId,
   receiver: IrValueId,

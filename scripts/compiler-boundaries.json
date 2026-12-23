@@ -296,6 +296,7 @@
         "src/runtime/contracts/collection-kind.ts",
         "src/runtime/contracts/js-value-tags.ts",
         "src/runtime/contracts/native-realm-catalog.ts",
+        "src/runtime/contracts/absent-symbols.ts",
         "src/runtime/contracts/well-known-symbols.ts",
         "src/runtime/contracts/regexp-bytecode.ts"
       ],
@@ -353,6 +354,9 @@
         "src/backend/wasmgc/program/invocation-context.ts",
         "src/backend/wasmgc/program/invocation-families.ts",
         "src/backend/wasmgc/program/invocation-scope.ts",
+        "src/backend/wasmgc/program/tail-frames.ts",
+        "src/backend/wasmgc/program/clean-entries.ts",
+        "src/backend/wasmgc/program/function-names.ts",
         "src/backend/wasmgc/program/compact-record-access.ts",
         "src/backend/wasmgc/program/compact-record-reads.ts",
         "src/backend/wasmgc/program/compact-record-shapes.ts",
@@ -472,6 +476,8 @@
         "src/runtime/wasmgc/values/decimal-scale-bodies.ts",
         "src/runtime/wasmgc/values/parse-number-bodies.ts",
         "src/runtime/wasmgc/values/escape-bodies.ts",
+        "src/runtime/wasmgc/values/string-scan.ts",
+        "src/runtime/wasmgc/values/uri-bodies.ts",
         "src/runtime/wasmgc/values/string-number-bodies.ts",
         "src/runtime/wasmgc/values/string-to-bigint-body.ts",
         "src/runtime/wasmgc/values/bigint-wide-parse-body.ts",
@@ -1992,6 +1998,11 @@
     },
     {
       "layer": "runtime-contracts",
+      "entries": ["src/runtime/contracts/absent-symbols.ts"],
+      "minModules": 1
+    },
+    {
+      "layer": "runtime-contracts",
       "entries": ["src/runtime/contracts/well-known-symbols.ts"],
       "minModules": 1
     },
@@ -2728,6 +2739,21 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/clean-entries.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/function-names.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/tail-frames.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/compact-record-access.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2934,6 +2960,16 @@
     },
     {
       "path": "src/runtime/wasmgc/values/escape-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/string-scan.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/uri-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -13776,6 +13812,14 @@
       "nextBoundary": "Move the TypeScript proof of statement and global descriptor safety into the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/fresh-with-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8214",
+      "nextBoundary": "Move the fresh with receiver proof to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/global-var-eval.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15592,6 +15636,14 @@
       "nextBoundary": "Separate TypeScript member-name classification from the ordered IR key conversion shared by object and class definitions."
     },
     {
+      "path": "src/ir/objects/literal-super.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8309",
+      "nextBoundary": "Move object method super admission into the frontend while retaining home object lowering in IR core."
+    },
+    {
       "path": "src/ir/objects/literal-descriptors.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16858,6 +16910,11 @@
     },
     {
       "path": "src/wasm/model/instructions.ts",
+      "state": "clean",
+      "layer": "wasm-model"
+    },
+    {
+      "path": "src/wasm/model/tail-calls.ts",
       "state": "clean",
       "layer": "wasm-model"
     },
@@ -19440,7 +19497,17 @@
       "layer": "ir-runtime"
     },
     {
+      "path": "src/runtime/contracts/absent-symbols.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/runtime/contracts/well-known-symbols.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
+      "path": "src/runtime/contracts/regexp-symbol-methods.ts",
       "state": "clean",
       "layer": "runtime-contracts"
     },
@@ -19804,6 +19871,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/realm-string-function-contracts.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-replace.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19934,6 +20006,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-copies.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-fill.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-at.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19945,6 +20027,11 @@
     },
     {
       "path": "src/ir/program/dynamic-array-splice.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-flat.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -19995,6 +20082,21 @@
     },
     {
       "path": "src/ir/program/regexp-function-replace.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/regexp-symbol-replace.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/get-substitution.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-symbol-protocol.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20089,6 +20191,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-bigint-width.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-bigint.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20109,6 +20216,14 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/arrays/prepared-tagged-template.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8217",
+      "nextBoundary": "Move template site admission to the frontend and retain frozen template object construction in IR lowering."
+    },
+    {
       "path": "src/ir/arrays/prepared-array-literal.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20120,6 +20235,11 @@
       "path": "src/ir/program/dynamic-object-constructors.ts",
       "state": "clean",
       "layer": "ir-program"
+    },
+    {
+      "path": "src/shared/contracts/array-unscopables.ts",
+      "state": "clean",
+      "layer": "foundation"
     },
     {
       "path": "src/shared/contracts/date-now.ts",
@@ -20222,6 +20342,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-realm-error-throw.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-realm-buffers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -20293,6 +20418,11 @@
     },
     {
       "path": "src/ir/program/dynamic-string-html.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-string-statics.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20414,6 +20544,11 @@
     },
     {
       "path": "src/ir/program/retarget-calls.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-object-operations.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -21116,6 +21251,54 @@
       "path": "src/runtime/contracts/iterator-objects.ts",
       "state": "clean",
       "layer": "runtime-contracts"
+    },
+    {
+      "path": "src/shared/contracts/bigint-arithmetic.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-arithmetic-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-comparison-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-division-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-bit-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-bigint-operator-rows.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/ir/program/dynamic-operand-kinds.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-numeric-operators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/dynamic/bigint-operators.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8349",
+      "nextBoundary": "The front end's BigInt-carrying operators (#8349): the checker-backed route test and the helper calls over the dynamic carrier; the TypeScript half moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/dynamic/bigint-literal.ts",

@@ -143,6 +143,7 @@ describe("per-lane test262 path gating (merge_group single-lane runs)", () => {
       "tests/test262-shared.ts",
       "tests/test262-chunk1.test.ts",
       "scripts/test262-worker.mjs",
+      ".github/workflows/test262-legacy-shards.yml",
       ".github/workflows/test262-sharded.yml",
       // The matcher itself: a change to the gating logic must re-validate
       // everything it could newly skip.
