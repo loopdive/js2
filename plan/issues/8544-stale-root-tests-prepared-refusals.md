@@ -150,3 +150,20 @@ row with the destructuring target takes the text of today's refusal. The row in 
 
 **Still open, not changed here:** `Object.getPrototypeOf(globalThis) === null`, compared directly, ends in the run-time abort
 (node: `false`). The same comparison answers where the value goes through a variable or a function.
+
+## The changed files
+
+- `tests/issue-7350-slice1-expando-escape.test.ts`
+- `tests/issue-7354-m-catch-and-tags.test.ts`
+- `tests/issue-7354-m-prototype-premise.test.ts`
+- `tests/issue-7354-o2b-to-primitive.test.ts`
+- `tests/issue-7574-object-value.test.ts`
+- `tests/issue-7579-array-literals.test.ts`
+- `tests/issue-7739-identity-only-named-abort.test.ts`
+- `tests/issue-7839-prepared-dynamic-for-of.test.ts`
+- `tests/issue-7933-prepared-keyed-collections.test.ts`
+- `tests/issue-8004-prepared-unbound-globals.test.ts`
+- `tests/issue-8070-prepared-typed-array-methods.test.ts`
+- `tests/issue-8136-prepared-intl-namespace.test.ts`
+- `tests/prepared-unresolvable-reads.test.ts`
+- `tests/prepared-unresolvable-updates.test.ts`
