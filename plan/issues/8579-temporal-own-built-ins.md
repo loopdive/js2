@@ -82,9 +82,9 @@ It holds for functions. Code outside them runs when the library starts, before t
 | **The trace is the guard** (`tests/helpers/built-in-trace.ts`). It runs the library in a realm of its own, in node, and watches every read and write of a property of a built-in, of a public type and of the global object | any use, however it is written: a computed key, an absent field or element, an implicit conversion, a getter of another type | code that its caller does not run, and `in` |
 | **The scan is a help** (`tests/helpers/temporal-built-in-scan.ts`). It reads the source with the type checker | names of built-ins, and syntax that calls one (rule 1, 3 and 5), also in code that never runs | absent fields and elements, members of other types, computed keys, values of type `any` |
 
-The caller of the trace is the table of issue 8712: every public function and getter, 519 answers. It runs in another realm, so
-the trace shows no read of an object of the caller. It shows no line of the library. Before issue 8755 it showed two, the error
-classes.
+The caller of the trace is the table of issue 8712: every public function and getter, 524 answers, which the trace compares too.
+It runs in another realm, so the trace shows no read of an object of the caller. It shows no line of the library. Before issue
+8755 it showed two, the error classes.
 
 ### Acceptance
 
