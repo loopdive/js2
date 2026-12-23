@@ -1251,6 +1251,7 @@ function materializePhysicalProgram(
           vectors: vectorTypes,
           vectorPlan: plan.vectors,
           ...(realm ? { substrate: realm.substrate } : {}),
+          builtinMethods: (record.nativeRealm?.description.intrinsics.length ?? 0) > 0,
         })
       : undefined;
   if (Boolean(invocationPack) !== Boolean(plan.nativeInvocation))
@@ -1313,7 +1314,6 @@ function materializePhysicalProgram(
       invocationPack,
       nativeSourceClosureCallableBindings(reservations, sourceClosures, record.nativeInvocation),
       exceptionTag,
-      (record.nativeRealm?.description.intrinsics.length ?? 0) > 0,
     );
     const box = nativePack?.number?.booleanBoxes;
     const check = nativePack?.number?.dynamicValues?.toBoolean;
