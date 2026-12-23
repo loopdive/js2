@@ -84,7 +84,7 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import type { NativeBigIntReservations } from "./native-bigint.js";
 import { bigIntCarriers } from "./native-bigint-operator-rows.js";
-import { realmRangeError } from "./native-realm-arrays.js";
+import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -314,7 +314,7 @@ export function fillNativeRealmBuffers(
     },
     boxNumber: d.boxNumber,
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
-    throwRangeError: realmRangeError(d, kernel),
+    throwRangeError: realmErrorThrow("RangeError")(d, kernel),
   };
   const fill = (handle: FunctionReservation | undefined, definition: { locals: LocalDef[]; body: Instr[] }) =>
     tx.fillFunction(handle!, definition);
