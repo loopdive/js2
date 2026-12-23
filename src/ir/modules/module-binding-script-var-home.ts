@@ -55,7 +55,8 @@ const TYPED_LEXICAL_STORAGE = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike
  * program shares one global scope, and the reads proof walks only the declaration's file, so a typed home needs that
  * file to be the program's only startup source: a read in another script or module that runs first would otherwise
  * go unseen. The dynamic home needs it too: each script's module-init stores the hoisted `undefined` into its own
- * globals, so a script that runs first would read the carrier's null. (#7715, #7685) A dependency-free module's
+ * globals, so a script that runs first would read the carrier's null. (#8769) A string `let`/`const` stores no such
+ * `undefined` and has no other home, so it has the dynamic one in every source. (#7715, #7685) A dependency-free module's
  * private bindings and Prepared's internal exports meet both rules (`ownsStartup`). A called eval
  * source declares nothing; a `Function` source declares only its function, under a synthesized name no other code
  * spells. Neither stores into an identifier (a text that does is no site, `literal-dynamic-code.ts`: the write walks
@@ -97,9 +98,12 @@ export function irOwnedScriptVarHome(
     // (#7831) A `let`/`const` stores no hoisted `undefined` and has one declarator: only the startup and store rules.
     // (#7953) A pattern leaf holds what a [[Get]] answered, whatever the checker types it.
     if (moduleBindingLexicalFlags(declaration) !== 0) {
-      const typed = (checker.getTypeAtLocation(declaration.name).flags & TYPED_LEXICAL_STORAGE) !== 0;
+      const { flags } = checker.getTypeAtLocation(declaration.name);
+      const typed = (flags & TYPED_LEXICAL_STORAGE) !== 0;
+      // (#8769) A string has no other home.
+      const owned = ownsStartup(declaration) || (!leaf && (flags & ts.TypeFlags.StringLike) !== 0);
       return storesDynamic &&
-        ownsStartup(declaration) &&
+        owned &&
         (leaf || (declaration.type === undefined && (!typed || storesDynamic(declaration))))
         ? "dynamic"
         : undefined;

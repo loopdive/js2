@@ -41,13 +41,14 @@ arrow function is right.
 
 ## Implementation Plan
 
-A string is no typed lexical storage. `irOwnedScriptVarHome` answers "dynamic" for it, as for an object. The resolver
-follows that answer for every binding, so its own special case for strings goes away.
+A string is no typed lexical storage. `irOwnedScriptVarHome` answers "dynamic" for it, as for an object, and in every
+source: a `let`/`const` stores no hoisted `undefined`, so a string needs no proof that its source runs first
+(`ownsStartup`). The resolver's special case for strings goes away. An annotated string (TypeScript) keeps its refusal.
 
-- **Module:** `src/ir/modules/module-binding-script-var-home.ts`; no new code.
+- **Module:** `src/ir/modules/module-binding-script-var-home.ts`.
 - **Removes:** the arm in `module-bindings.ts` that decided the same question again (seven lines).
-- **Correctness:** the programs above agree with node; the module goal too, where such a binding was refused.
-- **Quality:** one place decides the storage of a top-level `let`/`const`.
+- **Correctness:** the programs above agree with node, also in modules and in programs of several sources.
+- **Quality:** one place decides the storage of an unannotated top-level `let`/`const`.
 
 ## Result (2026-12-23, base main `d92547eaee`)
 
@@ -55,6 +56,17 @@ follows that answer for every binding, so its own special case for strings goes 
 |---|---|
 | The programs above, and a module's string const | agree with node (`tests/issue-8769-string-binding-result.test.ts`) |
 | 236 test262 files outside Temporal with a top-level string `const` or `let`, IR path | 58 pass before and after; none gained, none lost |
+| 18 programs of several sources | the five that main runs have the same bytes; eight more work now |
 | 31 neighbouring test files | 659 of 665 tests pass; the other 6 fail on main too (`issue-2900`, `issue-4462`, `issue-5163`) |
 
 The gain is in ordinary programs, not in test262.
+
+## Review (2026-12-23, fresh context, and the session lead)
+
+- **Regression, fixed:** the first version refused a string `let`/`const` in a program of several startup scripts, which
+  main compiles. Now in the test.
+- 81 single-source programs against node: 57 right on main, 67 with the change, none lost, no wrong answer. The 57 have
+  the same binary size. 18 programs on the ordinary, WASI and linear paths have the same bytes.
+- **Left:** a value of the dynamic binding into an annotated string (`function f(): string { return U }`, TypeScript)
+  needs the conversion the Prepared path lacks. Main refuses it at compile time for `let`/`const` and stops at run time
+  for `var`; now both stop at run time.

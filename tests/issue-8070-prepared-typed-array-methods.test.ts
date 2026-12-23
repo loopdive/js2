@@ -59,9 +59,19 @@ var out = [1, 2, 3, 4].slice(1, -1).join() + "|" + [1, 2, 3].slice().join() + "|
 );
 
 it(
+  "at counts from either end",
+  async () => agrees(`var a = new Float32Array(2); a[1] = 5; var out = String(a.at(0)) + a.at(-1) + a.at(2);`),
+  SLOW,
+);
+
+it(
   "a method the realm does not model is refused by name after the validation",
   async () => {
-    await abortsAtRunTime(`new Float32Array(2).at(0);`, runnerOptions(), "%TypedArray%.prototype.at on a TypedArray");
+    await abortsAtRunTime(
+      `new Float32Array(2).toReversed();`,
+      runnerOptions(),
+      "%TypedArray%.prototype.toReversed on a TypedArray",
+    );
   },
   SLOW,
 );
