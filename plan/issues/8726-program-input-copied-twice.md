@@ -90,6 +90,7 @@ The machine was slower in the second run and other tests ran beside parts of the
 
 - 805 programs of `scripts/prepared-byte-identity.mts` against main 277c559c: identical, self-checks off and on.
 - 141 test files around the input and the registry: no test fails that does not also fail on main 277c559c.
+- After merging main at 41645896: the 805 programs are identical again, self-checks off.
 - `src/`: 43 lines added, 54 removed.
 
 ## Tests that changed
@@ -99,3 +100,8 @@ fails when a pass writes to an async or generator function, when an input array 
 writes to a row (three mutants). `issue-8539` counted calls of `fromSnapshot`, which the compiler no longer calls; it now
 counts `overSnapshot` and requires exactly one. The source-free admission test encodes the packet again after the
 registry changed. The refusals (foreign fields, accessor, counters, global storage) are kept.
+
+Six tests in two of the changed files already failed on main and are repaired here. `issue-3518-typed-program-preparation`
+spied on the re-exports `src/ir/verify.ts` and `src/ir/verify-alloc.ts`, which the program checks no longer import since
+#8181. `issue-3518-typed-program-source-free` expected one allocation site where an object literal now makes three; it
+compares with the packet's own count.

@@ -11,8 +11,8 @@ import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-o
 import { admitTypedIrProgramInput } from "../src/ir/program-input.js";
 import { captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
 import { forEachInstrDeep, irVal } from "../src/ir/nodes.js";
-import * as verification from "../src/ir/verify.js";
-import * as allocationVerification from "../src/ir/verify-alloc.js";
+import * as verification from "../src/ir/runtime/verify.js";
+import * as allocationVerification from "../src/ir/analysis/alloc-verification.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import { replayOptions, replayProgram } from "./helpers/ir-whole-program-replay.js";
 import {
