@@ -45,6 +45,10 @@ constructs and defines by the same functions.
 a proxy without a `set` trap, whose target gets a write with the proxy as receiver (issue 8559, PR 8568): it stops by
 name as `proxy.length = 1` does.
 
+Two programs that ran before, without asking the proxy, stop by name now: `Array.of.call(new Proxy(Array, {}), 1, 2)`
+(a proxy without a `construct` trap around a built-in constructor) and `Array.of.call(new Proxy(N, {}), 1)` in a program
+that reads `new.target`. The first gave node's answer by luck; for the second the construction was a wrong one.
+
 ### Acceptance criteria
 
 - The programs of `tests/issue-8690-ir-define-on-proxies.test.ts` print what node prints, the order of trap calls included.
