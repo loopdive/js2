@@ -30,10 +30,22 @@ that for the old path only. By text search 12 Temporal files have this form.
 
 One pure function over one body, `shareLocals` in `src/wasm/physical/shared-locals.ts`. Nothing in it is about GC, so
 the linear backend can call it later. It reads one function alone and is deterministic, so a library's body stays
-equal to the program's (#8664). Here it is the last step of `finalizeInternalGcProgram`, after the other backend
-passes and before the property-read profile takes its fingerprint, because five of them add locals of their own. The
-allocation in `lower-generic.ts` is the wrong place: it runs before the emission order of the values is known, and it
-would miss those later locals.
+equal to the program's (#8664). It runs at the end of every way through `finalizeInternalGcProgram`
+(`shareLocalsAndProfile`), because five of the steps before add locals of their own. The allocation in
+`lower-generic.ts` is the wrong place: it runs before the emission order of the values is known, and it would miss those
+later locals.
+
+Steps that look at a local's slot must run before it. Checked, step by step:
+
+- `passReceiverArguments` asks whether the receiver's local is written once, so it runs before. The first version ran it
+  after: the callers of a predicate lost their inlined copy as soon as a later local took the receiver's slot, with right
+  answers (found by the review of PR 8712). `tests/issue-8080-prepared-predicate-regions.test.ts` pins the copies.
+- `fusePropertyReads` and the steps in it ask for single reads and writes of a local. All of them run before.
+- The property-read profile runs after. It copies the fast read with locals of its own and takes the receiver from the
+  `local.get` at the call, whatever slot that names. Its fingerprint must be of the shared form, which is what is emitted.
+- The encoder only groups the locals by type. The peephole pass belongs to the old direct path (`src/codegen/index.ts`).
+
+A shared slot keeps the name of its first local, so later uses of it have a misleading name in a WAT dump.
 
 ### Rule
 
@@ -104,5 +116,16 @@ process, 3 runs, range:
 - The 805 programs of `tests/fixtures/prepared-proving-programs.json`, compiled and run, exports called: no difference.
   319 of them end with a throw during module init. For those the run compares that they throw, not the thrown value.
 
-**The Temporal file of this issue** cannot be compiled on main yet: `super(...args)` in `temporalHelpers.js` is refused first
-(#8167, PR 8575). It is measured on the branch that holds the Temporal stack; the figures go into the PR.
+**The Temporal files of this issue** cannot be compiled on main yet: `super(...args)` in `temporalHelpers.js` is refused
+first (#8167, PR 8575). Session K ran the 12 unmodified files `infinity-throws-rangeerror.js` and
+`negative-infinity-throws-rangeerror.js` on main 8e1356a6b6 with the open Temporal PRs (2026-12-23, one run each):
+
+| Files under `Temporal/` | before | after | Peak memory after | Module |
+| --- | --- | --- | --- | --- |
+| Duration | 2 refused, "local count too large" | 2 pass | 6.5 and 6.6 GB | 8.05 → 7.16 MB |
+| PlainDateTime | 2 killed, out of memory | 2 pass | 5.9 and 5.5 GB | not known → 6.60 MB |
+| PlainTime | 2 killed, out of memory (13.7 GB) | 2 pass | 5.6 and 5.7 GB | not known → 6.16 MB |
+| PlainDate, PlainMonthDay, PlainYearMonth | 6 pass | 6 pass | 5.2 to 5.8 GB | 6.41 → 5.72 MB |
+
+The engine alone, for the PlainTime file: running module init was stopped at 12.6 GB before and takes 0.19 s and 0.28 GB
+after, also with V8's baseline compiler only.

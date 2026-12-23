@@ -83,6 +83,7 @@ function predicateCopy(mod: WasmModule) {
   const getter = mod.functions.findIndex((fn) => fn.name === "__get_with_property_read_base");
   const identity = mod.functions.findIndex((fn) => fn.name === "__same_read_object");
   const inlined = mod.functions.filter((fn) => fn.name.endsWith("__truth__views"));
+  expect(inlined).toHaveLength(2);
   const copies = inlined.map((fn) => {
     let read = false,
       compare = false,
@@ -107,13 +108,29 @@ function predicateCopy(mod: WasmModule) {
   return token;
 }
 
-async function build(propertyReadProfiling?: PropertyReadProfiling) {
+/** (#8757) `source` whose callers of a predicate have locals that begin after the receiver's last use. */
+const withLaterLocals = [
+  ["proto.accept", "matches"],
+  ["proto.branch", "same"],
+].reduce((text, [method, predicate]) => {
+  const short = `${method} = function(v) { if (this.${predicate}(v)) return 1; return 0; };`;
+  if (!text.includes(short)) throw new Error(`Missing ${method}`);
+  return text.replace(
+    short,
+    `${method} = function(v) {
+      var m = this.${predicate}(v); var o = {n: v}; var q = o.n; var e = {n: q}; var g = e.n;
+      if (m) return g === q ? 1 : 2; return 0;
+    };`,
+  );
+}, source);
+
+async function build(propertyReadProfiling?: PropertyReadProfiling, checker = source) {
   await new Promise<void>((ready) => setImmediate(ready));
   const emission = vi.spyOn(binaryEmitter, "emitBinary");
   try {
     const result = await compileMulti(
       {
-        "checker.mjs": source + "\nexport function run() { return exercise(); }",
+        "checker.mjs": checker + "\nexport function run() { return exercise(); }",
         "driver.ts": 'import { run } from "./checker.mjs"; export function test(): number { return +run(); }',
       },
       "driver.ts",
@@ -169,4 +186,9 @@ it("trains the copied predicate read separately and preserves getter and method 
   expect(replay.copy.body).not.toEqual(plain.copy.body);
   expect(Object.keys(replay.instance.exports)).toEqual(Object.keys(plain.instance.exports));
   expect([plain.actual, training.actual, replay.actual]).toEqual([expected, expected, expected]);
+}, 180_000);
+
+it("keeps both copied predicates where the callers' later locals can take over the receiver's slot", async () => {
+  const { actual } = await build(undefined, withLaterLocals);
+  expect(actual).toBe(runInNewContext(withLaterLocals + "\nexercise();"));
 }, 180_000);
