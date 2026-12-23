@@ -4,7 +4,7 @@ title: "Prepared IR path: a constant key of Object.prototype is not found where 
 status: ready
 created: 2026-12-23
 updated: 2026-12-23
-priority: medium
+priority: low
 horizon: s
 feasibility: medium
 reasoning_effort: medium
@@ -41,13 +41,21 @@ the same gap: before #8651 the static was not available, and a program that name
 Object.prototype. `Object.keys`, `getOwnPropertyNames`, `freeze` and `Reflect.ownKeys` stop these lines on main too, and
 so does a program without any of them.
 
+## Measured (2026-12-23, main `85432353`)
+
+No test262 file from ES5 to ES2026 stops for this reason; 16 ES2027 files do. A lower bound, from a search of the
+source and a run of the 114 files it found (`TEST262_COMPILER_PATH=ir`, standalone; without Temporal, `intl402` and
+`staging`). The search takes a constant key of Object.prototype before `in` (6 files), or as a member that is neither
+called nor written (108); `constructor` only beside `Object`. Harness code does not count.
+
+The 16 files are `built-ins/Object/prototype/__defineGetter__` and its three siblings. The realm lacks these methods
+altogether, so they need the methods, not this issue.
+
 ## Implementation Plan
 
-Open; to decide by measurement first:
-
-- how many test262 files stop with one of the two messages, on current main;
-- what it costs to ask for Object.prototype at each constant key of it. `.toString` is common, so the size of ordinary
-  programs has to be compared; asking for the one method instead of the whole object may be enough.
+Open. A gap for ordinary programs, without a test262 file before ES2027. To decide first: what it costs to ask for
+Object.prototype at each constant key of it. `.toString` is common, so the size of ordinary programs has to be
+compared; asking for the one method instead of the whole object may be enough.
 
 ### Acceptance criteria
 
