@@ -351,7 +351,8 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: PrimitiveObject
  * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
  * without `new` is the caller's named abort, or (#8347) may build an argument list from an array-like
  * (`argumentLists`), which the dispatcher's list loop reads through the caller, (#8361) makes a lazy iterator, whose
- * `next` only the caller runs, or (#8602) names `Proxy`: the caller runs a proxy's [[Call]].
+ * `next` only the caller runs, or (#8602) names `Proxy`: the caller runs a proxy's [[Call]] and (#8254) a revocation
+ * function.
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
