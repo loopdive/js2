@@ -144,6 +144,7 @@
         "src/ir/analysis/promise-plan-abi.ts",
         "src/ir/analysis/generator-plan-abi.ts",
         "src/ir/analysis/lattice.ts",
+        "src/ir/analysis/least-fixpoint.ts",
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
         "src/ir/analysis/escape.ts",
@@ -12768,11 +12769,8 @@
     },
     {
       "path": "src/ir/analysis/least-fixpoint.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+      "state": "clean",
+      "layer": "ir-analysis"
     },
     {
       "path": "src/ir/analysis/lattice.ts",

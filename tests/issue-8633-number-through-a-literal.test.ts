@@ -40,6 +40,34 @@ it(
   SLOW,
 );
 
+// Each compound assignment but `+=` answers a Number whatever its right side is, so the local stays one.
+const COMPOUND = `var log = "";
+function id(v: any): any { return v; }
+function scaled(v: any): number { let a = 3; const o = { x: a }; a = o.x; a *= v; return a; }
+function reduced(v: any): number { let a = 3; const o = { x: a }; a = o.x; a -= id(v); return a; }
+function plain(v: any): number { let b = 7; b *= v; b -= [v][0]; return b; }
+function each(v: any) { let c = 9, r = ""; const o = { x: c };
+  c = o.x; c /= v; r += c + ","; c = o.x; c %= v; r += c + ","; c = o.x; c **= v; r += c + ",";
+  c = o.x; c <<= v; r += c + ","; c = o.x; c >>= v; r += c + ","; c = o.x; c &= v; r += c + ",";
+  c = o.x; c >>>= v; r += c + ","; c = o.x; c |= v; r += c + ","; c = o.x; c ^= v; r += c + ",";
+  return r; }
+function loop(k: any): number { let s = 0; for (let i = 0; i < 4; i++) { const p = { s: s, i: i }; s = p.s + p.i; s *= k; } return s; }
+function thrown(v: any): number { let d = 3; try { d *= v; } catch (e) { d -= 1; } return d; }
+function all(v: any) { return scaled(v) + " " + reduced(v) + " " + plain(v) + " " + each(v) + " " + loop(v); }
+var three: any = [3][0], top = 4, held = { x: top }; top = held.x; top -= three;
+var object: any = { valueOf: function () { log += "v"; return 5; } };
+var out = [all(2), all("4"), all(true), all(null), all(undefined), all("x"), all(object), thrown(Symbol()), top, log].join(";");`;
+
+it(
+  "keeps a local a number beside the dynamic right side of a compound assignment",
+  async () => {
+    await agreesWithNode(COMPOUND, true, typescript, (body) => nodeOut(ts.transpile(body)));
+    const locals = ["scaled.a", "reduced.a", "plain.b", "each.c", "loop.s", "thrown.d"];
+    expect(await slotTypes(COMPOUND, locals, typescript)).toEqual(locals.map((local) => `${local}:f64`));
+  },
+  SLOW,
+);
+
 it(
   "widens every local of the cycle that some store gives another value",
   async () =>

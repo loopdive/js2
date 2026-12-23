@@ -44,8 +44,8 @@ describe("#8049 a typed local, result or consumer that receives the dynamic valu
       function h() { var o = { x: 1 }; var picked = 0; picked = o.x; return picked; }
       var r = f([1, 2]) + g(1) + h();`;
     // A data-only object literal's member is read typed (`preparedOrdinaryPropertyRead`), so `picked` stays f64. (#8668)
-    // `f` has no slot: it aborts, because a compound with a dynamic right side has no number for it yet.
-    expect(await slotTypes(source, ["f.d", "f.p", "g.n", "h.picked"], script())).toEqual(["g.n:f64", "h.picked:f64"]);
+    const locals = ["f.d", "f.p", "g.n", "h.picked"];
+    expect(await slotTypes(source, locals, script())).toEqual(locals.map((local) => `${local}:f64`));
   }, 120_000);
 
   it("answers a parameter of an object method that refers to super without throwing past its owner", async () => {

@@ -209,6 +209,8 @@ export function sourceDynamicProvenance(
     if (stringMemberReadLowerable(node.name.text) && isTypedString(node.expression)) return true;
     return !readsNoNumber(node);
   };
+  // Asked for "no number", because a "yes" of the fixpoint must stand for the dynamic value: a read met again while it is
+  // being answered counts as a number.
   const readsNoNumber = solved((read: ts.PropertyAccessExpression): boolean => {
     const result = objectAccess.preparedOrdinaryPropertyRead(read)?.resultType;
     return result?.kind !== "val" || result.val.kind !== "f64";
