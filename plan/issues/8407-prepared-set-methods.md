@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-22
 assignee: ttraenkler/claude-es2025
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 priority: high
 horizon: m
 feasibility: medium
@@ -62,3 +62,11 @@ With PRs 8339, 8374 and 8397 and #8413 added in a scratch copy, 122 of 151 pass.
 Boolean result of a Set method in a top-level `const`.
 
 A program that names none of the seven keeps its bytes.
+
+2026-12-23, merged with #8358 at 8932d38362, which holds main: of all 186 files in the seven directories (`--harness
+real`) 108 pass, 71 are compile errors, 7 fail. The other 78: 64 an array literal with a spread element, 7 a BigInt
+`size`, 7 a `super` reference in a class that extends Set (#8167). Every eighth of the other 627 Map, Set, WeakMap and
+WeakSet files: 76 of 79 pass; the other three need `Map.groupBy` (2) and `WeakRef` (1).
+
+`forEach` checks its callback as #8358's `getOrInsertComputed` does (`requireCallback`) and walks the entries as the Set
+methods do (`forEachEntry`).
