@@ -519,7 +519,42 @@ function reserveOrdinarySlotSubtype(
   return reserveSlotCarrier(tx, `${key}:${kind}`, name, object, [slot]);
 }
 
-/** What the foundation left for the kernel: the value resources with their plan, and the closure population. */
+/** What the realm holds and the features it uses, which decide the resources the kernel reserves. */
+function heldFamilies({ requirements: { description }, strings }: NativeRealmReservations) {
+  const heldRows = heldCatalogRows(description),
+    features = description.objectUses.map((use) => use.feature);
+  const holds = (...ids: readonly string[]) => heldRows.some(({ id }) => ids.includes(id));
+  const wrapperKinds = heldWrapperKinds(heldRows);
+  // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
+  const collectionSizes = heldCollectionSizes(description.intrinsics);
+  const subtypes = {
+    holdsWrappers: wrapperKinds.length > 0,
+    holdsRegExp: strings.regexp !== undefined,
+    holdsDate: holds(DATE_PROTOTYPE_ID),
+    holdsBuffers: holds(ARRAY_BUFFER_PROTOTYPE_ID),
+    holdsAsciiMethodBag: features.includes("js.object.init-ascii-method"),
+    holdsDerivedConstructors: features.includes("js.object.link-constructor-heritage"),
+    holdsCollections: collectionSizes.length > 0 || usesCollectionStorage(features),
+    holdsGenerators: holds(GENERATOR_PROTOTYPE_ID),
+    holdsIterators: holds(...ITERATOR_PROTOTYPE_IDS),
+    holdsPromises: usesPromises(features),
+  };
+  return {
+    heldRows,
+    features,
+    wrapperKinds,
+    collectionSizes,
+    ...subtypes,
+    // Keep ordinary storage extensible only when the realm reserves an object subtype.
+    extendsObject: Object.values(subtypes).includes(true),
+    // The descriptor pack delegates array definitions, including length changes, to this resource.
+    holdsArrays: heldRows.some((row) => row.array),
+    holdsProxies: usesProxies(features),
+  };
+}
+type HeldFamilies = ReturnType<typeof heldFamilies>;
+
+/** What the kernel is built on: the value resources with their plan, and the closure population. */
 interface KernelInputs {
   readonly number: NonNullable<NativeStringValueReservations["number"]>;
   readonly valuePlan: NativeValueResourcePlan;
@@ -544,46 +579,24 @@ function reserveKernelValues(
 }
 type KernelValues = ReturnType<typeof reserveKernelValues>;
 
-/** What decides which object families the kernel reserves: the catalog rows the realm holds, the features it uses. */
-function heldFamilies({ requirements: { description }, strings }: NativeRealmReservations) {
-  const heldRows = heldCatalogRows(description),
-    features = description.objectUses.map((use) => use.feature);
-  const holds = (...ids: readonly string[]) => heldRows.some(({ id }) => ids.includes(id));
-  const wrapperKinds = heldWrapperKinds(heldRows);
-  // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
-  const collectionSizes = heldCollectionSizes(description.intrinsics);
-  const subtypes = {
-    holdsDate: holds(DATE_PROTOTYPE_ID),
-    holdsBuffers: holds(ARRAY_BUFFER_PROTOTYPE_ID),
-    holdsAsciiMethodBag: features.includes("js.object.init-ascii-method"),
-    holdsDerivedConstructors: features.includes("js.object.link-constructor-heritage"),
-    holdsCollections: collectionSizes.length > 0 || usesCollectionStorage(features),
-    holdsGenerators: holds(GENERATOR_PROTOTYPE_ID),
-    holdsIterators: holds(...ITERATOR_PROTOTYPE_IDS),
-    holdsPromises: usesPromises(features),
-  };
-  return {
+/** The index keys and arrays, the ordinary object, and its wrapper, Date and buffer subtypes. */
+function reserveKernelLayouts(
+  tx: PhysicalModuleReservations,
+  pack: NativeRealmReservations,
+  {
     heldRows,
     features,
     wrapperKinds,
-    collectionSizes,
-    ...subtypes,
-    // Keep ordinary storage extensible only when the realm reserves an object subtype.
-    extendsObject: wrapperKinds.length > 0 || strings.regexp !== undefined || Object.values(subtypes).includes(true),
-  };
-}
-type HeldFamilies = ReturnType<typeof heldFamilies>;
-
-/** The layout of the ordinary object, the arrays over it and its subtypes that hold a primitive or bytes. */
-function reserveKernelLayouts(
-  tx: PhysicalModuleReservations,
-  { requirements, strings: { strings } }: NativeRealmReservations,
-  { heldRows, features, wrapperKinds, extendsObject, holdsDate, holdsBuffers }: HeldFamilies,
-  symbols: KernelValues["symbols"],
+    extendsObject,
+    holdsArrays,
+    holdsWrappers,
+    holdsDate,
+    holdsBuffers,
+  }: HeldFamilies,
+  { symbols }: KernelValues,
 ) {
-  const { key } = requirements.description;
-  // The descriptor pack delegates array definitions, including length changes, to this resource.
-  const holdsArrays = heldRows.some((row) => row.array);
+  const { key } = pack.requirements.description,
+    strings = pack.strings.strings;
   // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices.
   const indexKeys =
     holdsArrays ||
@@ -594,7 +607,7 @@ function reserveKernelLayouts(
   const layoutRequirements = { key: key + ":objects", ...(extendsObject ? { extensible: true as const } : {}) },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
-  const wrappers = wrapperKinds.length
+  const wrappers = holdsWrappers
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
   const date = holdsDate ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "date") : undefined;
@@ -662,17 +675,28 @@ function reserveKernelRegExp(
   return { regexp, regexpMatch, regexpCompiler, regexpAccessors };
 }
 
-/** The object families whose carrier or registry holds state of its own, and the bags of constructors and methods. */
+/**
+ * Collections, generators, iterators, proxies and promises, the functions of Symbol, species and `Math.sumPrecise`, and
+ * the bags of methods and constructors: what stands between the RegExp resources and the lookup in the module's order.
+ */
 function reserveKernelFamilies(
   tx: PhysicalModuleReservations,
   pack: NativeRealmReservations,
-  held: HeldFamilies,
+  {
+    features,
+    collectionSizes,
+    holdsCollections,
+    holdsGenerators,
+    holdsIterators,
+    holdsProxies,
+    holdsPromises,
+    holdsAsciiMethodBag,
+    holdsDerivedConstructors,
+  }: HeldFamilies,
   { equality, symbols }: KernelValues,
   { layouts }: KernelLayouts,
 ) {
-  const { key, intrinsics } = pack.requirements.description,
-    { features, collectionSizes, holdsCollections, holdsGenerators, holdsIterators, holdsPromises } = held,
-    { holdsAsciiMethodBag, holdsDerivedConstructors } = held;
+  const { key, intrinsics } = pack.requirements.description;
   const collections = holdsCollections
     ? reserveNativeRealmCollections(
         tx,
@@ -688,7 +712,7 @@ function reserveKernelFamilies(
     ? reserveNativeRealmGenerators(tx, key + ":generators", layouts.object)
     : undefined;
   const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
-  const proxies = usesProxies(features) ? reserveNativeRealmProxies(tx, key + ":proxies") : undefined;
+  const proxies = holdsProxies ? reserveNativeRealmProxies(tx, key + ":proxies") : undefined;
   const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
@@ -798,7 +822,7 @@ function reserveKernelResources(
     { features } = held,
     inputs = { number, valuePlan, population };
   const values = reserveKernelValues(tx, pack, inputs);
-  const objects = reserveKernelLayouts(tx, pack, held, values.symbols);
+  const objects = reserveKernelLayouts(tx, pack, held, values);
   const regexps = reserveKernelRegExp(tx, pack, inputs, held, objects);
   const families = reserveKernelFamilies(tx, pack, held, values, objects);
   const model = reserveKernelObjectModel(tx, pack, inputs, values, objects);
