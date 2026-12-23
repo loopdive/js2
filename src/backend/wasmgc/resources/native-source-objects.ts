@@ -197,7 +197,7 @@ import { reserveStringCase, fillStringCase } from "./native-string-case.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
 import { type reserveNativeRealmRegExpMatch, type reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
-import { withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
+import { elementKeyOf, withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
@@ -300,15 +300,14 @@ type Signature = { readonly params: readonly ValType[]; readonly results: readon
 interface RecordHelpers {
   readonly toPropertyDescriptor: FuncHandle;
 }
-type Helpers = RecordHelpers | undefined;
 /** `own`: the row's own helpers (`OwnHelper`), in its order. */
 type IntrinsicValue = { readonly selector: number; readonly value: readonly Instr[] };
 type Body = (
   dependencies: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
-  helpers: Helpers,
+  helpers: RecordHelpers | undefined,
   own: readonly FuncHandle[],
-) => PhysicalFunctionDefinition & { readonly intrinsicValues?: readonly IntrinsicValue[] };
+) => PhysicalFunctionDefinition & Readonly<{ intrinsicValues?: readonly IntrinsicValue[]; ordinaryHits?: number }>;
 /**
  * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
  * function it is (String split's indexOf); where the realm serves that row, the adapter calls the row's function, and
@@ -1011,7 +1010,8 @@ const ROWS = {
   },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => buildBuiltinFunctionGet(nativeBuiltinFunctionOperands(tx, kernel), "value"),
+    body: ({ kernel, buffers }, tx) =>
+      buildBuiltinFunctionGet({ ...nativeBuiltinFunctionOperands(tx, kernel), ...elementKeyOf(buffers) }, "value"),
   },
   "js.object.set": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
@@ -1533,7 +1533,7 @@ export function fillNativeSourceObjectResources(
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
   const { toPropertyDescriptor } = owner;
-  const handles: Helpers = toPropertyDescriptor && { toPropertyDescriptor: toPropertyDescriptor.handle };
+  const handles = toPropertyDescriptor && { toPropertyDescriptor: toPropertyDescriptor.handle };
   if (toPropertyDescriptor)
     tx.fillFunction(
       toPropertyDescriptor,
@@ -1554,8 +1554,8 @@ export function fillNativeSourceObjectResources(
     const adapter = adapterOf(feature);
     if (!adapter) continue;
     const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
-    const { locals, body, intrinsicValues } = adapter.body(owner.dependencies, tx, handles, own);
-    tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { locals, body: neutralToGc(body) }));
+    const { body, intrinsicValues, ...rest } = adapter.body(owner.dependencies, tx, handles, own);
+    tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { ...rest, body: neutralToGc(body) }));
     for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
   }
   owner.filled = true;

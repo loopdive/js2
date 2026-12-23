@@ -253,6 +253,12 @@ the storage lacks. A Script's `var` of the name binds nothing, as #7672's `var M
 binding kind `created` and the weaker check of the prepared program are gone. Where no script variable is a property
 (an `eval` and a `Function` text together), such a `var` is refused by name.
 
+## Merge with main `fb4884f5f5` (2026-12-23)
+
+#8433 plans the calls of the built-in conversions (`Number(v)`, `String(v)`) once for the program instead of once per
+unit. The plan asks the realm's facts, which answer per part already, so it replaces the question this change put to
+each part here.
+
 ## Found on the way
 
 - A function that returns a top-level string `const` stopped on main: #8769, which this change builds on.
