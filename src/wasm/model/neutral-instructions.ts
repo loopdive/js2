@@ -73,6 +73,8 @@ export interface SequenceScan {
 export const ANY_OBJECT = -18;
 export const COMPARABLE_OBJECT = -19;
 export const SMALL_INTEGER = -20;
+/** The type of no object: its `object.null` is the absent object of a field of any record or sequence type. */
+export const NO_OBJECT = -15;
 
 export type ObjectOperation =
   // A record has named fields; `field` is the position in its declaration.

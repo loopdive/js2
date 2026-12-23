@@ -21,7 +21,7 @@ import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import { CIVIL_FIELD, DATE_COMPONENT, DATE_UTC, PACKED_CIVIL } from "../../../stdlib/date/calendar.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
-import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
+import { heldPrototype, nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
 import { libraryHelper, libraryRow } from "./native-library-rows.js";
 import { firstSlot } from "./native-slot-carriers.js";
 import type {
@@ -68,19 +68,8 @@ export const DATE_ROWS: Readonly<Record<DateContract, NativeSourceObjectRow>> = 
     signature: { params: [F64], results: [EXT] },
     body: (dependencies, tx) => {
       const d = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
-      const prototype = d.objects.find(({ id }) => id === DATE_PROTOTYPE_ID);
-      if (!prototype) throw new Error("native realm dates: missing Date.prototype");
-      const { object, propMap } = dependencies.layouts;
-      return {
-        locals: [],
-        body: createRealmDate(
-          carrier(dependencies, tx),
-          object.typeIndex,
-          propMap.typeIndex,
-          prototype.global,
-          d.initializer,
-        ),
-      };
+      const prototype = heldPrototype(d.objects, DATE_PROTOTYPE_ID);
+      return { locals: [], body: createRealmDate(carrier(dependencies, tx), d, prototype, d.initializer) };
     },
   },
   "js.object.date-time": {

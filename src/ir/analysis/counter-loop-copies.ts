@@ -14,10 +14,11 @@
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { bindingHeldIn, isFunctionScopeBoundary, isInitializedAt, lexicalVariableDeclarationOf } from "./ast-scope.js";
+import { bindingHeldIn, isInitializedAt, lexicalVariableDeclarationOf } from "./ast-scope.js";
 import { CheckedBounds, detectI32LoopVar, greatestInBody, MAX_CHECKED_BOUND, varScopeOf } from "./loop-counter.js";
 import { isInside, isStoredTo } from "./loop-shape.js";
 import { isBitwiseOperator } from "./operand-admissibility.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /** The size of the greatest loop, or nest of loops, that is emitted twice, and of all of them in one function. */
 const MAX_LOOP_NODES = 150;

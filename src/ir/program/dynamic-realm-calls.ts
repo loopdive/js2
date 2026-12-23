@@ -388,6 +388,9 @@ export const EVALUATED_KEY_HELPER = "__ir_evaluated_key";
 export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
 export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
+/** (#8385) The front end's helper symbol for `Type(value) is Object`, a Boolean (`#x in value`, `private-elements.ts`). */
+export const IS_OBJECT_HELPER = "__ir_is_object";
+
 /**
  * (#8337) The front end's helper symbol of `new F(…)` with a spread argument (`function-object-lowering.ts`): F's
  * [[Construct]] over the Array of the collected arguments (`dynamic-reflect.ts`).
@@ -548,6 +551,10 @@ function realmErrorThen(
 /** A TypeError with `message` ({@link realmError}). */
 export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
   realmError(b, REALM_TYPE_ERROR, message);
+
+/** A RangeError with `message` ({@link realmError}). */
+export const rangeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
+  realmError(b, REALM_RANGE_ERROR, message);
 
 /** {@link typeError}, then `answer`. */
 export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
