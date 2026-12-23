@@ -54,10 +54,18 @@ var out = [1 in o, "1" in o, 0 in o, "length" in o, "toString" in o, "push" in o
   180000,
 );
 
+it(
+  "(#8686) finds an error's stack accessor",
+  () =>
+    agrees(
+      `function has(t,k){return Reflect.has(t,k);}
+var out = ["stack" in new Error("m"), has(new Error(),"stack"), "stack" in {}, has({},"stack")].join("|");`,
+    ),
+  180000,
+);
+
 for (const [label, body] of [
-  ["omitted error key, constant", `var out = "stack" in new Error("m");`],
-  ["omitted error key", 'function has(t,k){return Reflect.has(t,k);} var out = "" + has(new Error(),"stack");'],
-  ["omitted string", 'function has(t,k){return Reflect.has(t,k);} var out = "" + has({},"__defineGetter__");'],
+  ["omitted string", 'function has(t,k){return Reflect.has(t,k);} var out = "" + has({},"__proto__");'],
   ["omitted symbol", 'var out = "" + Reflect.has(Array.prototype, Symbol.unscopables);'],
 ] as const)
   it(

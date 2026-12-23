@@ -19,3 +19,16 @@ export function createDerivedIrUnitId(input: CreateDerivedIrUnitIdInput): IrUnit
 export function createIrBindingId(input: CreateIrBindingIdInput): IrBindingId {
   return `ir-binding:v1:${input.domain}:${irIdentityComponent(input.ownerId)}:${irIdentityComponent(input.role)}:${canonicalIrIdentityNumber(input.ordinal ?? 0, "binding ordinal")}` as IrBindingId;
 }
+
+/** What `known` holds for a unit or, for a unit `derived` from another, for its nearest ancestor there. */
+export function nearestKnownUnit<T>(
+  derived: readonly { readonly id: IrUnitId; readonly parentId: IrUnitId }[],
+  known: ReadonlyMap<IrUnitId, T>,
+): (unit: IrUnitId) => T | undefined {
+  const parents = new Map(derived.map(({ id, parentId }) => [id, parentId]));
+  return (unit) => {
+    let holder: IrUnitId | undefined = unit;
+    while (holder && !known.has(holder)) holder = parents.get(holder);
+    return holder && known.get(holder);
+  };
+}
