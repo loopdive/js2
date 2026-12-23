@@ -13377,7 +13377,7 @@ function lowerCompoundAssignment(
       `ir/from-ast: compound assign RHS has no numeric carrier (got ${describeIrType(rhsType)}) in ${cx.funcName}`,
     );
   }
-  // An f64 slot is f64 already; (#7375) an admitted boolean or string RHS is read with ToNumber.
+  // An f64 slot is f64 already; (#7375) an admitted boolean, string or dynamic RHS is read with ToNumber.
   const result = emitNumberBinary(binaryOp, lhs, admittedCompoundRhsToF64(rhsValue, rhs, cx), id, rhs, cx);
   write(result);
   return result;
@@ -13921,10 +13921,7 @@ function lowerConditionalBranches(
     whenFalse = lowerArm(expr.whenFalse, elseCx, ttype);
   });
   const ftype = cx.builder.typeOf(whenFalse);
-  const joined =
-    functionObjects.onPreparedDynamicLane(cx.resolver) && joinsOnCarrier(ttype, ftype)
-      ? irDynamic()
-      : resultType(ttype, ftype);
+  const joined = joinsOnCarrier(cx.resolver, ttype, ftype) ? irDynamic() : resultType(ttype, ftype);
   if (joined.kind === "dynamic")
     [whenTrue, whenFalse] = [
       [thenBody, whenTrue, expr.whenTrue, functionObjectLoweringHost(thenCx)] as const,
