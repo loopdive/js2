@@ -251,6 +251,8 @@ export interface ProgramObjects {
    * CreateListFromArrayLike the built-in caller's element read serves (`withArgumentList`).
    */
   readonly reflectLists?: true;
+  /** (#8547) The source may list every own key of an object: it reads `Reflect.ownKeys`, or Reflect as a value. */
+  readonly listsOwnKeys?: true;
   /**
    * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`, `Object.getOwnPropertyDescriptors`, called,
    * read as a value or reached through an escaping `Object`): the read of the realm's ones that answers an accessor's
@@ -483,10 +485,13 @@ export function carrierKindOf(
     feature === "js.object.create-error"
   )
     return "object";
-  // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
+  // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself; (#8400) so is a string the
+  // realm answers as a carrier (`escape` / `unescape`).
   if (
     feature === "js.object.get" ||
     feature === "js.object.scan-ascii-word" ||
+    feature === "js.object.escape" ||
+    feature === "js.object.unescape" ||
     feature === "js.object.try-array-index-read" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-tail-read"
