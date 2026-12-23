@@ -19,7 +19,7 @@
  */
 import { ts } from "../../ts-api.js";
 import { isNonReferenceName, isTypePosition, outermostParenthesized } from "../../shared/binding-writes.js";
-import { ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
+import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { isMetaPropertyName, isNewTargetMeta } from "../../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
@@ -219,15 +219,21 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
  * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), a `super` reference (its
- * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a sync generator method with a supported entry frame, and a direct `eval` (a program with a literal
- * eval site is refused above, so any other has no eval provider).
+ * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a constructor's, an ordinary
+ * method's or a sync generator method's entry frame (`arguments-object.ts`), and a direct `eval` (a program with a
+ * literal eval site is refused above, so any other has no eval provider).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   const parameter = entryBindingRefusal(member.parameters, member.body!);
   if (parameter) return parameter;
   const derived = derivedConstructorRefusal(member);
   if (derived) return derived;
-  if (ownArgumentsObjectUse(member) !== "none" && !readsOwnArgumentsEntry(member)) return "an `arguments` use";
+  if (
+    ownArgumentsObjectUse(member) !== "none" &&
+    !readsOwnArgumentsEntry(member) &&
+    !materializesStableArguments(member, true)
+  )
+    return "an `arguments` use";
   if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
   return undefined;
 }
