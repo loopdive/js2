@@ -10,7 +10,7 @@
 // where no kind the receiver may hold can answer it; beside a kind that answers, a kind the realm cannot answer for (a
 // write to the realm's error, a read of a key only a built-in prototype holds) is the run-time abort.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { nativeObjectPrototypeMethod, OBJECT_PROTOTYPE_KEYS } from "../src/ir/program/builtin-prototype-keys.js";
+import { OBJECT_PROTOTYPE_KEYS } from "../src/ir/program/builtin-prototype-keys.js";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -108,24 +108,23 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
   );
 
   // C3: the catalog's Object.prototype keys are the one list. (#7354 C2) Off an object, a data key is found on the
-  // object's own or source-built chain, else it is Object.prototype's, which the realm lacks: the abort. The accessor
-  // `__proto__` is the only key no object can answer, so it still refuses at compile time.
+  // object's own or source-built chain, else it is Object.prototype's. The accessor `__proto__` is the only key no
+  // object can answer, so it still refuses at compile time.
   const DATA_KEYS = [...OBJECT_PROTOTYPE_KEYS].filter((key) => key !== "__proto__");
-  // (#7354 P1) A method the realm's Object.prototype holds is found there, as in node.
-  const isHeld = (key: string) => nativeObjectPrototypeMethod(key) !== undefined;
-  it.each(DATA_KEYS.filter((key) => !isHeld(key)))(
-    "ends a read of Object.prototype's %s off an object at the run-time abort",
-    (key) => abortsAtRunTime(`function g(){ var o = {a:1}; return o.${key}; } g();`),
+  // (#8681) A read of such a key holds the root, so every other key is found there, as in node.
+  it(
+    "reads every data key of Object.prototype off an object",
+    () =>
+      agreesWithNode(
+        `function g(){ var o = {a:1}; return [${DATA_KEYS.map((key) => `o.${key} === Object.prototype.${key}`).join(
+          ", ",
+        )}].join(); } var out = g();`,
+      ),
     180_000,
   );
   it(
-    "reads the methods the realm's Object.prototype holds off an object",
-    () =>
-      agreesWithNode(
-        `function g(){ var o = {a:1}; return ${DATA_KEYS.filter(isHeld)
-          .map((key) => `typeof o.${key}`)
-          .join(" + ")}; } var out = g();`,
-      ),
+    "reads Object.prototype's valueOf off a Boolean",
+    () => agreesWithNode("function f(v){ return typeof v.valueOf; } var out = f(true);"),
     180_000,
   );
   it(
@@ -155,7 +154,6 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
   // (the TypeError), so the kind that cannot answer is the abort. (#7354 F1, D4) A write of Object.prototype's
   // writable data key `toString` creates an own property (tests/issue-7354-f1-function-kind.test.ts).
   it.each([
-    ["B24: Object.prototype.valueOf", "function f(v){ return v.valueOf; } f(true);"],
     // C6: the `__proto__` accessor's setter answers for a primitive receiver even in strict code.
     ["C6: a sloppy __proto__ write", "function f(v){ v.__proto__ = 2; } f(1);"],
     ["C6: a strict __proto__ write", '"use strict"; function f(v){ v.__proto__ = 2; } f(1);'],

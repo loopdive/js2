@@ -77,6 +77,9 @@ A first version made every mention of a root name, a store included, hold the ro
 **Review** (2026-12-23, a second agent, 126 programs against node and main): one blocking finding, a store to an index
 inside a string ran a setter of the chain. Fixed, with a test.
 
+Five cases of `tests/issue-7354-m-refusals.test.ts` expected the abort this change removes (every data key of
+`Object.prototype` read off an object, `valueOf` off a Boolean); they compare with node now.
+
 Found on the way: `BigInt("1").toLocaleString` answered `Object.prototype`'s function where a program holds the root,
 on main too. The BigInt family pins the prototype's own members now, as the other wrapper families do
 (`native-realm-requirements.ts`); a call of it still ends at a named abort.
