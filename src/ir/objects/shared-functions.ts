@@ -7,14 +7,16 @@
  * has no function, so it asks nothing of the program (its algorithm may call through the dispatcher, which a program
  * with a closure that is not dispatchable cannot hold).
  *
- * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too, and (#8415) the coroutine of
- * Array.fromAsync, which the built-in's algorithm calls.
+ * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too, (#8853) a property access's TypeError
+ * (`program/dynamic-property-errors.ts`), and (#8415) the coroutine of Array.fromAsync, which the built-in's algorithm
+ * calls.
  */
 import { IR_DYN_ARRAY_FROM_ASYNC } from "../../shared/contracts/array-from-async-helper.js";
 import { liftArrayFromAsync } from "../async/array-from-async.js";
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";
 import { sharedConstruct } from "../program/dynamic-construct.js";
+import { sharedPropertyError } from "../program/dynamic-property-errors.js";
 import { sharedBuiltinFunction } from "../program/dynamic-realm-calls.js";
 import { retargetCalls } from "../program/retarget-calls.js";
 import { sharedConversionFunction } from "../program/to-primitive-variants.js";
@@ -22,7 +24,11 @@ import { sharedConversionFunction } from "../program/to-primitive-variants.js";
 /** The function a helper symbol names, lifted into `host`, if it names one a program shares. */
 function liftShared(host: LiftedFunctionHost, symbol: string): IrFuncRef | undefined {
   if (symbol === IR_DYN_ARRAY_FROM_ASYNC) return liftArrayFromAsync(host);
-  const shared = sharedConversionFunction(symbol) ?? sharedBuiltinFunction(symbol) ?? sharedConstruct(symbol);
+  const shared =
+    sharedConversionFunction(symbol) ??
+    sharedBuiltinFunction(symbol) ??
+    sharedConstruct(symbol) ??
+    sharedPropertyError(symbol);
   return shared && liftHelperFunction(host, shared.name, symbol, shared.parameters, undefined, shared.result);
 }
 

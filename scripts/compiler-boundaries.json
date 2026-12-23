@@ -20245,6 +20245,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-this-binding.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-function-operations.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20861,6 +20866,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-property-errors.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-property-read-base.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21011,6 +21021,16 @@
     },
     {
       "path": "src/ir/program/retarget-calls.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-descriptor-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-ordinary-set.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -21730,6 +21750,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-proxy-revocable.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-proxy-tag.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21851,12 +21876,12 @@
       "nextBoundary": "The front end's BigInt literal lowering (#8335): the TypeScript literal node's digits, then one helper call on the dynamic carrier; the TypeScript half moves with from-ast's frontend half."
     },
     {
-      "path": "src/backend/linear/bump-allocator.ts",
+      "path": "src/backend/linear/allocating-code.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
     {
-      "path": "src/backend/linear/call-memory.ts",
+      "path": "src/backend/linear/bump-allocator.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
@@ -21886,7 +21911,17 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/live-variables.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/local-facts.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/memory-regions.ts",
       "state": "clean",
       "layer": "backend-linear"
     },

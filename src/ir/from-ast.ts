@@ -4866,36 +4866,30 @@ function bindLocalName(
  */
 function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst: boolean, cx: LowerCtx): void {
   const isLexical = (d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
-  if (
+  const home = cx.moduleBindings?.get(name);
+  const isDynamicLet =
     isLexical &&
     !isConst &&
     !d.type &&
-    !cx.moduleBindings?.has(name) &&
-    d.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
-    functionObjects.onPreparedDynamicLane(cx.resolver)
-  ) {
+    !!(d.getSourceFile().flags & ts.NodeFlags.JavaScriptFile) &&
+    functionObjects.onPreparedDynamicLane(cx.resolver);
+  if (isDynamicLet && !home) {
     // BindingInitialization of a lexical declaration without an initializer uses undefined at this statement.
     bindLocalName(d, name, cx.builder.emitDynUndefined(), false, cx);
     return;
   }
-  const home = cx.moduleBindings?.get(name);
   if (
-    isLexical &&
-    !isConst &&
-    !d.type &&
+    isDynamicLet &&
     home?.tdzGlobalRef &&
     home.type.kind === "dynamic" &&
     ts.isVariableStatement(d.parent.parent) &&
-    ts.isSourceFile(d.parent.parent.parent) &&
-    !ts.isExternalModule(d.getSourceFile()) &&
-    d.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
-    functionObjects.onPreparedDynamicLane(cx.resolver)
+    ts.isSourceFile(d.parent.parent.parent)
   ) {
     requireMatchingModuleBindingOwner(home, cx.ownerUnitId, cx.funcName);
     storeModuleBinding(name, home, cx.builder.emitDynUndefined(), cx);
     return;
   }
-  if (isConst || isLexical || d.type || cx.moduleBindings?.has(name)) {
+  if (isConst || isLexical || d.type || home) {
     demoteToLegacy(
       "body-shape-rejected",
       `ir/from-ast: Phase 1 requires an initializer for '${name}' in ${cx.funcName}`,
