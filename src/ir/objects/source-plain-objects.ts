@@ -39,6 +39,7 @@ import {
   isFamilyPrimitive,
   isHeritageConstructor,
   realmConstructorId,
+  VALUE_CONSTRUCTORS,
   realmObjectOf,
   type FamilyPrimitive,
   type HeritageConstructor,
@@ -58,21 +59,21 @@ import { isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 import { classHeritage } from "../classes/derived-constructors.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
-import { objectWraps, reserveWrappers } from "./source-held-wrappers.js";
+import { needsPrimitiveWrappers, objectWraps, reserveWrappers } from "./source-held-wrappers.js";
 import { isCallSpread, iterationSurvey } from "./source-iteration-survey.js";
 import { DESCRIPTOR_READ, DESCRIPTORS_READ, isDescriptorRead, methodNameSurvey } from "./source-method-name-survey.js";
 import { mayReadMember, realmObjectSurvey } from "./source-realm-object-survey.js";
 import { regExpSurvey } from "./source-regexp-survey.js";
 
 /**
- * How a read of a wrapper constructor obtains a wrapper of it: (#7561) `new X(…)` and `X.prototype` do; (#8142) so
- * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value. (#8659) Either
+ * How a read of a realm constructor obtains an object of it: (#7561) `new X(…)` and `X.prototype` do at the read
+ * (`site`); (#8142) `X` read as a value (`[].map(String)`) is called or constructed through that value. (#8659) Either
  * use reaches the prototype of BigInt and Symbol, whose wrappers no `new` makes.
  */
-function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | "wrapper" | undefined {
+function constructorUse(node: ts.Identifier, member: string | undefined): "value" | "site" | undefined {
   if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
   const access = node.parent;
-  return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "wrapper" : undefined;
+  return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "site" : undefined;
 }
 
 /**
@@ -101,7 +102,7 @@ function memberKeyOf(
 }
 
 /** What `programObjects` reads of the program's lane. */
-interface ProgramLane {
+export interface ProgramLane {
   /** The program's code strictness. */
   readonly codeStrictness?: (node: ts.Node) => boolean;
   /**
@@ -146,6 +147,9 @@ const foldedTagNameTest =
     return receiver !== undefined && isPristineGlobal(receiver);
   };
 
+/** (#8725) The Object.prototype methods that answer an accessor's getter or setter itself. */
+const LOOKUP_METHODS = ["__lookupGetter__", "__lookupSetter__"];
+
 /** Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8651) to walk them. */
 const listsOwnProperties = (name: string | undefined): boolean =>
   ownKeyListOf("Object", name) !== undefined || name === DESCRIPTORS_READ;
@@ -161,14 +165,16 @@ const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: Rea
 
 /**
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
- * (#8383) a rest parameter and (#8316) a call's spread; (#8334) an object spread or an object rest element lists its
- * source's own keys in one; (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a RegExp literal a RegExp.
+ * (#8383) a rest parameter and (#8316) a call's spread; (#8217) a tagged template hands its tag two; (#8334) an object
+ * spread or an object rest element lists its source's own keys in one; (#8335) a BigInt literal makes a BigInt, as
+ * `BigInt(…)` does, and a RegExp literal a RegExp.
  */
 function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined {
   if (ts.isBigIntLiteral(node)) return "bigint";
   if (ts.isRegularExpressionLiteral(node)) return "regexp";
   const makesArray =
     ts.isArrayLiteralExpression(node) ||
+    ts.isTaggedTemplateExpression(node) ||
     (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
     isCallSpread(node) ||
     copiesDataProperties(node);
@@ -269,13 +275,15 @@ export function programObjects(
     const builtinHeritage = heritage && ts.isIdentifier(heritage) ? realmRead(heritage)?.ctor : undefined;
     if (builtinHeritage && isHeritageConstructor(builtinHeritage)) builtinHeritages.add(builtinHeritage);
     if (ts.isRegularExpressionLiteral(node)) regexp.noteLiteral(node);
-    if (ctor?.family === "wrapper") {
-      const use = wrapperUse(node as ts.Identifier, read?.member);
-      if (use !== undefined) wrappers.add(ctor.name);
-      if (use === "value") methodValues.add(ctor.name);
+    const use = ctor && constructorUse(node as ts.Identifier, read?.member);
+    if (ctor !== undefined && use !== undefined) {
+      if (ctor.family === "wrapper") wrappers.add(ctor.name);
+      if (isFamilyPrimitive(ctor.family)) familyPrototypes.add(ctor.family);
+      if (use === "value" && VALUE_CONSTRUCTORS.includes(ctor)) {
+        methodValues.add(ctor.name);
+        iteration.noteValue(ctor);
+      }
     }
-    if (ctor !== undefined && isFamilyPrimitive(ctor.family) && wrapperUse(node as ts.Identifier, read?.member))
-      familyPrototypes.add(ctor.family);
     if (ctor?.family === "object") {
       readsObjectValue ||= !isInertIntrinsicUse(node as ts.Identifier);
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
@@ -346,9 +354,7 @@ export function programObjects(
   // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
   // concat's body needs. A read of the property alone still returns the builtin.
   if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
-  // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
-  // Indirect Object(value) takes an arbitrary primitive too.
-  if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))
+  if (needsPrimitiveWrappers(methodValues, realmFamilies.has("object")))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
@@ -362,7 +368,11 @@ export function programObjects(
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists || replacesWithList ? { argumentLists: true as const } : {}),
     ...(listsOwnKeys ? { listsOwnKeys: true as const } : {}),
-    ...(readsDescriptors || [...heldStatics].some(isDescriptorRead) ? { readsDescriptors: true as const } : {}),
+    ...(readsDescriptors ||
+    [...heldStatics].some(isDescriptorRead) ||
+    LOOKUP_METHODS.some((m) => methods.prototypeMethodNames.has(m))
+      ? { readsDescriptors: true as const }
+      : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),

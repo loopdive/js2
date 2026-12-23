@@ -23,13 +23,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
 import type { IrFunctionMemberClosures } from "./function-member-closure-plan.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
-import { iterateDynamic } from "../dynamic/dynamic-iteration.js";
-import { iterationArray } from "../dynamic/iteration-array.js";
-import {
-  IR_CLOSURE_ARGUMENT_LIST,
-  IR_CLOSURE_APPLY_ARGUMENTS,
-  irClosureMethodReference,
-} from "../core/closure-invocation-callables.js";
+import { IR_CLOSURE_APPLY_ARGUMENTS, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import { functionInstanceName, propertyKeyFunctionName } from "../../shared/named-evaluation.js";
 import { expectedArgumentCountOfParams } from "../../shared/function-expected-argument-count.js";
 import {
@@ -49,11 +43,20 @@ import { asVal, irDynamic, irVal, type IrClosureSignature, type IrType, type IrV
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { realmIntrinsicRead } from "../bindings/identifier-read.js";
+import { type IdentifierRead, realmIntrinsicRead } from "../bindings/identifier-read.js";
 import type { IrFromAstResolver } from "../from-ast.js";
-import { realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
+import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
+import {
+  createsFunctionObjects,
+  isFunctionObjectValue,
+  onPreparedDynamicLane,
+  type LaneResolver,
+} from "./prepared-lane.js";
+import { hasSpread, spreadArgumentList, spreadArguments } from "./spread-arguments.js";
+
+export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
 
 /** Source-owned plan values shared by top-level and lifted lowering contexts. */
 export interface FunctionValueLoweringPlans {
@@ -249,8 +252,20 @@ export function emitFunctionObjectInit(
   if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
   const ownsCaller = isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver);
   const identity = asciiPrefixMethodIdentity(fn);
+  const source =
+    !identity &&
+    (ts.isFunctionExpression(fn) ||
+      ts.isArrowFunction(fn) ||
+      (ts.isFunctionDeclaration(fn) && fn.body && !fn.modifiers?.length)) &&
+    fn.pos >= 0 &&
+    (fn.flags & ts.NodeFlags.JavaScriptFile) !== 0
+      ? fn.getText()
+      : undefined;
+  const metadata = identity ?? source;
   builder.emitCall(
-    irIntrinsicFuncRef(identity ? "js.object.init-ascii-method" : "js.object.init-function"),
+    irIntrinsicFuncRef(
+      identity ? "js.object.init-ascii-method" : source ? "js.object.init-source-function" : "js.object.init-function",
+    ),
     [
       builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature)),
       builder.emitCoerceToExternref(emitFunctionName(builder, fn, name)),
@@ -260,39 +275,10 @@ export function emitFunctionObjectInit(
       ),
       builder.emitConst({ kind: "i32", value: constructorKindOf(fn) }, irVal({ kind: "i32" })),
       builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
-      ...(identity ? [builder.emitCoerceToExternref(builder.emitStringConst(identity))] : []),
+      ...(metadata ? [builder.emitCoerceToExternref(builder.emitStringConst(metadata))] : []),
     ],
     null,
   );
-}
-
-/**
- * (#7354 F1b) Whether a closure is a function value with properties on this lane: the Prepared native dynamic lane
- * with native strings (`source-dynamic-contracts.ts`). There every closure literal that can become a value is created
- * as a function object (`emitFunctionObjectInit`) and may be stored as a member.
- */
-export function createsFunctionObjects(resolver: LaneResolver): boolean {
-  return resolver?.createsFunctionObjects?.() === true;
-}
-
-/**
- * (#8344) A closure value where closures are function objects: a member read or write on it, and a throw of it, box
- * it as its function value (`functionObjectDynamicValue`).
- */
-export function isFunctionObjectValue(type: IrType, resolver: LaneResolver): boolean {
-  return type.kind === "closure" && createsFunctionObjects(resolver);
-}
-
-/** The resolver (or host) answer the lane predicates read. */
-export type LaneResolver = { createsFunctionObjects?(): boolean } | undefined;
-
-/**
- * (#7354 L0a, L0b) Whether the program is lowered on the Prepared dynamic-value lane, where the front end puts what it
- * cannot type into the carrier and its legalization implements JavaScript's conversions. That lane is exactly where
- * closures are function objects (one resolver answer, above); this name is for the sites that ask about the lane.
- */
-export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
-  return createsFunctionObjects(resolver);
 }
 
 /**
@@ -510,7 +496,8 @@ export function dynamicStoreOperand(
 /**
  * (#7106 S3a, #7354 C2) `new C(…args)` through a value: the callee, then each argument in source order, each a dynamic
  * value (a concrete one boxed), then `dyn.construct`, which the Prepared legalization
- * (`dynamic-function-operations.ts`) or the ordinary pipeline's resolver lowers. A spread argument refuses.
+ * (`dynamic-function-operations.ts`) or the ordinary pipeline's resolver lowers. (#8337) With a spread argument, the
+ * Prepared lane constructs over the collected Array (`dynamic-reflect.ts`) and the ordinary pipeline refuses.
  */
 export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObjectLoweringHost): IrValueId {
   const callee = concreteIntoDynamic(cx.lowerExpression(expr.expression), expr.expression, cx);
@@ -521,17 +508,19 @@ export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObject
       `ir/from-ast: dynamic construct callee "${expr.expression.getText()}" lost its carrier (${cx.funcName})`,
     );
   }
-  const args = (expr.arguments ?? []).map((argument) => {
-    if (ts.isSpreadElement(argument)) {
-      throw new IrUnsupportedError(
-        "constructor-arity-unsupported",
-        "build",
-        `ir/from-ast: dynamic construct spread argument escaped selection (${cx.funcName})`,
-      );
-    }
-    return dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "construct argument");
-  });
-  return cx.builder.emitDynConstruct(callee, args);
+  const lower = (argument: ts.Expression) =>
+    dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "construct argument");
+  const args = expr.arguments ?? [];
+  if (!hasSpread(args)) return cx.builder.emitDynConstruct(callee, args.map(lower));
+  if (!onPreparedDynamicLane(cx)) {
+    throw new IrUnsupportedError(
+      "constructor-arity-unsupported",
+      "build",
+      `ir/from-ast: dynamic construct spread argument escaped selection (${cx.funcName})`,
+    );
+  }
+  const { array } = spreadArguments(cx.builder, args, lower);
+  return cx.builder.emitCall(irRuntimeFuncRef(CONSTRUCT_SPREAD_HELPER), [callee, array], irDynamic())!;
 }
 
 /**
@@ -644,14 +633,15 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
 }
 
 /**
- * Whether a callee no scope binds is called through a property of the global object: a mutable Script property (it
- * outranks a source callee plan for its initializer), a global direct eval's `var` (#7363), or (#8004) a name nothing
- * binds that code may create there, but only where the program creates a function value: without one no dispatcher
- * calls it, and the call keeps its by-name refusal (from-ast `lowerCall`).
+ * Whether a callee is called through a value the global environment holds and no call plan knows: a mutable Script
+ * property (it outranks a source callee plan for its initializer); a global direct eval's `var` (#7363), (#8004) a
+ * name nothing binds that code may create there, or (#8403) the global `undefined` only where the program creates a
+ * function value: without one no dispatcher calls it, and the call keeps its by-name refusal (from-ast `lowerCall`).
  */
-export const callsGlobalObjectProperty = (name: ts.Identifier, resolver: IrFromAstResolver | undefined): boolean =>
-  resolver?.readsScriptVarProperty?.(name) === true ||
-  (resolver?.createsFunctionValues?.() === true && resolver.unboundGlobalName?.(name) === "global-object");
+export const callsGlobalValue = (read: IdentifierRead<unknown>, resolver: IrFromAstResolver | undefined): boolean =>
+  read.kind === "script-property" ||
+  ((read.kind === "global-object-property" || read.kind === "global-undefined") &&
+    resolver?.createsFunctionValues?.() === true);
 
 const REALM_CALLABLES: ReadonlySet<string> = new Set(
   NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) => (callable ? [id] : [])),
@@ -752,7 +742,7 @@ function refuseCallShape(
   cx: FunctionObjectLoweringHost,
   allowSpread = createsFunctionObjects(cx),
 ): void {
-  const spread = expr.arguments.some(ts.isSpreadElement);
+  const spread = hasSpread(expr.arguments);
   if (!optionalAccess && !expr.questionDotToken && (!spread || allowSpread)) return;
   demoteToLegacy(
     reason,
@@ -872,19 +862,10 @@ export function nativeClosureCall(
   const { builder } = cx;
   // (§13.3.8) GetValue of the callee precedes every argument. Exhaust a spread
   // before evaluating the next expression, even when the callee is not callable.
-  if (argumentSources.some(ts.isSpreadElement)) {
-    const values = iterationArray(builder);
-    for (const arg of argumentSources) {
-      const expr = ts.isSpreadElement(arg) ? arg.expression : arg;
-      const value = functionObjectDynamicValue(cx.lowerExpression(expr), expr, cx);
-      if (ts.isSpreadElement(arg)) iterateDynamic(builder, value, values.consume);
-      else values.append(value);
-    }
-    const list = builder.emitCall(
-      irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT_LIST),
-      [builder.emitCoerceToExternref(values.array), values.length()],
-      irVal({ kind: "externref" }),
-    )!;
+  if (hasSpread(argumentSources)) {
+    const list = spreadArgumentList(builder, argumentSources, (argument) =>
+      functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx),
+    );
     return builder.emitCall(
       irIntrinsicFuncRef(IR_CLOSURE_APPLY_ARGUMENTS),
       [builder.emitCoerceToExternref(callee), builder.emitCoerceToExternref(receiver), list],
@@ -919,7 +900,7 @@ export function callNativeMemberWithValues(
   );
 }
 
-function nativeClosureWithValues(
+export function nativeClosureWithValues(
   builder: IrFunctionBuilder,
   callee: IrValueId,
   receiver: IrValueId,

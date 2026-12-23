@@ -454,13 +454,19 @@ export function conversionBuilders(
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
       // ToNumber reads any source text as NaN, (#8653) ToBigInt refuses it as a string that is no number; ToString and
-      // `+` need the text itself. (#8631) A built-in's is the NativeFunction text, but where the program may delete
-      // Function.prototype's `toString` (Reflect's too): the realm lacks it, so cannot tell.
+      // `+` need the text itself: (#8327) the one a source function keeps, (#8631) a built-in's NativeFunction text, else
+      // the abort (a bound function, a class). Where the program may delete Function.prototype's `toString` (Reflect's
+      // too) the realm lacks it, so cannot tell.
       sourceText: (r: IrValueId) => {
         if (hint === "number") return holdsFamily(program, "bigintArray") ? nativeSource(r) : boxedNaN(instr, r);
         const unknown: Arm = (s) => builders.abort(instr, SOURCE_TEXT[hint], s);
         if (program.objects.deletes || holdsFamily(program, "reflect")) return unknown(r);
-        return whereSourceClosure({ fresh, branch }, value, unknown, nativeSource)(r);
+        const kept: Arm = (s) => [realmCall("js.object.source-text", [value], s)];
+        const hasText = fresh();
+        return [
+          realmCall("js.object.has-source-text", [value], hasText),
+          branch(hasText, kept, whereSourceClosure({ fresh, branch }, value, unknown, nativeSource), r, CARRIER),
+        ];
       },
       unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
@@ -489,6 +495,7 @@ export function conversionBuilders(
               program.objects.argumentsObjects ||
               holdsRealmObject(program) ||
               holdsFamily(program, "collection") ||
+              holdsFamily(program, "weakHolder") ||
               holdsFamily(program, "buffer") ||
               holdsFamily(program, "generator") ||
               holdsFamily(program, "promise")

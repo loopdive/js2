@@ -10,8 +10,8 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../../shared/always-undefined-binding.js";
-import { isModuleInitVarList } from "../../shared/var-declaration-lists.js";
-import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
+import { isModuleInitVarList, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
+import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
 import { globalObjectEscapesAt, KEYED_OBJECT_STATICS, mayBeGlobalFunctionThis } from "./global-object-escape.js";
@@ -36,6 +36,7 @@ export function scriptVarProperties(
   globals: RealmGlobals,
   scriptReceiverWrites: boolean,
   evalGlobalNames: ReadonlySet<string>,
+  repeatedGlobals: RepeatedGlobals,
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
@@ -111,13 +112,16 @@ export function scriptVarProperties(
         }
       } else if (
         (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) ||
-        (ts.isIdentifier(node) && isAssignedByPatternOrForOfHead(node))
+        // (#8403) A `for (p in o)` head's PutValue of each key creates the property as an assignment does.
+        (ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)))
       ) {
         const name = ts.isIdentifier(node) ? node : skipOuterExpressions(node.left);
         if (
           ts.isIdentifier(name) &&
           !excludedGlobalKey(name.text) &&
           name.getSourceFile() === script &&
+          // A block function's var binding exists before the write, though the checker has no symbol for it here.
+          !annexBWritesScriptBinding(script, name.text) &&
           identifierValueSymbol(checker, name) === undefined
         )
           implicit.add(name.text);
@@ -198,13 +202,9 @@ export function scriptVarProperties(
     blockVars = blockVarProperties(
       checker,
       script,
-      (name) => !dynamicScope && (globalEscapes || observed.has(name)) && !excludedGlobalKey(name),
+      (name) => (globalEscapes || observed.has(name)) && !excludedGlobalKey(name),
     );
-    // A write of an Annex B function's name stores its var, which the checker does not bind: it creates no property.
-    for (const name of blockVars.names) {
-      names.add(name);
-      implicit.delete(name);
-    }
+    for (const name of blockVars.names) names.add(name);
     for (const declaration of declarations)
       if (!names.has((declaration.name as ts.Identifier).text)) declarations.delete(declaration);
     // ToPropertyDescriptor consults the live object, including fields absent until a write creates them.
@@ -306,11 +306,23 @@ export function scriptVarProperties(
     },
     /**
      * (#8045) The keys GlobalDeclarationInstantiation creates on the global object, in creation order; (#8143) whether
-     * code may read a key of the global object that neither they nor the created keys name.
+     * code may read a key of the global object that neither they nor the created keys name; (#7672) the `var`s that bind
+     * nothing.
      */
     declaredIn: (file: ts.SourceFile) =>
-      file === script ? { declaredProperties: scriptGlobalDeclarationKeys(script), readsUnstoredKeys } : undefined,
+      file === script
+        ? { declaredProperties: createdDeclarationKeys(script, repeatedGlobals), readsUnstoredKeys, repeatedGlobals }
+        : undefined,
   };
+}
+
+/** (#7672) {@link scriptGlobalDeclarationKeys} without the names whose `var`s only repeat a property the realm holds. */
+function createdDeclarationKeys(
+  script: ts.SourceFile,
+  repeatedGlobals: RepeatedGlobals,
+): readonly string[] | undefined {
+  const repeated = new Set(repeatedGlobals.values());
+  return scriptGlobalDeclarationKeys(script)?.filter((name) => !repeated.has(name));
 }
 
 export function excludedGlobalKey(name: string): boolean {

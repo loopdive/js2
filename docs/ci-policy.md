@@ -237,6 +237,13 @@ The test262 workflows:
     is unresolved: either revert it to 1 as #3914 concluded, or record 2 as
     deliberate; it is currently neither.
 
+    **Read live again 2026-12-23: `max_entries_to_build` is 2, everything else
+    as above.** Since then `scripts/queue-test262-batch.mjs` lets the first two
+    entries share one test262 run when both start together. That holds for any
+    depth of 2 or more (#8819), so a third entry can be built without
+    switching the sharing off. The passages below that call the depth 1 describe
+    the queue before that change.
+
     These live in the repo ruleset, not in any workflow file. **Read them with
     the REST endpoint, which needs no repo-admin `gh`:**
 

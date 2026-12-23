@@ -4,6 +4,7 @@ import { ts } from "../../ts-api.js";
 import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import {
   STRING_FROM_CHAR_CODE,
+  STRING_RAW,
   isNativeNumberDecimalFormatMethod,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
@@ -70,7 +71,7 @@ export function methodNameSurvey(sourceFiles: readonly ts.SourceFile[]) {
   const bindings = new Set<string>();
   const presenceKeys = new Set<ts.Node>();
   let reflective = false;
-  let namesFromCharCode = false;
+  const stringStatics = new Set<string>();
   return {
     prototypeMethodNames,
     /** Whether `node` is a presence test of `valueOf` alone, whose key reads no method. */
@@ -82,7 +83,7 @@ export function methodNameSurvey(sourceFiles: readonly ts.SourceFile[]) {
     note(node: ts.Identifier | ts.StringLiteralLike) {
       const { text, parent } = node;
       if (PROTOTYPE_METHOD_NAMES.has(text) || isNativeNumberDecimalFormatMethod(text)) prototypeMethodNames.add(text);
-      namesFromCharCode ||= text === STRING_FROM_CHAR_CODE;
+      if (text === STRING_RAW || text === STRING_FROM_CHAR_CODE) stringStatics.add(text);
       if (presenceKeys.has(node)) return;
       if (spellsErrorStack(node)) reads.add(text);
       reflective ||= text === "Reflect" || isDescriptorRead(text);
@@ -100,7 +101,7 @@ export function methodNameSurvey(sourceFiles: readonly ts.SourceFile[]) {
         const owners = familiesOfMethodValue(name);
         if (owners.length === 0 || owners.some((family) => families.has(family))) values.add(name);
       }
-      if (readsString && namesFromCharCode) values.add(STRING_FROM_CHAR_CODE);
+      if (readsString) for (const name of stringStatics) values.add(name);
     },
   };
 }

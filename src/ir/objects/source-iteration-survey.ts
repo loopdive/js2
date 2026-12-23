@@ -13,16 +13,19 @@ import {
 } from "../program/builtin-prototype-keys.js";
 import { classHeritage } from "../classes/derived-constructors.js";
 
-/** The family of the realm constructor `callee` names, if it names one. */
-const constructorFamily = (callee: ts.Expression): RealmFamily | undefined =>
-  ts.isIdentifier(callee) ? realmConstructorId(callee.text)?.family : undefined;
+/** The realm constructor `callee` names, if it names one. */
+const namedConstructor = (callee: ts.Expression): RealmConstructor | undefined =>
+  ts.isIdentifier(callee) ? realmConstructorId(callee.text) : undefined;
 
-/** (#8126) Whether `node` makes a collection or a TypedArray from an argument it iterates: by `new`, or (#8441) `super`. */
-function iteratesArgument(node: ts.Node): boolean {
+/** Whether `ctor` runs GetIterator on an argument. */
+const iteratesArgument = (ctor: RealmConstructor | undefined): boolean =>
+  ctor?.family === "collection" || isTypedArrayFamily(ctor?.family) || ctor?.name === "AggregateError";
+
+/** (#8126) Whether `node` makes an object from an argument its constructor iterates: by `new`, or (#8441) `super`. */
+function constructsByIteration(node: ts.Node): boolean {
   const byNew = ts.isNewExpression(node) && node.arguments?.length ? node.expression : undefined;
   const ctor = ts.isClassLike(node) ? classHeritage(node) : byNew;
-  const family = ctor && constructorFamily(ctor);
-  return family === "collection" || isTypedArrayFamily(family);
+  return ctor !== undefined && iteratesArgument(namedConstructor(ctor));
 }
 
 /**
@@ -33,7 +36,7 @@ function iteratesArgument(node: ts.Node): boolean {
 function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isForOfStatement(node) || ts.isSpreadElement(node)) return node.expression;
   if (ts.isNewExpression(node))
-    return constructorFamily(node.expression) === "collection" ? node.arguments?.[0] : undefined;
+    return namedConstructor(node.expression)?.family === "collection" ? node.arguments?.[0] : undefined;
   if (ts.isYieldExpression(node)) return node.asteriskToken && node.expression;
   if (ts.isVariableDeclaration(node)) return ts.isArrayBindingPattern(node.name) ? node.initializer : undefined;
   if (ts.isBinaryExpression(node))
@@ -44,7 +47,7 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
     const callee = node.expression;
     const family =
       ts.isPropertyAccessExpression(callee) && callee.name.text === "from"
-        ? constructorFamily(callee.expression)
+        ? namedConstructor(callee.expression)?.family
         : undefined;
     return family === "array" || isTypedArrayFamily(family) ? node.arguments[0] : undefined;
   }
@@ -61,8 +64,9 @@ function destructuresCaught(pattern: ts.ArrayBindingPattern): boolean {
   return ts.isVariableDeclaration(owner) && ts.isCatchClause(owner.parent);
 }
 
-/** (#8316) A spread argument of a call, which uses the iterator protocol and the caller's list reader on an array. */
-export const isCallSpread = (node: ts.Node): boolean => ts.isSpreadElement(node) && ts.isCallExpression(node.parent);
+/** (#8316, #8337) A spread argument of a call or a `new`, which uses the iterator protocol and the caller's list reader on an array. */
+export const isCallSpread = (node: ts.Node): boolean =>
+  ts.isSpreadElement(node) && (ts.isCallExpression(node.parent) || ts.isNewExpression(node.parent));
 
 /** `stringTyped`: `ProgramLane.stringTyped`. `namesCollection`: the program may read `Map` or `Set` without naming it. */
 export function iterationSurvey(stringTyped: ((node: ts.Expression) => boolean) | undefined, namesCollection: boolean) {
@@ -79,7 +83,7 @@ export function iterationSurvey(stringTyped: ((node: ts.Expression) => boolean) 
       iterates ||=
         (operand !== undefined && !ts.isElementAccessExpression(node)) ||
         ts.isArrayBindingPattern(node) ||
-        iteratesArgument(node);
+        constructsByIteration(node);
       iteratesString ||= ts.isArrayBindingPattern(node)
         ? destructuresCaught(node)
         : operand !== undefined && stringTyped?.(operand) === true;
@@ -89,6 +93,10 @@ export function iterationSurvey(stringTyped: ((node: ts.Expression) => boolean) 
           node.name.text === "iterator" &&
           ts.isIdentifier(node.expression) &&
           node.expression.text === "Symbol");
+    },
+    /** A value of the program may be `ctor`, whose call or `new` through it may iterate. */
+    noteValue(ctor: RealmConstructor) {
+      iterates ||= iteratesArgument(ctor);
     },
     noteMember(member: string) {
       namesIterationKind ||= ITERATION_KINDS.some((kind) => kind === member);

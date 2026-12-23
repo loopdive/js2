@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // Which primitive wrappers (`String`, `Number`, `Boolean`) a Prepared program holds (`programObjects`).
 import { ts } from "../../ts-api.js";
-import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
+import { STRING_RAW, type NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { BUILTIN_RUNG_NAMES, WRAPPER_OF_PRIMITIVE, type RealmFamily } from "../program/builtin-prototype-keys.js";
 
 /** What the program holds, and the member names its source reads. */
@@ -24,6 +24,13 @@ export function objectWraps(node: ts.Identifier): readonly NativeWrapperConstruc
     return [WRAPPER_OF_PRIMITIVE.boolean];
   return Object.values(WRAPPER_OF_PRIMITIVE);
 }
+
+/**
+ * Whether a method held as a value wraps any primitive: Object.prototype.valueOf its receiver, `Object(value)` its
+ * argument, String.raw the template and its raw value.
+ */
+export const needsPrimitiveWrappers = (methods: ReadonlySet<string>, holdsObject: boolean): boolean =>
+  methods.has(STRING_RAW) || (holdsObject && (methods.has("valueOf") || methods.has("Object")));
 
 function reserveArrayWrappers({ realmFamilies, wrappers, memberNames, methodValues }: HeldNames): void {
   // Array.prototype.toLocaleString, (#8590) and %TypedArray%'s, performs GetV on each live element; a program that holds
