@@ -669,7 +669,10 @@ export function programDynamicContracts(
     moduleExports,
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
-    (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
+    (declaration, carries) =>
+      ts.isFunctionDeclaration(declaration) && !isFunctionLocalDeclaration(declaration)
+        ? sourceDynamicResult(checker, policy, declaration, carries) !== undefined
+        : allDynamicClosure(policy, declaration),
     // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature.
     (declaration, parameter) =>
       ts.isFunctionDeclaration(declaration)

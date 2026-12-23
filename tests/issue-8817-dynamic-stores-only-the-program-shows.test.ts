@@ -1,0 +1,109 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8817 — on the Prepared path a function-level local created with a number and later stored a value that only the
+// program shows to be the dynamic value (a script `var`'s, a function's result, a built-in's) aborted its function:
+// `assignment to "x" (f64) got dynamic`, `compound assign RHS has no numeric carrier`. It now lives on the dynamic
+// carrier; a local whose stores from-ast lowers to numbers stays an f64.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
+import {
+  abortBodies,
+  agreesWithNode,
+  freshRealmOut,
+  preparedOptions,
+  slotTypes,
+} from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const script = (): Test262CompileOptions => ({ ...preparedOptions(), skipSemanticDiagnostics: true });
+
+const SHOW = `var out = ""; function show(v) { return typeof v + ":" + v + ","; }\n`;
+
+const GLOBALS_AND_CALLS = `${SHOW}
+var early = readsEarly(), late = 4, written = 7, table = { a: 3 };
+written = "7"; table[["b", "c"][late - 3]] = "x";
+function readsEarly() { var t = 1; t = late; return t; }
+function readsLate() { var t = 1; t += late; return t; }
+function readsWritten() { var t = 1; t += written; return t; }
+function throughLocal() { var u = written, t = 1; t = u; return t; }
+function member() { var t = 1; t += table.a; return t; }
+function rewritten(a) { return a; }
+rewritten = function (a) { return a + "!"; };
+function callsRewritten() { var t = 1; t = rewritten(2); return t; }
+function shadowed(Math, v) { var t = 0; t = Math.min(v); return t; }
+function closures(v) {
+  function nested(a) { var sum = 0; sum += a; return sum; }
+  var expression = function (a) { return a; }, arrow = (a) => a;
+  var s = 0; s += nested(v); s += expression(v); s += arrow(v); s += (function () { return v; })();
+  return s;
+}
+out += show(early) + show(readsLate()) + show(readsWritten()) + show(throughLocal()) + show(member());
+out += show(callsRewritten()) + show(closures(2)) + show(closures("a"));
+out += show(shadowed({ min: function (v) { return v + "s"; } }, 1));`;
+
+// `Math` loses its folds where the program may write any of its members, so each call is the dispatcher's.
+const BUILT_INS = `${SHOW}
+Math.random = function () { return 0.5; };
+var key = ["max", "min"]; Math[key[out.length]] = function () { return "written"; };
+function logs(numbers) { var log = 0; for (var i = 0; i < numbers.length; i++) log += Math.log(numbers[i]); return log; }
+function written(v) { var t = 0; t = Math.max(v, 1); t += Math.max(v, 1); return t; }
+function others(o) {
+  var n = 0, b = false; n = Object.keys(o).length; n += Date.UTC(1970, 0, 2); b = Array.isArray(o);
+  return n + "/" + b + "/" + Object.length;
+}
+out += show(logs([1, 1])) + show(written(2));
+out += show(others({ a: 1, b: 2 }));`;
+
+const NARROWED = `${SHOW}
+function string(c) { let u = c ? "a" : 1; let n = 2; if (typeof u === "number") n = u; return n; }
+function orNull(c) { let u = c ? null : 1; let n = 2; if (u !== null) n = u; return n; }
+function orBoolean(c) { let u = c ? true : 1; let n = 2; if (typeof u === "number") n = u; return n; }
+out += show(string(true)) + show(string(false)) + show(orNull(true)) + show(orNull(false));
+out += show(orBoolean(true)) + show(orBoolean(false));`;
+
+// The checker does not find `space.Point` in a TypeScript file, and answers its error type.
+const UNFOUND_MEMBER = `var out = ""; var space = {};
+(function () {
+  function Point(x) { this.x = x; }
+  space.Point = Point; var P = space.Point;
+  space.make = function (k) { var n = parseInt("-1"); if (k > 5) n = k - 1; if (k > 7) n = new P(3); return n; };
+})();
+out += space.make(1) + "," + space.make(6) + "," + space.make(8).x;`;
+
+describe("#8817 a local stored a value the program shows to be dynamic lives on the dynamic carrier", () => {
+  it.each([
+    ["a script var's, a function's and a closure's value", GLOBALS_AND_CALLS],
+    ["the result of a built-in the program may have replaced", BUILT_INS],
+    ["a local of several types the checker narrows", NARROWED],
+  ])(
+    "%s: no abort, agrees with node",
+    async (_, source) => {
+      expect(await abortBodies(source, script())).toEqual([]);
+      await agreesWithNode(source, true, script(), freshRealmOut);
+    },
+    240_000,
+  );
+
+  it("an instance of a constructor the checker does not find: no abort, agrees with node", async () => {
+    const options = { ...script(), fileName: "test.ts" } as Test262CompileOptions;
+    expect(await abortBodies(UNFOUND_MEMBER, options)).toEqual([]);
+    await agreesWithNode(UNFOUND_MEMBER, true, options);
+  }, 240_000);
+
+  it("keeps an f64 whose stores are numbers, whatever they read", async () => {
+    const source = `var count = 3, text = "5"; text = 5;
+      function k() { return 4; }
+      function f(v) {
+        var fromHome = 0; fromHome = count; fromHome += k();
+        var fromMath = 0; fromMath = Math.max(v, text); fromMath += Math.log(v);
+        var compound = 1; compound *= text; compound -= v;
+        var converted = 0; converted = +text; converted = parseInt(v); converted = v | 0;
+        var constant = 0; constant = Number.MAX_VALUE; constant = v ? 1 : 2;
+        return fromHome + fromMath + compound + converted + constant;
+      }
+      var r = f(1);`;
+    const locals = ["f.fromHome", "f.fromMath", "f.compound", "f.converted", "f.constant"];
+    expect(await slotTypes(source, locals, script())).toEqual(locals.map((local) => `${local}:f64`));
+  }, 120_000);
+});
