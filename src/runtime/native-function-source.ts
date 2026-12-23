@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { AsyncCallbackExceptionPolicy } from "../ir/async-runtime-providers.js";
+import { NATIVE_FUNCTION_SOURCE } from "../shared/contracts/native-function-source.js";
 
 type CallbackState = {
   getExports: () => Record<string, Function> | undefined;
@@ -14,7 +15,6 @@ type CallbackState = {
 // grammar rather than exposing a WasmGC struct fallback (`[object Object]`) or
 // the source of an internal JS callback bridge. This is deliberately a facade:
 // closure storage/call dispatch stays unchanged.
-const NATIVE_FUNCTION_SOURCE = "function () { [native code] }";
 const nativeFunctionToString = {
   toString(): string {
     return NATIVE_FUNCTION_SOURCE;

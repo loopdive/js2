@@ -14,7 +14,7 @@ import { withTypedArrayTarget } from "./dynamic-typed-array.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   describedBy,
   hasProperty,
@@ -26,16 +26,16 @@ import {
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { reflectConstruct } from "./dynamic-function-operations.js";
-import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
-import { argumentCount, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { withArgumentList } from "./dynamic-function-methods.js";
+import { argumentCount, callWithList, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { proxyInvoke } from "./dynamic-proxy-invocation.js";
+import { proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
  * A function's steps after its first argument proved an object (`target`): the call's other arguments, padded to the
  * function's `length`.
@@ -299,10 +299,17 @@ const has: Steps = (b, { instr }, target, [key], r) =>
 
 /**
  * §28.1.10 Reflect.ownKeys: [[OwnPropertyKeys]] as a realm array, Symbols included; the realm's list refuses a held
- * built-in whose own keys it does not hold all of, as `Object.getOwnPropertyNames`'s.
+ * built-in whose own keys it does not hold all of, as `Object.getOwnPropertyNames`'s; (#8676) a proxy's is its trap's.
  */
 const ownKeys: Steps = (b, { instr }, target, _operands, r) =>
-  ownKeyList(b, instr, b.program, target, "js.object.own-keys")(r);
+  withProxies(
+    b,
+    instr,
+    target,
+    (proxies, proxy) => proxyKeyList(b, instr, proxies, proxy, "js.object.own-keys"),
+    (object) => ownKeyList(b, instr, b.program, object, "js.object.own-keys"),
+    CARRIER,
+  )(r);
 
 /**
  * §28.1.11 Reflect.preventExtensions: an ordinary object's [[PreventExtensions]] always answers `true`; (#8158) a

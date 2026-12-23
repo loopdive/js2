@@ -54,8 +54,8 @@ export const TO_PRIMITIVE: typeof Symbol.toPrimitive = Symbol.toPrimitive;
 export const TO_STRING_TAG: typeof Symbol.toStringTag = Symbol.toStringTag;
 
 /**
- * The errors of the library. The two functions name the constructor when they are called: the Prepared path cannot
- * construct them through a value yet (#8663).
+ * The errors of the library. The two functions name the constructor when they are called: before #8663 the Prepared path
+ * could not construct them through a value.
  */
 export function rangeError(message: string): RangeError {
   return new RangeError(message);

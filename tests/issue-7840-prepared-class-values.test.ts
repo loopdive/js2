@@ -197,9 +197,9 @@ if (r === 7) throw 1;
 
   it.each([
     [
-      "a realm built-in heritage other than Object (#8167)",
-      "class C extends Array { m() {} }\nnew C();",
-      "extends the realm global `Array`",
+      "a dynamic-code heritage (#8167, #8441)",
+      "class C extends Function { m() {} }\nnew C();",
+      "extends the realm global `Function`",
     ],
     ["an exported class", "export class C { m() {} }", "is exported"],
   ])(

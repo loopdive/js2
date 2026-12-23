@@ -1,9 +1,11 @@
 ---
 id: 8471
 title: "Prepared IR path: every `super(…)` of a constructor constructs a new object"
-status: ready
+status: done
+assignee: ttraenkler/claude-ir-8470-super-construct
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: medium
 horizon: s
 feasibility: medium
@@ -13,7 +15,8 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 parent: 7838
-related: [8167, 8337, 8340]
+depends_on: [8441]
+related: [8167, 8337, 8470]
 ---
 
 # #8471 — Prepared IR path: every `super(…)` of a constructor constructs a new object
@@ -36,7 +39,11 @@ new D().a; // node: 3; Prepared: 5
 
 A parent that keeps its `this` sees the same object twice.
 
-## Direction
+## Implementation Plan
 
-`superConstruct` needs only new.target's `prototype`, which the object already carries as its [[Prototype]]: each
-`super(…)` can make its own object from that.
+In #8470: the same copied construction in `superConstruct` is the cause of both, and its removal fixes both.
+
+## Result
+
+`tests/issue-8470-super-construct.test.ts`, row "each super(…) makes its own object", runs both programs above, a parent
+that keeps its `this`, and the built-in parents `Object` and `Array`. All agree with node.
