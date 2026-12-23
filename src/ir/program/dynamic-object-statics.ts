@@ -95,6 +95,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly keyTextOf: Conversion;
   readonly primitivesOf: RealmConstructionBuilders["primitivesOf"];
   readonly toNumber: Conversion;
+  /** (#8378) `Number(v)` of a once-evaluated carrier: {@link toNumber}, but a BigInt converts. */
+  readonly numberOfNumeric: Conversion;
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;

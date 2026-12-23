@@ -26,6 +26,7 @@ import { irBool } from "../numeric/boolean-brand.js";
 import { irVal, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { nullishLiteralFamily, type OperandFamily } from "../analysis/operand-admissibility.js";
+import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { ts } from "../../ts-api.js";
 
 type IrStaticPredicateTest = "nan" | "finite" | "integer" | "safe-integer" | "same-value" | "array";
@@ -98,17 +99,20 @@ export function lowerStaticPredicateCall(
       argument === undefined
         ? "undefined"
         : nullishLiteralFamily(argument, (operand) => host.isUnshadowedGlobal(operand, "undefined"));
-    operands.push(literal !== undefined ? { family: literal } : lowerOperand(argument!, host));
+    operands.push(literal !== undefined ? { family: literal } : lowerOperand(argument!, plan.test, host));
   }
   const b = host.builder;
   const [x, y] = operands as [Operand, Operand | undefined];
   if (plan.test === "same-value") return sameValue(x, y!, b);
-  return plan.test !== "array" && x.family === "number" ? numberTest(plan.test, x.value!, b) : booleanConst(false, b);
+  if (plan.test === "array") return booleanConst(false, b);
+  if (x.family === "dynamic") return dynamicNumberTest(plan.test, x.value!, b);
+  return x.family === "number" ? numberTest(plan.test, x.value!, b) : booleanConst(false, b);
 }
 
-function lowerOperand(argument: ts.Expression, host: IrStaticPredicateHost): Operand {
+function lowerOperand(argument: ts.Expression, test: IrStaticPredicateTest, host: IrStaticPredicateHost): Operand {
   const operand = host.lowerOperand(argument);
-  if (!LOWERED_FAMILIES.has(operand.family)) {
+  const testsTag = operand.family === "dynamic" && test !== "same-value" && test !== "array";
+  if (!testsTag && !LOWERED_FAMILIES.has(operand.family)) {
     demoteToLegacy(
       "operand-coercion-unsupported",
       `ir/from-ast: static predicate operand lowered as ${operand.family} (${host.funcName})`,
@@ -162,6 +166,16 @@ function numberTest(test: IrStaticPredicateTest, x: IrValueId, b: IrFunctionBuil
     "i32.and",
     integer,
     b.emitBinary("f64.le", b.emitUnary("f64.abs", x, F64), maxSafe, IR_BOOL),
+    IR_BOOL,
+  );
+}
+
+/** (#8378) The test of a carrier, which only a Number passes. */
+function dynamicNumberTest(test: IrStaticPredicateTest, x: IrValueId, b: IrFunctionBuilder): IrValueId {
+  return b.emitIfElseValue(
+    b.emitTagTest(x, JS_TAG_IDS.NumberF64),
+    () => numberTest(test, b.emitUnbox(x, JS_TAG_IDS.NumberF64), b),
+    () => booleanConst(false, b),
     IR_BOOL,
   );
 }

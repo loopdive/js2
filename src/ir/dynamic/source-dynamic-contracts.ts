@@ -447,6 +447,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly isolatedSymbolBinding?: (identifier: ts.Identifier) => boolean;
     readonly heldRealmObject?: (name: string) => string | undefined;
     readonly holdsBigInts?: () => boolean;
+    readonly mayBeBigInt?: (operand: ts.Expression) => boolean;
+    readonly mayAnswerBigInt?: (left: ts.Expression, right: ts.Expression) => boolean;
     /** (#7350) `foldsBuiltinMember`: the member rule, a fold of `X.k` (the identifier is `X`) reads the built-in. */
     readonly foldsBuiltinMember?: (identifier: ts.Identifier) => boolean;
     /**
@@ -713,6 +715,8 @@ export function programDynamicContracts(
       ts.isFunctionDeclaration(declaration)
         ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
         : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
+    (closure) => allDynamicClosure(policy, closure as ts.FunctionLikeDeclaration),
+    objects.realmFamilies.has("bigint"),
   );
   // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters itself for a nested container, cycles only
@@ -783,6 +787,8 @@ export function programDynamicContracts(
             return object && objects.realmFamilies.has(object.family) ? object.id : undefined;
           },
           holdsBigInts: () => objects.realmFamilies.has("bigint"),
+          mayBeBigInt: provenance.mayBeBigInt,
+          mayAnswerBigInt: provenance.mayAnswerBigInt,
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           realmBuiltinCaller: () => builtinCaller,

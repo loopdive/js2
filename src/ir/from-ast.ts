@@ -438,6 +438,8 @@ import {
   lowerBigIntCarryingBinary,
   lowerBigIntCarryingPrefix,
   lowerBigIntCarryingUpdate,
+  numberRepresentation,
+  refuseBigIntToNumber,
 } from "./dynamic/bigint-operators.js";
 import {
   boxWrapper,
@@ -1219,6 +1221,8 @@ export interface IrFromAstResolver
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
+  readonly mayBeBigInt?: MayBeBigInt; // (#8378) where it does: whether an operand may be a BigInt
+  readonly mayAnswerBigInt?: (left: ts.Expression, right: ts.Expression) => boolean; // and a numeric operator's answer
   isPristineBuiltinGlobal?(identifier: ts.Identifier): boolean; // (#7354 O1) `builtin-global-binding.ts`
   foldsBuiltinMember?(identifier: ts.Identifier): boolean; // (#7350) `builtin-global-binding.ts`, `X.k` folds
   /** (#7354 C2) A function expression's code strictness, and the strictness it binds its own `this` with, if any. */
@@ -3642,7 +3646,7 @@ const IR_I64: IrType = irVal({ kind: "i64" });
  */
 const IR_BOOL: IrType = irBool();
 
-/** (#8049) A local in the dynamic carrier (`widensLocalToDynamic`), or (#8377) typed as a BigInt, is never an i32-pure name. */
+/** (#8049) A local in the dynamic carrier (`widensLocalToDynamic`), or (#8377) created with a BigInt, is never an i32-pure name. */
 function i32PureNamesOf(
   fn: ts.FunctionLikeDeclaration,
   resolver: IrFromAstResolver | undefined,
@@ -3653,19 +3657,14 @@ function i32PureNamesOf(
     fn,
     (d) =>
       widensLocalToDynamic(d, resolver, widenedStringLocals) ||
-      (ts.isIdentifier(d.name) && resolver?.isBigIntOperand?.(d.name) === true),
+      (d.initializer !== undefined && computesWithBigInt(d.initializer, resolver?.mayBeBigInt)),
     checked,
   );
 }
 
-/** The checker's BigInt operands, for the int32 fast paths; none where the program holds no BigInt, so nothing is asked. */
-function bigIntOperandsOf(cx: LowerCtx): MayBeBigInt | undefined {
-  return cx.resolver?.holdsBigInts?.() === true ? cx.resolver.isBigIntOperand : undefined;
-}
-
-/** `isI32PureExprIR` of this function: its proven names and character reads, and the checker's BigInt operands. */
+/** `isI32PureExprIR` of this function: its proven names and character reads, and the operands that may be a BigInt. */
 function isI32Pure(e: ts.Expression, cx: LowerCtx): boolean {
-  return isI32PureExprIR(e, cx.i32PureNames, cx.provenCharReads, bigIntOperandsOf(cx));
+  return isI32PureExprIR(e, cx.i32PureNames, cx.provenCharReads, cx.resolver?.mayBeBigInt);
 }
 
 /** (#3760) The int32 storage of the locals a loop of `fn` declares, in the copy that has checked bounds. */
@@ -3732,8 +3731,10 @@ function lowerBitwiseOperand(e: ts.Expression, parent: ts.BinaryExpression | nul
     return withNodeSourceSite(cx, e, () => lowerBitwiseOperand(e, parent, cx));
   if (isFusedI32Lowerable(e, cx) || isNestedBitwiseResult(e)) return lowerAsI32(e, cx, "wrap");
   const v = lowerExpr(e, cx, IR_F64);
+  // The caller reads the dynamic value as a number once both operands are evaluated (`lowerBitwiseOperands`).
+  if (cx.builder.typeOf(v).kind === "dynamic") return v;
   // Taking the fused path means we bypassed `lowerBinary`'s operand-shape
-  // gates (string / dynamic / packed). Reproduce its verdict EXACTLY for a
+  // gates (string / packed). Reproduce its verdict EXACTLY for a
   // non-scalar operand rather than feeding an externref to `js.bit*`: a
   // checker-proven coercion gap is a soft demote, anything else stays the
   // loud producer-contract invariant.
@@ -3755,6 +3756,18 @@ function lowerBitwiseOperand(e: ts.Expression, parent: ts.BinaryExpression | nul
     );
   }
   return v;
+}
+
+/** A bitwise operator's operands as numbers: all evaluated first, for ToNumeric of a dynamic one may call its `valueOf`. */
+function lowerBitwiseOperands(
+  sources: readonly ts.Expression[],
+  parent: ts.BinaryExpression | null,
+  cx: LowerCtx,
+): readonly IrValueId[] {
+  const values = sources.map((source) => lowerBitwiseOperand(source, parent, cx));
+  const isDynamic = (value: IrValueId): boolean => cx.builder.typeOf(value).kind === "dynamic";
+  if (values.some(isDynamic)) refuseBigIntDynamicOperand(cx, ...sources);
+  return values.map((value) => (isDynamic(value) ? cx.builder.emitDynToNumber(value) : value));
 }
 
 /**
@@ -3847,9 +3860,8 @@ function lowerBitwiseAsI32(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
     // invariant (producer-promise): caller contract: reachable only for bitwise operators — #4502.
     throw new Error(`ir/from-ast: '${ts.tokenToString(k)}' is not a bitwise operator (${cx.funcName}) (#3741)`);
   }
-  const lhs = lowerBitwiseOperand(expr.left, expr, cx);
-  const rhs = lowerBitwiseOperand(expr.right, expr, cx);
-  return cx.builder.emitBinary(binop, lhs, rhs, IR_I32);
+  const [lhs, rhs] = lowerBitwiseOperands([expr.left, expr.right], expr, cx);
+  return cx.builder.emitBinary(binop, lhs!, rhs!, IR_I32);
 }
 
 /** Invariant W — store `rhs` into an i32-promoted slot. */
@@ -3903,13 +3915,13 @@ function lowerPromotedI32CompoundAssignment(
   const bitwiseToken = compoundBitwiseToken(compoundOp);
   if (bitwiseToken !== undefined) {
     const lhs = cx.builder.emitSlotRead(slotIndex);
-    const rhsValue = lowerBitwiseOperand(rhs, null, cx);
+    const [rhsValue] = lowerBitwiseOperands([rhs], null, cx);
     const binop = jsBitwiseBinop(bitwiseToken);
     if (binop === null) {
       // invariant (producer-promise): caller contract: reachable only for bitwise operators — #4502.
       throw new Error(`ir/from-ast: unmapped bitwise compound op in ${cx.funcName} (#3741)`);
     }
-    const result = cx.builder.emitBinary(binop, lhs, rhsValue, IR_I32);
+    const result = cx.builder.emitBinary(binop, lhs, rhsValue!, IR_I32);
     cx.builder.emitSlotWrite(slotIndex, result);
     return result;
   }
@@ -3944,7 +3956,7 @@ function tryLowerFusedI32Binary(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => tryLowerFusedI32Binary(expr, op, cx));
   // (#8377) No arm below computes a BigInt: its operators answer on the carrier (`dynamic/bigint-operators.ts`).
-  if (computesWithBigInt(expr, bigIntOperandsOf(cx))) return null;
+  if (computesWithBigInt(expr, cx.resolver?.mayBeBigInt)) return null;
   const promoted = promotedI32Probe(cx);
 
   // (0) `x | 0` / `x ^ 0` is the identity on the ToInt32 bit pattern, so the
@@ -3977,9 +3989,8 @@ function tryLowerFusedI32Binary(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx
     }
     // `>>>` — the uint32 result must stay f64-typed so `lower.ts` tails it with
     // the UNSIGNED `f64.convert_i32_u`. Only the operands are fused.
-    const lhs = lowerBitwiseOperand(expr.left, expr, cx);
-    const rhs = lowerBitwiseOperand(expr.right, expr, cx);
-    return cx.builder.emitBinary("js.shr_u", lhs, rhs, IR_F64);
+    const [lhs, rhs] = lowerBitwiseOperands([expr.left, expr.right], expr, cx);
+    return cx.builder.emitBinary("js.shr_u", lhs!, rhs!, IR_F64);
   }
 
   // (b) Magnitude comparison where BOTH operands are exactly-int32 (Q-CANON,
@@ -7447,15 +7458,24 @@ function makePromiseDelayLoweringHost(cx: LowerCtx): IrPromiseDelayLoweringHost 
   };
 }
 
-/** Evaluate the complete argument list before the observable conversion; `absent` is ToNumber of no argument. */
-function lowerPreparedNumberCall(expr: ts.CallExpression, cx: LowerCtx, absent = 0): IrValueId {
+/**
+ * Evaluate the complete argument list before the observable conversion. `Number(v)` reads ToNumeric, so it converts a
+ * BigInt and is 0 without an argument; `isNaN(v)` and `isFinite(v)` read ToNumber, which throws for a BigInt and is
+ * NaN without an argument.
+ */
+function lowerPreparedNumberCall(
+  expr: ts.CallExpression,
+  cx: LowerCtx,
+  reads: "ToNumeric" | "ToNumber" = "ToNumeric",
+): IrValueId {
+  const absent = reads === "ToNumeric" ? 0 : NaN;
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
-    return withNodeSourceSite(cx, expr, () => lowerPreparedNumberCall(expr, cx, absent));
+    return withNodeSourceSite(cx, expr, () => lowerPreparedNumberCall(expr, cx, reads));
   if (expr.questionDotToken || expr.arguments.some(ts.isSpreadElement))
     throw new IrInvariantError("selection-preparation-mismatch", "build", "Number call plan has unsupported syntax");
   // (#7354 T, #7350 B3a) The Prepared lane binds no `js.number.from-value`: the realm's conversion call.
   if (functionObjects.createsFunctionObjects(cx.resolver))
-    return lowerRealmConversionCall(expr, functionObjectLoweringHost(cx), "Number", absent);
+    return lowerRealmConversionCall(expr, functionObjectLoweringHost(cx), "Number", absent, reads === "ToNumeric");
   if (expr.arguments.length === 0) return cx.builder.emitConst({ kind: "f64", value: absent }, IR_F64);
   const first = lowerExpr(expr.arguments[0]!, cx, irVal({ kind: "externref" }));
   // Extra arguments still run, in source order, though Number ignores them; getter conversion follows their effects.
@@ -7482,9 +7502,9 @@ function lowerPreparedConversionCall(expr: ts.CallExpression, cx: LowerCtx): IrV
       toStringOfOperand(value, operand, cx),
     );
   if (cx.resolver?.preparedIsFiniteCall?.(expr))
-    return finiteNumberTest(lowerPreparedNumberCall(expr, cx, NaN), cx.builder);
+    return finiteNumberTest(lowerPreparedNumberCall(expr, cx, "ToNumber"), cx.builder);
   return cx.resolver?.preparedIsNaNCall?.(expr) === true
-    ? emitIsNaN(cx.builder, lowerPreparedNumberCall(expr, cx, NaN))
+    ? emitIsNaN(cx.builder, lowerPreparedNumberCall(expr, cx, "ToNumber"))
     : null;
 }
 
@@ -7496,7 +7516,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     dynamicCarrierIsExternref: () =>
       cx.resolver?.dynamicCarrierIsExternref?.() === true && cx.resolver.resolveDynamic?.()?.kind === "externref",
     createsFunctionObjects: () => functionObjects.createsFunctionObjects(cx.resolver),
-    holdsBigInts: () => cx.resolver?.holdsBigInts?.() === true,
+    mayBeBigInt: (operand) => cx.resolver?.mayBeBigInt?.(operand) === true,
     isPristineGlobal: (identifier) => cx.resolver?.isPristineBuiltinGlobal?.(identifier) === true,
     foldsBuiltinMember: (identifier) => cx.resolver?.foldsBuiltinMember?.(identifier) === true,
     requireOwner: (ownerUnitId) =>
@@ -7808,7 +7828,7 @@ function lowerDirectCall(
     // dynamic at their public edge while allowing numeric helpers to retain
     // their grounded f64 signature.
     if (argType.kind === "dynamic" && asVal(expected)?.kind === "f64") {
-      argVal = cx.builder.emitDynToNumber(argVal);
+      argVal = numberRepresentation(cx, argVal, cx.builder);
       argType = cx.builder.typeOf(argVal);
     }
     const exactNativeStringBoundary =
@@ -10851,7 +10871,7 @@ function coerceReturnValue(value: IrValueId, cx: LowerCtx, sourceExpression?: ts
     // (#8049) The carrier into a host-called number result converts with ToNumber (`returnLands`), as unary `+` does.
     if (actualT.kind === "dynamic") {
       if (sourceExpression) refuseBigIntDynamicOperand(cx, sourceExpression);
-      return cx.builder.emitDynToNumber(value);
+      return numberRepresentation(cx, value, cx.builder);
     }
     if (actualV && actualV.kind === "externref") {
       // (#4461 / #3526 F1-S1) Both lanes own a `__unbox_number` with the same
@@ -14192,13 +14212,13 @@ function lowerPrefixUnary(expr: ts.PrefixUnaryExpression, cx: LowerCtx): IrValue
       const minus = expr.operator === ts.SyntaxKind.MinusToken;
       let number: IrValueId | null;
       if (type.kind === "dynamic") {
-        refuseBigIntDynamicOperand(cx, expr.operand);
+        refuseBigIntToNumber(cx, expr.operand);
         number = cx.builder.emitDynToNumber(rand);
       } else if (
         (type.kind === "closure" || asVal(type)?.kind === "externref") &&
         functionObjects.createsFunctionObjects(cx.resolver)
       ) {
-        refuseBigIntDynamicOperand(cx, expr.operand);
+        refuseBigIntToNumber(cx, expr.operand);
         number = realmToNumber(rand, expr.operand, functionObjectLoweringHost(cx));
       } else {
         number = emitUnaryToNumber(rand, type, cx, cx.stringNumericCoercion);

@@ -96,8 +96,9 @@ export function tryLowerDynamicRelational(
   if (lt.kind === "dynamic" && rt.kind === "dynamic") return helper(lhs, rhs);
   // Decided before anything is emitted: a ToNumber of one side that the other side then refuses would run its
   // conversion methods for nothing.
-  // (#8349) Not where the program holds BigInts: a BigInt has no ToNumber, and its order against a number is exact.
-  if (!host.holdsBigInts() && [lt, rt].every((type) => type.kind === "dynamic" || asVal(type)?.kind === "f64")) {
+  // (#8349) Not where a side may be a BigInt, which has no ToNumber, and whose order against a number is exact.
+  const mayMeetBigInt = host.mayBeBigInt(expr.left) || host.mayBeBigInt(expr.right);
+  if (!mayMeetBigInt && [lt, rt].every((type) => type.kind === "dynamic" || asVal(type)?.kind === "f64")) {
     const lf = relOperandToF64(lhs, lt, host.builder)!;
     const rf = relOperandToF64(rhs, rt, host.builder)!;
     return host.builder.emitBinary(relational.number, lf, rf, BOOL);

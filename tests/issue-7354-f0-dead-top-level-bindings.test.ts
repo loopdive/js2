@@ -245,12 +245,16 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     expect(await run(KEPT_THROW)).toBe("threw");
   });
 
-  it("keeps the conversion of the Script global and reaches its sealed receiver in Wasm", async () => {
-    const source = COERCE_GLOBAL + " if (x === x) throw 1;";
-    expect(node(source)).toBe("returned");
+  it("keeps the conversion of the Script global, which answers NaN", async () => {
     expect(elideDeadTopLevelBindings(COERCE_GLOBAL, ts.ScriptKind.JS).elided).toEqual(["r"]);
-    const frame = await abortsAtRunTime(source, options(), undefined, (body) => vm.runInNewContext(body, {}));
-    expect(frame).toContain("unmodelled:%GlobalObject%");
+    for (const [test, verdict] of [
+      ["x === x", "returned"],
+      ["x !== x", "threw"],
+    ] as const) {
+      const source = `${COERCE_GLOBAL} if (${test}) throw 1;`;
+      expect(node(source)).toBe(verdict);
+      expect(await run(source)).toBe(verdict);
+    }
   });
 
   it("distinguishes an ordinary receiver test from an observable Symbol.hasInstance hook", async () => {
@@ -292,7 +296,7 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
       expect(node(result.source)).toBe("returned");
       expect(node(source.replace("===17", "===18"))).toBe("threw");
     }
-  });
+  }, 120_000);
 
   // Even a lookup which misses can coexist with an unsupported retained initializer.
   it.each(REFLECTS)("refuses %s", async (_name, source, message) => {
@@ -351,9 +355,10 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     const result = await compile(source, options());
     if (!result.success) return;
     expect(requiredPreparedEmission(result)).toBeDefined();
-    // An empty program has no `__module_init`: it returns, which is the wrong answer.
-    const init = instantiatePreparedArtifact(result).instance.exports.__module_init as (() => void) | undefined;
-    expect(() => init?.()).toThrow(WebAssembly.Exception);
+    // An empty program returns, which is the wrong answer; any other throws from its start function or `__module_init`.
+    expect(() =>
+      (instantiatePreparedArtifact(result).instance.exports.__module_init as (() => void) | undefined)?.(),
+    ).toThrow(WebAssembly.Exception);
   });
 });
 

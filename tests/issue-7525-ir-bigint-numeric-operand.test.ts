@@ -106,7 +106,7 @@ describe("#7525 — the host-free IR refuses a BigInt operand of a dynamic numer
   });
 });
 
-describe("#7525 — the Prepared path computes these operators, and refuses unary + by name", () => {
+describe("#7525 — the Prepared path computes these operators", () => {
   const options = (): Test262CompileOptions =>
     ({
       wholeProgram: Object.freeze({ kind: "prepared-program-required" as const, version: 1 as const }),
@@ -119,16 +119,12 @@ describe("#7525 — the Prepared path computes these operators, and refuses unar
       allowJs: true,
     }) as Test262CompileOptions;
 
-  // (#8377) Every operator but unary `+` computes; `+t` is ToNumber, which a BigInt has none of.
-  it("refuses unary + on a narrowed BigInt", async () => {
+  // (#8378) Unary `+` is no longer refused either: ToNumber of a BigInt throws its TypeError at run time. The checker
+  // still reports `+t` on a bigint (TS2736), which is not the compiler's refusal.
+  it("no longer refuses unary + on a narrowed BigInt", async () => {
     const source = 'function f(t) { if (typeof t === "bigint") return typeof +t; return "o"; }';
     const result = await compilePrepared(source, options(), undefined, "refuse");
-    expect(result.success).toBe(false);
-    // The checker also reports `+t` on a bigint (TS2736); the refusal is the compiler's own.
-    expect(result.errors.map((error) => [error.code, error.message])).toContainEqual([
-      "operand-coercion-unsupported",
-      expect.stringContaining("dynamic numeric operator on a BigInt operand"),
-    ]);
+    expect(result.errors.map((error) => error.code)).not.toContain("operand-coercion-unsupported");
   });
 
   // (#8349, #8377) The operators of BigInts are the legalization's exact arithmetic.

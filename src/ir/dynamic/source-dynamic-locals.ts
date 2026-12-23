@@ -11,8 +11,9 @@
  * `in-function` question). (#8049) That covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+`
  * concatenates, so the local must hold the value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores
  * a number and never widens a number. Still refused by name, by from-ast: a dynamic store only the program shows (a
- * script `var`'s dynamic home, a function's dynamic result), and a read the checker narrows to the local's own type of
- * a local created with a value of several types (`let u = c ? "a" : 1; if (typeof u === "number") n = u`).
+ * script `var`'s dynamic home), which (#8378) widens in a program that holds BigInts, and a read the checker narrows to
+ * the local's own type of a local created with a value of several types
+ * (`let u = c ? "a" : 1; if (typeof u === "number") n = u`).
  *
  * The locals whose stores pass values among themselves are answered together (`solved`): a typed copy cycle
  * (`t = a + b; a = b; b = t`) stays typed, and one dynamic value anywhere in it widens all of it.

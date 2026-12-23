@@ -9,7 +9,9 @@
 import { ts } from "../../ts-api.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
-import { irDynamic, type IrValueId } from "../nodes.js";
+import type { IrFunctionBuilder } from "../builder.js";
+import { irDynamic, irVal, type IrValueId } from "../nodes.js";
+import { NUMBER_REPRESENTATION_HELPER } from "../program/dynamic-realm-calls.js";
 import {
   carrierOperand,
   onPreparedDynamicLane,
@@ -29,24 +31,55 @@ import {
 } from "./bigint-operand-refusal.js";
 
 interface BigIntRouteContext {
-  readonly resolver?: NonNullable<LaneResolver> & { isBigIntOperand?: BigIntOperandPredicate };
+  readonly resolver?: NonNullable<LaneResolver> & {
+    isBigIntOperand?: BigIntOperandPredicate;
+    holdsBigInts?(): boolean;
+    readonly mayBeBigInt?: (operand: ts.Expression) => boolean;
+    readonly mayAnswerBigInt?: (left: ts.Expression, right: ts.Expression) => boolean;
+  };
   readonly unselected?: boolean;
   readonly funcName: string;
 }
 
 /**
- * Whether the dynamic `operator` over these operands takes the BigInt route: an operand has a BigInt member, and the
- * Prepared lane's legalization implements the operator over it. A BigInt operand without that route is refused.
+ * Whether the dynamic `operator` over these operands takes the BigInt route: the Prepared lane's legalization
+ * implements the operator, and an operand may be a BigInt. That is an operand the checker types with a BigInt member,
+ * or (#8378) `mayMeetBigInt`, the provenance's answer, by which the operator's result is stored too. An operand typed
+ * BigInt without that route is refused.
  */
 function takesBigIntRoute(
   cx: BigIntRouteContext,
   operator: ts.SyntaxKind,
+  mayMeetBigInt: boolean,
   ...operands: readonly ts.Expression[]
 ): boolean {
+  const carrying = onPreparedDynamicLane(cx.resolver) && isBigIntCarryingOperator(operator);
+  // Asked before the operands' types: the checker types everything below an operand again at every level of a chain.
+  if (carrying && mayMeetBigInt) return true;
   if (!someBigIntOperand(cx.resolver?.isBigIntOperand, ...operands)) return false;
-  if (!onPreparedDynamicLane(cx.resolver) || !isBigIntCarryingOperator(operator))
-    refuseBigIntDynamicOperand(cx, ...operands);
+  if (!carrying) refuseBigIntDynamicOperand(cx, ...operands);
   return true;
+}
+
+/** (#8378) The provenance's answers of the operand of a unary operator, and of the operands of a binary numeric one. */
+const mayBeBigInt = (cx: BigIntRouteContext, operand: ts.Expression): boolean =>
+  cx.resolver?.mayBeBigInt?.(operand) === true;
+const mayAnswerBigInt = (cx: BigIntRouteContext, left: ts.Expression, right: ts.Expression): boolean =>
+  cx.resolver?.mayAnswerBigInt?.(left, right) === true;
+
+/**
+ * (#8378) ToNumber of `operand` (unary `+`): on the Prepared lane a BigInt's is the legalization's TypeError; any
+ * other lane has no BigInt value and refuses an operand the checker types as one.
+ */
+export function refuseBigIntToNumber(cx: BigIntRouteContext, operand: ts.Expression): void {
+  if (!onPreparedDynamicLane(cx.resolver)) refuseBigIntDynamicOperand(cx, operand);
+}
+
+/** (#8378) The carrier `value` as the f64 a parameter or a result is represented by, where the source converts nothing. */
+export function numberRepresentation(cx: BigIntRouteContext, value: IrValueId, builder: IrFunctionBuilder): IrValueId {
+  return cx.resolver?.holdsBigInts?.() === true
+    ? builder.emitCall(irRuntimeFuncRef(NUMBER_REPRESENTATION_HELPER), [value], irVal({ kind: "f64" }))!
+    : builder.emitDynToNumber(value);
 }
 
 /** A binary operator's operands: their values and the expressions they lower. */
@@ -76,7 +109,14 @@ export function lowerBigIntCarryingBinary(
   const token = ts.tokenToString(op)!;
   const relational = own(RELATIONAL_OPERATORS, token);
   const operator = relational ?? own(NUMERIC_OPERATORS, token);
-  if (operator === undefined || !takesBigIntRoute(cx, op, left, right)) return null;
+  if (operator === undefined) return null;
+  // (#8378) A numeric operator over a BigInt and a Number throws. Beside an operand that is no carrier, a BigInt the
+  // checker cannot see therefore needs no route: the Number lowering's ToNumber throws the TypeError.
+  const mayMeetBigInt =
+    relational === undefined
+      ? [lhs, rhs].every((v) => host.builder.typeOf(v).kind === "dynamic") && mayAnswerBigInt(cx, left, right)
+      : mayBeBigInt(cx, left) || mayBeBigInt(cx, right);
+  if (!takesBigIntRoute(cx, op, mayMeetBigInt, left, right)) return null;
   const [l, r] = [carrierOperand(lhs, left, host), carrierOperand(rhs, right, host)];
   if (l === null || r === null) return null;
   const type = relational === undefined ? irDynamic() : irBool();
@@ -111,7 +151,7 @@ export function lowerBigIntCarryingPrefix(
 ): IrValueId | null {
   const operator = PREFIX_OPERATORS[expr.operator];
   if (operator === undefined || host.builder.typeOf(value).kind !== "dynamic") return null;
-  if (!takesBigIntRoute(cx, expr.operator, expr.operand)) return null;
+  if (!takesBigIntRoute(cx, expr.operator, mayBeBigInt(cx, expr.operand), expr.operand)) return null;
   return unaryNumeric(operator, value, host);
 }
 
@@ -127,7 +167,7 @@ export function lowerBigIntCarryingUpdate(
   host: FunctionObjectLoweringHost,
 ): { readonly old: IrValueId; readonly updated: IrValueId; readonly stored: IrValueId } | null {
   const step = UPDATE_OPERATORS[token];
-  if (step === undefined || !takesBigIntRoute(cx, token, operand)) return null;
+  if (step === undefined || !takesBigIntRoute(cx, token, mayBeBigInt(cx, operand), operand)) return null;
   const old = unaryNumeric("numeric", current, host);
   const updated = unaryNumeric(step, old, host);
   return { old, updated, stored: updated };
