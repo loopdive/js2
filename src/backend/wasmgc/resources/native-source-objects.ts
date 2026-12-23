@@ -314,7 +314,7 @@ type Body = (
  * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
  * function it is (String split's indexOf); where the realm serves that row, the adapter calls the row's function, and
  * no helper is reserved. (#8297) A helper is reserved once however many rows list it (Date's calendar conversions),
- * and `needs` names the helpers its own body calls (the formatter's civil-from-days): its body gets their functions,
+ * and `needs` names the helpers its own body calls (the formatter's civil date): its body gets their functions,
  * in that order.
  */
 interface OwnHelper {

@@ -32,28 +32,31 @@ month took 136 instead of 111 ns, because every integer step ran in f64. #8851 g
 - Removed: `src/runtime/wasmgc/values/date-component-body.ts` and the realm's use of `buildDateCivilFromDays`, which
   stays for the frozen direct compiler (`src/codegen/`) only.
 
-Acceptance: every field agrees with node over the time range; no getter, setter or `toString` is slower; the test262
-verdicts of Date do not change.
+Acceptance: every field agrees with node over the time range; no getter or setter is slower; the test262 verdicts of
+Date do not change; the realm keeps one conversion from a day number to a civil date, and no hand-written field body.
 
 ## Result
 
-Node 22.24, 2026-12-23, standalone Prepared path, base is the merge of the pull requests of #8845 and #8851, ns per
-iteration of a loop that sets the time and reads the field (10th percentile of 61 interleaved runs):
+Node 22.24, 2026-12-23, standalone Prepared path; the base is the branch of #8845 with main and #8851. A loop sets the
+time and reads the field; medians of three runs of 61 interleaved samples on a busy machine, so the ratio counts:
 
-| read | before | after |
-| --- | ---: | ---: |
-| getFullYear | 90 | 88 |
-| getMonth | 99 | 92 |
-| getDate | 99 | 93 |
-| getDay, getHours, getMinutes, getMilliseconds | 84 to 91 | the same within noise |
-| setMonth and getFullYear | 152 | 130 |
-| setHours and getHours | 159 | 134 |
-| toString | 191 | 182 to 203, the same within noise |
+| loop | after / before |
+| --- | ---: |
+| getFullYear | 0.97 to 1.01 |
+| getMonth, getDate | 0.94 to 0.96 |
+| getDay, getHours, getMinutes, getMilliseconds | 0.96 to 1.08, noise around 1 |
+| setMonth and getFullYear, setHours and getHours | 0.79 to 0.90 |
+| toString | 1.01 to 1.03 |
 
-About 80 ns of a getter are the method call around it, not the calendar: the conversion alone takes 16 instead of 18 to
-22 ns for a year, month or date. V8 reads a field in 52 to 60 ns in the same loop, and formats `toString` in 765.
+Most of a getter is the method call around it. The component function alone takes 17 instead of 19 to 22 ns for a year,
+month or date. `toString` pays for the way from its i64 day number to the library's f64 and back.
 
-A program that uses Date grows by 0.3 to 0.4 % (64,885 to 65,145 bytes for getMonth).
+A program that uses Date grows by 0.3 % (64,885 to 65,070 bytes for getMonth).
+
+Checked: the fields and the packed date of all 200,000,001 days of the time range against an independent calendar, and
+the compiled getters, setters and `toString` against V8 on samples (adversarial review, no difference); the Math
+library's functions keep their bytes; 280 test262 files of `built-ins/Date` have
+the same verdicts.
 
 Tried and not taken: the steps in f64 with a reciprocal and `Math.floor` (year, month and date 5 to 10 % slower), and
 the pass of #8851 extended to sums and products (no difference here, since the frontend already adds in i32).

@@ -87,10 +87,10 @@ export const PACKED_CIVIL = DATE_COMPONENTS.length;
  */
 export const CIVIL_FIELD: LibraryFunction = {
   name: "Date_civilField",
-  params: [F64, F64],
+  params: [F64, I32],
   callees: [],
   source: `
-export function Date_civilField(days: number, field: number): number {
+export function Date_civilField(days: number, field): number {
   const n: number = (4 * (days | 0) + ${4 * (719468 + ERAS * DAYS_PER_ERA) + 3}) | 0;
   const century: number = (n / ${DAYS_PER_ERA}) | 0;
   const k: number = (n - century * ${DAYS_PER_ERA}) | 3;
@@ -98,13 +98,16 @@ export function Date_civilField(days: number, field: number): number {
   const dayOfYear: number = (k - yearOfCentury * 1461) >> 2;
   const wraps: boolean = dayOfYear >= 306;
   const year: number = 100 * century + yearOfCentury - ${400 * ERAS} + (wraps ? 1 : 0);
-  if (field === ${at("year")}) return year;
   const f: number = (2141 * dayOfYear + 197913) | 0;
   const marchBased: number = f >> 16;
   const month: number = wraps ? marchBased - 13 : marchBased - 1;
-  if (field === ${at("month")}) return month;
   const date: number = (((f & 65535) / 2141) | 0) + 1;
-  return field === ${at("date")} ? date : year * 10000 + (month + 1) * 100 + date;
+  switch (field) {
+    case ${at("year")}: return year;
+    case ${at("month")}: return month;
+    case ${at("date")}: return date;
+    default: return year * 10000 + (month + 1) * 100 + date;
+  }
 }
 `,
 };
@@ -123,9 +126,7 @@ export function Date_component(time: number, component): number {
   const days: number = Math.floor(time / 86400000);
   const ms: number = time - days * 86400000;
   switch (component) {
-    case ${at("year")}: return Date_civilField(days, ${at("year")});
-    case ${at("month")}: return Date_civilField(days, ${at("month")});
-    case ${at("date")}: return Date_civilField(days, ${at("date")});
+    case ${at("year")}: case ${at("month")}: case ${at("date")}: return Date_civilField(days, component);
     case ${at("hours")}: return ${over("ms", 3600000)};
     case ${at("minutes")}: {
       const minutes: number = ${over("ms", 60000)};
@@ -140,6 +141,7 @@ export function Date_component(time: number, component): number {
       const fromSunday: number = days + 4;
       return fromSunday - ${over("fromSunday", 7)} * 7;
     }
+    // timezoneOffset
     default: return 0;
   }
 }

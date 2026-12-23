@@ -13,13 +13,13 @@ import type { MathSourceFunction } from "../stdlib/math/index.js";
 import type { WasmFunction } from "../wasm/model/module-records.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import type { IrFromAstResolver } from "./from-ast.js";
-import { deadCode } from "./passes/dead-code.js";
-import { forwardInt32Words } from "./passes/forward-int32-words.js";
 import { createDerivedIrUnitId, createIrSourceId, type IrSyntheticUnitRole, type IrUnitId } from "./identity.js";
 import { prepareIrRuntimeManifest } from "./intrinsic-support.js";
 import { lowerIrFunctionToWasm } from "./lower.js";
 import { irVal, type IrFunction, type IrType } from "./nodes.js";
 import { IrInvariantError } from "./outcomes.js";
+import { deadCode } from "./passes/dead-code.js";
+import { forwardInt32Words } from "./passes/forward-int32-words.js";
 import {
   BOOLEAN_BOUNDARY_POLICY_DISABLED,
   EXTERN_IS_UNDEFINED_POLICY_DISABLED,
@@ -246,7 +246,8 @@ export function buildSelfHostedIr(def: SelfHostedFuncDef, unitId: IrUnitId, from
     ),
     resolver: fromAst ?? (def.dialect === "native-strings" ? NATIVE_STRINGS_FROMAST_RESOLVER : undefined),
   });
-  const template = selfHostedTemplate(ir);
+  // The passes of a program do not see a library function, so its int32 steps (the calendar's) get theirs here.
+  const template = selfHostedTemplate(deadCode(forwardInt32Words(ir)));
   if (def.memoKey !== undefined) irCache.set(def.memoKey, { fingerprint: fingerprint!, template });
   return materializeSelfHostedIr(template, unitId);
 }
@@ -313,8 +314,7 @@ export function providerAttachedIr(
       hostCallbackWrap: HOST_CALLBACK_WRAP_POLICY_DISABLED,
     },
   });
-  // The program's passes do not see a library function, and its integer steps are written as int32.
-  const attached = deadCode(forwardInt32Words(prepared?.functions[0] ?? ir));
+  const attached = prepared?.functions[0] ?? ir;
   if (key !== undefined) attachedCache.set(key, attached);
   return attached;
 }

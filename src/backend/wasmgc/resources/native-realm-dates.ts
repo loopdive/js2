@@ -56,7 +56,7 @@ const DATE_FORMAT: NativeSourceObjectOwnHelper = {
   body: (dependencies, tx, [civilField]) =>
     buildDateFormatString(strings(dependencies, tx), [
       { op: "f64.convert_i64_s" },
-      { op: "f64.const", value: PACKED_CIVIL },
+      { op: "i32.const", value: PACKED_CIVIL },
       { op: "call", funcIdx: civilField! },
       { op: "i64.trunc_f64_s" },
     ]),
