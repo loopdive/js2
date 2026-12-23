@@ -74,7 +74,15 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
     ]),
     // (#7930) Object.getPrototypeOf answers a primitive only through a wrapper prototype the program already obtains.
     ["Object.getPrototypeOf of a primitive", "function f(){ return Object.getPrototypeOf(1); } f();"],
-    // (#7608) globalThis is a value; its [[Prototype]] is a link the realm does not name.
-    ["the global object's prototype", "function f(){ return Object.getPrototypeOf(globalThis); } f();"],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
+
+  // (#8505) node's global object has a prototype of its host's between itself and Object.prototype.
+  it(
+    "answers the global object's prototype with an object whose chain ends at Object.prototype",
+    () =>
+      agreesWithNode(
+        "function f(){ return Object.getPrototypeOf(globalThis); } var out = typeof f() + (f() !== null) + Object.prototype.isPrototypeOf(globalThis);",
+      ),
+    180_000,
+  );
 });

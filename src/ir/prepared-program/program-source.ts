@@ -11,7 +11,7 @@ import {
 } from "../dynamic/source-dynamic-contracts.js";
 import {
   appendLiftedSourceProvenance,
-  liftSourceToPrimitiveHelpers,
+  liftSourceSharedFunctions,
   lowerSourceUnit,
   type SourceUnitLowering,
 } from "./program-source-units.js";
@@ -47,7 +47,7 @@ import { createModuleExports } from "../modules/module-export-resolution.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
-import { prepareSourceGlobals } from "./program-source-globals.js";
+import { prepareDeclarationValueGlobals, prepareSourceGlobals } from "./program-source-globals.js";
 import { makeIrIdentityModuleBindingResolver, type IrModuleBindingIdentity } from "../modules/module-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "../runtime/contracts/prepared.js";
@@ -1313,7 +1313,7 @@ function sourceInventoryOptions(
     ...input.inventoryOptions,
     entrySource: input.entrySource,
     checker: input.checker,
-    nestedClassMemberUnits: createsFunctionObjects(input.policy),
+    nestedClassMemberClosures: createsFunctionObjects(input.policy),
     resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
   };
 }
@@ -1377,7 +1377,7 @@ export function prepareIrProgramSources(
     const contractOptions = {
       literalCode: code,
       numberFormatOwner: entryId,
-      conversionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
+      sharedFunctionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
       identity,
       propertyReadBase: readBase,
       moduleExports,
@@ -1483,10 +1483,7 @@ export function prepareIrProgramSources(
       signatures,
       diagnostic,
     );
-    for (const value of values) {
-      globalById.set(value.home.globalRef.binding.bindingId, value.global);
-      globalByDeclaration.set(value.declaration, value.global);
-    }
+    prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
     const functionValues = values.filter(isFunctionDeclarationValue);
     diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFiles[0]!);
     const blockFunctionHomes = scriptBlockFunctionHomes(
@@ -1576,12 +1573,12 @@ export function prepareIrProgramSources(
       });
     }
     nativeFamily?.assertCurrent();
-    const { toPrimitiveOwner } = dynamicContracts;
-    if (toPrimitiveOwner) {
-      diagnostic.active = toPrimitiveOwner;
-      const shared = liftSourceToPrimitiveHelpers(units, toPrimitiveOwner, functions, derivedUnits);
+    const { sharedFunctionOwner } = dynamicContracts;
+    if (sharedFunctionOwner) {
+      diagnostic.active = sharedFunctionOwner;
+      const shared = liftSourceSharedFunctions(units, sharedFunctionOwner, functions, derivedUnits);
       functions.splice(0, functions.length, ...shared.functions);
-      const owner = identity.terminalByUnitId.get(toPrimitiveOwner)!;
+      const owner = identity.terminalByUnitId.get(sharedFunctionOwner)!;
       appendLiftedSourceProvenance(shared.provenance, inventory, owner, derivedUnits);
     }
     if (nativeDelay)
