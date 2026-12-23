@@ -801,6 +801,12 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
         ),
       ];
     };
+    // (#8571) A literal key (`Reflect.get(o, "x")`) stays visible to the realm's requirement analysis, as `o.x`'s does.
+    const literal = constantArgumentOf(b.definitions, site.key);
+    if (literal !== undefined) {
+      const [text, key] = [b.fresh(), b.fresh()];
+      return [b.text(literal, text), carried(text, key), ...named(key, r)];
+    }
     // (#7934) ToPropertyKey: a Symbol is its own key, any other value its ToString.
     return b.splitKinds(
       instr,

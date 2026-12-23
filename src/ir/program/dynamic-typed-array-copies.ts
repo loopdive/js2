@@ -14,10 +14,10 @@ import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import { relativeRange } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { copyElements, setTypedArrayElement } from "./dynamic-typed-array-elements.js";
+import { copyElements, setTypedArrayElement, whereAny } from "./dynamic-typed-array-elements.js";
 import { typedArraySpeciesCreate } from "./dynamic-typed-array-species.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { carried, numberConst } from "./dynamic-value-types.js";
 
 /** %TypedArray%.prototype.map (§23.2.3.19): the new TypedArray of the length, then each element's answer Set. */
 export const typedArrayMap: Iteration = (b, instr, v, length, result) => {
@@ -69,15 +69,14 @@ export const typedArraySlice =
       receiver,
       args: [start, end],
     } = call;
-    const [length, target, zero, copies] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+    const [length, target, zero] = [b.fresh(), b.fresh(), b.fresh()];
     const range = relativeRange(b, instr, start, end, length);
     return [
       realmCall("js.object.typed-array-count", [receiver], length),
       ...range.instrs,
       ...typedArraySpeciesCreate(b, instr, receiver, range.count, target),
       numberConst(0, zero),
-      { kind: "binary", op: "f64.gt", lhs: range.count, rhs: zero, result: copies, resultType: BOOLEAN },
-      statementIf(copies, requireInBounds(b, receiver)),
+      ...whereAny(b, range.count, requireInBounds(b, receiver)),
       ...copyElements(b, instr, "slice index", receiver, [range.from, range.to], target, zero),
       carried(target, r),
     ];

@@ -12,7 +12,7 @@ import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
-import { dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
+import { bufferTransfer, dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
 import { UINT8_ARRAY_METHOD_ALGORITHMS, UINT8_ARRAY_STATIC_ALGORITHMS } from "./dynamic-uint8-array-text.js";
@@ -47,6 +47,8 @@ import {
   FUNCTION_PROTOTYPE_ID,
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
+  BUFFER_TRANSFER_METHODS,
+  NAMED_BUFFER_GETTERS,
   NATIVE_GETTER_IDS,
   GENERATOR_METHODS,
   REGEXP_SPLIT_ID,
@@ -200,9 +202,14 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
   realmCall("js.object.call-getter", [callee, receiver], result),
 ];
 
-/** (#8157) One rung for every native getter of the program's families: one membership test, one call. */
+/**
+ * (#8157) One rung for every native getter of the program's families, (#8571) one held by name where the source spells
+ * it: one membership test, one call.
+ */
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   const ids = NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held);
+  if (holdsFamily(program, "buffer"))
+    ids.push(...NAMED_BUFFER_GETTERS.filter(([name]) => heldAsValue(program, { name })).map(([, id]) => id));
   // A descriptor can expose any held @@species getter. TypedArray is reached
   // through the concrete constructors, not through a global of its own.
   if (holdsFamily(program, "symbol")) {
@@ -320,6 +327,13 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "buffer")
       ? [
           bufferSliceRung("ArrayBuffer"),
+          ...BUFFER_TRANSFER_METHODS.map((name) =>
+            identityRung(
+              realmMethodId("ArrayBuffer.prototype", name),
+              (b, call, r) => bufferTransfer(b, call, name, r),
+              { name },
+            ),
+          ),
           identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
             name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
             thisless: true,

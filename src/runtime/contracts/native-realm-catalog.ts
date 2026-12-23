@@ -76,7 +76,11 @@ import {
   BUFFER_ACCESSORS,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
+  BUFFER_TRANSFER_IDS,
+  BUFFER_TRANSFER_METHODS,
   BUFFER_UNMODELLED,
+  NAMED_BUFFER_ACCESSORS,
+  NAMED_BUFFER_GETTER_IDS,
   DATA_VIEW_METHODS,
   DATA_VIEW_METHOD_ROWS,
   ARRAY_BUFFER_STATICS,
@@ -96,6 +100,7 @@ import {
   bufferGetterId,
   ARRAY_BUFFER_IS_VIEW,
   type BufferAccessorOwner,
+  type NamedBufferAccessor,
 } from "./realm-buffer-family.js";
 import {
   ERROR_IS_ERROR,
@@ -504,7 +509,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
-  "ArrayBuffer.prototype": ["slice"],
+  "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS],
   "SharedArrayBuffer.prototype": ["slice"],
   "DataView.prototype": DATA_VIEW_METHODS,
   ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
@@ -1625,13 +1630,15 @@ function bufferRows(
   methods: readonly Method[] = [],
 ) {
   const ctor = familyConstructor(owner, length, requires, statics);
+  const getter = (name: (typeof BUFFER_ACCESSORS)[BufferAccessorOwner][number] | NamedBufferAccessor) => {
+    const property = accessor(name, bufferGetterId(owner, name));
+    return name === "Symbol.toStringTag" ? symbolKeyed(property, name) : property;
+  };
   const prototype = [
     reference("constructor", intrinsicId(owner)),
-    ...BUFFER_ACCESSORS[owner].map((name) => {
-      const property = accessor(name, bufferGetterId(owner, name));
-      return name === "Symbol.toStringTag" ? symbolKeyed(property, name) : property;
-    }),
+    ...BUFFER_ACCESSORS[owner].map(getter),
     ...methodProperties(`${owner}.prototype`, methods),
+    ...NAMED_BUFFER_ACCESSORS[owner].map(getter),
     ...(owner === "TypedArray" ? [] : [toStringTag(owner)]),
     ...(owner === "TypedArray" ? [reference("toString", realmMethodId("Array.prototype", "toString"))] : []),
   ];
@@ -1647,7 +1654,7 @@ function bufferRows(
       identityOnly: keys,
       initialStringKeys: [...keys, ...BUFFER_UNMODELLED[owner]],
     },
-    ...BUFFER_ACCESSORS[owner].map((accessorName) =>
+    ...[...BUFFER_ACCESSORS[owner], ...NAMED_BUFFER_ACCESSORS[owner]].map((accessorName) =>
       accessorFunction(
         "get",
         bufferGetterId(owner, accessorName),
@@ -1663,6 +1670,12 @@ function bufferRows(
 }
 /** §25.1.6.6, §25.2.5.6: `slice`, of either buffer that owns its bytes. */
 const BUFFER_SLICE: readonly Method[] = [["slice", 2, ["SpeciesConstructor", "ToNumber"]]];
+/** (#8571) §25.1.6.7-8: ArrayBufferCopyAndDetach, whose length argument is optional. */
+const BUFFER_TRANSFERS: readonly Method[] = BUFFER_TRANSFER_METHODS.map((name) => [
+  name,
+  0,
+  ["ToIndex", "ArrayBufferCopyAndDetach"],
+]);
 const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
   name,
   TYPED_ARRAY_STATIC_LENGTHS[name],
@@ -1819,7 +1832,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...bufferRows(
       "ArrayBuffer",
       { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: ARRAY_BUFFER_STATICS },
-      BUFFER_SLICE,
+      [...BUFFER_SLICE, ...BUFFER_TRANSFERS],
     ),
     ...bufferRows(
       "DataView",
@@ -1945,6 +1958,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
+  // (#8571) Beside their family.
+  ...BUFFER_TRANSFER_IDS,
+  ...NAMED_BUFFER_GETTER_IDS,
   REGEXP_SPLIT_ID,
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
