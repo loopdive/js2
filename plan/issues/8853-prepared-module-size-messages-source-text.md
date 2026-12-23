@@ -1,8 +1,8 @@
 ---
 id: 8853
 title: "Half of the compiled Acorn module is error messages and function source text"
-status: backlog
-sprint: Backlog
+status: in-progress
+sprint: current
 created: 2026-12-23
 updated: 2026-12-23
 priority: medium
@@ -19,8 +19,7 @@ related: [2083, 7756, 7993, 8327, 8445, 8841]
 
 # #8853 — the text a Prepared module carries
 
-Planned only. New compiler work is paused (project lead, 2026-12-23), and the project lead has not yet decided whether
-this one starts.
+The project lead started slices 1 and 2 on 2026-12-23. Slice 1 is done, see [Result](#result-slice-1).
 
 ## Problem
 
@@ -107,3 +106,38 @@ Estimate, not measured: slices 1 and 2 together remove at most 1.16 MB, which le
 Slice 2 gives Acorn its share only if its functions are shown never to be converted, or with the option. Acorn does not
 reach Shopify's limit this way: 1.0 MB of it is code. Smaller programs start lower: a discount function of three
 statements has 49,458 bytes after `-Oz`, 24,263 of them globals.
+
+## Result, slice 1
+
+Measured 2026-12-23 on main 120c43a825 and this branch, in one container (Node 22.24, 4 cores), Acorn 8.16.0.
+
+| Module | Base | Slice 1 | |
+| --- | ---: | ---: | ---: |
+| Acorn alone, WasmGC, as compiled | 2,777,904 | 1,941,438 | -30.1 % |
+| Acorn alone, WasmGC, `-Oz` | 2,441,152 | 1,600,703 | -34.4 % |
+| Corpus driver, WasmGC, as compiled | 3,345,553 | 2,498,955 | -25.3 % |
+| Corpus driver, linear memory, as compiled | 4,242,558 | 3,280,195 | -22.7 % |
+| A strict-mode program of three lines, WasmGC | 49,817 | 48,331 | -3.0 % |
+
+- Both backends: 23 of 23 syntax trees and 2 of 2 API cases, as the base.
+- Warm self-parse, both modules alternating in one process, the order swapped, four runs per backend: the same within the
+  noise (WasmGC 68.8 to 77.5 ms for the base, 70.7 to 75.4 ms for slice 1).
+- Start of the WasmGC corpus module, median of 15: 27.6 ms before, 15.1 ms after. V8's compile call: 14.8 and 7.9 ms.
+
+What changed:
+
+- `src/ir/program/dynamic-property-errors.ts` owns the five sentences (read, set, assign, delete, create). A site passes the
+  property's name; one shared function per sentence and receiver kind makes the TypeError, and the site throws it.
+- `__property_read_base` takes the key instead of two finished messages. The fused reader on top of it
+  (`fused-property-read.ts`) already has the key, so its table of message pairs, and the limit of 4,096 entries, are gone.
+- A program without shared functions puts the message together at the site. Three such modules of about 23 kB changed by
+  -7, +13 and +267 bytes.
+- A failing access names its property by a constant of its own. Using the access's key a second time keeps it in a
+  local, and the passes that specialize reads know one by its constant key: 23 tests failed on that first version.
+
+Review by an agent with fresh context, 2026-12-23: two must-fix findings, both fixed. The read of `o.x += 1` and `o.x++`,
+whose key is in a local, was no longer fused (now pinned in `issue-7756`), and a helper duplicated `namedKey`.
+
+Left for later: a fused read still passes a third operand that carries no value any more. Seven passes tell a read by it, and
+the open pull requests of the fast Acorn lane (8393 and those stacked on it) change the same places, so it goes after them,
+with the comments there that call it a diagnostic index.
