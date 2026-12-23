@@ -27,6 +27,7 @@ import {
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import { proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
 import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
 
 const EXT = { kind: "externref" } as const;
@@ -52,7 +53,11 @@ export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key
     create,
     stepTypeIdx,
     functions: Object.freeze([create]),
-    fill(kernel: NativeBuiltinFunctionReservations, layouts: NativeObjectLayoutReservations): void {
+    fill(
+      kernel: NativeBuiltinFunctionReservations,
+      layouts: NativeObjectLayoutReservations,
+      dependencies: ProxyDependencies,
+    ): void {
       const { objects, initializer, match, text } = nativeBuiltinFunctionOperands(tx, kernel);
       tx.fillFunction(
         create,
@@ -60,6 +65,7 @@ export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key
           ...operandsOf(tx, { carrier, stepTypeIdx }, layouts),
           objectTypeIdx: layouts.object.typeIndex,
           mapTypeIdx: layouts.propMap.typeIndex,
+          ...proxyOperand(tx, dependencies),
           initializer,
           prototype: heldPrototype(objects, GENERATOR_PROTOTYPE_ID),
           brand: REALM_BRAND.generator,

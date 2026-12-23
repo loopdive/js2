@@ -5,11 +5,12 @@
  *
  * - (#7488) A definition that runs code the value path does not (an `extends` clause, a decorator, a field's computed
  *   key; (#8159) a method's or an accessor's it evaluates) or (#7500) an exported class.
- * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
- *   Such a class is refused when it is not a top-level declaration or a top-level or self-contained expression in a program's
- *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: a field, a
- *   static block, a private name, a `yield*` of an async generator method, or a static method named `constructor`. A read of its
- *   binding must follow the class statement (its TDZ, #7842), and nothing may write it.
+ * - (#7840) A class takes part in the value path when it has members with code, a read of its binding, or is an
+ *   expression. Such a class is refused outside a program's only source (#7842), off the standalone native lane, or
+ *   for a member the path does not make yet: a field, a static block, a private name, a `yield*` of an async generator
+ *   method, or a static method named `constructor`. (#8329) It may be anywhere: in a block, a function or another
+ *   class. A read of its binding must follow the class statement, and one of its name must not be one its definition
+ *   evaluates (their TDZ, #7842); nothing may write the binding.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
  *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
@@ -31,7 +32,6 @@ import { isHeritageConstructor, realmConstructorId } from "../program/builtin-pr
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
 import { asyncEntryCanThrow, delegatingFunction, isAsyncGeneratorFunction } from "../async/generator-selection.js";
-import { selfContainedClass } from "./class-accessor-safety.js";
 import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
@@ -144,24 +144,20 @@ function classRefusal(
   if (definition) return definition;
   if (!program.functionObjects) return unsupported("is a value only where functions are objects (standalone)");
   if (!alone) return unsupported("is in a program of more than one source, where another source may read it (#7842)");
-  const placement = misplaced(node, program.identity);
-  if (placement) return unsupported(`is ${placement}, where the Prepared path makes no class value yet (#7842)`);
-  if (reads.reads.length > 0 && !program.identity.moduleInitUnitIdBySourceFile.has(file))
+  const topLevel = ts.isSourceFile(node.parent);
+  if (topLevel && reads.reads.length > 0 && !program.identity.moduleInitUnitIdBySourceFile.has(file))
     return unsupported("is read in a script that runs no top-level code, which makes no class value");
   const member = node.members.map(memberRefusal).find(Boolean);
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
   const heritage = heritageRefusal(program.checker, file, node);
   if (heritage) return unsupported(heritage);
   if (reads.written) return unsupported("has a binding the program writes (#7842)");
-  const early = ts.isClassDeclaration(node) ? reads.reads.find((read) => !readsAfterDefinition(read, node)) : undefined;
+  const named = ts.isClassDeclaration(node)
+    ? reads.reads
+    : node.name && symbolReads(program.checker, program.checker.getSymbolAtLocation(node.name), node, node.name);
+  const early = named?.find((read) => !readsAfterDefinition(read, node));
   if (early)
     return unsupported(`is read before its definition may have run (\`${early.parent.getText()}\`, its TDZ: #7842)`);
-  const inner =
-    node.name && ts.isClassExpression(node)
-      ? symbolReads(program.checker, program.checker.getSymbolAtLocation(node.name), node, node.name)[0]
-      : undefined;
-  if (inner)
-    return unsupported(`reads its inner name binding (\`${inner.parent.getText()}\`), which is not made yet (#7842)`);
   // `export default C` exports the class value, the export #7842 plans (`export { C }` refuses at its specifier).
   return reads.reads.some((read) => ts.isExportAssignment(read.parent)) ? exported(name) : undefined;
 }
@@ -169,7 +165,7 @@ function classRefusal(
 /**
  * The reads of a class's value: a declaration's binding's, or the binding a class expression initializes, or the
  * expression itself in any other position. Undefined: the class takes no part in the value path (an unread
- * declaration without member units, which evaluates nothing observable).
+ * top-level declaration without member units, which evaluates nothing observable; (#8329) a nested one is a value).
  */
 interface ClassBindingReads {
   readonly reads: readonly ts.Node[];
@@ -193,26 +189,9 @@ function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): C
 }
 
 const membersOnly = (node: ts.ClassLikeDeclaration): ClassBindingReads | undefined =>
-  node.members.some(isClassMemberDeclaration) || classHeritage(node) ? { reads: [], written: false } : undefined;
-
-function misplaced(node: ts.ClassLikeDeclaration, identity: IrPlanningIdentityContext): string | undefined {
-  if (ts.isClassDeclaration(node))
-    return ts.isSourceFile(node.parent) ? undefined : "declared inside a block or function";
-  const owner = ts.findAncestor(node.parent, (ancestor) => ts.isFunctionLike(ancestor) || ts.isClassLike(ancestor));
-  if (!owner) return;
-  // The enclosing function can itself be a closure. Only the methods need
-  // independent signatures. Verify the inventory before asking for a trampoline.
-  if (
-    ts.isFunctionLike(owner) &&
-    selfContainedClass(node) &&
-    node.members.every((member) => {
-      const unit = identity.unitIdByDeclaration.get(member);
-      return unit !== undefined && identity.terminalByUnitId.has(unit);
-    })
-  )
-    return;
-  return "defined inside a function or class";
-}
+  node.members.some(isClassMemberDeclaration) || classHeritage(node) || !ts.isSourceFile(node.parent)
+    ? { reads: [], written: false }
+    : undefined;
 
 /** A member the value path does not define yet; a TypeScript signature or index signature defines nothing. */
 function memberRefusal(member: ts.ClassElement): string | undefined {
@@ -272,22 +251,25 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 }
 
 /**
- * A read that runs after the class statement. Inside the class's own body, every read does (its code runs only once
- * the class exists) except (#8159) one in a computed key or (#8167) the heritage, which the definition itself
- * evaluates. Outside the body, a read does when it is in a later top-level statement and not inside a function
+ * A read of a class's name that runs after its definition. Inside the class's own body, every read does (its code runs
+ * only once the class exists) except (#8159) one in a computed key or (#8167) the heritage, which the definition
+ * itself evaluates. Outside the body (a declaration's binding), a read does when it is in a later statement of the
+ * declaration's own statement list (#8329: a block's or a function's as a script's) and not inside a function
  * declaration, which hoisting may call earlier.
  */
-function readsAfterDefinition(read: ts.Node, declaration: ts.ClassDeclaration): boolean {
-  if (ts.findAncestor(read, (ancestor) => ancestor === declaration))
-    return ![...declaration.members.map((member) => member.name), ...(declaration.heritageClauses ?? [])].some(
+function readsAfterDefinition(read: ts.Node, definition: ts.ClassLikeDeclaration): boolean {
+  if (ts.findAncestor(read, (ancestor) => ancestor === definition))
+    return ![...definition.members.map((member) => member.name), ...(definition.heritageClauses ?? [])].some(
       (evaluated) =>
         evaluated &&
         (ts.isComputedPropertyName(evaluated) || ts.isHeritageClause(evaluated)) &&
         ts.findAncestor(read, (ancestor) => ancestor === evaluated),
     );
-  if (ts.findAncestor(read, ts.isFunctionDeclaration)) return false;
-  const statement = ts.findAncestor(read, (ancestor) => ts.isSourceFile(ancestor.parent))!;
-  return statement.pos >= declaration.end;
+  const hoisted = ts.findAncestor(
+    read,
+    (ancestor) => ancestor === definition.parent || ts.isFunctionDeclaration(ancestor),
+  );
+  return hoisted === definition.parent && read.pos >= definition.end;
 }
 
 /**
