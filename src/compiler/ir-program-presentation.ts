@@ -29,6 +29,7 @@ import {
   emittedNativeRealmSlots,
   emittedPhysicalSetupPlan,
   emittedProgramBindingIndex,
+  emittedLibraryStartupIndex,
   emittedStartupAdapterIndex,
   emittedSupportFunctionReceipts,
 } from "../ir/prepared-program/program-consumer.js";
@@ -42,6 +43,7 @@ import type { WasmModule } from "../ir/types.js";
 import type { PreparedIrFunction } from "../ir/runtime/contracts/prepared.js";
 import type { IrType } from "../ir/core/types.js";
 import { runIrProgramDriver } from "./ir-program-driver.js";
+import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
@@ -61,6 +63,8 @@ export interface IrProgramPresentationRequest {
   readonly preparation: IrWholeProgramPreparationInput;
   readonly backendOptions: PreparedIrBackendOptions;
   readonly output: PipelineOutputContext;
+  /** (#8635) The compiled library the program is on top of. */
+  readonly library?: PhysicalModulePrefix;
 }
 export interface IrProgramPresentationGap {
   readonly field: string;
@@ -74,7 +78,8 @@ export type IrProgramPresentationStartup =
   | { readonly kind: "none"; readonly hasTopLevelStatements: false }
   | {
       readonly kind: "wasm-start";
-      readonly hasTopLevelStatements: true;
+      /** False for a program that only starts its library. */
+      readonly hasTopLevelStatements: boolean;
       readonly adapterIndex: number;
       readonly unitIds: readonly IrUnitId[];
     }
@@ -250,6 +255,15 @@ function bodyNeedsWidening(
     }
   }
   return false;
+}
+/** (#8635) What a library carries was compiled with it, so the program does not have to answer for it. */
+function withLibrarySlots(native: NativeSetupSlots, library: PhysicalModulePrefix | undefined): NativeSetupSlots {
+  if (!library) return native;
+  const globals = library.resources.filter(({ kind }) => kind === "global");
+  return {
+    types: new Set([...native.types, ...library.types.keys()]),
+    globals: new Set([...native.globals, ...globals.keys()]),
+  };
 }
 /**
  * Whether the module carries a reference value the presentation cannot authenticate. Without a native setup that is
@@ -692,6 +706,7 @@ function checkResourceDemand(
   program: PreparedIrProgram,
   emission: EmittedPreparedIrProgram,
   backend: PreparedIrBackendOptions,
+  library: PhysicalModulePrefix | undefined,
   gap: GapRecorder,
 ): boolean {
   const mod = emission.module;
@@ -731,7 +746,7 @@ function checkResourceDemand(
       "boundary-metadata",
       "numeric boundary absence must be preserved, not filled with all-other rows",
     );
-  if (referenceDemand(mod, native))
+  if (referenceDemand(mod, native && withLibrarySlots(native, library)))
     gap(
       "physical",
       "widening-demand",
@@ -763,8 +778,9 @@ function joinStartup(
       "source order, executable evaluations and startup policy must be complete and consistent",
     );
   const adapterIndex = emittedStartupAdapterIndex(emission);
+  const libraryIndex = emittedLibraryStartupIndex(emission);
   let startup: IrProgramPresentationStartup = Object.freeze({ kind: "none", hasTopLevelStatements: false });
-  if (executable.length === 0) {
+  if (executable.length === 0 && libraryIndex === undefined) {
     if (
       adapterIndex !== undefined ||
       mod.startFuncIdx !== undefined ||
@@ -789,6 +805,7 @@ function joinStartup(
         );
         return matches.length === 1 ? emittedProgramBindingIndex(emission, matches[0]!.plan.id) : undefined;
       });
+      if (libraryIndex !== undefined) slots.unshift({ space: "function", index: libraryIndex });
       if (
         !signature ||
         signature.kind !== "func" ||
@@ -796,7 +813,7 @@ function joinStartup(
         signature.results.length ||
         !adapter ||
         adapter.locals.length ||
-        adapter.body.length !== unitIds.length ||
+        adapter.body.length !== slots.length ||
         adapter.body.some(
           (instruction, index) =>
             instruction.op !== "call" ||
@@ -821,7 +838,12 @@ function joinStartup(
       executable.every((row) => row.invocation.kind === "wasm-start") &&
       mod.startFuncIdx === adapterIndex
     )
-      startup = Object.freeze({ kind: "wasm-start", hasTopLevelStatements: true, adapterIndex, unitIds });
+      startup = Object.freeze({
+        kind: "wasm-start",
+        hasTopLevelStatements: executable.length > 0,
+        adapterIndex,
+        unitIds,
+      });
     else if (
       input.deferTopLevelInit &&
       executable.every((row) => row.invocation.kind === "deferred-export") &&
@@ -859,7 +881,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   };
   const capture = capturePresentation(request, gap);
   if (gaps.length) return unsupported(gaps);
-  const result = runIrProgramDriver(capture.input, capture.backend);
+  const result = runIrProgramDriver(capture.input, capture.backend, request.library);
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;
@@ -886,7 +908,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   }
   // A Promise-returning source callable crosses only into a JS host, whose presentation lane is parked (#8057).
   if (mixed) gap("runtime", "mixed-projection", "a Promise-returning presentation has no projection on this target");
-  const detached = checkResourceDemand(program, emission, capture.backend, gap);
+  const detached = checkResourceDemand(program, emission, capture.backend, request.library, gap);
   if (detached && capture.context.options.standaloneAllocationOwnerExport !== undefined)
     gap(
       "options.standaloneAllocationOwnerExport",
@@ -894,7 +916,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       "allocation owner stamping rewrites the types a detached finalization has already planned",
     );
   const startup = joinStartup(program, emission, capture.input, gap);
-  if (!mod.functions.length !== !program.inventory.terminalUnits.length)
+  if (!request.library && !mod.functions.length !== !program.inventory.terminalUnits.length)
     gap("emission", "empty-population", "presentation requires an empty module exactly for an empty script");
   const physicalExportNames = new Set<string>();
   for (const row of mod.exports) {

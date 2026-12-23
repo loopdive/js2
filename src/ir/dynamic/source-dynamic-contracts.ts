@@ -46,6 +46,7 @@ import {
   refuseUnadmittedThrows,
 } from "../program/dynamic-value-legalization.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
+import type { LibraryRole } from "../program/prepared-contracts.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
@@ -488,6 +489,7 @@ export interface DynamicSourceInput {
   /** The oracle binding resolution asks; absent: the checker's. */
   readonly oracle?: TypeOracle;
   readonly policy: SourcePolicy;
+  readonly libraryRole?: LibraryRole;
   readonly entrySource?: ts.SourceFile;
   /** (#7829) The entry's carrier exports (`exportCarrierProjection`); absent: none. */
   readonly exportCarrierProjection?: "standalone-native";
@@ -622,6 +624,7 @@ export function programDynamicContracts(
       stringTyped: stringTypedOf(checker),
       declaresMember: declaresMemberOf(checker),
     },
+    wholeRuntime: input.libraryRole !== undefined,
   });
   const { held: objects, costs } = facts;
   const { builtinCaller } = costs;
@@ -719,7 +722,8 @@ export function programDynamicContracts(
           },
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
-          realmBuiltinCaller: () => builtinCaller,
+          // (#8635) A library's initialization has installed one that knows every built-in.
+          realmBuiltinCaller: () => builtinCaller && input.libraryRole !== "on-library",
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,

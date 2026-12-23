@@ -241,6 +241,8 @@ export interface ProgramObjects {
   readonly derivedClasses?: true;
   /** (#8441) The realm constructors a class names as its heritage, whose object a `super(…)` makes. */
   readonly builtinHeritages?: ReadonlySet<HeritageConstructor>;
+  /** (#8441) A class extends RegExp: a realm RegExp may inherit the class's `exec`, `constructor` and flags. */
+  readonly regexpSubclasses?: true;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;

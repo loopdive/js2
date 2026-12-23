@@ -35,6 +35,7 @@ import {
   mayWriteGlobalKey,
   pristineBuiltinGlobal,
 } from "../realm/builtin-global-binding.js";
+import { WHOLE_RUNTIME_OBJECTS } from "../program/whole-runtime-objects.js";
 import type { RealmGlobals } from "../realm/realm-static-call.js";
 
 interface ProgramFacts {
@@ -71,6 +72,14 @@ interface ProgramCosts {
   /** A function reads the argument count and extras of its entry. */
   readonly closuresReadArgumentsEntry: boolean;
 }
+
+const WHOLE_RUNTIME_COSTS: ProgramCosts = {
+  builtinCaller: true,
+  catches: true,
+  observesNewTarget: true,
+  closuresBindReceivers: true,
+  closuresReadArgumentsEntry: true,
+};
 
 interface ProgramAbsences {
   readonly globals: RealmGlobals;
@@ -134,6 +143,8 @@ export interface ProgramFactsInput {
   readonly topLevelThis: TopLevelThisPlan;
   readonly resolvesScriptVar: ((node: ts.Identifier) => boolean) | undefined;
   readonly lane: ProgramLane;
+  /** (#8635) The program is a library, or is on top of one: another text makes objects and calls functions too. */
+  readonly wholeRuntime: boolean;
 }
 
 export function programFacts({
@@ -146,6 +157,7 @@ export function programFacts({
   topLevelThis,
   resolvesScriptVar,
   lane,
+  wholeRuntime,
 }: ProgramFactsInput): ProgramFacts {
   const spelled = programObjects(
     sourceFiles,
@@ -156,6 +168,12 @@ export function programFacts({
     resolvesScriptVar,
     lane,
   );
+  if (wholeRuntime)
+    return {
+      held: { ...spelled, ...WHOLE_RUNTIME_OBJECTS },
+      costs: WHOLE_RUNTIME_COSTS,
+      absent: { ...absent, ambientThisMayBeGlobal: true },
+    };
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(spelled);
   const functions = spelled.functions || builtinCaller;
   const {

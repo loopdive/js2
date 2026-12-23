@@ -353,6 +353,17 @@ const carrierEntry =
     }
   };
 
+/** (#8635) A program on a library may drain the job queue without a dynamic value of its own. */
+const callsHelperAlgorithm = (fn: IrFunction): boolean =>
+  fn.blocks.some(({ instrs }) =>
+    instrs.some(
+      (instr) =>
+        instr.kind === "call" &&
+        instr.target.binding.kind === "runtime" &&
+        HELPER_ALGORITHMS.has(instr.target.binding.symbol),
+    ),
+  );
+
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
  * registry: (#7354 Str2) ToString's literal arms are string allocation sites. (#7486) `abortSite` mints the id of each
@@ -364,7 +375,7 @@ export function legalizeDynamicValues(
   program: LegalizationProgram = { objects: NO_OBJECTS, catches: false },
   abortSite: AbortSite = () => undefined,
 ): IrFunction {
-  if (!needsDynamicLegalization(fn)) return fn;
+  if (!needsDynamicLegalization(fn) && !callsHelperAlgorithm(fn)) return fn;
   const types = irValueTypes(fn);
   const definitions = valueDefinitions(fn);
   const admitted = admittedKinds(program);

@@ -194,8 +194,7 @@ export function unlessSubclassMade(
   unsupported: Unsupported,
   then: Arm,
 ): Arm {
-  const heritages = [...(b.program.objects.builtinHeritages ?? [])];
-  if (!heritages.some(({ family }) => family === "regexp")) return then;
+  if (!b.program.objects.regexpSubclasses) return then;
   return (r) => {
     const prototype = b.fresh();
     const own = identityTest(b, instr, REGEXP_PROTOTYPE_ID, prototype, then);

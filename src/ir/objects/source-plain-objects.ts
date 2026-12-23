@@ -578,6 +578,7 @@ export function programObjects(
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
     ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
+    ...([...builtinHeritages].some(({ family }) => family === "regexp") ? { regexpSubclasses: true as const } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,

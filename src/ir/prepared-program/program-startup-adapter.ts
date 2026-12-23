@@ -5,13 +5,14 @@ import type { Instr } from "../../wasm/model/instructions.js";
 import type { PhysicalModulePrefix } from "../../wasm/physical/module-prefix.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../../wasm/physical/module-reservations.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
+import type { LibraryRole } from "../program/prepared-contracts.js";
 import type { PhysicalSetupPlan } from "./program-physical-plan.js";
-
-/** (#8710) Whether the module is a library, or is on top of one. */
-export type LibraryRole = "library" | "on-library" | undefined;
 
 /** (#8710) What an emission is for: a library, or a program on top of the one given. */
 export type LibraryLink = "library" | PhysicalModulePrefix;
+
+export const libraryRole = (link: LibraryLink | undefined): LibraryRole | undefined =>
+  link && (link === "library" ? link : "on-library");
 
 /** The one function that runs the startup units, and the library's, which runs before them. */
 export interface StartupAdapter {
@@ -25,7 +26,7 @@ const SIGNATURE = { params: [], results: [] };
 export function reserveStartupAdapter(
   reservations: PhysicalModuleReservations,
   plan: PhysicalSetupPlan,
-  role: LibraryRole,
+  role: LibraryRole | undefined,
 ): StartupAdapter {
   const library = role && reservations.reserveFunction("physical:library-startup", "__library_init", SIGNATURE);
   if (role === "library") return { own: library };
@@ -44,7 +45,7 @@ export function fillStartupAdapter(
   plan: PhysicalSetupPlan,
   slots: ReadonlyMap<IrUnitId, FunctionReservation>,
   reservations: PhysicalModuleReservations,
-  role: LibraryRole,
+  role: LibraryRole | undefined,
 ): void {
   if (!own) return;
   const targets = plan.startup.units.map(

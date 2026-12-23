@@ -16,8 +16,6 @@ import { locatedFailure } from "../program/owner.js";
 export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
   /** Internal resolved projection requests; all consume the same semantic module. */
   readonly runtimePolicies?: readonly RuntimeManifestPolicy[];
-  /** `PreparedIrProgram.wholeRuntime`. */
-  readonly wholeRuntime?: true;
 }
 
 /** One complete preparation before any backend has permission to allocate or emit. */
@@ -102,7 +100,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
   try {
     result = prepareTypedIrProgram(
       typed,
-      { policy: input.policy, runtimePolicies: policies, controls, wholeRuntime: input.wholeRuntime },
+      { policy: input.policy, runtimePolicies: policies, controls, wholeRuntime: input.libraryRole && true },
       counters,
     );
   } finally {

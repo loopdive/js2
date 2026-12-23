@@ -127,14 +127,14 @@ describe("a program on a compiled library", () => {
 
   it("refuses the whole runtime for a program that is no library", async () => {
     const [input, options] = await driverInput("1;");
-    expect(() => driver.runIrProgramDriver({ ...input, wholeRuntime: true }, options)).toThrow(
+    expect(() => driver.runIrProgramDriver({ ...input, libraryRole: "library" }, options)).toThrow(
       "only a library and a program on one hold the whole runtime",
     );
   });
 
   it("keeps the whole runtime when the program is stored", async () => {
     const [input] = await driverInput("1;");
-    const prepared = prepareWholeIrProgram({ ...input, wholeRuntime: true });
+    const prepared = prepareWholeIrProgram({ ...input, libraryRole: "library" });
     if (prepared.kind !== "prepared") throw new Error(prepared.detail);
     expect(decodePreparedIrProgram(encodePreparedIrProgram(prepared.program)).wholeRuntime).toBe(true);
   });

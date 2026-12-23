@@ -110,13 +110,18 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
       return;
     gaps.push({ unitId, detail: `${role} ${type.kind} needs its actual native carrier owner` });
   };
-  const signature = (value: IrClosureSignature, unitId: IrUnitId, anyProgram?: true): string => {
+  /** Without a unit it is a signature of the runtime, which any program may call through. */
+  const signature = (value: IrClosureSignature, unitId?: IrUnitId): string => {
     const k = signatureKey(value);
     const prior = signatureIds.get(k);
     if (prior) return prior;
     const id = `signature:${signatures.length}`;
     signatureIds.set(k, id);
-    signatures.push({ id, signature: value, ...(anyProgram ? { anyProgram } : {}) });
+    if (unitId === undefined) {
+      signatures.push({ id, signature: value, anyProgram: true });
+      return id;
+    }
+    signatures.push({ id, signature: value });
     value.params.forEach((type) => scalar(type, unitId, "closure parameter"));
     if (value.returnType) scalar(value.returnType, unitId, "closure result");
     return id;
@@ -137,8 +142,7 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
   const type = (value: IrType, unitId: IrUnitId): void => {
     if (value.kind === "closure" || value.kind === "callable") signature(value.signature, unitId);
   };
-  if (demands.program.wholeRuntime)
-    for (const value of DYNAMIC_SIGNATURES) signature(value, demands.owners[0]!.unitId, true);
+  if (demands.program.wholeRuntime) for (const value of DYNAMIC_SIGNATURES) signature(value);
   for (const owner of demands.owners) {
     for (const fn of [owner.programFunction, owner.projectedFunction]) {
       fn.params.forEach((param) => type(param.type, owner.unitId));

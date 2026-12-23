@@ -20,6 +20,7 @@ import { withoutSymbolIds } from "./debug-names.js";
 import { GC, OP, RELOC, SECTION, SIMD, TYPE } from "./opcodes.js";
 import { resolveLayout, type ModuleLayout } from "./resolve-layout.js";
 import { readEnv } from "../env.js";
+import { dumpFunctionFrames } from "./function-frame-dump.js";
 
 /** A source map entry: maps a wasm byte offset to a source position */
 export interface SourceMapEntry {
@@ -286,9 +287,19 @@ function vStructField(typeIdx: number, fieldIdx: number, op: string): void {
   }
 }
 
-/** Emit a complete Wasm binary from an IR module */
-export function emitBinary(mod: WasmModule): Uint8Array {
-  return emitBinaryInternal(mod, "plain").binary;
+/** How many entries of a module another one carries already (#8635). */
+export interface ModuleStart {
+  readonly types: number;
+  readonly functions: number;
+  readonly tags: number;
+  readonly globals: number;
+  readonly declaredFuncRefs: number;
+}
+const WHOLE_MODULE: ModuleStart = { types: 0, functions: 0, tags: 0, globals: 0, declaredFuncRefs: 0 };
+
+/** Emit a complete Wasm binary from an IR module, or what comes after its `start` (for `appendModule`). */
+export function emitBinary(mod: WasmModule, start: ModuleStart = WHOLE_MODULE): Uint8Array {
+  return emitBinaryInternal(mod, "plain", start).binary;
 }
 
 /**
@@ -315,7 +326,11 @@ export function emitBinaryWithSourceMap(mod: WasmModule): EmitResult {
   return { binary, sourceMapEntries };
 }
 
-function emitBinaryInternal(mod: WasmModule, encoding: BodyEncoding): EmitResult & RelocatableEmitResult {
+function emitBinaryInternal(
+  mod: WasmModule,
+  encoding: BodyEncoding,
+  start = WHOLE_MODULE,
+): EmitResult & RelocatableEmitResult {
   const relocations: CodeRelocation[] = [];
   try {
     relocationSink = encoding === "relocatable" ? relocations : null;
@@ -326,7 +341,7 @@ function emitBinaryInternal(mod: WasmModule, encoding: BodyEncoding): EmitResult
     const finalLayout = resolveLayout(mod);
     layout = finalLayout;
     instrArrayEmitCache = null;
-    const emitted = emitBinaryWithSourceMapUnguarded(mod, encoding !== "plain");
+    const emitted = emitBinaryWithSourceMapUnguarded(mod, encoding !== "plain", start);
     return { ...emitted, relocations, layout: finalLayout };
   } finally {
     relocationSink = null;
@@ -338,7 +353,15 @@ function emitBinaryInternal(mod: WasmModule, encoding: BodyEncoding): EmitResult
 
 type UnguardedEmitResult = EmitResult & Pick<RelocatableEmitResult, "codeSectionIndex">;
 
-function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean): UnguardedEmitResult {
+function emitBinaryWithSourceMapUnguarded(
+  mod: WasmModule,
+  recordBodies: boolean,
+  after: ModuleStart,
+): UnguardedEmitResult {
+  const functions = mod.functions.slice(after.functions);
+  const tags = mod.tags.slice(after.tags);
+  const globals = mod.globals.slice(after.globals);
+  const declaredFuncRefs = mod.declaredFuncRefs.slice(after.declaredFuncRefs);
   const enc = new WasmEncoder();
   const sourceMapEntries: SourceMapEntry[] = [];
   let codeSectionIndex: number | undefined;
@@ -350,7 +373,7 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
   const numImportFuncs = mod.imports.filter((i) => i.desc.kind === "func").length;
 
   // Type section
-  if (mod.types.length > 0) {
+  if (mod.types.length > after.types) {
     // Compute rec-group boundaries: any type with a forward reference (typeIdx > self)
     // must share a rec group with the referenced types so that WasmGC validation
     // accepts the cross-type reference. Without this, a class struct registered
@@ -362,7 +385,7 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
       ? [[mod.canonicalRuntimeRecGroup.start, mod.canonicalRuntimeRecGroup.end] as const]
       : [];
     const table = indexPhysicalTypes(mod.types);
-    const { groups } = planPhysicalTypeSection(table, forcedGroups);
+    const groups = planPhysicalTypeSection(table, forcedGroups).groups.filter((group) => group.start >= after.types);
     enc.section(SECTION.type, (s) => {
       s.u32(groups.length);
       for (const { start, end, recursive } of groups) {
@@ -389,9 +412,9 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
   }
 
   // Function section (type indices for each function)
-  if (mod.functions.length > 0) {
+  if (functions.length > 0) {
     enc.section(SECTION.function, (s) => {
-      s.vector(mod.functions, (f, e) => {
+      s.vector(functions, (f, e) => {
         if (valCtx) {
           valCtx.where = `function '${f.name || "?"}' signature`;
           vSignature(f.typeIdx);
@@ -436,9 +459,9 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
   }
 
   // Tag section (exception handling) — must come before Global section
-  if (mod.tags.length > 0) {
+  if (tags.length > 0) {
     enc.section(SECTION.tag, (s) => {
-      s.vector(mod.tags, (tag, e) => {
+      s.vector(tags, (tag, e) => {
         if (valCtx) {
           valCtx.where = `tag '${tag.name}'`;
           vSignature(tag.typeIdx);
@@ -450,9 +473,9 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
   }
 
   // Global section
-  if (mod.globals.length > 0) {
+  if (globals.length > 0) {
     enc.section(SECTION.global, (s) => {
-      s.vector(mod.globals, (g, e) => {
+      s.vector(globals, (g, e) => {
         if (valCtx) {
           valCtx.where = `global '${g.name || "?"}' init`;
           valCtx.maxLocals = -1; // const-expr context: no locals exist
@@ -486,7 +509,7 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
 
   // Element section — active segments (tables) + declarative segments (ref.func)
   const hasActiveElems = mod.elements.length > 0;
-  const hasDeclaredRefs = mod.declaredFuncRefs.length > 0;
+  const hasDeclaredRefs = declaredFuncRefs.length > 0;
   if (hasActiveElems || hasDeclaredRefs) {
     enc.section(SECTION.element, (s) => {
       const totalSegments = mod.elements.length + (hasDeclaredRefs ? 1 : 0);
@@ -521,7 +544,7 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
       if (hasDeclaredRefs) {
         s.byte(0x03); // declarative, elemkind
         s.byte(0x00); // elemkind = funcref
-        s.u32(mod.declaredFuncRefs.length);
+        s.u32(declaredFuncRefs.length);
         if (valCtx) valCtx.where = "declared func ref";
         // (#1916 S3) Emit in RESOLVED-index order. The declarative segment is
         // order-independent, and its codegen-time determinism sort
@@ -530,7 +553,7 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
         // so once ref.func'd functions flip to the stable regime the raw sort no
         // longer yields ascending FINAL indices. Resolving then sorting here keeps
         // the segment byte-identical regardless of which refs are stable handles.
-        const resolvedDeclaredRefs = mod.declaredFuncRefs.map((h) => fIdx(h)).sort((a, b) => a - b);
+        const resolvedDeclaredRefs = declaredFuncRefs.map((h) => fIdx(h)).sort((a, b) => a - b);
         for (const resolved of resolvedDeclaredRefs) {
           if (valCtx) vIdx("function", resolved, valCtx.numFuncs);
           s.u32(resolved);
@@ -553,13 +576,13 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
   }
 
   // Code section — track byte offsets for source map
-  if (mod.functions.length > 0) {
+  if (functions.length > 0) {
     // Build code section body to determine code section payload offset
     const codeSectionBody = new WasmEncoder();
     // Collect per-function relative offset entries
     const funcRelativeEntries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos }[] = [];
 
-    codeSectionBody.u32(mod.functions.length); // vector count
+    codeSectionBody.u32(functions.length); // vector count
     // (#4133) How many defined functions share each name. A local-index breach
     // is usually a body installed against another function's frame, and a
     // duplicated name is the strongest single hint that that is what happened —
@@ -568,37 +591,8 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
     const definedNameCounts = new Map<string, number>();
     for (const f of mod.functions) definedNameCounts.set(f.name, (definedNameCounts.get(f.name) ?? 0) + 1);
 
-    // (#4134) `JS2WASM_EMIT_DUMP=1` writes one line per defined function
-    // (position, name, param+local frame size) to stderr before encoding. A
-    // local-index breach is a mismatch between a body and its frame, so the
-    // actionable question is "which function has a frame that index WOULD fit"
-    // — answerable only against the whole table. Inert unless set.
-    // (#4134) Do two defined functions SHARE one body array? Bodies are assigned
-    // by reference from a FunctionContext, and a shared array is a documented
-    // hazard in this codebase ("`body: []` in FunctionContext (NOT
-    // `body: func.body`) — shared references break savedBody/swap"). A body that
-    // is still being appended to by another context is one way a function ends
-    // up referencing locals its own frame never declared.
-    if (typeof process !== "undefined" && readEnv("JS2WASM_EMIT_DUMP")) {
-      const bodyOwners = new Map<Instr[], number[]>();
-      for (const [position, f] of mod.functions.entries()) {
-        bodyOwners.set(f.body, [...(bodyOwners.get(f.body) ?? []), position]);
-      }
-      for (const [, positions] of bodyOwners) {
-        if (positions.length < 2) continue;
-        const named = positions.map((p) => `${p}:${mod.functions[p]!.name}`).join(", ");
-        process.stderr.write(`[js2:emit] SHARED BODY ARRAY across ${positions.length} functions: ${named}\n`);
-      }
-    }
-    if (typeof process !== "undefined" && readEnv("JS2WASM_EMIT_DUMP")) {
-      const lines = mod.functions.map((f, position) => {
-        const params = resolveParamCount(f.typeIdx);
-        return `[js2:emit] ${position}\t${params >= 0 ? params + f.locals.length : "?"}\t${f.name}`;
-      });
-      process.stderr.write(`${lines.join("\n")}\n`);
-    }
-
-    for (const [functionPosition, f] of mod.functions.entries()) {
+    dumpFunctionFrames(mod, resolveParamCount);
+    for (const [functionPosition, f] of functions.entries()) {
       if (valCtx) {
         // (#4030/#4133) Include the position and frame size. A bare name is not
         // enough to act on: the name can be synthesized or shared by several
@@ -606,7 +600,7 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
         // body does not match the frame it was installed against.
         const sharing = definedNameCounts.get(f.name) ?? 1;
         valCtx.where =
-          `function '${f.name || "?"}' (position ${functionPosition}, ` +
+          `function '${f.name || "?"}' (position ${after.functions + functionPosition}, ` +
           `${f.locals.length} declared local${f.locals.length === 1 ? "" : "s"}` +
           (sharing > 1 ? `, NAME SHARED BY ${sharing} DEFINED FUNCTIONS` : "") +
           `)`;

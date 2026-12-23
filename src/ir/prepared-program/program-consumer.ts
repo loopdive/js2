@@ -140,8 +140,9 @@ import {
 import {
   fillStartupAdapter,
   reserveStartupAdapter,
+  type StartupAdapter,
   type LibraryLink,
-  type LibraryRole,
+  libraryRole,
 } from "./program-startup-adapter.js";
 import {
   locatedFailure,
@@ -188,6 +189,7 @@ interface EmissionObservation {
   readonly functions: readonly FunctionReservation[];
   readonly support: readonly EmittedSupportFunctionReceipt[];
   readonly startupAdapterIndex?: number;
+  readonly libraryStartupIndex?: number;
   readonly bindings: readonly (readonly [IrBindingId, ProgramAbiFinalIndex])[];
 }
 /** Private completed-emission evidence; reservation capabilities never escape. */
@@ -407,6 +409,11 @@ export function acceptedPhysicalSetupPlan(accepted: AcceptedPreparedIrProgram): 
 /** Function index of the startup adapter this emission constructed, if any. */
 export function emittedStartupAdapterIndex(emitted: EmittedPreparedIrProgram): number | undefined {
   return startupAdapters.get(emitted)?.startupAdapterIndex;
+}
+
+/** (#8635) The library's initialization, which the startup adapter of a program on it calls before anything else. */
+export function emittedLibraryStartupIndex(emitted: EmittedPreparedIrProgram): number | undefined {
+  return startupAdapters.get(emitted)?.libraryStartupIndex;
 }
 
 /** Exact non-source helper bodies, authenticated against the completed module. */
@@ -669,9 +676,11 @@ function recordEmissionObservation(
   plan: PhysicalSetupPlan,
   abi: ProgramAbiMap,
   reservations: PhysicalModuleReservations,
-  startAdapter: FunctionReservation | undefined,
+  { own: startAdapter, library: libraryStartup }: StartupAdapter,
   sourceFunctions: readonly FunctionReservation[],
   supportFunctions: readonly FunctionReservation[],
+  /** Functions of the library that this program has no use for. */
+  unusedFunctions: readonly FunctionReservation[],
   realm: EmittedNativeRealmSlots | undefined,
 ): EmittedPreparedIrProgram {
   const bindings: (readonly [IrBindingId, ProgramAbiFinalIndex])[] = [];
@@ -679,7 +688,12 @@ function recordEmissionObservation(
     const index = abi.resolveFinalIndex(entry.id);
     if (index) bindings.push(Object.freeze([entry.id, Object.freeze({ ...index })] as const));
   }
-  const functions = [...sourceFunctions, ...supportFunctions, ...(startAdapter ? [startAdapter] : [])];
+  const functions = [
+    ...sourceFunctions,
+    ...supportFunctions,
+    ...unusedFunctions,
+    ...(startAdapter ? [startAdapter] : []),
+  ];
   if (
     new Set(functions.map((token) => token.object)).size !== functions.length ||
     functions.length !== result.module.functions.length
@@ -693,6 +707,7 @@ function recordEmissionObservation(
     result,
     Object.freeze({
       ...(startAdapter ? { startupAdapterIndex: reservations.physicalIndex(startAdapter) } : {}),
+      ...(libraryStartup ? { libraryStartupIndex: reservations.physicalIndex(libraryStartup) } : {}),
       bindings: Object.freeze(bindings),
       physical: plan,
       reservations,
@@ -1120,7 +1135,7 @@ function materializePhysicalProgram(
   if ((link !== undefined) !== (program.wholeRuntime === true))
     emissionFailed("only a library and a program on one hold the whole runtime");
   const library = link === "library" ? undefined : link;
-  const role: LibraryRole = library ? "on-library" : link && "library";
+  const role = libraryRole(link);
   let abi = plannedAbi;
 
   // 1. Reserve every physical resource before any body is lowered.
@@ -1262,8 +1277,7 @@ function materializePhysicalProgram(
   }
   reconcileNativeCallBindings(plan, invocationFunctions, realmInventory?.sourceObjects ?? [], reconciliation);
   const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows]);
-  for (const token of [...reservations.libraryFunctions(), ...invocationFunctions, ...realmFunctions])
-    supportFunctions.set(token.object, token);
+  for (const token of [...invocationFunctions, ...realmFunctions]) supportFunctions.set(token.object, token);
   const frames = reservePreparedFrames(plan.asyncFrames, slots, reconciliation, supportFunctions);
   const vectorHelper = reserveNativeVectorHelper(reservations, plan.vectors, vectorTypes, exceptionTag);
   if (vectorHelper) {
@@ -1372,6 +1386,8 @@ function materializePhysicalProgram(
   if (formatterPack) requireCompletedNativeNumberFormat(reservations, formatterPack);
 
   // 6. Receipts come from the module itself, never from the loop counter.
+  const unusedFunctions = reservations.libraryFunctions().filter(({ object }) => !supportFunctions.has(object));
+  const unused = new Set(unusedFunctions.map(({ object }) => object));
   const emittedUnitIds: IrUnitId[] = [];
   for (const fn of module.functions) {
     const unitId = slotOwners.get(fn);
@@ -1381,7 +1397,8 @@ function materializePhysicalProgram(
         fn !== vectorHelper?.function.object &&
         fn !== formatterPack?.functions["radix-body"].object &&
         !nativeFunctions.has(fn) &&
-        !supportFunctions.has(fn)
+        !supportFunctions.has(fn) &&
+        !unused.has(fn)
       ) {
         emissionFailed(`module carries an unowned function ${fn.name}`);
       }
@@ -1400,9 +1417,10 @@ function materializePhysicalProgram(
     plan,
     abi,
     reservations,
-    startup.own,
+    startup,
     [...slots.values()],
     [...supportFunctions.values()],
+    unusedFunctions,
     realmSlots,
   );
 }
