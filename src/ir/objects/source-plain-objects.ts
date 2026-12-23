@@ -148,8 +148,8 @@ const foldedTagNameTest =
 /**
 /**
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
- * (#8383) a rest parameter and (#8316) a call's spread; (#8334) an object spread or an object rest element lists its source's own keys in one;
- * (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a RegExp literal a RegExp.
+ * (#8383) a rest parameter and (#8316) a call's spread; (#8334) an object spread or an object rest element lists its
+ * source's own keys in one; (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a RegExp literal a RegExp.
  */
 function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined {
   if (ts.isBigIntLiteral(node)) return "bigint";
@@ -289,6 +289,7 @@ export function programObjects(
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);
+      regexp.noteMember(member, memberRead);
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, declaresMember);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       if (!isObjectConstructor(memberRead.expression)) iteration.noteMember(member);
@@ -306,7 +307,7 @@ export function programObjects(
   };
   sourceFiles.forEach(visit);
   if (globalNames) reserveGlobalNames(realmFamilies, wrappers, methodValues);
-  const { parsesJson, reflectLists, listsOwnKeys, mathOwnProperties } = realm.reserve(realmFamilies, memberNames);
+  const { parsesJson, argumentLists, listsOwnKeys, mathOwnProperties } = realm.reserve(realmFamilies, memberNames);
   if (realmFamilies.has("typedArray") || realmFamilies.has("sharedBuffer")) realmFamilies.add("buffer");
   if (realmFamilies.has("typedArray") || realmFamilies.has("proxy")) realmFamilies.add("array"); // proxy trap arguments
   const { iteratorKey, iteratesString } = iteration.reserve(realmFamilies, methodValues, memberNames);
@@ -333,14 +334,14 @@ export function programObjects(
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
   if (escapes || [...staticValues].some((name) => ownKeyListOf("Object", name))) realmFamilies.add("array");
-  regexp.reserve(realmFamilies, callsStringMethods || wrappers.has("String"));
+  const replacesWithList = regexp.reserve(realmFamilies, callsStringMethods || wrappers.has("String"));
   const mayHoldStringObjects = reserveWrappers(
     { realmFamilies, wrappers, memberNames, methodValues },
     { String: callsStringMethods || iteratesString, Number: readsNumberFormat },
   );
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
-    ...(reflectLists ? { reflectLists: true as const } : {}),
+    ...(argumentLists || replacesWithList ? { argumentLists: true as const } : {}),
     ...(listsOwnKeys ? { listsOwnKeys: true as const } : {}),
     ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),

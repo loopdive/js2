@@ -24,7 +24,7 @@ export const mayReadMember = (
 export function realmObjectSurvey(readsAll: boolean) {
   const objects = new Set<RealmObject>(readsAll ? REALM_OBJECT_ROWS : []);
   let parsesJson = readsAll;
-  let reflectLists = readsAll;
+  let argumentLists = readsAll;
   let listsOwnKeys = false;
   let mathOwnProperties = readsAll;
   return {
@@ -32,7 +32,7 @@ export function realmObjectSurvey(readsAll: boolean) {
     note(node: ts.Node, read: RealmObjectRead | undefined) {
       // (#7979) Reflect.apply and Reflect.construct read their argument list through the built-in caller; a Reflect read
       // as a value may reach either.
-      reflectLists ||=
+      argumentLists ||=
         isCallSpread(node) || mayReadMember(read, "reflect", (member) => member === "apply" || member === "construct");
       if (read?.object === undefined) return;
       objects.add(read.object);
@@ -50,7 +50,7 @@ export function realmObjectSurvey(readsAll: boolean) {
       if (listsOwnKeys) families.add("array").add("symbol");
       for (const { family, modelled } of objects)
         if (modelled === undefined || modelled.some((name) => memberNames.has(name))) families.add(family);
-      return { parsesJson, reflectLists, listsOwnKeys, mathOwnProperties };
+      return { parsesJson, argumentLists, listsOwnKeys, mathOwnProperties };
     },
   };
 }
