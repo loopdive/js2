@@ -48,98 +48,49 @@ import { retireAllocsIn } from "./alloc-discipline.js";
  * when no changes are made.
  */
 export function constantFold(fn: IrFunction, registry?: AllocSiteRegistry): IrFunction {
-  // Seed the const-def map from every existing `const` instruction. The
-  // seed is global across blocks — inter-block constant references are
-  // valid in Phase 2+ IR, so folding needs to see them.
   const constDefs = new Map<IrValueId, IrConst>();
   const stringDefs = new Map<IrValueId, IrInstrStringConst>();
-  for (const block of fn.blocks) {
-    for (const instr of block.instrs) {
-      if (instr.kind === "const" && instr.result !== null) {
-        constDefs.set(instr.result, instr.value);
-      }
-      if (instr.kind === "string.const" && instr.result !== null) {
-        stringDefs.set(instr.result, instr);
-      }
-    }
-  }
+  // The values recorded and not yet left behind, in walk order: a buffer drops its own when the walk leaves it.
+  const recorded: IrValueId[] = [];
+  const record = (instr: IrInstr): void => {
+    if (instr.result === null || constDefs.has(instr.result) || stringDefs.has(instr.result)) return;
+    if (instr.kind === "const") constDefs.set(instr.result, instr.value);
+    else if (instr.kind === "string.const") stringDefs.set(instr.result, instr);
+    else return;
+    recorded.push(instr.result);
+  };
+  // Every top-level constant is seen from the start, in every block: inter-block constant references are valid in
+  // Phase 2+ IR.
+  for (const block of fn.blocks) for (const instr of block.instrs) record(instr);
 
-  let changed = false;
-
-  // Fold one instr against `scope`, recording any new top-level const it folds
-  // into back into `scope`, and recursively folding inside its nested buffers
-  // (#1925). Buffers get a CHILD scope (a clone of `scope`): a const defined
-  // inside a buffer is visible to later instrs in that buffer and its nested
-  // buffers, but must NOT leak to siblings after the buffer — a `const` inside a
-  // loop/if body does not dominate code following it. Valid structured IR only
-  // references already-defined values, so inheriting the parent scope is sound.
-  const foldInstr = (
-    instr: IrInstr,
-    scope: Map<IrValueId, IrConst>,
-    stringScope: Map<IrValueId, IrInstrStringConst>,
-  ): IrInstr => {
-    // 0. A pre-existing `const` is visible to later ops in this scope. Top-level
-    // consts are already globally pre-seeded; this records buffer-interior ones
-    // (which are NOT pre-seeded) so a `binary(const, const)` later in the same
-    // buffer can fold.
-    if (instr.kind === "const" && instr.result !== null && !scope.has(instr.result)) {
-      scope.set(instr.result, instr.value);
-    }
-    if (instr.kind === "string.const" && instr.result !== null && !stringScope.has(instr.result)) {
-      stringScope.set(instr.result, instr);
-    }
-    // 1. Fold this instr's own operands (binary/unary → const).
-    let rewritten = tryFoldInstr(instr, scope, stringScope);
-    if (rewritten !== instr) {
-      changed = true;
-      if (instr.alloc !== undefined && rewritten.alloc === undefined) {
-        retireAllocsIn(instr, registry);
-      }
-      if (rewritten.kind === "const" && rewritten.result !== null) {
-        scope.set(rewritten.result, rewritten.value);
-      }
-      if (rewritten.kind === "string.const" && rewritten.result !== null) {
-        stringScope.set(rewritten.result, rewritten);
-      }
-    }
-    // 2. Recurse into nested buffers (loop/if/for-of/try) with a child scope.
-    rewritten = mapNestedBuffers(rewritten, (buffer) => foldBuffer(buffer, scope, stringScope));
-    if (rewritten !== instr) changed = true;
-    return rewritten;
+  // Fold one instr, recording the constant it is or becomes, and recursively folding inside its nested buffers (#1925).
+  const foldInstr = (instr: IrInstr): IrInstr => {
+    const folded = tryFoldInstr(instr, constDefs, stringDefs);
+    if (folded !== instr && instr.alloc !== undefined && folded.alloc === undefined) retireAllocsIn(instr, registry);
+    record(folded);
+    return mapNestedBuffers(folded, foldBuffer);
   };
 
-  // Fold a buffer in order under a child scope cloned from `parent`. Returns the
-  // same array reference when nothing inside changed (so mapNestedBuffers can
-  // preserve instr identity up the chain).
-  const foldBuffer = (
-    buffer: readonly IrInstr[],
-    parent: Map<IrValueId, IrConst>,
-    stringParent: Map<IrValueId, IrInstrStringConst>,
-  ): readonly IrInstr[] => {
-    const child = new Map(parent);
-    const stringChild = new Map(stringParent);
-    let bufChanged = false;
-    const out: IrInstr[] = [];
-    for (const instr of buffer) {
-      const folded = foldInstr(instr, child, stringChild);
-      if (folded !== instr) bufChanged = true;
-      out.push(folded);
+  // Fold a buffer in order. A const defined inside is visible to the later instrs of the buffer and of its nested
+  // buffers, but must NOT leak to siblings after it: a `const` inside a loop/if body does not dominate the code that
+  // follows. Undoing the buffer's own records costs what it defines, where a copy of the enclosing scope per buffer
+  // cost every constant of the function. Returns the same array reference when nothing inside changed (so
+  // mapNestedBuffers can preserve instr identity up the chain).
+  const foldBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
+    const enclosing = recorded.length;
+    const out = buffer.map(foldInstr);
+    while (recorded.length > enclosing) {
+      const value = recorded.pop()!;
+      constDefs.delete(value);
+      stringDefs.delete(value);
     }
-    return bufChanged ? out : buffer;
+    return out.some((instr, index) => instr !== buffer[index]) ? out : buffer;
   };
 
   const newBlocks: IrBlock[] = fn.blocks.map((block) => {
-    const newInstrs: IrInstr[] = [];
-    let blockChanged = false;
-    for (const instr of block.instrs) {
-      const rewritten = foldInstr(instr, constDefs, stringDefs);
-      if (rewritten !== instr) blockChanged = true;
-      newInstrs.push(rewritten);
-    }
-
+    const newInstrs = block.instrs.map(foldInstr);
+    const blockChanged = newInstrs.some((instr, index) => instr !== block.instrs[index]);
     const newTerm = tryFoldTerminator(block.terminator, constDefs);
-    if (newTerm !== block.terminator) changed = true;
-
     if (!blockChanged && newTerm === block.terminator) {
       // Nothing changed in this block.
       return block;
@@ -153,7 +104,7 @@ export function constantFold(fn: IrFunction, registry?: AllocSiteRegistry): IrFu
     };
   });
 
-  if (!changed) return fn;
+  if (newBlocks.every((block, index) => block === fn.blocks[index])) return fn;
   return {
     ...fn,
     blocks: newBlocks,

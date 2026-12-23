@@ -4,7 +4,7 @@ title: "Compile time on large JS (Octane box2d 229 KB: 88 s gc / 325 s standalon
 status: ready
 sprint: current
 created: 2026-10-10
-updated: 2026-10-10
+updated: 2026-12-23
 priority: high
 horizon: m
 feasibility: medium
@@ -145,6 +145,39 @@ program with 30 first-seen property names and asserts
 `fixupModuleGlobalIndices` fires ≤ 2× (after step 2). Behavioural guards:
 existing `tests/issue-1690*.test.ts`, `tests/issue-3396-*.test.ts`, the acorn/
 lodash stress suites, and the #6940 test.
+
+## Prepared path (2026-12-23, main 4d6b8a1d5d)
+
+Steps 1 to 4 above are the direct-AST path. The Prepared whole-program path has its own hot spots. Profile of box2d
+(242 KB) with `node:inspector`, CPU and allocation sampling, compile call alone, module loading excluded:
+
+| hot spot | cost | growth |
+| --- | --- | --- |
+| `collectOuterWrites` (`src/ir/functions/closure-captures.ts`) | 12 of 52 s | each closure walks its whole enclosing function: closures x size |
+| `constantFold` (`src/ir/passes/constant-fold.ts`) | 2.2 s of its own, 7 of 50 GB allocated | each nested buffer copies the constants of the function: buffers x constants |
+| garbage collection | 13 of 52 s | follows what is allocated; `--max-semi-space-size=64` takes 6 % of the CPU time off |
+
+### Implementation Plan (constant folding, this change)
+
+- **Structure:** all in `constant-fold.ts`. One pair of maps for the walk and a list of the values recorded; a buffer
+  removes its own records when the walk leaves it. No copy, no new module.
+- **Removes:** the three places that recorded a constant (seed, existing, folded) become one, and the two flags that
+  tracked a change are read from the block identities instead.
+- **Correctness:** emitted bytes stay identical; a buffer's constants do not reach the code after it (#1925).
+- **Code quality:** the pass gets shorter; the parameters that passed the scopes on are gone.
+
+### Result
+
+- Folding n constants between n `if`s: n = 8,000 takes 10 ms instead of 7.2 s; n = 1,000 2 ms instead of 67 ms.
+- box2d: `constantFold` leaves the profile. The module is the same (sha256 `cb621caf717dc9f4`...). The gain in total
+  time is within the noise of a shared box (load 7 to 10): 83.2 and 89.5 s CPU before, 82.0 and 75.0 s after.
+- The programs of `scripts/prepared-byte-identity.mts` give the same bytes or the same refusal.
+
+### Next: `collectOuterWrites`
+
+One table of writes per enclosing function answers for every closure in it. Tried on box2d: the function leaves the
+profile, the bytes are the same. Not in this change, because over 20 open PRs touch `closure-captures.ts` and at least
+three of them would get a new conflict. It is worth doing once those have landed.
 
 ## Acceptance criteria
 
