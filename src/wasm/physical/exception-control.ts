@@ -1,14 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { BlockType, Instr, TryTableCatch, ValType } from "../model/instructions.js";
+import type { LoweredInstr } from "../model/neutral-instructions.js";
 
-function walkChildren(instr: Instr, visit: (children: Instr[]) => void): void {
-  const nested = instr as Instr & {
-    body?: Instr[];
-    then?: Instr[];
-    else?: Instr[];
-    catches?: { body: Instr[] }[];
-    catchAll?: Instr[];
+function walkChildren(instr: LoweredInstr, visit: (children: LoweredInstr[]) => void): void {
+  const nested = instr as LoweredInstr & {
+    body?: LoweredInstr[];
+    then?: LoweredInstr[];
+    else?: LoweredInstr[];
+    catches?: { body: LoweredInstr[] }[];
+    catchAll?: LoweredInstr[];
   };
   if (Array.isArray(nested.body)) visit(nested.body);
   if (Array.isArray(nested.then)) visit(nested.then);
@@ -20,12 +21,12 @@ function walkChildren(instr: Instr, visit: (children: Instr[]) => void): void {
 }
 
 /** One handler in source/legacy selection order. */
-export interface StandardEhHandler {
+export interface StandardEhHandler<I extends LoweredInstr = Instr> {
   kind: "catch" | "catch_all";
   tagIdx?: number;
   /** Values delivered to the handler block by the catch branch. */
   payloadType?: ValType;
-  body: Instr[];
+  body: I[];
 }
 
 function isLabelOp(op: string): boolean {
@@ -40,7 +41,7 @@ function isLabelOp(op: string): boolean {
  * sit between it and every outer target. In a handler body the legacy try
  * label itself becomes the synthesized join block.
  */
-function bumpBranches(instrs: Instr[], delta: number, includeLegacyTryLabel: boolean, localDepth = 0): void {
+function bumpBranches(instrs: LoweredInstr[], delta: number, includeLegacyTryLabel: boolean, localDepth = 0): void {
   if (delta === 0) return;
   for (const instr of instrs) {
     const op = instr.op;
@@ -73,7 +74,7 @@ function bumpBranches(instrs: Instr[], delta: number, includeLegacyTryLabel: boo
     // context OUTSIDE the try_table (same reference frame as a `br` sitting
     // where the instruction sits), so they shift exactly like one.
     if (op === "try_table") {
-      for (const clause of (instr as Instr & { catches?: TryTableCatch[] }).catches ?? []) {
+      for (const clause of (instr as LoweredInstr & { catches?: TryTableCatch[] }).catches ?? []) {
         if (typeof clause.depth === "number" && targetsLegacyTryOrOuter(clause.depth)) clause.depth += delta;
       }
     }
@@ -104,7 +105,17 @@ function bumpBranches(instrs: Instr[], delta: number, includeLegacyTryLabel: boo
  * encoder) lets all existing control-flow, stack, liveness, and fixup passes
  * observe the real label depths.
  */
-export function buildStandardTryTable(blockType: BlockType, body: Instr[], handlers: StandardEhHandler[]): Instr {
+export function buildStandardTryTable(blockType: BlockType, body: Instr[], handlers: StandardEhHandler[]): Instr;
+export function buildStandardTryTable(
+  blockType: BlockType,
+  body: LoweredInstr[],
+  handlers: StandardEhHandler<LoweredInstr>[],
+): LoweredInstr;
+export function buildStandardTryTable(
+  blockType: BlockType,
+  body: LoweredInstr[],
+  handlers: StandardEhHandler<LoweredInstr>[],
+): LoweredInstr {
   if (handlers.length === 0) {
     throw new Error("try_table requires at least one catch handler");
   }
@@ -120,7 +131,7 @@ export function buildStandardTryTable(blockType: BlockType, body: Instr[], handl
     depth,
   }));
 
-  let nested: Instr[] = [
+  let nested: LoweredInstr[] = [
     { op: "try_table", blockType, body, catches },
     { op: "br", depth: handlerCount },
   ];

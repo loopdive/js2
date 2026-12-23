@@ -15,7 +15,7 @@ import {
   reserveNativeBooleanResources,
   fillNativeBooleanResources,
 } from "../../src/backend/wasmgc/resources/native-booleans.js";
-import { WasmGcEmitter } from "../../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../../src/ir/backend/neutral-emitter.js";
 import { IrFunctionBuilder } from "../../src/ir/builder.js";
 import { createTestIrFunctionIdentityFactory } from "./ir-identities.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter } from "../../src/ir/lower.js";
@@ -59,7 +59,7 @@ export function getterResultRuntime(f: GetterInvocationFixture) {
   fillNativeInvocationResources(f.tx, f.pack, callables, f.exception);
   fillActualGetterUnits(f);
   const resolver = getterResolver(f),
-    emitter = new WasmGcEmitter(resolver),
+    emitter = new NeutralEmitter(resolver),
     body: Instr[] = [];
   emitter.emitFuncRef(f.slots.get(use.liftedUnitId)!.handle, body);
   emitter.emitClosureArityOperand(0, body);

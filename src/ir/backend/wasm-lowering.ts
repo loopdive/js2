@@ -9,7 +9,8 @@ import type { TypeConverter } from "./contract.js";
 import type { IrLowerResolver, IrLowerResult, IrLoweredValue, IrLoweredSignature } from "./lower-contracts.js";
 import { lowerIrFunctionBody, projectIrFunctionSignatureWithConverter } from "../lower-generic.js";
 import { lowerIrTypeToValType } from "../lowering/value-types.js";
-import { WasmGcEmitter } from "./wasmgc-emitter.js";
+import { NeutralEmitter } from "./neutral-emitter.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 /**
  * Wasm-shaped type conversion lives at the Wasm adapter edge. Linear-Wasm
@@ -29,7 +30,7 @@ export function wasmValueTypeConverter(
 
 /** Project a WasmGC function boundary without emitting body instructions. */
 export function projectIrFunctionSignature(func: IrFunction, resolver: IrLowerResolver): IrLoweredSignature<ValType> {
-  const emitter = new WasmGcEmitter(resolver);
+  const emitter = new NeutralEmitter(resolver);
   return projectIrFunctionSignatureWithConverter(
     func,
     resolver,
@@ -62,10 +63,10 @@ function flattenSlots<Slot>(values: readonly (readonly Slot[])[]): Slot[] {
 export function lowerIrFunctionToWasm(
   func: IrFunction,
   resolver: IrLowerResolver,
-  // #1713: the active backend. Defaults to WasmGcEmitter so every existing
+  // #1713: the active backend. Defaults to NeutralEmitter so every existing
   // caller (integration.ts) is unchanged and Phase 1 stays zero-delta.
   // #1714/#1715 pass an explicit emitter selected by compile target.
-  emitter: BackendEmitter = new WasmGcEmitter(resolver),
+  emitter: BackendEmitter = new NeutralEmitter(resolver),
 ): IrLowerResult {
   const lowered = lowerIrFunctionBody(
     func,
@@ -80,7 +81,7 @@ export function lowerIrFunctionToWasm(
       name: lowered.name,
       typeIdx: resolver.internFuncType({ kind: "func", params, results }),
       locals: flattenWasmValues(lowered.locals),
-      body: lowered.body,
+      body: neutralToGc(lowered.body),
       exported: lowered.exported,
     },
   };
