@@ -556,6 +556,8 @@ function heldFamilies({ requirements: { description }, strings }: NativeRealmRes
   // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
   const collectionSizes = heldCollectionSizes(description.intrinsics);
   const subtypes = {
+    // The descriptor pack delegates array definitions, including length changes, to this resource.
+    holdsArrays: heldRows.some((row) => row.array),
     holdsWrappers: wrapperKinds.length > 0,
     holdsRegExp: strings.regexp !== undefined,
     holdsDate: holds(DATE_PROTOTYPE_ID),
@@ -577,8 +579,6 @@ function heldFamilies({ requirements: { description }, strings }: NativeRealmRes
     ...subtypes,
     // Keep ordinary storage extensible only when the realm reserves an object subtype.
     extendsObject: Object.values(subtypes).includes(true),
-    // The descriptor pack delegates array definitions, including length changes, to this resource.
-    holdsArrays: heldRows.some((row) => row.array),
     holdsProxies: usesProxies(features),
     holdsPrivateElements: usesPrivateElements(features),
   };
@@ -630,7 +630,6 @@ function reserveKernelLayouts(
     (features.includes("js.object.for-in-keys") && wrapperKinds.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")))
       ? reserveNativeIndexKeys(tx, key, strings.layout.nativeStrTypeIdx, takesIndices)
       : undefined;
-  const arrays = holdsArrays && indexKeys ? reserveNativeRealmArrays(tx, key, indexKeys) : undefined;
   const layoutRequirements = {
       key: key + ":objects",
       ...(extendsObject ? { extensible: true as const } : {}),
@@ -639,6 +638,9 @@ function reserveKernelLayouts(
     },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
+  const vectors = nativeBuiltinFunctionRequestDependencies(tx, pack.requests).arguments;
+  const arrays =
+    holdsArrays && indexKeys ? reserveNativeRealmArrays(tx, key, indexKeys, layouts, vectors.array) : undefined;
   const wrappers = holdsWrappers
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
@@ -793,7 +795,15 @@ function reserveKernelObjectModel(
   const { key } = pack.requirements.description,
     strings = pack.strings.strings,
     flatten = number.flatten;
-  const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
+  const lookupDependencies = {
+    layouts,
+    layoutPlan,
+    strings,
+    flatten,
+    equality,
+    symbols,
+    ...(arrays ? { arrays: arrays.dense } : {}),
+  };
   const lookup = reserveNativeObjectLookupResources(
     tx,
     key + ":lookup",
@@ -1043,6 +1053,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).types : []),
     ...kernel.types,
     ...nativeSourceObjectTypes(tx, k.sourceObjects),
+    ...(k.arrays ? [k.arrays.dense.type] : []),
     ...(k.date ? [k.date] : []),
     ...(k.collections?.types ?? []),
     ...(k.generators ? [k.generators.carrier] : []),
@@ -1066,6 +1077,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...kernel.globals,
     ...nativeSourceObjectGlobals(tx, k.sourceObjects),
     ...(indexKeys?.globals ?? []),
+    ...(k.arrays ? [k.arrays.dense.checkedKeys] : []),
     ...(k.regexpMatch?.globals ?? []),
     ...(k.promises ? [k.promises.queue] : []),
     ...(k.collections?.globals ?? []),
@@ -1125,7 +1137,6 @@ function fillRealmRegExp(
   });
   k.regexpMatch?.fill({
     kernel,
-    defineData: k.descriptors.defineData.handle,
     ...(k.arrays ? { arrays: k.arrays } : {}),
     stepCapThrow: realmThrow("RangeError", "RegExp exceeded the native step budget"),
   });
@@ -1238,7 +1249,6 @@ function hasLayoutOpportunity(realm: NativeRealmRequirements): boolean {
 
 const cursorFeatures = new Set<NativeSourceObjectFeature>([
   "js.object.try-array-tail-read",
-  "js.object.try-array-index-read",
   "js.object.try-element-field-read",
   "js.object.try-ascii-token-region",
   "js.object.scan-ascii-terminator",

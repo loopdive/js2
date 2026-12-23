@@ -6,10 +6,10 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { STRING_ELEMENTS, arrayLikeReceiver, elementAt, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { STRING_ELEMENTS, arrayLikeReceiver, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { splicing } from "./dynamic-array-splice.js";
 import { indexLoop } from "./dynamic-index-loop.js";
-import { createIndex } from "./dynamic-index-operations.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { relativePosition, withinLength } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { operand, rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
@@ -56,7 +56,7 @@ export const arrayToReversed = copying("toReversed", (b, _call, object, length) 
     difference(length, one, last),
     ...defineEach(b, "toReversed index", r, zero, length, (index) => (value) => {
       const from = b.fresh();
-      return [difference(last, index, from), ...elementAt(b, object, from, value)];
+      return [difference(last, index, from), ...getIndex(b, object, from, value)];
     }),
   ];
 });
@@ -81,7 +81,7 @@ export const arrayToSpliced = copying(
             (index: IrValueId): Arm =>
             (value) => {
               const [kept, from] = [b.fresh(), b.fresh()];
-              return [difference(index, items, kept), sum(kept, skip, from), ...elementAt(b, object, from, value)];
+              return [difference(index, items, kept), sum(kept, skip, from), ...getIndex(b, object, from, value)];
             };
           return [
             createArray(end, array),
@@ -92,7 +92,7 @@ export const arrayToSpliced = copying(
               array,
               zero,
               start,
-              (index) => (value) => elementAt(b, object, index, value),
+              (index) => (value) => getIndex(b, object, index, value),
             ),
             difference(start, firstPosition, firstItem),
             ...given.each(item),
@@ -122,7 +122,7 @@ export const arrayWith = copying("with", (b, call, object, length) => (r) => {
           b.branch(
             here,
             (s) => [carried(replacement.value, s)],
-            (s) => elementAt(b, object, index, s),
+            (s) => getIndex(b, object, index, s),
             value,
             CARRIER,
           ),

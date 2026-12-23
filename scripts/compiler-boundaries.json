@@ -464,6 +464,7 @@
         "src/runtime/wasmgc/promise/delay-bodies.ts",
         "src/runtime/wasmgc/promise/combinator-bodies.ts",
         "src/runtime/wasmgc/values/vector-grow-store.ts",
+        "src/runtime/wasmgc/values/vector-ranges.ts",
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
@@ -973,6 +974,7 @@
         "src/runtime/wasmgc/promise/delay-bodies.ts",
         "src/runtime/wasmgc/promise/combinator-bodies.ts",
         "src/runtime/wasmgc/values/vector-grow-store.ts",
+        "src/runtime/wasmgc/values/vector-ranges.ts",
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
@@ -1072,6 +1074,7 @@
         "src/runtime/wasmgc/promise/delay-bodies.ts",
         "src/runtime/wasmgc/promise/combinator-bodies.ts",
         "src/runtime/wasmgc/values/vector-grow-store.ts",
+        "src/runtime/wasmgc/values/vector-ranges.ts",
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
@@ -1116,6 +1119,7 @@
         "src/runtime/wasmgc/promise/delay-bodies.ts",
         "src/runtime/wasmgc/promise/combinator-bodies.ts",
         "src/runtime/wasmgc/values/vector-grow-store.ts",
+        "src/runtime/wasmgc/values/vector-ranges.ts",
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
@@ -1187,6 +1191,7 @@
         "src/runtime/wasmgc/promise/delay-bodies.ts",
         "src/runtime/wasmgc/promise/combinator-bodies.ts",
         "src/runtime/wasmgc/values/vector-grow-store.ts",
+        "src/runtime/wasmgc/values/vector-ranges.ts",
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
@@ -1238,6 +1243,7 @@
         "src/runtime/wasmgc/promise/delay-bodies.ts",
         "src/runtime/wasmgc/promise/combinator-bodies.ts",
         "src/runtime/wasmgc/values/vector-grow-store.ts",
+        "src/runtime/wasmgc/values/vector-ranges.ts",
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
@@ -1276,6 +1282,7 @@
         "src/runtime/wasmgc/promise/delay-bodies.ts",
         "src/runtime/wasmgc/promise/combinator-bodies.ts",
         "src/runtime/wasmgc/values/vector-grow-store.ts",
+        "src/runtime/wasmgc/values/vector-ranges.ts",
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
@@ -1311,6 +1318,7 @@
         "src/runtime/wasmgc/promise/delay-bodies.ts",
         "src/runtime/wasmgc/promise/combinator-bodies.ts",
         "src/runtime/wasmgc/values/vector-grow-store.ts",
+        "src/runtime/wasmgc/values/vector-ranges.ts",
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
@@ -1365,6 +1373,7 @@
         "src/runtime/wasmgc/promise/delay-bodies.ts",
         "src/runtime/wasmgc/promise/combinator-bodies.ts",
         "src/runtime/wasmgc/values/vector-grow-store.ts",
+        "src/runtime/wasmgc/values/vector-ranges.ts",
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
@@ -1396,6 +1405,7 @@
         "src/runtime/wasmgc/promise/delay-bodies.ts",
         "src/runtime/wasmgc/promise/combinator-bodies.ts",
         "src/runtime/wasmgc/values/vector-grow-store.ts",
+        "src/runtime/wasmgc/values/vector-ranges.ts",
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
@@ -1449,6 +1459,7 @@
         "src/runtime/wasmgc/promise/delay-bodies.ts",
         "src/runtime/wasmgc/promise/combinator-bodies.ts",
         "src/runtime/wasmgc/values/vector-grow-store.ts",
+        "src/runtime/wasmgc/values/vector-ranges.ts",
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts"
       ],
@@ -2695,6 +2706,11 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/runtime/wasmgc/values/one-step-access-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-create-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -3291,6 +3307,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/vector-grow-store.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/vector-ranges.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -13259,6 +13280,14 @@
       "nextBoundary": "Source-node driven lowering into symbolic IR (vec/slot/loop/string ops); separate the AST argument walk from the representation-neutral scan builder."
     },
     {
+      "path": "src/ir/array-methods/relative-index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8537",
+      "nextBoundary": "IR of a relative index as the array methods take one (#8537), builder only; moves with vec-search-join.ts."
+    },
+    {
       "path": "src/ir/static-predicates/lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13291,7 +13320,7 @@
       "nextBoundary": "Keep source shape analysis outside the symbolic read and the native array representation."
     },
     {
-      "path": "src/runtime/wasmgc/values/array-tail-read-body.ts",
+      "path": "src/runtime/wasmgc/values/dense-array-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -14715,6 +14744,14 @@
       "destination": "compiler",
       "owner": "8135",
       "nextBoundary": "Add the record's @@unscopables check and the capture of records by hoisted function declarations, generators and async functions."
+    },
+    {
+      "path": "src/ir/lowering/in-place-callback-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8537",
+      "nextBoundary": "Source-driven IR of a callback in place of its call (#8537); moves with vector-method-lowering.ts, once its host is the frontend's."
     },
     {
       "path": "src/ir/lowering/abrupt-exits.ts",
@@ -19452,6 +19489,14 @@
       "nextBoundary": "Keep the guarded prefix planner and symbolic IR emission separate from native cursor construction as the frontend proof boundary migrates."
     },
     {
+      "path": "src/ir/strings/string-encoding-writes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8537",
+      "nextBoundary": "Syntactic census of the writes that change a text's encoding (#8537), split off from-ast.ts; moves with the encoding facts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/ascii-prefix-loop.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20174,6 +20219,14 @@
       "nextBoundary": "The return-statement walk of a source function body shared by the selector and the Prepared result contracts (#7354 H); moves with them under frontend/ts."
     },
     {
+      "path": "src/ir/functions/in-place-callback.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8537",
+      "nextBoundary": "Syntactic answer which callbacks can be put in place of their call (#8537); moves with vector-methods.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/dynamic/source-dynamic-provenance.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20214,6 +20267,14 @@
       "nextBoundary": "Checker-and-source answer which users of a number out of a number vector take a number (#8369); moves with source-number-vectors.ts under frontend/ts."
     },
     {
+      "path": "src/ir/dynamic/vector-method-calls.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8537",
+      "nextBoundary": "Checker-and-source proof of a method call on a number vector (#8537); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/dynamic/number-vector-elements.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20228,6 +20289,38 @@
       "destination": "frontend-ts",
       "owner": "8369",
       "nextBoundary": "Checker-and-source proof of the least length of a local array before a node (#8369); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/arrays/vector-method-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8537",
+      "nextBoundary": "Source-driven IR of the methods of a number vector (#8537); moves with vector-methods.ts, once its host is the frontend's."
+    },
+    {
+      "path": "src/ir/arrays/vector-methods.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8537",
+      "nextBoundary": "Syntactic table of the array methods a number vector has (#8537); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/arrays/vector-merge-sort.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8537",
+      "nextBoundary": "IR of the merge sort of a number vector (#8537), written with the function builder; moves with vector-method-lowering.ts."
+    },
+    {
+      "path": "src/ir/arrays/place-loops.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8537",
+      "nextBoundary": "IR of loops over the places of a vector (#8537), written with the function builder; moves with it."
     },
     {
       "path": "src/ir/realm/pristine-prototypes.ts",
@@ -21849,6 +21942,11 @@
       "path": "src/runtime/wasmgc/values/proxy-realm-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-dense-arrays.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
     },
     {
       "path": "src/backend/wasmgc/resources/native-property-operations.ts",

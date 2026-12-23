@@ -38,7 +38,7 @@ export function heldType(binding: ScopeBinding): IrType | undefined {
 }
 
 /** The type of a cell holding a value of `type`: a scalar, or (#7354 L0c) on the Prepared lane the dynamic value. */
-function refCellInnerType(type: IrType, cx: CaptureCellContext): IrType | undefined {
+export function refCellInnerType(type: IrType, cx: CaptureCellContext): IrType | undefined {
   const scalar = asVal(type);
   if (scalar) return irVal(scalar);
   return type.kind === "dynamic" && onPreparedDynamicLane(cx.resolver) ? irDynamic() : undefined;

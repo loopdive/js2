@@ -9,6 +9,7 @@ import type { WasmFunction, WasmModule } from "../src/wasm/model/module-records.
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 
 const SLOW = 600_000;
@@ -237,6 +238,50 @@ var out = r.concat(order, [m.size]).join();`,
     ),
   SLOW,
 );
+
+// The bodies are neutral operations, which linear memory lowers too (#8381).
+it.each([
+  [
+    "keys of every kind",
+    `var keys = [undefined, null, true, false, 0, NaN, 1.5, -1e300, "", "0", "ab", Symbol("a"), Symbol.iterator, {}, function () {},
+  [1], Object.freeze({}), Math, "a".repeat(100), "a".repeat(5000), 12n, -(2n ** 70n), new Proxy({}, {})];
+var m = new Map(), s = new Set(), wrong = [];
+for (var i = 0; i < keys.length; i++) { m.set(keys[i], i); s.add(keys[i]); }
+for (var i = 0; i < keys.length; i++) { if (typeof keys[i] === "function") keys[i].named = 1; if (m.get(keys[i]) !== i || !s.has(keys[i])) wrong.push(i); }
+print(wrong.join() + "|" + m.size + s.size);
+print([m.get(-0), m.get("a" + "b"), m.get(6n * 2n), m.get("aa".repeat(50)), m.has({}), m.has([1]), m.has("b"), m.has(2)].join());`,
+  ],
+  [
+    "keys removed, added again and cleared",
+    `var m = new Map(), s = new Set(), t = [];
+for (var i = 0; i < 300; i++) m.set(i, i);
+for (var i = 0; i < 300; i += 2) { m.delete(i); m.set(i, i + 100); }
+for (var i = 0; i < 300; i++) { m.delete(7); m.set(7, i); }
+m.forEach(function (v, k) { if (k % 50 < 2) t.push(k + ":" + v); });
+print(m.size + t.join("/") + m.get(7));
+for (var i = 0; i < 40; i++) s.add("k" + i);
+s.clear(); s.add("k3");
+print([s.size, s.has("k3"), s.has("k4")].join());
+for (var i = 0; i < 2000; i++) { m.set("n" + i, i); if (m.size > 50) m.delete(m.keys().next().value); }
+print([m.size, m.keys().next().value, m.get("n1999"), m.has("n1949")].join());`,
+  ],
+  [
+    // Both optional fields of an ordinary object, in the header of an array too.
+    "arrays (#8536), objects and functions as keys that hold private elements",
+    `class Same { constructor(o) { return o; } }
+class Mark extends Same { #at; constructor(o, at) { super(o); this.#at = at; } static at(o) { return o.#at; } }
+var m = new Map(), w = new WeakMap(), keys = [];
+for (var i = 0; i < 30; i++) {
+  var a = i % 5 === 0 ? {} : i % 5 === 1 ? function () {} : i % 5 === 2 ? [i, "x" + i] : i % 5 === 3 ? [] : new Array(i);
+  if (Array.isArray(a)) for (var j = 0; j < i; j++) a.push(j * 2);
+  keys.push(a); m.set(a, i); w.set(a, -i); new Mark(a, i * 3);
+}
+for (var i = 0; i < 30; i++) { keys[i][50] = i; keys[i].named = i; }
+for (var i = 0; i < 30; i += 4) { m.delete(keys[i]); w.delete(keys[i]); w.set(keys[i], "again"); }
+for (var i = 0; i < 30; i += 10) print([0, 1, 2, 3, 4].map(function (n) { var k = keys[i + n]; return [m.get(k), w.get(k), Mark.at(k), k.length, k[1], k[50]].join(); }).join(";"));
+print(m.size + "" + m.has([]));`,
+  ],
+])("%s, on both backends", (_, body) => printsAsNode(body, ["wasmgc", "linear"]), SLOW);
 
 /** The module `source` compiles to, before it is encoded. */
 async function emittedModule(source: string): Promise<WasmModule> {

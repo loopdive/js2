@@ -13,6 +13,7 @@ import {
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { INDEX_OPERATIONS, type IndexOperation } from "../../../shared/contracts/index-operations.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
+import { denseArrayOperations } from "./native-dense-arrays.js";
 import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
 import { nativeDescriptorStringWrapperType } from "./native-object-descriptors.js";
 import { elementKeyOf } from "./native-realm-buffers.js";
@@ -64,6 +65,7 @@ function byIndex(operation: IndexOperation): Row {
       buildIndexOperationDefinition(operation, {
         numberKey: dependencies.indexKeys!.numberKey!.handle,
         general: "binds" in by ? by.binds(dependencies).handle : helper!,
+        ...(dependencies.arrays && { arrays: denseArrayOperations(dependencies.arrays.dense) }),
       }),
   };
 }

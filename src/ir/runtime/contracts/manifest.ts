@@ -432,15 +432,21 @@ export const NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
 
 export type NativeAsyncCallableRuntimeProviderId = (typeof NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
-/** The grow/store callable of each element carrier; not a prefix registry or async frame intent. */
+/** The vector callables of each element carrier; not a prefix registry or async frame intent. */
 export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
   "js.vector.elem-set.externref",
   "js.vector.elem-set.f64",
+  "js.vector.fill.f64",
+  "js.vector.reverse.f64",
+  "js.vector.slice.f64",
 ] as const);
 export type VectorCallableRuntimeFeature = (typeof VECTOR_CALLABLE_RUNTIME_FEATURES)[number];
 export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.vector.elem-set.externref",
   "native.js.vector.elem-set.f64",
+  "native.js.vector.fill.f64",
+  "native.js.vector.reverse.f64",
+  "native.js.vector.slice.f64",
 ] as const);
 export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
@@ -468,7 +474,6 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.try-array-pop",
   "js.object.try-array-shift",
   "js.object.try-array-tail-read",
-  "js.object.try-array-index-read",
   "js.object.try-element-field-read",
   "js.object.try-copy-own-data",
   "js.object.try-copy-four-own-data",
@@ -730,7 +735,6 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.try-array-pop",
   "native.js.object.try-array-shift",
   "native.js.object.try-array-tail-read",
-  "native.js.object.try-array-index-read",
   "native.js.object.try-element-field-read",
   "native.js.object.try-copy-own-data",
   "native.js.object.try-copy-four-own-data",

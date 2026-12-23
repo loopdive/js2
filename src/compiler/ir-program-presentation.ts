@@ -955,12 +955,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
     if (get) {
       // Numeric consumers need the read identity even when no compact allocation is possible.
       const probes = slots!
-        .filter(
-          ({ feature }) =>
-            feature === "js.object.get-index" ||
-            feature === "js.object.try-array-index-read" ||
-            feature === "js.object.try-element-field-read",
-        )
+        .filter(({ feature }) => feature === "js.object.get-index" || feature === "js.object.try-element-field-read")
         .map(({ index }) => index);
       const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes };
       if (guard && normalize?.space === "function")
