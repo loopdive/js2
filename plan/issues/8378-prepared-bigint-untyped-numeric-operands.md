@@ -309,3 +309,12 @@ a conflict as soon as one of them drops the shared part. So the change stands an
   refusal are ordinary rows of the matrix. `**=` on a member works too and is no longer left out.
 - A function value that no source declares (`g.bind(…)`, `mk()()`) answers the dynamic value, except a built-in or an annotated callee.
 - One test had left `Math.abs` replaced in the test worker, where the compiler then used it; it runs in a realm of its own.
+
+### Review of 5e8f0e1814 (2026-12-23): two losses, fixed
+
+- **A top-level `let` that a function writes was taken for an int32.** The proof reads the module's initialization, which does not hold
+  the function declarations beside it, so `let h = 0; function f(x, y) { h = x * y; } f(6, 3); h | 0` narrowed the carrier as an f64 and
+  `compile()` threw. Without a BigInt the same gap gave a wrong answer on main: `h = 4294967297` in the function made `h | 0`
+  2147483647 instead of 1. `writtenInTopLevelFunction` takes such a name out of the proof; a name whose value may be a BigInt is out too.
+- **A replaced String or Array method was trusted to answer a number.** `libraryNumber` believes a method call of a receiver other than a
+  built-in global only in a program that cannot replace such a method (`keepsMethods`).

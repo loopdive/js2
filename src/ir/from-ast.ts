@@ -72,6 +72,7 @@ import {
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
 import { lowerScopedBlock } from "./bindings/block-shadowing.js";
+import { writtenInTopLevelFunction } from "./bindings/const-binding-writes.js";
 import { bindLexicalForInKey, forInDeclaration, type ForInHead } from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
@@ -3661,7 +3662,10 @@ const IR_I64: IrType = irVal({ kind: "i64" });
  */
 const IR_BOOL: IrType = irBool();
 
-/** (#8049) A local in the dynamic carrier (`widensLocalToDynamic`), or (#8377) created with a BigInt, is never an i32-pure name. */
+/**
+ * (#8049) A local in the dynamic carrier (`widensLocalToDynamic`), or (#8377) created with a BigInt, is never an i32-pure
+ * name; nor (#8378) is a variable of the module's initialization that a function of the module writes.
+ */
 function i32PureNamesOf(
   fn: ts.FunctionLikeDeclaration,
   resolver: IrFromAstResolver | undefined,
@@ -3672,6 +3676,8 @@ function i32PureNamesOf(
     fn,
     (d) =>
       widensLocalToDynamic(d, resolver, widenedStringLocals) ||
+      writtenInTopLevelFunction(d) ||
+      (ts.isIdentifier(d.name) && computesWithBigInt(d.name, resolver?.mayBeBigInt)) ||
       (d.initializer !== undefined && computesWithBigInt(d.initializer, resolver?.mayBeBigInt)),
     checked,
   );

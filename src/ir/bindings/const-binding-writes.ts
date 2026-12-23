@@ -105,6 +105,19 @@ export function declarationBindingWritten(declaration: ts.VariableDeclaration): 
   );
 }
 
+/**
+ * Is the top-level `let` or `const` `declaration` written in a function declaration beside it? Such a function is a unit
+ * of its own: the module's initialization, which holds the variable, does not show the write. By name, as above.
+ */
+export function writtenInTopLevelFunction(declaration: ts.VariableDeclaration): boolean {
+  const { parent: file } = declaration.parent.parent;
+  if (!ts.isIdentifier(declaration.name) || !file || !ts.isSourceFile(file)) return false;
+  const { text } = declaration.name;
+  return file.statements.some(
+    (statement) => ts.isFunctionDeclaration(statement) && scopeWrites(statement).targets.has(text),
+  );
+}
+
 function bindingScopeOf(declaration: ts.VariableDeclaration): ts.Node {
   const list = declaration.parent;
   if (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) {

@@ -167,3 +167,36 @@ it("#8378 — a BigInt that only arrives at run time beside a Number is a TypeEr
     runnerOptions(),
   );
 });
+
+it("#8378 — review: a top-level let that a function writes is no int32 to a bitwise operator", async () => {
+  await agreesWithNode(
+    `var out = ""; let h = 0, m = 1, big = 0, twice = 0; const cell = { v: 3n };
+function mul(x, y) { h = x * y; } function far() { big = 4294967297; }
+mul(6, 3); m |= h; out += (h | 0) + "," + (h & 7) + "," + (h >>> 1) + "," + m; far(); out += "," + (big | 0) + "," + (big >>> 0);
+mul(3n, 2n); try { out += h | 0; } catch (e) { out += e.name; }
+twice = cell.v | cell.v; try { out += twice | 0; } catch (e) { out += e.name; }`,
+    false,
+    runnerOptions(),
+  );
+});
+
+it("#8378 — a function's write past int32 wraps at a top-level read, in a program without a BigInt", async () => {
+  await agreesWithNode(
+    `var out = ""; let h = 0; function far() { h = 1e10; } far(); out += (h | 0) + "," + (h & 255) + "," + (h >>> 0);`,
+    false,
+    runnerOptions(),
+  );
+});
+
+it("#8378 — review: a replaced String method may answer a BigInt", async () => {
+  await agreesWithNode(
+    `var out = ""; const search = String.prototype.search, code = String.prototype.charCodeAt;
+try {
+  String.prototype.search = function () { return 3n; }; String.prototype.charCodeAt = String.prototype.search;
+  out += ("abc".search("b") < 4) + "," + -"abc".charCodeAt(0) + "," + "abc".charCodeAt(0) * "abc".charCodeAt(1);
+  out += "," + Number("abc".charCodeAt(0));
+} finally { String.prototype.search = search; String.prototype.charCodeAt = code; }`,
+    false,
+    runnerOptions(),
+  );
+});

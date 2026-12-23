@@ -35,6 +35,7 @@ import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding
 import { someReturnedValue } from "../functions/function-returns.js";
 import { isAmbientThis } from "../functions/this-binding.js";
 import { callReadsBinding, scriptVarWrites } from "../modules/module-binding-script-var.js";
+import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { heterogeneousAssignmentRetypesModuleBinding, storeRetypes } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsRight } from "../analysis/carrier-expression.js";
@@ -247,9 +248,10 @@ export function sourceDynamicProvenance(
     (checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.StringLike) !== 0 && !walk(receiver, "may-carry");
   // (#8378) Whether an operand of a numeric operator may be a BigInt: the dynamic value may be one, whatever number the
   // checker infers for it (`a * b` of untyped operands is a number to it), unless a library declares it a number.
+  const keepsMethods = holdsBigInts && !sourceFiles.some(mayReplaceMethod);
   const mayBeBigInt = (operand: ts.Expression): boolean =>
     holdsBigInts &&
-    !libraryNumber(checker, globals, skipOuterExpressions(operand), carries) &&
+    !libraryNumber(checker, globals, skipOuterExpressions(operand), carries, keepsMethods) &&
     walk(operand, "may-carry");
   // Whether a numeric operator over these operands may answer a BigInt. Over a BigInt and a Number it throws, which
   // counts where the checker sees the BigInt. from-ast emits the operator by the same answer.
@@ -371,8 +373,15 @@ export function sourceFunctionCallee(
  * of `Number` itself: the receiver is one to the checker only, and a BigInt's `valueOf` answers the BigInt. Nor a
  * member of a built-in object that the program may have replaced (`Math.abs = …`), nor one of a receiver that may be the
  * dynamic value: the checker takes `s` for a string from its default alone (`function f(s = "") { … s.length … }`).
+ * Nor a method call of a string or an array in a program that may replace one of theirs (no `keepsMethods`).
  */
-function libraryNumber(checker: ts.TypeChecker, globals: RealmGlobals, node: ts.Expression, carries: Carries): boolean {
+function libraryNumber(
+  checker: ts.TypeChecker,
+  globals: RealmGlobals,
+  node: ts.Expression,
+  carries: Carries,
+  keepsMethods: boolean,
+): boolean {
   const read = ts.isCallExpression(node) ? skipOuterExpressions(node.expression) : node;
   const receiver = isMember(read) ? skipOuterExpressions(read.expression) : undefined;
   const builtin = receiver !== undefined && ts.isIdentifier(receiver) && globals.isPristineGlobal(receiver);
@@ -391,8 +400,14 @@ function libraryNumber(checker: ts.TypeChecker, globals: RealmGlobals, node: ts.
     !(ts.isInterfaceDeclaration(declaration.parent) && declaration.parent.name.text === "Number") &&
     "type" in declaration &&
     (declaration.type as ts.TypeNode | undefined)?.kind === ts.SyntaxKind.NumberKeyword &&
-    (builtin || receiver === undefined || !carries(receiver))
+    (builtin || receiver === undefined || ((keepsMethods || !ts.isCallExpression(node)) && !carries(receiver)))
   );
+}
+
+/** (#8378) Whether `file` may give strings or arrays another method, by `String.prototype` or a route that does not spell it. */
+function mayReplaceMethod(file: ts.SourceFile): boolean {
+  const patches = sourceMayPatchPrototype(file, "String") || sourceMayPatchPrototype(file, "Array");
+  return patches || sourceNamesReflectiveRoute(file);
 }
 
 function isTopLevelFunction(declaration: ts.Node): declaration is ts.FunctionDeclaration {
