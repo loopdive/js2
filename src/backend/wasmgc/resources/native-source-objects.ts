@@ -65,10 +65,7 @@ import {
   buildDateUTC,
 } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
 import { buildDateComponent } from "../../../runtime/wasmgc/values/date-component-body.js";
-import {
-  buildBuiltinFunctionGet,
-  buildComputedPropertyKnown,
-} from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
+import { buildBuiltinFunctionGet } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   createRealmDate,
   readRealmDateTime,
@@ -189,7 +186,7 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
-import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
+import { PROXY_ROWS, proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -256,9 +253,6 @@ const bigIntCarriers = ({ type, wide, limbs }: NativeBigIntReservations): BigInt
   wide: wide.typeIndex,
   limbs: limbs.typeIndex,
 });
-const ROOT_KEYS = NATIVE_REALM_CATALOG.intrinsics
-  .find((row) => row.id === OBJECT_PROTOTYPE_ID)!
-  .properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
 function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependencies): SourceObjectCreateOperands {
   return {
     objectTypeIdx: layouts.object.typeIndex,
@@ -350,6 +344,7 @@ function objectStaticOperands(
   return {
     objectTypeIdx: layouts.object.typeIndex,
     errorTypeIdx: errors.type.typeIndex,
+    ...proxyOperand(tx, dependencies),
     anyValueTypeIdx: values.types.anyValue.typeIndex,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
     match: k.match.handle,
@@ -628,7 +623,7 @@ const ROWS = {
     literals: REGEXP_MATCH_LITERALS,
   },
   "js.object.date-utc": {
-    signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
+    signature: { params: [...DATE_UTC_DEFAULTS.map(() => F64), I32], results: [F64] },
     own: [
       {
         name: "days-from-civil",
@@ -1061,16 +1056,6 @@ const ROWS = {
       };
     },
   },
-  "js.object.computed-known": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-    literals: ROOT_KEYS,
-    body: (dependencies, tx) =>
-      buildComputedPropertyKnown(
-        nativeBuiltinFunctionOperands(tx, dependencies.kernel),
-        dependencies.kernel.functions.has.handle,
-        ROOT_KEYS.map(literalKey(tx, dependencies)),
-      ),
-  },
   "js.object.has-brand": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: ({ layouts }) => buildHasBrandDefinition({ objectTypeIdx: layouts.object.typeIndex }),
@@ -1336,6 +1321,7 @@ const ROWS = {
   },
   "js.object.own-names": ownKeyListRow("js.object.own-names"),
   "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
+  "js.object.own-symbols": ownKeyListRow("js.object.own-symbols"),
   "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
   "js.object.for-in-keys": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },

@@ -8,7 +8,7 @@
  *   with it: the call sits in global code of a sloppy Script under no scope that binds names of its own, and the
  *   text is a valid Script that declares nothing and writes no identifier.
  * - `lexical-block-eval`: a discarded global eval instantiates fresh block functions without publishing a var.
- * - `completion-eval`: a standalone Script of expression statements returns its final value to the eval site.
+ * - `completion-eval`: a standalone Script returns its final expression, switch completion or proven undefined.
  * - `activation-eval` (#7363): an ordinary function runs a verified text with its current parameter values. The
  *   evaluation instantiates its own functions before statements and preserves caller values until an assignment
  *   or Annex B copy executes. Callees originating outside this evaluation can observe its frame and are refused.
@@ -25,6 +25,7 @@
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { constantStringValue, primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
+import { switchCompletion } from "./switch-completion.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
@@ -53,10 +54,12 @@ import { identifierWritesOf, isCommaExpression } from "../../shared/binding-writ
 import { moduleInitChunksRequired } from "../../shared/module-init-chunk-plan.js";
 import { namesBeforeScript, resolvesBelowScript, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { isolatedEvalOwner, hasIsolatedEvalBindings, lexicalEvalBlockText } from "./isolated-activation-eval.js";
+import { provenBlockPublication } from "./block-publication.js";
 import { MODULE_INIT_UNIT_NAME } from "../modules/module-init.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
+import { GLOBAL_CONSTANTS } from "../../shared/ambient-intrinsics.js";
 import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 
 export type LiteralDynamicCodeKind =
@@ -81,6 +84,8 @@ export interface LiteralDynamicCodeSource {
 
 /** What the receipt proves of a program's relation, by site and by source. */
 export interface LiteralDynamicCodeReceipt {
+  /** Global function declarations rejected before EvalDeclarationInstantiation creates any binding. */
+  readonly typeErrorEvalSites: ReadonlySet<ts.CallExpression>;
   /** Each eval site whose text runs as the called script it names. */
   readonly evalCalls: ReadonlyMap<ts.CallExpression, ts.SourceFile>;
   /** Discarded literal eval with private bindings and a proven completion. */
@@ -114,6 +119,7 @@ export type LiteralDynamicCodeSites = Pick<LiteralDynamicCodeReceipt, "evalCalls
     Pick<
       LiteralDynamicCodeReceipt,
       | "guardedCalls"
+      | "typeErrorEvalSites"
       | "isolatedEvalOwners"
       | "callerEvalFunctions"
       | "completionSources"
@@ -387,6 +393,7 @@ export function verifyLiteralDynamicCodeSources(
     ...(allowActivation ? { guardedCalls: new Set<ts.CallExpression>() } : {}),
     functionSites,
     sources,
+    typeErrorEvalSites: allowActivation ? blockedGlobalFunctions(entry) : new Set(),
     calledSources,
     completionSources,
     lexicalBlockEvalSources,
@@ -425,6 +432,9 @@ export function literalDynamicCodeSiteRefusal(
     literalFunctionSites(code).length > 0 &&
     contracts.ambientThisMayBeGlobal &&
     (!checker || mayWriteGlobalKey(checker, sources, "Function", literalDynamicCodeCallees(code)));
+  const proven = code.publishingEvalSources?.size
+    ? provenBlockPublication(soleStartupScript(code, sources), code, contracts.resolver.isPristineBuiltinGlobal)
+    : undefined;
   const kinds = [
     ["eval", literalEvalSites(code), contracts.ambientThisMayBeGlobal],
     ["function", literalFunctionSites(code), receiverMayWriteFunction],
@@ -433,8 +443,9 @@ export function literalDynamicCodeSiteRefusal(
   // script is found only when a receiver may write.
   let startup: { readonly script: ts.SourceFile | undefined } | undefined;
   const firstEvaluation = (site: ts.Node, name: ts.Expression): boolean =>
-    site.getSourceFile() === (startup ??= { script: soleStartupScript(code, sources) }).script &&
-    readsBeforeAnyCode(name);
+    site === proven?.site ||
+    (site.getSourceFile() === (startup ??= { script: soleStartupScript(code, sources) }).script &&
+      readsBeforeAnyCode(name));
   for (const [kind, sites, receiverMayWrite] of kinds)
     for (const site of sites) {
       const name = literalSiteCallee(site);
@@ -477,6 +488,7 @@ export function literalDynamicCodeSiteRefusal(
         contracts.scriptVarProperties,
         literalDynamicCodeCallees(code),
         contracts.resolver.foldsBuiltinMember,
+        proven,
       ))
   )
     return siteRefusal("global eval declarations: unmodelled binding or global object mutation (#7363)");
@@ -522,6 +534,7 @@ export function literalEvalSites(code: LiteralDynamicCodeSites): readonly ts.Cal
     ...(code.privateEvalSites?.keys() ?? []),
     ...(code.callerEvalFunctions?.keys() ?? []),
     ...(code.syntaxErrorEvalSites ?? []),
+    ...(code.typeErrorEvalSites ?? []),
   ];
 }
 
@@ -556,8 +569,7 @@ function syntaxErrorSites(
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
       const site = literalEvalSite(node);
-      if (site && (evalTextCertainlyThrows(node, site.direct, site.script) || globalLexicalConflict(node, site)))
-        evalSites.add(node);
+      if (site && (rejectsEvalSite(node, site) || globalLexicalConflict(node, site))) evalSites.add(node);
     }
     if (
       (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
@@ -576,7 +588,21 @@ function syntaxErrorSites(
  */
 export function rejectsLiteralEvalText(call: ts.CallExpression): boolean {
   const site = literalEvalSite(call);
-  return site !== undefined && evalTextCertainlyThrows(call, site.direct, site.script);
+  return !!site && rejectsEvalSite(call, site);
+}
+
+function rejectsEvalSite(call: ts.CallExpression, site: LiteralEvalSite): boolean {
+  // TypeScript recovers an empty or trailing var declarator without parse diagnostics.
+  // This is a Script syntax error even when declaration instantiation would fail.
+  return (
+    evalTextCertainlyThrows(call, site.direct, site.script) ||
+    site.script.sourceFile.statements.some(
+      (statement) =>
+        ts.isVariableStatement(statement) &&
+        (statement.declarationList.declarations.length === 0 ||
+          !!statement.declarationList.declarations.hasTrailingComma),
+    )
+  );
 }
 
 function siteRefusal(gap: string): IrUnsupportedError {
@@ -1174,6 +1200,7 @@ function evalScriptText({ script, names, mayThrow }: LiteralEvalSite, needsCompl
   )
     return undefined;
   if (!needsCompletion || (statements.length > 0 && statements.every(ts.isExpressionStatement))) return sourceFile.text;
+  if (switchCompletion(statements)) return sourceFile.text;
   if (!completesWithUndefined(statements)) return undefined;
   // Only the original statements determine completion. Keep the inherited strict directive for lowering,
   // but give the called unit an explicit undefined result so the directive cannot supply a value.
@@ -1237,4 +1264,66 @@ function isIsolatedDeclaration(statement: ts.Statement): boolean {
       ts.isIdentifier(s.expression) &&
       statement.parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === (s.expression as ts.Identifier).text),
   );
+}
+/** (#8280) EvalDeclarationInstantiation checks all function names before installing
+ * any var or function. A global constant is non-configurable and non-writable.
+ * Direct eval needs a global variable environment. Indirect eval always uses
+ * the global environment. Leave possible lexical conflicts to the syntax proof. */
+function blockedGlobalFunctions(entry: ts.SourceFile): ReadonlySet<ts.CallExpression> {
+  const sites = new Set<ts.CallExpression>();
+  if (
+    !entry.text.includes("eval") ||
+    entry.statements.some((s) => !ts.isFunctionDeclaration(s) && isLexicalDeclaration(s))
+  )
+    return sites;
+  function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node)) {
+      const site = literalEvalSite(node);
+      if (site && (!site.direct || runsInGlobalCode(node, true)) && rejectsGlobalFunction(site)) sites.add(node);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(entry);
+  return sites;
+}
+
+/** Only accept plain declaration lists. No further compile gate checks
+ * the rejected source, so unsupported syntax must not become a TypeError. */
+function rejectsGlobalFunction({ script, text, mayThrow }: LiteralEvalSite): boolean {
+  const file = script.sourceFile;
+  if (mayThrow || script.evalIsStrict || text.startsWith("#!") || ts.isExternalModule(file)) return false;
+  const plainName = (name: ts.BindingName) =>
+    ts.isIdentifier(name) &&
+    name.getText(file) === name.text &&
+    (ts.identifierToKeywordKind(name) ?? ts.SyntaxKind.LastKeyword) > ts.SyntaxKind.LastReservedWord;
+  let denied = false;
+  for (const statement of file.statements) {
+    if (ts.isEmptyStatement(statement)) continue;
+    if (ts.isVariableStatement(statement)) {
+      const list = statement.declarationList;
+      if (
+        statement.modifiers?.length ||
+        list.flags & ts.NodeFlags.BlockScoped ||
+        list.declarations.length === 0 ||
+        list.declarations.hasTrailingComma ||
+        list.declarations.some((d) => !plainName(d.name) || d.initializer || d.type || d.exclamationToken)
+      )
+        return false;
+      continue;
+    }
+    if (
+      !ts.isFunctionDeclaration(statement) ||
+      !statement.name ||
+      !plainName(statement.name) ||
+      statement.parameters.length ||
+      statement.modifiers?.length ||
+      statement.type ||
+      statement.typeParameters ||
+      !statement.body ||
+      statement.body.statements.length
+    )
+      return false;
+    denied ||= GLOBAL_CONSTANTS.has(statement.name.text);
+  }
+  return denied;
 }
