@@ -4,6 +4,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
+import { shareLocals } from "../../../wasm/physical/shared-locals.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { liftInvocationContext } from "./invocation-context.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
@@ -17,9 +18,12 @@ export function finalizeInternalGcProgram<
   M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
 >(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {
   const closed = internalGcCarriers(mod);
-  if (closed === mod) return profiling ? profileOwnDataReads(mod, profiling) : mod;
+  if (closed === mod) {
+    const shared = shareLocals(mod);
+    return profiling ? profileOwnDataReads(shared, profiling) : shared;
+  }
   return fusePropertyReads(mod, liftInvocationContext(closed), profiling, (fused) =>
-    specializeNumberRegions(mod, outlineFailureArms(fused)),
+    shareLocals(specializeNumberRegions(mod, outlineFailureArms(fused))),
   );
 }
 

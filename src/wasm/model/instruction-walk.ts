@@ -6,7 +6,7 @@
  * block/loop/if/try sub-bodies. This module provides a single implementation
  * so callers don't each duplicate the recursion logic.
  */
-import type { Instr } from "./instructions.js";
+import type { CatchClause, Instr } from "./instructions.js";
 
 /**
  * Walk all instructions in `instrs`, calling `visitor` on each one.
@@ -89,6 +89,13 @@ export function isLocalAccess(op: Instr): op is Extract<Instr, { op: "local.get"
   return op.op === "local.get" || op.op === "local.set" || op.op === "local.tee";
 }
 
+/** The kinds of `I` that hold nested instruction lists. */
+type NestingOp<I extends Instr> = I extends Instr
+  ? [Extract<I[keyof I], Instr[] | CatchClause[]>] extends [never]
+    ? never
+    : I["op"]
+  : never;
+
 /** Map the immediate instruction buffers without changing the producer. */
 export function rewriteChildren(op: Instr, rewrite: (instructions: Instr[]) => Instr[]): Instr {
   switch (op.op) {
@@ -106,6 +113,7 @@ export function rewriteChildren(op: Instr, rewrite: (instructions: Instr[]) => I
         ...(op.catchAll && { catchAll: rewrite(op.catchAll) }),
       };
     default:
-      return op;
+      // A new kind with nested lists fails to type-check here; `walkChildren` must learn it too.
+      return op satisfies { op: Exclude<Instr["op"], NestingOp<Instr>> };
   }
 }

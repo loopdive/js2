@@ -27,10 +27,12 @@ that for the old path only. By text search 12 Temporal files have this form.
 
 ### Where
 
-One pure pass, `src/backend/wasmgc/program/shared-locals.ts`, over the finished function bodies: the last step of
-`finalizeInternalGcProgram`, next to the other backend passes and after them, because five of them add locals of their
-own. The allocation in `lower-generic.ts` is the wrong place: it runs before the emission order of the values is known,
-and it would miss those later locals.
+One pure function over one body, `shareLocals` in `src/wasm/physical/shared-locals.ts`. Nothing in it is about GC, so
+the linear backend can call it later. It reads one function alone and is deterministic, so a library's body stays
+equal to the program's (#8664). Here it is the last step of `finalizeInternalGcProgram`, after the other backend
+passes and before the property-read profile takes its fingerprint, because five of them add locals of their own. The
+allocation in `lower-generic.ts` is the wrong place: it runs before the emission order of the values is known, and it
+would miss those later locals.
 
 ### Rule
 
@@ -39,25 +41,28 @@ instruction list or in a list nested below it**. All other locals keep their own
 
 - the default value: such a local never shows it;
 - non-nullable references: the write stands in the same or an enclosing block, which is what Wasm validation asks for;
+- `try`: a write in the body and a read in the catch stand in separate lists, so the local keeps its slot;
 - loops around the write: the write runs again before every read, so nothing passes from one round to the next.
 
 The lifetime runs from the write to the last access. A loop **below** the write that uses the local extends it to the
-end of that loop. Lifetimes in the order of the text are then enough: every other jump goes forward. Locals of the same
-type (kind and type index) whose lifetimes do not overlap get one slot, in one linear pass.
+end of that loop, with nested loops the outermost one. Lifetimes in the order of the text are then enough: every other
+jump goes forward. Locals of the same type (kind and type index) whose lifetimes do not overlap get one slot, in one
+linear pass.
 
 An instruction list with several parents has one text for all of them, so its locals keep their slots.
 
 ### Reuse
 
-`isLocalAccess`, `walkChildren`, `rewriteChildren` and `walkInstructionDag` from `src/wasm/model/instruction-walk.ts`. No
-change to the lowering and no special case for array literals.
+`isLocalAccess`, `walkChildren`, `rewriteChildren` and `walkInstructionDag` from `src/wasm/model/instruction-walk.ts`. An
+instruction kind with nested lists that `rewriteChildren` does not know fails to type-check there. No change to the
+lowering and no special case for array literals.
 
 ### Acceptance criteria
 
 - The Temporal file above compiles and V8 accepts it.
 - `tests/issue-8757-*.test.ts` reproduces the refusal without Temporal and fails without the pass.
-- Unit tests per rule: default value, loop below the write, loop around it, branch arms, shared list, non-nullable
-  reference.
+- Unit tests that run the function before and after, per rule: default value, nested loops below the write, loop around
+  it, branch arms, `try`, shared list, two types, non-nullable reference. Breaking a rule turns one of them red.
 - Running, not bytes: the related test files and the current edition (ES5) have the same verdicts as main.
 - Numbers before and after: locals per function, module bytes, time of the pass, V8's own compile time.
 - Quality: one module, one rule, no option to turn it off.
