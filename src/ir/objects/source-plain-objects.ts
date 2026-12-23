@@ -17,6 +17,7 @@
 import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
+import { isUsingDeclarationList } from "../../shared/var-declaration-lists.js";
 import { isSyncGeneratorFunction } from "../async/generator-selection.js";
 import {
   isNonReferenceName,
@@ -309,6 +310,13 @@ const makesArray = (node: ts.Node): boolean =>
   (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
   copiesDataProperties(node);
 
+/** (#8591) Whether `node` declares resources, whose disposal calls the method it reads by `Symbol.dispose`. */
+const disposes = (node: ts.Node): boolean => ts.isVariableDeclarationList(node) && isUsingDeclarationList(node);
+
+/** Whether evaluating `node` makes a function value. */
+const makesFunction = (node: ts.Node): boolean =>
+  mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -407,6 +415,7 @@ export function programObjects(
     namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
     withEnvironment ||= ts.isWithStatement(node);
     iterates ||= iteratesValue(node);
+    if (disposes(node)) realmFamilies.add("symbol");
     iteratesString ||= iteratesStringAt(node, stringTyped);
     const presenceKeys = valueOfPresenceTest(node);
     if (presenceKeys !== undefined) {
@@ -465,8 +474,7 @@ export function programObjects(
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
-    functions ||=
-      mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
+    functions ||= disposes(node) || makesFunction(node);
     iteratorKey ||=
       ts.isPropertyAccessExpression(node) &&
       node.name.text === "iterator" &&
@@ -535,6 +543,8 @@ export function programObjects(
     functions = true;
     present = true;
   }
+  // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
+  if (realmFamilies.has("disposableStack")) functions = true;
   // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
@@ -580,7 +590,7 @@ export function programObjects(
     ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
-    namesSymbol,
+    namesSymbol: namesSymbol || realmFamilies.has("symbol"),
     prototypeMethodNames,
     methodValues,
     globalObject,

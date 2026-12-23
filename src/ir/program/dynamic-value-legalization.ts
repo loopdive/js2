@@ -97,6 +97,12 @@ import {
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
 import {
+  IR_DYN_RESOURCES_DISPOSE,
+  IR_DYN_RESOURCES_DISPOSE_THROW,
+  IR_DYN_RESOURCE_ADD,
+} from "../../shared/contracts/dynamic-disposal-helper.js";
+import { dynamicResourceAdd, dynamicResourcesDispose, dynamicResourcesDisposeThrow } from "./dynamic-dispose.js";
+import {
   dynamicIteratorClose,
   dynamicIteratorCloseThrow,
   dynamicIteratorDelegate,
@@ -160,7 +166,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
-import { IR_CLOSURE_APPLY_ARGUMENTS, closureMethodArity } from "../core/closure-invocation-callables.js";
+import { IR_CLOSURE_ARGUMENT_LIST, closureMethodArity } from "../core/closure-invocation-callables.js";
 import { containsDynamic, inCarrierForm, inCarrierTypes, needsDynamicLegalization } from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
@@ -240,6 +246,9 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ITERATOR_CLOSE, dynamicIteratorClose],
   [IR_DYN_ITERATOR_CLOSE_THROW, dynamicIteratorCloseThrow],
   [IR_DYN_ITERATOR_DELEGATE, dynamicIteratorDelegate],
+  [IR_DYN_RESOURCE_ADD, dynamicResourceAdd],
+  [IR_DYN_RESOURCES_DISPOSE, dynamicResourcesDispose],
+  [IR_DYN_RESOURCES_DISPOSE_THROW, dynamicResourcesDisposeThrow],
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
@@ -574,10 +583,13 @@ export function legalizeDynamicValues(
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args.slice(2));
         const method = dynamicPrototypeMethodCall(objectStatics, instr, definitions, guardSourceEntries);
         if (method !== undefined) return method;
-        // (#7354 F2) Without a source function no dispatcher exists: a call through a value, spread or not, would be the
-        // TypeError, or (G1) a built-in's run-time abort.
-        if ((dispatched || instr.target.name === IR_CLOSURE_APPLY_ARGUMENTS) && !program.objects.functions)
+        // (#7354 F2) Without a source function no dispatcher exists: a call through a value would be the TypeError, or
+        // (G1) a built-in's run-time abort.
+        if (dispatched && !program.objects.functions)
           return gap(`${instr.target.name} in a program that creates no function value`);
+        // (#8720) The list's loop asks the realm's caller for each element.
+        if (instr.target.name === IR_CLOSURE_ARGUMENT_LIST && !program.sharedBuiltinCaller)
+          return gap(`${instr.target.name} in a program without top-level code`);
         const projected = functionValueOperand(instr);
         if (projected !== undefined) return intoCarrier(instr, projected, carrierKindOf(projected, types, definitions));
         return instr.target.binding.kind === "runtime" &&

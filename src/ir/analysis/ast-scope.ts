@@ -135,7 +135,7 @@ export function collectFunctionOwnLocals(
 registerOwnLocalsCollector(collectFunctionOwnLocals);
 
 function isVarList(list: ts.VariableDeclarationList): boolean {
-  return !(list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const));
+  return !(list.flags & ts.NodeFlags.BlockScoped);
 }
 
 function addBindingNames(name: ts.BindingName, out: Set<string>): void {

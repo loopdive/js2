@@ -29,6 +29,7 @@ import {
   usesCollectionStorage,
 } from "../resources/native-realm-collections.js";
 import { reserveNativeRealmGenerators } from "../resources/native-realm-generators.js";
+import { holdsDisposableStacks, reserveNativeRealmDisposables } from "../resources/native-realm-disposables.js";
 import { ITERATOR_PROTOTYPE_IDS, reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
 import { reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
 import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
@@ -562,21 +563,20 @@ function reserveKernelResources(
       ? reserveNativeIndexKeys(tx, key, strings.layout.nativeStrTypeIdx)
       : undefined;
   const arrays = holdsArrays && indexKeys ? reserveNativeRealmArrays(tx, key, indexKeys) : undefined;
-  const layoutRequirements = {
-      key: key + ":objects",
-      ...(wrapperKinds.length ||
-      holdsDate ||
-      holdsBuffers ||
-      regexpLiterals ||
-      holdsAsciiMethodBag ||
-      holdsDerivedConstructors ||
-      holdsCollections ||
-      holdsGenerators ||
-      holdsIterators ||
-      holdsPromises
-        ? { extensible: true as const }
-        : {}),
-    },
+  const holdsSlotSubtype = [
+    wrapperKinds.length > 0,
+    holdsDate,
+    holdsBuffers,
+    regexpLiterals !== undefined,
+    holdsAsciiMethodBag,
+    holdsDerivedConstructors,
+    holdsCollections,
+    holdsGenerators,
+    holdsIterators,
+    holdsPromises,
+    holdsDisposableStacks(intrinsics),
+  ].includes(true);
+  const layoutRequirements = { key: key + ":objects", ...(holdsSlotSubtype ? { extensible: true as const } : {}) },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
   const wrappers = wrapperKinds.length
@@ -648,6 +648,7 @@ function reserveKernelResources(
   const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
   const proxies = usesProxies(features) ? reserveNativeRealmProxies(tx, key + ":proxies") : undefined;
   const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
+  const disposables = reserveNativeRealmDisposables(tx, key + ":disposables", layouts.object, intrinsics);
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
   const sumPrecise = reserveNativeRealmSumPrecise(tx, key + ":sum-precise", features);
@@ -729,9 +730,11 @@ function reserveKernelResources(
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
+    ...(disposables ? { disposable: disposables.carrier } : {}),
     algorithms: {
       ...regexpAccessors?.algorithms,
       ...collections?.algorithms,
+      ...disposables?.algorithms,
       ...buffers?.algorithms,
       ...realmSymbols.algorithms,
       ...species?.algorithms,
@@ -771,6 +774,7 @@ function reserveKernelResources(
     ...(iterators ? { iterators } : {}),
     ...(proxies ? { proxies } : {}),
     ...(promises ? { promises } : {}),
+    ...(disposables ? { disposables } : {}),
     ...(sumPrecise ? { sumPrecise } : {}),
   });
   return {
@@ -796,6 +800,7 @@ function reserveKernelResources(
     iterators,
     proxies,
     promises,
+    disposables,
     realmSymbols,
     species,
     sumPrecise,
@@ -888,6 +893,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexpAccessors?.functions ?? []),
     ...(k.collections?.functions ?? []),
     ...(k.generators?.functions ?? []),
+    ...(k.disposables?.functions ?? []),
     ...(buffers?.functions ?? []),
     ...k.realmSymbols.functions,
     ...(k.species?.functions ?? []),
@@ -912,6 +918,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.iterators ? [k.iterators] : []),
     ...(k.proxies ? [k.proxies] : []),
     ...(k.promises ? [k.promises.carrier] : []),
+    ...(k.disposables ? [k.disposables.carrier, k.disposables.capability] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),
     ...(indexKeys?.types ?? []),
     ...(k.regexpMatch?.types ?? []),
@@ -1036,6 +1043,7 @@ export function fillNativeRealmResources(
     k.collections?.fill(nativeBuiltinFunctionOperands(tx, k.kernel));
     k.generators?.fill(k.kernel, k.layouts, k);
     k.promises?.fill();
+    k.disposables?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), pack.strings.number!.values.types.boxedBoolean);
     k.realmSymbols.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
     });

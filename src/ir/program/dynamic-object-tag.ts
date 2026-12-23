@@ -27,6 +27,7 @@ import {
   type RealmFamily,
   REALM_OBJECT_ROWS,
 } from "./builtin-prototype-keys.js";
+import { DISPOSABLE_STACK } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import { INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
@@ -137,6 +138,9 @@ function functionTag(
   ];
 }
 
+/** The families whose prototype's own @@toStringTag is read live where the program can name the key. */
+const LIVE_TAG_FAMILIES = ["buffer", "collection", "typedArray", "disposableStack"] as const;
+
 /**
  * Objects with an own @@toStringTag: a realm plain object's is its name, and a family primitive's prototype's its kind's;
  * the global object's is the host's.
@@ -175,6 +179,7 @@ function objectTag(
   const prototypeTagged = [
     ...(!symbols && holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
     ...(!symbols && holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
+    ...(!symbols && holdsFamily(program, "disposableStack") ? [DISPOSABLE_STACK] : []),
     ...(holdsFamily(program, "promise") ? ["Promise"] : []),
     ...(holdsFamily(program, "intl") ? INTL_SERVICES.map(({ name }) => intlServicePath(name)) : []),
   ];
@@ -221,9 +226,8 @@ function objectTag(
           b.branch(same, answer, heir, r),
         ];
       },
-    // A collection, buffer or TypedArray tag is a configurable property, not a brand: read it on the receiver.
-    symbols &&
-      (holdsFamily(program, "buffer") || holdsFamily(program, "collection") || holdsFamily(program, "typedArray"))
+    // Such a family's tag is a configurable property, not a brand: read it on the receiver.
+    symbols && LIVE_TAG_FAMILIES.some((family) => holdsFamily(program, family))
       ? liveTag(b, instr, value, (r) => ownTag(b, program, instr, value, r))
       : ordinary,
   )(result);
