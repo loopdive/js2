@@ -36,7 +36,7 @@ function fail(detail: string): never {
   throw Error("native realm literals: " + detail);
 }
 /** (#8847) Whether `exec` builds the `d` flag's indices: a literal has the flag, or a RegExp is made at run time. */
-function buildsMatchIndices({ program, description: { features } }: NativeRealmRequirements): boolean {
+export function buildsMatchIndices({ program, description: { features } }: NativeRealmRequirements): boolean {
   return (
     features.includes("js.object.regexp-exec") &&
     (features.includes("js.object.construct-regexp") ||

@@ -1,10 +1,11 @@
 ---
 id: 8847
 title: "Prepared path: newer RegExp pattern syntax (repeated names, identifier names, match indices, v flag, escape)"
-status: in-review
+status: done
 sprint: current
 created: 2026-12-23
 updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 feasibility: medium
 reasoning_effort: medium
@@ -104,6 +105,28 @@ The branch holds main 029d99cb34 (merge a6d211f793), which writes the runtime in
 it the 721 files, the 150 of the other RegExp directories and the 30 of `property-escapes/generated` give the same
 numbers as above; the ES5/ES2015 sample has 132, two more from main. The syntax of the plan also runs on linear memory.
 
-Follow-up: link the tables of those properties only where the program's text holds `p{`; and once the PRs on the RegExp
-methods have landed, remove the `NO_EXEC_RESULT` guards of `dynamic-regexp-test.ts` and `dynamic-string-replace.ts`,
-which no RegExp reaches any more.
+Follow-up: link the tables of those properties only where the program's text holds `p{`;
+[#8874](8874-remove-exec-result-guards.md) removes the guards for a program that does not build the exec result.
+
+## Review
+
+A fresh reader's findings on fc2322a7b8, and what became of them. The tests are in `tests/issue-8847.test.ts`; the four
+that name a behaviour fail without the change to `src/`.
+
+| finding | answer |
+| --- | --- |
+| Among several static patterns for one `new RegExp`, a repeated name is a compile error where main leaves it to the run-time compiler | The predicates of `src/codegen/regexp-standalone.ts` ask for the numbered build it then makes (`numberedRegExpPairEngineCompiles`). |
+| `new RegExp("\\b?", "ui")` is accepted | The run-time compiler's `\b` keeps its node kind under `u` and `i`; the lookarounds are its child, so every check of an assertion holds for it. |
+| The IR selector claims `/(?<x>a)\|(?<x>b)/.test("b")` and the direct backend then refuses it | The selector and the resolvers of the IR units inside the direct backend ask `numberedRegExpPairCompiles`. The Prepared path keeps `staticRegExpPairEngineCompiles`. |
+| `holdsRegExpExec` and `NO_EXEC_RESULT` are dead | Partly. `String.prototype.match` reaches its guard in a program that iterates a string but does not hold RegExp; its text named the indices and now names that. The rest is [#8874](8874-remove-exec-result-guards.md): seven open PRs change the line that would go, and one adds a use. |
+| `buildsMatchIndices` and `indexedWords \|\| literals.hasIndices` derive one fact twice | The realm passes `buildsMatchIndices` to the exec body; `hasIndices` is gone. No behaviour changes: programs with a `d` literal keep their bytes. |
+
+Found while fixing the first: with a static pattern and dynamic flags, `"ab".replace(new RegExp("(?<x>a)|(?<x>b)", f),
+"[$<x>]")` of the direct backend read the alias past its captures and trapped. The names of a pattern come from the
+numbered build there too, so it answers what main answers (`[$<x>]b`, where node has `[a]b`).
+
+The TypeScript parser has the second finding's gap as well, but reads only patterns the host's parser accepted.
+
+After the review, on main 97aa160093 (2026-12-23): the 114 files of `escape`, `match-indices`, `named-groups` and
+`prototype/unicodeSets` give 74 passes, file by file what they gave before it (the rest are negative tests, skipped, and
+the rows above). A program that compiles patterns at run time grows by 69 bytes (116,370 to 116,439).

@@ -157,7 +157,7 @@ function defineEmitNode(E: RxEnv): void {
       ]),
       ...on(K_BOL, emitV(E, ReOp.BOL, sg(E, F_MULTI))),
       ...on(K_EOL, emitV(E, ReOp.EOL, sg(E, F_MULTI))),
-      ...on(K_WB, emitV(E, ReOp.WBOUND, get(A))),
+      ...on(K_WB, if_(lt(CHILD, c(0)), emitV(E, ReOp.WBOUND, get(A)), call(fn.emitNode, ST, CHILD))),
       // Backreference folding under u+i needs Canonicalize.
       ...on(K_BACKREF, [
         ...if_(allOf(sg(E, F_UMODE), sg(E, F_CI)), bail(E, ERR_UNSUPPORTED)),

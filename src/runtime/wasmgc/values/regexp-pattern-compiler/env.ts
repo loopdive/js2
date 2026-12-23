@@ -77,7 +77,7 @@ export const K_CLASS = 2; // a = pool start, b = pair count, c = negated, child 
 export const K_CPCLASS = 3; // same layout; code-point class (u mode)
 export const K_BOL = 4;
 export const K_EOL = 5;
-export const K_WB = 6; // a = negated
+export const K_WB = 6; // a = negated, child = the assertion under u and i (else -1)
 export const K_BACKREF = 7; // a = group index
 export const K_LOOK = 8; // child = body, a = negated, b = behind
 export const K_MOD = 9; // child = body, a = add flags, b = remove flags

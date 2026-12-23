@@ -88,7 +88,7 @@ import {
   type NativeStringValueReservationInput,
   type NativeStringValueReservations,
 } from "./native-string-values.js";
-import { readNativeRealmLiteralInput } from "./native-realm-literals.js";
+import { buildsMatchIndices, readNativeRealmLiteralInput } from "./native-realm-literals.js";
 import {
   familyObjects,
   familyProperties,
@@ -1108,6 +1108,7 @@ function fillRealmRegExp(
     defineData: k.descriptors.defineData.handle,
     ...(k.arrays ? { arrays: k.arrays } : {}),
     stepCapThrow: realmThrow("RangeError", "RegExp exceeded the native step budget"),
+    indices: buildsMatchIndices(pack.requirements),
   });
 }
 export function fillNativeRealmResources(

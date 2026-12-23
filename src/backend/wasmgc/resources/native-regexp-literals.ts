@@ -8,11 +8,7 @@ import {
   emitNativeRegExpCreation,
   regExpI32ArrayInstrs,
 } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
-import {
-  REGEXP_I32_ARRAY_CHUNK,
-  RE_FLAG_D,
-  type NativeRegExpLiteralProgram,
-} from "../../../runtime/contracts/regexp-bytecode.js";
+import { REGEXP_I32_ARRAY_CHUNK, type NativeRegExpLiteralProgram } from "../../../runtime/contracts/regexp-bytecode.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import {
@@ -156,8 +152,6 @@ export function reserveNativeRegExpLiteralResources(
     carrier,
     matcher,
     globals: Object.freeze([...slots.keys()]),
-    /** (#8847) Whether a literal has the `d` flag. */
-    hasIndices: selected.some(({ flags }) => (flags & RE_FLAG_D) !== 0),
     fill,
   });
 }

@@ -352,8 +352,10 @@ export function reserveNativeRealmRegExpMatch(
       >;
     readonly arrays?: NativeRealmArrays;
     readonly stepCapThrow: readonly NeutralInstr[];
+    /** (#8847) Whether `exec` builds the match indices. */
+    readonly indices: boolean;
   }): void {
-    const { kernel, arrays, stepCapThrow } = dependencies;
+    const { kernel, arrays, stepCapThrow, indices } = dependencies;
     const indexedWords = regexp.construct !== undefined;
     vm.fill(stepCapThrow, indexedWords);
     if (split) {
@@ -411,7 +413,7 @@ export function reserveNativeRealmRegExpMatch(
               createNull: kernel.createNull,
               defineData: kernel.defineData,
               units: layout.nativeStrDataTypeIdx,
-              indices: indexedWords || literals.hasIndices,
+              indices,
             },
             match,
             allocate,

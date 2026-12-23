@@ -44,10 +44,19 @@ const ROWS: readonly (readonly [string, string, string])[] = [
   ["[^x]\\b", "ui", "-\u212a"],
   ["\\B-", "ui", "\u212a-"],
   ["-\\B", "ui", "--"],
+  // As an operand of a group or of a look behind it is quantified and reversed with it.
+  ["(?:\\b)?a", "ui", "xa"],
+  ["(?<=\\b\\w)-", "ui", "a\u017f-\u017f-"],
 ];
 
-/** Names that are no identifier; the literal's compiler reads only what the host's parser took. */
-const NO_NAMES: typeof ROWS = [
+/** Patterns that are errors; the literal's compiler reads only what the host's parser took. */
+const ERRORS: typeof ROWS = [
+  // A quantified assertion.
+  ["\\b?", "ui", "a"],
+  ["\\B{2}", "iu", "a"],
+  ["\\b*?", "vi", "a"],
+  ["(?i:\\b+)", "u", "a"],
+  // Names that are no identifier.
   ["(?<1x>a)", "", "a"],
   ["(?<\\u0031>a)", "", "a"],
   ["(?<❤>a)", "", "a"],
@@ -81,11 +90,44 @@ const engineAnswer = (pattern: string, flags: string, subject: string): unknown 
 
 describe("#8847 RegExp pattern syntax", () => {
   // First: the Prepared helpers below replace the direct generators.
-  it("the direct backend refuses a repeated name, which its match results cannot read", async () => {
-    const source = `export function run(): string { return /(?<x>a)|(?<x>b)/.exec("b")!.groups!.x; }`;
-    const { success, errors } = await compile(source, { target: "standalone" });
-    expect(success).toBe(false);
-    expect(errors.map((error) => error.message).join("\n")).toContain("duplicate capture group name");
+  describe("the direct backend, whose match results cannot read a repeated name", () => {
+    const direct = (source: string) => compile(source, { target: "standalone" });
+    const answer = async (source: string): Promise<unknown> => {
+      const { success, errors, binary } = await direct(source);
+      expect(errors.map((error) => error.message)).toEqual([]);
+      expect(success).toBe(true);
+      const { instance } = await WebAssembly.instantiate(binary as BufferSource, {});
+      return (instance.exports.run as () => unknown)();
+    };
+
+    // The second is a unit the IR selector must leave to the direct backend, which refuses it.
+    it.each([`/(?<x>a)|(?<x>b)/.exec("b")!.groups!.x`, `String(/(?<x>a)|(?<x>b)/.test("b"))`])(
+      "refuses %s",
+      async (expression) => {
+        const { success, errors } = await direct(`export function run(): string { return ${expression}; }`);
+        const messages = errors.map((error) => error.message).join("\n");
+        expect(success).toBe(false);
+        expect(messages).toContain("duplicate capture group name");
+        expect(messages).not.toContain("IR path failed");
+      },
+    );
+
+    it("leaves one among several patterns to the run-time compiler", async () => {
+      const source = `export function run(): number {
+        const patterns = ["(?<x>a)|(?<x>b)", "c"];
+        let n = 0;
+        for (let i = 0; i < patterns.length; i++) if (new RegExp(patterns[i]).test("bc")) n++;
+        return n;
+      }`;
+      expect(await answer(source)).toBe(2);
+    });
+
+    it("reads no group past the match where only the pattern is static", async () => {
+      // Node answers "[a]b"; the template keeps its `$<x>`, as before repeated names compiled.
+      const source = `function flags(n: number): string { return n > 5 ? "g" : ""; }
+        export function run(): number { return "ab".replace(new RegExp("(?<x>a)|(?<x>b)", flags(0)), "[$<x>]").length; }`;
+      expect(await answer(source)).toBe("[$<x>]b".length);
+    });
   });
 
   it.each(ROWS)("the literal's compiler: /%s/%s on %j", (pattern, flags, subject) => {
@@ -97,7 +139,7 @@ describe("#8847 RegExp pattern syntax", () => {
     () =>
       agreesWithNode(
         `
-var rows = ${JSON.stringify([...ROWS, ...NO_NAMES])};
+var rows = ${JSON.stringify([...ROWS, ...ERRORS])};
 var show = function (value) { return value === undefined ? "-" : "'" + value + "'"; };
 var answer = function (pattern, flags, subject) {
   var match;

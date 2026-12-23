@@ -422,8 +422,13 @@ function defineEscape(E: RxEnv): void {
       ]),
       ...if_(is(get(EC), "b", "B"), [
         ...advance(E),
-        ...if_(allOf(sg(E, F_UMODE), sg(E, F_PCI)), ret(call(fn.foldedBoundary, ST, eq(get(EC), c(0x42))))),
-        ...ret(call(fn.node, ST, c(K_WB), eq(get(EC), c(0x42)), c(0), c(0))),
+        ...set(S, call(fn.node, ST, c(K_WB), eq(get(EC), c(0x42)), c(0), c(0))),
+        // The child first: making it may replace the array of nodes.
+        ...if_(allOf(sg(E, F_UMODE), sg(E, F_PCI)), [
+          ...set(V, call(fn.foldedBoundary, ST, eq(get(EC), c(0x42)))),
+          ...nset(E, get(S), N_CHILD, get(V)),
+        ]),
+        ...ret(get(S)),
       ]),
       ...if_(between(get(EC), 0x31, 0x39), [
         ...set(SAVE, sg(E, F_POS)),
@@ -463,8 +468,8 @@ function defineEscape(E: RxEnv): void {
   });
 }
 
-/** foldedBoundary(st, negated) -> `\b` / `\B` over the u+i word characters, as parse.ts's `foldedWordBoundary`: one look
- *  behind and one ahead, in both orders, over a class of `\w` with U+017F and U+212A. */
+/** foldedBoundary(st, negated) -> the child of a K_WB, over the u+i word characters, as parse.ts's
+ *  `foldedWordBoundary`: one look behind and one ahead, in both orders, over a class of `\w` with U+017F and U+212A. */
 function defineFoldedBoundary(E: RxEnv): void {
   const { fn } = E;
   const node = (kind: number, a: X = c(0), b: X = c(0)): X => call(fn.node, ST, c(kind), a, b, c(0));
