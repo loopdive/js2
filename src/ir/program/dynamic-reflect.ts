@@ -21,6 +21,7 @@ import {
   isLengthKey,
   objectStatic,
   ordinaryDefine,
+  ownPropertyKeys,
   paddedArguments,
   toPropertyKey,
   withProxies,
@@ -32,9 +33,7 @@ import { argumentCount, callWithList, realmCall, typeErrorAnswer } from "./dynam
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-import { proxyInvoke } from "./dynamic-proxy-invocation.js";
-import { proxyKeyList } from "./proxy-key-lists.js";
-import { ownKeyList } from "./own-property-guards.js";
+import { proxyConstruct } from "./dynamic-proxy-invocation.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
 /**
@@ -91,24 +90,12 @@ const apply: Algorithm = (b, call, result) => {
   const { instr } = call;
   const padded = paddedArguments(b, instr, call.args, REFLECT_METHODS.apply.length);
   const [target, thisArgument, list] = padded.values as [IrValueId, IrValueId, IrValueId];
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    kind !== "function"
-      ? typeErrorAnswer(b, instr, "Reflect.apply target is not callable", r)
-      : b.program.objects.functions
-        ? withArgumentList(b, instr, list, false, callWithList(target, thisArgument))(r)
-        : b.abort(instr, "Reflect.apply of a built-in function the realm holds", r);
-  return [
-    ...padded.instrs,
-    ...b.answeringProxies.kindChain(
-      instr,
-      target,
-      result,
-      (kind, r) =>
-        kind === "proxy" ? proxyInvoke(b, instr, target, [], thisArgument, { arrayLike: list })(r) : arm(kind, r),
-      b.kinds.kindsOf(target),
-      CARRIER,
-    ),
-  ];
+  const callable = b.callable(instr, target);
+  const invoke: Arm = b.program.objects.functions
+    ? withArgumentList(b, instr, list, false, callWithList(target, thisArgument))
+    : (r) => b.abort(instr, "Reflect.apply of a built-in function the realm holds", r);
+  const notCallable: Arm = (r) => typeErrorAnswer(b, instr, "Reflect.apply target is not callable", r);
+  return [...padded.instrs, ...callable.instrs, b.branch(callable.cond, invoke, notCallable, result, CARRIER)];
 };
 
 /**
@@ -148,7 +135,7 @@ function constructOverArrayLike(
       instr,
       target,
       (kind) => kind === "proxy",
-      (s) => proxyInvoke(b, instr, target, [], undefined, { arrayLike: list, newTarget })(s),
+      proxyConstruct(b, instr, target, withList, newTarget),
       () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, s),
       r,
       CARRIER,
@@ -284,18 +271,10 @@ const has: Steps = (b, { instr }, target, [key], r) =>
   boxedBoolean(b, instr, (s) => hasProperty(b, instr, target, key as IrValueId, s), r);
 
 /**
- * §28.1.10 Reflect.ownKeys: [[OwnPropertyKeys]] as a realm array, Symbols included; the realm's list refuses a held
- * built-in whose own keys it does not hold all of, as `Object.getOwnPropertyNames`'s; (#8676) a proxy's is its trap's.
+ * §28.1.10 Reflect.ownKeys: {@link ownPropertyKeys}; the realm's list refuses a held built-in whose own keys it does
+ * not hold all of, as `Object.getOwnPropertyNames`'s.
  */
-const ownKeys: Steps = (b, { instr }, target, _operands, r) =>
-  withProxies(
-    b,
-    instr,
-    target,
-    (proxies, proxy) => proxyKeyList(b, instr, proxies, proxy, "js.object.own-keys"),
-    (object) => ownKeyList(b, instr, b.program, object, "js.object.own-keys"),
-    CARRIER,
-  )(r);
+const ownKeys: Steps = (b, { instr }, target, _operands, r) => ownPropertyKeys(b, instr, target)(r);
 
 /**
  * §28.1.11 Reflect.preventExtensions: an ordinary object's [[PreventExtensions]] always answers `true`; (#8158) a

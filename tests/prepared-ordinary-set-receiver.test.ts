@@ -95,6 +95,26 @@ delete Object.prototype.set;`,
 add([Reflect.set(p, "0", "7", a), Reflect.set(a, 1, true, a), Reflect.set(a, 2, { valueOf: function () { return 300; } }, a)]);
 add([Reflect.set(a, "9", 1, a), a[0], a[1], a[2], a.length]);`,
   ],
+  [
+    "Object.assign to and from a proxy",
+    `var log = [], p;
+function traced(target) {
+  return new Proxy(target, {
+    ownKeys: function (t) { log.push("keys"); return Reflect.ownKeys(t); },
+    getOwnPropertyDescriptor: function (t, k) { log.push("own " + String(k)); return Reflect.getOwnPropertyDescriptor(t, k); },
+    get: function (t, k, r) { log.push("get " + String(k) + (r === p)); return Reflect.get(t, k, r); },
+    set: function (t, k, v, r) { log.push("set " + String(k) + v + (r === p)); return k !== "refused" && Reflect.set(t, k, v, r); }
+  });
+}
+var s = Symbol("s"), t = { a: 1, set acc(v) { this.stored = v; } }, from = { b: 2, a: 3, acc: 4 };
+from[s] = 5; p = traced(t);
+add([Object.assign(p, from) === p, log.join(";"), show(t), t[s]]); log = [];
+try { Object.assign(p, { c: 1, refused: 2, d: 3 }); } catch (e) { add([e.constructor === TypeError, log.join(";"), Object.keys(t)]); }
+log = []; p = traced(Object.defineProperty({ z: 1, get y() { return this === p; } }, "hidden", { value: 2 }));
+var to = {};
+add([Object.assign(to, null, p) === to, log.join(";"), show(to)]);
+var bare = new Proxy({}, {}); Object.assign(bare, new Proxy({ q: 1 }, {})); add(show(bare));`,
+  ],
 ])(
   "OrdinarySet with %s",
   async (_name, source) => {

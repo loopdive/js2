@@ -72,3 +72,7 @@ let a write replace a getter; a TypedArray's element took no conversion where th
 Both are fixed and in the test. A copy of `dataObject`, a second test of the Receiver in `Reflect.set` and a second test
 for the key `length` are gone.
 Measured again on the fixed head `e7d05904`: 75 of the 202 files pass, 72 before the fixes, none lost.
+
+Merged with main `c3b7e425f4` (2026-12-23): `Object.assign` (#8370) writes through the shared `set`, so a proxy as its
+target agrees with node. A proxy as its source, or as an object spread's or rest's, was still the run-time abort
+"call of a Proxy": the copy now reads its keys through `ownPropertyKeys`, which `Reflect.ownKeys` shares.
