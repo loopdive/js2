@@ -157,7 +157,7 @@ New module `src/backend/wasmgc/program/realm-copies.ts` (pure: module in, module
 
 ## Slice 1 as built (2026-12-23)
 
-Stacked on PR 8599 (#8551, head 248a145e28): it lands after it.
+Stacked on PR 8599 (#8551, head 7be68140e2 after it merged main): it lands after it.
 
 **Modules.**
 
@@ -170,7 +170,7 @@ Stacked on PR 8599 (#8551, head 248a145e28): it lands after it.
 | `src/ir/prepared-program/program-consumer.ts` | the slots are attached next to `invocationContext`; the receipt check moved into `emittedUnits`, which keeps `materializePhysicalProgram` under its budget |
 | `src/backend/wasmgc/program/internal-gc-carriers.ts` | `copyRealms` runs first in `finalizeInternalGcProgram`: the projection passes see the copies as ordinary functions, and the slots' type and function indices are still those of the reservations |
 | `src/ir/functions/function-object-lowering.ts` | `callsHostDetachEntry` became `hostEntryLowering`, one lookup for both private entries |
-| `src/ir/objects/source-method-name-survey.ts` | where the program makes realms, a member call or `new` of a built-in's name holds it as a value: only the built-in caller and `new` of a value answer another realm's built-in |
+| `src/ir/objects/source-plain-objects.ts` (`methodValueSurvey`) | where the program makes realms, a member call or `new` of a built-in's name holds it as a value, and `@@hasInstance` counts as read: only the built-in caller and `new` of a value answer another realm's built-in, and `instanceof` (#8589) calls the other realm's `@@hasInstance` through the caller |
 | `src/ir/dynamic/source-dynamic-contracts.ts` (hot, one line) | `readsGlobalNames` is also true where the program makes realms: the copy's global object answers every built-in |
 | `src/ir/program/dynamic-value-legalization.ts` (hot, one row + import) | the helper row |
 | `scripts/test262-fyi-runtime.js` | `createRealm` takes `global` from the entry, with the `ReferenceError` fallback to the stand-in (`standIn`), as `evalScript` does |
@@ -190,19 +190,37 @@ are not copied: no realm function is in a table.
 
 ## Results (2026-12-23)
 
-**The 188 files** (`prepared-census.mts --harness real`; base PR 8599 head 248a145e28, branch this PR; five files
-that ran out of memory under `--jobs 2` were re-run alone):
+Base: PR 8599 head 7be68140e2 (it had merged main); branch: this PR at b18062c6c1. Runs on this box, 2026-12-23.
+
+**The 188 files** (`prepared-census.mts --harness real`):
 
 | | Base | Branch |
 |---|---|---|
 | pass | 0 | **47** (lost 0) |
 | the 14 that need the copy itself | 0 | 14 |
 
-Branch verdicts of the rest: 62 `new` with a function `prototype` (`new other.Function()`, slice 2), 49 run-time stop
-at an unmodelled row (Proxy, Function, GeneratorFunction of the other realm), 11 "call through a value of a built-in
-the realm cannot call", 9 JavaScript exceptions (mostly ArraySpeciesCreate across realms), 10 other. Per-file
-verdicts: `plan/log/8781-second-realm-20261223/census-slice1.tsv`.
+Branch verdicts of the rest: 63 `new` with a function `prototype` (`new other.Function()`, slice 2), 49 run-time stop
+at an unmodelled row of realm 0 (Proxy, Function, GeneratorFunction of the other realm), 11 "call through a value of
+a built-in the realm cannot call", 9 JavaScript exceptions (mostly ArraySpeciesCreate across realms), 9 other.
+Per-file verdicts: `plan/log/8781-second-realm-20261223/census-slice1.tsv`.
 
-ES5 guard, byte identity and sizes: see the PR body.
+**ES5 guard** (`/home/user/lanes/s5.txt`, 1200 files, `--jobs 2`): 1090 pass on base and on branch, 0 lost, 0 won.
+
+**Programs without `createRealm` are byte-identical**: `scripts/prepared-byte-identity.mts` (805 programs, 761 with
+bytes) gives the same output on base and branch, and so do 60 test262 programs assembled with this PR's prelude
+(53 with bytes, 20 of them hold `$262`).
+
+**Size of a program that makes a realm** (bytes, unoptimized):
+
+| File | Base | Branch |
+|---|---|---|
+| RegExp/prototype/global/cross-realm.js | 180,702 | 1,428,481 |
+| Symbol/for/cross-realm.js | 189,273 | 1,360,137 |
+| harness/assert-throws-same-realm.js | 166,575 | 1,356,590 |
+| Array/prototype/map/create-proto-from-ctor-realm-non-array.js | 266,963 | 1,459,274 |
+
+The split of the growth by cause is not measured. Estimate: most of it is `readsGlobalNames` (the copy's global object
+answers every built-in, so the program holds every family), the rest one copy of the kernel per call site. A compile of such a program peaks at roughly 4 to 6.5 GB.
+Narrowing the held families to those the Script reads off the other realm is follow-up work.
 
 Tests: `tests/issue-8781-second-realm.test.ts`.

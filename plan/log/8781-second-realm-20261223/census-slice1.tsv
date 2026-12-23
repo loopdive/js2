@@ -18,8 +18,8 @@ built-ins/Array/prototype/splice/create-proto-from-ctor-realm-array.js	fail	[obj
 built-ins/Array/prototype/splice/create-proto-from-ctor-realm-non-array.js	pass	
 built-ins/ArrayBuffer/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/AsyncDisposableStack/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
-built-ins/AsyncFunction/proto-from-ctor-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/AsyncGeneratorFunction/proto-from-ctor-realm-prototype.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/AsyncFunction/proto-from-ctor-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/AsyncGeneratorFunction/proto-from-ctor-realm-prototype.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 built-ins/AsyncGeneratorFunction/proto-from-ctor-realm.js	compile_error	ir/from-ast: closure must have a return type annotation (<module-init>)
 built-ins/BigInt/prototype/valueOf/cross-realm.js	fail	Object(v) of a bigint: BigInt objects are not implemented
 built-ins/Boolean/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
@@ -37,20 +37,20 @@ built-ins/Error/prototype/stack/setter-cross-realm.js	pass
 built-ins/FinalizationRegistry/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/Function/call-bind-this-realm-undef.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/Function/call-bind-this-realm-value.js	fail	new with a 'prototype' that is a function, not an ordinary object
-built-ins/Function/internals/Call/class-ctor-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Function/internals/Call/class-ctor-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 built-ins/Function/internals/Construct/base-ctor-revoked-proxy-realm.js	fail	call through a value of a built-in the realm cannot call
-built-ins/Function/internals/Construct/derived-return-val-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Function/internals/Construct/derived-this-uninitialized-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Function/proto-from-ctor-realm-prototype.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Function/internals/Construct/derived-return-val-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Function/internals/Construct/derived-this-uninitialized-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Function/proto-from-ctor-realm-prototype.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 built-ins/Function/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/Function/prototype/apply/argarray-not-object-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/Function/prototype/apply/this-not-callable-realm.js	pass	
 built-ins/Function/prototype/bind/get-fn-realm-recursive.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/Function/prototype/bind/get-fn-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/Function/prototype/bind/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
-built-ins/GeneratorFunction/proto-from-ctor-realm-prototype.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/GeneratorFunction/proto-from-ctor-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Iterator/proto-from-ctor-realm.js	fail	native-realm:builtins:callVector:realm-0
+built-ins/GeneratorFunction/proto-from-ctor-realm-prototype.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/GeneratorFunction/proto-from-ctor-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Iterator/proto-from-ctor-realm.js	fail	unreachable at native-realm:builtins:callVector:realm-0
 built-ins/JSON/stringify/replacer-array-proxy-revoked-realm.js	fail	call through a value of a built-in the realm cannot call
 built-ins/JSON/stringify/value-bigint-cross-realm.js	fail	Object(v) of a bigint: BigInt objects are not implemented
 built-ins/Map/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
@@ -63,46 +63,46 @@ built-ins/NativeErrors/URIError/proto-from-ctor-realm.js	fail	new with a 'protot
 built-ins/Number/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/Object/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/Promise/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
-built-ins/Proxy/apply/arguments-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/apply/arguments-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 built-ins/Proxy/apply/null-handler-realm.js	fail	call through a value of a built-in the realm cannot call
-built-ins/Proxy/apply/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/construct/arguments-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/apply/trap-is-not-callable-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/arguments-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 built-ins/Proxy/construct/null-handler-realm.js	fail	call through a value of a built-in the realm cannot call
-built-ins/Proxy/construct/return-not-object-throws-boolean-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/construct/return-not-object-throws-null-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/construct/return-not-object-throws-number-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/construct/return-not-object-throws-string-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/construct/return-not-object-throws-symbol-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/construct/return-not-object-throws-undefined-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/construct/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/return-not-object-throws-boolean-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/return-not-object-throws-null-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/return-not-object-throws-number-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/return-not-object-throws-string-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/return-not-object-throws-symbol-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/return-not-object-throws-undefined-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/trap-is-not-callable-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 built-ins/Proxy/construct/trap-is-undefined-proto-from-cross-realm-newtarget.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/Proxy/construct/trap-is-undefined-proto-from-newtarget-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
-built-ins/Proxy/defineProperty/desc-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/defineProperty/desc-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 built-ins/Proxy/defineProperty/null-handler-realm.js	fail	call through a value of a built-in the realm cannot call
-built-ins/Proxy/defineProperty/targetdesc-configurable-desc-not-configurable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/defineProperty/targetdesc-not-compatible-descriptor-not-configurable-target-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/defineProperty/targetdesc-not-compatible-descriptor-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/defineProperty/targetdesc-undefined-not-configurable-descriptor-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/defineProperty/targetdesc-undefined-target-is-not-extensible-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/defineProperty/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/deleteProperty/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/defineProperty/targetdesc-configurable-desc-not-configurable-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/defineProperty/targetdesc-not-compatible-descriptor-not-configurable-target-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/defineProperty/targetdesc-not-compatible-descriptor-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/defineProperty/targetdesc-undefined-not-configurable-descriptor-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/defineProperty/targetdesc-undefined-target-is-not-extensible-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/defineProperty/trap-is-not-callable-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/deleteProperty/trap-is-not-callable-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 built-ins/Proxy/get-fn-realm-recursive.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/Proxy/get-fn-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
-built-ins/Proxy/get/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/getOwnPropertyDescriptor/result-type-is-not-object-nor-undefined-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/getOwnPropertyDescriptor/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/getPrototypeOf/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/has/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/isExtensible/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/get/trap-is-not-callable-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/getOwnPropertyDescriptor/result-type-is-not-object-nor-undefined-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/getOwnPropertyDescriptor/trap-is-not-callable-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/getPrototypeOf/trap-is-not-callable-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/has/trap-is-not-callable-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/isExtensible/trap-is-not-callable-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 built-ins/Proxy/ownKeys/return-not-list-object-throws-realm.js	fail	call through a value of a built-in the realm cannot call
 built-ins/Proxy/ownKeys/trap-is-not-callable-realm.js	fail	call through a value of a built-in the realm cannot call
-built-ins/Proxy/preventExtensions/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/preventExtensions/trap-is-not-callable-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 built-ins/Proxy/revocable/tco-fn-realm.js	fail	ir/from-ast: direct call to "__js2wasm_global_script_eval" has no exact AST-site plan in <module-init>__closure_12
-built-ins/Proxy/set/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-built-ins/Proxy/setPrototypeOf/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/set/trap-is-not-callable-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/setPrototypeOf/trap-is-not-callable-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 built-ins/RegExp/escape/cross-realm.js	fail	[object WebAssembly.Exception]
 built-ins/RegExp/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
-built-ins/RegExp/prototype/Symbol.split/splitter-proto-from-ctor-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/RegExp/prototype/Symbol.split/splitter-proto-from-ctor-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 built-ins/RegExp/prototype/dotAll/cross-realm.js	pass	
 built-ins/RegExp/prototype/global/cross-realm.js	pass	
 built-ins/RegExp/prototype/hasIndices/cross-realm.js	pass	
@@ -157,8 +157,8 @@ built-ins/TypedArrayConstructors/internals/Delete/BigInt/detached-buffer-realm.j
 built-ins/TypedArrayConstructors/internals/Delete/detached-buffer-realm.js	pass	
 built-ins/TypedArrayConstructors/internals/Get/BigInt/detached-buffer-realm.js	pass	
 built-ins/TypedArrayConstructors/internals/Get/detached-buffer-realm.js	pass	
-built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/detached-buffer-realm.js	fail	__realm_buffer_typed-array-internal-method-the-realm-does-not-model
-built-ins/TypedArrayConstructors/internals/GetOwnProperty/detached-buffer-realm.js	fail	__realm_buffer_typed-array-internal-method-the-realm-does-not-model
+built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/detached-buffer-realm.js	fail	unreachable at __realm_buffer_typed-array-internal-method-the-realm-does-not-model
+built-ins/TypedArrayConstructors/internals/GetOwnProperty/detached-buffer-realm.js	fail	unreachable at __realm_buffer_typed-array-internal-method-the-realm-does-not-model
 built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/detached-buffer-realm.js	pass	
 built-ins/TypedArrayConstructors/internals/HasProperty/detached-buffer-realm.js	pass	
 built-ins/TypedArrayConstructors/internals/Set/BigInt/detached-buffer-realm.js	pass	
@@ -168,22 +168,22 @@ built-ins/WeakRef/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a
 built-ins/WeakSet/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
 harness/assert-throws-same-realm.js	pass	
 harness/asyncHelpers-throwsAsync-same-realm.js	pass	
-language/eval-code/indirect/realm.js	fail	native-realm:builtins:unmodelled:realm-0
-language/expressions/async-generator/eval-body-proto-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-language/expressions/call/eval-realm-indirect.js	fail	native-realm:builtins:unmodelled:realm-0
+language/eval-code/indirect/realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+language/expressions/async-generator/eval-body-proto-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+language/expressions/call/eval-realm-indirect.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 language/expressions/class/private-getter-brand-check-multiple-evaluations-of-class-realm-function-ctor.js	fail	new with a 'prototype' that is a function, not an ordinary object
-language/expressions/class/private-getter-brand-check-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-getter-brand-check-multiple-evaluations-of-class-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 language/expressions/class/private-method-brand-check-multiple-evaluations-of-class-realm-function-ctor.js	fail	new with a 'prototype' that is a function, not an ordinary object
-language/expressions/class/private-method-brand-check-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-method-brand-check-multiple-evaluations-of-class-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 language/expressions/class/private-setter-brand-check-multiple-evaluations-of-class-realm-function-ctor.js	fail	new with a 'prototype' that is a function, not an ordinary object
-language/expressions/class/private-setter-brand-check-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-language/expressions/class/private-static-field-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-language/expressions/class/private-static-getter-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-language/expressions/class/private-static-method-brand-check-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-language/expressions/class/private-static-setter-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-language/expressions/generators/eval-body-proto-realm.js	fail	native-realm:builtins:unmodelled:realm-0
-language/expressions/new/non-ctor-err-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-setter-brand-check-multiple-evaluations-of-class-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-static-field-multiple-evaluations-of-class-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-static-getter-multiple-evaluations-of-class-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-static-method-brand-check-multiple-evaluations-of-class-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-static-setter-multiple-evaluations-of-class-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+language/expressions/generators/eval-body-proto-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
+language/expressions/new/non-ctor-err-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 language/expressions/super/realm.js	compile_error	class B has a heritage that makes a function, which no unit lifts (#8167)
 language/expressions/tagged-template/cache-realm.js	compile_error	ir/from-ast: unsupported expression kind TaggedTemplateExpression in <module-init>
-language/types/reference/get-value-prop-base-primitive-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/types/reference/get-value-prop-base-primitive-realm.js	fail	unreachable at native-realm:builtins:unmodelled:realm-0
 language/types/reference/put-value-prop-base-primitive-realm.js	fail	call through a value of a built-in the realm cannot call
