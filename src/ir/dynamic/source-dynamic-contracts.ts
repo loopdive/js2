@@ -85,6 +85,8 @@ import {
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { earlyGlobalVarReads } from "../realm/early-global-var-read.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
+import { scriptVarEntries } from "../realm-library/demand.js";
+import { libraryGlobals, ownSources, partOf, programParts } from "../realm-library/program-parts.js";
 import { globalKeyPlans } from "../realm/declared-global-keys.js";
 import { valuelessGlobalVars } from "../realm/valueless-global-vars.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
@@ -389,8 +391,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
   /** (#8718) What a source's startup plan says of the global object's keys. */
   readonly globalKeyPlan: ReturnType<typeof globalKeyPlans>;
-  /** (#7672) The entry's `var`s that repeat a global of the realm (`valuelessGlobalVars`). */
-  readonly repeatedGlobals: RepeatedGlobals;
+  /** Whether `node` is a `var` that repeats a global of the realm (#7672) or of a realm library (#8373). */
+  readonly repeatsGlobal: (node: ts.Node) => boolean;
   /** Whether the binding of `node` is a property of the global object, so it has no storage of its own. */
   readonly declaresGlobalProperty: (node: ts.Node) => boolean;
   /** An implementation is needed only if a retained lowered function actually called it. */
@@ -569,7 +571,8 @@ export function sharedFunctionOwners(
  * `startupSources` are the sources startup runs, every one but the literal dynamic-code sources (#7487). The answers
  * that need the program's only script to run first are asked over them: the script-var homes
  * (`irOwnedScriptVarHome`), the function declarations read as values, the Annex B block functions and the static
- * function values. Every other answer here reads the whole program. (#7487) `literalCode`: the program's literal
+ * function values. Every other answer here reads the whole program, (#8373) a realm library's
+ * code apart from the program's own where the two may differ (`programParts`). (#7487) `literalCode`: the program's literal
  * dynamic-code sites. A `Function` site makes a value of its source's declaration as a declaration read as a value
  * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
@@ -614,43 +617,46 @@ export function programDynamicContracts(
   const policy: LanePolicy = { ...input.policy, hostCalled };
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
   const functionObjects = createsFunctionObjects(policy);
+  // (#8373) What only the program's own code answers is asked without the realm libraries.
+  const own = ownSources(sourceFiles);
+  const ownStartup = ownSources(startupSources);
   const declarationValues = functionObjects
-    ? declarationsReadAsValues(
-        checker,
-        startupSources,
-        sourceFiles,
-        moduleExports,
-        (fn) =>
-          identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
-          !fn.asteriskToken &&
-          !hasModifier(fn, ts.SyntaxKind.AsyncKeyword) &&
-          fn.parameters.every(
-            (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
-          ),
-        exportedAsValue,
+    ? programParts(startupSources).flatMap((part) =>
+        declarationsReadAsValues(
+          checker,
+          part,
+          part === ownStartup ? own : part,
+          moduleExports,
+          (fn) =>
+            identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
+            !fn.asteriskToken &&
+            !hasModifier(fn, ts.SyntaxKind.AsyncKeyword) &&
+            fn.parameters.every(
+              (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
+            ),
+          exportedAsValue,
+        ),
       )
     : [];
-  const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];
-  const sourceGoal = planSourceGoal(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
+  const blockFunctions = functionObjects ? scriptBlockFunctions(ownStartup) : [];
+  const sourceGoal = planSourceGoal(input.entrySource ?? ownStartup[0], input.entrySourceGoal, ownStartup);
   // Every verified global eval text executes against the entry's global object. Only the
   // startup Script instantiates its properties; eval's own function activations stay separate.
   const freshStores = freshWithStoreSources(literalCode.evalCalls);
   const globalEvalSources = new Set(literalCode.evalCalls.values());
   const literalFunctions = new Set(literalCode.functionSites.values());
-  const entry = startupSources[0];
+  const entry = ownStartup[0];
   const isScript = entry !== undefined && sourceGoal(entry) === "script";
   const scriptReceiverWrites =
     isScript &&
     !globalEvalSources.size &&
     !literalCode.isolatedEvalOwners?.size &&
-    sourceFiles.every((source) => source === entry || literalFunctions.has(source));
+    own.every((source) => source === entry || literalFunctions.has(source));
   const onlyEntryAndGlobalEval =
-    !literalCode.isolatedEvalOwners?.size &&
-    sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
+    !literalCode.isolatedEvalOwners?.size && own.every((source) => source === entry || globalEvalSources.has(source));
   const ownsGlobalObject =
-    nativeDynamicLane(policy) && startupSources.length === 1 && (onlyEntryAndGlobalEval || scriptReceiverWrites);
-  const repeatedGlobals: RepeatedGlobals =
-    ownsGlobalObject && isScript ? valuelessGlobalVars(entry, sourceFiles) : new Map();
+    nativeDynamicLane(policy) && ownStartup.length === 1 && (onlyEntryAndGlobalEval || scriptReceiverWrites);
+  const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
   const conversions = programConversions(checker, sourceFiles, globals.isPristineGlobal);
@@ -661,13 +667,14 @@ export function programDynamicContracts(
   const propertyVars = ownsGlobalObject
     ? scriptVarProperties(
         checker,
-        startupSources[0]!,
-        sourceFiles,
+        ownStartup[0]!,
+        own,
         (node) => topLevelThis(node) === "script",
         globals,
         scriptReceiverWrites,
         isScript,
         evalGlobalNames,
+        libraryGlobals(sourceFiles),
       )
     : undefined;
   const facts = programFacts({
@@ -734,7 +741,13 @@ export function programDynamicContracts(
     (builtinCaller || (["array", "proxy", "json"] as const).some((family) => objects.realmFamilies.has(family))
       ? sharedFunctionFallback
       : undefined);
-  const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(startupSources, sourceGoal, sourceFiles, repeatedGlobals);
+  const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(
+    ownStartup,
+    sourceGoal,
+    own,
+    repeatedGlobals,
+    propertyVars ? [] : libraryGlobals(sourceFiles),
+  );
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
@@ -754,7 +767,7 @@ export function programDynamicContracts(
     bindingHomes: { ...provenance.bindingHomes, repeatedGlobals },
     scriptVarProperties: propertyVars,
     globalKeyPlan: globalKeyPlans(nativeDynamicLane(policy) ? startupSources : [], sourceGoal, propertyVars),
-    repeatedGlobals,
+    repeatsGlobal: (node) => repeatedGlobals.has(node) || propertyVars?.libraryVars.has(node) === true,
     declaresGlobalProperty: (node) => propertyVars?.owns(node) === true || repeatedGlobals.has(node),
     declarationValues,
     blockFunctions,
@@ -770,7 +783,7 @@ export function programDynamicContracts(
           withFallbackIsGlobalProperty: (id, outer) => {
             if (
               !((scriptReceiverWrites && id.getSourceFile() === entry) || freshStores.has(id.getSourceFile())) ||
-              startupSources.length !== 1 ||
+              ownStartup.length !== 1 ||
               excludedGlobalKey(id.text)
             )
               return false;
@@ -786,7 +799,7 @@ export function programDynamicContracts(
           staticFunctionValue: (declaration) =>
             !propertyVars?.owns(declaration) &&
             !costs.closuresBindReceivers &&
-            staticFunctionValue(checker, policy, startupSources, declaration),
+            staticFunctionValue(checker, policy, partOf(startupSources, declaration), declaration),
           closuresBindReceivers: () => costs.closuresBindReceivers,
           closuresReadArgumentsEntry: () => costs.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,
@@ -1073,18 +1086,21 @@ function landsInCarrier(
 
 /**
  * Refuses by the name of a script `var` that binds a global of the realm: (#7354 G1) a bare one the realm serves, which
- * the top level owns, or (#8718) the early read of any, which its function owns.
+ * the top level owns, or (#8718) the early read of any, which its function owns. (#8373) And a `var` of a name in
+ * `unbacked`, the libraries' globals where no script variable is a property.
  */
 function varOfRealmGlobalRefusal(
   startupSources: readonly ts.SourceFile[],
   goalOf: ReturnType<typeof planSourceGoal>,
   sources: readonly ts.SourceFile[],
   repeated: RepeatedGlobals,
+  unbacked: readonly string[],
 ): (...unit: Parameters<ReturnType<typeof earlyGlobalVarReads>>) => void {
   const scripts = startupSources.filter((source) => goalOf(source) !== "module");
   const earlyRead = earlyGlobalVarReads(scripts, sources, repeated);
+  const libraryVar = scripts.flatMap(scriptVarEntries).find(({ name }) => unbacked.includes(name.text));
   return (declaration, aborted) => {
-    const bare = declaration ? undefined : scriptVarOfRealmGlobal(sources, repeated)?.name;
+    const bare = declaration ? undefined : (scriptVarOfRealmGlobal(sources, repeated) ?? libraryVar)?.name;
     const name = bare ?? earlyRead(declaration, aborted);
     if (!name) return;
     const text = name.getText();
