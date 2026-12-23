@@ -18,6 +18,7 @@
  * files both runs measured.
  */
 import { readRows } from "./analyze.mjs";
+import { gapKind } from "./gap-kind.mjs";
 import { MECHANISMS, mechanismOf, sourceWithIncludes } from "./prepared-mechanisms.mjs";
 
 const table = (head, rows) =>
@@ -33,21 +34,11 @@ const count = (items) => {
 
 const quoted = (detail) => /"([^"]+)"|'([^']+)'/.exec(detail)?.slice(1).find(Boolean) ?? "";
 
-const normalise = (detail = "") =>
-  detail
-    .replace(/"[^"]*"|'[^']*'/g, "‹›")
-    .replace(/\((?:<module-init>|[\w$]+)\)\s*$/, "")
-    .replace(/ in [\w$<>.-]+$/, "")
-    .replace(/\b(binding|class) [\w$]+/g, "$1 ‹›")
-    .replace(/\d+/g, "N")
-    .slice(0, 110)
-    .trim();
-
 /** (#7486) The abort a trap was: a run-time abort site's or an abort body's reason, else the frame it fired in. */
 const trapReason = (row) =>
   row.abort === undefined
     ? `in ${row.trapFrame}`
-    : `${row.siteFrame === undefined ? "abort body" : "abort site"}: ${normalise(row.abort.detail)}`;
+    : `${row.siteFrame === undefined ? "abort body" : "abort site"}: ${gapKind(row.abort.detail)}`;
 
 function report(path) {
   const rows = readRows(path);
@@ -79,7 +70,7 @@ function report(path) {
   out.push(
     table(
       ["#", "first gap (normalised)", "where", "files"],
-      count(gaps.map((row) => `${normalise(row.detail)}\u0000${row.origin?.split(":")[0] ?? ""}`))
+      count(gaps.map((row) => `${gapKind(row.detail)}\u0000${row.origin?.split(":")[0] ?? ""}`))
         .slice(0, 25)
         .map(([key, n], i) => [String(i + 1), `\`${key.split("\u0000")[0]}\``, key.split("\u0000")[1], String(n)]),
     ),
