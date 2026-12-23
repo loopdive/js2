@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-22
 sprint: current
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 priority: high
 horizon: m
 feasibility: medium
@@ -90,6 +90,22 @@ name. Base: PR 8529 (9693e0d768) merged with main 4d55a254a3.
 - The later merge of PR 8529 (489f645c82) into the branch got the typecheck, the gates and the changed tests, no new
   census. That merge brought #8547, which lists the members the catalog leaves out. Five of them are this change's
   catalog rows, so they left that list. The own keys of ArrayBuffer.prototype agree with node in the test of #8547.
+
+**After the review of 2026-12-23**
+
+- A buffer the program does not make itself (`new Uint8Array(2).buffer.detached`) trapped: the family of the TypedArrays
+  brought the buffers' base, not their pinned members. Now `brought` names a family, and its base and its pinned members
+  come with it. A program pins the members its keys name where it creates an ArrayBuffer or reads a view's `buffer`
+  (`yieldsBuffer`). The tests of this neither create an ArrayBuffer nor print: `console.log` names
+  ArrayBuffer.prototype, which hid the gap.
+- `Reflect.get(buffer, "resizable")` trapped for every buffer. `computedAccess` converted the literal key at run time, so
+  the requirement analysis never saw it. Now it keeps a literal key visible, as `toPropertyKey` does.
+- `copyWithin` threw for a buffer its arguments detached although no element was left to copy. Its copy and the check of
+  `slice` now share one guard (`whereAny`).
+- Measured at ae210276ff, base PR 8529 (d6ba3b234d) merged with main 066892b20c. The 64 files pass. So do 75 files that
+  passed on e5731fa4c2: all 33 of Reflect's `get`, `set` and `deleteProperty`, all 7 of `copyWithin`, 15 of `slice`,
+  `subarray` and `set`, and 20 others. The 805 proving programs have the same output on both. A program that calls
+  `copyWithin` grows by 28 bytes.
 
 **Left for the next steps**
 
