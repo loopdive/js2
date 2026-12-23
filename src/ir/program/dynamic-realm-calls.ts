@@ -232,14 +232,16 @@ export function namedKey(b: Pick<ChainBuilders, "fresh" | "text">, name: string)
 
 /**
  * OrdinaryObjectCreate(%Object.prototype%) into `result`, then CreateDataProperty of each of `properties` in order:
- * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`.
+ * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`. (#8686) With `create-null`, an
+ * object whose properties nothing inherited joins: a property descriptor.
  */
 export function dataObject(
   b: Pick<ChainBuilders, "fresh" | "text">,
   properties: readonly (readonly [name: string, value: IrValueId])[],
   result: IrValueId,
+  create: "js.object.create-default" | "js.object.create-null" = "js.object.create-default",
 ): IrInstr[] {
-  return [realmCall("js.object.create-default", [], result), ...createDataProperties(b, result, properties)];
+  return [realmCall(create, [], result), ...createDataProperties(b, result, properties)];
 }
 
 /** CreateDataProperty(`object`, name, value) for each of `properties` in order. */

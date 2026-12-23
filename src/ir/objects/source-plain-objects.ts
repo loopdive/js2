@@ -63,6 +63,7 @@ import {
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
+import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
 import {
   OBJECT_STATIC_NAMES,
@@ -72,6 +73,7 @@ import {
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
@@ -83,6 +85,17 @@ import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 /** The realm's exec result still lacks the match indices requested by a literal's d flag. */
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
   parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
+
+/**
+ * (#8686) Whether `node` names a `stack` property: a read, a write or a query of an error's reaches Error.prototype's
+ * accessor. A variable of that name (`var stack = new DisposableStack()`) does so only in a `with`.
+ */
+const spellsErrorStack = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
+  node.text === ERROR_STACK &&
+  (ts.isStringLiteralLike(node) ||
+    ts.isShorthandPropertyAssignment(node.parent) ||
+    (isNonReferenceName(node) && !ts.isVariableDeclaration(node.parent)) ||
+    ts.findAncestor(node, ts.isWithStatement) !== undefined);
 
 /** A direct member call or definition does not take the method as a value. */
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {
@@ -113,20 +126,24 @@ const mayReplaceWithFunction = (access: ts.PropertyAccessExpression | ts.Element
  * reservation when a computed or reflective read can recover the same method.
  * Defer the decision until all files and their realm families are known.
  */
-function methodValueSurvey() {
+function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
   const reads = new Set<string>();
   const bindings = new Set<string>();
   let reflective = false;
   return {
     note(node: ts.Identifier | ts.StringLiteralLike) {
+      if (spellsErrorStack(node)) reads.add(node.text);
       const { text, parent } = node;
-      reflective ||= text === "Reflect" || text === DESCRIPTOR_READ || text === "getOwnPropertyDescriptors";
+      reflective ||= text === "Reflect" || isDescriptorRead(text);
       if (!VALUE_BUILTIN_NAMES.has(text) || isCalledOrDefinedMember(node)) return;
       if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) && parent.name === node)
         bindings.add(text);
       else reads.add(text);
     },
-    reserve(values: Set<string>, families: ReadonlySet<RealmFamily>, indirect: boolean) {
+    reserve(values: Set<string>, families: Set<RealmFamily>, indirect: boolean) {
+      // (#8686) An error whose `stack` the source names may be caught, or be the reason of a rejected promise.
+      if (reads.has(ERROR_STACK) && (families.has("promise") || sourceFiles.some(readsCatchPayload)))
+        families.add("error");
       if (indirect || reflective) for (const name of bindings) reads.add(name);
       for (const name of reads) {
         const owners = familiesOfMethodValue(name);
@@ -289,13 +306,20 @@ const foldedTagNameTest =
     return receiver !== undefined && isPristineGlobal(receiver);
   };
 
-/** (#8157) The read whose descriptor can hold an accessor's getter, on `Object` and on `Reflect`. */
+/** (#8157) The read, on `Object` and `Reflect`, whose descriptor can hold an accessor's getter. */
 const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
+/** (#8651) That read for every own key, on `Object` alone. */
+const DESCRIPTORS_READ = "getOwnPropertyDescriptors";
+const isDescriptorRead = (name: string | undefined): boolean => name === DESCRIPTOR_READ || name === DESCRIPTORS_READ;
 /** (#8725) The Object.prototype methods that answer an accessor's getter or setter itself. */
 const LOOKUP_METHODS = ["__lookupGetter__", "__lookupSetter__"];
 
+/** Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8651) to walk them. */
+const listsOwnProperties = (name: string | undefined): boolean =>
+  ownKeyListOf("Object", name) !== undefined || name === DESCRIPTORS_READ;
+
 /**
- * (#8157) Whether a node reads a property descriptor: a folded `Object.getOwnPropertyDescriptor` call, or Reflect's
+ * (#8157) Whether a node reads a property descriptor: a folded `Object.getOwnPropertyDescriptor(s)` call, or Reflect's
  * read as that member or as a value. Object's static read by name or through an escape is in `staticValues`.
  */
 function readsDescriptor(
@@ -303,7 +327,7 @@ function readsDescriptor(
   read: { readonly object?: RealmObject; readonly member?: string } | undefined,
 ): boolean {
   return (
-    objectStatic === DESCRIPTOR_READ ||
+    isDescriptorRead(objectStatic) ||
     (read?.object?.family === "reflect" && (read.member === undefined || read.member === DESCRIPTOR_READ))
   );
 }
@@ -362,7 +386,7 @@ export function programObjects(
   const builtinHeritages = new Set<HeritageConstructor>();
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
-  const methods = methodValueSurvey();
+  const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
   let globalObject = false;
   let argumentsObjects = false;
@@ -481,7 +505,8 @@ export function programObjects(
     }
     const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
     present ||= ts.isObjectLiteralExpression(node) || mayOwnPrototype(node) || objectStatic !== undefined;
-    if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
+    if (listsOwnProperties(objectStatic)) realmFamilies.add("array");
+    listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
@@ -571,7 +596,7 @@ export function programObjects(
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
-  if (escapes || [...staticValues].some((name) => ownKeyListOf("Object", name))) realmFamilies.add("array");
+  if (escapes || [...staticValues].some(listsOwnProperties)) realmFamilies.add("array");
   // Both match and search construct a RegExp when the argument has no corresponding symbol method.
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
   // RegExpBuiltinExec creates an Array for a successful exec, match or search.
@@ -595,7 +620,9 @@ export function programObjects(
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists ? { argumentLists: true as const } : {}),
     ...(listsOwnKeys ? { listsOwnKeys: true as const } : {}),
-    ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) || LOOKUP_METHODS.some((m) => prototypeMethodNames.has(m))
+    ...(readsDescriptors ||
+    [...heldStatics].some(isDescriptorRead) ||
+    LOOKUP_METHODS.some((m) => prototypeMethodNames.has(m))
       ? { readsDescriptors: true as const }
       : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
