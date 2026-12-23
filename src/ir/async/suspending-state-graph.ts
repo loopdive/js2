@@ -19,6 +19,7 @@ import {
 import {
   asVal,
   collectTerminatorUses,
+  collectUses,
   irTypeEquals,
   type IrFunction,
   type IrInstr,
@@ -128,9 +129,16 @@ class StateGraphBuilder extends TryRegionGraph {
 
   protected walk(instrs: readonly IrInstr[], tailUses: readonly IrValueId[] = []): void {
     this.emitter.buffer(instrs, tailUses);
-    for (const instr of instrs) {
+    for (const [index, instr] of instrs.entries()) {
       if (!this.current) return;
       this.step(instr, this.current);
+      // (#8591) A later write changes a pinned slot's phi in place: a read used after one takes a copy.
+      if (
+        instr.kind === "slot.read" &&
+        this.isPinned(this.resolve(instr.result!)) &&
+        outlivesWrite(instr.slotIndex, instr.result!, instrs.slice(index + 1), tailUses)
+      )
+        this.aliases.set(instr.result!, this.copyOf(instr.slotIndex, this.resolve(instr.result!)));
     }
   }
 
@@ -303,6 +311,20 @@ class StateGraphBuilder extends TryRegionGraph {
   private completion(terminator: Extract<IrTerminator, { kind: "return" | "unreachable" }>): IrAsyncTerminator {
     return terminator.kind === "return" ? this.resolution(terminator.values[0]) : refuse();
   }
+}
+
+/** Whether `value`, read from `slot`, is used in `rest` or at its end (`tailUses`) after `rest` has written the slot. */
+function outlivesWrite(
+  slot: number,
+  value: IrValueId,
+  rest: readonly IrInstr[],
+  tailUses: readonly IrValueId[],
+): boolean {
+  const write = rest.findIndex((instr) => writtenSlots([instr]).has(slot));
+  if (write < 0) return false;
+  // A plain write reads its value before it changes the slot.
+  const after = rest.slice(rest[write]!.kind === "slot.write" ? write + 1 : write);
+  return tailUses.includes(value) || after.some((instr) => collectUses(instr, { deep: true }).includes(value));
 }
 
 function isSuspendCarrier(type: IrType): boolean {

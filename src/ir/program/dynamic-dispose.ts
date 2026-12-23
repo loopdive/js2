@@ -72,12 +72,14 @@ function disposeMethodOf(b: ObjectStaticBuilders, instr: IrInstr, value: IrValue
     ];
   };
   const object = b.holds(instr, value, objects);
+  const noObject = invalid("A disposable resource must be an object, null or undefined");
   return [
     ...object.instrs,
     b.branch(
       object.cond,
-      lookup,
-      invalid("A disposable resource must be an object, null or undefined"),
+      // The legalization may know that the value is no Object (`using x = null`): no kind is left to read a method of.
+      objects.length === 0 ? noObject : lookup,
+      noObject,
       result,
       CARRIER,
     ),
@@ -133,7 +135,12 @@ function pendingThrow(b: ObjectStaticBuilders): PendingThrow {
     ];
   };
   return {
-    open: (error) => [...writeThrown(error !== undefined), ...(error === undefined ? [] : [writeSlot(value, error)])],
+    // The value is written for a normal completion too: a generator's frame joins only slots every path has written.
+    open: (error) => {
+      const none = b.fresh();
+      const written = error === undefined ? [noResources(none), writeSlot(value, none)] : [writeSlot(value, error)];
+      return [...writeThrown(error !== undefined), ...written];
+    },
     run: (step) =>
       attempt(b, "disposal", step, (error) =>
         whereThrown(

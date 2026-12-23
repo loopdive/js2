@@ -15,8 +15,10 @@ import { isResourceDeclarationList, isUsingDeclarationList } from "../../shared/
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { onPreparedDynamicLane } from "../functions/function-object-lowering.js";
-import { irDynamic, type IrValueId } from "../nodes.js";
+import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { IrUnsupportedError } from "../outcomes.js";
+
+const EXTERNREF = irVal({ kind: "externref" });
 
 /** The node whose end disposes the resources, and AddDisposableResource of a dynamic value to them. */
 export interface ResourceScope {
@@ -67,8 +69,7 @@ export function disposing<C extends DisposalContext>(
   const { builder } = cx;
   const slot = builder.declareSlot("__resources", { kind: "externref" });
   const read = (): IrValueId => builder.emitSlotReadAs(slot, irDynamic());
-  const clear = (): void =>
-    builder.emitSlotWrite(slot, builder.emitConst({ kind: "null", ty: irDynamic() }, irDynamic()));
+  const clear = (): void => builder.emitSlotWrite(slot, builder.emitConst({ kind: "null", ty: EXTERNREF }, EXTERNREF));
   const take = (): IrValueId => {
     const resources = read();
     clear();

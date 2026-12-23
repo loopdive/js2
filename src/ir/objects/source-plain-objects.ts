@@ -224,6 +224,15 @@ function readsDescriptor(
   );
 }
 
+/** Whether evaluating `node` makes a function value. */
+const makesFunction = (node: ts.Node): boolean =>
+  ts.isFunctionExpression(node) ||
+  ts.isArrowFunction(node) ||
+  ts.isAccessor(node) ||
+  isObjectLiteralMethod(node) ||
+  isFunctionLocalDeclaration(node) ||
+  isClassDefinition(node);
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -325,7 +334,8 @@ export function programObjects(
     withEnvironment ||= ts.isWithStatement(node);
     iterates ||= iteratesValue(node);
     // (#8591) A `using` declaration calls the method it reads by `Symbol.dispose`.
-    if (ts.isVariableDeclarationList(node) && isUsingDeclarationList(node)) functions = namesSymbol = true;
+    const disposes = ts.isVariableDeclarationList(node) && isUsingDeclarationList(node);
+    if (disposes) realmFamilies.add("symbol");
     iteratesString ||= iteratesStringAt(node, stringTyped);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
       const keys: ts.Node[] = [];
@@ -399,13 +409,7 @@ export function programObjects(
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
-    functions ||=
-      ts.isFunctionExpression(node) ||
-      ts.isArrowFunction(node) ||
-      ts.isAccessor(node) ||
-      isObjectLiteralMethod(node) ||
-      isFunctionLocalDeclaration(node) ||
-      isClassDefinition(node);
+    functions ||= disposes || makesFunction(node);
     iteratorKey ||=
       ts.isPropertyAccessExpression(node) &&
       node.name.text === "iterator" &&
@@ -518,7 +522,7 @@ export function programObjects(
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
-    namesSymbol,
+    namesSymbol: namesSymbol || realmFamilies.has("symbol"),
     prototypeMethodNames,
     methodValues,
     globalObject,

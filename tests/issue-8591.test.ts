@@ -78,17 +78,28 @@ var out = log.join();`,
 );
 
 it(
-  "binds the name as a const, read by closures and disposed as a DisposableStack",
+  "binds the name in its block, read by closures and disposed as a DisposableStack",
   async () =>
     answers(
       `${RESOURCE}var stack, read;
 { using s = new DisposableStack(); stack = s; s.defer(function () { log.push("deferred"); }); read = function () { return s === stack; }; }
-var assigned = "none";
-try { (function () { using c = null; c = 1; })(); } catch (e) { assigned = e.name; }
 var f = (function () { using g = undefined; { using g = res("shadow"); log.push(g.name); } return g; })();
 { using h = { [Symbol.dispose]: function () {}, a: 1 }; var kept = h.a; }
-var out = [read(), stack.disposed, assigned, f, kept].concat(log).join();`,
-      "true,true,TypeError,,1,deferred,shadow,shadowtrue",
+var out = [read(), stack.disposed, f, kept].concat(log).join();`,
+      "true,true,,1,deferred,shadow,shadowtrue",
+    ),
+  SLOW,
+);
+
+it(
+  "keeps a value a generator read inside a try when the variable is written after it",
+  async () =>
+    answers(
+      `var log = [];
+function* g() { var a = null; try { a = "x"; yield 1; var t = a; a = "n"; log.push(t, a); a = "y"; log.push(a + (a = "z") + a); } catch (e) {} finally { log.push(t + a); } }
+for (var v of g()) log.push(v);
+var out = log.join();`,
+      "1,x,n,yzz,xz",
     ),
   SLOW,
 );

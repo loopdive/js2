@@ -1,7 +1,8 @@
 ---
 id: 8591
 title: "`using` declarations on the Prepared path"
-status: in-progress
+status: done
+completed: 2026-12-22
 created: 2026-12-22
 updated: 2026-12-22
 priority: medium
@@ -57,3 +58,28 @@ declaration" (a `using` list counts as `var`), about 10 at the tail statement of
 
 `await using`, and a `using` at the top level of a module, whose statements are lowered in separate functions: both are
 refused by name.
+
+## Result
+
+58 of the 80 files of `language/statements/using` pass on 2026-12-22, 30 on main `e5731fa4c2`. 27 of them are negative
+syntax tests, which the change does not touch; of the 53 others 31 pass, 3 before.
+
+Two defects of shared code came up and are fixed here:
+
+- **A generator lost a value it had read inside a `try`.** `var t = a; a = null; use(t)` in a `try` with a `yield` used
+  the new value of `a`, since a variable the region writes lives in one phi that each write updates in place and a read
+  was only an alias of it. A read that is used after such a write now takes a copy (`suspending-state-graph.ts`,
+  `suspending-state-joins.ts`). Without it a generator's resources were lost when `throw()` ended it.
+- `eval("using x = null;")` ran. It is a SyntaxError of the Script (§14.3.1.1), which the check of literal texts knows
+  now.
+
+The 22 files left:
+
+| Files | Why |
+| --- | --- |
+| 9 | read before the declaration (TDZ), refused for `let` and `const` alike |
+| 4 | a module or a top-level `using` in one |
+| 2 | assignment to the name, refused for `const` alike |
+| 2 | a class that extends `Error` (#8167) |
+| 2 | async functions and async generators (#8333, #8459) |
+| 3 | one each: completion value of `eval`, a `Symbol.dispose` key on a generator function, `await` as a name |
