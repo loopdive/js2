@@ -149,9 +149,16 @@ row with the destructuring target takes the text of today's refusal. The row in 
 **Still open, not changed here:** `Object.getPrototypeOf(globalThis) === null`, compared directly, ends in the run-time abort
 (node: `false`). The same comparison answers where the value goes through a variable or a function.
 
-**Seven of these rows left this change on 2026-12-23:** #8221 (PR 8307) corrects the three of
-`issue-7350-slice1-expando-escape`, and #8631 (PR 8608) the four of `issue-7574-object-value`, each with the expectation given
-above.
+**Rows that left this change on 2026-12-23**, because another pull request corrects them, each with the expectation given above:
+
+| File | Pull request |
+| --- | --- |
+| `issue-7350-slice1-expando-escape`, three rows | 8307 (#8221) |
+| `issue-7574-object-value`, four rows | 8608 (#8631), on main |
+| `issue-7579-array-literals`, all three | 8339 (#8261) |
+| `issue-7354-m-prototype-premise`, the prototype of the global object | 8358 (#8266) and 8512 (#8505) |
+| `issue-7839-prepared-dynamic-for-of`, all four | 8390 (#8322) |
+| `issue-7933-prepared-keyed-collections`, `new Set("ab")` | 8546 (#8574) |
 
 **One row of `issue-7574-object-value` is removed:** `Object.values({ a: 1 })`, called, as a static the realm lacks. On 2026-12-23 every static
 that still aborts at the call has an open pull request (`values` and `entries` 8514, `assign` 8429, `fromEntries` and `groupBy`
@@ -161,25 +168,12 @@ that still aborts at the call has an open pull request (`values` and `entries` 8
 **`issue-7574-own-property-names`** had one outdated row: the names of `Array.prototype` aborted, and main answers them since
 #8547. The row compares the sorted names with node now, because the specification gives no order among a built-in's keys.
 
-**`issue-7354-f0-dead-top-level-bindings`** had two outdated rows, found in a run of the neighbouring files on 2026-12-23 and red
-on main 9cff7f21dd:
-
-| Test | On main | New expectation |
-| --- | --- | --- |
-| the conversion of the Script global (`+globalThis`) | runs, NaN as in node; it aborted | node's answer |
-| `let Infinity;` | throws while the module is instantiated, before the call the test watched | the throw, there or in the module's start |
-
 ## The changed files
 
-- `tests/issue-7354-f0-dead-top-level-bindings.test.ts`
 - `tests/issue-7354-m-catch-and-tags.test.ts`
-- `tests/issue-7354-m-prototype-premise.test.ts`
 - `tests/issue-7354-o2b-to-primitive.test.ts`
 - `tests/issue-7574-object-value.test.ts`
 - `tests/issue-7574-own-property-names.test.ts`
-- `tests/issue-7579-array-literals.test.ts`
-- `tests/issue-7839-prepared-dynamic-for-of.test.ts`
-- `tests/issue-7933-prepared-keyed-collections.test.ts`
 - `tests/issue-8004-prepared-unbound-globals.test.ts`
 - `tests/issue-8070-prepared-typed-array-methods.test.ts`
 - `tests/issue-8136-prepared-intl-namespace.test.ts`

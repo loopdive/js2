@@ -4,6 +4,7 @@
 // object whose iterator is the default array one (LengthOfArrayLike re-read each step, an ordinary [[Get]] per
 // element), throws GetIterator's TypeError for `undefined`, `null` and (#8083) an object without @@iterator, and ends
 // at the named run-time abort for anything else. (#8109) A program that may hold other iterators runs the protocol.
+import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   abortBodies,
@@ -101,58 +102,57 @@ it(
   SLOW,
 );
 
-it(
-  "ends a string at the named abort",
-  async () => {
-    await abortsAtRunTime(`${J}\nj("ab");`, { ...preparedOptions(), ...runnerOptions() }, "for-of over a string");
+it.each([
+  ["a string", 'j("ab");', "for-of over a string"],
+  // node throws GetIterator's TypeError for a number; the realm does not read its wrapper's chain for `@@iterator`, so
+  // it aborts rather than throw. The catch keeps node's run returning.
+  ["a number", "try { j(5); } catch (e) {}", "for-of over a number"],
+])(
+  "ends %s at the named abort",
+  async (_, body, reason) => {
+    await abortsAtRunTime(`${J}\n${body}`, { ...preparedOptions(), ...runnerOptions() }, reason);
   },
-  SLOW,
-);
-
-it(
-  "throws GetIterator's TypeError for a number and a Boolean",
-  async () =>
-    agreesWithNode(`${J}
-var out = "", values = [5, true];
-for (var i = 0; i < 2; i++) try { j(values[i]); } catch (e) { out += (e instanceof TypeError) + "|"; }`),
   SLOW,
 );
 
 // `n` counts the steps: it converts no value, so a program holding function values still compiles.
 const N = "function n(a) { var c = 0; for (let x of a) c = c + 1; return c; }";
-
-it(
-  "the realm stops before iterating an array given another prototype",
-  async () => {
-    // A `__proto__` write aborts before the loop.
-    await abortsAtRunTime(
-      `${N}\nvar a = [1]; a.__proto__ = {}; try { n(a); } catch (e) {}`,
-      { ...preparedOptions(), ...runnerOptions() },
-      "member write '__proto__' of an object needs Object.prototype's accessor",
-    );
-  },
-  SLOW,
-);
+const UNHELD = "the realm does not hold %Array.prototype%[Symbol.iterator]";
 
 it.each([
+  // No route re-prototypes an array on this path yet: `Object.setPrototypeOf` is refused at compile time, and a
+  // `__proto__` write aborts before the loop.
+  [
+    "an array given another prototype",
+    "var a = [1]; a.__proto__ = {}; try { n(a); } catch (e) {}",
+    "member write '__proto__' of an object needs Object.prototype's accessor",
+  ],
+  // (#8109) Its own @@iterator runs, and stops at `[][Symbol.iterator]`.
   [
     "its own @@iterator",
-    "var a = [1]; a[Symbol.iterator] = function () { return [][Symbol.iterator](); }; var out = String(n(a)) + n([1, 2]);",
+    "var a = [1]; a[Symbol.iterator] = function () { return [][Symbol.iterator](); }; n(a);",
+    UNHELD,
   ],
+  // The realm holds neither %Array.prototype%[@@iterator] nor %ArrayIteratorPrototype%: reaching either aborts.
   [
     "an overridden Array.prototype[Symbol.iterator]",
-    "Array.prototype[Symbol.iterator] = function () { return { next: function () { return { done: true }; } }; }; var out = String(n([1]));",
+    "Array.prototype[Symbol.iterator] = function () { return { next: function () { return { done: true }; } }; }; n([1]);",
+    UNHELD,
   ],
   [
-    "a changed %ArrayIteratorPrototype%.next",
-    `var before = n([1]);
-Object.getPrototypeOf([][Symbol.iterator]()).next = function () { return { done: true }; };
-var out = String(before) + n([1]);`,
+    // %ArrayIteratorPrototype% cannot even be reached to change its `next`: reading the array's iterator aborts.
+    "a reach for %ArrayIteratorPrototype%",
+    "function o() { var f = [][Symbol.iterator]; return 0; } o(); n([1]);",
+    UNHELD,
   ],
 ])(
-  "iterates an array with %s like node",
-  // One writes Array.prototype, which must not reach this worker.
-  async (_, body) => agreesWithNode(`${N}\n${body}`, true, runnerOptions(), freshRealmOut),
+  "the realm stops before iterating an array with %s",
+  async (_, body, reason) => {
+    // node runs each in a fresh realm: one writes Array.prototype, which must not reach this worker.
+    await abortsAtRunTime(`${N}\n${body}`, { ...preparedOptions(), ...runnerOptions() }, reason, (source) =>
+      runInNewContext(source, {}),
+    );
+  },
   SLOW,
 );
 

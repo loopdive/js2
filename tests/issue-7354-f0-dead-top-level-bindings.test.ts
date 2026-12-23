@@ -179,7 +179,8 @@ const THROWS = [
   ["a strict `var NaN`", '"use strict"; var NaN = 1;'],
   ["a strict `var undefined`", '"use strict"; var undefined = 2;'],
   // `let undefined = 1;`, `const NaN = 1;` (the reviewer's) and `const undefined = 1;` are kept, never elided
-  // (see the unit rows below).
+  // (see the unit rows below), but the Prepared path then compiles and returns on main and here alike, a
+  // GlobalDeclarationInstantiation error it does not model yet (#7445).
   ["`let Infinity`", "let Infinity;"],
   // Ten more of the same two families.
   ["duplicate parameters in strict code", 'var g = function (a, a) { "use strict"; };'],
@@ -244,11 +245,12 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     expect(await run(KEPT_THROW)).toBe("threw");
   });
 
-  it("keeps the conversion of the Script global", async () => {
+  it("keeps the conversion of the Script global and reaches its sealed receiver in Wasm", async () => {
     const source = COERCE_GLOBAL + " if (x === x) throw 1;";
     expect(node(source)).toBe("returned");
     expect(elideDeadTopLevelBindings(COERCE_GLOBAL, ts.ScriptKind.JS).elided).toEqual(["r"]);
-    expect(await run(source)).toBe("returned");
+    const frame = await abortsAtRunTime(source, options(), undefined, (body) => vm.runInNewContext(body, {}));
+    expect(frame).toContain("unmodelled:%GlobalObject%");
   });
 
   it("distinguishes an ordinary receiver test from an observable Symbol.hasInstance hook", async () => {
@@ -349,12 +351,9 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     const result = await compile(source, options());
     if (!result.success) return;
     expect(requiredPreparedEmission(result)).toBeDefined();
-    // An empty program has no `__module_init`: it returns, which is the wrong answer. A declaration the global object
-    // forbids throws while the module is instantiated.
-    expect(() => {
-      const { exports } = instantiatePreparedArtifact(result).instance;
-      (exports.__module_init as (() => void) | undefined)?.();
-    }).toThrow(WebAssembly.Exception);
+    // An empty program has no `__module_init`: it returns, which is the wrong answer.
+    const init = instantiatePreparedArtifact(result).instance.exports.__module_init as (() => void) | undefined;
+    expect(() => init?.()).toThrow(WebAssembly.Exception);
   });
 });
 

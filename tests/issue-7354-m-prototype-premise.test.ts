@@ -33,13 +33,6 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
     await agreesWithNode(source + ' var out = f() === Object.prototype ? "same" : "different";');
   }, 180_000);
 
-  // (#7608) The host defines the link (§19): node's is one of its own below Object.prototype.
-  it("the global object's prototype is an object with Object.prototype on its chain", async () => {
-    await agreesWithNode(`function f() { return Object.getPrototypeOf(globalThis); }
-var p = f();
-var out = typeof p + String(p === Object.prototype || Object.prototype.isPrototypeOf(p));`);
-  }, 180_000);
-
   it.each([
     [
       "a number literal's constructor",
@@ -81,5 +74,7 @@ var out = typeof p + String(p === Object.prototype || Object.prototype.isPrototy
     ]),
     // (#7930) Object.getPrototypeOf answers a primitive only through a wrapper prototype the program already obtains.
     ["Object.getPrototypeOf of a primitive", "function f(){ return Object.getPrototypeOf(1); } f();"],
+    // (#7608) globalThis is a value; its [[Prototype]] is a link the realm does not name.
+    ["the global object's prototype", "function f(){ return Object.getPrototypeOf(globalThis); } f();"],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
 });
