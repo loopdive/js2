@@ -12,7 +12,7 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 parent: 8635
-related: [8374, 8682, 8703]
+related: [8374, 8682, 8703, 8718]
 ---
 
 # The ledger starts from a compiled library
@@ -41,6 +41,9 @@ format, no encoder and no linker. Those are the second pull request.
 | `src/shared/contracts/text-digest.ts` (new) | `fnv1a64`, moved out of `src/emit/canonical-recgroup.ts`. No second hash. |
 | `src/ir/identity.ts` | The namespace of a library's texts |
 | `src/ir/prepared-program/program-consumer.ts` | Takes the prefix, hands it to the ledger |
+| `src/ir/prepared-program/program-startup-adapter.ts` (new) | The start function, moved out of the consumer: the library's is called first |
+| `src/compiler/ir-program-driver.ts` | `compileIrLibrary` gives the prefix; `runIrProgramDriver` takes one |
+| `PreparedIrProgram.wholeRuntime` and the plans that read it | The program holds all of the runtime, from closed lists, not what its sources need |
 | Producers | `program` for what belongs to one text: string constants, RegExp literals, closures, cells, generator frames, units |
 
 **Rules of a ledger on a prefix**
@@ -48,12 +51,22 @@ format, no encoder and no linker. Those are the second pull request.
 - Reserving a held key returns the library's resource after comparing the descriptor without names. Another descriptor is
   `image holds another <key>`. The same key twice fails, as without a prefix.
 - A `runtime` key the prefix lacks is `image lacks <key>`. Imports are such keys, so there are none.
-- Filling a held resource compares and drops. Another body is `image holds another body of <key>`. Twice fails.
+- Filling a held resource compares and keeps the body, because later checks of the compiler read it. Another body is
+  `image holds another body of <key>`. Twice fails. The linker leaves the held bodies out (second pull request).
 - Positions, handles and type indices of the prefix stay. So the digest is over the body with its indices. A reference to
   something of the program has an index behind the prefix and can never be equal.
 - A function reference the library declares already is not declared again.
 - Not possible in a prefix, refused by name: imports, tables, elements, memories, data segments, a canonical group of types, exports,
   a start function.
+
+**The same bodies in both.** A body is equal only if it does not depend on the program. So a library and a program on it are both
+compiled with `wholeRuntime`: dispatchers for 0 to 15 parameters, all dynamic signatures, all kernel parts. A function with
+more parameters that is called through a value changes the dispatcher and is refused by name.
+
+**A library has no start and no exports.** Its startup units are in `__library_init`, under a fixed key.
+
+**Not in this pull request.** The names a script puts on the global object are inside kernel bodies (`builtins:findOwn` and others).
+A program on a library that needs them there is refused by name. Issue 8718 makes them data.
 
 ### Acceptance
 
@@ -62,7 +75,7 @@ format, no encoder and no linker. Those are the second pull request.
   RegExp literal and without a call, one with closures, one with string and RegExp literals. Same file name as the library in one.
 - Programs without a prefix are byte-identical.
 - The time for the sample of issue 8635, marked "not validated". Median over half of the time from source: stop, tell the
-  session lead.
+  session lead. The sample has five files with `propertyHelper.js` and two with `temporalHelpers.js` (from Session H's list).
 
 Quality
 
@@ -70,3 +83,22 @@ Quality
 - No size grant for a new module.
 - Each export has a user in `src`.
 - A fresh review agent before `hold` is released.
+
+## Result
+
+Measured on 2026-12-23, on this branch at 7559a0b534 with the owner statements of the next commit.
+
+| | CPU |
+|---|---|
+| Temporal library, once | 26 to 27 s, 6,068 resources |
+| Test262 file on it, median of the sample | 8.5 s |
+| Slowest, with `propertyHelper.js` | 12.1 s |
+| For comparison: from source without helper (Session H) | 41 to 66 s, mean 50 s |
+
+"Not validated": the modules are compiled up to the seal, they do not run, and `Temporal` is not connected to them. The rule for stopping
+(median over half of the time from source) does not apply.
+
+- 176 test262 files on a small library: 110 reach the seal. In 94 of them every held body is equal, in 16 bodies differ. No file
+  lacks a runtime key. The other 66 are refused earlier, as they are without a library.
+- Of the five files with a helper two were with `temporalHelpers.js`. Both are refused before emission (a class inside a function, PR
+  8421). The two files from Session H's list are still to be added.
