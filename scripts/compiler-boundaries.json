@@ -370,6 +370,8 @@
         "src/backend/wasmgc/program/compact-record-storage.ts",
         "src/backend/wasmgc/program/compact-records.ts",
         "src/backend/wasmgc/program/record-site-access.ts",
+        "src/backend/wasmgc/program/record-site-code.ts",
+        "src/backend/wasmgc/program/record-prototype-lookup.ts",
         "src/backend/wasmgc/program/record-site-cache.ts",
         "src/backend/wasmgc/program/record-shadowing.ts",
         "src/backend/wasmgc/program/sloppy-receiver-prologue.ts",
@@ -2869,6 +2871,16 @@
     },
     {
       "path": "src/backend/wasmgc/program/record-site-access.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/record-site-code.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/record-prototype-lookup.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

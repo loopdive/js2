@@ -9,13 +9,8 @@ import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-fun
 
 const SLOW = 300_000;
 
-// A String object and three fields in a row: what a module needs before it holds compact records.
-const SEED = `function Seed(n) { this.label = "new"; this.amount = n; this.done = false; }
-if (new Seed(new String("text")).amount.length !== 4) throw "seed";`;
-
 // Three constructors with one key at two slots, one chain of three prototypes, one method at every level.
 const CLASSES = `var out = "";
-${SEED}
 function put(v) { out += String(v) + ";"; }
 function A(x, y) { this.x = x; this.y = y; }
 A.prototype.name = function () { return "A" + this.x; };
@@ -80,6 +75,29 @@ A.prototype = B.prototype;
 all(new A(1, 1)); all(next); all(new A(2, 2));
 A.prototype = old; all(new A(3, 3)); all(a);
 C.prototype = null; put(typeof mid(new C(3))); put(getX(new C(3))); put(typeof mid(c));`,
+  ],
+  [
+    "the prototype of an object, and of a prototype on the way to the holder, is exchanged",
+    `Object.setPrototypeOf(a, { name: function () { return "other"; }, mid: 1 });
+all(a); all(new A(7, 8)); all(a);
+Object.setPrototypeOf(a, A.prototype); all(a);
+function far(o) { return o.far; }
+Object.prototype.far = "root"; put(far(c)); put(far(b)); put(far(c));
+var before = deep(c); put(before === deep(c));
+Object.setPrototypeOf(B.prototype, { name: function () { return "other B"; }, deep: 3, far: "near" });
+put(deep(c)); put(deep(c)); put(far(c)); all(b); all(c); all(new B(1, 2, 3)); all(a);
+Reflect.setPrototypeOf(C.prototype, { deep: 4 }); put(deep(c)); put(deep(c)); put(typeof mid(c)); put(far(c));
+Object.setPrototypeOf(C.prototype, B.prototype); put(deep(c)); put(typeof mid(c));`,
+  ],
+  [
+    "a site fails many times, then meets objects it could remember, and changes to them",
+    `function mk(p) { function D() { this.d = 1; this.e = 2; } D.prototype = p; return new D(); }
+var holder = { far: 1 }, o = mk(mk(mk(mk(mk(holder)))));
+function far(o) { return o.far; }
+function sum(o, n) { var s = 0; for (var i = 0; i < n; i++) s += far(o); return s; }
+put(sum(o, 100)); holder.far = 2; put(sum(o, 100)); A.prototype.far = 3; put(sum(a, 5)); put(sum(o, 5));
+var s = 0; for (var i = 0; i < 100; i++) s += o.far; put(s); o = a; for (i = 0; i < 5; i++) s += o.far; put(s);
+o.far = 7; for (i = 0; i < 5; i++) s += o.far; put(s); put(sum(a, 5)); delete holder.far; put(typeof far(o)); put(sum(c, 2));`,
   ],
   [
     "a data property becomes an accessor and back, on the object and on its prototype",
@@ -247,14 +265,34 @@ var out = solo.call({ k: 1 }) + "|" + solo.self() + "|" + solo.call([]) + "|" + 
     SLOW,
   );
 
+  // What a module needs before it holds records: `new`, and a constructor in a module variable that writes two fields or
+  // more, or any initializer of three.
+  const POINT = `function P(x, y) { this.x = x; this.y = y; } P.prototype.sum = function () { return this.x + this.y; };`;
+  it.each([
+    ["a constructor of two fields", `${POINT} var p = new P(1, 2); if (p.x !== 1 || p.sum() !== 3) throw 1;`, true],
+    ["the same constructor, only called", `${POINT} var o = {}; P.call(o, 1, 2); if (o.x !== 1) throw 1;`, false],
+    ["a constructor of one field", `function E(m) { this.m = m; } var e = new E(1); if (e.m !== 1) throw 1;`, false],
+  ] as const)(
+    "compact records: %s",
+    async (_, source, holds) => {
+      const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+      const functions = watFunctionNames(result.wat!);
+      for (const name of ["__create_compact_record", "__fill_property_site"])
+        expect(functions.includes(name)).toBe(holds);
+    },
+    SLOW,
+  );
+
   it(
-    "a program without a constructor call has no site cache",
+    "a module without a site of a module variable leaves out what fills one",
     async () => {
-      const result = await compileAfterRpc(`var o = { x: 1 }; if (o.x !== 1) throw 1;`, {
-        ...runnerOptions(),
-        emitWat: true,
-      });
-      expect(watFunctionNames(result.wat!)).not.toContain("__fill_property_site");
+      const source = `(function () {
+function T(x, y, z) { this.x = x; this.y = y; this.z = z; } function get(o) { return o.y; }
+if (get(new T(1, 2, 3)) !== 2) throw 1; })();`;
+      const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+      const functions = watFunctionNames(result.wat!);
+      expect(functions).toContain("__fill_property_site");
+      expect(functions).not.toContain("__fill_owner_site");
     },
     SLOW,
   );

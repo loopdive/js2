@@ -3,13 +3,17 @@ import {
   ifEmpty,
   i32Const as n,
   localGet as get,
-  localTee as tee,
+  localSet as set,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { OBJECT_FIELD as O, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
+import {
+  maskOwnDataEntryFlags,
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+} from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { field, nullable, type RecordLayout } from "./compact-record-storage.js";
+import { ownOnPrototype } from "./record-prototype-lookup.js";
 
 /** Prototypes to search. A longer way takes the ordinary Set. */
 const LEVELS = 4;
@@ -20,35 +24,12 @@ const LEVELS = 4;
  */
 export function shadowsData(d: RecordLayout, typeIdx: number): WasmFunction<NeutralInstr> {
   const [cursor, cell] = [3, 4];
-  const no = ifEmpty([n(0), { op: "return" }]);
   const level: NeutralInstr[] = [
     get(cursor),
     field(d.object, O.proto),
-    tee(cursor),
-    { op: "object.is_null" },
-    no,
-    ...(d.stringWrapper === undefined ? [] : [get(cursor), { op: "object.is", type: d.stringWrapper } as const, no]),
-    get(cursor),
-    field(d.object, O.flags),
-    n(~flags.nullPrototype),
-    { op: "i32.and" },
-    no,
-    get(cursor),
-    { op: "object.non_null" },
-    get(1),
-    { op: "call", funcIdx: d.findOwn },
-    tee(cell),
-    { op: "object.is_null" },
-    { op: "i32.eqz" },
-    ifEmpty([
-      get(cell),
-      field(d.propEntry, PROP_ENTRY_FIELD.flags),
-      n(flags.accessor | flags.tombstone | flags.writable),
-      { op: "i32.and" },
-      n(flags.writable),
-      { op: "i32.eq" },
-      { op: "return" },
-    ]),
+    set(cursor),
+    ...ownOnPrototype(d, cursor, 1, cell),
+    ifEmpty([...maskOwnDataEntryFlags(d.propEntry, cell, true), n(flags.writable), { op: "i32.eq" }, { op: "return" }]),
   ];
   return {
     name: "__record_shadows_data",
@@ -58,6 +39,6 @@ export function shadowsData(d: RecordLayout, typeIdx: number): WasmFunction<Neut
       { name: "cursor", type: nullable(d.object) },
       { name: "cell", type: nullable(d.propEntry) },
     ],
-    body: [get(0), { op: "local.set", index: cursor }, ...Array.from({ length: LEVELS }, () => level).flat(), n(0)],
+    body: [get(0), set(cursor), ...Array.from({ length: LEVELS }, () => level).flat(), n(0)],
   };
 }

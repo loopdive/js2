@@ -18,6 +18,7 @@ import { FRESH_RECORD_VALUES, type FreshRecordInitializer } from "../../../share
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { LOOKUP_ONLY_ORDINAL } from "./compact-record-shapes.js";
+import { ordinaryLookup } from "./record-prototype-lookup.js";
 import {
   field,
   readKey,
@@ -77,7 +78,7 @@ function parentGuard(
     ];
   };
   return guardRecordPrototypes(
-    { objectType: d.object, findOwn: d.findOwn, stringWrapperType: d.stringWrapper },
+    ordinaryLookup(d),
     keys.map(({ key }) => key),
     { object, cursor: at.cursor, next: at.next, depth: at.depth },
     { map: at.map, checkAt },

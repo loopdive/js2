@@ -1301,11 +1301,13 @@ export function requireCompletedNativeRuntimeSlots(
     .filter(({ feature }) => feature === "js.object.init-function" || feature === "js.object.init-source-function")
     .map(({ token }) => tx.physicalIndex(token));
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
+  const methods = pack && hasLayoutOpportunity(pack.requirements);
+  // Beside receiver layouts a record pays only for three fields or more, which `fresh` initializes.
   const records =
-    create && fresh && set && values && initFunctions.length > 0 && prototypeKey?.kind === "global"
+    create && (fresh || !methods) && set && values && initFunctions.length > 0 && prototypeKey?.kind === "global"
       ? {
           create: tx.physicalIndex(create.token),
-          fresh: tx.physicalIndex(fresh.token),
+          fresh: fresh && tx.physicalIndex(fresh.token),
           initFunctions,
           construction,
           closure: k &&
@@ -1323,7 +1325,6 @@ export function requireCompletedNativeRuntimeSlots(
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),
         }
       : undefined;
-  const methods = pack && hasLayoutOpportunity(pack.requirements);
   const cursors = sourceObjects
     .filter(({ feature }) => cursorFeatures.has(feature))
     .map(({ token }) => tx.physicalIndex(token));
