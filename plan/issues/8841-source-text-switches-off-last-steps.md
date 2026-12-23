@@ -46,7 +46,8 @@ answer: they miss what the last steps make of the program.
 ## Result
 
 - 18 of the 19 rows pass again. The other is the row of #8483, which failed before #8327 too and is marked as such.
-- Acorn: 23 of 23 files, 2 of 2 API cases, and the module has 3,330,934 bytes; on main it has 3,437,207 (3.1% more).
+- Acorn: 23 of 23 files, 2 of 2 API cases, and the module has 3,419,238 bytes; on main 6e143a4f4e it has 3,541,709 (3.6% more).
 - Run time was not measured.
 - `tests/issue-8841.test.ts` fails when the slot has the layout of a derived constructor's bag.
 - The review found that the bags of an ASCII method and of a derived constructor share one structure. That is older: #8842.
+- `issue-7983` counts tail calls now: #8731 made one of the calls it looks for a `return_call`.
