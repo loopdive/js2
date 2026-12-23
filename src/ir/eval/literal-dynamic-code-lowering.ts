@@ -48,6 +48,8 @@ export interface LiteralDynamicCodeResolver {
         functions?: readonly { name: string; value: SourceCallableUnit }[];
       }
     | undefined;
+  /** (#8280) Global eval cannot install a function on a restricted property. */
+  literalEvalTypeError?(site: ts.CallExpression): boolean;
   /**
    * (#8134, #8141) The message of the SyntaxError this eval or `Function` site throws for its literal text, which has
    * a static one (`literal-dynamic-code.ts`); undefined when it has none.
@@ -66,6 +68,7 @@ export interface LiteralDynamicCodeHost extends FunctionValueHost {
     | "literalLocalEvalVar"
     | "literalCallerEval"
     | "literalEvalCalledInit"
+    | "literalEvalTypeError"
     | "literalSyntaxError"
     | "literalFunctionUnit"
     | "closureCodeStrictness"
@@ -94,6 +97,8 @@ export function lowerLiteralDynamicCodeSite(
   // evaluate nothing.
   const syntaxError = cx.resolver?.literalSyntaxError?.(site);
   if (syntaxError !== undefined) return throwRealmError("%SyntaxError%", syntaxError, cx.builder);
+  if (ts.isCallExpression(site) && cx.resolver?.literalEvalTypeError?.(site))
+    return throwRealmError("%TypeError%", "Cannot declare global function", cx.builder);
   const fresh = ts.isCallExpression(site) ? cx.resolver?.literalLocalEvalVar?.(site) : undefined;
   if (fresh) {
     const type = irDynamic();
