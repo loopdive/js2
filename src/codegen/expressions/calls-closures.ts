@@ -7,6 +7,7 @@
  * - compileCallablePropertyCall — call to a callable struct field
  * - tryExternClassMethodOnAny — resolve method call on any-typed receiver via extern classes
  */
+import { closureResultSlot } from "../strict-eq-stale-type.js";
 import { tryEmitDynamicToPrimitiveMethodCall } from "./to-primitive-method-call.js"; // (#6775 S5)
 import { liveResultBridge } from "./dispatch-extern-result-bridge.js";
 import { standaloneMissingStringArgRead, standaloneRefToExternBridge } from "./dispatch-extern-arg-bridge.js";
@@ -1593,7 +1594,7 @@ export function compileCallablePropertyCall(
   const sigParameters = runtimeSignatureParameters(sig);
   const sigParamCount = sigParameters.length;
   const sigRetType = ctx.checker.getReturnTypeOfSignature(sig);
-  const sigRetWasm = isVoidType(sigRetType) ? null : resolveWasmType(ctx, sigRetType);
+  const sigRetWasm = isVoidType(sigRetType) ? null : closureResultSlot(ctx, sig, resolveWasmType(ctx, sigRetType));
   const sigParamWasmTypes: ValType[] = [];
   for (let i = 0; i < sigParamCount; i++) {
     const paramType = ctx.checker.getTypeOfSymbol(sigParameters[i]!);
@@ -2182,7 +2183,7 @@ export function compileCallableElementAccessCall(
   const sig = callSigs[0]!;
   const sigParamCount = sig.parameters.length;
   const sigRetType = ctx.checker.getReturnTypeOfSignature(sig);
-  const sigRetWasm = isVoidType(sigRetType) ? null : resolveWasmType(ctx, sigRetType);
+  const sigRetWasm = isVoidType(sigRetType) ? null : closureResultSlot(ctx, sig, resolveWasmType(ctx, sigRetType));
   const sigParamWasmTypes: ValType[] = [];
   for (let i = 0; i < sigParamCount; i++) {
     const paramType = ctx.checker.getTypeOfSymbol(sig.parameters[i]!);

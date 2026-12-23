@@ -9,7 +9,6 @@
 import { builtinFailure } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { BuiltinFunctionBodyOperands } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
-  COLLECTION_FIELD,
   buildCollectionClear,
   buildCollectionCreate,
   buildCollectionEntry,
@@ -22,16 +21,17 @@ import {
   type CollectionOperands,
 } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import {
-  COLLECTION_BRAND,
-  KEYED_COLLECTIONS,
   SIZED_COLLECTIONS,
   collectionSizeGetterId,
   type KeyedCollection,
 } from "../../../shared/contracts/keyed-collections.js";
+import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
+import { COLLECTION_CARRIED } from "../../../shared/contracts/weak-holders.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import { reserveSlotCarrier } from "./native-slot-carriers.js";
 
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -52,22 +52,12 @@ export function reserveNativeRealmCollections(
   { object, vector }: { readonly object: TypeReservation; readonly vector: TypeReservation },
   sized: readonly KeyedCollection[],
 ) {
-  const shape = object.object;
-  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== COLLECTION_FIELD.keys)
-    throw new Error("native realm collections: the ordinary carrier is not extensible");
   const entries = { kind: "ref", typeIdx: vector.typeIndex } as const;
-  const carrier = tx.reserveType(key, {
-    kind: "struct",
-    name: "$RealmCollection",
-    final: true,
-    superTypeIdx: object.typeIndex,
-    fields: [
-      ...shape.fields,
-      { name: "[[Keys]]", type: entries, mutable: false },
-      { name: "[[Values]]", type: entries, mutable: false },
-      { name: "[[Size]]", type: { kind: "i32" }, mutable: true },
-    ],
-  });
+  const carrier = reserveSlotCarrier(tx, key, "$RealmCollection", object, [
+    { name: "[[Keys]]", type: entries, mutable: false },
+    { name: "[[Values]]", type: entries, mutable: false },
+    { name: "[[Size]]", type: { kind: "i32" }, mutable: true },
+  ]);
   const getters = sized.map(({ name }) => ({
     name,
     token: tx.reserveFunction(`${key}:${name}:size`, `__realm_${name}_size`, { params: [EXT], results: [EXT] }),
@@ -83,7 +73,12 @@ export function reserveNativeRealmCollections(
       for (const { name, token } of getters)
         tx.fillFunction(
           token,
-          buildCollectionSize({ collectionTypeIdx }, COLLECTION_BRAND[name], kernel.boxNumber, builtinFailure(kernel)),
+          buildCollectionSize(
+            { collectionTypeIdx, firstSlot: kernel.firstSlot },
+            REALM_BRAND[name],
+            kernel.boxNumber,
+            builtinFailure(kernel),
+          ),
         );
     },
   });
@@ -106,6 +101,7 @@ function storageOperands(
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return {
     collectionTypeIdx: tx.physicalIndex(collections),
+    firstSlot: d.firstSlot,
     objectTypeIdx: layouts.object.typeIndex,
     mapTypeIdx: layouts.propMap.typeIndex,
     vectorTypeIdx: d.vectorTypeIdx,
@@ -124,14 +120,14 @@ export const COLLECTION_STORAGE_ROWS = {
       const d = storageOperands(dependencies, tx);
       const { objects, initializer } = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
       return buildCollectionCreate(
-        KEYED_COLLECTIONS.flatMap(({ name }, selector) => {
+        COLLECTION_CARRIED.flatMap((name, selector) => {
           const prototype = objects.find(({ id }) => id === `%${name}.prototype%`);
           if (!prototype) return [];
           const held: NeutralInstr[] = [
             { op: "call", funcIdx: initializer },
             { op: "global.get", index: prototype.global },
           ];
-          return [{ selector, create: createRealmCollection(d, held, COLLECTION_BRAND[name]) }];
+          return [{ selector, create: createRealmCollection(d, held, REALM_BRAND[name]) }];
         }),
       );
     },

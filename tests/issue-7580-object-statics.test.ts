@@ -13,7 +13,6 @@ import {
   abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
-  refusal,
   runPrepared,
   runnerOptions,
 } from "./helpers/prepared-node-agreement.js";
@@ -230,7 +229,14 @@ if (!Object.isFrozen(array)) throw 2;`;
   );
   it(
     "does not freeze a partially materialized realm intrinsic",
-    () => aborts('Object.freeze(Object); var out = "";'),
+    () => aborts('Object.freeze(Array.prototype); var out = "";'),
+    SLOW,
+  );
+  it(
+    "freezes the constructor Object",
+    () =>
+      agrees(`Object.freeze(Object);
+var out = String(Object.isFrozen(Object)) + String(Object.isExtensible(Object)) + typeof Object.keys;`),
     SLOW,
   );
   it(
@@ -274,11 +280,11 @@ var out = f(1, 2);`),
     SLOW,
   );
   it(
-    "ends at the run-time abort for sort of a frozen array",
+    "throws a TypeError for sort of a frozen array and leaves it as it was",
     () =>
-      aborts(`var a = Object.freeze([2, 1]);
+      agrees(`var a = Object.freeze([2, 1]);
 var out = "";
-try { a.sort(); } catch (e) { out = String(e instanceof TypeError); }`),
+try { a.sort(); } catch (e) { out = String(e instanceof TypeError) + a[0] + a[1]; }`),
     SLOW,
   );
 });
@@ -339,15 +345,26 @@ var out = run();`,
       "written through the root's constructor, then called",
       'var C = ({}).constructor; C.defineProperty = function () { return "c"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
     ],
-    // (#7350) An expando statement on `Object` leaves it pristine: the write itself runs, and aborts.
-    [
-      "a static written with a literal key on the global",
-      'Object["defineProperty"] = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
-    ],
-    // (#7574 r2) A static's ToString is Function.prototype's, its source text, never the root's tag.
-    ["ToString of a static held as a value", "var c = Object.create;\nvar out = String(c);"],
-    ["a static held as a value concatenated", 'var c = Object.create;\nvar out = "" + c;'],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
+
+  it(
+    "calls the replacement of a static written with a literal key on the global",
+    () =>
+      agrees(
+        'Object["defineProperty"] = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
+      ),
+    SLOW,
+  );
+
+  // (#7574 r2) A static's ToString is Function.prototype's, its source text, never the root's tag. (#8631) The text has
+  // the NativeFunction form, in which node writes the name.
+  it(
+    "answers the source text of a static held as a value, also concatenated",
+    () =>
+      agrees(`var c = Object.create, native = /^function \\w*\\(\\) \\{ \\[native code\\] \\}$/;
+var out = String(native.test(String(c))) + String("" + c === String(c));`),
+    SLOW,
+  );
 
   it(
     "aborts a computed key off Object",
@@ -355,11 +372,14 @@ var out = run();`,
     SLOW,
   );
 
+  // (#8812) The catalog lists every own key of the constructor, and a written member of `Object` is an ordinary one.
   it(
-    "refuses a constant Object.hasOwn key absent from a partial constructor at compile time",
+    "answers a constant Object.hasOwn key a constructor lacks, and a static written with a literal key",
     async () => {
-      const source = 'var out = Object.hasOwn(Boolean, "foo");' + CALLS;
-      expect(await refusal(source, runnerOptions())).toContain("Boolean.foo is not reachable");
+      await agrees('var out = String(Object.hasOwn(Boolean, "foo"));');
+      await agrees(
+        'Object["defineProperty"] = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
+      );
     },
     SLOW,
   );

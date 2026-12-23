@@ -9,13 +9,15 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { REALM_BRAND, TYPED_ARRAY_ID } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, identityTest, requireBrand } from "./dynamic-builtin-methods.js";
-import { constructValue, whereSourceClosure, whereConstructor } from "./dynamic-function-operations.js";
+import { constructValue, whereConstructor } from "./dynamic-function-operations.js";
 import { requireInBounds } from "./dynamic-array-like.js";
+import { unlessBuiltinSpecies } from "./dynamic-array-species.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { readSymbolProperty, wellKnownSymbol } from "./dynamic-symbol.js";
+import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
 import { allocated, realmElementOf, fromBuffer, type Creation } from "./dynamic-typed-array-elements.js";
 import { type Arm } from "./dynamic-value-chains.js";
+import { objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 
 /**
@@ -37,8 +39,8 @@ function unlessAbstract(
   return builtinMethodChain(b, [() => identityTest(b, instr, TYPED_ARRAY_ID, ctor, abstract)], otherwise, resultType);
 }
 
-/** A length is unboxed. A subarray passes its buffer, boxed byte offset and boxed count. */
-type CreationArguments = IrValueId | readonly [IrValueId, IrValueId, IrValueId];
+/** A length is unboxed. A subarray passes its buffer, boxed byte offset and, unless it follows it, boxed count. */
+type CreationArguments = IrValueId | readonly [IrValueId, IrValueId] | readonly [IrValueId, IrValueId, IrValueId];
 function creation(b: ObjectStaticBuilders, instr: IrInstr, args: CreationArguments): Creation {
   if (typeof args !== "object") return allocated(args);
   return (element) => (r) => fromBuffer(b, instr, element, args, r);
@@ -99,27 +101,6 @@ export function typedArrayCreate(
   };
 }
 
-/**
- * `ordinary`, unless `ctor` is a function the realm made (no source closure's layout): %Array%, %Map%, %Promise% and
- * the other built-ins with a @@species answer themselves, whose construction makes no TypedArray (the TypeError), so a
- * built-in other than the TypedArray constructors is the run-time abort.
- */
-function unlessBuiltin(b: ObjectStaticBuilders, instr: IrInstr, ctor: IrValueId, ordinary: Arm): Arm {
-  const builtin: Arm = (r) => b.abort(instr, "TypedArraySpeciesCreate with a built-in constructor", r);
-  const operations = b.functionOperations;
-  const fn = operations.program.objects.functions ? whereSourceClosure(operations, ctor, ordinary, builtin) : builtin;
-  return (r) =>
-    b.splitKinds(
-      instr,
-      ctor,
-      (kind) => kind === "function",
-      fn,
-      () => ordinary,
-      r,
-      CARRIER,
-    );
-}
-
 /** Read constructor and @@species once in order, and default only for undefined
  * constructor or a nullish species. The realm holds Number element kinds only. */
 export function typedArraySpeciesCreate(
@@ -140,35 +121,34 @@ export function typedArraySpeciesCreate(
   const fromConstructor: Arm = (r) => {
     const realm = realmElementOf(b, instr, ctor);
     const other = (then: Arm) =>
-      unlessAbstract(b, instr, ctor, unlessBuiltin(b, instr, ctor, then), CARRIER, (t) => [
-        b.intrinsic(instr, "js.value.undefined", [], t),
-      ]);
-    if (!b.admitted.includes("symbol"))
+      unlessAbstract(
+        b,
+        instr,
+        ctor,
+        unlessBuiltinSpecies(b, instr, ctor, then, "TypedArraySpeciesCreate"),
+        CARRIER,
+        (t) => [b.intrinsic(instr, "js.value.undefined", [], t)],
+      );
+    if (!readsSpecies(b))
       return [...realm.instrs, b.branch(realm.found, create(realm.element), other(fallback), r, CARRIER)];
-    const [key, species, absent, checked] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+    const checked = b.fresh();
     const keep: Arm = (t) => [carried(ctor, t)];
     return [
       ...realm.instrs,
       b.branch(realm.found, keep, other(keep), checked, CARRIER),
-      ...wellKnownSymbol(b, "species", key),
-      ...readSymbolProperty(b, instr, checked, key, ["undefined", "null"], species, absent),
-      b.branch(
-        absent,
-        fallback,
+      ...readSpecies(b, instr, checked, fallback, (species) =>
         whereConstructor(b.functionOperations, instr, species, typedArrayCreate(b, instr, species, args), invalid),
-        r,
-        CARRIER,
-      ),
+      )(r),
     ];
   };
   return [
     ...read.instrs,
     read.get,
-    ...b.anyKind(instr, ["undefined", "object", "function"], ctor, valid),
+    ...b.anyKind(instr, ["undefined", ...objectKinds(b.admitted)], ctor, valid),
     b.branch(
       valid,
       (r) =>
-        b.splitKinds(
+        b.answeringProxies.splitKinds(
           instr,
           ctor,
           (kind) => kind === "undefined",

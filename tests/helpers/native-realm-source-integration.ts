@@ -48,10 +48,13 @@ export const REALM_CALL_SOURCE = `export function run(): number {
 export const REALM_NO_SOURCE = `export function run(): number { return Number({}); }`;
 export const REALM_THROW_SOURCE = `export function run(message: string): number {
   const object = { get value(): number { throw message; } };
-  return object.value;
+  return Number(object.value);
 }`;
 /** Constructed typed-IR backend control. This does not attest frontend admission of Object.create. */
-export function prepareBackendRealmProgram(): PreparedIrProgram {
+/** A program of `operations` alone: `js.object.create-null`, or a number, the selector of a `js.object.intrinsic`. */
+export function prepareBackendRealmProgram(
+  operations: readonly ("js.object.create-null" | number)[] = ["js.object.create-null"],
+): PreparedIrProgram {
   const { packet } = sourcePacket({ "./entry.ts": "export function run(): number { return 7; }" });
   const original = packet.ir.functions.find((row) => row.name === "run")!;
   const builder = new IrFunctionBuilder(
@@ -60,7 +63,12 @@ export function prepareBackendRealmProgram(): PreparedIrProgram {
     original.exported,
   );
   builder.openBlock();
-  builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], { kind: "val", val: { kind: "externref" } });
+  for (const operation of operations) {
+    const selects = typeof operation === "number";
+    const args = selects ? [builder.emitConst({ kind: "i32", value: operation }, { kind: "val", val: i32 })] : [];
+    const target = irIntrinsicFuncRef(selects ? "js.object.intrinsic" : operation);
+    builder.emitCall(target, args, { kind: "val", val: ext });
+  }
   const result = builder.emitConst({ kind: "f64", value: 7 }, { kind: "val", val: { kind: "f64" } });
   builder.terminate({ kind: "return", values: [result] });
   const fn = builder.finish();
@@ -89,7 +97,6 @@ export function realmInput(program: PreparedIrProgram, utf8Storage = false) {
   if (!input || "kind" in input || !input.valueRequirements)
     throw Error("realm string preparation: " + JSON.stringify(input));
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: input.valueRequirements.anchor,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
@@ -200,6 +207,10 @@ export function realmFixture(program: PreparedIrProgram, utf8Storage = false, di
   return { ...f, kernel };
 }
 export type RealmFixture = ReturnType<typeof realmFixture>;
+/** A library compiler for a realm that serves no library function. */
+export const noLibrary = (): never => {
+  throw new Error("the fixture serves no library function");
+};
 export function fillRealmFixture(f: RealmFixture) {
   const { tx } = f;
   tx.freezeReservations();
@@ -209,7 +220,7 @@ export function fillRealmFixture(f: RealmFixture) {
     tx.fillGlobal(f.prefix.global, [{ op: "i32.const", value: 29 }]);
   }
   fillNativeStringValueResources(tx, f.strings);
-  fillNativeRealmResources(tx, f.realm);
+  fillNativeRealmResources(tx, f.realm, noLibrary);
   if (f.invocation && f.source)
     fillNativeInvocationResources(
       tx,

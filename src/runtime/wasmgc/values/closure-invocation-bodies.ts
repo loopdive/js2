@@ -4,6 +4,7 @@ import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { CLOSURE_ARITY_FIELD_IDX } from "./closure-layouts.js";
+import { asEq } from "./prototype-receiver-bodies.js";
 import type { ClosureInvocationArityEntry, ClosureInvocationLayout } from "./closure-invocation-types.js";
 
 /**
@@ -396,12 +397,6 @@ export function buildPublishArgcBody(state: Omit<ClosureArgumentState, "extrasAr
   ];
 }
 
-const asEq = (local: number): NeutralInstr[] => [
-  { op: "local.get", index: local },
-  { op: "value.to_object" },
-  { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
-];
-
 /** (#7844) The new.target protocol's globals: the record of [[Construct]]'s callee, and the realm's `undefined`. */
 export interface NewTargetState {
   readonly constructCallee: number;
@@ -412,9 +407,9 @@ export interface NewTargetState {
 /** (#7844) [[Construct]]'s half of the new.target protocol: record the callee and its effective newTarget. */
 export function buildPublishConstructBody(state: NewTargetState): NeutralInstr[] {
   return [
-    ...asEq(1),
+    ...asEq({ op: "local.get", index: 1 }),
     { op: "global.set", index: state.constructTarget },
-    ...asEq(0),
+    ...asEq({ op: "local.get", index: 0 }),
     { op: "global.set", index: state.constructCallee },
   ];
 }
@@ -427,7 +422,7 @@ export function buildPublishConstructBody(state: NewTargetState): NeutralInstr[]
 export function buildTakeNewTargetBody(state: NewTargetState): NeutralInstr[] {
   return [
     { op: "global.get", index: state.constructCallee },
-    ...asEq(0),
+    ...asEq({ op: "local.get", index: 0 }),
     { op: "object.same" },
     { op: "object.null", type: COMPARABLE_OBJECT },
     { op: "global.set", index: state.constructCallee },

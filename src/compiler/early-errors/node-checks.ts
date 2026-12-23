@@ -5,7 +5,9 @@
 // dispatch over node kinds that delegates to the per-concern rule modules.
 // Extracted verbatim — the only changes are threading an EarlyErrorContext and
 // importing the shared predicate / rule helpers, so behaviour is identical.
+import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { ts, forEachChild } from "../../ts-api.js";
+import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
 import { registerRequiredSyntaxChecks } from "./required-syntax.js";
 import {
@@ -34,6 +36,7 @@ import {
   isInsideMethod,
   isInsideAnyFunction,
   isInsideNestedFunction,
+  isPropertyKeyName,
   isInvalidAssignmentTarget,
   isStatementPosition,
   isStrictMode,
@@ -482,22 +485,10 @@ on([ts.SyntaxKind.LabeledStatement], (ctx, node) => {
 // Check private name (#x) used outside its declaring class
 on([ts.SyntaxKind.PrivateIdentifier], (ctx, node) => {
   if (ts.isPrivateIdentifier(node)) {
-    // A PrivateIdentifier is only valid as a MemberExpression private reference
-    // (`this.#x`, `#x in obj`) or a class-member name. It cannot appear as a
-    // property key in a destructuring pattern — `const { #x: v } = o` /
-    // `({ #x: v } = o)` — because `ObjectBindingPattern` / `ObjectAssignmentPattern`
-    // property names are `PropertyName`, which does not include PrivateIdentifier.
-    // This is an early SyntaxError regardless of whether `#x` is declared in an
-    // enclosing class (so it must be checked before the enclosing-class rule).
-    if (ts.isBindingElement(node.parent) && node.parent.propertyName === node) {
-      ctx.addError(node, `Private field '${node.text}' is not allowed in a destructuring pattern`);
-    } else if (
-      (ts.isPropertyAssignment(node.parent) || ts.isShorthandPropertyAssignment(node.parent)) &&
-      node.parent.name === node &&
-      ts.isObjectLiteralExpression(node.parent.parent) &&
-      isAssignmentPatternContext(node.parent.parent)
-    ) {
-      ctx.addError(node, `Private field '${node.text}' is not allowed in a destructuring pattern`);
+    // It cannot be a property key, as in the pattern `const { #x: v } = o`, nor an operand of anything but `in`, declared
+    // or not (so this comes before the enclosing-class rule).
+    if (!isPrivateNamePosition(node)) {
+      ctx.addError(node, `Private name '${node.text}' is only valid after a '.', before 'in' and as a class member`);
     } else if (!isInsideClassWithPrivateName(node, node.escapedText as string)) {
       ctx.addError(node, `Private field '${node.text}' must be declared in an enclosing class`);
     }
@@ -620,7 +611,7 @@ on([ts.SyntaxKind.ForInStatement], (ctx, node) => {
   if (ts.isForInStatement(node)) {
     const init = node.initializer;
     if (ts.isVariableDeclarationList(init)) {
-      const isLexical = (init.flags & ts.NodeFlags.Let) !== 0 || (init.flags & ts.NodeFlags.Const) !== 0;
+      const isLexical = !isVarDeclarationList(init);
       // ES spec: 'using' declarations are not allowed in for-in (only for-of)
       const isUsing = (init.flags & ts.NodeFlags.Using) !== 0;
       if (isUsing) {
@@ -664,8 +655,7 @@ on([ts.SyntaxKind.ForOfStatement], (ctx, node) => {
   if (ts.isForOfStatement(node)) {
     const init = node.initializer;
     if (ts.isVariableDeclarationList(init)) {
-      const isLexical = (init.flags & ts.NodeFlags.Let) !== 0 || (init.flags & ts.NodeFlags.Const) !== 0;
-      const isUsing = (init.flags & ts.NodeFlags.Using) !== 0;
+      const isLexical = !isVarDeclarationList(init);
       // Both var and lexical: no initializers allowed
       for (const decl of init.declarations) {
         if (decl.initializer) {
@@ -685,22 +675,6 @@ on([ts.SyntaxKind.ForOfStatement], (ctx, node) => {
         }
         for (const name of dupes) {
           ctx.addError(node, `Duplicate binding '${name}' in for-of declaration`);
-        }
-      }
-      // ES spec: BoundNames of using ForDeclaration may not contain "let"
-      if (isUsing) {
-        for (const decl of init.declarations) {
-          if (ts.isIdentifier(decl.name) && decl.name.text === "let") {
-            ctx.addError(decl.name, "Using declarations may not bind 'let'");
-          }
-        }
-        // ES spec: BoundNames of using must not conflict with body var declarations
-        const boundNames = new Set<string>();
-        for (const decl of init.declarations) {
-          if (ts.isIdentifier(decl.name)) boundNames.add(decl.name.text);
-        }
-        if (boundNames.size > 0 && ts.isBlock(node.statement)) {
-          collectVarDeclaredNamesInBlock(ctx, node.statement, boundNames);
         }
       }
     }
@@ -842,19 +816,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
     // Skip if this is the yield/await *expression* (keyword usage, not identifier)
     const parent = node.parent;
     if (parent && !ts.isYieldExpression(parent) && !ts.isAwaitExpression(parent)) {
-      // Skip if this is a property name in a member expression or declaration
-      const isPropertyName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node) ||
-          (ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isSetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isEnumMember(parent) && parent.name === node) ||
-          (ts.isPropertySignature(parent) && parent.name === node) ||
-          (ts.isMethodSignature(parent) && parent.name === node));
-      if (!isPropertyName) {
+      if (!isPropertyKeyName(node)) {
         if (node.text === "await" && isInsideAsyncFunction(node)) {
           ctx.addError(node, "'await' is not allowed as an identifier in an async function");
         }
@@ -874,16 +836,6 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
     if (STRICT_RESERVED_WORDS.has(node.text)) {
       // Skip property names — they're fine in strict mode
       const parent = node.parent;
-      const isPropertyName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node) ||
-          (ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isSetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertySignature(parent) && parent.name === node) ||
-          (ts.isMethodSignature(parent) && parent.name === node));
       // Also skip if used as a label name (label: statement)
       const isLabel = parent && ts.isLabeledStatement(parent) && parent.label === node;
       // Skip break/continue target labels
@@ -891,7 +843,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
         parent &&
         ((ts.isBreakStatement(parent) && parent.label === node) ||
           (ts.isContinueStatement(parent) && parent.label === node));
-      if (!isPropertyName && !isLabel && !isBreakContinueTarget) {
+      if (!isPropertyKeyName(node) && !isLabel && !isBreakContinueTarget) {
         // Flag when used as a binding name (variable, parameter, function name)
         // or as a shorthand property (IdentifierReference context)
         const isBinding =
@@ -993,8 +945,7 @@ on(
       if (paramNames.size > 0) {
         for (const stmt of node.body.statements) {
           if (ts.isVariableStatement(stmt)) {
-            const flags = stmt.declarationList.flags;
-            if ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) {
+            if (!isVarDeclarationList(stmt.declarationList)) {
               for (const decl of stmt.declarationList.declarations) {
                 if (ts.isIdentifier(decl.name) && paramNames.has(decl.name.text)) {
                   ctx.addError(
@@ -1021,10 +972,7 @@ on([ts.SyntaxKind.LabeledStatement], (ctx, node) => {
     // label: let x; or label: const x;
     if (ts.isVariableStatement(stmt)) {
       const flags = stmt.declarationList.flags;
-      if (
-        ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) &&
-        !isAsiLetExpressionStatement(ctx.sourceFile, stmt, flags)
-      ) {
+      if (!isVarDeclarationList(stmt.declarationList) && !isAsiLetExpressionStatement(ctx.sourceFile, stmt, flags)) {
         ctx.addError(node, "Lexical declaration (let/const) cannot appear in a labeled statement");
       }
     }
@@ -1035,13 +983,13 @@ on([ts.SyntaxKind.LabeledStatement], (ctx, node) => {
   }
 });
 
-// ── let/const in single-statement positions ──────────────────────
+// ── let/const/using in single-statement positions ──────────────────────
 // ES spec: LetOrConst is not allowed in the Statement position of
 // if, else, while, do-while, for bodies.
 on([ts.SyntaxKind.VariableStatement], (ctx, node) => {
   if (ts.isVariableStatement(node)) {
     const flags = node.declarationList.flags;
-    if ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) {
+    if (!isVarDeclarationList(node.declarationList)) {
       const parent = node.parent;
       if (parent && isStatementPosition(parent, node) && !isAsiLetExpressionStatement(ctx.sourceFile, node, flags)) {
         ctx.addError(node, "Lexical declaration cannot appear in a single-statement context");
@@ -1080,7 +1028,7 @@ on([ts.SyntaxKind.VariableDeclaration], (ctx, node) => {
   if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "let") {
     const declList = node.parent;
     if (ts.isVariableDeclarationList(declList)) {
-      if ((declList.flags & ts.NodeFlags.Let) !== 0 || (declList.flags & ts.NodeFlags.Const) !== 0) {
+      if (!isVarDeclarationList(declList)) {
         ctx.addError(node.name, "'let' is disallowed as a lexically bound name");
       }
     }
@@ -1093,7 +1041,7 @@ on([ts.SyntaxKind.ForStatement, ts.SyntaxKind.ForInStatement, ts.SyntaxKind.ForO
   if (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)) {
     const init = ts.isForStatement(node) ? node.initializer : node.initializer;
     if (init && ts.isVariableDeclarationList(init)) {
-      const isLexical = (init.flags & ts.NodeFlags.Let) !== 0 || (init.flags & ts.NodeFlags.Const) !== 0;
+      const isLexical = !isVarDeclarationList(init);
       if (isLexical) {
         const lexNames = new Set<string>();
         for (const decl of init.declarations) {
@@ -1408,6 +1356,12 @@ on([ts.SyntaxKind.ObjectLiteralExpression], (ctx, node) => {
   }
 });
 
+// (#8364) No MethodDefinition is an async accessor (§15.4): TypeScript parses `async get x() {}` as a getter with the
+// modifier. `async get() {}` is the async method `get`.
+on([ts.SyntaxKind.GetAccessor, ts.SyntaxKind.SetAccessor], (ctx, node) => {
+  if (ts.isAccessor(node) && hasAsyncModifier(node)) ctx.addError(node, "An accessor may not be async");
+});
+
 // ── Getter with parameters ─────────────────────────────────────
 // ES spec: A getter must have exactly zero parameters.
 on([ts.SyntaxKind.GetAccessor], (ctx, node) => {
@@ -1417,9 +1371,9 @@ on([ts.SyntaxKind.GetAccessor], (ctx, node) => {
 });
 
 // ── Setter with wrong param count ──────────────────────────────
-// ES spec: A setter must have exactly one parameter.
+// ES spec: A setter must have exactly one parameter, which is a FormalParameter: no rest parameter (#8383).
 on([ts.SyntaxKind.SetAccessor], (ctx, node) => {
-  if (ts.isSetAccessorDeclaration(node) && node.parameters.length !== 1) {
+  if (ts.isSetAccessorDeclaration(node) && (node.parameters.length !== 1 || node.parameters[0]!.dotDotDotToken)) {
     ctx.addError(node, "Setter must have exactly one formal parameter");
   }
 });
@@ -1512,8 +1466,7 @@ on([ts.SyntaxKind.CatchClause], (ctx, node) => {
     if (node.block && catchNames.size > 0) {
       for (const stmt of node.block.statements) {
         if (ts.isVariableStatement(stmt)) {
-          const flags = stmt.declarationList.flags;
-          if ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) {
+          if (!isVarDeclarationList(stmt.declarationList)) {
             for (const decl of stmt.declarationList.declarations) {
               if (ts.isIdentifier(decl.name) && catchNames.has(decl.name.text)) {
                 ctx.addError(decl.name, `Cannot redeclare catch variable '${decl.name.text}' with lexical declaration`);
@@ -1777,18 +1730,8 @@ on([ts.SyntaxKind.YieldExpression], (ctx, node) => {
 // 1214 is downgraded for sloppy-mode compat, so check explicitly.
 on([ts.SyntaxKind.Identifier], (ctx, node) => {
   if (ts.isIdentifier(node) && node.text === "yield") {
-    if (isInsideClassStaticBlock(node) && !isInsideGeneratorFunction(node)) {
-      const parent = node.parent;
-      // Skip property names (obj.yield, { yield: x })
-      const isPropertyName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node));
-      if (!isPropertyName) {
-        ctx.addError(node, "'yield' is not allowed in class static initialization blocks");
-      }
+    if (isInsideClassStaticBlock(node) && !isInsideGeneratorFunction(node) && !isPropertyKeyName(node)) {
+      ctx.addError(node, "'yield' is not allowed in class static initialization blocks");
     }
   }
 });
@@ -1911,18 +1854,8 @@ on([ts.SyntaxKind.CallExpression], (ctx, node) => {
 // nested within a ClassStaticBlock and StringValue of Identifier is "await".
 on([ts.SyntaxKind.Identifier], (ctx, node) => {
   if (ts.isIdentifier(node) && node.text === "await") {
-    if (isInsideClassStaticBlock(node) && !isInsideAsyncFunction(node)) {
-      const parent = node.parent;
-      // Skip property names
-      const isPropertyName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node));
-      if (!isPropertyName) {
-        ctx.addError(node, "'await' is not allowed as an identifier in a class static initializer block");
-      }
+    if (isInsideClassStaticBlock(node) && !isInsideAsyncFunction(node) && !isPropertyKeyName(node)) {
+      ctx.addError(node, "'await' is not allowed as an identifier in a class static initializer block");
     }
   }
 });
@@ -2241,9 +2174,6 @@ on([ts.SyntaxKind.VariableStatement], (ctx, node) => {
     if (parent && (ts.isCaseClause(parent) || ts.isDefaultClause(parent))) {
       ctx.addError(node, "Using declarations cannot appear directly in switch case/default statement lists");
     }
-    if (parent && isStatementPosition(parent, node)) {
-      ctx.addError(node, "Using declarations cannot appear in a single-statement context");
-    }
     if (ts.isSourceFile(parent) && !ts.isExternalModule(parent)) {
       const isAwaitUsing = (node.declarationList.flags & ts.NodeFlags.AwaitUsing) === ts.NodeFlags.AwaitUsing;
       ctx.addError(
@@ -2253,16 +2183,21 @@ on([ts.SyntaxKind.VariableStatement], (ctx, node) => {
           : "'using' declarations are not allowed at the top level of scripts",
       );
     }
-    // ── 'using' binding restrictions ──────────────────────────────
-    // ES spec: UsingDeclaration only allows BindingIdentifier, not patterns.
-    // `using {} = x` and `using [] = x` are SyntaxErrors.
-    // Each binding must also have an initializer (using is always IsConstantDeclaration).
-    for (const decl of node.declarationList.declarations) {
-      if (!ts.isIdentifier(decl.name)) {
-        ctx.addError(decl.name, "Using declarations require a binding identifier, not a destructuring pattern");
-      } else if (!decl.initializer) {
-        ctx.addError(decl, "Using declarations require an initializer");
-      }
+  }
+});
+
+// ── 'using' binding restrictions, of a statement and of a loop head ──
+// ES spec: UsingDeclaration only allows BindingIdentifier, not patterns.
+// `using {} = x` and `using [] = x` are SyntaxErrors.
+// Each binding must also have an initializer (using is always IsConstantDeclaration), which a for-of head has none of.
+on([ts.SyntaxKind.VariableDeclarationList], (ctx, node) => {
+  if (!ts.isVariableDeclarationList(node) || !isResourceDeclarationList(node)) return;
+  const bindsElements = ts.isForOfStatement(node.parent) || ts.isForInStatement(node.parent);
+  for (const decl of node.declarations) {
+    if (!ts.isIdentifier(decl.name)) {
+      ctx.addError(decl.name, "Using declarations require a binding identifier, not a destructuring pattern");
+    } else if (!decl.initializer && !bindsElements) {
+      ctx.addError(decl, "Using declarations require an initializer");
     }
   }
 });

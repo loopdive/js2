@@ -30,6 +30,10 @@ export interface Block<Op extends "block" | "loop", I> {
   blockType: BlockType;
   body: I[];
 }
+/** (#8531) `ofProgram`: a loop of the compiled program, not of a runtime body. Its passes may be many and allocate much. */
+export interface Loop<I> extends Block<"loop", I> {
+  ofProgram?: true;
+}
 export interface Conditional<I> {
   op: "if";
   blockType: BlockType;
@@ -44,7 +48,7 @@ export interface TryTable<I> {
 }
 export type NestedInstr =
   | Block<"block", NeutralInstr>
-  | Block<"loop", NeutralInstr>
+  | Loop<NeutralInstr>
   | Conditional<NeutralInstr>
   | TryTable<NeutralInstr>;
 
@@ -73,6 +77,8 @@ export interface SequenceScan {
 export const ANY_OBJECT = -18;
 export const COMPARABLE_OBJECT = -19;
 export const SMALL_INTEGER = -20;
+/** The type of no object: its `object.null` is the absent object of a field of any record or sequence type. */
+export const NO_OBJECT = -15;
 
 export type ObjectOperation =
   // A record has named fields; `field` is the position in its declaration.
@@ -112,7 +118,9 @@ export type ObjectOperation =
   /** A function as a value. `type` is its declared signature. */
   | { op: "function.null" }
   | { op: "function.value"; function: FuncHandle }
-  | { op: "function.call"; type: TypeHandle };
+  | { op: "function.call"; type: TypeHandle }
+  /** (#8731) `function.call` that gives up its caller's frame, as `return_call` does. */
+  | { op: "function.tail_call"; type: TypeHandle };
 
 export type NeutralInstr = PlainInstr | NestedInstr | ObjectOperation;
 /** What the IR lowering writes: neutral operations, and backend instructions where no neutral operation exists yet. */
@@ -120,7 +128,7 @@ export type LoweredInstr =
   | Instr
   | ObjectOperation
   | Block<"block", LoweredInstr>
-  | Block<"loop", LoweredInstr>
+  | Loop<LoweredInstr>
   | Conditional<LoweredInstr>
   | TryTable<LoweredInstr>;
 

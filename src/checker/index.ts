@@ -9,11 +9,15 @@ import {
   type ProjectModuleResolutions,
 } from "./multi-file-paths.js";
 import { getDefaultEnvironment } from "../env.js";
+import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
+import { bindRequireResultsAsVariables } from "./ordinary-require.js";
+import { programTypeChecker } from "./program-type-checker.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
+import { parseUserSource } from "./parse-user-source.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
 // This module no longer probes `typeof window` / `typeof process` directly
@@ -53,9 +57,9 @@ export function preloadLibFiles(files: Record<string, string>): void {
       }
     }
   }
-  // #2528 — both composites (DOM and DOM-free) are derived from the bundled
-  // sub-libs, so invalidate both when preloading replaces any sub-lib.
-  for (const composite of ["lib.d.ts", "lib.no-dom.d.ts"]) {
+  // #2528 — the composites are derived from the bundled sub-libs, so
+  // invalidate each when preloading replaces any sub-lib.
+  for (const composite of [DOM_LIB_NAME, DOM_FREE_LIB_NAME, HOSTLESS_LIB_NAME]) {
     Reflect.deleteProperty(LIB_FILES, composite);
     for (const key of Array.from(LIB_SOURCE_FILES.keys())) {
       if (key.startsWith(`${composite}:`)) {
@@ -186,6 +190,7 @@ const TS_LIB_NAMES = new Set([
  */
 const DOM_LIB_NAME = "lib.d.ts";
 const DOM_FREE_LIB_NAME = "lib.no-dom.d.ts";
+const HOSTLESS_LIB_NAME = "lib.no-host.d.ts";
 
 /**
  * The ES base sub-libs shared by BOTH the web (DOM) and node (DOM-free)
@@ -272,13 +277,19 @@ const ES_BASE_LIB_NAMES = [
   "lib.esnext.disposable.d.ts",
 ];
 
+/** The `console` of a standalone realm (`native-realm-catalog.ts`). */
+const REALM_CONSOLE_DTS = `interface Console {
+${CONSOLE_METHODS.map((method) => `  ${method}(...data: any[]): void;`).join("\n")}
+}
+declare var console: Console;`;
+
 function getLibSource(name: string): string | undefined {
   if (name in LIB_FILES) return LIB_FILES[name];
 
   // Composite lib.d.ts: concatenate all needed lib files directly.
   //
-  // #2528 — there are TWO composites that share the ES base sub-libs and differ
-  // only in whether `lib.dom.d.ts` is appended:
+  // #2528 — there are three composites that share the ES base sub-libs and differ
+  // only in what is appended:
   //   - `lib.d.ts` (DOM_LIB_NAME)   → ES base + DOM (the historical default;
   //                                   web/browser ambient surface — `window`,
   //                                   `document`, … in scope).
@@ -286,17 +297,15 @@ function getLibSource(name: string): string | undefined {
   //     (DOM_FREE_LIB_NAME)           ambient surface — DOM-only globals are NOT
   //                                   in scope, so `window.stop` in a node host
   //                                   is a clear type error).
-  // The two are distinct cache keys / default-lib names so a single process can
-  // compile both web and node programs without cross-contamination.
-  if (name === DOM_LIB_NAME || name === DOM_FREE_LIB_NAME) {
-    const withDom = name === DOM_LIB_NAME;
-    const libNames = [
-      ...ES_BASE_LIB_NAMES,
-      // DOM (decorators loaded via /// <reference> in lib.es5.d.ts).
-      // Dropped for the DOM-free (node) composite.
-      ...(withDom ? ["lib.dom.d.ts"] : []),
-    ];
-    const parts = libNames.map((n) => getLibSource(n) ?? "");
+  //   - `lib.no-host.d.ts`          → ES base and `console`, the one host object a
+  //     (HOSTLESS_LIB_NAME)           standalone realm has (#8467).
+  // They are distinct cache keys / default-lib names so a single process can
+  // compile programs of each kind without cross-contamination.
+  if (name === DOM_LIB_NAME || name === DOM_FREE_LIB_NAME || name === HOSTLESS_LIB_NAME) {
+    const parts = ES_BASE_LIB_NAMES.map((n) => getLibSource(n) ?? "");
+    // DOM (decorators loaded via /// <reference> in lib.es5.d.ts).
+    if (name === DOM_LIB_NAME) parts.push(getLibSource("lib.dom.d.ts") ?? "");
+    if (name === HOSTLESS_LIB_NAME) parts.push(REALM_CONSOLE_DTS);
     const content = parts.join("\n");
     LIB_FILES[name] = content;
     return content;
@@ -331,6 +340,7 @@ function getLibSource(name: string): string | undefined {
  */
 export function getUserSemanticDiagnostics(program: ts.Program): ts.Diagnostic[] {
   const out: ts.Diagnostic[] = [];
+  programTypeChecker(program); // before the first check, which asks the same checker
   for (const sf of program.getSourceFiles()) {
     if (program.isSourceFileDefaultLibrary(sf) || isKnownLibName(sf.fileName)) continue;
     out.push(...program.getSemanticDiagnostics(sf));
@@ -401,13 +411,16 @@ export interface AnalyzeOptions {
    *                       without @types/node. (Real `@types/node`/Deno-lib
    *                       loading is a later #2698 slice; `deno` currently routes
    *                       through the same node-emulation/no-DOM surface.)
+   *   - `"none"`        → (#8467) the surface of a realm without a host: ECMAScript's
+   *                       globals and `console`. A DOM name (`name`, `closed`,
+   *                       `status`) then has only the program's own declaration.
    *
    * `undefined` (unset) preserves today's behaviour exactly: the DOM composite
    * is loaded and `emulateNode` is driven solely by its own option. This keeps
    * the common (web/test262) path byte-neutral. See `buildNodeEnvDtsForSource`
    * + the `emulateNode ||= platform ∈ {node,deno}` composition in #2645/#2736.
    */
-  platform?: "web" | "node" | "deno";
+  platform?: "web" | "node" | "deno" | "none";
   /**
    * (#743) Source text of the entry's sibling `.d.ts` declaration file, added
    * to the Program as an extra root under the synthetic name
@@ -462,6 +475,19 @@ export interface AnalyzeOptions {
    * Only consumed by `analyzeMultiSource`.
    */
   jsDocIsComment?: boolean;
+  /**
+   * (#8573) No CommonJS loader exists: a variable bound to `require("…")` is a variable, not an import alias.
+   *
+   * Only consumed by `analyzeMultiSource`.
+   */
+  requireIsOrdinary?: boolean;
+  /**
+   * Every source is a Module (§16.2), even one that imports and exports nothing: its top level is strict, its
+   * bindings are its own, and `await` is a keyword there, so `await /1/` awaits a regular expression.
+   *
+   * Only consumed by `analyzeMultiSource`.
+   */
+  moduleGoal?: boolean;
 }
 
 /**
@@ -484,7 +510,8 @@ function resolveEmulateNode(analyzeOptions?: AnalyzeOptions): boolean {
  * host → the historical DOM composite (byte-neutral). `--target node`/`deno`
  * drops the DOM ambient surface; `--target web` keeps it explicitly.
  */
-function defaultLibNameForPlatform(analyzeOptions?: AnalyzeOptions): string {
+export function defaultLibNameForPlatform(analyzeOptions?: AnalyzeOptions): string {
+  if (analyzeOptions?.platform === "none") return HOSTLESS_LIB_NAME;
   return analyzeOptions?.platform === "node" || analyzeOptions?.platform === "deno" ? DOM_FREE_LIB_NAME : DOM_LIB_NAME;
 }
 
@@ -1028,7 +1055,7 @@ export function analyzeSource(source: string, fileName = "input.ts", analyzeOpti
   const compilerHost: ts.CompilerHost = {
     getSourceFile(name, languageVersion) {
       if (name === fileName) {
-        return ts.createSourceFile(name, source, languageVersion, true, scriptKind);
+        return parseUserSource(name, source, languageVersion, true, scriptKind);
       }
       if (injectNodeEnv && name === NODE_ENV_DTS_NAME) {
         return ts.createSourceFile(name, nodeEnvDtsCombined, languageVersion, true, ts.ScriptKind.TS);
@@ -1099,7 +1126,7 @@ export function analyzeSource(source: string, fileName = "input.ts", analyzeOpti
 
   return {
     sourceFile: program.getSourceFile(fileName)!,
-    checker: traceTs5Checker(program.getTypeChecker()),
+    checker: traceTs5Checker(programTypeChecker(program)),
     program,
     diagnostics,
     syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],
@@ -1164,7 +1191,7 @@ export function analyzeMultiSource(
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
-        return ts.createSourceFile(name, userContent, languageVersion, true, multiFileScriptKind(name));
+        return parseUserSource(name, userContent, languageVersion, true, multiFileScriptKind(name));
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;
@@ -1204,6 +1231,7 @@ export function analyzeMultiSource(
     noEmit: true,
     // Enable JSX parsing when any input file is .tsx/.jsx (#1531).
     ...(hasJsxFile ? { jsx: ts.JsxEmit.ReactJSX } : {}),
+    ...(analyzeOptions?.moduleGoal ? { moduleDetection: ts.ModuleDetectionKind.Force } : {}),
   };
   if (analyzeOptions?.allowJs) {
     compilerOptions.allowJs = true;
@@ -1213,6 +1241,8 @@ export function analyzeMultiSource(
   const program = ts.createProgram(rootNames, compilerOptions, compilerHost);
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();
+  // The program's files, not the root names: TypeScript leaves a `.js` root out without `allowJs` (#8717).
+  if (analyzeOptions?.requireIsOrdinary) program.getSourceFiles().forEach(bindRequireResultsAsVariables);
   const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
     ? ([] as ts.Diagnostic[])
     : getUserSemanticDiagnostics(program);
@@ -1276,7 +1306,7 @@ export function analyzeMultiSource(
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,
-    checker: traceTs5Checker(program.getTypeChecker()),
+    checker: traceTs5Checker(programTypeChecker(program)),
     program,
     diagnostics,
     syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],
@@ -1419,7 +1449,7 @@ export function analyzeFiles(entryPath: string, analyzeOptions?: AnalyzeOptions)
   }
 
   const program = ts.createProgram([resolvedEntry], compilerOptions);
-  const checker = traceTs5Checker(program.getTypeChecker());
+  const checker = traceTs5Checker(programTypeChecker(program));
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();
   const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics

@@ -17,12 +17,18 @@
  *   `=== undefined`, `typeof` or a copy;
  * - a missing element inherits nothing (`arrayPrototypesArePristine`).
  *
+ * An array may take its numbers from another one (`a.push(b[0] * 2)`), a local or a function result between them, and
+ * the other way round. So each question here asks for what is no number, and is answered in one fixpoint with what
+ * carries the dynamic value: such a cycle holds numbers unless something else enters it.
+ *
  * Fail-closed: a use this module does not model keeps the realm array.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
 import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { isCondition } from "../analysis/i32-slots.js";
+import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
+import { suspends } from "../analysis/loop-counter.js";
 import {
   isEqualityOperator,
   isNumberCompoundAssignOperator,
@@ -35,6 +41,7 @@ import {
 } from "../arrays/array-element-inference.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
+import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import { inPlaceCall } from "../functions/in-place-callback.js";
 import { arrayPrototypesArePristine } from "../realm/pristine-prototypes.js";
@@ -57,6 +64,8 @@ export interface SourceNumberVectors {
    * parameter of a callback put in place.
    */
   readonly readsNumber: (node: ts.Expression) => boolean;
+  /** The same out of an array that is a number vector if it is proven to be one. */
+  readonly mayReadNumber: (node: ts.Expression) => boolean;
   /** The value is a number, perhaps one computed from numbers out of a number vector. */
   readonly isNumber: (value: ts.Expression) => boolean;
   /** Every value the local ever holds is such a number. */
@@ -74,24 +83,18 @@ export interface SourceNumberVectors {
 export interface NumberVectorProgram extends Pick<NumberSources, "carries" | "otherWrites"> {
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
+  /** The fixpoint `carries` is answered by. */
+  readonly solved: FixpointQuestions;
   /** A `var` that may be read before its declaration stores into it. */
   readonly isHoisted: (declaration: ts.VariableDeclaration) => boolean;
 }
 
 type VectorFunction = Parameters<typeof inferEmptyArrayElementTypes>[0];
 
-/**
- * The groups proven together, each because one before it reads its elements as numbers (`a[i] * b[j]`), and the locals
- * between them. All are assumed to hold numbers while every store into them is checked, so one failure fails the first.
- */
-interface Proof {
-  readonly groups: Set<VectorGroup>;
-  readonly locals: Set<ts.VariableDeclaration>;
-}
-
 const NO_NUMBER_VECTORS: SourceNumberVectors = {
   isVector: () => false,
   readsNumber: () => false,
+  mayReadNumber: () => false,
   isNumber: () => false,
   onlyHoldsNumbers: () => false,
   hasElement: () => false,
@@ -103,31 +106,34 @@ const NO_NUMBER_VECTORS: SourceNumberVectors = {
 /** Without a `program` (a lane without the dynamic carrier) there is none. */
 export function sourceNumberVectors(program: NumberVectorProgram | undefined): SourceNumberVectors {
   if (program === undefined) return NO_NUMBER_VECTORS;
-  const { sourceFiles, oracle, carries, otherWrites, isHoisted } = program;
+  const { sourceFiles, oracle, solved, carries, otherWrites, isHoisted } = program;
   const inferences = new Map<VectorFunction, EmptyArrayElementInference>();
   const owners = new Map<VectorGroup, VectorFunction>();
-  const answers = new Map<VectorGroup, boolean>();
-  const proofs: Proof[] = [];
 
   const inferenceOf = (fn: VectorFunction): EmptyArrayElementInference => {
     let inference = inferences.get(fn);
     if (!inference) inferences.set(fn, (inference = inferEmptyArrayElementTypes(fn, oracle, undefined, PROVEN_USES)));
     return inference;
   };
-  /** (#8537) The function whose code `node` is: a callback put in place is code of the function around it. */
+  /**
+   * (#8537) The function whose names `node` uses: a callback that could be put in place is read with the function around
+   * it. If it is not put in place after all, `holdsOther` finds that its code uses the group from outside.
+   */
   const homeOf = (node: ts.Node): VectorFunction | undefined => {
     const fn = enclosingFunction(node) as VectorFunction | undefined;
     const place = fn && inPlaceCall(fn);
     const group = place && groupOf(place.receiver);
-    return group && answers.get(group) !== false ? owners.get(group) : fn;
+    return group ? owners.get(group) : fn;
   };
   const groupOf = (expression: ts.Expression): VectorGroup | undefined => {
     const node = skipOuterExpressions(expression);
     if (!ts.isIdentifier(node) && !ts.isArrayLiteralExpression(node) && !ts.isCallExpression(node)) return undefined;
     const fn = homeOf(node);
-    const group = fn?.body && inferenceOf(fn).resultForExpression(node);
+    // The inference reads a function. A frame that keeps its locals over a `yield` or an `await` has no vector slot.
+    if (!fn?.body || ts.isClassStaticBlockDeclaration(fn) || suspends(fn)) return undefined;
+    const group = inferenceOf(fn).resultForExpression(node);
     if (group?.kind !== "resolved" || group.elementKind !== "number") return undefined;
-    owners.set(group, fn!);
+    owners.set(group, fn);
     return group;
   };
   const bodyOf = (group: VectorGroup): ts.Node => owners.get(group)!.body!;
@@ -139,83 +145,47 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     ts.isIdentifier(declaration.name) &&
     enclosingFunctionBody(declaration) !== undefined &&
     !isHoisted(declaration);
-  // The program's fact, asked by the first proof.
-  let pristine: boolean | "asked" | undefined;
-  const prototypesArePristine = (): boolean => {
-    if (pristine === undefined) {
-      pristine = "asked";
-      pristine = arrayPrototypesArePristine(sourceFiles, isTypedNumber);
-    }
-    return pristine === true;
-  };
-
   const isVector = (expression: ts.Expression): boolean => {
-    // Whether a callback around the vector is code of this function has to be known before its own proof.
-    if (proofs.length === 0) isInPlace(enclosingFunction(expression));
     const group = groupOf(expression);
-    if (group === undefined) return false;
-    if (!answers.has(group)) {
-      // `carries` asks while the answer is open, and memoises what it makes of it. It is told "a realm array", which
-      // boxes the values computed from the group: so that is the answer.
-      const open = pristine === "asked" || proofs.some(({ groups }) => groups.has(group));
-      if (open || !prove(() => holdsNumbers(expression))) answers.set(group, false);
-    }
-    return answers.get(group)!;
+    return group !== undefined && !holdsOther(group);
   };
   const isInPlace = (fn: ts.Node | undefined): boolean => {
     const place = fn && inPlaceCall(fn);
     return place !== undefined && isVector(place.receiver);
-  };
-  /** Whether `claim` holds with every group it assumes to hold numbers. All of them are then answered. */
-  const prove = (claim: () => boolean): boolean => {
-    if (!prototypesArePristine()) return false;
-    const proof: Proof = { groups: new Set(), locals: new Set() };
-    // The inference finds the uses in every callback that could be put in place. In one that is not, `groupOf` is
-    // another function's answer.
-    const failsIn =
-      (group: VectorGroup) =>
-      (node: ts.Node): boolean =>
-        (ts.isExpression(node) &&
-          inferenceOf(owners.get(group)!).resultForExpression(node) === group &&
-          !(groupOf(node) === group && (isDeclaredName(node) ? isInitializedLocal(node.parent) : isProvenUse(node)))) ||
-        forEachChild(node, failsIn(group)) === true;
-    proofs.push(proof);
-    let proven = claim();
-    // Checking a group may add another; the set's iteration reaches it.
-    for (const group of proof.groups) proven &&= !failsIn(group)(bodyOf(group));
-    proofs.pop();
-    proven &&= [...proof.groups].every((group) => answers.get(group) !== false);
-    if (proven) for (const group of proof.groups) answers.set(group, true);
-    return proven;
-  };
-
-  /** `prove`, asked once per node: a value in a long sum is asked about once for every operand. */
-  const proveOnce = (proven: Map<ts.Node, boolean>, node: ts.Node, claim: () => boolean): boolean => {
-    if (!proven.has(node)) proven.set(node, prove(claim));
-    return proven.get(node)!;
-  };
-
-  const holdsNumbers = (vector: ts.Expression): boolean => {
-    const group = groupOf(vector);
-    if (group === undefined) return false;
-    if (!answers.has(group)) proofs.at(-1)!.groups.add(group);
-    return answers.get(group) ?? true;
   };
   const { isTypedNumber, isNumber, onlyHoldsNumbers } = provenNumbers({
     oracle,
     carries,
     otherWrites,
     isInitializedLocal,
-    holdsNumbers,
+    holdsNumbers: isVector,
     isNumberCall: (call) => isNumberCall(call),
     isNumberParameter: (name) => isNumberParameter(name),
-    assumedLocals: () => proofs.at(-1)!.locals,
+    solved,
+  });
+  const mayInheritElements = solved(
+    (files: readonly ts.SourceFile[]) => !arrayPrototypesArePristine(files, isTypedNumber),
+  );
+  const holdsOther = solved((group: VectorGroup): boolean => {
+    const owner = owners.get(group)!;
+    // The inference takes every callback that could be put in place for code of the function around it. The use in one
+    // that is not is a capture.
+    const isOwnCode = (node: ts.Node): boolean => {
+      const fn = enclosingFunction(node);
+      return groupOf(node as ts.Expression) === group && (fn === owner || isInPlace(fn));
+    };
+    const failsIn = (node: ts.Node): boolean =>
+      (ts.isExpression(node) &&
+        inferenceOf(owner).resultForExpression(node) === group &&
+        !(isOwnCode(node) && (isDeclaredName(node) ? isInitializedLocal(node.parent) : isProvenUse(node)))) ||
+      forEachChild(node, failsIn) === true;
+    return mayInheritElements(sourceFiles) || failsIn(bodyOf(group));
   });
 
   const { isProvenCall, argumentOf, isNumberCall, isNumberParameter, answeredTo, isDiscarded } = vectorMethodCalls({
     oracle,
     groupOf,
-    holdsNumbers,
+    holdsNumbers: isVector,
     isGapless,
     isNumber,
     isConsumedAsNumber: (call) => isConsumedAsNumber(call),
@@ -225,8 +195,10 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const isProvenUse = (use: ts.Expression): boolean => {
     if (ts.isArrayLiteralExpression(use)) return use.elements.length === 0 && initializesName(use);
     const made = vectorMethodCall(use);
-    if (made && !holdsNumbers(made.receiver)) return false;
+    if (made && !isVector(made.receiver)) return false;
     const member = use.parent;
+    // `a?.[0]`, and `a.push?.(1)`: from-ast lowers a chain over dynamic values.
+    if (ts.isOptionalChain(member) || ts.isOptionalChain(member.parent)) return false;
     if (ts.isElementAccessExpression(member) && member.expression === use) return isProvenElement(member);
     if (!ts.isPropertyAccessExpression(member) || member.expression !== use)
       return initializesName(use) || (made !== undefined && isDiscarded(use));
@@ -240,7 +212,8 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     return ts.isVariableDeclaration(user) && isInitializedLocal(user) && otherWrites(user.name)?.length === 0;
   };
   const isProvenElement = (element: ts.ElementAccessExpression): boolean => {
-    if (!isNumber(element.argumentExpression)) return false;
+    // `[a[0] = 5] = v`: the `=` gives the target a default, and the pattern stores what it reads.
+    if (isAssignedByPatternOrForOfHead(element) || !isNumber(element.argumentExpression)) return false;
     const user = element.parent;
     if (ts.isBinaryExpression(user) && user.left === element && isAssignmentOperatorKind(user.operatorToken.kind))
       return (
@@ -279,10 +252,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     // The assignment's own value is still the element.
     if (operator === ts.SyntaxKind.EqualsToken)
       return (
-        user.right === value &&
-        isDiscarded(user) &&
-        ts.isElementAccessExpression(other) &&
-        holdsNumbers(other.expression)
+        user.right === value && isDiscarded(user) && ts.isElementAccessExpression(other) && isVector(other.expression)
       );
     if (isNumberCompoundAssignOperator(operator)) return user.right === value && isNumber(other);
     // Two missing elements are equal; two NaN are not.
@@ -302,15 +272,28 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const numberLocals = new Map<ts.Node, boolean>();
   const isNumberOnce = (value: ts.Expression): boolean => proveOnce(numbers, value, () => isNumber(value));
   const completes = (code: ts.Node): boolean => completesNormally({ oracle, isVector, isNumber: isNumberOnce }, code);
+  /** `node` reads a number out of an array `isArray` accepts: `answers` says it of the call of a method. */
+  const reads =
+    (isArray: (receiver: ts.Expression) => boolean, answers: (call: ts.CallExpression) => boolean) =>
+    (expression: ts.Expression): boolean => {
+      const node = skipOuterExpressions(expression);
+      if (ts.isCallExpression(node)) {
+        const called = vectorMethodCall(node);
+        return called !== undefined && isArray(called.receiver) && answers(node);
+      }
+      if (ts.isIdentifier(node)) {
+        const owner = parameterOwner(oracle, node);
+        const place = owner && inPlaceCall(owner);
+        return place !== undefined && isArray(place.receiver);
+      }
+      return isMemberRead(node) && isArray(node.expression);
+    };
+  const mayAnswerNumber = (call: ts.CallExpression): boolean =>
+    ["number", "element"].includes(vectorMethodCall(call)!.method.result);
   return {
     isVector,
-    readsNumber: (expression) => {
-      const node = skipOuterExpressions(expression);
-      if (ts.isCallExpression(node))
-        return isVectorCall(node) && proveOnce(numberCalls, node, () => isNumberCall(node));
-      if (ts.isIdentifier(node)) return isInPlace(parameterOwner(oracle, node));
-      return isMemberRead(node) && isVector(node.expression);
-    },
+    readsNumber: reads(isVector, (call) => proveOnce(numberCalls, call, () => isNumberCall(call))),
+    mayReadNumber: reads((receiver) => groupOf(receiver) !== undefined, mayAnswerNumber),
     isInPlace,
     readsBoolean: (node) => isVectorCall(node) && vectorMethodCall(node)!.method.result === "boolean",
     isNumber: isNumberOnce,

@@ -194,6 +194,8 @@ describe("#7354 X — throw and catch with the Prepared dynamic value", () => {
   // arm and update this list. (#7354 Ty) The catch binding enters the carrier without the box arm's `carrierKindOf`, so
   // this list is also what keeps `TYPEOF_KIND` (the `typeof` answers of the admitted kinds) complete.
   it.each([
+    // (#8266) "a typed Boolean throw" left this table: it throws its boundary box, a Boolean of the dynamic value
+    // (tests/issue-8266-primitive-receivers.test.ts).
     // (#7579) "a vector store" left this table: an array literal is the realm's array, whose store throws no null.
     [
       "a call through a dynamic value in a program without a function value (always a TypeError)",
@@ -248,7 +250,9 @@ describe("#7354 X — throw and catch with the Prepared dynamic value", () => {
   it("checks a dependency's lexical initialization before an exported function reads it", async () => {
     const compiled = await compileMulti(
       {
-        "leaf.mjs": "export const marker = 17;",
+        // The leaf runs first and calls back into the entry while `marker` is uninitialized.
+        "leaf.mjs":
+          'import {read} from "./entry.ts"; let early = 0; try { early = read(); } catch (e) { early = 16; } export const marker = early + 1;',
         "entry.ts": 'import {marker} from "./leaf.mjs"; export function read():number { return marker; }',
       },
       "entry.ts",
@@ -258,7 +262,8 @@ describe("#7354 X — throw and catch with the Prepared dynamic value", () => {
     expect(requiredPreparedAbortBodies(compiled)).toEqual([]);
     const exports = instantiatePreparedArtifact(compiled).instance.exports;
     const read = exports.read as () => number;
-    expect(read).toThrow(WebAssembly.Exception);
+    // (#8016) Before start-up the module is closed to the host; the check itself throws inside start-up.
+    expect(read).toThrow("unreachable");
     (exports.__module_init as () => void)();
     expect(read()).toBe(17);
   });

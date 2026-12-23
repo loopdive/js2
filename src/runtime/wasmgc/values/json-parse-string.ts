@@ -3,6 +3,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { JsonParseBindings } from "./json-parse-bodies.js";
 import { JSON_PARSE_ERRORS, literalEscape } from "./json-parse-errors.js";
+import { hexDigitValue } from "./string-number-grammar.js";
 const i32: ValType = { kind: "i32" };
 const S_P = 0; // anyref
 const S_PS = 1; // ref $JsonP
@@ -48,57 +49,17 @@ function stringCursor(b: JsonParseBindings) {
     { op: "i32.ge_s" },
     { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
     ...sLoadC,
-    // §25.5.1 HexDigit strictness: c must be 0-9 (48-57), A-F (65-70) or a-f
-    // (97-102). A non-hex byte (e.g. the `"` in a short `\u005"` escape, or the
-    // `X` in `\u0X50`) is a SyntaxError — the old code silently treated ANY
-    // byte as a digit, accepting invalid escapes (15.12.1.1-g5-2 / g5-3).
-    { op: "local.get", index: S_C },
-    { op: "i32.const", value: 48 },
-    { op: "i32.ge_s" },
-    { op: "local.get", index: S_C },
-    { op: "i32.const", value: 57 },
-    { op: "i32.le_s" },
-    { op: "i32.and" },
-    { op: "local.get", index: S_C },
-    { op: "i32.const", value: 65 },
-    { op: "i32.ge_s" },
-    { op: "local.get", index: S_C },
-    { op: "i32.const", value: 70 },
-    { op: "i32.le_s" },
-    { op: "i32.and" },
-    { op: "i32.or" },
-    { op: "local.get", index: S_C },
-    { op: "i32.const", value: 97 },
-    { op: "i32.ge_s" },
-    { op: "local.get", index: S_C },
-    { op: "i32.const", value: 102 },
-    { op: "i32.le_s" },
-    { op: "i32.and" },
-    { op: "i32.or" },
-    { op: "i32.eqz" },
+    // §25.5.1 HexDigit strictness: a non-hex code unit (the `"` in a short `\u005"` escape, the `X` in `\u0X50`) is a
+    // SyntaxError (15.12.1.1-g5-2 / g5-3). S_C is the classifier's scratch, then the digit.
+    ...hexDigitValue([{ op: "local.get", index: S_C }], S_C),
+    { op: "local.tee", index: S_C },
+    { op: "i32.const", value: 0 },
+    { op: "i32.lt_s" },
     { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.unicode) },
     { op: "local.get", index: S_HEX },
     { op: "i32.const", value: 4 },
     { op: "i32.shl" },
     { op: "local.get", index: S_C },
-    { op: "i32.const", value: 58 },
-    { op: "i32.lt_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: i32 },
-      then: [{ op: "local.get", index: S_C }, { op: "i32.const", value: 48 }, { op: "i32.sub" }],
-      else: [
-        { op: "local.get", index: S_C },
-        { op: "i32.const", value: 97 },
-        { op: "i32.ge_s" },
-        {
-          op: "if",
-          blockType: { kind: "val", type: i32 },
-          then: [{ op: "local.get", index: S_C }, { op: "i32.const", value: 87 }, { op: "i32.sub" }],
-          else: [{ op: "local.get", index: S_C }, { op: "i32.const", value: 55 }, { op: "i32.sub" }],
-        },
-      ],
-    },
     { op: "i32.add" },
     { op: "local.set", index: S_HEX },
     ...sAdvance,

@@ -41,12 +41,12 @@ const STRICT_INDEX: Match = {
   matches: (b, instr, object, index, element, found) => {
     const present = b.fresh();
     return [
-      hasIndex(object, index, present),
+      ...hasIndex(b, object, index, present),
       b.branch(
         present,
         (s) => {
           const value = b.fresh();
-          return [getIndex(object, index, value), b.intrinsic(instr, "js.value.strict_eq", [value, element], s)];
+          return [...getIndex(b, object, index, value), b.intrinsic(instr, "js.value.strict_eq", [value, element], s)];
         },
         (s) => [booleanConst(false, s)],
         found,
@@ -78,7 +78,7 @@ const SAME_VALUE_ZERO: Match = {
   matches: (b, instr, object, index, element, found) => {
     const [value, equal, same] = Array.from({ length: 3 }, b.fresh);
     return [
-      getIndex(object, index, value),
+      ...getIndex(b, object, index, value),
       b.intrinsic(instr, "js.value.strict_eq", [value, element], equal),
       realmCall("js.object.same-value", [value, element], same),
       booleanOf("i32.or", equal, same, found),

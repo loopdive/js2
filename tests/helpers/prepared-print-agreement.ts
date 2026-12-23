@@ -26,7 +26,7 @@ async function nodeLines(body: string): Promise<string[]> {
 }
 
 /** The lines the Prepared program of `body` prints on `backend`; its initializer drains the jobs. */
-async function preparedLines(body: string, backend: Backend): Promise<string[]> {
+export async function preparedLines(body: string, backend: Backend = "wasmgc"): Promise<string[]> {
   const result = await compileAfterRpc(PRINT + body, { ...runnerOptions(), ...laneOptions(backend) });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const exports = instantiatePreparedArtifact(result).instance.exports;
@@ -36,9 +36,26 @@ async function preparedLines(body: string, backend: Backend): Promise<string[]> 
   return lines;
 }
 
+/** `body` prints `lines` on the Prepared path: node's, or those of a program node may not parse or answers otherwise. */
+export const prints = async (body: string, lines: readonly string[]): Promise<void> =>
+  expect(await preparedLines(body)).toEqual(lines);
+
 /** `body` prints more than one line, and the same lines in node and on the Prepared path of each of `backends`. */
 export async function printsAsNode(body: string, backends: readonly Backend[] = ["wasmgc"]): Promise<void> {
   const expected = await nodeLines(body);
   expect(expected.length).toBeGreaterThan(1);
   for (const backend of backends) expect(await preparedLines(body, backend), backend).toEqual(expected);
 }
+
+/**
+ * A program's prelude: `ticks(n)` numbers `n` microtasks and `on` prints a promise's result with the number it falls in,
+ * so a missing or an extra await changes the output.
+ */
+export const TICKS = `var tick = 0;
+function ticks(n) { if (n) Promise.resolve().then(function () { tick++; ticks(n - 1); }); }
+function on(name, promise) {
+  promise.then(
+    function (r) { print(tick + " " + name + " " + (typeof r === "object" ? r.value + ":" + r.done : r)); },
+    function (e) { print(tick + " " + name + " threw " + (e && e.name ? e.name : e)); });
+}
+`;

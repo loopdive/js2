@@ -17,6 +17,7 @@ const SOURCE_KIND_AUTHORITY: Readonly<Record<IrSourceKind, true>> = {
   entry: true,
   source: true,
   library: true,
+  "realm-library": true,
   synthetic: true,
 };
 const SOURCE_KINDS: ReadonlySet<string> = new Set(Object.keys(SOURCE_KIND_AUTHORITY));
@@ -36,6 +37,8 @@ const UNIT_KIND_AUTHORITY: Readonly<Record<IrUnitKind, true>> = {
   "class-instance-field-initializer": true,
   "class-static-field-initializer": true,
   "class-static-block": true,
+  "class-instance-initializer": true,
+  "class-static-initializer": true,
   "object-method": true,
   "object-getter": true,
   "object-setter": true,

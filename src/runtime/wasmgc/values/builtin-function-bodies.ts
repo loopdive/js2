@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { LocalDef, FuncHandle } from "../../../wasm/model/instructions.js";
+import type { LocalDef, FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
 import {
   BFN_ID_FIELD_IDX,
   CLOSURE_ARITY_FIELD_IDX,
   CLOSURE_BAG_FIELD_IDX,
-  DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD,
   CLOSURE_FUNC_FIELD_IDX,
 } from "./closure-layouts.js";
 import {
@@ -14,10 +13,16 @@ import {
   BUILTIN_FUNCTION_PROTOTYPE_FIELD,
   BUILTIN_FUNCTION_INITIAL_NAME_FIELD,
 } from "./builtin-function-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  asOrdinaryObject,
+  markObjectFlag,
+  testBrand,
+} from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
+import { REALM_BRAND, realmMethodId } from "../../contracts/native-realm-catalog.js";
 import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from "./realm-family-bodies.js";
+import { TABLE_WALK_LOCALS, tableWalkFrom, type GlobalObjectOperands } from "./global-key-bodies.js";
 
 export interface BuiltinFunctionEntryOperands {
   readonly id: string;
@@ -61,12 +66,17 @@ export interface BuiltinFunctionBodyOperands extends Pick<
   readonly rootTypeIdx: number;
   readonly realmTypeIdx: number;
   readonly objectTypeIdx: number;
+  /** (#8480) The index of the first private slot of the ordinary object's subtypes. */
+  readonly firstSlot: number;
   readonly vectorTypeIdx: number;
   readonly vectorArrayTypeIdx: number;
+  /** (#8718) Where the realm holds the global object. */
+  readonly globalObject?: GlobalObjectOperands;
   readonly realm: number;
   readonly objectPrototype: number;
   readonly state: number;
   readonly undefinedGlobal: number;
+  readonly boxedBooleanTypeIdx: TypeHandle;
   readonly initializer: FuncHandle;
   readonly match: FuncHandle;
   readonly callVector: FuncHandle;
@@ -89,6 +99,8 @@ export interface BuiltinFunctionBodyOperands extends Pick<
    * dispatcher `(receiver, callee, …args)`.
    */
   readonly accessorCalls?: readonly [FuncHandle, FuncHandle];
+  /** (#8602) The realm's proxy carrier, where it holds proxies: a proxy can be an accessor half. */
+  readonly proxyTypeIdx?: number;
   /**
    * (#8038, #8130) Where the realm holds generator functions: the global of their [[Prototype]],
    * %GeneratorFunction.prototype% ({@link sourceClosurePrototype}).
@@ -113,6 +125,7 @@ const get = (index: number): PlainInstr => ({ op: "local.get", index });
 const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 export const BUILTIN_REALM_INITIALIZED = 2;
+const OBJECT_VALUE_OF_ID = realmMethodId("Object.prototype", "valueOf");
 
 /** Reentry and a previous initialization failure must still go through the initializer. */
 export function ensureBuiltinRealm(d: Pick<BuiltinFunctionBodyOperands, "state" | "initializer">): NeutralInstr[] {
@@ -132,6 +145,16 @@ export function readBuiltinRealmGlobal(
 }
 export function builtinUndefined(d: Pick<BuiltinFunctionBodyOperands, "undefinedGlobal">): NeutralInstr[] {
   return [global(d.undefinedGlobal), { op: "value.from_object" }];
+}
+/** ToObject of parameter 0 where it is an ordinary object; any other value is the run-time abort. */
+function ordinaryObjectItself(d: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">): NeutralInstr[] {
+  return [
+    get(0),
+    { op: "value.to_object" },
+    { op: "object.is", type: d.objectTypeIdx },
+    { op: "if", blockType: { kind: "empty" }, then: [get(0), { op: "return" }] },
+    { op: "unreachable" },
+  ];
 }
 /** Throw the error `create` builds from `message` (an externref string) on the kernel's exception tag. */
 export function builtinThrow(
@@ -166,14 +189,8 @@ export function isGeneratorFunction(
   d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx" | "objectTypeIdx">,
   closure: readonly NeutralInstr[],
 ): NeutralInstr[] {
-  return [
-    ...closure,
-    ...closureBag(d),
-    { op: "object.as", type: d.objectTypeIdx },
-    flagsOf(d),
-    { op: "i32.const", value: REALM_BRAND.generatorFunction },
-    { op: "i32.and" },
-  ];
+  const bagFlags = [...closure, ...closureBag(d), { op: "object.as", type: d.objectTypeIdx } as const, flagsOf(d)];
+  return testBrand(bagFlags, REALM_BRAND.generatorFunction);
 }
 /**
  * (#7354 C) The [[Prototype]] of the source closure `closure` leaves, fixed at its creation: the realm's
@@ -183,7 +200,7 @@ export function isGeneratorFunction(
 export function sourceClosurePrototype(
   d: Pick<
     BuiltinFunctionBodyOperands,
-    "rootTypeIdx" | "objectTypeIdx" | "entries" | "generatorFunctionPrototype" | "derivedConstructorBag"
+    "rootTypeIdx" | "objectTypeIdx" | "entries" | "generatorFunctionPrototype" | "derivedConstructorBag" | "firstSlot"
   >,
   closure: readonly NeutralInstr[],
 ): NeutralInstr[] {
@@ -212,17 +229,17 @@ export function sourceClosurePrototype(
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
-      then: [...derivedConstructorPrototype(d.derivedConstructorBag, bag)],
+      then: [...derivedConstructorPrototype(d.derivedConstructorBag, d.firstSlot, bag)],
       else: implicit,
     },
   ];
 }
-/** (#8167) The [[Prototype]] a derived constructor's bag (`bag`, an anyref) holds, its heritage. */
-export const derivedConstructorPrototype = (bagType: number, bag: readonly NeutralInstr[]): NeutralInstr[] => [
-  ...bag,
-  { op: "object.as", type: bagType },
-  { op: "record.get", type: bagType, field: DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD },
-];
+/** (#8167) The [[Prototype]] a derived constructor's bag (`bag`, an anyref) holds in its field `slot`, its heritage. */
+export const derivedConstructorPrototype = (
+  bagType: number,
+  slot: number,
+  bag: readonly NeutralInstr[],
+): NeutralInstr[] => [...bag, { op: "object.as", type: bagType }, { op: "record.get", type: bagType, field: slot }];
 /** (#7354 C) `match`'s answer for a source closure: one ordinal after the builtin entries. */
 export function sourceClosureOrdinal(d: { readonly entries: readonly unknown[] }): number {
   return d.entries.length + 1;
@@ -333,23 +350,7 @@ export function markNotConstructor(
   kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
   bag: readonly NeutralInstr[],
 ): NeutralInstr[] {
-  return markBagFlag(kernel, bag, NOT_CONSTRUCTOR);
-}
-
-/** Sets the bit `flag` of the bag that `bag` leaves (read twice, as {@link markNotConstructor}'s). */
-export function markBagFlag(
-  kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
-  bag: readonly NeutralInstr[],
-  flag: number,
-): NeutralInstr[] {
-  return [
-    ...bagObject(kernel, structuredClone(bag)),
-    ...bagObject(kernel, structuredClone(bag)),
-    flagsOf(kernel),
-    { op: "i32.const", value: flag },
-    { op: "i32.or" },
-    { op: "record.set", type: kernel.objectTypeIdx, field: OBJECT_FLAGS_FIELD },
-  ];
+  return markObjectFlag(kernel.objectTypeIdx, bag, NOT_CONSTRUCTOR);
 }
 
 /** (#7354 O2) IsConstructor of the function whose bag `bag` leaves: its not-a-constructor bit is clear. */
@@ -470,7 +471,7 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
     return body;
   });
   return {
-    locals: [],
+    locals: d.globalObject ? [...TABLE_WALK_LOCALS] : [],
     body: [
       global(d.state),
       { op: "i32.const", value: -1 },
@@ -486,7 +487,7 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
         [
           ...allocate,
           ...seed,
-          ...realmFamilySeed(d),
+          ...realmFamilySeed(d, tableWalkFrom(0)),
           { op: "i32.const", value: BUILTIN_REALM_INITIALIZED },
           { op: "global.set", index: d.state },
         ],
@@ -541,11 +542,12 @@ export function buildBuiltinFunctionLiftedDefinition(
  * method called through a value is the run-time abort: its algorithm needs the program's ToPropertyKey, so the
  * Prepared path writes it where a call reads the method (`dynamic-prototype-methods.ts`); (#7354 G1) so is a family
  * member (an Error constructor's ToString(message) is the program's, `dynamic-error-constructors.ts`), unless
- * (#7739) its family supplies the algorithm, which takes the receiver alone.
+ * (#7739) its family supplies the algorithm, which takes the receiver alone. (#8758) %Object.prototype.valueOf% answers
+ * an ordinary object with itself: the realm's own ToPrimitive (an array's length) calls it on one.
  */
 export function buildBuiltinFunctionAlgorithmDefinition(
   d: BuiltinFunctionBodyOperands,
-  { behavior, supplied }: Pick<BuiltinFunctionEntryOperands, "behavior" | "supplied">,
+  { id, behavior, supplied }: Pick<BuiltinFunctionEntryOperands, "id" | "behavior" | "supplied">,
 ): BuiltinFunctionDefinition {
   const body: NeutralInstr[] =
     supplied !== undefined
@@ -554,7 +556,9 @@ export function buildBuiltinFunctionAlgorithmDefinition(
         ? builtinUndefined(d)
         : behavior === "throw-type-error"
           ? builtinFailure(d, 2)
-          : [{ op: "unreachable" }];
+          : id === OBJECT_VALUE_OF_ID
+            ? ordinaryObjectItself(d)
+            : [{ op: "unreachable" }];
   return { locals: [], body };
 }
 export function buildBuiltinFunctionCallDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {

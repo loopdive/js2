@@ -84,12 +84,14 @@ var out = [GFP, heir, deep, g].map(function (v) { return Object.prototype.toStri
   );
 
   it(
-    "in a program that names Symbol, tags it GeneratorFunction and ends an heir's tag at the run-time abort",
-    async () => {
-      const symbol = `${generators}var heir = Object.create(GFP), tag = typeof Symbol.toStringTag;\n`;
-      await agreesWithNode(`${symbol}var out = Object.prototype.toString.call(GFP);`, true, runnerOptions());
-      await abortsAtRunTime(`${symbol}var out = Object.prototype.toString.call(heir);`, runnerOptions());
-    },
+    "in a program that names Symbol, tags it and its heirs GeneratorFunction (#8376)",
+    () =>
+      agreesWithNode(
+        `${generators}var heir = Object.create(GFP), tag = typeof Symbol.toStringTag;
+var out = [GFP, heir].map(function (v) { return Object.prototype.toString.call(v); }).join();`,
+        true,
+        runnerOptions(),
+      ),
     SLOW,
   );
 

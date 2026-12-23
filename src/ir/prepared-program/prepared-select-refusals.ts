@@ -7,8 +7,9 @@ import { ts } from "../../ts-api.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
-import type { IrSourceId } from "../identity.js";
+import { programModuleOf } from "../modules/module-export-resolution.js";
 import { localExportSpecifiers, localExportTargets } from "../modules/module-init-plan.js";
+import { nodeLocation } from "../planning-identity.js";
 import { failureAt, locatedFailure, ownerAt } from "../program/owner.js";
 import {
   classDefinitionRefusal,
@@ -17,7 +18,7 @@ import {
   type ClassRefusal,
   type ClassValueProgram,
 } from "../classes/prepared-class-refusals.js";
-import type { PreparedIrProgramFailure, PreparedIrSourceLocation } from "../program/prepared-contracts.js";
+import type { PreparedIrProgramFailure } from "../program/prepared-contracts.js";
 
 /**
  * (#7446) The inventory's own select-stage refusals (`directFailure`).
@@ -41,6 +42,7 @@ export function preparedSelectRefusal(
   };
   for (const unit of inventory.terminalUnits)
     if (unit.directFailure) return locatedFailure({ inventory, derivedUnits: [] }, unit.id, unit.directFailure);
+  const moduleOf = programModuleOf(program.checker, [...identity.sourceFileBySourceId.values()]);
   for (const [sourceId, file] of identity.sourceFileBySourceId) {
     // (#7499) GlobalDeclarationInstantiation precedes every evaluation of the Script, so this refusal comes first among
     // the per-source rules; the inventory's `directFailure` refusals above are reported before it.
@@ -67,7 +69,9 @@ export function preparedSelectRefusal(
         if (!refusal) continue;
         return classFailure(statement, refusal);
       }
-      const unresolved = localExportSpecifiers(statement)?.find(({ localName }) => !targets.has(localName));
+      const unresolved = localExportSpecifiers(statement)?.find(({ localName, indirect }) =>
+        indirect ? moduleOf(indirect.moduleSpecifier) === undefined : !targets.has(localName),
+      );
       if (unresolved)
         return failureAt(
           ownerAt(inventory, null, nodeLocation(sourceId, unresolved.element)),
@@ -84,11 +88,4 @@ export function preparedSelectRefusal(
     if (refused) return classFailure(refused.node, refused.refusal);
   }
   return undefined;
-}
-
-function nodeLocation(sourceId: IrSourceId, node: ts.Node): PreparedIrSourceLocation {
-  const file = node.getSourceFile();
-  const start = node.getStart(file);
-  const { line, character } = file.getLineAndCharacterOfPosition(start);
-  return { sourceId, line: line + 1, column: character + 1, declarationStart: start, declarationEnd: node.end };
 }

@@ -1,11 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { identifierWritesOf } from "../../shared/binding-writes.js";
+import { directlyWrittenIdentifier, hasDynamicScope, identifierWritesOf } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
+import type { TypeOracle } from "../../checker/oracle.js";
+import { checkerOracleOf } from "../modules/module-bindings.js";
 import { addRanges, int32Range, multiplyRanges, subtractRanges, type IntegerRange } from "./integer-range.js";
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
+  /** The range of an expression this proof has none for. Its value may be a fraction, and so may one computed from it. */
+  readonly otherRange?: (expression: ts.Expression) => StaticIntegerRange | undefined;
+  /** The answers so far, `null` for no range. Without them `a ^ b ^ c …` and `const b = a + a` ask twice per level. */
+  readonly known?: WeakMap<ts.Expression, StaticIntegerRange | null>;
 }
 
 export type StaticIntegerRange = IntegerRange;
@@ -52,17 +57,17 @@ const WRAPPING_ARITHMETIC: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.AsteriskToken,
 ]);
 
-/** What the declarations of a program have been found to hold. Nothing about them depends on who asks. */
+/** What declarations have been found to hold, for everyone who asks with the same oracle. Some oracles outlive programs. */
 interface KnownRanges {
-  readonly constants: Map<ts.VariableDeclaration, StaticIntegerRange | undefined>;
-  readonly loops: Map<ts.VariableDeclaration, CountedLoop | undefined>;
+  readonly constants: WeakMap<ts.VariableDeclaration, StaticIntegerRange | undefined>;
+  readonly loops: WeakMap<ts.VariableDeclaration, CountedLoop | undefined>;
 }
 
 const knownRanges = new WeakMap<StaticIntegerRangeContext["oracle"], KnownRanges>();
 
 function knownRangesOf({ oracle }: StaticIntegerRangeContext): KnownRanges {
   let known = knownRanges.get(oracle);
-  if (!known) knownRanges.set(oracle, (known = { constants: new Map(), loops: new Map() }));
+  if (!known) knownRanges.set(oracle, (known = { constants: new WeakMap(), loops: new WeakMap() }));
   return known;
 }
 
@@ -71,7 +76,7 @@ function knownRangesOf({ oracle }: StaticIntegerRangeContext): KnownRanges {
  * may be missing where another first question would have found a range, but it is never wrong.
  */
 function once<Answer>(
-  answers: Map<ts.VariableDeclaration, Answer>,
+  answers: WeakMap<ts.VariableDeclaration, Answer>,
   declaration: ts.VariableDeclaration,
   compute: () => Answer,
 ): Answer {
@@ -79,7 +84,30 @@ function once<Answer>(
   return answers.get(declaration)!;
 }
 
+/** How deep a proof goes, through names too: a chain of a thousand constants would use up the stack. */
+const MAX_DEPTH = 500;
+let depth = 0;
+
 function staticIntegerRangeInner(
+  ctx: StaticIntegerRangeContext,
+  expression: ts.Expression,
+  visiting: Set<ts.VariableDeclaration>,
+): StaticIntegerRange | undefined {
+  let range = ctx.known?.get(expression);
+  if (range === undefined) {
+    if (depth === MAX_DEPTH) return undefined;
+    depth++;
+    try {
+      range = provenIntegerRange(ctx, expression, visiting) ?? ctx.otherRange?.(expression) ?? null;
+    } finally {
+      depth--;
+    }
+    ctx.known?.set(expression, range);
+  }
+  return range ?? undefined;
+}
+
+function provenIntegerRange(
   ctx: StaticIntegerRangeContext,
   expression: ts.Expression,
   visiting: Set<ts.VariableDeclaration>,
@@ -126,7 +154,7 @@ function staticIntegerRangeInner(
       return left && right && multiplyRanges(left, right);
     case ts.SyntaxKind.PercentToken:
       if (!left || !right || left.min < 0 || right.min !== right.max || right.min <= 0) return undefined;
-      return { min: 0, max: Math.min(left.max, right.min - 1) };
+      return { min: 0, max: Math.min(left.max, ctx.otherRange ? right.min : right.min - 1) };
     default:
       return undefined;
   }
@@ -210,7 +238,9 @@ function countedLoopIdentifierRange(
   if (!loop || !runsInBody(identifier, loop, declaration)) return undefined;
   const counted = countedLoopOf(ctx, declaration, loop, visiting);
   if (!counted) return undefined;
-  const max = counted.bound.max - 1;
+  // With `otherRange` only a range of one value is certainly an integer. A counter with a fraction ends below the bound.
+  const isWhole = !ctx.otherRange || [counted.start, counted.step].every(({ min, max }) => min === max);
+  const max = isWhole ? counted.bound.max - 1 : counted.bound.max;
   return counted.start.min <= max ? { min: counted.start.min, max } : undefined;
 }
 
@@ -275,6 +305,7 @@ function isWrittenDuring(
   const scope = isLexical(counter) ? loop : (ts.findAncestor(counter, ts.isFunctionLike) ?? counter.getSourceFile());
   const header = (counter.parent as ts.VariableDeclarationList).declarations;
   return (
+    hasDynamicScope(scope) ||
     writes(loop.statement) ||
     header.some((other) => other !== counter && writes(other)) ||
     forEachChild(scope, deferredWrites) === true
@@ -288,13 +319,12 @@ function counterStep(
   counter: ts.VariableDeclaration,
   visiting: Set<ts.VariableDeclaration>,
 ): StaticIntegerRange | undefined {
-  const isCounter = (node: ts.Expression): boolean =>
-    ts.isIdentifier(node) && ctx.oracle.variableDeclarationOf(node) === counter;
-  if (ts.isPostfixUnaryExpression(expression) || ts.isPrefixUnaryExpression(expression)) {
-    const isIncrement = expression.operator === ts.SyntaxKind.PlusPlusToken && isCounter(expression.operand);
-    return isIncrement ? { min: 1, max: 1 } : undefined;
-  }
-  if (!ts.isBinaryExpression(expression) || !isCounter(expression.left)) return undefined;
+  const isCounter = (node: ts.Expression | undefined): boolean =>
+    node !== undefined && ts.isIdentifier(node) && ctx.oracle.variableDeclarationOf(node) === counter;
+  if (!isCounter(directlyWrittenIdentifier(expression))) return undefined;
+  if (ts.isPostfixUnaryExpression(expression) || ts.isPrefixUnaryExpression(expression))
+    return expression.operator === ts.SyntaxKind.PlusPlusToken ? { min: 1, max: 1 } : undefined;
+  if (!ts.isBinaryExpression(expression)) return undefined;
   if (expression.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken)
     return staticIntegerRangeInner(ctx, expression.right, visiting);
   const sum = expression.right;

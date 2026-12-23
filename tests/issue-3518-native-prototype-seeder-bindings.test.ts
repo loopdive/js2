@@ -8,6 +8,7 @@ import {
   type NativePrototypeSeedDescriptor,
 } from "../src/backend/wasmgc/resources/native-prototype-seeder-bindings.js";
 import { nativeObjectDescriptorReservationInventory } from "../src/backend/wasmgc/resources/native-object-descriptors.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { deriveNativePrototypeRequirements } from "../src/ir/program/native-prototype-requirements.js";
 import { deriveNativeObjectAccessRequirements } from "../src/ir/program/native-object-access-requirements.js";
 import { completeDescriptorFixture, descriptorFixture } from "./helpers/native-descriptor-fixture.js";
@@ -110,7 +111,8 @@ describe("authentic prototype seeder descriptor bindings", () => {
   it("rejects an independently issued access census over the same source", () => {
     const f = seederBindingFixture();
     requireBinding(f);
-    const access = deriveNativeObjectAccessRequirements(f.descriptors.program, f.descriptors.projection);
+    const equal = decodePreparedIrProgram(encodePreparedIrProgram(f.descriptors.program));
+    const access = deriveNativeObjectAccessRequirements(equal, equal.runtime[0]!);
     const requirements = deriveNativePrototypeRequirements(access);
     expect(() => bindNativePrototypeSeederResources(f.descriptors.tx, requirements, f.dependencies)).toThrow(
       "different access requirement identity",

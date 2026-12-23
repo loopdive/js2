@@ -16,6 +16,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import { denseArrayOperations } from "./native-dense-arrays.js";
 import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
 import { nativeDescriptorStringWrapperType } from "./native-object-descriptors.js";
+import { elementKeyOf } from "./native-realm-buffers.js";
 import type { NativeSourceObjectRow as Row } from "./native-source-objects.js";
 
 const EXT: ValType = { kind: "externref" };
@@ -25,7 +26,8 @@ const F64: ValType = { kind: "f64" };
 const BY_KEY = {
   get: {
     signature: { params: [EXT, EXT, EXT], results: [EXT] },
-    body: ({ kernel }, tx) => buildBuiltinFunctionGet(nativeBuiltinFunctionOperands(tx, kernel), "value"),
+    body: ({ kernel, buffers }, tx) =>
+      buildBuiltinFunctionGet({ ...nativeBuiltinFunctionOperands(tx, kernel), ...elementKeyOf(buffers) }, "value"),
   },
   has: {
     signature: { params: [EXT, EXT], results: [I32] },

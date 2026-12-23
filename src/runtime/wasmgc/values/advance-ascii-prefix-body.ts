@@ -23,7 +23,6 @@ import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "./ordinary-object-descriptor-common.js";
-import { ASCII_METHOD_IDENTITY_FIELD } from "./source-function-object-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 import { localGet } from "./emit-idioms.js";
 import { buildFlatStringView } from "./string-substring-body.js";
@@ -592,7 +591,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     miss(),
     get(raw),
     cast(methodBag),
-    field(methodBag, ASCII_METHOD_IDENTITY_FIELD),
+    field(methodBag, k.firstSlot),
     get(source),
     call(k.sameValue),
     { op: "i32.eqz" },

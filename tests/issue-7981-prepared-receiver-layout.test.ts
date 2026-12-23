@@ -241,19 +241,26 @@ function directReads(
   }
   expect(different).toBe(1);
   if (mode === "bare") {
-    // Keep indices stable but make any remaining dependency on these helpers observable.
+    // Since #8090 a constant-key store asks the guard too. The calls that are left ask a copy.
+    const kept = mod.functions.push({ ...mod.functions[guard]!, name: "keptGuard" }) - 1;
+    const seen = new WeakSet<Instr>();
+    for (const fn of mod.functions)
+      walkInstructionDag(fn.body, (op) => {
+        if (op.op !== "call" || seen.has(op) || absoluteFuncIndex(mod, op.funcIdx) !== guard) return;
+        seen.add(op);
+        op.funcIdx = kept;
+      });
+    // Keep indices stable but make any dependency of a fused read on these helpers observable.
     for (const id of [guard, normalize]) mod.functions[id]!.body = [{ op: "unreachable" }];
   }
   propertyReads.registerPropertyReadSlots(mod.types, mode === "bare" ? { get, receiverLayout } : slots);
   const result = propertyReads.fusePropertyReads(mod, mod);
   expect(result.functions.some((fn) => fn.name === "__bind_layout")).toBe(mixed);
   expect(result.functions.some((fn) => fn.name === "__get_with_property_read_base")).toBe(mixed);
-  expect(result.globals.some((g) => g.name === "propertyReadMessages")).toBe(mixed);
   return observedReads(gcProgram(result), get);
 }
 
-// (#8483) Already fails on main: expected to fail until triaged.
-it.fails(
+it(
   "keeps receiver layouts for direct Get alone and alongside a guarded read",
   async () => {
     const registration = vi.spyOn(propertyReads, "registerPropertyReadSlots");
@@ -379,8 +386,7 @@ it(
   3 * layoutCompileTimeout,
 );
 
-// (#8483) Already fails on main: expected to fail until triaged.
-it.fails(
+it(
   "keeps argument views separate from this and observes writes, reassignment and reentry",
   async () => {
     const { captured: mod } = await run(

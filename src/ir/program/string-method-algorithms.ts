@@ -9,15 +9,23 @@
  * protocol, `split`'s, and `concat`'s variadic arguments.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { NativeStringPrototypeAlgorithm } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  STRING_HTML_METHOD_NAMES,
+  type NativeStringPrototypeAlgorithm,
+  type StringHtmlMethod,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { stringConcat } from "./dynamic-string-concat.js";
+import { createHtml } from "./dynamic-string-html.js";
 import { repeat } from "./dynamic-string-repeat.js";
+import { replace, replaceAll } from "./dynamic-string-replace.js";
 import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { regexpMatchOrSearch, regexpReplace, unlessIsRegExp } from "./dynamic-regexp-test.js";
+import { regexpMatchOrSearch } from "./dynamic-regexp-test.js";
+import { stringMatchAll } from "./regexp-match-all.js";
+import { unlessIsRegExp } from "./is-regexp.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
@@ -66,6 +74,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   toLocaleLowerCase: { defaultLocaleOnly: true, args: [], native: "js.object.string-to-lower", answer: "string" },
   toLocaleUpperCase: { defaultLocaleOnly: true, args: [], native: "js.object.string-to-upper", answer: "string" },
   trim: { args: [], native: "js.object.string-trim", answer: "string" },
+  trimStart: { args: [], native: "js.object.string-trim-start", answer: "string" },
+  trimEnd: { args: [], native: "js.object.string-trim-end", answer: "string" },
   indexOf: { args: ["string", "position"], native: "js.object.string-index-of", answer: "index" },
   lastIndexOf: { args: ["string", "last"], native: "js.object.string-last-index-of", answer: "index" },
   charCodeAt: { args: ["position"], native: "js.object.string-char-code-at", answer: "code-unit" },
@@ -101,8 +111,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   // §22.1.3.13 through the realm's default @@match (`dynamic-regexp-test.ts`).
   match: { algorithm: (b, call, result) => regexpMatchOrSearch(b, call, "match", result) },
   search: { algorithm: (b, call, result) => regexpMatchOrSearch(b, call, "search", result) },
-  // §22.1.3.19 with a RegExp search value and a string replacement (`dynamic-regexp-test.ts`).
-  replace: { algorithm: regexpReplace },
+  // §22.1.3.19 (`dynamic-string-replace.ts`).
+  replace: { algorithm: replace },
   // §22.1.3.23 (`dynamic-string-split.ts`).
   split: { algorithm: split },
   // §22.1.3.5 (`dynamic-string-concat.ts`).
@@ -119,6 +129,17 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   endsWith: { rejectsRegExp: true, args: ["string", "bound"], native: "js.object.string-ends-with", answer: "boolean" },
   // §22.1.3.18 (`dynamic-string-repeat.ts`).
   repeat: { algorithm: repeat },
+  // (#8411) §22.1.3.14 (`regexp-match-all.ts`).
+  matchAll: { algorithm: stringMatchAll },
+  // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).
+  replaceAll: { algorithm: replaceAll },
+  // (#8588) §B.2.2.2–§B.2.2.14: CreateHTML of each method's tag (`dynamic-string-html.ts`).
+  ...(Object.fromEntries(
+    STRING_HTML_METHOD_NAMES.map((name): [StringHtmlMethod, AlgorithmStringMethod] => [
+      name,
+      { algorithm: (b, call, result) => createHtml(b, call, name, result) },
+    ]),
+  ) as Record<StringHtmlMethod, AlgorithmStringMethod>),
 };
 
 /** The String.prototype method `name` over `call`, into the carrier `result`. */

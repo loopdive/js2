@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { loopBodyMutatesIndexOrArray, isIncreasingStep } from "../analysis/loop-shape.js";
+import { isIncreasingStep, loopBodyKeepsElementRead } from "../analysis/loop-shape.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 
@@ -77,7 +77,7 @@ export function detectFixedLiteralLoopSafeIndexes(
 
   const safe: string[] = [];
   for (const arrayName of candidateNames) {
-    if (loopBodyMutatesIndexOrArray(stmt.statement, indexName, arrayName)) continue;
+    if (!loopBodyKeepsElementRead(stmt.statement, indexName, arrayName)) continue;
     let candidateSymbol: ts.Symbol | undefined;
     const findCandidate = (node: ts.Node): void => {
       if (candidateSymbol || !ts.isElementAccessExpression(node)) {
@@ -199,9 +199,9 @@ export function detectCountedLoopSafeIndex(stmt: ts.ForStatement): string | null
   // Lower bound: i starts >= 0 and strictly increases.
   if (!forInitsIndexNonNegative(stmt, indexVar)) return null;
   if (!isIncreasingStep(stmt.incrementor, indexVar)) return null;
-  // Stability: body must not reassign i / arr / arr.length, call a method on arr
+  // Stability: body must not hide or reassign i / arr / arr.length, call a method on arr
   // (could change length), or contain a nested function (could capture+mutate).
-  if (loopBodyMutatesIndexOrArray(stmt.statement, indexVar, arrayVar)) return null;
+  if (!loopBodyKeepsElementRead(stmt.statement, indexVar, arrayVar)) return null;
   return arrayVar + ":" + indexVar;
 }
 

@@ -13,7 +13,8 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { NATIVE_ERROR_CONSTRUCTORS, OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
@@ -23,7 +24,11 @@ import {
   type RealmArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
 import type { PartialOwnKeyReceiver } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
-import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
+import {
+  heldPrototype,
+  nativeBuiltinFunctionOperands,
+  type NativeBuiltinFunctionReservations,
+} from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeValueReservations } from "./native-values.js";
 import {
@@ -126,33 +131,6 @@ export const nativeRealmArrayInventory = (arrays: NativeRealmArrays): readonly F
   ...nativeDenseArrayFunctions(arrays.dense),
 ];
 
-/** The realm's RangeError selector (`js.object.create-error`). */
-const RANGE_ERROR = NATIVE_ERROR_CONSTRUCTORS.indexOf("RangeError");
-
-/**
- * A thrown RangeError whose message is a realm literal. Where the realm holds the Error family it holds RangeError
- * with the family that throws it (`native-realm-requirements.ts`); elsewhere no code reads a thrown value.
- */
-export const realmRangeError =
-  (d: ReturnType<typeof nativeBuiltinFunctionOperands>, { errorCreate }: NativeBuiltinFunctionReservations) =>
-  (message: string): NeutralInstr[] =>
-    errorCreate
-      ? [
-          ...d.text(message),
-          { op: "i32.const", value: RANGE_ERROR },
-          { op: "call", funcIdx: errorCreate.handle },
-          { op: "throw", tagIdx: d.exceptionTag },
-        ]
-      : builtinTypeError(d, d.text(message));
-
-export function nativeArrayPrototypeGlobal(
-  objects: ReturnType<typeof nativeBuiltinFunctionOperands>["objects"],
-): number {
-  const prototype = objects.find(({ id }) => id === "%Array.prototype%");
-  if (!prototype) throw new Error("native realm arrays: the realm holds no %Array.prototype%");
-  return prototype.global;
-}
-
 export function fillNativeRealmArrays(
   tx: PhysicalModuleReservations,
   arrays: NativeRealmArrays,
@@ -161,16 +139,18 @@ export function fillNativeRealmArrays(
     readonly values: NativeValueReservations;
     /** The descriptor pack's accessor ValidateAndApplyPropertyDescriptor. */
     readonly defineAccessorBody: FunctionReservation;
+    readonly isCallable: FuncHandle;
   },
 ): void {
   const { kernel, values } = dependencies;
   const d = nativeBuiltinFunctionOperands(tx, kernel);
-  const arrayPrototype = nativeArrayPrototypeGlobal(d.objects);
+  const arrayPrototype = heldPrototype(d.objects, "%Array.prototype%");
   const { dense } = arrays;
   const operands: RealmArrayOperands = {
     dense: { ...dense.types, expose: dense.expose.handle, append: dense.append.handle },
     kernel: d,
     read: kernel.functions.get.handle,
+    isCallable: dependencies.isCallable,
     objectTypeIdx: d.objectTypeIdx,
     entryTypeIdx: d.entryTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
@@ -189,7 +169,7 @@ export function fillNativeRealmArrays(
     anyStringTypeIdx: d.propertyStringType,
     lengthKey: d.lengthKey,
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
-    throwRangeError: realmRangeError(d, kernel),
+    throwRangeError: realmErrorThrow("RangeError")(d, kernel),
   };
   fillNativeDenseArrays(tx, dense, d, { indexKey: arrays.indexKey, arrayPrototype });
   tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands));
@@ -258,12 +238,13 @@ type Requests = NativeBuiltinFunctionReservations["requests"];
 const OWN_KEY_LIST_PARTIALS: Readonly<Record<OwnKeyListContract, (requests: Requests) => readonly string[]>> = {
   "js.object.own-names": (requests) => requests.partialOwnNames,
   "js.object.own-enumerable-names": () => [],
+  "js.object.own-symbols": (requests) => requests.partialOwnKeys,
   "js.object.own-keys": (requests) => requests.partialOwnKeys,
 };
 
 /**
- * The body of an own-key list `contract` (`OWN_KEY_LISTS`): every own string key, or (#7710) the enumerable ones
- * alone, or (#8005) every own key. Materialize keys only for receivers with a complete own key table.
+ * The body of an own-key list `contract` (`OWN_KEY_LISTS`), whose keys are of the kind its row names. Materialize keys
+ * only for receivers with a complete own key table.
  */
 export function nativeRealmOwnKeyListDefinition(
   tx: PhysicalModuleReservations,

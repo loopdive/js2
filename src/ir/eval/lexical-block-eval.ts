@@ -96,11 +96,13 @@ export function mayObserveUnmodelledEvalRealm(
   evalSources: ReadonlySet<ts.SourceFile>,
   scriptVars: ReadonlySet<string> | undefined,
   permitsDescriptorRead?: (call: ts.CallExpression) => boolean,
+  privateLiterals?: ReadonlySet<ts.Node>,
 ): boolean {
   const blockNames = new Set(
     [...evalSources].flatMap((file) => annexBBlockFunctions(file).map(({ declaration }) => declaration.name.text)),
   );
   const visit = (node: ts.Node): true | undefined => {
+    if (privateLiterals?.has(node)) return;
     const receiver = node.kind === ts.SyntaxKind.ThisKeyword;
     if (receiver || (ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))) {
       const use = node.parent;

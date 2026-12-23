@@ -4,7 +4,19 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { appendAt, STRING_ELEMENTS, type ElementsOf } from "./dynamic-array-like.js";
 import { createIndex, getIndex, hasIndex } from "./dynamic-index-operations.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
-import { INDEX, indexLoop, indexSearch, readSlot, VALUE, writeSlot } from "./dynamic-index-loop.js";
+import {
+  type Direction,
+  DOWN,
+  INDEX,
+  ascending,
+  descending,
+  indexLoop,
+  indexSearch,
+  readSlot,
+  UP,
+  VALUE,
+  writeSlot,
+} from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -15,8 +27,8 @@ import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } fro
  * checking IsCallable, then inspect each live property; filter and (#8100) map (§23.1.3.21) create their result
  * (ArraySpeciesCreate) after the check and before the first visit. Both take only `arrayLikeElements`: a TypedArray's
  * creates its result by TypedArraySpeciesCreate instead. (#8098) some, find and findIndex (§23.1.3.29,
- * §23.1.3.9-10), which %TypedArray.prototype% shares, and {@link callbackMethod} for a TypedArray's own `iteration`
- * (map, filter).
+ * §23.1.3.9-10), (#8562) findLast and findLastIndex (§23.1.3.11-12), which %TypedArray.prototype% shares, and
+ * {@link callbackMethod} for a TypedArray's own `iteration` (map, filter).
  */
 export const arrayCallback = (method: Method, elementsOf: ElementsOf) =>
   callbackMethod(method, METHODS[method], elementsOf);
@@ -64,7 +76,7 @@ export const withCallback =
         const length = b.fresh();
         const read = elements.length(object, length);
         if (callback === undefined) return [...read, ...invalid(r)];
-        const callable = b.holds(instr, callback, ["function"]);
+        const callable = b.callable(instr, callback);
         return [
           ...read,
           ...callable.instrs,
@@ -87,7 +99,7 @@ export interface Visitor {
   /** Its definitions (`zero`, the callback's `this`), which every iteration emits before its loop. */
   readonly start: IrInstr[];
   /** Has(object, `index`) into `has`. */
-  present(index: IrValueId, has: IrValueId): IrInstr;
+  present(index: IrValueId, has: IrValueId): IrInstr[];
   /**
    * Get(object, `index`) into `value`, then the callback's call with it, its answer into `answer`; (#8100) `leading`
    * arguments go first (reduce's accumulator).
@@ -111,7 +123,7 @@ export function visitor(
     const boxedIndex = b.fresh();
     const args = [...leading, value, boxedIndex, object];
     return [
-      getIndex(object, index, value),
+      ...getIndex(b, object, index, value),
       b.intrinsic(instr, "js.number.box", [index], boxedIndex),
       ...callbackCall(b, instr, "Array", callback, receiver, args, answer),
     ];
@@ -123,7 +135,7 @@ export function visitor(
       numberConst(0, zero),
       ...(thisArg === undefined ? [b.intrinsic(instr, "js.value.undefined", [], receiver)] : []),
     ],
-    present: (index, has) => (dense ? booleanConst(true, has) : hasIndex(object, index, has)),
+    present: (index, has) => (dense ? [booleanConst(true, has)] : hasIndex(b, object, index, has)),
     call,
     apply: (index, value, truth) => {
       const answer = b.fresh();
@@ -148,7 +160,7 @@ const forEach: Iteration = (b, instr, v, length, result) => [
   ...v.start,
   ...indexLoop(b, "forEach index", v.zero, length, (index) => {
     const [has, value] = [b.fresh(), b.fresh()];
-    return [v.present(index, has), statementIf(has, v.apply(index, value))];
+    return [...v.present(index, has), statementIf(has, v.apply(index, value))];
   }),
   b.intrinsic(instr, "js.value.undefined", [], result),
 ];
@@ -175,7 +187,7 @@ function presentSearch(
         { kind: "unary", op: "i32.eqz", rand: truth, result: r, resultType: BOOLEAN },
       ];
     };
-    return [v.present(index, has), b.branch(has, call, (r) => [booleanConst(false, r)], stop, BOOLEAN)];
+    return [...v.present(index, has), b.branch(has, call, (r) => [booleanConst(false, r)], stop, BOOLEAN)];
   };
   return [...v.start, ...indexSearch(b, name, v.zero, length, stops, stopped)];
 }
@@ -200,30 +212,46 @@ const some: Iteration = (b, instr, v, length, result) => {
   ];
 };
 
-/** find's answer, or findIndex's, for the element `value` at `index` where one is found, else for none. */
+/** What FindViaPredicate (§23.1.3.12.1) answers for the element `value` at `index` where one is found, else for none. */
 interface Finding {
-  readonly name: string;
   readonly found: (b: ObjectStaticBuilders, instr: IrInstr, index: IrValueId, value: IrValueId) => Arm;
   readonly missing: (b: ObjectStaticBuilders, instr: IrInstr) => Arm;
 }
 
+/** find's and findLast's answer: the element, or `undefined`. */
+const ELEMENT: Finding = {
+  found: (_b, _instr, _index, value) => (r) => [carried(value, r)],
+  missing: (b, instr) => (r) => [b.intrinsic(instr, "js.value.undefined", [], r)],
+};
+
+/** findIndex's and findLastIndex's answer: the index, or -1. */
+const POSITION: Finding = {
+  found: (b, instr, index) => boxed(b, instr, index),
+  missing: (b, instr) => (r) => {
+    const minusOne = b.fresh();
+    return [numberConst(-1, minusOne), ...boxed(b, instr, minusOne)(r)];
+  },
+};
+
 /**
- * (#8098) find and findIndex visit every index, a hole as `undefined` (no HasProperty), up to the first whose
- * callback's answer is truthy; the value is the one that visit read.
+ * (#8098) FindViaPredicate (§23.1.3.12.1): the method `name` visits every index in `direction`, a hole as `undefined`
+ * (no HasProperty), up to the first whose callback's answer is truthy; the value is the one that visit read.
  */
 const finding =
-  ({ name, found, missing }: Finding): Iteration =>
+  (name: string, direction: Direction, { found, missing }: Finding): Iteration =>
   (b, instr, v, length, result) => {
     const kept = b.slot(`${name} value`, VALUE);
     const [stopped, hit, value] = [b.fresh(), b.fresh(), b.fresh()];
+    const range = direction === UP ? ascending(v.zero, length) : descending(b, length);
     const truthy = (index: IrValueId, truth: IrValueId): IrInstr[] => {
       const element = b.fresh();
       return [...v.apply(index, element, truth), writeSlot(kept, element)];
     };
     return [
       ...v.start,
-      ...indexSearch(b, `${name} index`, v.zero, length, truthy, stopped),
-      { kind: "binary", op: "f64.lt", lhs: stopped, rhs: length, result: hit, resultType: BOOLEAN },
+      ...range.instrs,
+      ...indexSearch(b, `${name} index`, range.first, range.end, truthy, stopped, direction),
+      { kind: "binary", op: direction.within, lhs: stopped, rhs: range.end, result: hit, resultType: BOOLEAN },
       b.branch(
         hit,
         (r) => [readSlot(kept, value, CARRIER), ...found(b, instr, stopped, value)(r)],
@@ -249,7 +277,7 @@ export function selectInto(b: ObjectStaticBuilders, v: Visitor, length: IrValueI
     ...indexLoop(b, "filter index", v.zero, length, (index) => {
       const [has, value, selected] = Array.from({ length: 3 }, b.fresh);
       return [
-        v.present(index, has),
+        ...v.present(index, has),
         statementIf(has, [...v.apply(index, value, selected), statementIf(selected, appendAt(b, next, target, value))]),
       ];
     }),
@@ -281,7 +309,7 @@ const map: Iteration = (b, instr, v, length, result) => {
     ...indexLoop(b, "map index", v.zero, length, (index) => {
       const [has, value, mapped] = Array.from({ length: 3 }, b.fresh);
       return [
-        v.present(index, has),
+        ...v.present(index, has),
         statementIf(has, [...v.call(index, value, mapped), createIndex(result, index, mapped)]),
       ];
     }),
@@ -294,18 +322,9 @@ const METHODS = {
   filter,
   map,
   some,
-  find: finding({
-    name: "find",
-    found: (_b, _instr, _index, value) => (r) => [carried(value, r)],
-    missing: (b, instr) => (r) => [b.intrinsic(instr, "js.value.undefined", [], r)],
-  }),
-  findIndex: finding({
-    name: "findIndex",
-    found: (b, instr, index) => boxed(b, instr, index),
-    missing: (b, instr) => (r) => {
-      const minusOne = b.fresh();
-      return [numberConst(-1, minusOne), ...boxed(b, instr, minusOne)(r)];
-    },
-  }),
+  find: finding("find", UP, ELEMENT),
+  findIndex: finding("findIndex", UP, POSITION),
+  findLast: finding("findLast", DOWN, ELEMENT),
+  findLastIndex: finding("findLastIndex", DOWN, POSITION),
 } as const;
 type Method = keyof typeof METHODS;
