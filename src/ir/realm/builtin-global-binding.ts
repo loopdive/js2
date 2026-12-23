@@ -22,6 +22,7 @@ import {
   sourceMayWriteGlobalObject,
   sourceMayWriteUnspelledMember,
 } from "../../shared/intrinsic-prototype-writes.js";
+import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import {
   isNonReferenceName,
@@ -354,6 +355,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         sourceMayWriteUnspelledMember(file) ||
         sourceMayWriteBindingUnseen(file, name, { memberWritesOnly: true, closedSites }),
     );
+  // One answer per program, before any caller's closed sites are known: literal code counts as code that may write.
   for (const name of stored) if (mayWriteKey(name, NO_SITES)) live.add(name);
   let globalsMayEscape: boolean | undefined;
   // The TS binder can expose a cancelled block function as a global in another Script.
@@ -517,26 +519,37 @@ export function foldsBuiltinMember(
   return builtinGlobalFacts(checker, sourceFiles).foldsBuiltinMember;
 }
 
+const isScriptVar = (node: ts.VariableDeclaration | ts.BindingElement): boolean => {
+  const list = (ts.isBindingElement(node) ? ts.walkUpBindingElementsAndPatterns(node) : node).parent;
+  return ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.BlockScoped) === 0;
+};
+
 /**
- * (#7354 G1) The first script-level `var` without an initializer declaring a global the realm serves a built-in for
- * (`REALM_GLOBAL_NAMES`): such a `var` binds the global object's existing property (§16.1.7
- * GlobalDeclarationInstantiation), so the name keeps reading the built-in, while this path gives a script `var` its
- * own home starting at `undefined`. The name is no pristine global either (`bindingFacts`); the Prepared path
- * refuses the program by this declaration rather than read either value. A `var` with an initializer replaces the
- * built-in where it runs (a read before it still sees the home's `undefined`: not handled here, as before G1); a `var`
- * inside a function binds a local.
+ * (#7354 G1) The first script-level `var` of a global the realm serves a built-in for (`REALM_GLOBAL_NAMES`) whose two
+ * homes the program can tell apart: the `var` binds the global object's existing property (§16.1.7
+ * GlobalDeclarationInstantiation), while this path gives it its own home starting at `undefined`. That shows without
+ * an initializer, which leaves the built-in's value, and (#8679) where the object stores the built-in for a read or a
+ * write by key. The Prepared path refuses the program by this declaration rather than read either value. Any other
+ * `var` with an initializer replaces the built-in where it runs (a read before it still sees the home's `undefined`:
+ * not handled here); a `var` inside a function binds a local.
  */
-export function scriptVarOfRealmGlobal(sourceFiles: readonly ts.SourceFile[]): ts.VariableDeclaration | undefined {
-  let found: ts.VariableDeclaration | undefined;
+export function scriptVarOfRealmGlobal(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+): ts.VariableDeclaration | ts.BindingElement | undefined {
+  const { stored } = programGlobalNames(checker, sourceFiles);
+  const readsAnyName = sourceFiles.some((file) => sourceComputedGlobalReads(file).length > 0);
+  const onGlobalObject = (name: ts.Identifier): boolean =>
+    (readsAnyName || stored.has(name.text)) && !isModuleSourceFile(name.getSourceFile());
+  let found: ts.VariableDeclaration | ts.BindingElement | undefined;
   const visit = (node: ts.Node): void => {
     if (found || ts.isFunctionLike(node) || ts.isClassLike(node)) return;
     if (
-      ts.isVariableDeclaration(node) &&
+      (ts.isVariableDeclaration(node) || ts.isBindingElement(node)) &&
       ts.isIdentifier(node.name) &&
-      ts.isVariableDeclarationList(node.parent) &&
-      (node.parent.flags & ts.NodeFlags.BlockScoped) === 0 &&
-      node.initializer === undefined &&
-      REALM_GLOBAL_NAMES.has(node.name.text)
+      REALM_GLOBAL_NAMES.has(node.name.text) &&
+      isScriptVar(node) &&
+      ((ts.isVariableDeclaration(node) && node.initializer === undefined) || onGlobalObject(node.name))
     )
       found = node;
     ts.forEachChild(node, visit);

@@ -13,6 +13,7 @@ import { ts } from "../../ts-api.js";
 import { planTopLevelThis } from "../functions/this-binding.js";
 import { HELD_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
 
+// Not `readsGlobalThisObject`: whether a name is pristine depends on the names found here.
 const topLevelThis = planTopLevelThis();
 
 /** Whether `node` spells the global object: `globalThis`, or a Script's top-level `this`. */
@@ -39,6 +40,7 @@ export function globalNamesByKey(sourceFiles: readonly ts.SourceFile[]): Readonl
     for (const key of keysBesideGlobalObject(node)) if (HELD_GLOBAL_NAMES.has(key)) names.add(key);
     ts.forEachChild(node, visit);
   };
-  sourceFiles.forEach(visit);
+  for (const source of sourceFiles)
+    if (source.text.includes("this") || source.text.includes("globalThis") || source.text.includes("\\")) visit(source);
   return names;
 }

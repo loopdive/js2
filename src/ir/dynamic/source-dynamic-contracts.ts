@@ -1198,7 +1198,7 @@ function legalizeSourceDynamicValues(
   const roots = "kind" in declaration ? [declaration] : declaration;
   if (!nativeDynamicLane(policy)) return functions;
   // (#7354 G1) The script's top level owns its `var`s: a bare one of a global the realm serves refuses by name.
-  const aliasing = "kind" in declaration ? undefined : scriptVarOfRealmGlobal(sourceFiles);
+  const aliasing = "kind" in declaration ? undefined : scriptVarOfRealmGlobal(checker, sourceFiles);
   if (aliasing)
     throw ownRefusal(
       new IrUnsupportedError(

@@ -12,6 +12,7 @@ import type {
   IrSourceMapPoint,
   IrSourceMapGeneratedOrigin,
 } from "../../shared/contracts/ir-unit-inventory.js";
+import { HELD_GLOBAL_NAMES } from "./builtin-prototype-keys.js";
 import { irCallableBindingKey, irUnitCallableBindingId } from "../core/callable-bindings.js";
 import { irGlobalBindingKey } from "../core/global-binding-keys.js";
 import { irTypeBindingKey } from "../core/type-binding-keys.js";
@@ -481,7 +482,11 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
     if (plan.readsUnstoredKeys !== undefined && (plan.readsUnstoredKeys !== true || declared === undefined))
       invalid(`startup source ${source.id} reads undeclared keys of no declared Script`);
     const { stored = [], live = [] } = plan.globalNames ?? {};
-    if (new Set(stored).size !== stored.length || live.some((name) => !stored.includes(name)))
+    if (
+      new Set(stored).size !== stored.length ||
+      live.some((name) => !stored.includes(name)) ||
+      !stored.every((name) => HELD_GLOBAL_NAMES.has(name))
+    )
       invalid(`startup source ${source.id} stores an invalid global name`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");

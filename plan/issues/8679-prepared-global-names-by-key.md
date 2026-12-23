@@ -61,7 +61,8 @@ and a write or delete by a computed key through an alias was not seen: `typeof J
 4. **Transport:** `IrModuleInitPlan.globalNames` on the first source, beside `createdProperties`. `native-realm-requirements.ts`
    holds the families and the catalog rows from it.
 
-`programObjects`' `globalNames` becomes `"all"` or a set, so #8551's mode and this one are one parameter.
+`programObjects`' `globalNames` becomes `"all"` or a set, so #8551's mode and this one are one parameter of it. The realm still learns the two in its
+   own ways: #8551's from the selector the IR uses, the set from the startup plan.
 
 **Simplified on the way:** `createdIn` and `declaredIn` of the Script's global keys are one `globalKeysIn`; the question
 whether literal code makes a function value left `programDynamicContracts`; `HELD_GLOBAL_NAME_IDS` is a map by name.
@@ -86,7 +87,7 @@ After a write or a delete by a spelled key: the bare name, `typeof` of it, a cal
   `language/statements/variable` and `built-ins/global`.
 - No program answers other than node; the four wrong answers above are gone.
 - A program that does not name the global object compiles to the same bytes.
-- **Code quality:** one scan in one module, one parameter for both modes, no function over its size limit without a
+- **Code quality:** one scan in one module, one parameter of `programObjects` for both modes, no function over its size limit without a
   grant, no second rule for "may this name be written".
 
 ## Result

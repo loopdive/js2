@@ -8,6 +8,7 @@ import {
   abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
+  refusal,
   runnerOptions,
   scriptRealmOut,
 } from "./helpers/prepared-node-agreement.js";
@@ -59,6 +60,43 @@ set(globalThis, "Math", { max: function () { return 9; } }); out += Math.max(1, 
     () =>
       agrees(`out += own(this, "Array").value === Array; out += Array.isArray([]) + ([] instanceof Array);
 out += own(this, "String").value(5) + String(6);`),
+    SLOW,
+  );
+
+  // Without the helpers no code may write the names, so a bare reference stays the built-in.
+  it.each([
+    [
+      "a member written through the value",
+      `var d = Object.getOwnPropertyDescriptor(this, "Math"); d.value.max = 5; var out = typeof Math.max;`,
+    ],
+    [
+      "a construction",
+      `var out = typeof Object.getOwnPropertyDescriptor(this, "Map").value; out += new Map([[1, 2]]).get(1);`,
+    ],
+  ])(
+    "keeps a name no code writes: %s",
+    (_label, body) => agreesWithNode(body, true, runnerOptions(), scriptRealmOut),
+    SLOW,
+  );
+
+  it.each([
+    ["an initialized var", `var Map = 5; out = typeof own(this, "Map").value;`],
+    ["a var written by key", `var JSON = 5; set(globalThis, "JSON", 6); out = JSON;`],
+    ["a pattern's var", `var { Map } = { Map: 3 }; out = typeof own(this, "Map").value;`],
+    ["a var of a computed read", `var k = "JSON"; var JSON = 5; out = typeof globalThis[k];`],
+  ])(
+    "refuses %s of a name the object stores",
+    async (_label, body) => {
+      expect(await refusal(HELPERS + body, runnerOptions())).toMatch(/script var '\w+' binds the global's existing/);
+    },
+    SLOW,
+  );
+
+  it(
+    "keeps a var no key reads, and one of a function",
+    () =>
+      agrees(`var Map = 5; out += typeof Map;
+function f() { var JSON = 3; return JSON; } out += f() + typeof own(this, "JSON").value;`),
     SLOW,
   );
 
