@@ -11,6 +11,8 @@ import { startupScripts } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
+import { ANNEX_B_STRING_FUNCTION_NAMES, URI_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { URI_FUNCTION_CONTRACTS } from "./realm-string-function-contracts.js";
 import {
   BUFFER_CREATION,
   BUFFER_CONTRACTS,
@@ -67,6 +69,7 @@ import {
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
   type UnheldKeys,
+  intrinsicId,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_STACK,
@@ -722,6 +725,15 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   FUNCTION_FAMILY,
   // (#8333) Await's closures, which only the start of an async function names.
   { members: Object.values(AWAIT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
+  // (#8612) Annex B's global functions of a string, each alone; their contracts throw nothing.
+  { members: ANNEX_B_STRING_FUNCTION_NAMES.map(intrinsicId), contracts: new Set(), base: [] },
+  // (#8572) The URI functions, each alone; a malformed string throws the realm's URIError.
+  {
+    members: URI_FUNCTION_NAMES.map(intrinsicId),
+    contracts: URI_FUNCTION_CONTRACTS,
+    base: [],
+    throws: ["%URIError%"],
+  },
 ];
 /**
  * (#7354 G1, #7350 B3a) The family members the realm holds, derived only from what the program's IR emitted: for each

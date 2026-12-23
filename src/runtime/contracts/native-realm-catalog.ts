@@ -20,6 +20,11 @@ import {
 } from "../../shared/contracts/promise-members.js";
 import { ATOMICS_OBJECT as ATOMICS } from "../../shared/contracts/atomics-methods.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
+import {
+  ANNEX_B_STRING_FUNCTION_NAMES,
+  HELD_STRING_FUNCTION_NAMES,
+  URI_FUNCTION_NAMES,
+} from "../../shared/contracts/realm-string-functions.js";
 import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
 import {
   INTL_NAMESPACE,
@@ -739,6 +744,16 @@ const globalObjectRow: NativeRealmIntrinsic = {
   legacy: false,
   properties: globalValueProperties,
 };
+/**
+ * (#8572) §19.2.6, (#8612) Annex B §B.2.1: the global object's functions of a string, each held alone.
+ * {@link globalValueProperties} omits them: a bare name reads the intrinsic, so a write of the property has to abort
+ * until bare names follow it (#8679).
+ */
+const globalFunctionRows = (names: readonly string[], legacy: boolean): NativeRealmIntrinsic[] =>
+  names.map((name) => {
+    const id = intrinsicId(name);
+    return { ...callable(id, name, 1, name, ["ToString"], [], false, "native", legacy), heldWith: id };
+  });
 /**
  * (#7354 G1) §20.5.1-20.5.3, §20.5.6, (#8096) §20.5.7, (#8459) SuppressedError: a constructor
  * ({@link errorParameters}; own `prototype` read only; every other one's [[Prototype]] is %Error%)
@@ -1819,6 +1834,9 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ),
     ...typedArrayRows(),
     ...abstractFunctionRows(AWAIT_FUNCTIONS, "Await"),
+    // (#8572, #8612) The global object's functions.
+    ...globalFunctionRows(URI_FUNCTION_NAMES, false),
+    ...globalFunctionRows(ANNEX_B_STRING_FUNCTION_NAMES, true),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
     // (#8136) After every earlier row, so no earlier row moves.
     ...intlRows(),
@@ -1897,6 +1915,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ),
   "%Object%",
   ...OBJECT_ACCESSOR_METHODS.map((name) => realmMethodId("Object.prototype", name)),
+  // (#8572, #8612) The global object's functions; past the second Object selector, whose place is fixed.
+  ...HELD_STRING_FUNCTION_NAMES.map(intrinsicId),
   // (#8039) Appended past the second Object selector, so no earlier selector moves.
   ...proxyRows().map(({ id }) => id),
   // (#8096, #8459) Not with the ES5 Error constructors, whose selectors stay where they are.

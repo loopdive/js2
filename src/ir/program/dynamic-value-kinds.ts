@@ -26,6 +26,7 @@ import {
   type HeritageConstructor,
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
+import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 
@@ -510,18 +511,17 @@ export function carrierKindOf(
     feature === "js.object.create-error"
   )
     return "object";
-  // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself; (#8400) so is a string the
-  // realm answers as a carrier (`escape` / `unescape`).
+  // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
   if (
     feature === "js.object.get" ||
     feature === "js.object.scan-ascii-word" ||
-    feature === "js.object.escape" ||
-    feature === "js.object.unescape" ||
     feature === "js.object.try-array-index-read" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-tail-read"
   )
     return "dynamic";
+  // (#8400) So is the string a realm function makes (`escape`, `encodeURI`); a number has its kind by type, above.
+  if (Object.values(REALM_STRING_FUNCTIONS).some((contract) => contract === feature)) return "dynamic";
   const projected = functionValueOperand(definition);
   if (projected !== undefined) return carrierKindOf(projected, types, definitions);
   return definition?.kind === "coerce.to_externref" ? carrierKindOf(definition.value, types, definitions) : undefined;

@@ -2,8 +2,8 @@
 //
 // (#8400) The Prepared path's direct `escape` / `unescape` calls (Annex B §B.2.1), served by the realm with the bodies
 // the legacy standalone natives share. The operands are function parameters, so nothing folds at compile time.
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortBodies, agreesWithNode } from "./helpers/prepared-node-agreement.js";
+import { afterEach, describe, it, vi } from "vitest";
+import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -57,19 +57,9 @@ add("0041"); add("00e9"); add("00E9"); add("fFaA"); add("d834"); add("20AC!"); a
 add("000g"); add("/000"); add(":000"); add("@000"); add("\`000"); add("\\u0130041");`);
   }, 120_000);
 
-  it("keeps a program's own escape, and refuses the call forms without a plan by name", async () => {
+  it("keeps a program's own escape", async () => {
     await agreesWithNode(`function own(s) { var escape = function (v) { return "mine:" + v; }; return escape(s); }
 function param(unescape, s) { return unescape(s); }
 var out = own("a b") + ":" + param(function (v) { return "p:" + v; }, "%41");`);
-    expect(
-      await abortBodies(
-        `function spread(a) { return escape(...a); }\nfunction value() { return unescape; }\nvar out = "x";`,
-      ),
-    ).toEqual(
-      expect.arrayContaining([
-        'spread: ir/from-ast: direct call to "escape" has no exact AST-site plan in spread',
-        'value: ir/from-ast: identifier "unescape" is not in scope in value',
-      ]),
-    );
   }, 120_000);
 });

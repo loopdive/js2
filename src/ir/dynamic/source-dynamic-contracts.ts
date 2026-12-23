@@ -52,7 +52,7 @@ import { programObjects } from "../objects/source-plain-objects.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
-import { realmObjectOf } from "../program/builtin-prototype-keys.js";
+import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import {
@@ -804,7 +804,8 @@ export function programDynamicContracts(
           isolatedSymbolBinding,
           heldRealmObject: (name) => {
             const object = realmObjectOf(name);
-            return object && objects.realmFamilies.has(object.family) ? object.id : undefined;
+            if (object) return objects.realmFamilies.has(object.family) ? object.id : undefined;
+            return objects.realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
           },
           holdsBigInts: () => objects.realmFamilies.has("bigint"),
           foldsBuiltinMember: globals.foldsBuiltinMember,
