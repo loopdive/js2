@@ -20081,6 +20081,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-escape.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/regexp-function-replace.ts",
       "state": "clean",
       "layer": "ir-program"

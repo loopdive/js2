@@ -77,7 +77,6 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
   "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],
-  "%RegExp%": [method("RegExp")(["escape", 1, ["EncodeForRegExpEscape"]])],
   "%RegExp.prototype%": [
     { ...compile, properties: compile.properties.map(legacyProperty) },
     regexpSymbol("matchAll", 1, ["SpeciesConstructor", "CreateRegExpStringIterator"]),

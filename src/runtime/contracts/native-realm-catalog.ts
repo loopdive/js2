@@ -321,6 +321,8 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
 export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
+/** (#8847) §22.2.5.1, the one method of %RegExp% itself. */
+export const REGEXP_ESCAPE_METHOD = "escape";
 export const REGEXP_EXEC_METHOD = "exec";
 /** (#7920) String.prototype.match: for a non-global RegExp its answer is `exec`'s match Array. */
 export const STRING_MATCH_METHOD = "match";
@@ -505,6 +507,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   Symbol: SYMBOL_STATICS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
+  RegExp: [REGEXP_ESCAPE_METHOD],
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
   ...Object.fromEntries(
@@ -557,6 +560,8 @@ const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map((name) => realmMethodId("Iterat
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
+export const REGEXP_ESCAPE_ID = realmMethodId("RegExp", REGEXP_ESCAPE_METHOD);
+const regexpStatics: readonly Method[] = [[REGEXP_ESCAPE_METHOD, 1, ["EncodeForRegExpEscape"]]];
 const regexpMethods: readonly Method[] = [
   [REGEXP_EXEC_METHOD, 1, ["ToString", "RegExpBuiltinExec"]],
   [REGEXP_TEST_METHOD, 1, ["ToString", "RegExpExec"]],
@@ -1440,7 +1445,12 @@ function symbolRows(): NativeRealmIntrinsic[] {
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
 function regexpRows(): NativeRealmIntrinsic[] {
   // (#8150) §22.2.5 and the legacy statics: the row lists every own property of %RegExp%, so the realm models it whole.
-  const { identityOnly: _whole, ...ctor } = familyConstructor("RegExp", 2, ["RegExpAlloc", "RegExpInitialize"]);
+  const { identityOnly: _whole, ...ctor } = familyConstructor(
+    "RegExp",
+    2,
+    ["RegExpAlloc", "RegExpInitialize"],
+    regexpStatics,
+  );
   const legacy = REGEXP_LEGACY_STATICS.map(([name, settable]) =>
     accessor(name, regexpLegacyId("get", name), settable ? regexpLegacyId("set", name) : undefined),
   );
@@ -1471,6 +1481,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
       guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
+    ...members("RegExp", regexpStatics),
     ...members("RegExp.prototype", regexpMethods),
     ...REGEXP_SYMBOL_METHODS.map((m) =>
       callable(m.id, `[${m.key}]`, m.length, `RegExp.prototype [ @@${m.name} ]`, m.operations),
@@ -2019,6 +2030,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ARRAY_UNSCOPABLES_ID,
   // (#8215) Appended alike.
   STRING_RAW_ID,
+  // (#8847) Appended alike.
+  REGEXP_ESCAPE_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

@@ -1,7 +1,7 @@
 ---
 id: 8847
 title: "Prepared path: newer RegExp pattern syntax (repeated names, identifier names, match indices, v flag, escape)"
-status: in-progress
+status: in-review
 sprint: current
 created: 2026-12-23
 updated: 2026-12-23
@@ -13,6 +13,9 @@ area: ir
 language_feature: RegExp pattern syntax
 goal: spec-completeness
 assignee: "ttraenkler/claude-es-new-regexp-patterns"
+loc-budget-allow:
+  # #8847 (+13). RegExp.escape is one row of the realm catalog: its name, its id, its member list and its selector.
+  - src/runtime/contracts/native-realm-catalog.ts
 ---
 
 # #8847 -- Prepared path: newer RegExp pattern syntax
@@ -71,3 +74,32 @@ constants, and a test compares the whole set with the host's `ID_Start` and `ID_
 
 Acceptance: `tests/issue-8847.test.ts` agrees with node for both compilers; no file of a random ES5/ES2015 sample or of
 the RegExp directories loses its pass; a program without RegExp keeps its bytes.
+
+## Result
+
+Census of 2026-12-23, the same 721 files on this branch over the same main (6e143a4f4e):
+
+| directory | before | after | what stops the rest |
+| --- | --- | --- | --- |
+| `RegExp/escape` | 0/20 | 18/20 | another realm; `toString` called through a value |
+| `RegExp/named-groups` | 18/36 | 30/36 | `assert.compareIterator`, `replaceAll` through a value (2); a subclass (2); a closure's capture (2) |
+| `RegExp/match-indices` | 1/14 | 12/14 | `String.prototype.match` where the program may override `Symbol.match` |
+| `RegExp/regexp-modifiers` | 60/62 | 62/62 | |
+| `RegExp/prototype/unicodeSets` | 6/9 | 8/9 | another realm |
+| `staging/built-ins/RegExp` | 0/4 | 4/4 | |
+| all 721 (357 negative tests skipped) | 281 | 330 | 20 files need `eval` |
+
+No file lost its pass: 150 random ES5/ES2015 files 130 before and after, 150 random files of the other RegExp
+directories 146 and 147, 30 of `property-escapes/generated` 30 and 30.
+
+Bytes: the 805 proving programs, and programs with a literal of older syntax, are identical. A program that compiles
+patterns at run time grows by about 4 KB (105,988 to 109,364): the `v` class parser, the names and the indices. The
+category table is linked once, for `\p` and for names (`gcSpans`).
+
+Refused by name ("RegExp pattern outside the run-time compiler"), at run time only: `\p` of Script,
+Script_Extensions and the other binary properties, any `\p` under `i`, `\q{…}` and the properties of strings, a
+backreference under `u` with `i`, the folding of a non-ASCII class, repeats over 1000.
+
+Follow-up: link the tables of those properties only where the program's text holds `p{`; and once the PRs on the RegExp
+methods have landed, remove the `NO_EXEC_RESULT` guards of `dynamic-regexp-test.ts` and `dynamic-string-replace.ts`,
+which no RegExp reaches any more.

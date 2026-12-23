@@ -2,7 +2,8 @@
 //
 // (#8847) RegExp pattern syntax against node: repeated group names, group names by code point, the captures an
 // iteration clears, lazy optional iterations and the u+i word boundary; the literal's compiler with the reference VM,
-// the run-time compiler in one Prepared program.
+// the run-time compiler in one Prepared program. Then match
+// indices, classes under the v flag and RegExp.escape.
 import { describe, expect, it } from "vitest";
 import { search } from "../src/codegen/regex/vm.js";
 import { compile } from "../src/index.js";
@@ -126,6 +127,97 @@ var re = /(?:(?<y>a)|(?<x>b)(?<y>c))(?<z>.)/g;
 var first = re.exec("bcd-ae"), second = re.exec("bcd-ae");
 var row = function (match) { return JSON.stringify(match) + JSON.stringify(match.groups); };
 var out = [row(first), row(second), Object.keys(first.groups).join(), "bcd-ae".replace(re, "[$<y>$<x>$<z>]")].join("|");
+`,
+        true,
+        runnerOptions(),
+      ),
+    300_000,
+  );
+
+  it(
+    "match indices: pairs, names, property order and identity, of literals and at run time",
+    () =>
+      agreesWithNode(
+        `
+var show = function (pair) { return pair === undefined ? "-" : "[" + pair.join(",") + "]" + pair.length; };
+var answer = function (match) {
+  var indices = match.indices, names = [];
+  if (indices === undefined) return Object.keys(match).join() + ":none";
+  if (indices.groups !== undefined)
+    Object.keys(indices.groups).forEach(function (name) {
+      names.push(name + "=" + show(indices.groups[name]) + indices.indexOf(indices.groups[name]));
+    });
+  var parts = [];
+  for (var i = 0; i < indices.length; i++) parts.push(show(indices[i]));
+  return [Object.keys(match).join(), Object.keys(indices).join(), Array.isArray(indices), parts.join(";"), names.join(";"),
+    indices.groups !== undefined && Object.getPrototypeOf(indices.groups) === null].join(" ");
+};
+var sticky = /(?<y>b)(?<z>c)?/dg;
+sticky.lastIndex = 2;
+var out = [
+  /a(?<x>b)?(c)(z)?/d.exec("xxac"),
+  /(?:(?<x>(a))|(?<y>(?<z>b))|(?<x>c))$/d.exec("abc"),
+  /(?:(?<x>(a))|(?<y>(?<z>b))|(?<x>c))$/d.exec("aba"),
+  sticky.exec("bcbd"),
+  "\ud83d\ude00b".match(/(?<=(.))b/du),
+  /a/.exec("a"),
+  new RegExp("(?<\\u{3c0}>a)|(b)(?<x>c)|(?<x>d)(e)?", "d").exec("bc"),
+  new RegExp("(?<\\u{3c0}>a)|(b)(?<x>c)|(?<x>d)(e)?", "d").exec("d"),
+  new RegExp("(a)|b", "d").exec("b"),
+  new RegExp("(?<n>a)").exec("a"),
+].map(answer).join("|");
+`,
+        true,
+        runnerOptions(),
+      ),
+    300_000,
+  );
+
+  it(
+    "classes under the v flag at run time",
+    () =>
+      agreesWithNode(
+        `
+var sets = ["[a-z&&[aeiou]]+", "[\\\\w--[a-f\\\\d]--_]+", "[^\\\\p{L}[0-5]]", "[[a-c]x\\\\&]+", "[]|b", "[^]", "[&&]", "[a&&&b]",
+  "[a--b&&c]", "[a-c&&b]", "[ab--b]", "[(]", "[a||b]", "[a-]", "[\\\\-a]", "[a-\\\\d]", "[\\\\p{Lu}&&\\\\p{ASCII}]", "\\ud83d\\ude00[\\ud83d\\ude00-\\ud83d\\ude05]", "[\\\\b]"];
+var out = sets.map(function (set) {
+  return ["v", "vg"].map(function (flags) {
+    try {
+      var match = "xaeb_ZQ7&-\\ud83d\\ude00\\ud83d\\ude03".match(new RegExp(set, flags));
+      return match === null ? "null" : match.join();
+    } catch (error) { return error.name; }
+  }).join("/");
+}).join("|") + new RegExp("[k-m]", "vi").test("\\u212a") + new RegExp("a", "v").unicodeSets
+  + ["uv", "gvu"].map(function (flags) { try { return new RegExp("a", flags).flags; } catch (error) { return error.name; } });
+`,
+        true,
+        runnerOptions(),
+      ),
+    300_000,
+  );
+
+  it(
+    "RegExp.escape",
+    () =>
+      agreesWithNode(
+        `
+var units = function (s) {
+  var out = "";
+  for (var i = 0; i < s.length; i++) {
+    var unit = s.charCodeAt(i);
+    out += unit > 32 && unit < 127 ? s[i] : "<" + unit + ">";
+  }
+  return out;
+};
+var latin = "_";
+for (var i = 0; i < 0x180; i++) latin += String.fromCharCode(i);
+var own = Object.getOwnPropertyDescriptor(RegExp, "escape"), saved = RegExp.escape;
+var out = [latin, "\\ud83d\\ude00\\ud83d_\\ude00\\ud83d", "\\u1680\\u2000\\u200a\\u200b\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\u180e",
+  "a1", "1a", "Zq", "", ".a", "_a", "\\xe9"].map(function (s) { return units(RegExp.escape(s)); })
+  .concat([undefined, null, 1, {}, [], new String("a")].map(function (value) {
+    try { return RegExp.escape(value); } catch (error) { return error.name; }
+  }), [saved("a.b"), ["x-y", "1"].map(saved).join(), saved.name, saved.length, own.writable, own.enumerable, own.configurable,
+    own.value === saved, new RegExp(RegExp.escape("a.*b(c)")).test("xa.*b(c)"), escape("a b")]).join("|");
 `,
         true,
         runnerOptions(),
