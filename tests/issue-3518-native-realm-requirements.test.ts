@@ -101,6 +101,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Function.prototype.apply%",
       "%Function.prototype.bind%",
       "%Function.prototype.call%",
+      // (#8589) OrdinaryHasInstance, held where the program reads @@hasInstance
+      "%Function.prototype[@@hasInstance]%",
       // (#7354 G1) the Error family: the constructors and Error.prototype.toString
       "%Error%",
       "%Error.prototype.toString%",
@@ -603,7 +605,24 @@ describe("semantic native realm catalog and real selected demands", () => {
       enumerable: false,
       configurable: false,
     });
-    expect(intrinsic("%Function.prototype[@@hasInstance]%").callable?.initialName).toBe("[Symbol.hasInstance]");
+    expect(intrinsic("%Function.prototype[@@hasInstance]%").callable).toMatchObject({
+      initialName: "[Symbol.hasInstance]",
+      length: 1,
+    });
+    // (#8589) §23.1.3.41: a read-only, configurable reference to a null-prototype object of `true` properties.
+    expect(property("%Array.prototype%", "Symbol.unscopables")).toMatchObject({
+      value: { kind: "intrinsic", id: "%Array.prototype[@@unscopables]%" },
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
+    expect(intrinsic("%Array.prototype[@@unscopables]%")).toMatchObject({ prototype: null, extensible: true });
+    expect(property("%Array.prototype[@@unscopables]%", "flat")).toMatchObject({
+      value: { kind: "boolean", value: true },
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
     for (const name of ["__proto__", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"])
       expect(property("%Object.prototype%", name)).toMatchObject({ normativeOptional: true, legacy: true });
     expect(intrinsic("%Function.prototype%").aliases).toContain("Function.prototype");

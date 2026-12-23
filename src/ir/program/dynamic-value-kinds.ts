@@ -28,6 +28,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
+import type { WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 
 /**
@@ -243,6 +244,11 @@ export interface ProgramObjects {
   readonly regexpSymbolMethods?: ReadonlySet<string>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
   readonly iteratorKey?: true;
+  /**
+   * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
+   * `with` statement's HasBinding reads it (§9.1.1.2.1).
+   */
+  readonly symbolKeys?: ReadonlySet<WellKnownSymbolName>;
   /** (#8139) A sync generator delegates (`yield*`): a generator's `next` may answer its inner iterator's result. */
   readonly delegatesYield?: true;
   /** (#8167) A class has a heritage other than `null`: a constructor's [[Prototype]] may be a program function. */
@@ -428,6 +434,10 @@ export const mayReplaceSymbolMethod = (
   objects: Pick<ProgramObjects, "regexpSymbolMethods">,
   name: RegExpSymbolMethod["name"],
 ): boolean => objects.regexpSymbolMethods?.has(name) === true;
+/** (#8589) Whether the source reads the well-known symbol `name` by name (`symbolKeys`). */
+export const readsSymbolKey = (objects: Pick<ProgramObjects, "symbolKeys">, name: WellKnownSymbolName): boolean =>
+  objects.symbolKeys?.has(name) === true;
+
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
  * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.

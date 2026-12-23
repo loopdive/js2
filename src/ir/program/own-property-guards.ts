@@ -17,7 +17,7 @@ import {
 import { realmCall, stringObjectHasIndices } from "./dynamic-realm-calls.js";
 import { stringObjectOwnsIndex, stringOwnsKey } from "./string-own-properties.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
-import { unheldSymbolKeyOwners, wellKnownSymbol } from "./dynamic-symbol.js";
+import { heldSpelledValues, readSpelledValues, unheldSymbolKeyOwners, wellKnownSymbol } from "./dynamic-symbol.js";
 import { booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
@@ -87,7 +87,8 @@ const PARTIAL_PROTOTYPES = [
  * abort; `then` otherwise: where `object` is one of {@link PARTIAL_PROTOTYPES} and lacks the property `property`
  * (`js.object.unheld`, the realm's own answer), or where the operation lists every key (no `property`). A constant key
  * the realm holds needs no test. (#8547) A program that lists own keys may hold a well-known symbol's property too: there
- * only one `object` does not store aborts.
+ * only one `object` does not store aborts. (#8589) A computed key that may be a Symbol names the values the source's
+ * read of their key holds (`readSpelledValues`).
  */
 export function unlessUnheldOwnKey(
   b: ChainBuilders,
@@ -105,13 +106,16 @@ export function unlessUnheldOwnKey(
     const owner = identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r));
     return property === undefined ? owner : whereUnheld(b, owner, object, property.key);
   });
-  const symbols =
-    property !== undefined && known === undefined ? unheldSymbolKeyTests(b, instr, program, object, property.key) : [];
+  const computed = property !== undefined && known === undefined ? property.key : undefined;
+  const symbols = computed === undefined ? [] : unheldSymbolKeyTests(b, instr, program, object, computed);
   const supported =
     property === undefined || symbols.length === 0 || !program.objects.listsOwnKeys
       ? builtinMethodChain(b, symbols, then, CARRIER)
       : unlessStored(b, object, property.key, symbols, then);
-  return builtinMethodChain(b, partial, supported, CARRIER);
+  const guarded = builtinMethodChain(b, partial, supported, CARRIER);
+  return computed !== undefined && b.kinds.kindsOf(computed).includes("symbol")
+    ? (r) => [...readSpelledValues(b, heldSpelledValues(program, b.admitted), program.objects), ...guarded(r)]
+    : guarded;
 }
 
 /** (#8547) The chain of `tests` before `then`, each holding only where `object` does not store `key`. */
@@ -161,7 +165,6 @@ function unheldSymbolKeyTests(
   object: IrValueId,
   key: IrValueId,
 ): (() => BuiltinMethodTest)[] {
-  if (!b.kinds.kindsOf(key).includes("symbol")) return [];
   return [...unheldSymbolKeyOwners(program, b.admitted)].flatMap(([name, owners]) =>
     owners.map((id) => () => {
       const owner = identityTest(b, instr, id, object, (r) =>
