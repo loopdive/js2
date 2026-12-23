@@ -45,8 +45,9 @@ import {
   requireNativeDeclaredReservation,
 } from "./native-resource-declarations.js";
 
-export function declareNativeValueResources(anchor: NativeValueResourcePlan["anchor"]): NativeResourceRecipe {
-  const key = (role: string) => "physical:values:" + JSON.stringify(anchor) + ":" + role;
+const key = (role: string): string => "physical:values:" + role;
+
+export function declareNativeValueResources(): NativeResourceRecipe {
   const isNumber: NativeDeclaredSignature = { params: [{ kind: "externref" }], results: [{ kind: "i32" }] };
   const unbox: NativeDeclaredSignature = { params: [{ kind: "externref" }], results: [{ kind: "f64" }] };
   const box: NativeDeclaredSignature = { params: [{ kind: "f64" }], results: [{ kind: "externref" }] };
@@ -181,8 +182,7 @@ export function reserveNativeValueResources(
 ): NativeValueReservations {
   assertNativeValueResourcePlan(requirements);
   const strings = requireDependency(tx, requirements, dependencies);
-  const key = (role: string) => "physical:values:" + JSON.stringify(requirements.anchor) + ":" + role;
-  const records = executeNativeResourceRecipe(tx, declareNativeValueResources(requirements.anchor));
+  const records = executeNativeResourceRecipe(tx, declareNativeValueResources());
   const anyValue = requireNativeDeclaredReservation(records, key("any"), "type");
   const undefinedValue = requireNativeDeclaredReservation(records, key("undefined"), "global");
   const boxedNumber = requireNativeDeclaredReservation(records, key("number"), "type");

@@ -57,7 +57,7 @@ export type IdentifierRead<Binding> =
   | { readonly kind: "unresolvable-read" }
   | { readonly kind: "unresolved" };
 
-interface IdentifierReadContext<Binding> extends FunctionValueLoweringPlans {
+export interface IdentifierReadContext<Binding> extends FunctionValueLoweringPlans {
   readonly scope: ReadonlyMap<string, Binding>;
   readonly resolver?: IrFromAstResolver;
   readonly oracle?: TypeOracle;
@@ -71,10 +71,12 @@ interface IdentifierReadContext<Binding> extends FunctionValueLoweringPlans {
  */
 export function isGlobalUndefinedRead(
   id: ts.Identifier,
-  cx: Pick<IdentifierReadContext<unknown>, "scope" | "oracle" | "checker">,
+  cx: Pick<IdentifierReadContext<unknown>, "scope" | "oracle" | "checker" | "resolver">,
 ): boolean {
   const oracle = cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined);
-  return isGlobalUndefinedIdentifier(id, cx.scope, (node) => oracle?.undefinedReadOf(node) ?? "unknown");
+  return isGlobalUndefinedIdentifier(id, cx.scope, (node) =>
+    cx.resolver?.isPristineBuiltinGlobal?.(node) ? "ambient" : (oracle?.undefinedReadOf(node) ?? "unknown"),
+  );
 }
 
 export function classifyIdentifierRead<Binding>(

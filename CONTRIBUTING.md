@@ -42,7 +42,8 @@ PRs may also be validated through CI workflows that compare the branch against t
 
 - Keep changes focused.
 - Add regression tests for bug fixes where practical.
-- Do not mix unrelated cleanup into a compiler change.
+- Slim down and modularize the code your change touches, without regressions in functionality or performance.
+- Do not mix cleanup of code you do not otherwise touch into a compiler change.
 - Preserve the current compiler architecture and repo conventions unless the change explicitly aims to refactor them.
 
 ## Agent-Assisted Contributions
