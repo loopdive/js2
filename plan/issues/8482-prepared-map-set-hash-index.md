@@ -49,8 +49,9 @@ usual LRU cache, visits all entries ever removed for each step.
 5. **The hash of a key** (new module beside the storage), equal for keys that are SameValue; `sameValue` is asked only
    where the hashes are equal:
    - Number: its 64 bits mixed, every NaN one constant. The caller already turns -0 into +0.
-   - String: the content hash of property keys (`__obj_hash`), which flattens a rope and is cached in the string.
-   - Symbol: its id, by the same function. BigInt: the low 64 bits its carrier holds; one
+   - String: a hash of its own, bounded in steps (see "String keys" below; first it was the content hash of property
+     keys, which made look-ups by a slice slower than the scan).
+   - Symbol: its id. BigInt: the low 64 bits its carrier holds; one
      value has one carrier form (narrow or wide), so equal values agree. `undefined`, `null`, `true`, `false`: constants.
    - Object: a number the object gets the first time it is hashed, from a counter.
 6. **Where an object keeps that number.** The runtime has nothing to use: WasmGC gives no address, and `$Object`'s
@@ -89,15 +90,29 @@ an LRU cache, and the ten programs whose bytes grow most.
 Acceptance: 64,000 inserts and lookups grow linearly; NaN, -0, ropes against flat strings, symbols, BigInt of both
 widths and the receiver kinds of #8385 as keys agree with Node, as do deletes and adds during `for-of`, `forEach` and an
 open iterator; programs without a collection keep their bytes and no guard file is lost. Code quality: one owner of the
-index's layout, one hash function, no string hash beside the property keys', no branch per collection.
+index's layout, one hash function, no branch per collection; the bodies use the helpers of `emit-idioms.ts`.
+
+### String keys (revised 2026-12-23 after the review)
+
+The hash of a property key is cached in a literal and in a flattened rope only; a slice (`slice`, `split`) has no slot
+for it, so every look-up read the whole key. And hashing a rope flattens it: a text that grows by a piece at a time and
+is looked up at each step was copied whole each time, a quadratic program that was linear before. So
+(`string-sample-hash.ts`):
+
+1. Up to 64 code units all are read. Of a longer string the 32 at either end are, then ever fewer inwards: 118 of 200,
+   260 of 2,000, 306 of 4,096.
+2. Over 4,096 code units only the length counts, so no long rope is flattened. The scan too compared lengths first.
+3. Keys that differ only where none is read share a hash and are compared, which is what the scan did. To stop that from
+   growing with the collection, a collection that meets more than 16 slots with the hash of a new key hashes its strings
+   of up to 4,096 code units whole from then on.
+4. A look-up hands the hash of a key it did not find on to the insertion, as its negative answer.
+
+Every look-up thus costs a bounded number of steps more than the scan at most.
 
 ## Limits
 
-A Proxy cannot be a key on this path yet: passing one to a built-in is refused by name ("call of a Proxy"), before this
-issue too. The lookup serves it all the same, by the object that holds its private elements.
-
-A BigInt key is hashed (plan, step 5), but no test pins it: this path takes a BigInt whose type the checker cannot see
-only with PR 8469.
+Different keys of one same length over 4,096 code units are compared one by one, as before this issue: 300 keys of 5,005
+code units take 434 ms (421 before; the first version of this change took 6).
 
 ## Result (2026-12-22, base d169ffaeed, standalone, `prepared-program-required`)
 
@@ -121,21 +136,39 @@ CPU ms without the compile, best of two, a loaded machine; "before" is the same 
 Records beside a Map (best of two runs of five): 1,000,000 short-lived ones 60.7 and 63.6 before, 61.1 and 64.1 after;
 5,000,000 reads 52.7 and 54.3 before, 51.7 and 54.3 after; 400,000 kept ones 164 and 141 before, 137 and 145 after.
 
-**Bytes.** A program without a collection keeps its bytes (805 rows identical). 21 programs with one grow by 1,291 to
-1,355 bytes. The ten largest:
+**String keys** (2026-12-23, user CPU ms, minimum of five alternating runs in one process, a loaded machine): the base
+bf5a6e1fe2, the first version 208e7e2390, and this one.
 
-| Program | Before | After |
-| --- | --- | --- |
-| iterator held open | 111,614 | 112,966 |
-| LRU | 99,807 | 101,162 |
-| WeakMap and WeakSet | 95,448 | 96,758 |
-| clear | 91,675 | 92,976 |
-| object keys | 88,296 | 89,607 |
-| random operations against a model | 87,284 | 88,596 |
-| remove and add again | 86,303 | 87,641 |
-| remove while iterating | 85,883 | 87,221 |
-| clear while iterating | 83,290 | 84,592 |
-| LRU of 1,000 | 82,161 | 83,511 |
+| Program | Base | First version | Now |
+| --- | --- | --- | --- |
+| 12 slices of 20,000, 12,000 look-ups | 1.4 | 264.2 | 1.4 |
+| 100 slices of 2,000, 40,000 look-ups | 65.1 | 143.9 | 64.7 |
+| 12 slices of 200, 120,000 look-ups | 12.9 | 31.4 | 17.3 |
+| 12 slices of 20, 120,000 look-ups | 12.6 | 7.4 | 7.2 |
+| 20 short keys, 3,000 misses with fresh slices of 5,000 | 0.7 | 15.9 | 0.2 |
+| 9 short keys, a growing text looked up 30,000 times | 3.2 | 1,042.3 | 1.7 |
+| 1,500 keys of 300, a number in the middle | 366.6 | 2.7 | 1.8 |
+| 1,000 states of a grid of 400 | 122.1 | 23.6 | 19.1 |
+| 2,000 keys with a common prefix of 60 | 157.7 | 1.1 | 0.9 |
+| 12 literals, 400,000 look-ups | 44.5 | 23.5 | 26.8 |
+| 12 numbers, 600,000 look-ups | 31.3 | 21.9 | 21.6 |
+| 3,000 objects | 85.4 | 1.5 | 1.3 |
+
+Small Maps: 20,000 of 8 entries 8.5 before and 8.3 now, of 9 10.1 and 11.4, of 20 33.4 and 20.5; 100,000 of 3 entries
+16.2 and 18.0. The first table has 64 slots now, not 32. The first table
+of this section was measured on the first version and not repeated.
+
+**Tests against the scan.** A counter of key comparisons in the emitted module: 1,000 numbers and 1,000 strings, inserted
+and looked up, take fewer than 2,500; without an index they take 4,000,000. The same counter pins the change to whole
+strings, and a counter of hashing steps pins the bound for long ones. A Proxy is a key by its identity (no trap runs),
+a BigInt by its value (narrow, wide, negative, literal or `BigInt("...")`), both checked against node.
+
+**Bytes** (2026-12-23, against bf5a6e1fe2). The 805 programs of `prepared-byte-identity.mts` are identical. 37 programs with
+a collection grow by 827 (an empty Map) to 1,692 bytes (an LRU cache); the first version
+grew them by 551 to 1,350 (the reviewer measured 592 to 1,381 on other programs).
+
+**test262** (2026-12-23): 201 files of the collections, Proxy, JSON and private class elements have the same verdicts as on
+bf5a6e1fe2, 143 pass.
 
 Functions, classes, generators, bound and built-in functions as keys are found again after a property was defined on
 them; objects after 12 properties were added, after a freeze and after a delete.

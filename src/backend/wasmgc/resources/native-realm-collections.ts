@@ -68,11 +68,12 @@ export function reserveNativeRealmCollections(
     { name: "first", type: I32, mutable: true },
     { name: "index", type: { kind: "ref_null", typeIdx: index.typeIndex }, mutable: true },
     { name: "filled", type: I32, mutable: true },
+    { name: "whole", type: I32, mutable: true },
   ]);
-  const keyHash = tx.reserveFunction(`${key}:key-hash`, "__realm_key_hash", { params: [EXT], results: [I32] });
+  const keyHash = tx.reserveFunction(`${key}:key-hash`, "__realm_key_hash", { params: [EXT, I32], results: [I32] });
   const indexAdd = tx.reserveFunction(`${key}:index-add`, "__realm_collection_index_add", {
     params: [{ kind: "ref_null", typeIdx: index.typeIndex }, I32, I32],
-    results: [],
+    results: [I32],
   });
   const identities = tx.reserveGlobal(`${key}:identities`, `${key}:identities`, I32, true);
   const getters = sized.map(({ name }) => ({
@@ -100,14 +101,7 @@ export function reserveNativeRealmCollections(
           identities: tx.physicalIndex(identities),
         }),
       );
-      tx.fillFunction(
-        indexAdd,
-        buildIndexAddDefinition({
-          indexTypeIdx: index.typeIndex,
-          keyHash: keyHash.handle,
-          indexAdd: indexAdd.handle,
-        }),
-      );
+      tx.fillFunction(indexAdd, buildIndexAddDefinition({ indexTypeIdx: index.typeIndex }));
       const collectionTypeIdx = tx.physicalIndex(carrier);
       for (const { name, token } of getters)
         tx.fillFunction(

@@ -15,12 +15,21 @@ import {
   type CollectionIndexOperands,
   type IndexedCollection,
 } from "./collection-index-bodies.js";
+import { counterLoopInstrs, i32Const, i32If, i32Local, ifEmpty, localGet, localSet, localTee } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
 /** The private slots in field order, as offsets from the carrier's first. */
-export const COLLECTION_SLOT = Object.freeze({ keys: 0, values: 1, size: 2, first: 3, index: 4, filled: 5 } as const);
+export const COLLECTION_SLOT = Object.freeze({
+  keys: 0,
+  values: 1,
+  size: 2,
+  first: 3,
+  index: 4,
+  filled: 5,
+  whole: 6,
+} as const);
 const VECTOR_FIELD = { length: 0, data: 1 } as const;
 
 export interface CollectionOperands extends CollectionIndexOperands {
@@ -37,15 +46,11 @@ export interface CollectionOperands extends CollectionIndexOperands {
   readonly sameValue: FuncHandle;
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const i32 = (value: number): Instr => ({ op: "i32.const", value });
-const EMPTY = { kind: "empty" } as const;
 const COLLECTION = 0;
 
 /** The collection in param 0, cast. */
 const collection = (d: CollectionOperands): Instr[] => [
-  get(COLLECTION),
+  localGet(COLLECTION),
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: d.collectionTypeIdx },
 ];
@@ -86,13 +91,13 @@ const tombstone = (d: CollectionOperands): Instr[] => [
 /** Store `value` at the i32 local `index` of the vector in the slot `slot`. */
 const store = (d: CollectionOperands, slot: number, index: number, value: Instr[]): Instr[] => [
   ...vectorData(d, slot),
-  get(index),
+  localGet(index),
   ...value,
   { op: "array.set", typeIdx: d.vectorArrayTypeIdx },
 ];
 /** Add `delta` to the count of live entries. */
 const resize = (d: CollectionOperands, delta: number): Instr[] =>
-  writeSlot(d, COLLECTION_SLOT.size, [...readSlot(d, COLLECTION_SLOT.size), i32(delta), { op: "i32.add" }]);
+  writeSlot(d, COLLECTION_SLOT.size, [...readSlot(d, COLLECTION_SLOT.size), i32Const(delta), { op: "i32.add" }]);
 /** The collection as its index's bodies see it. */
 const indexed = (d: CollectionOperands): IndexedCollection => ({
   table: readSlot(d, COLLECTION_SLOT.index),
@@ -100,8 +105,10 @@ const indexed = (d: CollectionOperands): IndexedCollection => ({
   first: readSlot(d, COLLECTION_SLOT.first),
   size: readSlot(d, COLLECTION_SLOT.size),
   used: used(d),
+  whole: readSlot(d, COLLECTION_SLOT.whole),
   setTable: (value) => writeSlot(d, COLLECTION_SLOT.index, value),
   setFilled: (value) => writeSlot(d, COLLECTION_SLOT.filled, value),
+  setWhole: (value) => writeSlot(d, COLLECTION_SLOT.whole, value),
   keyAt: (index) => keyAt(d, index),
   isLive: (index) => isLive(d, index),
 });
@@ -111,33 +118,14 @@ const bury = (d: CollectionOperands, index: number): Instr[] => [
   ...store(d, COLLECTION_SLOT.values, index, [{ op: "ref.null.extern" }]),
 ];
 /** `for (; index < used; index++) body`, where `body` may leave the function. */
-const scan = (d: CollectionOperands, index: number, body: Instr[]): Instr[] => [
-  {
-    op: "block",
-    blockType: EMPTY,
-    body: [
-      {
-        op: "loop",
-        blockType: EMPTY,
-        body: [
-          get(index),
-          ...used(d),
-          { op: "i32.ge_u" },
-          { op: "br_if", depth: 1 },
-          ...body,
-          get(index),
-          i32(1),
-          { op: "i32.add" },
-          set(index),
-          { op: "br", depth: 0 },
-        ],
-      },
-    ],
-  },
+const scan = (d: CollectionOperands, index: number, body: Instr[]): Instr[] =>
+  counterLoopInstrs<Instr>({ i: index, bound: used(d), body });
+const toIndex = (param: number, local: number): Instr[] => [
+  localGet(param),
+  { op: "i32.trunc_sat_f64_s" },
+  localSet(local),
 ];
-const I32_LOCAL = (name: string): LocalDef => ({ name, type: { kind: "i32" } });
-const toIndex = (param: number, local: number): Instr[] => [get(param), { op: "i32.trunc_sat_f64_s" }, set(local)];
-const answerIndex = (local: number): Instr[] => [get(local), { op: "f64.convert_i32_s" }, { op: "return" }];
+const answerIndex = (local: number): Instr[] => [localGet(local), { op: "f64.convert_i32_s" }, { op: "return" }];
 const NONE: Instr = { op: "f64.const", value: -1 };
 
 /** A new, empty vector as its typed reference. */
@@ -156,10 +144,11 @@ export function createRealmCollection(d: CollectionOperands, prototype: readonly
     ...nativeObjectHeader(d, prototype, brand),
     ...newVector(d),
     ...newVector(d),
-    i32(0),
-    i32(0),
+    i32Const(0),
+    i32Const(0),
     { op: "ref.null", typeIdx: d.indexTypeIdx },
-    i32(0),
+    i32Const(0),
+    i32Const(0),
     { op: "struct.new", typeIdx: d.collectionTypeIdx },
     { op: "extern.convert_any" },
   ];
@@ -175,8 +164,8 @@ export function buildCollectionCreate(
     locals: [],
     body: earlier.reduce(
       (otherwise, { selector, create }): Instr[] => [
-        get(0),
-        i32(selector),
+        localGet(0),
+        i32Const(selector),
         { op: "i32.eq" },
         { op: "if", blockType: { kind: "val", type: externref }, then: create, else: otherwise },
       ],
@@ -185,34 +174,40 @@ export function buildCollectionCreate(
   };
 }
 
-/** `(collection, key) -> index`: the live entry whose key is SameValue to `key`, or -1. */
+/**
+ * `(collection, key) -> index`: the live entry whose key is SameValue to `key`. Where there is none, a negative number,
+ * {@link buildCollectionPut}'s operand for a new entry: -1 less the key's unsigned hash, which is 0 without an index.
+ */
 export function buildCollectionFind(d: CollectionOperands): SourceObjectDefinition {
   const [KEY, INDEX, TABLE, HASH, AT] = [1, 2, 3, 4, 5] as const;
   // A tombstone equals no key.
-  const equals: Instr[] = [...keyAt(d, [get(INDEX)]), get(KEY), { op: "call", funcIdx: d.sameValue }];
+  const equals: Instr[] = [...keyAt(d, [localGet(INDEX)]), localGet(KEY), { op: "call", funcIdx: d.sameValue }];
   const found = answerIndex(INDEX);
   return {
     locals: [
-      I32_LOCAL("index"),
+      i32Local("index"),
       { name: "table", type: { kind: "ref_null", typeIdx: d.indexTypeIdx } },
-      I32_LOCAL("hash"),
-      I32_LOCAL("at"),
+      i32Local("hash"),
+      i32Local("at"),
     ],
     body: [
       ...readSlot(d, COLLECTION_SLOT.index),
-      { op: "local.tee", index: TABLE },
+      localTee(TABLE),
       { op: "ref.is_null" },
-      {
-        op: "if",
-        blockType: EMPTY,
-        then: [
-          ...readSlot(d, COLLECTION_SLOT.first),
-          set(INDEX),
-          ...scan(d, INDEX, [...equals, { op: "if", blockType: EMPTY, then: found }]),
-        ],
-        else: findIndexed(d, { table: TABLE, hash: HASH, at: AT, entry: INDEX }, [get(KEY)], equals, found),
-      },
+      ifEmpty(
+        [...readSlot(d, COLLECTION_SLOT.first), localSet(INDEX), ...scan(d, INDEX, [...equals, ifEmpty(found)])],
+        findIndexed(
+          d,
+          { table: TABLE, hash: HASH, at: AT, entry: INDEX },
+          [localGet(KEY), ...readSlot(d, COLLECTION_SLOT.whole)],
+          equals,
+          found,
+        ),
+      ),
       NONE,
+      localGet(HASH),
+      { op: "f64.convert_i32_u" },
+      { op: "f64.sub" },
     ],
   };
 }
@@ -222,14 +217,14 @@ export function buildCollectionNext(d: CollectionOperands): SourceObjectDefiniti
   const INDEX = 2;
   const first = readSlot(d, COLLECTION_SLOT.first);
   return {
-    locals: [I32_LOCAL("index")],
+    locals: [i32Local("index")],
     body: [
       ...toIndex(1, INDEX),
-      get(INDEX),
+      localGet(INDEX),
       ...first,
       { op: "i32.lt_s" },
-      { op: "if", blockType: EMPTY, then: [...first, set(INDEX)] },
-      ...scan(d, INDEX, [...isLive(d, [get(INDEX)]), { op: "if", blockType: EMPTY, then: answerIndex(INDEX) }]),
+      ifEmpty([...first, localSet(INDEX)]),
+      ...scan(d, INDEX, [...isLive(d, [localGet(INDEX)]), ifEmpty(answerIndex(INDEX))]),
       NONE,
     ],
   };
@@ -240,45 +235,49 @@ export function buildCollectionEntry(d: CollectionOperands): SourceObjectDefinit
   return {
     locals: [],
     body: [
-      get(2),
+      localGet(2),
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "ref", typeIdx: d.vectorArrayTypeIdx } },
         then: vectorData(d, COLLECTION_SLOT.values),
         else: vectorData(d, COLLECTION_SLOT.keys),
       },
-      get(1),
+      localGet(1),
       { op: "i32.trunc_sat_f64_s" },
       { op: "array.get", typeIdx: d.vectorArrayTypeIdx },
     ],
   };
 }
 
-/** `(collection, index, key, value)`: `value` into the entry `index`, or a new entry of `key` for a negative one. */
+/**
+ * `(collection, index, key, value)`: `value` into the entry `index`, or a new entry of `key` for a negative one, which
+ * is what {@link buildCollectionFind} answered for `key` with the collection unchanged since.
+ */
 export function buildCollectionPut(d: CollectionOperands): SourceObjectDefinition {
-  const INDEX = 4;
+  const [INDEX, HASH] = [4, 5] as const;
   const append = (slot: number, value: number): Instr[] => [
     ...readSlot(d, slot),
     { op: "extern.convert_any" },
-    get(value),
+    localGet(value),
     { op: "call", funcIdx: d.push },
   ];
   return {
-    locals: [I32_LOCAL("index"), ...indexLastEntryLocals(d)],
+    locals: [i32Local("index"), i32Local("hash"), ...indexLastEntryLocals(d)],
     body: [
       ...toIndex(1, INDEX),
-      get(INDEX),
-      i32(0),
+      localGet(INDEX),
+      i32Const(0),
       { op: "i32.ge_s" },
-      {
-        op: "if",
-        blockType: EMPTY,
-        then: [...store(d, COLLECTION_SLOT.values, INDEX, [get(3)]), { op: "return" }],
-      },
+      ifEmpty([...store(d, COLLECTION_SLOT.values, INDEX, [localGet(3)]), { op: "return" }]),
+      NONE,
+      localGet(1),
+      { op: "f64.sub" },
+      { op: "i32.trunc_sat_f64_u" },
+      localSet(HASH),
       ...append(COLLECTION_SLOT.keys, 2),
       ...append(COLLECTION_SLOT.values, 3),
       ...resize(d, 1),
-      ...indexLastEntry(d, indexed(d), INDEX + 1),
+      ...indexLastEntry(d, indexed(d), HASH, HASH + 1),
     ],
   };
 }
@@ -287,17 +286,17 @@ export function buildCollectionPut(d: CollectionOperands): SourceObjectDefinitio
 export function buildCollectionRemove(d: CollectionOperands): SourceObjectDefinition {
   const INDEX = 2;
   return {
-    locals: [I32_LOCAL("index")],
+    locals: [i32Local("index")],
     body: [
       ...toIndex(1, INDEX),
       ...bury(d, INDEX),
       ...resize(d, -1),
-      get(INDEX),
+      localGet(INDEX),
       ...readSlot(d, COLLECTION_SLOT.first),
       { op: "i32.ne" },
-      { op: "if", blockType: EMPTY, then: [{ op: "return" }] },
-      ...scan(d, INDEX, [...isLive(d, [get(INDEX)]), { op: "br_if", depth: 1 }]),
-      ...writeSlot(d, COLLECTION_SLOT.first, [get(INDEX)]),
+      ifEmpty([{ op: "return" }]),
+      ...scan(d, INDEX, [...isLive(d, [localGet(INDEX)]), { op: "br_if", depth: 1 }]),
+      ...writeSlot(d, COLLECTION_SLOT.first, [localGet(INDEX)]),
     ],
   };
 }
@@ -306,15 +305,15 @@ export function buildCollectionRemove(d: CollectionOperands): SourceObjectDefini
 export function buildCollectionClear(d: CollectionOperands): SourceObjectDefinition {
   const INDEX = 1;
   return {
-    locals: [I32_LOCAL("index")],
+    locals: [i32Local("index")],
     body: [
       ...readSlot(d, COLLECTION_SLOT.first),
-      set(INDEX),
+      localSet(INDEX),
       ...scan(d, INDEX, bury(d, INDEX)),
-      ...writeSlot(d, COLLECTION_SLOT.first, [get(INDEX)]),
-      ...writeSlot(d, COLLECTION_SLOT.size, [i32(0)]),
+      ...writeSlot(d, COLLECTION_SLOT.first, [localGet(INDEX)]),
+      ...writeSlot(d, COLLECTION_SLOT.size, [i32Const(0)]),
       ...writeSlot(d, COLLECTION_SLOT.index, [{ op: "ref.null", typeIdx: d.indexTypeIdx }]),
-      ...writeSlot(d, COLLECTION_SLOT.filled, [i32(0)]),
+      ...writeSlot(d, COLLECTION_SLOT.filled, [i32Const(0)]),
     ],
   };
 }
@@ -329,22 +328,22 @@ export function buildCollectionSize(
   boxNumber: FuncHandle,
   incompatible: readonly Instr[],
 ): SourceObjectDefinition {
-  const typed: Instr[] = [get(0), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.collectionTypeIdx }];
+  const typed: Instr[] = [localGet(0), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.collectionTypeIdx }];
   const branded: Instr[] = [
     ...typed,
     { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: OBJECT_FIELD.flags },
-    i32(brand),
+    i32Const(brand),
     { op: "i32.and" },
   ];
   return {
     locals: [],
     body: [
-      get(0),
+      localGet(0),
       { op: "any.convert_extern" },
       { op: "ref.test", typeIdx: d.collectionTypeIdx },
-      { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then: branded, else: [i32(0)] },
+      i32If(branded, [i32Const(0)]),
       { op: "i32.eqz" },
-      { op: "if", blockType: EMPTY, then: [...incompatible] },
+      ifEmpty([...incompatible]),
       ...typed,
       { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + COLLECTION_SLOT.size },
       { op: "f64.convert_i32_s" },

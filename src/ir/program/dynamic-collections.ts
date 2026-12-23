@@ -79,7 +79,7 @@ function canonicalKey(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, r
   );
 }
 
-/** The entry of the first operand: its canonical `key`, its `index` (-1 for none) and whether it is `present`. */
+/** The entry of the first operand: its canonical `key`, its `index` (negative for none) and whether it is `present`. */
 function lookup(b: ObjectStaticBuilders, { instr, receiver, args }: Operands) {
   const [key, index, zero, present] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   const raw = operand(b, instr, args[0]);

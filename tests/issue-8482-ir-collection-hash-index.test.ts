@@ -5,8 +5,11 @@
 import { expect, it, vi } from "vitest";
 import * as binaryEmitter from "../src/emit/binary.js";
 import { OBJECT_FIELD_COUNT, OPTIONAL_OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
+import type { WasmFunction, WasmModule } from "../src/wasm/model/module-records.js";
+import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { counter } from "./helpers/prepared-wasm-counter.js";
 
 const SLOW = 600_000;
 
@@ -76,23 +79,123 @@ for (var i = 0; i < 60; i++) { if (i % 3 === 0) o[i] = new A(); else if (i % 3 =
 for (var i = 0; i < 60; i++) if (w.get(o[i]) === i && ws.has(o[i]) && (i % 3 !== 0 || o[i].go() === 5)) found++;
 var out = [found, w.delete(o[59]), w.has(o[59]), w.has({}), Reflect.ownKeys(o[1]).length].join();`,
   ],
+  [
+    // §10.5: a Proxy is an object of its own as a key, and looking it up is no operation on it.
+    "a Proxy is a key by its identity, and none of its traps runs",
+    `var runs = [], handler = new Proxy({}, { get: function (t, name) { runs.push(name); return undefined; } });
+var target = {}, m = new Map(), w = new WeakMap(), ws = new WeakSet(), p = [], found = 0;
+for (var i = 0; i < 30; i++) { p[i] = new Proxy(i % 2 ? target : function () {}, handler); m.set(p[i], i); w.set(p[i], i); ws.add(p[i]); }
+for (var i = 0; i < 30; i++) if (m.get(p[i]) === i && w.get(p[i]) === i && ws.has(p[i])) found++;
+var out = [found, m.has(target), w.has(target), m.delete(p[3]), m.has(p[3]), m.get(p[5]), w.delete(p[3]), w.has(p[3]), w.get(p[5]), m.size, runs.length].join();`,
+  ],
+  [
+    // §6.1.6.2.14 BigInt::sameValue.
+    "a BigInt is a key by its value, narrow or wide, and no Number's",
+    `var m = new Map(), t = ["0", "1", "-1", "255", "9223372036854775807", "-9223372036854775808", "9223372036854775808",
+  "-9223372036854775809", "18446744073709551616", "18446744073709551617", "-18446744073709551616", "340282366920938463463374607431768211456"], r = [];
+for (var i = 0; i < t.length; i++) m.set(BigInt(t[i]), i);
+for (var i = 0; i < t.length; i++) r.push(m.get(BigInt(t[i])));
+m.set(1n, "one"); m.set(18446744073709551617n, "wide");
+var out = r.concat([m.size, m.get(BigInt("1")), m.get(0n), m.get(340282366920938463463374607431768211456n), m.get(BigInt("-18446744073709551616")), m.get(BigInt("18446744073709551617")),
+  m.has(1), m.has("1"), m.has(2n), m.has(36893488147419103232n), m.delete(BigInt("255")), m.has(255n), m.size]).join();`,
+  ],
+  [
+    // `string-sample-hash.ts` reads only parts of a string over 64 code units at first, and nothing of one over 4096.
+    "strings that differ in one place anywhere, at every length, are different keys; slices and ropes are equal ones",
+    `var m = new Map(), n = 0, wrong = 0, lengths = [1, 2, 63, 64, 65, 66, 67, 200, 4095, 4096, 4097];
+var A = "a".repeat(5000), key = function (length, at) { return A.slice(0, at) + "b" + A.slice(0, length - at - 1); };
+for (var pass = 0; pass < 2; pass++) for (var l = 0; l < lengths.length; l++) {
+  var length = lengths[l], step = Math.ceil(length / 40);
+  for (var at = 0; at < length; at += step) {
+    var k = key(length, at), id = length * 5000 + at;
+    if (pass === 0) { if (m.has(k)) wrong++; m.set(k, id); n++; }
+    else if (m.get(k) !== id || m.get(("-" + k + "-").slice(1, -1)) !== id) wrong++;
+  }
+  if (m.has(A.slice(0, length))) wrong++;
+}
+var out = [wrong, m.size === n, n].join();`,
+  ],
 ])("%s", (_, source) => agreesWithNode(source), SLOW);
 
-/** The optional fields of the ordinary object in the module `source` compiles to. */
-async function optionalFields(source: string) {
+/** The module `source` compiles to, before it is encoded. */
+async function emittedModule(source: string): Promise<WasmModule> {
   const emission = vi.spyOn(binaryEmitter, "emitBinary");
   try {
     const result = await compileAfterRpc(source, runnerOptions());
     expect(result.errors.map(({ message }) => message)).toEqual([]);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    const module = emission.mock.calls.at(-1)![0];
-    const object = module.types.find((type) => type.kind === "struct" && type.name === "$Object");
-    if (object?.kind !== "struct") throw new Error("no ordinary object");
-    return object.fields.slice(OBJECT_FIELD_COUNT).map(({ name }) => name);
+    return emission.mock.calls.at(-1)![0];
   } finally {
     emission.mockRestore();
   }
 }
+
+/** The optional fields of the ordinary object in the module `source` compiles to. */
+async function optionalFields(source: string) {
+  const object = (await emittedModule(source)).types.find((type) => type.kind === "struct" && type.name === "$Object");
+  if (object?.kind !== "struct") throw new Error("no ordinary object");
+  return object.fields.slice(OBJECT_FIELD_COUNT).map(({ name }) => name);
+}
+
+/** How many keys the run of `source` compares, and how many steps it takes to hash the keys it looks for. */
+async function work(source: string) {
+  const module = structuredClone(await emittedModule(source));
+  const only = (name: RegExp): WasmFunction => {
+    const [found, ...others] = module.functions.filter((fn) => name.test(fn.name ?? ""));
+    if (!found || others.length) throw new Error(`not one function ${name}`);
+    return found;
+  };
+  only(/^__object_is$/).body.unshift(...counter(module, "comparisons"));
+  const step = counter(module, "hashSteps");
+  walkInstructionDag(only(/^__realm_key_hash$/).body, (op) => {
+    if (op.op === "loop") op.body.unshift(...step);
+  });
+  const binary = Uint8Array.from(binaryEmitter.emitBinary(module));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary));
+  (exports.__module_init as () => void)();
+  const count = (name: string): number => (exports[name] as WebAssembly.Global).value;
+  return { comparisons: count("comparisons"), hashSteps: count("hashSteps") };
+}
+
+it(
+  "a look-up compares the keys with an equal hash only, not every entry",
+  async () => {
+    const { comparisons } = await work(`var m = new Map(), s = new Set();
+for (var i = 0; i < 1000; i++) { m.set(i, i); s.add("k" + i); }
+for (var i = 0; i < 1000; i++) if (m.get(i) !== i || !s.has("k" + i) || m.has(i + 0.5) || s.has("n" + i)) throw 1;`);
+    // The 2,000 hits compare one key each. A scan takes about 1,000 comparisons for each of the 6,000 look-ups.
+    expect(comparisons).toBeGreaterThanOrEqual(2000);
+    expect(comparisons).toBeLessThan(2500);
+  },
+  SLOW,
+);
+
+it(
+  "long strings that differ only where none is read at first do not stay with one hash",
+  async () => {
+    const { comparisons } = await work(`var m = new Map(), A = "a".repeat(150), B = "b".repeat(150);
+for (var i = 100; i < 500; i++) m.set(A + i + B, i);
+for (var i = 100; i < 500; i++) if (m.get(A + i + B) !== i) throw 1;`);
+    // A scan takes 160,000.
+    expect(comparisons).toBeGreaterThanOrEqual(400);
+    expect(comparisons).toBeLessThan(2000);
+  },
+  SLOW,
+);
+
+it(
+  "a long string is hashed in few steps, and a very long one in none",
+  async () => {
+    const looks = 100;
+    const { hashSteps } = await work(`var m = new Map(), L = "abcdefghijklmnopqrstuvwxyz".repeat(1000), t = 0;
+for (var i = 0; i < 12; i++) m.set(L.slice(i, 4000 + i), i);
+for (var i = 0; i < ${looks}; i++) { if (m.get(L.slice(i % 12, 4000 + i % 12)) !== i % 12 || m.has(L.slice(i, 20000 + i))) throw 1; }`);
+    // Reading the keys whole would take 2,000 steps of two code units for each of them.
+    expect(hashSteps).toBeGreaterThan(looks);
+    expect(hashSteps).toBeLessThan((looks + 24) * 200);
+  },
+  SLOW,
+);
 
 const PRIVATE = `class A { #m() { return 1; } go() { return this.#m(); } } new A().go();\n`;
 const COLLECTION = `var m = new Map(); m.set({}, 1);\n`;

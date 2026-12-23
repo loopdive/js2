@@ -1040,12 +1040,12 @@ export function fillNativeRealmResources(
       objectTypeIdx: kernelOperands.objectTypeIdx,
       closureRootTypeIdx: kernelOperands.rootTypeIdx,
       ...proxyOperand(tx, k),
-      anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
+      ...pack.strings.number!.flatten.stringPack.layout,
+      flatten: pack.strings.number!.flatten.flatten.handle,
       symbolTypeIdx: k.symbols.types.symbol.typeIndex,
       bigintTypeIdx: k.bigints.type.typeIndex,
       isNumber: pack.strings.number!.values.functions.isNumber.handle,
       unboxNumber: pack.strings.number!.values.functions.unboxNumber.handle,
-      propertyKeyHash: k.lookup.hash.handle,
     });
     k.generators?.fill(k.kernel, k.layouts, k);
     k.promises?.fill();

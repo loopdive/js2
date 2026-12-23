@@ -5,123 +5,147 @@
  * index, zero in a free slot. A removed entry keeps its slot, whose key no longer equals any, until the table is made
  * anew, which takes over the live entries with their hashes.
  *
+ * A collection's string keys are hashed by a sample of their code units (`string-sample-hash.ts`) until more
+ * than {@link TOLERATED} of them, removed ones included, share a hash, and by all from then on.
+ *
  * A collection has no index while it has at most {@link SCANNED_ENTRIES} entries after its leading removed ones.
  */
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
-import { counterLoopInstrs } from "./emit-idioms.js";
+import {
+  counterLoopInstrs,
+  i32Const,
+  i32Local,
+  ifEmpty,
+  localGet,
+  localSet,
+  localTee,
+  whileLoopInstrs,
+} from "./emit-idioms.js";
 
 /** Up to so many entries a lookup compares each key. */
 const SCANNED_ENTRIES = 8;
-/** The length of the first table: 32 slots. */
-const FIRST_LENGTH = 64;
+/** So many slots with the hash of a new key are compared with it at each look-up without a remedy. */
+const TOLERATED = 16;
 
-/** What the index's bodies read of the collection's storage, whose layout `realm-collection-bodies.ts` owns. */
-export interface CollectionIndexOperands {
+/** The type of a table. */
+export interface CollectionIndexTable {
   readonly indexTypeIdx: number;
+}
+export interface CollectionIndexOperands extends CollectionIndexTable {
   readonly keyHash: FuncHandle;
   readonly indexAdd: FuncHandle;
 }
-/** The collection's parts as instructions that push them, or store what `value` pushes. */
+/**
+ * The parts of the collection's storage, whose layout `realm-collection-bodies.ts` owns, as instructions that push
+ * them, or store what `value` pushes.
+ */
 export interface IndexedCollection {
   readonly table: Instr[];
   readonly filled: Instr[];
   readonly first: Instr[];
   readonly size: Instr[];
+  /** Whether its strings are hashed whole. */
+  readonly whole: Instr[];
   /** The number of entries ever appended. */
   readonly used: Instr[];
   setTable(value: Instr[]): Instr[];
   setFilled(value: Instr[]): Instr[];
+  setWhole(value: Instr[]): Instr[];
   /** The key of the entry at the index `index` pushes, and whether that entry is live. */
   keyAt(index: Instr[]): Instr[];
   isLive(index: Instr[]): Instr[];
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const i32 = (value: number): Instr => ({ op: "i32.const", value });
-const plus = (value: Instr[], added: number): Instr[] => [...value, i32(added), { op: "i32.add" }];
-const where = (condition: Instr[], then: Instr[]): Instr[] => [
-  ...condition,
-  { op: "if", blockType: { kind: "empty" }, then },
-];
-const tableType = (d: CollectionIndexOperands) => ({ kind: "ref_null", typeIdx: d.indexTypeIdx }) as const;
+const plus = (value: Instr[], added: number): Instr[] => [...value, i32Const(added), { op: "i32.add" }];
+const where = (condition: Instr[], then: Instr[]): Instr[] => [...condition, ifEmpty(then)];
+const tableType = (d: CollectionIndexTable) => ({ kind: "ref_null", typeIdx: d.indexTypeIdx }) as const;
 
-/** The table's number at the position `at`, the slot's hash, or at `at + 1`, its entry. */
-const cell = (d: CollectionIndexOperands, table: number, at: number, part: 0 | 1): Instr[] => [
-  get(table),
-  ...(part === 0 ? [get(at)] : plus([get(at)], 1)),
+/** What `array.get` and `array.set` take for a part of the slot at the position `at`: 0 its hash, 1 its entry. */
+const cell = (table: number, at: number, part: 0 | 1): Instr[] => [
+  localGet(table),
+  ...(part === 0 ? [localGet(at)] : plus([localGet(at)], 1)),
+];
+const readCell = (d: CollectionIndexTable, table: number, at: number, part: 0 | 1): Instr[] => [
+  ...cell(table, at, part),
   { op: "array.get", typeIdx: d.indexTypeIdx },
 ];
-/** Sets `at` to the first position the hash `hash` pushes is looked for at, then to the one after `at`. */
-const wrapped = (table: number, position: Instr[]): Instr[] => [
+/** Sets `at` to the position `position` pushes, wrapped at the table's end. */
+const probeAt = (table: number, at: number, position: Instr[]): Instr[] => [
   ...position,
-  get(table),
+  localGet(table),
   { op: "array.len" },
-  i32(1),
+  i32Const(1),
   { op: "i32.sub" },
   { op: "i32.and" },
+  localSet(at),
 ];
-const startProbe = (table: number, hash: number, at: number): Instr[] => [
-  ...wrapped(table, [get(hash), i32(1), { op: "i32.shl" }]),
-  set(at),
+/** Runs `body` for each taken slot from the hash's on. */
+const probeTaken = (
+  d: CollectionIndexTable,
+  { table, hash, at }: { readonly table: number; readonly hash: number; readonly at: number },
+  body: Instr[],
+): Instr[] => [
+  ...probeAt(table, at, [localGet(hash), i32Const(1), { op: "i32.shl" }]),
+  ...whileLoopInstrs<Instr>([
+    ...readCell(d, table, at, 1),
+    { op: "i32.eqz" },
+    { op: "br_if", depth: 1 },
+    ...body,
+    ...probeAt(table, at, plus([localGet(at)], 2)),
+  ]),
 ];
-const nextProbe = (table: number, at: number): Instr[] => [...wrapped(table, plus([get(at)], 2)), set(at)];
-const loop = (body: Instr[]): Instr => ({ op: "loop", blockType: { kind: "empty" }, body });
 
-/** `(table, hash, entry)`: the entry into the first free slot from the hash's on. */
-export function buildIndexAddDefinition(d: CollectionIndexOperands): { locals: LocalDef[]; body: Instr[] } {
-  const [TABLE, HASH, ENTRY, AT] = [0, 1, 2, 3] as const;
+const sameHash = (d: CollectionIndexTable, table: number, hash: number, at: number): Instr[] => [
+  ...readCell(d, table, at, 0),
+  localGet(hash),
+  { op: "i32.eq" },
+];
+
+/** `(table, hash, entry) -> shared`: the entry into the first free slot from the hash's on, past `shared` of that hash. */
+export function buildIndexAddDefinition(d: CollectionIndexTable): { locals: LocalDef[]; body: Instr[] } {
+  const [TABLE, HASH, ENTRY, AT, SHARED] = [0, 1, 2, 3, 4] as const;
   const put = (part: 0 | 1, value: number): Instr[] => [
-    get(TABLE),
-    ...(part === 0 ? [get(AT)] : plus([get(AT)], 1)),
-    get(value),
+    ...cell(TABLE, AT, part),
+    localGet(value),
     { op: "array.set", typeIdx: d.indexTypeIdx },
   ];
+  const count: Instr[] = [localGet(SHARED), ...sameHash(d, TABLE, HASH, AT), { op: "i32.add" }, localSet(SHARED)];
   return {
-    locals: [{ name: "at", type: { kind: "i32" } }],
+    locals: [i32Local("at"), i32Local("shared")],
     body: [
-      ...startProbe(TABLE, HASH, AT),
-      loop(where(cell(d, TABLE, AT, 1), [...nextProbe(TABLE, AT), { op: "br", depth: 1 }])),
+      ...probeTaken(d, { table: TABLE, hash: HASH, at: AT }, count),
       ...put(0, HASH),
       ...put(1, ENTRY),
+      localGet(SHARED),
     ],
   };
 }
 
 /**
- * Leaves the function with `found(entry index)` where a slot of the table in the local `table` has the hash of the key
- * `key` pushes and an entry whose key `equals` it; goes on where a free slot ends the probe. The locals `at`, `hash`
- * and `entry` are the search's own.
+ * Leaves the function with `found` where a slot of the table in the local `table` has the hash of `key` (the operands of
+ * the hash function) and an entry whose key `equals` it, the entry's index then being in `entry`. Goes on where a free
+ * slot ends the probe, with the key's hash in `hash`.
  */
 export function findIndexed(
   d: CollectionIndexOperands,
-  {
-    table,
-    hash,
-    at,
-    entry,
-  }: { readonly table: number; readonly hash: number; readonly at: number; readonly entry: number },
+  slots: { readonly table: number; readonly hash: number; readonly at: number; readonly entry: number },
   key: Instr[],
   equals: Instr[],
   found: Instr[],
 ): Instr[] {
+  const { table, hash, at, entry } = slots;
   return [
     ...key,
     { op: "call", funcIdx: d.keyHash },
-    set(hash),
-    ...startProbe(table, hash, at),
-    loop(
-      where(
-        [...cell(d, table, at, 1), { op: "local.tee", index: entry }],
-        [
-          ...where(
-            [...cell(d, table, at, 0), get(hash), { op: "i32.eq" }],
-            [...plus([get(entry)], -1), set(entry), ...where(equals, found)],
-          ),
-          ...nextProbe(table, at),
-          { op: "br", depth: 1 },
-        ],
-      ),
+    localSet(hash),
+    ...probeTaken(
+      d,
+      slots,
+      where(sameHash(d, table, hash, at), [
+        ...plus(readCell(d, table, at, 1), -1),
+        localSet(entry),
+        ...where(equals, found),
+      ]),
     ),
   ];
 }
@@ -130,77 +154,94 @@ export function findIndexed(
 export const indexLastEntryLocals = (d: CollectionIndexOperands): LocalDef[] => [
   { name: "table", type: tableType(d) },
   { name: "old", type: tableType(d) },
-  { name: "at", type: { kind: "i32" } },
+  i32Local("at"),
 ];
 
 /**
- * The entry just appended to `c` into its index, which is made where the collection outgrows a scan, and made anew with
- * the live entries where more than half its slots would be taken: four times as many slots as those need.
+ * The entry just appended to `c` into its index; the local `hash` has the hash of its key where there is an index. That
+ * is made where the collection outgrows a scan, and made anew with the live entries where more than half its slots
+ * would be taken, or, with whole strings, where too many share a hash.
  */
-export function indexLastEntry(d: CollectionIndexOperands, c: IndexedCollection, base: number): Instr[] {
+export function indexLastEntry(d: CollectionIndexOperands, c: IndexedCollection, hash: number, base: number): Instr[] {
   const [TABLE, OLD, AT] = [base, base + 1, base + 2] as const;
-  const add = (hash: Instr[], entry: Instr[]): Instr[] => [
-    get(TABLE),
-    ...hash,
+  /** Leaves the number of slots with the same hash on the stack. */
+  const add = (keyHash: Instr[], entry: Instr[]): Instr[] => [
+    ...c.setFilled(plus(c.filled, 1)),
+    localGet(TABLE),
+    ...keyHash,
     ...entry,
     { op: "call", funcIdx: d.indexAdd },
-    ...c.setFilled(plus(c.filled, 1)),
   ];
-  const addEntry = (index: Instr[]): Instr[] =>
-    add([...c.keyAt(index), { op: "call", funcIdx: d.keyHash }], plus(index, 1));
-  const newTable = (length: Instr[]): Instr[] => [
-    ...length,
-    { op: "array.new_default", typeIdx: d.indexTypeIdx },
-    set(TABLE),
-    ...c.setTable([get(TABLE)]),
-    ...c.setFilled([i32(0)]),
-  ];
-  /** Two numbers for each of the least power of two of slots that is at least four times the live entries. */
-  const length: Instr[] = [
-    i32(2),
-    i32(32),
+  /** An empty table, two numbers for each of the least power of two of slots that is at least four times the entries. */
+  const newTable: Instr[] = [
+    i32Const(2),
+    i32Const(32),
     ...c.size,
-    i32(4),
+    i32Const(4),
     { op: "i32.mul" },
-    i32(1),
+    i32Const(1),
     { op: "i32.sub" },
     { op: "i32.clz" },
     { op: "i32.sub" },
     { op: "i32.shl" },
+    { op: "array.new_default", typeIdx: d.indexTypeIdx },
+    localSet(TABLE),
+    ...c.setTable([localGet(TABLE)]),
+    ...c.setFilled([i32Const(0)]),
   ];
-  const first: Instr[] = [
-    ...where([...c.used, ...c.first, { op: "i32.sub" }, i32(SCANNED_ENTRIES), { op: "i32.le_s" }], [{ op: "return" }]),
-    ...newTable([i32(FIRST_LENGTH)]),
-    ...c.first,
-    set(AT),
-    ...counterLoopInstrs<Instr>({ i: AT, bound: c.used, body: where(c.isLive([get(AT)]), addEntry([get(AT)])) }),
-    { op: "return" },
-  ];
-  const anew: Instr[] = [
-    get(TABLE),
-    set(OLD),
-    ...newTable(length),
-    i32(0),
-    set(AT),
+  const fromOldTable: Instr[] = [
+    localGet(TABLE),
+    localSet(OLD),
+    ...newTable,
     ...counterLoopInstrs<Instr>({
       i: AT,
-      bound: [get(OLD), { op: "array.len" }],
+      bound: [localGet(OLD), { op: "array.len" }],
       step: 2,
       body: where(
-        cell(d, OLD, AT, 1),
-        where(c.isLive(plus(cell(d, OLD, AT, 1), -1)), add(cell(d, OLD, AT, 0), cell(d, OLD, AT, 1))),
+        readCell(d, OLD, AT, 1),
+        where(c.isLive(plus(readCell(d, OLD, AT, 1), -1)), [
+          ...add(readCell(d, OLD, AT, 0), readCell(d, OLD, AT, 1)),
+          { op: "drop" },
+        ]),
       ),
     }),
   ];
+  const fromEntries: Instr[] = [
+    ...newTable,
+    ...c.first,
+    localSet(AT),
+    ...counterLoopInstrs<Instr>({
+      i: AT,
+      bound: c.used,
+      body: where(c.isLive([localGet(AT)]), [
+        ...add([...c.keyAt([localGet(AT)]), ...c.whole, { op: "call", funcIdx: d.keyHash }], plus([localGet(AT)], 1)),
+        { op: "drop" },
+      ]),
+    }),
+  ];
+  const few: Instr[] = [...c.used, ...c.first, { op: "i32.sub" }, i32Const(SCANNED_ENTRIES), { op: "i32.le_s" }];
+  const crowded: Instr[] = [
+    ...plus(c.filled, 1),
+    i32Const(4),
+    { op: "i32.mul" },
+    localGet(TABLE),
+    { op: "array.len" },
+    { op: "i32.gt_s" },
+  ];
   return [
     ...c.table,
-    { op: "local.tee", index: TABLE },
+    localTee(TABLE),
     { op: "ref.is_null" },
-    { op: "if", blockType: { kind: "empty" }, then: first },
-    ...where(
-      [...plus(c.filled, 1), i32(4), { op: "i32.mul" }, get(TABLE), { op: "array.len" }, { op: "i32.gt_s" }],
-      anew,
-    ),
-    ...addEntry(plus(c.used, -1)),
+    ifEmpty(where(few, [{ op: "return" }]), [
+      ...where(crowded, fromOldTable),
+      ...add([localGet(hash)], c.used),
+      i32Const(TOLERATED),
+      { op: "i32.le_s" },
+      ...c.whole,
+      { op: "i32.or" },
+      ifEmpty([{ op: "return" }]),
+      ...c.setWhole([i32Const(1)]),
+    ]),
+    ...fromEntries,
   ];
 }
