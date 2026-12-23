@@ -22,14 +22,14 @@
  * own direct read inside the values it stores (`x = x + 1`: if every other value is typed, so is that one) and
  * the locals answered together (`source-dynamic-locals.ts`).
  */
-import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
+import type { TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isAmbientThis } from "../functions/this-binding.js";
 import { preparedBindingRewritten, scriptVarWrites } from "../modules/module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
-import { heterogeneousAssignmentRetypesModuleBinding } from "../modules/heterogeneous-module-bindings.js";
+import { heterogeneousAssignmentRetypesModuleBinding, storeRetypes } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsRight } from "../analysis/carrier-expression.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
 import { isModuleInitGlobalDeclaration, moduleBindingLexicalFlags } from "../modules/module-init-vars.js";
@@ -72,7 +72,7 @@ export interface SourceDynamicProvenance {
  * `parameterIsDynamic` the parameter contract.
  */
 export function sourceDynamicProvenance(
-  { checker, oracle = checkerOracleOf(checker) }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
+  { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
   startupSources: readonly ts.SourceFile[],
   pristine: (identifier: ts.Identifier) => boolean,
   dynamicCarrier: boolean,
@@ -115,7 +115,7 @@ export function sourceDynamicProvenance(
   // stored. (#7372 2a-3) An Annex B block function of the name stores a function object. A later assignment of another
   // JavaScript type retypes the binding: the resolver's own verdict, asked of its oracle.
   const laterStoresCarry = (declaration: ts.VariableDeclaration): boolean =>
-    heterogeneousAssignmentRetypesModuleBinding(oracle, declaration) ||
+    heterogeneousAssignmentRetypesModuleBinding(oracle ?? checker, declaration) ||
     (ts.isIdentifier(declaration.name) &&
       annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text)) ||
     (scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true);
@@ -138,10 +138,10 @@ export function sourceDynamicProvenance(
     once(homes, declaration, "dynamic", () => classify(declaration));
   const locals = sourceDynamicLocals(
     checker,
-    oracle,
     dynamicCarrier,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
+    (initializer, write) => storeRetypes(oracle ?? checker, initializer, write),
   );
   // from-ast is the authority on a local's first value: an unannotated local it does not widen holds the dynamic
   // value exactly when that value may be it; one without an initializer (a catch binding too) starts as `undefined`.
