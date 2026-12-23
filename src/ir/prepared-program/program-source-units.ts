@@ -24,7 +24,7 @@ import { generatorLoweringOption } from "../async/generator-selection.js";
 import type { IrDerivedUnitProvenance } from "../identity.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
-import { liftToPrimitiveHelpers } from "../objects/to-primitive-helpers.js";
+import { liftSharedFunctions } from "../objects/shared-functions.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { lowerFunctionAstToIr, type IrFromAstResolver, type IrFunctionSourceMapContext } from "../from-ast.js";
@@ -41,7 +41,7 @@ import {
 } from "../modules/module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
-import { irDynamic, type IrType } from "../core/types.js";
+import { irDynamic, irVal, type IrType } from "../core/types.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
@@ -163,9 +163,8 @@ function lowerUnitOnce(
     ...(lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),
   });
   const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
-    const shorthand =
-      ts.isExternalModule(source) && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
-    let symbol = shorthand ? identifierValueSymbol(input.checker, node) : input.checker.getSymbolAtLocation(node);
+    const shorthand = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
+    let symbol = identifierValueSymbol(input.checker, node);
     const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
     if (imported) symbol = input.checker.getAliasedSymbol(symbol!);
     // (#7688) A script var named like a lib global (`var Node`) is not the symbol's value declaration: lib's is.
@@ -299,10 +298,10 @@ function lowerUnitOnce(
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
     preparedAsyncAwaitSite: (awaitExpression) => {
       const resultType = checkerScalar(input.checker, awaitExpression);
-      const operandType = checkerScalar(input.checker, awaitExpression.expression) ?? {
-        kind: "val" as const,
-        val: { kind: "externref" as const },
-      };
+      const operand = awaitExpression.expression;
+      const operandType = dynamicContracts.lowersDynamic(operand)
+        ? irDynamic()
+        : (checkerScalar(input.checker, operand) ?? irVal({ kind: "externref" }));
       return resultType ? { resultType, operandType } : null;
     },
     ...family?.resolver,
@@ -386,7 +385,7 @@ function lowerUnitOnce(
           resolver.preparedNumberCall,
           resolver.preparedBooleanCall,
         ].some((plan) => plan?.(call) === true) ||
-          resolver.preparedParseCall?.(call) !== undefined ||
+          resolver.preparedStringFunctionCall?.(call) !== undefined ||
           (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true))),
   );
   return { lowered, functions };
@@ -423,12 +422,12 @@ export function appendLiftedSourceProvenance(
 }
 
 /**
- * (#7777) The lowered `functions` with their shared OrdinaryToPrimitive helpers (`to-primitive-helpers.ts`), lifted
+ * (#7777) The lowered `functions` with the program's shared functions (`shared-functions.ts`), lifted
  * into the entry's initializer `owner`, and the helpers' provenance. A derived unit's id is its parent and ordinal,
  * and `derivedUnits` holds every one the initializer's own lowering made, so the ordinals past its greatest are free
  * (a source closure numbered from the same counter is an inventory unit, with an id of its own).
  */
-export function liftSourceToPrimitiveHelpers(
+export function liftSourceSharedFunctions(
   lowering: SourceUnitLowering,
   owner: IrUnitId,
   functions: readonly IrFunction[],
@@ -444,7 +443,7 @@ export function liftSourceToPrimitiveHelpers(
   };
   const owners = refusalOwners(lowering, lowering.abortBodies);
   const legalize = (helper: IrFunction) => lowering.dynamicContracts.legalizeDerived(helper, owners);
-  return { functions: liftToPrimitiveHelpers(functions, host, legalize), provenance: host.liftedUnitProvenance };
+  return { functions: liftSharedFunctions(functions, host, legalize), provenance: host.liftedUnitProvenance };
 }
 
 const PREPARED_LANE: IrBackendTargetProfile = Object.freeze({ backend: "wasmgc", target: "standalone" });

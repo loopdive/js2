@@ -82,6 +82,15 @@ it("splice throws where a step fails, after the steps before it", async () => {
   `);
 }, 600_000);
 
+it("splice puts the removed elements into what a species constructor makes", async () => {
+  await agrees(`
+    function S(length) { this.made = length; }
+    var a = [1, 2, 3, 4]; a.constructor = { [Symbol.species]: S };
+    var r = a.splice(1, 2, "x");
+    var out = [r instanceof S, Array.isArray(r), r.made, r.length, r[0], r[1], a.join()].join("|");
+  `);
+}, 600_000);
+
 it.each([
   [
     "a String",
@@ -94,9 +103,9 @@ it.each([
     "Array.prototype.splice on a String: it would write its String object, then fail to set its length",
   ],
   [
-    "a foreign species",
-    `var a = [1, 2], C = {}; C[Symbol.species] = function () {}; a.constructor = C; a.splice(0, 1);`,
-    "an object's @@species, which the realm does not honour",
+    "a species constructor that answers a Proxy",
+    `var a = [1, 2], C = {}; C[Symbol.species] = function () { return new Proxy([], {}); }; a.constructor = C; a.splice(0, 1);`,
+    "ArraySpeciesCreate constructing a Proxy",
   ],
   ["a Proxy", `Array.prototype.splice.call(new Proxy([1], {}), 0, 1);`, "call of a Proxy"],
 ])(

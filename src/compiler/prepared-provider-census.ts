@@ -36,7 +36,7 @@ import { preparedIrRuntimeAbiAnchor } from "../ir/program-runtime-abi.js";
 import { createIrBindingId } from "../shared/contracts/identity-values.js";
 import { canonicalProvider, isDeeplyFrozenPreparedIrValue, preparedIrDataMismatch } from "../ir/program/data.js";
 import type { PreparedIrProgramRuntimeProjection } from "../ir/program/prepared-contracts.js";
-import { collectNativeStringValueDemands } from "../ir/program/native-string-value-demands.js";
+import { collectNativeStringValueDemands, ownsNativeStrings } from "../ir/program/native-string-value-demands.js";
 import {
   irStringConcatDemand,
   irStringConstDemand,
@@ -84,6 +84,15 @@ export function preparedPresentationPolicy(
   backend: PreparedIrBackendOptions["backend"],
   target: PreparedIrBackendOptions["target"],
 ): RuntimeManifestPolicy {
+  // (#8381) Linear memory has the string operations whose runtime bodies are neutral.
+  if (backend === "linear")
+    return {
+      backend,
+      target,
+      stringConst: { storage: "native" },
+      stringEq: { eq: "native" },
+      stringLen: { len: "native" },
+    };
   return backend === "wasmgc" && target === "standalone"
     ? {
         backend,
@@ -521,8 +530,8 @@ const inlineBackendProvider = ({ implementation: { kind } }: RuntimeProviderDefi
 /**
  * The runtime census of a numeric presentation. The selected providers and the completed support population join
  * one to one: the pure f64 leaf providers (`%`, the Math library) their completed leaves, each native provider a
- * runtime callable of the native setup (standalone only), and every support receipt exactly one of those rows or a
- * function the native setup plan declares. (#7564) A canonical backend op, sequence or composite (`Math.abs`,
+ * runtime callable of the native setup (`ownsNativeStrings`), and every support receipt exactly one of those rows or
+ * a function the native setup plan declares. (#7564) A canonical backend op, sequence or composite (`Math.abs`,
  * `Math.max`, …) is emitted in place of its intrinsic, so it joins no support row. Answers the native setup's slots
  * when there is one, an empty census when there is none (then every support function is an f64 leaf), and undefined
  * when anything joins nothing.
@@ -547,7 +556,7 @@ export function runtimeCensus(
   const realmCallables = sourceObjectCallables(emission, realm);
   if (!realmCallables) return undefined;
   const native =
-    setup && projection && backend.target === "standalone"
+    setup && projection && ownsNativeStrings(backend)
       ? nativeRows(projection, program, emission, setup, plan.nativeNumberFormat, natives, realmCallables, backend)
       : undefined;
   if (!leaves || !inline.every((row) => canonicalProvider(RUNTIME_PROVIDERS, row)) || (!native && natives.length))

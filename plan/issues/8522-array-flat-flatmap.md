@@ -53,7 +53,10 @@ Measured 2026-12-22 against #8518's head 4f97101982.
   run, 2 the call of a Proxy, `methods-called-as-functions.js` traps without a named abort, and 8 stop at limits
   outside these methods (literals with a dynamic value of a narrower type, `with`, `Symbol.unscopables`,
   `Object.create(null)`, closures in closures).
-- `tests/issue-8522.test.ts`: 14 programs. 13 agree with node, a foreign species aborts by name.
+- Measured again 2026-12-23 on #8518's head f23a3c556b, whose main runs species constructors (#8441), with every file
+  outside `Iterator` that has either name: 41 of 49 pass, none is lost. Of the eight others 2 need the call of a Proxy,
+  `methods-called-as-functions.js` traps without a named abort, and 5 stop at limits outside these methods.
+- `tests/issue-8522.test.ts`: 15 programs. 14 agree with node, a species constructor that answers a Proxy aborts by name.
 - A nesting of 20,000 arrays flattens here; node throws a RangeError for it.
 - Time, 1,000 pairs, ten calls and the filling: `flat()` 6.5 ms, `flatMap` 4.1 ms, `[].concat.apply([], a)` 7.0 ms;
   node 0.6, 1.3 and 0.5 ms (load 70 on the machine).
@@ -61,6 +64,6 @@ Measured 2026-12-22 against #8518's head 4f97101982.
 
 ### Not covered
 
-- A species constructor other than Array aborts by name, as in `slice`, `concat` and `splice`. So does a Proxy.
+- A species constructor that answers a Proxy aborts by name, as in `splice`. So does the call of a Proxy.
 - A non-empty String receiver (`Array.prototype.flat.call("abc")`) aborts by name, as in `slice`, `map` and `filter`:
   #8610.

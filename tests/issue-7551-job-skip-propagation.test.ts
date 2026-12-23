@@ -67,7 +67,12 @@ function parseJobs(text: string): Job[] {
     for (let k = 0; k < block.length; k++) {
       const line = block[k]!;
       const display = /^ {4}name:\s*(.*)$/.exec(line);
-      if (display) job.display = display[1]!.trim().replace(/^"(.*)"$/, "$1");
+      if (display) {
+        job.display = display[1]!.trim().replace(/^"(.*)"$/, "$1");
+        // This graph models a normal run (no deferred successor output).
+        if (job.display.startsWith("merge shard reports${{") && job.display.endsWith("|| '' }}"))
+          job.display = "merge shard reports";
+      }
       const needs = /^ {4}needs:\s*(.*)$/.exec(line);
       if (needs) {
         let value = needs[1]!.trim();
@@ -464,9 +469,10 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
 
   it("queue quality failures prevent the long root suite without suppressing main diagnostics", () => {
     const failed = new Set(["quality-lane"]);
-    expect(runStates(jobs, "merge_group", failed).get("issue-tests-shard")).toBe("skipped");
-    expect(runStates(jobs, "push", failed).get("issue-tests-shard")).not.toBe("skipped");
-    expect(runStates(jobs, "merge_group").get("issue-tests-shard")).not.toBe("skipped");
+    expect(runStates(jobs, "merge_group", failed).get("root-suite")).toBe("skipped");
+    expect(runStates(jobs, "push", failed).get("root-suite")).not.toBe("skipped");
+    // "maybe": in the queue it waits for the seeded baseline (#8546).
+    expect(runStates(jobs, "merge_group").get("root-suite")).toBe("maybe");
   });
 
   it("the model has teeth: quality without always() is skipped when a lane fails", () => {

@@ -75,10 +75,18 @@ it("throws the TypeErrors, the callback's before the constructor is read", async
     var out = log.join();`);
 }, 600000);
 
-it("aborts by name for a foreign species", async () => {
+it("flat and flatMap fill what a species constructor makes", async () => {
+  await agrees(`
+    function S(length) { this.made = length; }
+    function shown(r) { return [r instanceof S, Array.isArray(r), r.made, r.length, r[0], r[1]].join("|"); }
+    var a = [[1], 2]; a.constructor = { [Symbol.species]: S };
+    var out = shown(a.flat()) + " " + shown(a.flatMap(function (x) { return x; }));`);
+}, 600000);
+
+it("aborts by name for a species constructor that answers a Proxy", async () => {
   await abortsAtRunTime(
-    `var a = [[1]]; a.constructor = { [Symbol.species]: function () { return {}; } }; var out = "" + a.flat();`,
+    `var a = [[1]]; a.constructor = { [Symbol.species]: function () { return new Proxy([], {}); } }; var out = "" + a.flat();`,
     runnerOptions(),
-    "an object's @@species, which the realm does not honour",
+    "ArraySpeciesCreate constructing a Proxy",
   );
 }, 600000);
