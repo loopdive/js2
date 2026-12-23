@@ -23,7 +23,7 @@ function fail(detail: string): never {
   throw new PreparedIrProgramInvariantError("invalid-prepared-data", detail);
 }
 
-function checkIndex(index: number, count: number, kind: string): void {
+export function checkIndex(index: number, count: number, kind: string): void {
   if (!Number.isInteger(index) || index < 0 || index >= count) fail(`unresolved ${kind} index ${index}`);
 }
 

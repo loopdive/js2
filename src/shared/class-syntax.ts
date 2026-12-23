@@ -6,6 +6,7 @@
 
 import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "./ambient-declarations.js";
+import { skipOuterExpressions } from "./binding-writes.js";
 import type { IrUnitKind } from "./contracts/ir-unit-inventory.js";
 
 /** (#7840) A class definition with code: a class declaration or expression that is not ambient. */
@@ -17,9 +18,10 @@ export function isClassDefinition(node: ts.Node): node is ts.ClassLikeDeclaratio
 export const isStaticElement = (member: ts.ClassElement): boolean =>
   (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
 
-/** The expression of a class's `extends` clause, `null` included; none for a base class. */
+/** The expression of a class's `extends` clause without its parentheses, `null` included; none for a base class. */
 export function classHeritage(node: ts.ClassLikeDeclaration): ts.Expression | undefined {
-  return node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+  const heritage = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+  return heritage && skipOuterExpressions(heritage.expression);
 }
 
 /** A derived class's explicit `constructor`, whose unit leads with the derived frame. */
@@ -29,6 +31,9 @@ export function isDerivedConstructor(fn: ts.Node): fn is ts.ConstructorDeclarati
 
 /** Where a class element lives: on each instance, or on the class. */
 export type ClassPlacement = "instance" | "static";
+
+export const placementOf = (member: ts.ClassElement): ClassPlacement =>
+  isStaticElement(member) ? "static" : "instance";
 
 /**
  * (#8336) A field of a TypeScript class that JavaScript does not have: `declare` or `abstract`, which defines nothing
@@ -47,7 +52,7 @@ export function classFields(node: ts.ClassLikeDeclaration, placement?: ClassPlac
     (member): member is ts.PropertyDeclaration =>
       ts.isPropertyDeclaration(member) &&
       !isErasedField(member) &&
-      (placement === undefined || isStaticElement(member) === (placement === "static")) &&
+      (placement === undefined || placementOf(member) === placement) &&
       (member.initializer !== undefined || !ts.isAutoAccessorPropertyDeclaration(member)),
   );
 }
@@ -67,12 +72,7 @@ export const privateMethods = (
   node: ts.ClassLikeDeclaration,
   placement?: ClassPlacement,
 ): readonly PrivateMethodDeclaration[] =>
-  node.members
-    .filter(isPrivateMethod)
-    .filter((member) => placement === undefined || isStaticElement(member) === (placement === "static"));
-
-export const placementOf = (member: ts.ClassElement): ClassPlacement =>
-  isStaticElement(member) ? "static" : "instance";
+  node.members.filter(isPrivateMethod).filter((member) => placement === undefined || placementOf(member) === placement);
 
 /** (#8458) A private field: `#x`, `#x = 1`, static or not. */
 export type PrivateFieldDeclaration = ts.PropertyDeclaration & { readonly name: ts.PrivateIdentifier };

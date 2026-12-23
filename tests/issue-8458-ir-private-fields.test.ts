@@ -6,7 +6,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { IrInstr, IrValueId } from "../src/ir/nodes.js";
 import { legalizeFreshOrdinaryRecordWrites } from "../src/ir/program/dynamic-fresh-ordinary-record.js";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortBodies, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -144,6 +144,17 @@ r.push(c.o.m(), c.loop(), c.v);
 var out = r.join();`,
   ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
+
+it.each(["static #x;", "static x;", "#x;"])(
+  "a class nothing reads that declares `%s` aborts the function it stands in, and that function only",
+  async (field) => {
+    const program = `function helper() { class C { ${field} } return 1; }\nvar out = "ran";`;
+    await agreesWithNode(program, true, runnerOptions());
+    const bodies = await abortBodies(program, runnerOptions());
+    expect(bodies.map((body) => body.split(":")[0])).toEqual(["helper"]);
+  },
+  SLOW,
+);
 
 it("refuses a private name in a field's computed key at select", async () => {
   const source = "class C { static #m = 1; static [#m in {}] = 1; }";
