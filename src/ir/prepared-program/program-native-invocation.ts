@@ -37,13 +37,12 @@ import {
   requireNativeRealmSourceClosureCallables,
   type NativeRealmSourceClosureCallables,
 } from "../../backend/wasmgc/resources/native-source-closure-callables.js";
-import type { Instr, ValType } from "../../wasm/model/instructions.js";
-import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
+import type { ValType } from "../../wasm/model/instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { lowerIrFunctionBody } from "../lower-generic.js";
 import { wasmValueTypeConverter } from "../backend/wasm-lowering.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { NeutralEmitter } from "../backend/neutral-emitter.js";
-import type { IrBackendKind } from "../backend/legality.js";
 import type { NativeBuiltinFunctionRequestIssuer } from "../../backend/wasmgc/resources/native-builtin-function-requests.js";
 
 export interface NativeSourceClosureEmission {
@@ -217,7 +216,6 @@ export function fillPreparedPrimaryUnit(
   slot: FunctionReservation,
   signature: PhysicalFunctionSignature,
   resolver: IrLowerResolver,
-  backend: IrBackendKind,
   source?: NativeSourceClosureEmission,
 ): void {
   const owner = source ? requireOwner(tx, source) : undefined;
@@ -228,8 +226,8 @@ export function fillPreparedPrimaryUnit(
   const lowered = lowerIrFunctionBody<LoweredInstr[], ValType>(
     fn,
     resolver,
-    new NeutralEmitter(resolver, backend),
-    wasmValueTypeConverter(backend, resolver, fn.name),
+    new NeutralEmitter(resolver),
+    wasmValueTypeConverter("wasmgc", resolver, fn.name),
   );
   const params = lowered.params.flatMap((param) => [...param.slots]);
   const results = lowered.results.flatMap((result) => [...result]);
@@ -266,9 +264,9 @@ export function requireCompletedNativeSourceClosures(
 export function bindRealmReads(
   plan: PhysicalSetupPlan["nativeSourceObjects"],
   realm: NativeRealmRequirements | undefined,
-  values: ReadonlyMap<number, readonly Instr[]> | undefined,
-): (call: IrInstrCall) => readonly Instr[] | undefined {
-  const reads = new Map<IrInstrCall, readonly Instr[]>();
+  values: ReadonlyMap<number, readonly NeutralInstr[]> | undefined,
+): (call: IrInstrCall) => readonly NeutralInstr[] | undefined {
+  const reads = new Map<IrInstrCall, readonly NeutralInstr[]>();
   for (const { occurrence, selector } of plan?.constantRealmReads ?? []) {
     const call = realm?.access.demands.occurrences[occurrence]?.instruction;
     if (call?.kind !== "call") {

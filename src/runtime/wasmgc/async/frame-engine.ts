@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildTargetTaggedTry } from "../../../wasm/physical/exception-control.js";
 
 /** Bound frame fields and resume handle; this engine neither reserves nor resolves resources. */
@@ -16,7 +17,7 @@ export interface AsyncFrameStepResources {
 /** Already emitted state instructions, retained by identity until publication. */
 export interface AsyncFrameStateBody {
   readonly id: number;
-  readonly body: Instr[];
+  readonly body: NeutralInstr[];
 }
 
 export interface AsyncFrameStateChainInput {
@@ -31,7 +32,7 @@ export interface AsyncFrameStateChainInput {
 export interface AsyncFrameHandler {
   readonly id: number;
   readonly parent: number;
-  readonly finalizerBody: Instr[];
+  readonly finalizerBody: NeutralInstr[];
   readonly catchState?: number;
   readonly catchBinding?: {
     readonly name: string;
@@ -51,7 +52,7 @@ export interface AsyncFrameDispatchInput {
   readonly handlerLocal?: number;
   readonly exnTag: number;
   readonly settleRejectIdx: FuncHandle;
-  readonly chain: Instr[];
+  readonly chain: NeutralInstr[];
   readonly handlers: readonly AsyncFrameHandler[];
   readonly completedStateId?: number;
   readonly hostGetCaughtIdx?: FuncHandle;
@@ -69,22 +70,22 @@ export function buildStepAdapterLocals(stateTypeIdx: number): LocalDef[] {
  * call the resume function. This is the funcref enqueued on the awaited
  * promise's reaction list and run by the microtask drain.
  */
-export function buildStepAdapterBody(resources: AsyncFrameStepResources, reject: boolean): Instr[] {
+export function buildStepAdapterBody(resources: AsyncFrameStepResources, reject: boolean): NeutralInstr[] {
   const capsLocal = 0;
   const valueLocal = 1;
   const frameLocal = 2;
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     { op: "local.get", index: capsLocal },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: resources.stateTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: resources.stateTypeIdx },
     { op: "local.set", index: frameLocal },
     // SENT_FIELD = value (the settled awaited value the continuation reads).
     { op: "local.get", index: frameLocal },
     { op: "local.get", index: valueLocal },
     {
-      op: "struct.set",
-      typeIdx: resources.stateTypeIdx,
-      fieldIdx: resources.sentField,
+      op: "record.set",
+      type: resources.stateTypeIdx,
+      field: resources.sentField,
     },
   ];
   if (reject) {
@@ -95,30 +96,30 @@ export function buildStepAdapterBody(resources: AsyncFrameStepResources, reject:
       { op: "local.get", index: frameLocal },
       { op: "local.get", index: valueLocal },
       {
-        op: "struct.set",
-        typeIdx: resources.stateTypeIdx,
-        fieldIdx: resources.errorField,
+        op: "record.set",
+        type: resources.stateTypeIdx,
+        field: resources.errorField,
       },
       { op: "local.get", index: frameLocal },
       { op: "i32.const", value: resources.throwMode },
-      { op: "struct.set", typeIdx: resources.stateTypeIdx, fieldIdx: resources.modeField },
+      { op: "record.set", type: resources.stateTypeIdx, field: resources.modeField },
     );
   }
   body.push(
     { op: "local.get", index: frameLocal },
     { op: "call", funcIdx: resources.resumeFuncIdx },
-    { op: "ref.null.extern" }, // dropped by the drain
+    { op: "value.null" }, // dropped by the drain
   );
   return body;
 }
 
 /** Assemble the existing nested dispatch without cloning the owner's emitted state bodies. */
-export function buildAsyncFrameStateChain(input: AsyncFrameStateChainInput): Instr[] {
+export function buildAsyncFrameStateChain(input: AsyncFrameStateChainInput): NeutralInstr[] {
   const { frameLocal, stateTypeIdx, stateField, states, completed } = input;
   // Nested if-chain dispatch (`if(state==s){body}else{…}`), mirroring the
   // generator trampoline. Recursion depth == state id (dense, validated), so
   // each arm's `br`-to-loop depth is `id + 2` inside `buildStateBody`.
-  const buildStateArm = (i: number): Instr[] => {
+  const buildStateArm = (i: number): NeutralInstr[] => {
     if (i >= states.length) {
       // (#3178) Synthetic COMPLETED arm (async gens only): fulfil `{value:
       // undefined, done: true}` and RUN NO LEADS. The real settleDone state
@@ -129,7 +130,7 @@ export function buildAsyncFrameStateChain(input: AsyncFrameStateChainInput): Ins
       if (completed !== undefined) {
         return [
           { op: "local.get", index: frameLocal },
-          { op: "struct.get", typeIdx: stateTypeIdx, fieldIdx: stateField },
+          { op: "record.get", type: stateTypeIdx, field: stateField },
           { op: "i32.const", value: completed.id },
           { op: "i32.eq" },
           {
@@ -146,7 +147,7 @@ export function buildAsyncFrameStateChain(input: AsyncFrameStateChainInput): Ins
     const then = st.body;
     return [
       { op: "local.get", index: frameLocal },
-      { op: "struct.get", typeIdx: stateTypeIdx, fieldIdx: stateField },
+      { op: "record.get", type: stateTypeIdx, field: stateField },
       { op: "i32.const", value: st.id },
       { op: "i32.eq" },
       {
@@ -161,7 +162,7 @@ export function buildAsyncFrameStateChain(input: AsyncFrameStateChainInput): Ins
 }
 
 /** Assemble routed or plain rejection dispatch from fully bound physical data. */
-export function buildAsyncFrameDispatch(input: AsyncFrameDispatchInput): Instr {
+export function buildAsyncFrameDispatch(input: AsyncFrameDispatchInput): NeutralInstr {
   const {
     stateTypeIdx,
     stateField,
@@ -179,12 +180,12 @@ export function buildAsyncFrameDispatch(input: AsyncFrameDispatchInput): Instr {
     hostGetCaughtIdx,
   } = input;
   const routedDispatch = handlers.some((h) => h.catchState !== undefined);
-  const setField = (fieldIdx: number, value: number): Instr[] => [
+  const setField = (fieldIdx: number, value: number): NeutralInstr[] => [
     { op: "local.get", index: frameLocal },
     { op: "i32.const", value },
-    { op: "struct.set", typeIdx: stateTypeIdx, fieldIdx },
+    { op: "record.set", type: stateTypeIdx, field: fieldIdx },
   ];
-  const catchFinallyInstrs: Instr[] = [];
+  const catchFinallyInstrs: NeutralInstr[] = [];
   for (const region of handlers) {
     const fbody = region.finalizerBody;
     if (handlers.length === 1) {
@@ -215,7 +216,7 @@ export function buildAsyncFrameDispatch(input: AsyncFrameDispatchInput): Instr {
   // (#2906 3c) The shared reject tail (also the routed dispatcher's default
   // route): replay any region's await-free finalizer, reject the result
   // promise, and (async gens) re-point at the synthetic COMPLETED arm.
-  const rejectTail: Instr[] = [
+  const rejectTail: NeutralInstr[] = [
     // (#2906 Gap 3) run the finally before rejecting, if the throw crossed
     // the try region (inline no-op array when the body has no finally).
     ...catchFinallyInstrs,
@@ -246,10 +247,10 @@ export function buildAsyncFrameDispatch(input: AsyncFrameDispatchInput): Instr {
     // and `br` the loop (depth 2 from inside the route's `if`: if=0, try=1,
     // loop=2). No active region (or a region without a catchState) falls
     // through to the shared reject tail, exactly the pre-3c behavior.
-    const routeCore: Instr[] = [];
+    const routeCore: NeutralInstr[] = [];
     for (const region of handlers) {
       if (region.catchState === undefined) continue;
-      const bindInstrs: Instr[] = [];
+      const bindInstrs: NeutralInstr[] = [];
       if (region.catchBinding !== undefined) {
         const paramLocal = region.catchBinding.local;
         if (paramLocal !== undefined) {
@@ -260,7 +261,7 @@ export function buildAsyncFrameDispatch(input: AsyncFrameDispatchInput): Instr {
           bindInstrs.push(
             { op: "local.get", index: frameLocal },
             { op: "local.get", index: reasonLocal },
-            { op: "struct.set", typeIdx: stateTypeIdx, fieldIdx: spillField },
+            { op: "record.set", type: stateTypeIdx, field: spillField },
           );
         }
       }
@@ -282,7 +283,7 @@ export function buildAsyncFrameDispatch(input: AsyncFrameDispatchInput): Instr {
     }
     routeCore.push(...rejectTail);
     // `catch $exn`: the thrown reason is on the stack.
-    const route: Instr[] = [{ op: "local.set", index: reasonLocal }, ...routeCore];
+    const route: NeutralInstr[] = [{ op: "local.set", index: reasonLocal }, ...routeCore];
     // (#3587) HOST lane `catch_all` parity: the legacy try/catch lowering also
     // catches FOREIGN JS exceptions (a host import throwing, e.g. a TypeError
     // from a property op) via `catch_all` + `__get_caught_exception`. Without
@@ -293,12 +294,12 @@ export function buildAsyncFrameDispatch(input: AsyncFrameDispatchInput): Instr {
     // `structuredClone`d, never aliased (one Instr[] must not sit in two
     // branches; DCE/late-import walkers would double-remap it). Native lane
     // (`wasi`/`standalone`) has no JS sidecar — no catch_all, byte-identical.
-    let catchAllRoute: Instr[] | undefined;
+    let catchAllRoute: NeutralInstr[] | undefined;
     if (hostGetCaughtIdx !== undefined) {
       catchAllRoute = [
         { op: "call", funcIdx: hostGetCaughtIdx },
         { op: "local.set", index: reasonLocal },
-        ...(structuredClone(routeCore) as Instr[]),
+        ...(structuredClone(routeCore) as NeutralInstr[]),
       ];
     }
     return {
@@ -313,7 +314,7 @@ export function buildAsyncFrameDispatch(input: AsyncFrameDispatchInput): Instr {
       ],
     };
   } else {
-    const dispatch: Instr[] = [
+    const dispatch: NeutralInstr[] = [
       {
         op: "block",
         blockType: { kind: "empty" },
@@ -332,12 +333,12 @@ export function buildAsyncFrameDispatch(input: AsyncFrameDispatchInput): Instr {
     // only to the routed dispatcher, so exactly the try/catch-free bodies —
     // the common case — kept escaping. Measured witness: hono
     // `utils/body.test.ts`, whose 37 results were all lost to one such throw.
-    const plainCatchAll: Instr[] | undefined =
+    const plainCatchAll: NeutralInstr[] | undefined =
       hostGetCaughtIdx !== undefined
         ? [
             { op: "call", funcIdx: hostGetCaughtIdx },
             { op: "local.set", index: reasonLocal },
-            ...(structuredClone(rejectTail) as Instr[]),
+            ...(structuredClone(rejectTail) as NeutralInstr[]),
           ]
         : undefined;
     return buildTargetTaggedTry(

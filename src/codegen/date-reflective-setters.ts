@@ -60,6 +60,7 @@ import { stringConstantExternrefInstrs } from "./native-strings.js";
 import { emitReceiverBrandCheck } from "./receiver-brand.js";
 import { addStringConstantGlobal } from "./registry/imports.js";
 import { ensureLateImport, flushLateImportShifts } from "./shared.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const MS_PER_DAY = 86400000n;
 const MS_PER_HOUR = 3600000n;
@@ -167,13 +168,13 @@ function emitAnyInvalid(fctx: FunctionContext, vals: number[], presents: number[
     const val = vals[i]!;
     const inv = dateTimeIsInvalid(val);
     if (i === 0) {
-      fctx.body.push(...inv);
+      fctx.body.push(...neutralToGc(inv));
     } else {
       fctx.body.push({ op: "local.get", index: presents[i]! });
       fctx.body.push({
         op: "if",
         blockType: { kind: "val", type: { kind: "i32" } },
-        then: inv,
+        then: neutralToGc(inv),
         else: [{ op: "i32.const", value: 0 }],
       });
       fctx.body.push({ op: "i32.or" });
@@ -314,7 +315,7 @@ export function emitDateReflectiveSetterBody(
     // §21.4.4.27: v = TimeClip(ToNumber(time)); [[DateValue]] = v; return v —
     // no receiver-invalid early return (only the brand check gates).
     const clipped = allocTempLocal(fctx, { kind: "i64" });
-    fctx.body.push(...storeDateTimeClip(dateTypeIdx, dateRef, vals[0]!, clipped));
+    fctx.body.push(...neutralToGc(storeDateTimeClip(dateTypeIdx, dateRef, vals[0]!, clipped)));
     releaseTempLocal(fctx, clipped);
   } else if (isTime) {
     // isInvalid = anyInvalid | (curTs == sentinel)

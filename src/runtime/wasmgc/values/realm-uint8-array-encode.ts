@@ -3,7 +3,8 @@
  * (#8332) The encoding of a Uint8Array's bytes as text (ES2026): toBase64 and toHex (§23.3.5, §23.3.7), one loop over
  * groups of bytes. The caller has validated the receiver, read the options and tested the bounds.
  */
-import type { Instr } from "../../../wasm/model/instructions.js";
+
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   equals,
   i32Const as i32,
@@ -52,7 +53,7 @@ export function buildUint8ArrayEncodeDefinition(d: Uint8ArrayTextOperands): Defi
   const table = encodingLocals(d);
   const L = table.at;
   /** The byte `delta` past `at`, where the view has one, else 0. */
-  const byteAt = (delta: number): Instr[] => [
+  const byteAt = (delta: number): NeutralInstr[] => [
     get(L.have),
     i32(delta),
     { op: "i32.gt_u" },
@@ -66,32 +67,32 @@ export function buildUint8ArrayEncodeDefinition(d: Uint8ArrayTextOperands): Defi
         { op: "i32.add" },
         i32(delta),
         { op: "i32.add" },
-        { op: "array.get_u", typeIdx: d.bytesTypeIdx },
+        { op: "sequence.get_unsigned", type: d.bytesTypeIdx },
       ],
       [i32(0)],
     ),
   ];
-  const put = (char: Instr[]): Instr[] => [
+  const put = (char: NeutralInstr[]): NeutralInstr[] => [
     get(L.out),
     get(L.written),
     ...char,
-    { op: "array.set", typeIdx: d.strings.nativeStrDataTypeIdx },
+    { op: "sequence.set", type: d.strings.nativeStrDataTypeIdx },
     ...increment(L.written),
   ];
-  const part = (shift: number, mask: number, char: (local: number) => Instr[]): Instr[] => [
+  const part = (shift: number, mask: number, char: (local: number) => NeutralInstr[]): NeutralInstr[] => [
     ...shifted(L.bits, shift, mask),
     set(L.part),
     ...put(char(L.part)),
   ];
-  const remaining: Instr[] = [get(L.count), get(L.at), { op: "i32.sub" }];
+  const remaining: NeutralInstr[] = [get(L.count), get(L.at), { op: "i32.sub" }];
   /** The group's sextet `index` where it has a byte for it, else the padding. */
-  const sextetOrPad = (index: number): Instr[] => [
+  const sextetOrPad = (index: number): NeutralInstr[] => [
     get(L.have),
     i32(index),
     { op: "i32.ge_u" },
     ifEmpty(part(18 - 6 * index, 63, sextetChar), [get(OMIT_PADDING), { op: "i32.eqz" }, ifEmpty(put([i32(PAD)]))]),
   ];
-  const groups = (size: number, group: Instr[]): Instr[] =>
+  const groups = (size: number, group: NeutralInstr[]): NeutralInstr[] =>
     whileLoopInstrs([
       get(L.at),
       get(L.count),
@@ -108,7 +109,7 @@ export function buildUint8ArrayEncodeDefinition(d: Uint8ArrayTextOperands): Defi
       ...increment(L.at, size),
     ]);
   /** The characters' array: `chars` for each group of `bytes` bytes, a last partial group's included. */
-  const allocated = (bytes: number, chars: number): Instr[] => [
+  const allocated = (bytes: number, chars: number): NeutralInstr[] => [
     get(L.count),
     i32(bytes - 1),
     { op: "i32.add" },
@@ -116,7 +117,7 @@ export function buildUint8ArrayEncodeDefinition(d: Uint8ArrayTextOperands): Defi
     { op: "i32.div_u" },
     i32(chars),
     { op: "i32.mul" },
-    { op: "array.new_default", typeIdx: d.strings.nativeStrDataTypeIdx },
+    { op: "sequence.new_default", type: d.strings.nativeStrDataTypeIdx },
     set(L.out),
   ];
   const hex = groups(1, [...byteAt(0), set(L.bits), ...part(4, 15, nibbleChar), ...part(0, 15, nibbleChar)]);
@@ -149,9 +150,9 @@ export function buildUint8ArrayEncodeDefinition(d: Uint8ArrayTextOperands): Defi
       get(L.written),
       i32(0),
       get(L.out),
-      { op: "ref.as_non_null" },
-      { op: "struct.new", typeIdx: d.strings.nativeStrTypeIdx },
-      { op: "extern.convert_any" },
+      { op: "object.non_null" },
+      { op: "record.new", type: d.strings.nativeStrTypeIdx },
+      { op: "value.from_object" },
     ],
   };
 }

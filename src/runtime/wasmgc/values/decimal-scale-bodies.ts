@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArrayTypeDef } from "../../../wasm/model/module-records.js";
 export interface DecimalPowerResources {
   readonly arrayTypeIndex: number;
@@ -15,10 +15,10 @@ export const POW10_TABLE_MAX = 308;
 export function buildDecimalPowerArrayType(): ArrayTypeDef {
   return { kind: "array", name: "Pow10TableF64", element: { kind: "f64" }, mutable: false };
 }
-export function buildDecimalPowerArrayInitializer(arrTypeIdx: number): Instr[] {
-  const init: Instr[] = [];
+export function buildDecimalPowerArrayInitializer(arrTypeIdx: number): NeutralInstr[] {
+  const init: NeutralInstr[] = [];
   for (let k = 0; k <= POW10_TABLE_MAX; k++) init.push({ op: "f64.const", value: Number(`1e${k}`) });
-  init.push({ op: "array.new_fixed", typeIdx: arrTypeIdx, length: POW10_TABLE_MAX + 1 });
+  init.push({ op: "sequence.new_fixed", type: arrTypeIdx, length: POW10_TABLE_MAX + 1 });
   return init;
 }
 /**
@@ -68,18 +68,18 @@ export function buildApplyDecimalExp(
   L_TEXP: number,
   L_POW: number,
   L_RESULT: number,
-): Instr[] {
+): NeutralInstr[] {
   const pow10GlobalIdx = powerResources.globalIndex;
   const pow10ArrTypeIdx = powerResources.arrayTypeIndex;
   /** `L_POW = 10^idxInstrs` — one table read, no arithmetic. */
-  const loadPow = (idxInstrs: Instr[]): Instr[] => [
+  const loadPow = (idxInstrs: NeutralInstr[]): NeutralInstr[] => [
     { op: "global.get", index: pow10GlobalIdx },
     ...idxInstrs,
-    { op: "array.get", typeIdx: pow10ArrTypeIdx },
+    { op: "sequence.get", type: pow10ArrTypeIdx },
     { op: "local.set", index: L_POW },
   ];
   /** `L_RESULT = (totalExp < 0) ? result / pow : result * pow` — ONE rounding. */
-  const applyPow: Instr[] = [
+  const applyPow: NeutralInstr[] = [
     { op: "local.get", index: L_TEXP },
     { op: "i32.const", value: 0 },
     { op: "i32.lt_s" },
@@ -188,7 +188,7 @@ export function buildApplyDecimalExp(
  * territory. Stepping there is deliberate: it reaches subnormals and saturates
  * to ±Infinity gracefully, which a single overflowing power cannot.
  */
-function emitApplyExpResult(L_TEXP: number, L_COUNT: number, L_RESULT: number): Instr[] {
+function emitApplyExpResult(L_TEXP: number, L_COUNT: number, L_RESULT: number): NeutralInstr[] {
   return [
     {
       op: "block",

@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, Instr, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import { closureBagInitInstr } from "../values/closure-layouts.js";
+import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
 import { PROMISE_STATE_PENDING } from "./settlement-bodies.js";
 
@@ -25,21 +27,20 @@ export interface NativePromiseDelayProviderResources {
   readonly rejectFuncIdx: FuncHandle;
   readonly exnTagIdx: number;
   readonly callbackArity: 0;
-  readonly bagInit: { readonly op: "ref.null.extern" };
 }
 
 export function buildNativePromiseDelayCallbackLocals(): LocalDef[] {
   return [];
 }
 
-export function buildNativePromiseDelayCallbackBody(resources: NativePromiseDelayCallbackResources): Instr[] {
+export function buildNativePromiseDelayCallbackBody(resources: NativePromiseDelayCallbackResources): NeutralInstr[] {
   return [
     { op: "local.get", index: 0 },
-    { op: "ref.cast", typeIdx: resources.capture.captureTypeIdx },
-    { op: "struct.get", typeIdx: resources.capture.captureTypeIdx, fieldIdx: resources.capture.promiseFieldIdx },
+    { op: "object.as", type: resources.capture.captureTypeIdx },
+    { op: "record.get", type: resources.capture.captureTypeIdx, field: resources.capture.promiseFieldIdx },
     { op: "local.get", index: 0 },
-    { op: "ref.cast", typeIdx: resources.capture.captureTypeIdx },
-    { op: "struct.get", typeIdx: resources.capture.captureTypeIdx, fieldIdx: resources.capture.valueFieldIdx },
+    { op: "object.as", type: resources.capture.captureTypeIdx },
+    { op: "record.get", type: resources.capture.captureTypeIdx, field: resources.capture.valueFieldIdx },
     { op: "call", funcIdx: resources.boxNumberFuncIdx },
     { op: "call", funcIdx: resources.resolveValueFuncIdx },
     { op: "drop" },
@@ -54,17 +55,17 @@ export function buildNativePromiseDelayProviderLocals(promiseTypeIdx: TypeHandle
   ];
 }
 
-export function buildNativePromiseDelayProviderBody(resources: NativePromiseDelayProviderResources): Instr[] {
+export function buildNativePromiseDelayProviderBody(resources: NativePromiseDelayProviderResources): NeutralInstr[] {
   const promiseLocal = 2;
   const reasonLocal = 3;
-  const timerRegistration: Instr[] = [
-    { op: "ref.func", funcIdx: resources.timerCallbackFuncIdx },
+  const timerRegistration: NeutralInstr[] = [
+    { op: "function.value", function: resources.timerCallbackFuncIdx },
     { op: "i32.const", value: resources.callbackArity },
-    { op: resources.bagInit.op },
+    closureBagInitInstr(),
     { op: "local.get", index: promiseLocal },
     { op: "local.get", index: 1 },
-    { op: "struct.new", typeIdx: resources.capture.captureTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: resources.capture.captureTypeIdx },
+    { op: "value.from_object" },
     { op: "local.get", index: 0 },
     { op: "call", funcIdx: resources.boxNumberFuncIdx },
     { op: "call", funcIdx: resources.timerFuncIdx },
@@ -72,11 +73,11 @@ export function buildNativePromiseDelayProviderBody(resources: NativePromiseDela
   ];
   return [
     { op: "i32.const", value: PROMISE_STATE_PENDING },
-    { op: "ref.null.extern" },
-    { op: "ref.null.extern" },
-    { op: resources.bagInit.op },
+    { op: "value.null" },
+    { op: "value.null" },
+    closureBagInitInstr(),
     { op: "i32.const", value: 0 },
-    { op: "struct.new", typeIdx: resources.promiseTypeIdx },
+    { op: "record.new", type: resources.promiseTypeIdx },
     { op: "local.set", index: promiseLocal },
     buildStandardTryTable({ kind: "empty" }, timerRegistration, [
       {
@@ -100,13 +101,13 @@ export function buildNativePromiseDelayProviderBody(resources: NativePromiseDela
         kind: "catch_all",
         body: [
           { op: "local.get", index: promiseLocal },
-          { op: "ref.null.extern" },
+          { op: "value.null" },
           { op: "call", funcIdx: resources.rejectFuncIdx },
           { op: "drop" },
         ],
       },
     ]),
     { op: "local.get", index: promiseLocal },
-    { op: "extern.convert_any" },
+    { op: "value.from_object" },
   ];
 }

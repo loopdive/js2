@@ -20,6 +20,7 @@
  * `sp` is unused (every thread in a list sits at that list's position), and
  * `caps` is shared copy-on-write between forked threads.
  */
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 import type { ValType } from "../../ir/types.js";
 import type { CodegenContext } from "../context/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "../func-space.js";
@@ -94,14 +95,19 @@ interface LinearTypes {
 }
 
 const refOf = (typeIdx: number): ValType => ({ kind: "ref", typeIdx });
-const aget = (typeIdx: number, arr: X, idx: X): X => [...arr, ...idx, { op: "array.get", typeIdx }];
-const aset = (typeIdx: number, arr: X, idx: X, value: X): X => [...arr, ...idx, ...value, { op: "array.set", typeIdx }];
-const alen = (arr: X): X => [...arr, { op: "array.len" }];
+const aget = (typeIdx: number, arr: X, idx: X): X => [...arr, ...idx, { op: "sequence.get", type: typeIdx }];
+const aset = (typeIdx: number, arr: X, idx: X, value: X): X => [
+  ...arr,
+  ...idx,
+  ...value,
+  { op: "sequence.set", type: typeIdx },
+];
+const alen = (arr: X): X => [...arr, { op: "sequence.length" }];
 /** Code unit `strData[off + i]`. */
 const unitAt = (T: LinearTypes, sdata: number, soff: number, i: X): X => [
   ...get(sdata),
   ...add(get(soff), i),
-  { op: "array.get_u", typeIdx: T.strData },
+  { op: "sequence.get_unsigned", type: T.strData },
 ];
 const isLineTerminator = (ch: X): X => anyOf(eq(ch, c(0x0a)), eq(ch, c(0x0d)), eq(ch, c(0x2028)), eq(ch, c(0x2029)));
 const isWordChar = (ch: X): X =>
@@ -118,7 +124,7 @@ function defineFunc(T: LinearTypes, funcIdx: number, name: string, params: ValTy
     name,
     typeIdx: addFuncType(T.ctx, params, [I32]),
     locals: L.defs,
-    body,
+    body: neutralToGc(body),
     exported: false,
   });
 }
@@ -258,21 +264,21 @@ function defineAdd(T: LinearTypes, funcIdx: number, assertIdx: number): void {
     const OP = L.add("op");
     const A = L.add("a");
     const NEXT = L.add("next", refOf(T.i32Arr));
-    const frameField = (k: number): X => [...get(T_), { op: "struct.get", typeIdx: T.frame, fieldIdx: k }];
+    const frameField = (k: number): X => [...get(T_), { op: "record.get", type: T.frame, field: k }];
     const push = (state: X, caps: X): X => [
-      ...aset(T.frameArr, get(STACK), get(TOP), [...state, ...c(0), ...caps, { op: "struct.new", typeIdx: T.frame }]),
+      ...aset(T.frameArr, get(STACK), get(TOP), [...state, ...c(0), ...caps, { op: "record.new", type: T.frame }]),
       ...inc(TOP),
     ];
     const emitThread: X = [...aset(T.frameArr, get(LIST), get(COUNT), get(T_)), ...inc(COUNT), ...cont("closure")];
     // SAVE writes caps[a] = sp, CLEAR resets caps[a..b] = -1, both on a copy.
     const copyCaps: X = [
-      ...set(NEXT, [...alen(get(CAPS)), { op: "array.new_default", typeIdx: T.i32Arr }]),
+      ...set(NEXT, [...alen(get(CAPS)), { op: "sequence.new_default", type: T.i32Arr }]),
       ...get(NEXT),
       ...c(0),
       ...get(CAPS),
       ...c(0),
       ...alen(get(CAPS)),
-      { op: "array.copy", dstTypeIdx: T.i32Arr, srcTypeIdx: T.i32Arr },
+      { op: "sequence.copy", to: T.i32Arr, from: T.i32Arr },
     ];
     const writeCaps: X = sel(I32, eq(get(OP), c(ReOp.SAVE)), c(1), c(0));
     return [
@@ -280,7 +286,7 @@ function defineAdd(T: LinearTypes, funcIdx: number, assertIdx: number): void {
       ...push(get(STATE), get(CAPS)),
       ...whileLoop("closure", gt(get(TOP), c(0)), [
         ...set(TOP, sub(get(TOP), c(1))),
-        ...set(T_, [...aget(T.frameArr, get(STACK), get(TOP)), { op: "ref.as_non_null" }]),
+        ...set(T_, [...aget(T.frameArr, get(STACK), get(TOP)), { op: "object.non_null" }]),
         ...set(S, frameField(0)),
         ...set(CAPS, frameField(2)),
         ...if_(eq(aget(T.i32Arr, get(SEEN), get(S)), get(STAMP)), cont("closure")),
@@ -301,7 +307,7 @@ function defineAdd(T: LinearTypes, funcIdx: number, assertIdx: number): void {
             ...get(A),
             ...c(-1),
             ...add(sub(progField(T, PROG, get(S), 2), get(A)), c(1)),
-            { op: "array.fill", typeIdx: T.i32Arr },
+            { op: "sequence.fill", type: T.i32Arr },
           ]),
           ...push(add(get(S), c(1)), get(NEXT)),
           ...cont("closure"),
@@ -344,7 +350,7 @@ function defineSearch(T: LinearTypes, funcIdx: number, fn: LinearCallees): void 
     const W = L.add("w");
     const TCAPS = L.add("tcaps", refOf(T.i32Arr));
     const MATCHED = L.add("matched", { kind: "ref_null", typeIdx: T.i32Arr });
-    const newFrames = (len: X): X => [...len, { op: "array.new_default", typeIdx: T.frameArr }];
+    const newFrames = (len: X): X => [...len, { op: "sequence.new_default", type: T.frameArr }];
     const addTo = (list: number, count: number, state: X, caps: X, sp: X, stamp: X): X =>
       set(
         count,
@@ -367,8 +373,8 @@ function defineSearch(T: LinearTypes, funcIdx: number, fn: LinearCallees): void 
     const addNext = (state: X): X => addTo(NXT, NXT_N, state, get(TCAPS), add(get(SP), c(1)), add(get(SP), c(2)));
     const twoN: X = add(get(N), get(N));
     const stepThread: X = [
-      ...set(S, [...aget(T.frameArr, get(CUR), get(I)), { op: "struct.get", typeIdx: T.frame, fieldIdx: 0 }]),
-      ...set(TCAPS, [...aget(T.frameArr, get(CUR), get(I)), { op: "struct.get", typeIdx: T.frame, fieldIdx: 2 }]),
+      ...set(S, [...aget(T.frameArr, get(CUR), get(I)), { op: "record.get", type: T.frame, field: 0 }]),
+      ...set(TCAPS, [...aget(T.frameArr, get(CUR), get(I)), { op: "record.get", type: T.frame, field: 2 }]),
       ...inc(I),
       ...if_(ge(get(S), get(N)), [...addNext(add(sub(get(S), get(N)), c(1))), ...cont("threads")]),
       ...if_(eq(progField(T, PROG, get(S), 0), c(ReOp.MATCH)), [...set(MATCHED, get(TCAPS)), ...brk("threads")]),
@@ -390,21 +396,21 @@ function defineSearch(T: LinearTypes, funcIdx: number, fn: LinearCallees): void 
       ...if_(eq(get(W), c(1)), addNext(add(get(S), c(1)))),
       ...if_(eq(get(W), c(2)), addNext(add(get(N), get(S)))),
     ];
-    const noMatchYet: X = [...get(MATCHED), { op: "ref.is_null" }];
+    const noMatchYet: X = [...get(MATCHED), { op: "object.is_null" }];
     const seed: X = if_(
       andThen(noMatchYet, or(eqz(get(STICKY)), eq(get(SP), get(START)))),
       addTo(
         CUR,
         CUR_N,
         c(0),
-        [...c(-1), ...get(NSLOTS), { op: "array.new", typeIdx: T.i32Arr }],
+        [...c(-1), ...get(NSLOTS), { op: "sequence.new", type: T.i32Arr }],
         get(SP),
         add(get(SP), c(1)),
       ),
     );
     return [
       ...set(N, instrCount(PROG)),
-      ...set(SEEN, [...twoN, { op: "array.new_default", typeIdx: T.i32Arr }]),
+      ...set(SEEN, [...twoN, { op: "sequence.new_default", type: T.i32Arr }]),
       ...set(CUR, newFrames(twoN)),
       ...set(NXT, newFrames(twoN)),
       ...set(STACK, newFrames(add(add(twoN, twoN), c(1)))),
@@ -430,10 +436,10 @@ function defineSearch(T: LinearTypes, funcIdx: number, fn: LinearCallees): void 
       ...get(CAPS),
       ...c(0),
       ...get(MATCHED),
-      { op: "ref.as_non_null" },
+      { op: "object.non_null" },
       ...c(0),
       ...get(NSLOTS),
-      { op: "array.copy", dstTypeIdx: T.i32Arr, srcTypeIdx: T.i32Arr },
+      { op: "sequence.copy", to: T.i32Arr, from: T.i32Arr },
       ...c(1),
     ];
   });

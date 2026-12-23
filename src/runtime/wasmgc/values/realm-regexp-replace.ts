@@ -14,7 +14,8 @@
  */
 import { REGEXP_GLOBAL_ANSWER } from "../../../shared/contracts/regexp-global-answer.js";
 import { RE_FLAG_G, RE_FLAG_U, RE_FLAG_V } from "../../contracts/regexp-bytecode.js";
-import type { Instr, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   blockLoop,
   i32Const as int,
@@ -34,15 +35,15 @@ import type { RegExpBuiltinExecOperands, RegExpBuiltinMatch } from "./regexp-tes
 
 export interface RegExpReplaceOperands extends Omit<RegExpBuiltinExecOperands, "search"> {
   /** Pushes the flat replacement template, ToString(replaceValue). */
-  readonly replacement: readonly Instr[];
+  readonly replacement: readonly NeutralInstr[];
   /** The UTF-16 code unit array of a flat string. */
   readonly units: TypeHandle;
   /** The f64 parameter the core reads as `lastIndex`: the next search's start. */
   readonly position: number;
 }
 
-const add = (): Instr => ({ op: "i32.add" });
-const sub = (): Instr => ({ op: "i32.sub" });
+const add = (): PlainInstr => ({ op: "i32.add" });
+const sub = (): PlainInstr => ({ op: "i32.sub" });
 const I32 = { kind: "i32" } as const;
 const DOLLAR = "$".charCodeAt(0);
 const LOCALS = ["length", "next", "start", "end", "from", "count", "t", "step", "run", "index", "code"] as const;
@@ -78,22 +79,22 @@ function replaceFrame(
     out: local("out", units),
     grown: local("grown", units),
     segment: local("segment", { kind: "ref_null", typeIdx: d.units }),
-    field: (string: number, fieldIdx: number): Instr[] => [
+    field: (string: number, fieldIdx: number): NeutralInstr[] => [
       get(string),
-      { op: "struct.get", typeIdx: d.flatString, fieldIdx },
+      { op: "record.get", type: d.flatString, field: fieldIdx },
     ],
-    lengthOf: (string: number): Instr[] => frame.field(string, 0),
+    lengthOf: (string: number): NeutralInstr[] => frame.field(string, 0),
     /** The code unit of the flat `string` at `at`. */
-    unit: (string: number, at: Instr[]): Instr[] => [
+    unit: (string: number, at: NeutralInstr[]): NeutralInstr[] => [
       ...frame.field(string, 2),
       ...frame.field(string, 1),
       ...at,
       add(),
-      { op: "array.get_u", typeIdx: d.units },
+      { op: "sequence.get_unsigned", type: d.units },
     ],
-    slot: (at: Instr[]): Instr[] => [get(match.captures), ...at, { op: "array.get", typeIdx: d.words }],
+    slot: (at: NeutralInstr[]): NeutralInstr[] => [get(match.captures), ...at, { op: "sequence.get", type: d.words }],
     /** The code units [a, b) of the flat `string` as the segment. */
-    segmentOf: (string: number, a: Instr[], b: Instr[]): Instr[] => [
+    segmentOf: (string: number, a: NeutralInstr[], b: NeutralInstr[]): NeutralInstr[] => [
       ...frame.field(string, 2),
       set(frame.segment),
       ...frame.field(string, 1),
@@ -116,9 +117,9 @@ export type ReplaceFrame = ReturnType<typeof replaceFrame>;
 /** The string `replace` answers: the search loop around the core's instructions, which read `position`. */
 export function regExpReplaceResult(
   d: RegExpReplaceOperands,
-  exec: { readonly core: readonly Instr[]; readonly match: RegExpBuiltinMatch },
+  exec: { readonly core: readonly NeutralInstr[]; readonly match: RegExpBuiltinMatch },
   local: (name: string, type: ValType) => number,
-): Instr[] {
+): NeutralInstr[] {
   const f = replaceFrame(d, exec.match, local);
   return [
     ...regExpFlagSet(d.regexp, d.carrier, RE_FLAG_G),
@@ -130,7 +131,7 @@ export function regExpReplaceResult(
     ...f.lengthOf(d.subject),
     ...f.lengthOf(f.template),
     add(),
-    { op: "array.new_default", typeIdx: d.units },
+    { op: "sequence.new_default", type: d.units },
     set(f.out),
     blockLoop([
       ...exec.core,
@@ -166,20 +167,20 @@ export function regExpReplaceResult(
     get(f.length),
     int(0),
     get(f.out),
-    { op: "struct.new", typeIdx: d.flatString },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: d.flatString },
+    { op: "value.from_object" },
   ];
 }
 
 /** Copy the segment to the end of `out`, which doubles first where it is too short. */
-function append({ d, out, grown, segment, length, from, count }: ReplaceFrame): Instr[] {
-  const copy: Instr = { op: "array.copy", dstTypeIdx: d.units, srcTypeIdx: d.units };
+function append({ d, out, grown, segment, length, from, count }: ReplaceFrame): NeutralInstr[] {
+  const copy: NeutralInstr = { op: "sequence.copy", to: d.units, from: d.units };
   return [
     get(length),
     get(count),
     add(),
     get(out),
-    { op: "array.len" },
+    { op: "sequence.length" },
     { op: "i32.gt_u" },
     when([
       get(length),
@@ -187,7 +188,7 @@ function append({ d, out, grown, segment, length, from, count }: ReplaceFrame): 
       add(),
       int(1),
       { op: "i32.shl" },
-      { op: "array.new_default", typeIdx: d.units },
+      { op: "sequence.new_default", type: d.units },
       tee(grown),
       int(0),
       get(out),
@@ -215,16 +216,16 @@ function append({ d, out, grown, segment, length, from, count }: ReplaceFrame): 
  * reference: `$$`'s `$`, the match, the subject before or after it, capture n of `$n` / `$nn` where n names one
  * (1 <= n <= m), else the `$` alone.
  */
-function substitution(f: ReplaceFrame): Instr[] {
+function substitution(f: ReplaceFrame): NeutralInstr[] {
   const { template, t, step, code, run } = f;
   // `code` is the unit after a `$`, then a digit's value.
-  const reference = (char: string, then: Instr[], otherwise: Instr[]): Instr[] => [
+  const reference = (char: string, then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr[] => [
     get(code),
     int(char.charCodeAt(0)),
     { op: "i32.eq" },
     when(then, otherwise),
   ];
-  const references: Instr[] = [
+  const references: NeutralInstr[] = [
     ...f.segmentOf(template, [get(t)], [get(t), int(1), add()]),
     ...f.unit(template, [get(t), int(1), add()]),
     set(code),
@@ -251,7 +252,7 @@ function substitution(f: ReplaceFrame): Instr[] {
       ),
     ),
   ];
-  const literalRun: Instr[] = [
+  const literalRun: NeutralInstr[] = [
     get(t),
     int(1),
     add(),
@@ -301,12 +302,12 @@ function substitution(f: ReplaceFrame): Instr[] {
 }
 
 /** Whether the template position `at` is inside it. */
-function below(f: ReplaceFrame, at: Instr[]): Instr[] {
+function below(f: ReplaceFrame, at: NeutralInstr[]): NeutralInstr[] {
   return [...at, ...f.lengthOf(f.template), { op: "i32.lt_s" }];
 }
 
 /** Whether the template unit at `at` is a decimal digit, its value left in `code`. */
-function decimal(f: ReplaceFrame, at: Instr[]): Instr[] {
+function decimal(f: ReplaceFrame, at: NeutralInstr[]): NeutralInstr[] {
   return [...f.unit(f.template, at), int("0".charCodeAt(0)), sub(), tee(f.code), int(10), { op: "i32.lt_u" }];
 }
 
@@ -315,15 +316,16 @@ function decimal(f: ReplaceFrame, at: Instr[]): Instr[] {
  * many captures m; then capture `index` where 1 <= index <= m (empty where its group did not participate), else the
  * reference's own `step` units, literally.
  */
-function capture(f: ReplaceFrame): Instr[] {
+function capture(f: ReplaceFrame): NeutralInstr[] {
   const { t, step, index, code, count } = f;
-  const captureCount = (): Instr[] => [
+  const captureCount = (): NeutralInstr[] => [
     get(f.d.regexp),
-    { op: "struct.get", typeIdx: f.d.carrier, fieldIdx: RE_FIELD_NGROUPS },
+    { op: "record.get", type: f.d.carrier, field: RE_FIELD_NGROUPS },
     int(1),
     sub(),
   ];
-  const groupSlot = (offset: number): Instr[] => f.slot([get(index), int(1), { op: "i32.shl" }, int(offset), add()]);
+  const groupSlot = (offset: number): NeutralInstr[] =>
+    f.slot([get(index), int(1), { op: "i32.shl" }, int(offset), add()]);
   return [
     ...below(f, [get(t), int(2), add()]),
     when([
@@ -370,9 +372,9 @@ export function regExpGlobalBody(d: {
   readonly matcherField: number;
   readonly carrier: TypeHandle;
   readonly guard?: { readonly prototype: number; readonly objectTypeIdx: number };
-}): { locals: LocalDef[]; body: Instr[] } {
+}): { locals: LocalDef[]; body: NeutralInstr[] } {
   const [object, matcher] = [1, 2];
-  const intact: Instr[] = d.guard
+  const intact: NeutralInstr[] = d.guard
     ? [
         ...objectFlags(d.guard.objectTypeIdx, [{ op: "global.get", index: d.guard.prototype }]),
         int(BUILTIN_GUARDED_FLAG),
@@ -381,11 +383,11 @@ export function regExpGlobalBody(d: {
         { op: "i32.ne" },
       ]
     : [];
-  const prototype: Instr[] = d.guard
+  const prototype: NeutralInstr[] = d.guard
     ? [
         ...asEq(get(0)),
         ...asEq({ op: "global.get", index: d.guard.prototype }),
-        { op: "ref.eq" },
+        { op: "object.same" },
         {
           op: "if",
           blockType: { kind: "empty" },
@@ -410,19 +412,19 @@ export function regExpGlobalBody(d: {
     body: [
       ...prototype,
       get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.object },
+      { op: "value.to_object" },
+      { op: "object.as", type: d.object },
       tee(object),
-      { op: "struct.get", typeIdx: d.object, fieldIdx: ORDINARY_OBJECT_COUNT_FIELD },
+      { op: "record.get", type: d.object, field: ORDINARY_OBJECT_COUNT_FIELD },
       int(1),
       { op: "i32.eq" },
-      ...(d.guard ? [...intact, { op: "i32.and" } as Instr] : []),
+      ...(d.guard ? [...intact, { op: "i32.and" } as NeutralInstr] : []),
       {
         op: "if",
         blockType: { kind: "val", type: I32 },
         then: [
           get(object),
-          { op: "struct.get", typeIdx: d.object, fieldIdx: d.matcherField },
+          { op: "record.get", type: d.object, field: d.matcherField },
           set(matcher),
           ...regExpFlagSet(matcher, d.carrier, RE_FLAG_G),
         ],
