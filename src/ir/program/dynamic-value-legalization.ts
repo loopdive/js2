@@ -485,7 +485,7 @@ export function legalizeDynamicValues(
             holdsFamily(program, "typedArray") && kinds.kindsOf(instr.callee).includes("function")
               ? (s) => constructTypedArrayThroughValue(objectStatics, { ...instr, result: s }, ordinary)
               : ordinary,
-          );
+          ).map(inCarrierForm);
         return constructThroughProxies(objectStatics, instr, instr.callee, instr.args, construct)(instr.result!);
       }
       case "dyn.instanceof":
