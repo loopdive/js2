@@ -237,7 +237,8 @@ describe("issued method-zero reservation and actual source-body dispatch", () =>
   });
   it("requires the exact C1 issuer identity even for a second genuine identical selection", () => {
     const f = getterInvocationFixture(original);
-    const other = deriveNativeObjectAccessRequirements(original, original.runtime[0]!);
+    const equal = decodePreparedIrProgram(encodePreparedIrProgram(original));
+    const other = deriveNativeObjectAccessRequirements(equal, equal.runtime[0]!);
     expect(other.getters).toEqual(f.access.getters);
     expect(() => nativeInvocationGetterDispatch(f.tx, f.pack, other)).toThrow("foreign expected object-access");
   });

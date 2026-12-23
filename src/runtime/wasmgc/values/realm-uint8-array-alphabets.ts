@@ -10,7 +10,10 @@ import { equals, i32Const as i32, i32If, localGet as get } from "./emit-idioms.j
 import type { TypedArrayKeyOperands } from "./realm-typed-array-keys.js";
 
 /** What these bodies read: the buffer carrier, its bytes and the realm's strings. */
-export type Uint8ArrayTextOperands = Pick<TypedArrayKeyOperands, "bufferTypeIdx" | "bytesTypeIdx" | "strings">;
+export type Uint8ArrayTextOperands = Pick<
+  TypedArrayKeyOperands,
+  "bufferTypeIdx" | "firstSlot" | "bytesTypeIdx" | "strings"
+>;
 
 export const code = (char: string): number => char.charCodeAt(0);
 export const alphabet = (name: Uint8ArrayTextAlphabet): number => UINT8_ARRAY_TEXT_ALPHABETS.indexOf(name);

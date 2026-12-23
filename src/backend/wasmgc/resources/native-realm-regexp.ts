@@ -2,7 +2,6 @@
 import { REGEXP_ORIGINAL_SOURCE_FIELD } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
 import { REALM_BRAND, REGEXP_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { asOrdinaryObject } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { createOpenObjectSubtypeDeclaration } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
   NATIVE_OBJECT_INITIAL_CAPACITY,
   ordinaryObjectStorageFields,
@@ -45,8 +44,7 @@ import type {
   NativeResourceRecipe,
   NativeStringValueDeclaration,
 } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
-
-export const REALM_REGEXP_MATCHER_FIELD = 6;
+import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
 
 const LAST_INDEX_DESCRIPTOR =
   DESCRIPTOR_WORD.writable |
@@ -60,21 +58,10 @@ const createKey = (key: string, createMatcher: string) => `${key}:create:${creat
 
 export function declareNativeRealmRegExpResources(
   key: string,
-  keys: { readonly object: string; readonly propMap: string; readonly matcher: string; readonly createMatcher: string },
+  keys: { readonly matcher: string; readonly createMatcher: string },
   constructs: boolean,
 ): NativeResourceRecipe {
-  const objectKey = key + ":object";
   const declarations: NativeStringValueDeclaration[] = [
-    {
-      key: objectKey,
-      role: ["realm-regexp", "object"],
-      space: "type",
-      shape: createOpenObjectSubtypeDeclaration("$RegExpObject", keys, {
-        name: "[[RegExpMatcher]]",
-        type: { kind: "ref", typeKey: keys.matcher },
-        mutable: false,
-      }),
-    },
     {
       key: key + ":wrap",
       role: ["realm-regexp", "wrap"],
@@ -131,13 +118,17 @@ export function reserveNativeRealmRegExpResources(
   },
 ) {
   const { object, propMap, matcher, createMatcher, compiler } = inputs;
+  const carrier = reserveSlotCarrier(tx, key + ":object", "$RegExpObject", object, [
+    { name: "[[RegExpMatcher]]", type: { kind: "ref", typeIdx: matcher.typeIndex }, mutable: false },
+  ]);
   const recipe = declareNativeRealmRegExpResources(
     key,
-    { object: object.key, propMap: propMap.key, matcher: matcher.key, createMatcher: createMatcher.key },
+    { matcher: matcher.key, createMatcher: createMatcher.key },
     compiler !== undefined,
   );
-  const records = executeNativeResourceRecipe(tx, recipe, new Map([object, propMap, matcher].map((t) => [t.key, t])));
-  const carrier = requireNativeDeclaredReservation(records, key + ":object", "type");
+  const records = executeNativeResourceRecipe(tx, recipe, new Map([[matcher.key, matcher]]));
+  /** (#8480) The field of the carrier that holds its matcher. */
+  const matcherField = firstSlot(object);
   const wrap = requireNativeDeclaredReservation(records, key + ":wrap", "function");
   const create = requireNativeDeclaredReservation(records, createKey(key, createMatcher.key), "function");
   const isRegExp = requireNativeDeclaredReservation(records, key + ":is-regexp", "function");
@@ -187,7 +178,7 @@ export function reserveNativeRealmRegExpResources(
     if (construction)
       tx.fillFunction(
         construction.construct,
-        constructBody(construction.compiler, dependencies.construction, carrier, wrap),
+        constructBody(construction.compiler, dependencies.construction, { carrier, matcherField }, wrap),
       );
     tx.fillFunction(isRegExp, {
       locals: [],
@@ -198,7 +189,17 @@ export function reserveNativeRealmRegExpResources(
       ],
     });
   }
-  return Object.freeze({ recipe, carrier, matcher, wrap, create, isRegExp, construct: construction?.construct, fill });
+  return Object.freeze({
+    recipe,
+    carrier,
+    matcher,
+    matcherField,
+    wrap,
+    create,
+    isRegExp,
+    construct: construction?.construct,
+    fill,
+  });
 }
 
 export interface NativeRealmRegExpConstruction {
@@ -215,7 +216,7 @@ export interface NativeRealmRegExpConstruction {
 function constructBody(
   compiler: NativeRegExpPatternCompiler,
   d: NativeRealmRegExpConstruction,
-  carrier: TypeReservation,
+  { carrier, matcherField }: { readonly carrier: TypeReservation; readonly matcherField: number },
   wrap: FunctionReservation,
 ): { locals: LocalDef[]; body: Instr[] } {
   const [bits, pattern, matcher] = [2, 3, 4];
@@ -247,7 +248,7 @@ function constructBody(
         { op: "local.get", index: 0 },
         { op: "any.convert_extern" },
         { op: "ref.cast", typeIdx: carrier.typeIndex },
-        { op: "struct.get", typeIdx: carrier.typeIndex, fieldIdx: REALM_REGEXP_MATCHER_FIELD },
+        { op: "struct.get", typeIdx: carrier.typeIndex, fieldIdx: matcherField },
         { op: "local.set", index: matcher },
         ...answerIf(
           [
@@ -378,7 +379,7 @@ export function reserveNativeRealmRegExpMatch(
           {
             object: regexp.carrier.typeIndex,
             matcher: literals.carrier.typeIndex,
-            matcherField: REALM_REGEXP_MATCHER_FIELD,
+            matcherField: regexp.matcherField,
             array: words.typeIndex,
             search: vm.search.handle,
             undefinedValue: builtinUndefined(kernel),
@@ -445,7 +446,7 @@ export function reserveNativeRealmRegExpMatch(
         global,
         regExpGlobalBody({
           object: regexp.carrier.typeIndex,
-          matcherField: REALM_REGEXP_MATCHER_FIELD,
+          matcherField: regexp.matcherField,
           carrier: literals.carrier.typeIndex,
           ...regExpPrototypeGuard(kernel),
         }),
@@ -483,7 +484,7 @@ export function reserveNativeRealmRegExpMatch(
       { op: "local.get", index: 0 },
       { op: "any.convert_extern" },
       { op: "ref.cast", typeIdx: regexp.carrier.typeIndex },
-      { op: "struct.get", typeIdx: regexp.carrier.typeIndex, fieldIdx: REALM_REGEXP_MATCHER_FIELD },
+      { op: "struct.get", typeIdx: regexp.carrier.typeIndex, fieldIdx: regexp.matcherField },
       { op: "local.set", index: matcher },
       ...flat(1),
       { op: "local.set", index: subject },
