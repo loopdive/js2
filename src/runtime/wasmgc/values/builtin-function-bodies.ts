@@ -20,7 +20,7 @@ import {
   testBrand,
 } from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
+import { REALM_BRAND, realmMethodId } from "../../contracts/native-realm-catalog.js";
 import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from "./realm-family-bodies.js";
 
 export interface BuiltinFunctionEntryOperands {
@@ -120,6 +120,7 @@ const get = (index: number): PlainInstr => ({ op: "local.get", index });
 const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 export const BUILTIN_REALM_INITIALIZED = 2;
+const OBJECT_VALUE_OF_ID = realmMethodId("Object.prototype", "valueOf");
 
 /** Reentry and a previous initialization failure must still go through the initializer. */
 export function ensureBuiltinRealm(d: Pick<BuiltinFunctionBodyOperands, "state" | "initializer">): NeutralInstr[] {
@@ -139,6 +140,16 @@ export function readBuiltinRealmGlobal(
 }
 export function builtinUndefined(d: Pick<BuiltinFunctionBodyOperands, "undefinedGlobal">): NeutralInstr[] {
   return [global(d.undefinedGlobal), { op: "value.from_object" }];
+}
+/** ToObject of parameter 0 where it is an ordinary object; any other value is the run-time abort. */
+function ordinaryObjectItself(d: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">): NeutralInstr[] {
+  return [
+    get(0),
+    { op: "value.to_object" },
+    { op: "object.is", type: d.objectTypeIdx },
+    { op: "if", blockType: { kind: "empty" }, then: [get(0), { op: "return" }] },
+    { op: "unreachable" },
+  ];
 }
 /** Throw the error `create` builds from `message` (an externref string) on the kernel's exception tag. */
 export function builtinThrow(
@@ -526,11 +537,12 @@ export function buildBuiltinFunctionLiftedDefinition(
  * method called through a value is the run-time abort: its algorithm needs the program's ToPropertyKey, so the
  * Prepared path writes it where a call reads the method (`dynamic-prototype-methods.ts`); (#7354 G1) so is a family
  * member (an Error constructor's ToString(message) is the program's, `dynamic-error-constructors.ts`), unless
- * (#7739) its family supplies the algorithm, which takes the receiver alone.
+ * (#7739) its family supplies the algorithm, which takes the receiver alone. (#8758) %Object.prototype.valueOf% answers
+ * an ordinary object with itself: the realm's own ToPrimitive (an array's length) calls it on one.
  */
 export function buildBuiltinFunctionAlgorithmDefinition(
   d: BuiltinFunctionBodyOperands,
-  { behavior, supplied }: Pick<BuiltinFunctionEntryOperands, "behavior" | "supplied">,
+  { id, behavior, supplied }: Pick<BuiltinFunctionEntryOperands, "id" | "behavior" | "supplied">,
 ): BuiltinFunctionDefinition {
   const body: NeutralInstr[] =
     supplied !== undefined
@@ -539,7 +551,9 @@ export function buildBuiltinFunctionAlgorithmDefinition(
         ? builtinUndefined(d)
         : behavior === "throw-type-error"
           ? builtinFailure(d, 2)
-          : [{ op: "unreachable" }];
+          : id === OBJECT_VALUE_OF_ID
+            ? ordinaryObjectItself(d)
+            : [{ op: "unreachable" }];
   return { locals: [], body };
 }
 export function buildBuiltinFunctionCallDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {

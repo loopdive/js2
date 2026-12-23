@@ -100,6 +100,7 @@ import {
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
 import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import {
@@ -1329,6 +1330,11 @@ const ROWS = {
     signature: { params: [EXTERNREF, F64, F64], results: [] },
     body: ({ kernel }, tx) =>
       buildStringBufferPut(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+  },
+  // (#8803) toExponential() without fractionDigits: ToString's shortest digits in exponential notation.
+  "js.object.number-exponential-shortest": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: (dependencies, tx) => buildNumberShortestExponentialBody(flatStringBindings(dependencies, tx)),
   },
   "js.object.own-names": ownKeyListRow("js.object.own-names"),
   "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),

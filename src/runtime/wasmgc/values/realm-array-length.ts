@@ -4,7 +4,7 @@ import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instr
 import { WELL_KNOWN_SYMBOL_IDS } from "../../contracts/well-known-symbols.js";
 import { buildAccessorCall, type BuiltinFunctionPropertyOperands } from "./builtin-function-property-bodies.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
-import { kernelGetInto } from "./kernel-get-body.js";
+import { kernelGetInto, ROOT_MISS } from "./kernel-get-body.js";
 import type { RealmArrayOperands } from "./realm-array-bodies.js";
 import { localGet as get, localSet as set, i32Const as n } from "./emit-idioms.js";
 
@@ -13,7 +13,7 @@ export interface LengthConversion {
   readonly read: FuncHandle;
 }
 type Slots = Record<
-  "writable" | "value" | "method" | "answer" | "length" | "newLength" | "lengthEntry" | "obj",
+  "writable" | "value" | "method" | "answer" | "length" | "newLength" | "lengthEntry" | "obj" | "cursor",
   number
 >;
 const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
@@ -30,7 +30,8 @@ const test = (index: number, typeIdx: number): NeutralInstr[] => [
 function convert(d: RealmArrayOperands, l: Slots): NeutralInstr[] {
   const k = d.kernel;
   if (k.boxFamilySymbol === undefined) return [{ op: "unreachable" }];
-  const lookup = (key: NeutralInstr[]) => kernelGetInto(d.read, [get(l.value), ...key, get(l.value)], l.method);
+  const lookup = (key: NeutralInstr[], status?: number) =>
+    kernelGetInto(d.read, [get(l.value), ...key, get(l.value)], l.method, status);
   const primitive = (): NeutralInstr[] => [
     get(l.answer),
     { op: "object.is_null" },
@@ -44,8 +45,8 @@ function convert(d: RealmArrayOperands, l: Slots): NeutralInstr[] {
     ...test(l.answer, d.anyStringTypeIdx),
     { op: "i32.or" },
   ];
-  const attempt = (name: string): NeutralInstr[] => [
-    ...lookup(k.text(name)),
+  const attempt = (name: string, status?: number): NeutralInstr[] => [
+    ...lookup(k.text(name), status),
     get(l.method),
     call(k.match),
     {
@@ -65,6 +66,19 @@ function convert(d: RealmArrayOperands, l: Slots): NeutralInstr[] {
       ],
     },
   ];
+  // A `toString` missed at the root can be the root's own or an array's, which the realm holds only where the program
+  // names them, or one the program deleted. Nothing here tells which, so no answer is given. A root that held its
+  // `toString` misses it only after a delete: the TypeError. The deletion cursor is free until the shrink algorithm.
+  const holdsToString = k.rootProperties.some(({ key }) => key === "toString");
+  const viaToString: NeutralInstr[] = holdsToString
+    ? attempt("toString")
+    : [
+        ...attempt("toString", l.cursor),
+        get(l.cursor),
+        n(ROOT_MISS),
+        { op: "i32.eq" },
+        { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
+      ];
   return [
     ...lookup([n(WELL_KNOWN_SYMBOL_IDS.toPrimitive), call(k.boxFamilySymbol)]),
     get(l.method),
@@ -92,7 +106,7 @@ function convert(d: RealmArrayOperands, l: Slots): NeutralInstr[] {
           blockType: empty,
           body: [
             ...attempt("valueOf"),
-            ...attempt("toString"),
+            ...viaToString,
             ...d.throwTypeError("Cannot convert object to primitive value"),
           ],
         },
