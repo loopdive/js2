@@ -20,6 +20,7 @@ import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { ObjectTrap } from "../../shared/contracts/proxy.js";
+import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import {
   TO_OBJECT,
@@ -418,6 +419,7 @@ const PROXY_ANSWERS = [
   "preventExtensions",
   "getOwnPropertyDescriptor",
   "defineProperty",
+  "setPrototypeOf",
   "getOwnPropertyDescriptors",
   "getOwnPropertyNames",
   "getOwnPropertySymbols",
@@ -469,7 +471,7 @@ function proxyStatic(
       return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, name, proxy, [], s), r);
     case "preventExtensions":
       // §20.1.2.18 step 3: a `false` answer is the TypeError.
-      return orThrow(b, instr, name, proxy, (s) => proxies.internal(instr, name, proxy, [], s));
+      return orThrow(b, instr, falsish(name), proxy, (s) => proxies.internal(instr, name, proxy, [], s));
     case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.
@@ -485,6 +487,11 @@ function proxyStatic(
       const define = defineOnProxy(b, instr, proxies, proxy, key, attributes);
       return (r) => [...toPropertyKey(b, instr, operand, key), ...define(r)];
     }
+    case "setPrototypeOf": {
+      const [proto] = operands as readonly [IrValueId];
+      const set = orThrow(b, instr, falsish(name), proxy, (s) => proxies.internal(instr, name, proxy, [proto], s));
+      return withPrototype(b, instr, proto, set);
+    }
     case "getOwnPropertyDescriptors": {
       const list = proxyKeyList(b, instr, proxies, proxy, "js.object.own-keys");
       return (r) => ownPropertyDescriptors(b, instr, list, proxyDescriptor(b, instr, proxies, proxy), r);
@@ -496,6 +503,9 @@ function proxyStatic(
   }
 }
 
+/** The TypeError message of a proxy whose `trap` answers false. */
+const falsish = (trap: ObjectTrap): string => `'${trap}' on proxy: trap returned falsish`;
+
 /** DefinePropertyOrThrow(`proxy`, `key`, ToPropertyDescriptor(`attributes`)) (§7.3.8), then `proxy`. */
 const defineOnProxy = (
   b: ObjectStaticBuilders,
@@ -505,7 +515,7 @@ const defineOnProxy = (
   key: IrValueId,
   attributes: IrValueId,
 ): Arm =>
-  orThrow(b, instr, "defineProperty", proxy, (r) =>
+  orThrow(b, instr, falsish("defineProperty"), proxy, (r) =>
     proxies.internal(instr, "defineProperty", proxy, [key, attributes, "throw"], r),
   );
 
@@ -544,17 +554,17 @@ export function createDataPropertyOrThrow(
   return withProxies(b, instr, object, proxied, ordinary, CARRIER)(b.fresh());
 }
 
-/** The Boolean `done` of a proxy's internal method `trap`, then `proxy`, or the TypeError where it answers false. */
-const orThrow =
-  (b: ObjectStaticBuilders, instr: IrInstr, trap: ObjectTrap, proxy: IrValueId, done: Arm): Arm =>
+/** The Boolean `done` of an internal method of `object`, then `object`, or the TypeError `message` where it is false. */
+export const orThrow =
+  (b: ObjectStaticBuilders, instr: IrInstr, message: string, object: IrValueId, done: Arm): Arm =>
   (result) => {
     const answer = b.fresh();
     return [
       ...done(answer),
       b.branch(
         answer,
-        (s) => [carried(proxy, s)],
-        (s) => typeErrorAnswer(b, instr, `'${trap}' on proxy: trap returned falsish`, s),
+        (s) => [carried(object, s)],
+        (s) => typeErrorAnswer(b, instr, message, s),
         result,
         CARRIER,
       ),
@@ -797,6 +807,8 @@ function ordinaryObjectStatic(
         },
         result,
       );
+    case "setPrototypeOf":
+      return objectSetPrototype(b, instr, first, second, result);
     case "getOwnPropertyDescriptors":
       return byConverted(
         first,
@@ -898,7 +910,7 @@ function ordinaryObjectStatic(
           if (create) return [create, ...defineAll(object, second, r, "none")];
           return served(kind)
             ? b.abort(instr, `Object.create with ${article(kind)} prototype`, r)
-            : typeErrorAnswer(b, instr, "Object prototype may only be an Object or null", r);
+            : typeErrorAnswer(b, instr, NOT_A_PROTOTYPE, r);
         },
         b.kinds.kindsOf(first),
         CARRIER,

@@ -1,0 +1,365 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8802 — Node's own modules as program text: what a file of `lib/` needs, the generated primordials, the loader and
+// js2's bindings, a CommonJS program as one script, and the census of what refuses those files. No checkout of Node and
+// no network: the library here is a few lines, and the programs run in the Node that runs the tests. That js2 passes a
+// CommonJS program of its own files is in issue-8549's "against Node".
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import vm from "node:vm";
+import { afterEach, describe, expect, it } from "vitest";
+import { gapKind } from "../scripts/ir-census/gap-kind.mjs";
+import { commonJsProgram, type RequireTarget } from "../scripts/node-lib/commonjs.mts";
+import { libraryFacts, NodeLibrary } from "../scripts/node-lib/lib-source.mts";
+import { libraryText, missingParts } from "../scripts/node-lib/program.mts";
+import { primordialsText } from "../scripts/node-lib/primordials.mts";
+import { TOP_LEVEL, variantsOf, WHOLE } from "../scripts/node-lib/variants.mts";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function directory(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "js2-node-lib-"));
+  roots.push(root);
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, name)), { recursive: true });
+    writeFileSync(join(root, name), text);
+  }
+  return root;
+}
+
+/** The shape of Node's `primordials.js`: helpers, copies in loops, and names written by hand. */
+const PRIMORDIALS = `'use strict';
+const { apply, bind, call } = Function.prototype;
+const uncurryThis = bind.bind(call);
+primordials.uncurryThis = uncurryThis;
+const applyBind = bind.bind(apply);
+primordials.applyBind = applyBind;
+const varargsMethods = ['ArrayPrototypePush', 'MathMax'];
+[ 'Map', 'String' ].forEach((name) => {});
+const { Map, MapPrototypeGet, ObjectFreeze } = primordials;
+primordials.SafeMap = ObjectFreeze(class SafeMap extends Map {});
+primordials.unusedHere = nothingDefinesThis;
+`;
+
+const library = (files: Record<string, string>): NodeLibrary =>
+  new NodeLibrary(
+    directory({
+      "lib/internal/per_context/primordials.js": PRIMORDIALS,
+      ...Object.fromEntries(Object.entries(files).map(([id, text]) => [`lib/${id}.js`, text])),
+    }),
+  );
+
+/** What `require(id)` of a library of `files` answers, and what it asked for in vain. */
+function load(files: Record<string, string>, id: string) {
+  const gaps: string[] = [];
+  const text = libraryText(library(files), [id]);
+  const require = (vm.runInThisContext(`(${text})`) as (gaps: string[], cwd: string) => (id: string) => any)(
+    gaps,
+    "/w",
+  );
+  return { gaps, require };
+}
+
+describe("#8802 what a file of lib/ needs", () => {
+  it("tells what loading takes from what a function takes, and names the members read", () => {
+    const file = libraryFacts(
+      "x",
+      `const { ArrayFrom, SafeMap: M } = primordials;
+let a;
+({ a } = internalBinding('util'));
+const { isDate } = internalBinding('types');
+const errno = internalBinding('uv').errname;
+const { d: { e } } = internalBinding('g').h;
+const { b } = require('internal/b');
+function f() { require('internal/b'); require('internal/c'); internalBinding('fs'); getOptionValue('--x'); }
+if (internalBinding('config').hasIntl) internalBinding('icu');
+`,
+    );
+    expect(file.primordials).toEqual(["ArrayFrom", "SafeMap"]);
+    expect(file.requires).toEqual([
+      { name: "internal/b", lazy: false },
+      { name: "internal/c", lazy: true },
+    ]);
+    expect(file.bindings).toEqual([
+      { name: "util", lazy: false, members: ["a"] },
+      { name: "types", lazy: false, members: ["isDate"] },
+      { name: "uv", lazy: false, members: ["errname"] },
+      { name: "g", lazy: false, members: ["h", "h.d", "h.d.e"] },
+      { name: "fs", lazy: true, members: [] },
+      { name: "config", lazy: false, members: ["hasIntl"] },
+      { name: "icu", lazy: true, members: [] },
+    ]);
+    expect(file.options).toEqual(["--x"]);
+  });
+
+  it("closes over what loads, cycles included", () => {
+    const lib = library({ a: "require('b');", b: "require('a'); () => require('c');", c: "internalBinding('nope');" });
+    expect(lib.loadClosure(["a"]).map(({ id }) => id)).toEqual(["a", "b"]);
+    expect(missingParts(lib, "a")).toEqual([]);
+    expect(missingParts(lib, "c")).toEqual(["internalBinding('nope')"]);
+    expect(missingParts(lib, "d")).toEqual(["d"]);
+    const computed = library({ a: "require(`internal/${x}`);", b: "() => require(x);" });
+    expect(missingParts(computed, "a")).toEqual(["(computed specifier)"]);
+    expect(missingParts(computed, "b")).toEqual([]);
+    expect(() => lib.loadClosure(["d"])).toThrow("no module d");
+  });
+});
+
+describe("#8802 generated primordials", () => {
+  const define = (needed: string[]) => {
+    const { text, unknown } = primordialsText(PRIMORDIALS, needed);
+    const primordials: Record<string, any> = {};
+    new Function("primordials", text)(primordials);
+    return { primordials, unknown, text };
+  };
+
+  it("copies methods, getters and hidden prototypes the way Node does", () => {
+    const { primordials, unknown } = define([
+      "ArrayPrototypePushApply",
+      "MapPrototypeGetSize",
+      "MathMaxApply",
+      "NumberMAX_SAFE_INTEGER",
+      "PromiseResolve",
+      "StringPrototypeSlice",
+      "SymbolIterator",
+      "TypedArrayPrototypeGetLength",
+      "ArrayIteratorPrototypeNext",
+    ]);
+    expect(unknown).toEqual([]);
+    expect(primordials.StringPrototypeSlice("abc", 1)).toBe("bc");
+    expect(primordials.MapPrototypeGetSize(new Map([[1, 2]]))).toBe(1);
+    expect(primordials.MathMaxApply([1, 3, 2])).toBe(3);
+    expect(primordials.NumberMAX_SAFE_INTEGER).toBe(Number.MAX_SAFE_INTEGER);
+    expect(primordials.PromiseResolve(1)).toBeInstanceOf(Promise);
+    expect(primordials.SymbolIterator).toBe(Symbol.iterator);
+    expect(primordials.TypedArrayPrototypeGetLength(new Uint8Array(3))).toBe(3);
+    expect(primordials.ArrayIteratorPrototypeNext([7][Symbol.iterator]())).toEqual({ value: 7, done: false });
+    const list = [1];
+    primordials.ArrayPrototypePushApply(list, [2, 3]);
+    expect(list).toEqual([1, 2, 3]);
+  });
+
+  it("is strict, frozen and without a prototype, as Node's", () => {
+    const { primordials, text } = define(["SafeMap"]);
+    expect(text.startsWith('"use strict";')).toBe(true);
+    expect(Object.isFrozen(primordials)).toBe(true);
+    expect(load({ a: "module.exports = Reflect.getPrototypeOf(primordials);" }, "a").require("a")).toBeNull();
+  });
+
+  it("makes an Apply only for Node's varargsMethods, and knows every hidden prototype", () => {
+    expect(define(["StringPrototypeSliceApply", "MathMinApply"]).unknown).toEqual([
+      "StringPrototypeSliceApply",
+      "MathMinApply",
+    ]);
+    const { primordials, unknown } = define(["IteratorHelperPrototypeNext", "WrapForValidIteratorPrototypeNext"]);
+    expect(unknown).toEqual([]);
+    expect(primordials.IteratorHelperPrototypeNext([7].values().map((x) => x + 1))).toEqual({ value: 8, done: false });
+    const wrapped = Iterator.from({ next: () => ({ value: 7, done: false }) });
+    expect(primordials.WrapForValidIteratorPrototypeNext(wrapped)).toEqual({ value: 7, done: false });
+  });
+
+  it("keeps Node's text for what it writes by hand, and only what is asked for", () => {
+    const { primordials, text } = define(["SafeMap"]);
+    expect(new primordials.SafeMap([[1, 2]]).get(1)).toBe(2);
+    expect(Object.isFrozen(primordials.SafeMap)).toBe(true);
+    expect(text).toContain("class SafeMap extends Map {}");
+    expect(text).not.toContain("nothingDefinesThis");
+    expect(primordials).not.toHaveProperty("MapPrototypeGet");
+  });
+
+  it("names what nothing defines, and the program is then not built", () => {
+    expect(define(["StringPrototypeNope"]).unknown).toEqual(["StringPrototypeNope"]);
+    const lib = library({ a: "const { StringPrototypeNope } = primordials;" });
+    expect(() => libraryText(lib, ["a"])).toThrow("no definition for the primordials StringPrototypeNope");
+  });
+});
+
+describe("#8802 Node's modules behind js2's loader", () => {
+  it("runs each file once in Node's wrapper, also through a cycle", () => {
+    const { require, gaps } = load(
+      {
+        a: "exports.early = 1; const b = require('internal/b'); exports.seen = b.seen; exports.id = module.id;",
+        "internal/b":
+          "const { StringPrototypeSlice: s } = primordials; exports.seen = [require('a').early, s('xy', 1)];",
+      },
+      "a",
+    );
+    expect(require("a")).toEqual({ early: 1, seen: [1, "y"], id: "a" });
+    expect(require("a")).toBe(require("a"));
+    expect(gaps).toEqual([]);
+  });
+
+  it.each([
+    ["a module outside the program", "() => require('internal/lazy')", "the module 'internal/lazy'"],
+    ["a binding js2 lacks", "() => internalBinding('nope')", "internalBinding('nope')"],
+    ["a function of a binding", "internalBinding('util').getProxyDetails", "internalBinding('util').getProxyDetails"],
+    ["a value of a binding", "() => internalBinding('constants').zlib", "internalBinding('constants').zlib"],
+    ["a value of process", "() => process.version", "process.version"],
+    ["an assignment to process", "() => { process.exitCode = 1; }", "process.exitCode"],
+    ["a feature of process", "() => process.features.inspector", "process.features.inspector"],
+    ["a method of process", "() => process.nextTick()", "process.nextTick"],
+  ])("throws for %s, and records it", (_what, use, name) => {
+    const { require, gaps } = load({ a: `module.exports = ${use};` }, "a");
+    const ask = require("a");
+    expect(gaps).toEqual([]);
+    expect(() => ask()).toThrow(`js2 does not provide ${name}`);
+    expect(gaps).toEqual([name]);
+  });
+
+  it("does not build a module that would read an undefined member or option", () => {
+    expect(() => libraryText(library({ a: "const { gone } = internalBinding('util');" }), ["a"])).toThrow(
+      "say nothing about a: internalBinding('util').gone",
+    );
+    const nested = "const { privateSymbols: { gone } } = internalBinding('util');";
+    expect(() => libraryText(library({ a: nested }), ["a"])).toThrow("internalBinding('util').privateSymbols.gone");
+    expect(() => libraryText(library({ a: "() => getOptionValue('--gone');" }), ["a"])).toThrow("the option --gone");
+    expect(() => libraryText(library({ a: "() => process.gone;" }), ["a"])).toThrow("a: process.gone");
+    expect(() => libraryText(library({ a: "() => process.env.ANY;" }), ["a"])).not.toThrow();
+  });
+});
+
+describe("#8802 js2's bindings", () => {
+  const binding = (name: string) => load({ a: `module.exports = internalBinding('${name}');` }, "a").require("a");
+
+  it("tells objects by their internal slots", () => {
+    const types = binding("types");
+    expect(types.isDate(new Date())).toBe(true);
+    expect(types.isDate(Object.create(Date.prototype))).toBe(false);
+    expect(types.isMap(new Map())).toBe(true);
+    expect(types.isMap(new Set())).toBe(false);
+    expect(types.isNumberObject(Object(1))).toBe(true);
+    expect(types.isNumberObject(1)).toBe(false);
+  });
+
+  it("does not ask what the program put in place of a method", () => {
+    const types = binding("types");
+    const { has } = WeakMap.prototype;
+    WeakMap.prototype.has = () => true;
+    try {
+      expect(types.isWeakMap({})).toBe(false);
+      expect(types.isWeakMap(new WeakMap())).toBe(true);
+      expect(types.isWeakSet(new WeakMap())).toBe(false);
+    } finally {
+      WeakMap.prototype.has = has;
+    }
+  });
+
+  it("leaves array indices out of own keys", () => {
+    const { getOwnNonIndexProperties, constants } = binding("util");
+    const list = Object.assign([1, 2], { x: 1, "01": 1, "4294967295": 1 });
+    expect(getOwnNonIndexProperties(list, constants.ALL_PROPERTIES)).toEqual(["length", "x", "01", "4294967295"]);
+    expect(getOwnNonIndexProperties(list, constants.ONLY_ENUMERABLE)).toEqual(["x", "01", "4294967295"]);
+  });
+
+  it("encodes, decodes and searches bytes as Buffer does", () => {
+    const buffer = binding("buffer");
+    const text = "aé€😀\ud800b";
+    const written = new Uint8Array(20);
+    expect(buffer.utf8WriteStatic(written, text, 0, 20)).toBe(Buffer.byteLength(text));
+    expect([...written.subarray(0, Buffer.byteLength(text))]).toEqual([...Buffer.from(text)]);
+    expect(buffer.byteLengthUtf8(text)).toBe(Buffer.byteLength(text));
+    const invalid = Buffer.from([0x61, 0xc3, 0x28, 0xf0, 0x9f, 0x98, 0xe2, 0x82, 0xff]);
+    expect(buffer.utf8Slice(new Uint8Array(invalid), 0, invalid.length)).toBe(invalid.toString("utf8"));
+    const bytes = Buffer.from("abcabcab");
+    const view = new Uint8Array(bytes);
+    for (const forward of [true, false])
+      for (const offset of [-9, -3, 0, 1, 4, 8, 99]) {
+        const real = forward ? bytes.indexOf("cab", offset) : bytes.lastIndexOf("cab", offset);
+        expect(buffer.indexOfString(view, "cab", offset, 1, forward, view.length)).toBe(real);
+      }
+  });
+});
+
+describe("#8802 a CommonJS program as one script", () => {
+  /** Runs `main.js` of `files`, whose specifiers name `targets`; what the program puts on `out` is the answer. */
+  function run(files: Record<string, string>, targets: Record<string, Record<string, RequireTarget | undefined>>) {
+    const root = directory(files);
+    const graph = new Map(
+      Object.keys(files).map((name) => [
+        join(root, name),
+        new Map(
+          Object.entries(targets[name] ?? {}).map(([specifier, target]) => [
+            specifier,
+            target && "file" in target ? { file: join(root, target.file) } : target!,
+          ]),
+        ),
+      ]),
+    );
+    const lib = library({
+      greet: "module.exports = (x) => process.cwd() + x; module.exports.bad = () => process.on();",
+    });
+    const context = vm.createContext({ out: [] as unknown[] });
+    const program = commonJsProgram(lib, graph, join(root, "main.js"), "/w/");
+    let thrown: unknown;
+    try {
+      vm.runInContext(program, context);
+    } catch (error) {
+      thrown = error;
+    }
+    return { out: context.out as unknown[], message: (thrown as Error | undefined)?.message, root };
+  }
+
+  it("gives a file what Node gives it", () => {
+    const { out, message, root } = run(
+      {
+        "main.js": `#!/usr/bin/env node
+const dep = require('./dep'); undeclared = 1;
+out.push(this === module.exports, require.main === module, module.id, __filename, __dirname);
+out.push(dep.main, require('./dep') === dep, require('./d.json').a, require('node:greet')('x'));`,
+        "dep.js": "exports.main = require.main.exports === require('./main');",
+        "d.json": '{ "a": [1] }',
+      },
+      {
+        "main.js": { "./dep": { file: "dep.js" }, "./d.json": { file: "d.json" }, "node:greet": { builtin: "greet" } },
+        "dep.js": { "./main": { file: "main.js" } },
+      },
+    );
+    expect(message).toBeUndefined();
+    expect(JSON.stringify(out)).toBe(
+      JSON.stringify([true, true, ".", join(root, "main.js"), root, true, true, [1], "/w/x"]),
+    );
+  });
+
+  it("runs a file again that threw while it loaded", () => {
+    const { out } = run(
+      {
+        "main.js": "for (const _ of [1, 2]) try { require('./bad') } catch (e) { out.push(e) }",
+        "bad.js": "out.push(0); throw 1;",
+      },
+      { "main.js": { "./bad": { file: "bad.js" } } },
+    );
+    expect([...out]).toEqual([0, 1, 0, 1]);
+  });
+
+  it("ends with an error where the program asked for more than there is, also where it caught that", () => {
+    const { out, message } = run(
+      { "main.js": "try { require('greet').bad() } catch {}\ntry { require('fs') } catch {}\nout.push('end');" },
+      { "main.js": { greet: { builtin: "greet" } } },
+    );
+    expect([...out]).toEqual(["end"]);
+    expect(message).toBe("not provided: process.on, the module 'fs'");
+  });
+});
+
+describe("#8802 census", () => {
+  it("cuts a file into its top-level code and one statement's functions at a time, line by line", () => {
+    const text = "const a = 1;\nfunction f() {\n  return a;\n}\nclass C {\n  x = 1;\n}\nconst g = () => a;\n";
+    const variants = variantsOf(text);
+    expect(variants.map(({ unit }) => unit)).toEqual([WHOLE, TOP_LEVEL, "function f", "class C", "line 8"]);
+    expect(variants[1]!.text).toBe("const a = 1;\nfunction f() {\n\n}\nclass C {\n\n}\nconst g = () => (0);\n");
+    expect(variants[2]!.text).toContain("return a;");
+    for (const variant of variants) expect(variant.text.split("\n")).toHaveLength(9);
+  });
+
+  it("counts one refusal under one name", () => {
+    expect(gapKind('ir/from-ast: identifier "a" is not in scope in <module-init>__closure_1')).toBe(
+      gapKind('ir/from-ast: identifier "b" is not in scope in <module-init>__closure_2__closure_3'),
+    );
+    expect(gapKind('ir/from-ast: unknown class "A" in f')).not.toBe(gapKind("array literal with a spread"));
+  });
+});

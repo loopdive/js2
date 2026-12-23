@@ -99,7 +99,11 @@ var out = [new Error("m", proxy).cause, log.join("-"), new Error("m", f).cause,
 );
 
 it(
-  "Date without `new` ends at its named abort: its answer needs Date.prototype.toString",
-  async () => expect(await abortsAtRunTime(`${ID}var out = id(Date)(0);`, runnerOptions())).toBe(ABORT),
+  "Date without `new` answers the frozen clock's string (#8297) and ignores its arguments",
+  async () => {
+    const source = (check: string) => `${ID}var s = id(Date)(5); if (!(${check})) throw 1; var out = "ran";`;
+    await agreesWithNode(source(`typeof s === "string"`), false, runnerOptions());
+    await agreesWithNode(source(`id(Date)(2000, 1) === new Date().toString()`), false, runnerOptions());
+  },
   SLOW,
 );
