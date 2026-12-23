@@ -277,8 +277,11 @@ const foldedTagNameTest =
     return receiver !== undefined && isPristineGlobal(receiver);
   };
 
-/** (#8582) The statics that make a realm array without answering an own-key list (`ownKeyListOf`): of a group's values. */
-const ARRAY_MAKING_STATICS: ReadonlySet<string | undefined> = new Set(["groupBy"]);
+/**
+ * (#8582) The statics that make a realm array without answering an own-key list (`ownKeyListOf`): of a group's values,
+ * and `assign` of each source's own keys, as a spread does.
+ */
+const ARRAY_MAKING_STATICS: ReadonlySet<string | undefined> = new Set(["groupBy", "assign"]);
 /** Whether `Object.<name>` makes a realm array. */
 const makesRealmArray = (name: string | undefined): boolean =>
   ownKeyListOf("Object", name) !== undefined || ARRAY_MAKING_STATICS.has(name);

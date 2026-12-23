@@ -147,7 +147,7 @@ const objectStatics: readonly Method[] = [
  * (#8582) The native `Object` statics that keep the selector their catalog row had before they were native: one among
  * the first selectors would move every later one.
  */
-const APPENDED_OBJECT_STATICS = ["fromEntries", "groupBy"] as const;
+const APPENDED_OBJECT_STATICS = ["fromEntries", "groupBy", "assign"] as const;
 const NATIVE_OBJECT_STATICS = Object.freeze([
   "create",
   "defineProperties",
