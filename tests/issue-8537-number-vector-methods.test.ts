@@ -28,6 +28,10 @@ const VECTORS: Record<string, string> = {
   "a loop that counts by an assignment": `const a = []; for (let i = 0; i < 9; i = i + 1) a.push(i); a.push(9); const b = []; for (let i = 0; i < 9; i = i + 2) b.push(i); return a.length * 100 + a[9] * 10 + b.length;`,
   "methods of an empty array": `const a = []; a.push(1); a.pop(); return a.indexOf(1) + a.slice().length + a.reverse().length + a.fill(2).length + (a.includes(1) ? 1 : 0);`,
   "arguments that change the length": `${filled(4)} const b = a.slice(-2, a.push(9)); a.fill(7, -1, a.push(8)); return b.length * 1000 + b[0] * 100 + a[4] * 10 + a[5];`,
+  "a stored value that makes the array larger": `${filled(4)} const c = a.length; a[0] = c > 2 ? a.push(5) : 0; return a[0] * 10 + a.length;`,
+  "an added value that makes the array larger": `${filled(4)} const c = a.length; a[1] += c > 2 ? a.push(5) : 0; return a[1] * 10 + a.length;`,
+  "a stored value behind a push that a condition hides": `${filled(4)} const c = a.length; a[0] = c > 2 && a.push(5) > 4 ? 7 : 8; return a[0] * 10 + a.length;`,
+  "stored values that make the array larger, in a loop": `${filled(4)} for (let i = 0; i < 4; i++) a[i] = i % 2 ? a.push(i) : 1 + (i > 1 ? a.push(9) : 3); let s = 0; for (let i = 0; i < a.length; i++) s = s * 11 + a[i]; return s;`,
   "one of two numbers": `const a = []; for (let i = 0; i < 6; i++) { const k = i % 2 ? 1 : 0; a.push(k); a.push(i > 2 ? 7 : 5); } a[0] = a[1] === 5 ? 2 : 3; let s = 0; for (let i = 0; i < a.length; i++) s = s * 3 + a[i]; return s;`,
 };
 
