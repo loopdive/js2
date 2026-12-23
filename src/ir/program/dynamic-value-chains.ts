@@ -24,9 +24,12 @@ import {
 import { isArrayLiteralCall, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
+import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
+import { whereSourceClosure } from "./dynamic-function-operations.js";
+import { keyPathReaches, unmodelledKeyPath } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
@@ -407,10 +410,9 @@ const SOURCE_TEXT = {
   string: "ToString of a function: its source text, which the closure does not carry",
   default: "+ of a function: its source text, which the closure does not carry",
 } as const;
-/** A function's source text to a program that converts to BigInt: it parses as no BigInt, whatever the source. */
-const UNCARRIED_SOURCE_TEXT = "function () { [native code] }";
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";
+const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create may leave a chain without the root";
 
@@ -427,12 +429,13 @@ export function conversionBuilders(
   statics: () => ObjectStaticBuilders,
 ) {
   const { kinds, admitted, intrinsic, fresh, anyKind, text, branch, kindChain } = builders;
-  /** A function's source text as a numeric conversion reads it: no Number; (#8653) ToBigInt refuses it as a string. */
-  const numericSourceText = (instr: IrInstr, result: IrValueId): IrInstr[] => {
-    const read = fresh();
-    return holdsFamily(program, "bigintArray")
-      ? [text(UNCARRIED_SOURCE_TEXT, read), carried(read, result)]
-      : [numberConst(NaN, read), intrinsic(instr, "js.number.box", [read], result)];
+  const boxedNaN = (instr: IrInstr, result: IrValueId): IrInstr[] => {
+    const nan = fresh();
+    return [numberConst(NaN, nan), intrinsic(instr, "js.number.box", [nan], result)];
+  };
+  const nativeSource: Arm = (result) => {
+    const string = fresh();
+    return [text(NATIVE_FUNCTION_SOURCE, string), carried(string, result)];
   };
   const errors = { carrier: CARRIER, fresh, text };
   /** The kinds a conversion method's result answers with (§7.1.1.1 step 2.b.ii): every admitted one but objects. */
@@ -451,9 +454,15 @@ export function conversionBuilders(
         ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
-      // ToString and `+` need the text itself.
-      sourceText: (r: IrValueId) =>
-        hint === "number" ? numericSourceText(instr, r) : builders.abort(instr, SOURCE_TEXT[hint], r),
+      // ToNumber reads any source text as NaN, (#8653) ToBigInt refuses it as a string that is no number; ToString and
+      // `+` need the text itself. (#8631) A built-in's is the NativeFunction text, but where the program may delete
+      // Function.prototype's `toString` (Reflect's too): the realm lacks it, so cannot tell.
+      sourceText: (r: IrValueId) => {
+        if (hint === "number") return holdsFamily(program, "bigintArray") ? nativeSource(r) : boxedNaN(instr, r);
+        const unknown: Arm = (s) => builders.abort(instr, SOURCE_TEXT[hint], s);
+        if (program.objects.deletes || holdsFamily(program, "reflect")) return unknown(r);
+        return whereSourceClosure({ fresh, branch }, value, unknown, nativeSource)(r);
+      },
       unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
         conversionMethodTests(statics(), program, name, {
@@ -465,8 +474,15 @@ export function conversionBuilders(
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
         ? {
-            hasOwn: (object: IrValueId, key: IrValueId, r: IrValueId) =>
-              builders.selectorCall("js.object.has-own", [object, key], 0, r),
+            functionMethod:
+              (callee: IrValueId, key: IrValueId, held: Arm, absent: Arm): Arm =>
+              (r) => {
+                const partial = unmodelledKeyPath(builders, instr, callee, key, false);
+                const walk = keyPathReaches(builders, callee, FUNCTION_PROTOTYPE_ID, key);
+                const known: Arm = (s) => [...walk.instrs, branch(walk.precedes, absent, held, s, CARRIER)];
+                const unknown: Arm = (s) => builders.abort(instr, PARTIAL_FUNCTION, s);
+                return [...partial.instrs, branch(partial.unmodelled, unknown, known, r, CARRIER)];
+              },
           }
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
@@ -485,9 +501,6 @@ export function conversionBuilders(
                   tagAnswer(builders, program, instr, object, ["object"])(r),
               }
             : {}),
-      ...(holdsFamily(program, "function")
-        ? { functionPrototype: (r: IrValueId) => builders.realmIntrinsic(FUNCTION_PROTOTYPE_ID, r) }
-        : {}),
       ...(holdsFamily(program, "date")
         ? {
             isDate: (object: IrValueId, r: IrValueId) =>

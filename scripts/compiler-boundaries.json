@@ -3099,6 +3099,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/native-function-source.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/ir-preparation-failure.ts",
       "state": "clean",
       "layer": "foundation"

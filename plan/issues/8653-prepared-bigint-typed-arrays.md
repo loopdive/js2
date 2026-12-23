@@ -75,7 +75,7 @@ Also changed, beside the arrays:
 
 Bytes: twenty programs that name no BigInt array (ES5, for-in over the global object, TypedArrays with species, `from`
 and `Reflect.construct`, DataView, BigInt, RegExp, Proxy, Symbol, Promise and others) hash the same as on main, measured
-again on 2026-12-23 after the review's fixes (main 39e4cc268c).
+again on 2026-12-23 after the review's fixes (main a8997cdcec).
 
 ## Refactoring
 
@@ -111,7 +111,7 @@ An adversarial review of 1283c727d2 (2026-12-23) found:
 
 | Finding | Resolution |
 | --- | --- |
-| A function written to a BigInt element threw `TypeError: Cannot convert NaN to a BigInt` | Fixed at the cause: ToPrimitive(function, number) answered a boxed NaN, which is right for ToNumber only. In a program that holds a BigInt array it answers a string that parses as no number, so ToNumber still reads NaN and ToBigInt throws the SyntaxError. A function whose own `valueOf` answers NaN keeps the TypeError |
+| A function written to a BigInt element threw `TypeError: Cannot convert NaN to a BigInt` | Fixed at the cause: ToPrimitive(function, number) answered a boxed NaN, which is right for ToNumber only. In a program that holds a BigInt array it answers the NativeFunction text (#8631's constant), a string that is no number, so ToNumber still reads NaN and ToBigInt throws the SyntaxError. A function whose own `valueOf` answers NaN keeps the TypeError |
 | `delete this.BigInt64Array` then `typeof` is refused | Listed under Limits with its family |
 | The element order was declared twice | `ELEMENT_CONSTRUCTORS` is derived from `realmArrayElements`, the list the runtime's bodies use |
 | The rewritten #8004 cases and `BigInt(Symbol())` were not named | Named under Result |
