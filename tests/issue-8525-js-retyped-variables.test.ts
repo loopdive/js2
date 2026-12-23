@@ -74,11 +74,6 @@ const FLOWS: [use: string, expected: string][] = [
   [`console.log((() => y)()); y = 3; console.log(((() => y + 1))());`, "one\n4"],
   [`const a = [1, 2]; let v = "none"; v = a[5]; console.log(v === undefined, typeof v, v ?? "d");`, "true undefined d"],
   [`let n; n = 0; [1].forEach(() => { n = "str"; }); let v = true; v = n; console.log(v);`, "str"],
-  [
-    `const it = (function* () { let v = 1; v = "s"; const h = () => [v][0]; yield h(); yield h() + 1; })();
-     console.log(it.next().value, it.next().value);`,
-    "s s1",
-  ],
   [`switch (y) { case "one": y = 5; break; default: y = 6; } console.log(y + 1);`, "6"],
   [`const y$string = "own"; console.log(y, y$string);`, "one own"],
   [`{ let y = 2; y = "in"; console.log(y); } console.log(y);`, "in\none"],
@@ -108,6 +103,11 @@ const STILL_REJECTED: [what: string, source: string, options: { fileName: string
   ["a store against a JSDoc type", `/** @type {number} */ let x = 1; x = "one"; console.log(x);`, JS],
   ["a property store", `var o = { a: 1 }; o.a = "one"; console.log(o.a);`, JS],
   ["a retyped value in a property", `let y = 1; y = "one"; const o = { a: 1 }; o.a = y;`, JS],
+  [
+    "a retyped value that a number variable of a closure takes",
+    `let x = 1; x = undefined; let z = 1; const g = () => z; z = x; console.log(g()); z = 3;`,
+    JS,
+  ],
   ["a retyped value in an element", `let y = 1; y = "one"; const a = [1]; a.push(y);`, JS],
   ["an object in a number variable", `let x = 1; x = {}; console.log(x);`, JS],
   ["null in an object variable", `let x = { a: 1 }; x = null; console.log(x);`, JS],

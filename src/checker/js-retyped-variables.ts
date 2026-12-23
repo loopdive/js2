@@ -12,6 +12,7 @@ import { ts, forEachChild } from "../ts-api.js";
 import type { TypedAST } from "./index.js";
 import { checkerOracleOf, identifierWriteFact, type TypeFact, type TypeOracle } from "./oracle.js";
 import {
+  type AddedVariable,
   declarePrimitives,
   isParsedAsJs,
   type Primitive,
@@ -330,7 +331,7 @@ function splitOf(
   unproven: ReadonlySet<number>,
 ): Split {
   const names = new Map<number, string>();
-  const variables = new Map<number, Map<string, Primitive | undefined>>();
+  const variables = new Map<number, Map<string, AddedVariable>>();
   const taken = new Set<string>();
   const collect = (node: ts.Node): void => {
     if (ts.isIdentifier(node)) taken.add(node.text);
@@ -346,10 +347,9 @@ function splitOf(
         let name = `${identifier.text}$${type}`;
         while (taken.has(name)) name += "$";
         names.set(node.end, name);
-        const added = variables.get(end) ?? new Map<string, Primitive | undefined>();
-        // Codegen trusts a declared type, so an unproven one is not declared: `splitVariables` makes it `any`.
-        const isTyped = !unproven.has(node.end) && !(added.has(name) && added.get(name) === undefined);
-        variables.set(end, added.set(name, isTyped ? type : undefined));
+        const added = variables.get(end) ?? new Map<string, AddedVariable>();
+        const isProven = type !== "undefined" && !unproven.has(node.end) && added.get(name)?.isProven !== false;
+        variables.set(end, added.set(name, { type, isProven }));
       }
     }
     forEachChild(node, visit);
@@ -375,7 +375,11 @@ function programWith(program: ts.Program, file: ts.SourceFile): ts.Program {
   });
 }
 
-/** The rejected `ast`, or, if `isAccepted`, what it is with the retyped variables of its JavaScript file split. */
+/**
+ * The rejected `ast`, or, if `isAccepted`, what it is with the retyped variables of its JavaScript file split. Two
+ * splits must be accepted. The one with every type declared shows the errors that `any` hides at another store. The
+ * one that is compiled declares only proven types, because codegen trusts a declared one.
+ */
 export function withSplitVariables(ast: TypedAST, isAccepted: (ast: TypedAST) => boolean): TypedAST {
   const { fileName, text, languageVersion } = ast.sourceFile;
   const isJs = JS_SOURCE_FILE_RE.test(fileName);
@@ -384,13 +388,17 @@ export function withSplitVariables(ast: TypedAST, isAccepted: (ast: TypedAST) =>
   const parse = () => ts.createSourceFile(fileName, text, languageVersion, true, kind);
   const split = findSplit(ast.program, withDefaultClauses(parse()));
   if (split.names.size === 0) return ast;
-  const sourceFile = parse();
-  splitVariables(sourceFile, split);
-  const program = programWith(ast.program, sourceFile);
-  const checker = traceTs5Checker(programTypeChecker(program));
-  const syntacticDiagnostics = program.getSyntacticDiagnostics(sourceFile);
-  const diagnostics = [...syntacticDiagnostics, ...program.getSemanticDiagnostics(sourceFile)];
-  const result = { sourceFile, checker, program, diagnostics, syntacticDiagnostics };
+  const astWith = (declaresUnproven: boolean): TypedAST => {
+    const sourceFile = parse();
+    splitVariables(sourceFile, split, declaresUnproven);
+    const program = programWith(ast.program, sourceFile);
+    const checker = traceTs5Checker(programTypeChecker(program));
+    const syntacticDiagnostics = program.getSyntacticDiagnostics(sourceFile);
+    const diagnostics = [...syntacticDiagnostics, ...program.getSemanticDiagnostics(sourceFile)];
+    return { sourceFile, checker, program, diagnostics, syntacticDiagnostics };
+  };
+  if (!isAccepted(astWith(true))) return ast;
+  const result = astWith(false);
   return isAccepted(result) ? result : ast;
 }
 

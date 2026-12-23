@@ -33,8 +33,7 @@ function adoptNode<T extends ts.Node>(node: T, at: ts.Node, parent: ts.Node): T 
 }
 
 /** A declaration of `name`, with `type`: in a JSDoc comment in a JavaScript file, else in an annotation. */
-function declarationOf(name: string, type: string | undefined, isJs: boolean): string {
-  if (type === undefined) return `var ${name};`;
+function declarationOf(name: string, type: string, isJs: boolean): string {
   return isJs ? `var /** @type {${type}} */ ${name};` : `var ${name}: ${type};`;
 }
 
@@ -78,14 +77,23 @@ export function withDefaultClauses(file: ts.SourceFile): ts.SourceFile {
   return file;
 }
 
-/** How to split the variables: the new name at the end of a name, and the variables to declare after one, with types. */
-export interface Split {
-  readonly names: ReadonlyMap<number, string>;
-  readonly variables: ReadonlyMap<number, ReadonlyMap<string, Primitive | undefined>>;
+/** A variable that a split adds: `isProven` if its stores show its type without the checker's word. */
+export interface AddedVariable {
+  readonly type: Primitive;
+  readonly isProven: boolean;
 }
 
-/** Split the variables of the unchecked `file`. Its text stays, for the source of a function and for positions. */
-export function splitVariables(file: ts.SourceFile, split: Split): void {
+/** How to split the variables: the new name at the end of a name, and the variables to declare after one. */
+export interface Split {
+  readonly names: ReadonlyMap<number, string>;
+  readonly variables: ReadonlyMap<number, ReadonlyMap<string, AddedVariable>>;
+}
+
+/**
+ * Split the variables of the unchecked `file`. Its text stays, for the source of a function and for positions.
+ * `declaresUnproven` tells whether an added variable whose type is not proven is declared with it, or as `any`.
+ */
+export function splitVariables(file: ts.SourceFile, split: Split, declaresUnproven: boolean): void {
   const isJs = isParsedAsJs(file);
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
@@ -95,8 +103,8 @@ export function splitVariables(file: ts.SourceFile, split: Split): void {
     } else if (ts.isVariableDeclarationList(node)) {
       const parts = node.declarations.flatMap((declaration) => {
         const variables = [...(split.variables.get(declaration.name.end) ?? [])];
-        const added = variables.map(([name, type]) =>
-          parsedDeclaration(declarationOf(name, type === "undefined" ? "any" : (type ?? "any"), isJs), isJs),
+        const added = variables.map(([name, { type, isProven }]) =>
+          parsedDeclaration(declarationOf(name, isProven || declaresUnproven ? type : "any", isJs), isJs),
         );
         return [declaration, ...added.map((part) => adoptNode(part, declaration.name, node))];
       });
