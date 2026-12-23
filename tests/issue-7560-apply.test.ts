@@ -101,6 +101,14 @@ var al2 = { length: { valueOf: function () { throw new TypeError("V"); } } };
 var out = te(function () { f.apply(null, { length: 1 }); }) + r + te(function () { k2.apply(null, al); })
   + te(function () { k2.apply(null, al2); });`,
     ],
+    [
+      "a sloppy callee given null or no this gets the global object",
+      `var f = function () { return this; }; var out = String(f.apply(null) === this) + (f.apply() === this);`,
+    ],
+    [
+      "an Array.prototype method that changes its receiver",
+      `var a = Array(1, 2); var out = String(Array.prototype.reverse.apply(a, { length: 0 }) === a) + a.join();`,
+    ],
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
@@ -126,10 +134,5 @@ describe("#7560 — what ends at the run-time abort", () => {
   it.each([
     ["a String object as the list", 'var f = function () { return 1; }; f.apply({}, new String("xy"));'],
     ["a list longer than the limit", "var f = function () { return 1; }; f.apply({}, { length: 20000 });"],
-    ["a sloppy callee given null as this", "var f = function () { return this; }; f.apply(null);"],
-    [
-      "an Array.prototype method's missing body",
-      "var a = Array(1, 2); Array.prototype.reverse.apply(a, { length: 0 });",
-    ],
   ])("%s", async (_label, body) => aborts(body), SLOW);
 });

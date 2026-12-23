@@ -30,7 +30,7 @@ related: [4516, 8400, 8572]
 | module | change |
 | --- | --- |
 | `src/shared/contracts/realm-string-functions.ts` | `HELD_STRING_FUNCTION_NAMES` becomes the URI functions plus Annex B's pair, each named by its own list |
-| `src/runtime/contracts/native-realm-catalog.ts` | rows and global object properties from both lists; Annex B's are marked legacy and normative optional, as its other members are; the two selectors at the very end |
+| `src/runtime/contracts/native-realm-catalog.ts` | rows and global object properties from both lists; Annex B's are marked legacy and normative optional, as its other members are; the two selectors beside the URI functions' |
 | `src/ir/program/native-realm-requirements.ts` | a family of their own: their contracts throw nothing, so a program that only calls `escape` holds no more than before |
 
 Acceptance: the eight files pass, none is lost; no name is spelled outside the lists and the contract table.
