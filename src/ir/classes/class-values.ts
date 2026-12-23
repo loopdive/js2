@@ -6,11 +6,16 @@
  *
  * The class is a function object with an ordinary prototype, not the ordinary pipeline's class struct (`IrClassShape`,
  * `_new` / `_init`): its constructor is the function object of the class (`emitSourceCallableObject`, the class kind
- * of `emitFunctionObjectInit`: a non-writable `prototype`) over its constructor unit, and each method or (#7961)
- * accessor is one over its own unit, defined on that prototype or, when static, on the constructor (§15.4.5
- * MethodDefinitionEvaluation). Every member unit has the all-dynamic contract, since only the dispatcher calls it,
- * which also installs its receiver (`this`): no call is planned to a member unit directly
- * (`program-source-direct-calls.ts` plans calls of function declarations only).
+ * of `emitFunctionObjectInit`: a non-writable `prototype`) over its constructor's code, and each method or (#7961)
+ * accessor is one over its own, defined on that prototype or, when static, on the constructor (§15.4.5
+ * MethodDefinitionEvaluation). A member's code has the all-dynamic contract ({@link classMemberContract}), since only
+ * its function object's trampoline calls it, under the receiver (`this`) the dispatcher installed.
+ *
+ * (#8329) That code is a unit of the inventory for a top-level class declaration alone, whose bindings are all module
+ * globals. Any other class's is a closure of the code that evaluates the definition (`ClassValueHost.memberClosure`),
+ * so a member reads the bindings around its class as a function expression does, and each evaluation of the
+ * definition makes its own. The class's name (§15.7.14 steps 2–4) is then a binding its members capture, initialized
+ * last.
  */
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -22,10 +27,11 @@ import { isClassGeneratorMethod } from "../async/generator-selection.js";
 import {
   emitSourceCallableObject,
   type FunctionValueHost,
+  type SourceCallableCaptures,
   type SourceCallableUnit,
 } from "../functions/function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
-import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { irDynamic, irVal, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
 import type { DynamicPatternHost } from "../dynamic/dynamic-binding-pattern.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { objectStaticHelper } from "../program/dynamic-object-statics.js";
@@ -33,17 +39,20 @@ import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
 import { emitRecord, setRecordSlot } from "../objects/realm-record.js";
-import { runInitializer } from "./class-initializer-units.js";
-import { classRecordContract, holdsClassRecord } from "./class-record.js";
-import { derivedConstructorContract } from "./derived-constructors.js";
+import { instanceInitializerName, runInitializer, type ClassInitializer } from "./class-initializer-units.js";
+import { classRecordContract, holdsClassRecord, takesClassRecord } from "./class-record.js";
+import { DERIVED_FRAME, derivedConstructorContract } from "./derived-constructors.js";
 import { keepPrivateStaticReceiver, privateMethodSlot } from "./private-elements.js";
 import {
   classHeritage,
   evaluatedFieldKey,
   evaluatedKey,
+  findConstructorImplementation,
   isDerivedConstructor,
   isPrivateMethod,
   isStaticElement,
+  isTopLevelClass,
+  runsInitializer,
 } from "../../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
@@ -62,6 +71,14 @@ export function isClassMemberDeclaration(node: ts.Node | undefined): node is Cla
     node.body !== undefined &&
     ts.isClassLike(node.parent)
   );
+}
+
+/**
+ * (#8329) A member whose code is a closure of the code that evaluates its class: any but a top-level class
+ * declaration's, which is a unit (the inventory's rule, `liftClassMethods`).
+ */
+export function isMemberClosure(node: ts.Node): node is ClassMemberDeclaration {
+  return isClassMemberDeclaration(node) && !isTopLevelClass(node.parent);
 }
 
 /**
@@ -96,6 +113,14 @@ export interface ClassValueResolver {
 
 /** The slice of the lowering context a class value is made in: (#8159) its computed keys lower in the class's scope. */
 export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHost<unknown>, "lowerDynamic"> {
+  /** (#8329) A closure of `member`'s code over the bindings in scope, with `signature`. */
+  memberClosure(member: ClassMemberDeclaration, signature: IrClosureSignature): IrValueId;
+  /** (#8329) A host over a scope of its own, inside this one. */
+  classScope(): ClassValueHost;
+  /** (#8329) Binds `name` in scope to `value`, a cell of a dynamic value or (#8336) an instance initializer. */
+  bindLocal(name: string, value: IrValueId): void;
+  /** (#8336) The closure of an initializer of a nested class over the bindings in scope, as a callable. */
+  initializerClosure(initializer: ClassInitializer): IrValueId;
   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> &
     ClassValueResolver &
     LaneResolver & {
@@ -104,7 +129,75 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
 }
 
 /**
- * The class's value: (#8167) its heritage first, then its constructor's function object (holding the heritage, which a
+ * A class's or an element's callable and what its trampoline holds: (#8329) where its code is no unit, the closure of
+ * that code, which has the contract a unit would have and always a result (a closure that returns none answers
+ * `undefined`).
+ */
+function sourceCallable(
+  cx: ClassValueHost,
+  declaration: ts.ClassLikeDeclaration | ClassElementDeclaration,
+  held?: SourceCallableCaptures,
+) {
+  const callable = cx.resolver!.sourceCallableUnit!(declaration);
+  const member = ts.isClassLike(declaration) ? findConstructorImplementation(declaration) : declaration;
+  if (callable.unit || !isClassMemberDeclaration(member)) return { callable, captures: held };
+  const contract = { ...classMemberContract(member, true), returnType: DYNAMIC };
+  const signature = { params: closureParameters(contract), returnType: DYNAMIC };
+  // A trampoline's captures are carriers: the closure is held as the callable it is.
+  const code = cx.builder.emitCallablePack(cx.memberClosure(member, signature), signature);
+  return { callable: { ...callable, contract }, captures: { ...held, code } };
+}
+
+/** The parameters of a member closure: its contract's leading ones, in `leadingEnvironment`'s order, then its own. */
+function closureParameters(contract: IrDirectCallSignature): IrType[] {
+  return [
+    ...(contract.leadingNewTarget ? [DYNAMIC] : []),
+    ...(contract.leadingDerivedFrame ? DERIVED_FRAME : []),
+    ...(contract.leadingClassRecord ? [DYNAMIC] : []),
+    ...(contract.leadingFunctionObject ? [DYNAMIC] : []),
+    ...contract.params,
+  ];
+}
+
+/** (#8336) The closure of a nested class's initializer (`emitInitializerClosure`), where it has something to run. */
+const initializerClosure = (cx: ClassValueHost, initializer: ClassInitializer): IrValueId | undefined =>
+  isTopLevelClass(initializer.node) || !runsInitializer(initializer.node, initializer.placement)
+    ? undefined
+    : cx.initializerClosure(initializer);
+
+/**
+ * (#8336) The instance initializer a nested class's trampoline holds. An explicit derived constructor runs it itself,
+ * where `super(…)` returns, so its closure captures it from the scope instead.
+ */
+function instanceInitializer(cx: ClassValueHost, node: ts.ClassLikeDeclaration): IrValueId | undefined {
+  const closure = initializerClosure(cx, { node, placement: "instance" });
+  const explicit = findConstructorImplementation(node);
+  if (closure === undefined || !explicit || !isDerivedConstructor(explicit)) return closure;
+  cx.bindLocal(instanceInitializerName(node), closure);
+  return undefined;
+}
+
+/**
+ * The class's value (ClassDefinitionEvaluation, §15.7.14). (#8329) A class expression's name is bound in a scope of
+ * the class's own (steps 2–4), initialized with the value.
+ */
+export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
+  if (!ts.isClassExpression(node) || !node.name) return defineClass(cx, node, name);
+  return defineNamedClass(cx.classScope(), node, name);
+}
+
+/**
+ * (#8329) The value of a class whose name is a binding of `cx`'s scope: a cell its member closures capture before
+ * the definition, which initializes it.
+ */
+function defineNamedClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
+  const cell = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), DYNAMIC);
+  cx.bindLocal(node.name!.text, cell);
+  return defineClass(cx, node, name, (value) => cx.builder.emitRefCellSet(cell, value));
+}
+
+/**
+ * (#8167) The class's heritage first, then its constructor's function object (holding the heritage, which a
  * derived constructor's `super` reads) and the checks and links of its heritage (`__ir_class_heritage`): its
  * `prototype`'s and its constructor's [[Prototype]]; then each method and accessor in source order, on its
  * `prototype` or, when static, on the constructor itself (§15.7.14 steps 8, 13 and 29, ClassElementEvaluation of each
@@ -114,19 +207,18 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
  * elements after every element (step 31), once `initializeBinding` has initialized the class's name binding, which an
  * initializer may read (step 27).
  */
-export function emitClassValue(
+function defineClass(
   cx: ClassValueHost,
   node: ts.ClassLikeDeclaration,
   name?: IrValueId,
   initializeBinding?: (classValue: IrValueId) => void,
 ): IrValueId {
-  const unitOf = cx.resolver!.sourceCallableUnit!;
   const b = cx.builder;
   const heritageExpression = classHeritage(node);
   const heritage = heritageExpression && cx.lowerDynamic(heritageExpression);
-  const unit = unitOf(node);
   const record = holdsClassRecord(node) ? emitRecord(b) : undefined;
-  const classValue = emitSourceCallableObject(cx, unit, name, { heritage, record });
+  const own = sourceCallable(cx, node, { heritage, record, initializer: instanceInitializer(cx, node) });
+  const classValue = emitSourceCallableObject(cx, own.callable, name, own.captures);
   if (record !== undefined) keepPrivateStaticReceiver(b, node, record, classValue);
   const elements = node.members.filter(isClassElement).filter((member) => !isPrivateMethod(member));
   // A value id of 0 is a value: the first one a module-init chunk makes.
@@ -146,9 +238,10 @@ export function emitClassValue(
     const fieldKey = record !== undefined && evaluatedFieldKey(member);
     if (fieldKey) setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(cx, fieldKey));
     if (!isClassElement(member)) continue;
-    const memberUnit = unitOf(member);
-    const functionObject = (functionName?: IrValueId) =>
-      emitSourceCallableObject(cx, memberUnit, functionName, memberUnit.contract.leadingClassRecord && { record });
+    const functionObject = (functionName?: IrValueId) => {
+      const element = sourceCallable(cx, member, takesClassRecord(member, true) ? { record } : undefined);
+      return emitSourceCallableObject(cx, element.callable, functionName, element.captures);
+    };
     if (record !== undefined && isPrivateMethod(member)) {
       setRecordSlot(b, record, privateMethodSlot(member), functionObject());
       continue;
@@ -160,7 +253,8 @@ export function emitClassValue(
     defineElement(b, home, key.value, { field, value: callable, enumerable: false });
   }
   initializeBinding?.(classValue);
-  if (unit.initializers?.static) runInitializer(b, unit.initializers.static, classValue, record);
+  const initializer = own.callable.initializers?.static ?? initializerClosure(cx, { node, placement: "static" });
+  if (initializer !== undefined) runInitializer(b, initializer, classValue, record);
   return classValue;
 }
 
@@ -239,16 +333,20 @@ export function defineElement(
 }
 
 /**
- * A top-level class statement on the Prepared lane (BindingClassDeclarationEvaluation, §15.7.15): the class's value
- * and the initialization of its binding's home, where a read of the binding has one (`declarationsReadAsValues`).
- * (#8336) The one home is the class's inner name binding too, so it is initialized before a static field's
- * initializer runs; a definition that such an initializer aborts leaves it initialized.
- * Any other class statement keeps its lowering: off the lane the ordinary pipeline's class arms, on it the refusal of
- * a nested class that takes part in the value path (`prepared-class-refusals.ts`).
+/**
+ * A class statement on the Prepared lane (BindingClassDeclarationEvaluation, §15.7.15): the class's value, then the
+ * initialization of its binding. A top-level statement's is its home, where a read of the binding has one
+ * (`declarationsReadAsValues`); (#8329) a nested statement's is the binding of its block. (#8336) The one binding is
+ * the class's inner name too, so it is initialized before a static field's initializer runs; a definition that such an
+ * initializer aborts leaves it initialized. Off the lane the ordinary pipeline's class arms keep the statement.
  */
 export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassValueHost): boolean {
-  if (!onPreparedDynamicLane(cx.resolver) || !ts.isSourceFile(statement.parent)) return false;
+  if (!onPreparedDynamicLane(cx.resolver)) return false;
+  if (!ts.isSourceFile(statement.parent)) {
+    defineNamedClass(cx, statement);
+    return true;
+  }
   const home = statement.name && cx.resolver!.resolveModuleBinding?.(statement.name);
-  emitClassValue(cx, statement, undefined, (value) => home && cx.builder.emitGlobalSet(home.globalRef, value));
+  defineClass(cx, statement, undefined, (value) => home && cx.builder.emitGlobalSet(home.globalRef, value));
   return true;
 }

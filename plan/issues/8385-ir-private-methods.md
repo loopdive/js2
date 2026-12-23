@@ -78,8 +78,9 @@ Rejected: a brand per class, a realm collection of the objects (the first versio
 all objects (40,000 instances took 19.6 s against 21 ms for a public method), and it kept them alive as long as the
 class. Also rejected: a hidden entry in the property table, which every operation on own keys would have to skip.
 
-#8421 makes a class in a block or function whose members are closures. They find the record only if that evaluation
-binds it in their scope under `classRecordName`. Whoever lands second does that.
+The members and initializers of a class in a block, a function or another class are closures (#8421, #8336). A closure
+has the contract its unit would have, so it leads with the class's record too, and its trampoline holds that record
+(2026-12-23). The code of a class inside such a member captures the record under `classRecordName` as any binding.
 
 Acceptance: the files of the first group pass where nothing else blocks, no guard file is lost, a program without a
 private name keeps its bytes except a derived class with an explicit constructor and evaluated field keys (its record

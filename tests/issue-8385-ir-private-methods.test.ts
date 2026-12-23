@@ -234,6 +234,39 @@ function t(f) { try { return String(f()); } catch (e) { return e.constructor.nam
 var o = new C9(), m = new C4();
 var out = [${Array.from({ length: 10 }, (_, i) => `o.f${i}()`).join()}, C4.has(m), C5.has(m), t(() => o.f9.call(m))].join();`,
   ],
+  [
+    // #8329: the members and initializers of these classes are closures, which take the record a unit would.
+    "a nested class: each evaluation's private names are its own, in methods, accessors, fields, arrows and generators",
+    `function make(n) {
+  return class C {
+    #m(a) { return n + a; } get #x() { return n * 2; } set #x(v) { n = v; } static #s() { return n; }
+    *#g() { yield n; yield this.k; } k = 7;
+    go(a) { return this.#m(a); } up(v) { this.#x = v; return this.#x; } static s() { return C.#s(); }
+    static has(o) { return #x in o; } gen() { var i = this.#g(); return i.next().value + i.next().value; }
+  };
+}
+function call(f) { try { return String(f()); } catch (e) { return e.constructor.name; } }
+function derived(P) {
+  class D extends P { #m() { return "m" + this.q; } y = this.#m(); constructor() { super(); this.z = this.#m(); } }
+  class E extends P { #m() { return this.q; } y = () => this.#m(); }
+  class B { constructor(o) { return o; } }
+  class S extends B { #m() {} }
+  var d = new D(), o = {}; new S(o);
+  return [d.y, d.z, new E().y(), call(() => new S(o))].join();
+}
+class P { q = 3; }
+class O {
+  #p() { return "p"; }
+  go() {
+    var self = this;
+    class I { #q() { return "q"; } g = self.#p() + "g"; r() { return self.#p() + this.#q(); } }
+    var i = new I(); return i.r() + i.g;
+  }
+}
+var A = make(1), B = make(5), a = new A(), b = new B();
+var out = [a.go(1), b.go(1), A.s(), B.s(), A.has(a), A.has(b), a.up(4), B.s(), b.gen(), derived(P), new O().go(),
+  call(() => a.go.call(b)), call(() => a.go.call(a, 2))].join();`,
+  ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 // §7.3.29 step 2: the element goes into O.[[PrivateElements]], whatever kind of object O is. In a fresh realm: the

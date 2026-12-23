@@ -31,7 +31,7 @@ import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
 import { classHeritage, isDerivedConstructor } from "../../shared/class-syntax.js";
-import { runInitializer } from "./class-initializer-units.js";
+import { instanceInitializerName, runInitializer } from "./class-initializer-units.js";
 import { classRecordName } from "./class-record.js";
 import type { ClassValueResolver } from "./class-values.js";
 import { DERIVED_RESULT_HELPER, SUPER_CONSTRUCT_HELPER } from "../program/dynamic-realm-calls.js";
@@ -60,6 +60,9 @@ export function derivedConstructorContract(fn: ts.Node): { readonly leadingDeriv
  */
 export const takesDerivedFrame = (fn: ts.Node, initShape: unknown): boolean =>
   initShape === undefined && isDerivedConstructor(fn);
+
+/** The types of a derived constructor's leading frame parameters ({@link derivedFrameParameters}). */
+export const DERIVED_FRAME: readonly IrType[] = [DYNAMIC, DYNAMIC, DYNAMIC];
 
 /** The scope entries of a derived constructor's leading frame parameters, which its scope starts with. */
 export function derivedFrameParameters(builder: IrFunctionBuilder) {
@@ -112,8 +115,9 @@ export function derivedSuperCall(
   throwReferenceErrorIf(builder, bound, "bound", "Super constructor may only be called once");
   setRecordSlot(builder, record, THIS_SLOT, value);
   const node = ts.findAncestor(expr, ts.isClassLike)!;
-  const initializer = resolver!.sourceCallableUnit!(node).initializers?.instance;
-  if (initializer) runInitializer(builder, initializer, value, scope.get(classRecordName(node))?.value);
+  const initializer =
+    resolver!.sourceCallableUnit!(node).initializers?.instance ?? scope.get(instanceInitializerName(node))?.value;
+  if (initializer !== undefined) runInitializer(builder, initializer, value, scope.get(classRecordName(node))?.value);
   return value;
 }
 
