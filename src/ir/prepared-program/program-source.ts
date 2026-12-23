@@ -11,7 +11,7 @@ import {
 } from "../dynamic/source-dynamic-contracts.js";
 import {
   appendLiftedSourceProvenance,
-  liftSourceToPrimitiveHelpers,
+  liftSourceSharedFunctions,
   lowerSourceUnit,
   type SourceUnitLowering,
 } from "./program-source-units.js";
@@ -1315,7 +1315,7 @@ function sourceInventoryOptions(
     ...input.inventoryOptions,
     entrySource: input.entrySource,
     checker: input.checker,
-    nestedClassMemberUnits: createsFunctionObjects(input.policy),
+    nestedClassMemberClosures: createsFunctionObjects(input.policy),
     resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
   };
 }
@@ -1379,7 +1379,7 @@ export function prepareIrProgramSources(
     const contractOptions = {
       literalCode: code,
       numberFormatOwner: entryId,
-      conversionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
+      sharedFunctionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
       identity,
       propertyReadBase: readBase,
       moduleExports,
@@ -1575,12 +1575,12 @@ export function prepareIrProgramSources(
       });
     }
     nativeFamily?.assertCurrent();
-    const { toPrimitiveOwner } = dynamicContracts;
-    if (toPrimitiveOwner) {
-      diagnostic.active = toPrimitiveOwner;
-      const shared = liftSourceToPrimitiveHelpers(units, toPrimitiveOwner, functions, derivedUnits);
+    const { sharedFunctionOwner } = dynamicContracts;
+    if (sharedFunctionOwner) {
+      diagnostic.active = sharedFunctionOwner;
+      const shared = liftSourceSharedFunctions(units, sharedFunctionOwner, functions, derivedUnits);
       functions.splice(0, functions.length, ...shared.functions);
-      const owner = identity.terminalByUnitId.get(toPrimitiveOwner)!;
+      const owner = identity.terminalByUnitId.get(sharedFunctionOwner)!;
       appendLiftedSourceProvenance(shared.provenance, inventory, owner, derivedUnits);
     }
     if (nativeDelay)
