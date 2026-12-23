@@ -76,3 +76,6 @@ function only (`js.object.link-constructor-heritage`).
   compile to the same module as before.
 
 The two calls stand side by side here until PR 8584 merges them into its helper.
+
+**Known gap** (review, 2026-12-23), older than this change: under `extends`, a proxy of a bound proxy of an arrow function
+still ends at the stop "call of a Proxy" instead of a TypeError.
