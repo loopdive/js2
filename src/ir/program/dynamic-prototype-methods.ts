@@ -3,7 +3,9 @@ import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/re
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
+import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { collectionMethod } from "./dynamic-collections.js";
+import { weakHolderMethod } from "./dynamic-weak-holders.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
@@ -38,8 +40,10 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  HAS_INSTANCE_ID,
   STRING_ITERATOR_ID,
   BIGINT_ID,
+  BIGINT_STATICS,
   SYMBOL_ID,
   SYMBOL_STATICS,
   ERROR_IS_ERROR_ID,
@@ -48,7 +52,6 @@ import {
   realmConstructorId,
   NATIVE_GETTER_IDS,
   GENERATOR_METHODS,
-  REGEXP_SPLIT_ID,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
@@ -60,13 +63,16 @@ import {
   REALM_OBJECT_ROWS,
   wrapperMethodId,
   type NativeObjectPrototypeMethod,
+  heldGlobalFunction,
 } from "./builtin-prototype-keys.js";
 import {
-  isArray,
+  functionHasInstance,
   isError,
   isView,
+  heldStringFunction,
   jsonParse,
   mathFixed,
+  mathRandom,
   mathExtrema,
   mathSumPrecise,
   ownProperty,
@@ -85,24 +91,34 @@ import {
   type Algorithm,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
+import { bigintAsWidth } from "./dynamic-bigint-width.js";
 import { bigintOf } from "./dynamic-bigint.js";
 import { symbolFor, symbolKeyFor, symbolOf } from "./dynamic-symbol.js";
 import { consoleWrite } from "./dynamic-console.js";
 import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
-import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
-import { MATH_SUM_PRECISE } from "../../shared/contracts/math-methods.js";
+import { mathExtremaOf } from "../../shared/contracts/math-extrema.js";
+import {
+  MATH_RANDOM,
+  MATH_SUM_PRECISE,
+  NUMERIC_MATH_METHODS,
+  REALM_MATH_ALGORITHMS,
+  type RealmMathAlgorithm,
+} from "../../shared/contracts/math-methods.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
+import { isArray } from "./dynamic-array-species.js";
 import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
+  mayReplaceSymbolMethod,
   holdsIteratorPrototype,
   holdsRegExpExec,
   namesUnheldSymbol,
+  readsSymbolKey,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -117,15 +133,20 @@ import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-i
 import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
 import { jsonStringify } from "./dynamic-json-stringify.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
+import { arrayToReversed, arrayToSpliced, arrayWith } from "./dynamic-array-copies.js";
 import { regexpSymbolSplit } from "./dynamic-regexp-split.js";
-import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
+import { regexpSymbolReplace } from "./regexp-symbol-replace.js";
+import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
+import { regexpExec, regexpSymbolMatchOrSearch, regexpTest } from "./dynamic-regexp-test.js";
+import { arrayCopyWithin, arrayFill } from "./dynamic-array-fill.js";
 import { arrayAt } from "./dynamic-array-at.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arrayShift, arrayUnshift } from "./dynamic-array-shift.js";
+import { arrayFlat, arrayFlatMap } from "./dynamic-array-flat.js";
 import { arraySplice } from "./dynamic-array-splice.js";
-import { arraySort } from "./dynamic-array-sort.js";
+import { arraySort, arrayToSorted } from "./dynamic-array-sort.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
 import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
 import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
@@ -134,6 +155,7 @@ import {
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
+import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -154,20 +176,24 @@ export interface BuiltinRung {
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
 /**
- * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max`,
- * (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the console's output
- * methods, (#7979) the native Reflect functions and (#8540) the Atomics functions. A method without one has no rung: a
- * call of it is the run-time abort.
+ * (#8402) The algorithm of a Math member the realm calls natively (`REALM_MATH_ALGORITHMS`): the variadic extrema, the
+ * generator, or a fixed-arity method over its parameters.
+ */
+const mathAlgorithm = (name: RealmMathAlgorithm): Algorithm => {
+  if (name === MATH_RANDOM) return mathRandom;
+  const extrema = mathExtremaOf(NUMERIC_MATH_METHODS[name].intrinsic);
+  return extrema === undefined
+    ? (b, call, r) => mathFixed(b, call, name, r)
+    : (b, call, r) => mathExtrema(b, call, extrema, r);
+};
+/**
+ * The algorithm of each realm plain object method a call answers, by catalog id: the Math members the realm calls
+ * natively, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the
+ * console's output methods, (#7979) the native Reflect functions and (#8540) the Atomics functions. A method without
+ * one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
-  ...(["pow", "log", "atan2", "trunc"] as const).map((name): [string, Algorithm] => [
-    realmMethodId("Math", name),
-    (b, call, r) => mathFixed(b, call, name, r),
-  ]),
-  ...MATH_EXTREMA_NAMES.map((name): [string, Algorithm] => [
-    realmMethodId("Math", name),
-    (b, call, r) => mathExtrema(b, call, name, r),
-  ]),
+  ...REALM_MATH_ALGORITHMS.map((name): [string, Algorithm] => [realmMethodId("Math", name), mathAlgorithm(name)]),
   [realmMethodId("Math", MATH_SUM_PRECISE), mathSumPrecise],
   [realmMethodId("JSON", "parse"), jsonParse],
   ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
@@ -176,6 +202,13 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ),
 ]);
 
+/** RegExp.prototype's methods under a well-known symbol, by the symbol. */
+const REGEXP_SYMBOL_ALGORITHMS: Readonly<Record<RegExpSymbolMethod["name"], Algorithm>> = {
+  split: regexpSymbolSplit,
+  match: regexpSymbolMatchOrSearch("match"),
+  search: regexpSymbolMatchOrSearch("search"),
+  replace: regexpSymbolReplace,
+};
 /**
  * Whether a value of the program may be `rung`'s built-in: the source reads its name as a value
  * (`ProgramObjects.methodValues`), the only read that reaches it other than the call `x.name(…)`, or (#8071) the realm
@@ -249,16 +282,26 @@ const ARRAY_ALGORITHMS = {
   some: arrayCallback("some", arrayLikeElements),
   find: arrayCallback("find", arrayLikeElements),
   findIndex: arrayCallback("findIndex", arrayLikeElements),
+  findLast: arrayCallback("findLast", arrayLikeElements),
+  findLastIndex: arrayCallback("findLastIndex", arrayLikeElements),
   filter: arrayCallback("filter", arrayLikeElements),
   map: arrayCallback("map", arrayLikeElements),
   reduce: arrayReduce("reduce", UP)(arrayLikeElements),
   reduceRight: arrayReduce("reduceRight", DOWN)(arrayLikeElements),
+  copyWithin: arrayCopyWithin,
+  fill: arrayFill,
   shift: arrayShift,
   unshift: arrayUnshift,
   slice: arraySlice,
   splice: arraySplice,
+  flat: arrayFlat,
+  flatMap: arrayFlatMap,
   reverse: arrayReverse,
   sort: arraySort(arrayLikeElements),
+  toReversed: arrayToReversed,
+  toSorted: arrayToSorted,
+  toSpliced: arrayToSpliced,
+  with: arrayWith,
   keys: arrayIteratorMethod("keys", arrayLikeElements),
   values: arrayIteratorMethod("values", arrayLikeElements),
   entries: arrayIteratorMethod("entries", arrayLikeElements),
@@ -275,6 +318,9 @@ const ARRAY_ALGORITHMS = {
  */
 export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   const { objects } = program;
+  // An algorithm that converts objects is refused in a program that names `Symbol` without holding the realm's: such a
+  // program has no rung for it, whose refusal in the realm's built-in caller no function would own.
+  const convertsObjects = !namesUnheldSymbol(objects);
   return [
     ...BUILTIN_RUNG_NAMES.methods
       .filter((name) => objects.prototypeMethodNames.has(name))
@@ -361,9 +407,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         return algorithm === undefined ? [] : [identityRung(id, algorithm, { name, thisless: true })];
       }),
     ),
-    // (#8363) The serializer converts objects, which a program that names `Symbol` without holding the realm's refuses:
-    // such a program has no rung, whose refusal in the realm's built-in caller no function would own.
-    ...(holdsFamily(program, "json") && !namesUnheldSymbol(objects)
+    // (#8363) The serializer converts objects.
+    ...(holdsFamily(program, "json") && convertsObjects
       ? [identityRung(realmMethodId("JSON", "stringify"), jsonStringify, { name: "stringify", thisless: true })]
       : []),
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
@@ -376,6 +421,18 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             thisless: true,
           }),
         ]
+      : []),
+    // (#8502) Its statics are reached through `BigInt` alone, which a program with BigInt literals need not read.
+    ...(convertsObjects && holdsFamily(program, "bigint") && objects.methodValues.has(BUILTIN_RUNG_NAMES.bigint)
+      ? BIGINT_STATICS.map((name) =>
+          identityRung(realmMethodId("BigInt", name), bigintAsWidth(name === "asIntN"), { name, thisless: true }),
+        )
+      : []),
+    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`).
+    ...(holdsFamily(program, "globalFunction")
+      ? HELD_STRING_FUNCTION_NAMES.map((name) =>
+          identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
+        )
       : []),
     // (#7934) `Symbol` called through a value.
     ...(holdsFamily(program, "symbol")
@@ -422,7 +479,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "regexp")
       ? [
-          ...(objects.namesSymbol ? [identityRung(REGEXP_SPLIT_ID, regexpSymbolSplit, {})] : []),
+          ...REGEXP_SYMBOL_METHODS.filter(({ name }) => mayReplaceSymbolMethod(objects, name)).map(({ name, id }) =>
+            identityRung(id, REGEXP_SYMBOL_ALGORITHMS[name], {}),
+          ),
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
           ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
         ]
@@ -433,6 +492,17 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             identityRung(
               realmMethodId(`${collection.name}.prototype`, method),
               (b, call, r) => collectionMethod(b, collection, method, call, r),
+              { name },
+            ),
+          ),
+        )
+      : []),
+    ...(holdsFamily(program, "weakHolder")
+      ? WEAK_HOLDERS.flatMap(({ name: holder, methods }) =>
+          methods.map(([name]) =>
+            identityRung(
+              realmMethodId(`${holder}.prototype`, name),
+              (b, call, r) => weakHolderMethod(b, holder, name, call, r),
               { name },
             ),
           ),
@@ -450,6 +520,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]
       : []),
+    // (#8589) Function.prototype[@@hasInstance], held where the source reads its key.
+    ...(readsSymbolKey(objects, "hasInstance") ? [identityRung(HAS_INSTANCE_ID, functionHasInstance, {})] : []),
     // (#8129) String.prototype[@@iterator] alike.
     ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
       ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]

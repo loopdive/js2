@@ -110,9 +110,9 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["a default-valued parameter", 'function f(eval = 1) { eval("1"); }\nf();', COMPILES],
     ["a catch binding", 'try { throw 1; } catch (eval) { eval("1"); }', DYNAMIC_CALL],
     ["a destructured catch binding", 'try { throw 1; } catch ({ eval }) { eval("1"); }', DYNAMIC_CALL],
-    ["a block let", '{ let eval = 1; eval("1"); }', ordinaryCall("<module-init>")],
-    ["a block const", '{ const eval = 1; eval("1"); }', ordinaryCall("<module-init>")],
-    ["a loop head let", 'function f() { for (let eval = 0; eval < 1; eval++) { eval("1"); } }', ordinaryCall("f")],
+    ["a block let", '{ let eval = 1; eval("1"); }', DYNAMIC_CALL],
+    ["a block const", '{ const eval = 1; eval("1"); }', DYNAMIC_CALL],
+    ["a loop head let", 'function f() { for (let eval = 0; eval < 1; eval++) { eval("1"); } }', DYNAMIC_CALL],
     [
       "a switch let",
       'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }',

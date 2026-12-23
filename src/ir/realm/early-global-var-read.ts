@@ -4,7 +4,7 @@ import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import { isAssignedByPatternOrForOfHead, isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
-import { moduleInitBindings } from "../modules/module-init-vars.js";
+import { isGlobalConstantVar, moduleInitBindings } from "../modules/module-init-vars.js";
 import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
 
 const CONDITIONAL_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
@@ -73,8 +73,8 @@ function evaluationOrder(node: ts.Node): readonly Step[] {
 }
 
 /**
- * The `var`s of `scripts` whose name is a global of the realm, by name: the declarations that store a value. Not
- * `var undefined`, which holds what the global does, nor (#7672) one in `repeated`, which has no home.
+ * The `var`s of `scripts` whose name is a global of the realm, by name: the declarations that store a value. Not one
+ * that has no home: (#8660) of a constant of the global object, or (#7672) in `repeated`.
  */
 function varsOfRealmGlobals(
   scripts: readonly ts.SourceFile[],
@@ -84,9 +84,10 @@ function varsOfRealmGlobals(
   const statements = scripts.flatMap((script) => [...script.statements]);
   for (const statement of statements)
     for (const binding of moduleInitBindings(statement, "with-for-in-of-heads")) {
-      if (!("name" in binding) || binding.name.text === "undefined" || !realmOwnsGlobal(binding.name.text)) continue;
+      if (!("name" in binding) || !realmOwnsGlobal(binding.name.text)) continue;
       const declaration = ts.findAncestor(binding.name, ts.isVariableDeclaration)!;
-      if (repeated.has(declaration) || ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped) continue;
+      if (repeated.has(declaration) || isGlobalConstantVar(declaration)) continue;
+      if (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped) continue;
       const storing = vars.get(binding.name.text) ?? new Set();
       const loop = declaration.parent.parent;
       if (declaration.initializer || ts.isForInStatement(loop) || ts.isForOfStatement(loop)) storing.add(binding.name);

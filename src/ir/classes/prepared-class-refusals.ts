@@ -19,12 +19,16 @@
  */
 import { ts } from "../../ts-api.js";
 import { isNonReferenceName, isTypePosition, outermostParenthesized } from "../../shared/binding-writes.js";
-import { ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
+import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { isMetaPropertyName, isNewTargetMeta } from "../../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
-import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
+import {
+  classDefinitionExpressions,
+  directFunctionKey,
+  type ClassDefinitionExpression,
+} from "./class-definition-expressions.js";
 import { evaluatedKey, isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
@@ -146,6 +150,12 @@ function classRefusal(
   const topLevel = ts.isSourceFile(node.parent);
   if (topLevel && reads.reads.length > 0 && !program.identity.moduleInitUnitIdBySourceFile.has(file))
     return unsupported("is read in a script that runs no top-level code, which makes no class value");
+  if (
+    topLevel &&
+    !program.identity.moduleInitPopulationBySourceFile.get(file)?.length &&
+    classDefinitionExpressions(node).some(({ expression }) => directFunctionKey(expression))
+  )
+    return unsupported("has a computed function key without an enclosing initializer");
   const member = node.members.map(memberRefusal).find(Boolean);
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
   const heritage = heritageRefusal(program.checker, file, node);
@@ -210,7 +220,11 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
     if (ts.isPrivateIdentifier(member.name)) return "a private name";
     if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async) return "an async method";
     // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
-    if (evaluatedKey(member.name) && holds(member.name, ts.isFunctionLike))
+    if (
+      evaluatedKey(member.name) &&
+      holds(member.name, ts.isFunctionLike) &&
+      !(ts.isComputedPropertyName(member.name) && directFunctionKey(member.name.expression))
+    )
       return "a computed key that makes a function";
   }
   return bodyRefusal(member);
@@ -219,15 +233,21 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
  * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), a `super` reference (its
- * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a sync generator method with a supported entry frame, and a direct `eval` (a program with a literal
- * eval site is refused above, so any other has no eval provider).
+ * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a constructor's, an ordinary
+ * method's or a sync generator method's entry frame (`arguments-object.ts`), and a direct `eval` (a program with a
+ * literal eval site is refused above, so any other has no eval provider).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   const parameter = entryBindingRefusal(member.parameters, member.body!);
   if (parameter) return parameter;
   const derived = derivedConstructorRefusal(member);
   if (derived) return derived;
-  if (ownArgumentsObjectUse(member) !== "none" && !readsOwnArgumentsEntry(member)) return "an `arguments` use";
+  if (
+    ownArgumentsObjectUse(member) !== "none" &&
+    !readsOwnArgumentsEntry(member) &&
+    !materializesStableArguments(member, true)
+  )
+    return "an `arguments` use";
   if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
   return undefined;
 }
@@ -290,9 +310,9 @@ function symbolReads(
 
 /**
  * (#8167) The `super` and `this` uses a member's lowering takes: a derived constructor's own `super(…)` call and its
- * own `this`, read through its record (`derived-constructors.ts`). A spread argument of that call, a `super`
- * property (the home object), a `super` or `this` inside a nested function or arrow of a derived constructor (its
- * record is no capture), and any other `super` are refused.
+ * own `this`, read through its record (`derived-constructors.ts`). A `super` property (the home object), a `super` or
+ * `this` inside a nested function or arrow of a derived constructor (its record is no capture), and any other `super`
+ * are refused.
  */
 function derivedConstructorRefusal(member: ClassMemberDeclaration): string | undefined {
   const derived = isDerivedConstructor(member);
@@ -300,9 +320,6 @@ function derivedConstructorRefusal(member: ClassMemberDeclaration): string | und
   const nested = (node: ts.Node) => ts.findAncestor(node.parent, ts.isFunctionLike) !== member;
   if (holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword && (!derived || !ownCall(node) || nested(node))))
     return "a `super` reference other than a derived constructor's own `super(…)` call (#8167)";
-  const spread = (node: ts.Node) =>
-    node.kind === ts.SyntaxKind.SuperKeyword && (node.parent as ts.CallExpression).arguments.some(ts.isSpreadElement);
-  if (holds(member, spread)) return "a spread argument in `super(…)` (#8167)";
   if (derived && holds(member, (node) => node.kind === ts.SyntaxKind.ThisKeyword && nested(node)))
     return "a closure over a derived constructor's `this` (#8167)";
   return undefined;
