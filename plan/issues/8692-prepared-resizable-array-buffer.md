@@ -118,3 +118,14 @@ A Proxy as the options object works too: ArrayBuffer and Uint8Array's text metho
 text methods, what remains is: `viewLength` itself, in programs without resizable buffers; the function of the live
 window and the test whether a view follows its buffer; and DataView's constructor, which narrows the view it just made.
 Every other read is of a buffer's own length.
+
+**Measured again** on 2026-12-23 at b60687e7fc:
+
+- 50 files that passed on main e5731fa4c2, on the paths these fixes touch: all pass.
+- 12 files with resizable buffers: 8 pass. The others need a built-in as the target of `Reflect.construct`, DataView's
+  BigInt methods, and immutable buffers (2).
+- The two staging files `preventExtensions-variable-length-typed-arrays.js` stop at `Function(...)` in the harness.
+  Their part on ArrayBuffers passes with subclasses written out, for 11 constructors. The other part needs a growable
+  SharedArrayBuffer.
+- 803 of the 805 proving programs have the same output as on 201b98265a (#8571). The other two differ by #8511, which
+  that base does not have: on 201b98265a with dd278635a3 merged in they are the same.
