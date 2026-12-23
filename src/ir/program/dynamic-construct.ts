@@ -17,7 +17,7 @@ import { realmConstructorOf } from "./dynamic-realm-calls.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, IS_OBJECT, namesUnheldSymbol } from "./dynamic-value-kinds.js";
+import { holdsFamily, IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
 import { sharedConversionCall, type SharedFunction } from "./to-primitive-variants.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -71,12 +71,10 @@ const mayBeProxy = (b: ObjectStaticBuilders, callee: IrValueId): boolean => b.ki
 /**
  * Whether a site calls the shared function. A TypedArray's construction is long only from an object (`fromObject`), so
  * where it is all a callee of the realm can be (`onlyTypedArray`) and the first argument is known to be no object, the
- * site writes the short one. In a program that names an unheld `Symbol`, converting an object (an element, the key of a
- * proxy's trap) refuses (`toPrimitive`), which has to stay the refusal of the function that constructs.
+ * site writes the short one.
  */
 const callsShared = (b: ObjectStaticBuilders, args: readonly IrValueId[], onlyTypedArray: boolean): boolean =>
-  b.program.sharedToPrimitive === true &&
-  !namesUnheldSymbol(b.program.objects) &&
+  sharesConverting(b.program) &&
   (!onlyTypedArray || (args.length > 0 && b.kinds.kindsOf(args[0]!).some((kind) => IS_OBJECT[kind])));
 
 /** Whether a callee of the general form may be constructed by anything but `constructValue`. */
