@@ -77,9 +77,13 @@ export function unless(
   ];
 }
 
+/** Whether `value` may be a Proxy. */
+export const mayBeProxy = (b: ObjectStaticBuilders, value: IrValueId): boolean =>
+  b.kinds.kindsOf(value).includes("proxy");
+
 /** What decides `value`'s capabilities: a proxy's innermost target ({@link proxyBase}), any other value itself. */
 export const throughProxies = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) =>
-  b.kinds.kindsOf(value).includes("proxy") ? proxyBase(b, instr, value) : { base: value, instrs: [] };
+  mayBeProxy(b, value) ? proxyBase(b, instr, value) : { base: value, instrs: [] };
 
 /** The [[ProxyTarget]] of `proxy`. */
 export const targetOf =

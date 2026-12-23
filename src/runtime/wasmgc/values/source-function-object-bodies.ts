@@ -120,6 +120,7 @@ export function buildSourceFunctionInitDefinition(d: {
           ...ordinaryObjectStorageFields(
             kernel.mapTypeIdx,
             NATIVE_OBJECT_INITIAL_CAPACITY,
+            kernel.firstSlot,
             ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype,
           ),
           get(5),

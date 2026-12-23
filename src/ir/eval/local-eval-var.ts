@@ -2,9 +2,10 @@
 import { isLogicalAssignmentTarget } from "../../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../../shared/always-undefined-binding.js";
 import { ts } from "../../ts-api.js";
-import { isFunctionScopeBoundary, collectFunctionOwnLocals } from "../analysis/ast-scope.js";
+import { collectFunctionOwnLocals } from "../analysis/ast-scope.js";
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 export interface LocalEvalVar {
   readonly name: string;

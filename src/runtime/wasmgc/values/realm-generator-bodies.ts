@@ -7,12 +7,16 @@
  * running generator. [[GeneratorDone]] records the step's completion: the frame's own completed state sits behind its
  * per-function type, which only the step can cast to.
  */
-import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
-import { STEP_COMPLETION } from "../../../shared/contracts/frame-auxiliaries.js";
+import { REALM_BRAND, type RealmBrand } from "../../../shared/contracts/realm-brands.js";
+import { STEP_COMPLETION, type SuspensionMark } from "../../../shared/contracts/frame-auxiliaries.js";
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { kernelGetInto } from "./kernel-get-body.js";
-import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
+import {
+  NATIVE_OBJECT_INITIAL_CAPACITY,
+  nativeObjectHeader,
+  ordinaryObjectStorageFields,
+} from "./ordinary-object-storage-bodies.js";
 import { abortOnProxy, type ProxyOperand } from "./proxy-realm-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
@@ -81,7 +85,7 @@ export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDe
           ...object([{ op: "global.get", index: d.prototype }]),
         ],
       },
-      ...ordinaryObjectStorageFields(d.mapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, d.brand),
+      ...ordinaryObjectStorageFields(d.mapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, d.firstSlot, d.brand),
       get(1),
       get(2),
       { op: "i32.const", value: 0 },
@@ -124,17 +128,55 @@ const completion = (d: GeneratorOperands): NeutralInstr[] => [
 ];
 
 /**
- * `(generator) -> done`: whether the generator's last resume completed it, (#8139) asked only where it yielded no
- * inner result object ({@link buildGeneratorDelegated}), so that its completion is the Boolean itself.
+ * `(generator) -> done`: whether the generator's last resume completed it, (#8139) asked only where it stopped at no
+ * marked suspension ({@link buildGeneratorMarked}), so that its completion is the Boolean itself.
  */
 export function buildGeneratorDone(d: GeneratorOperands): SourceObjectDefinition {
   return { locals: [], body: completion(d) };
 }
 
-/** (#8139) `(generator) -> delegated`: whether its last resume yielded a `yield*`'s inner result object. */
-export function buildGeneratorDelegated(d: GeneratorOperands): SourceObjectDefinition {
+/**
+ * `(generator) -> marked`: whether its last resume stopped at a suspension with `mark`: (#8139) a `yield*`'s yield of
+ * its inner result object, (#8386) an async generator's `await`.
+ */
+export function buildGeneratorMarked(d: GeneratorOperands, mark: SuspensionMark): SourceObjectDefinition {
   return {
     locals: [],
-    body: [...completion(d), { op: "i32.const", value: STEP_COMPLETION.delegated }, { op: "i32.eq" }],
+    body: [...completion(d), { op: "i32.const", value: STEP_COMPLETION[mark] }, { op: "i32.eq" }],
+  };
+}
+
+/**
+ * (#8386) `(record) -> generator`: a new async generator object (§27.6), the same carrier under its own brand: its frame
+ * slot holds the record its driver keeps (`dynamic-async-generators.ts`), whose coroutine holds the frame, and it has no
+ * step.
+ */
+export function buildAsyncGeneratorCreate(
+  d: GeneratorOperands & Pick<GeneratorCreateOperands, "objectTypeIdx" | "mapTypeIdx" | "initializer" | "prototype">,
+): SourceObjectDefinition {
+  return {
+    locals: [],
+    body: [
+      { op: "call", funcIdx: d.initializer },
+      ...nativeObjectHeader(d, [{ op: "global.get", index: d.prototype }], REALM_BRAND.asyncGenerator),
+      get(0),
+      { op: "value.to_object" },
+      { op: "object.null", type: d.stepTypeIdx },
+      { op: "i32.const", value: 0 },
+      { op: "record.new", type: d.generatorTypeIdx },
+      { op: "value.from_object" },
+    ],
+  };
+}
+
+/** (#8386) `(generator) -> record`: the record an async generator object holds. */
+export function buildAsyncGeneratorRecord(d: GeneratorOperands): SourceObjectDefinition {
+  return {
+    locals: [],
+    body: [
+      ...generator(d),
+      { op: "record.get", type: d.generatorTypeIdx, field: d.firstSlot + GENERATOR_SLOT.frame },
+      { op: "value.from_object" },
+    ],
   };
 }
