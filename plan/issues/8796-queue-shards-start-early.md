@@ -36,3 +36,9 @@ Acceptance: the job graph tests pass, and queue runs after the merge start their
 ## Trade-off
 
 A group with a red gate now runs its shards for nothing.
+
+## Follow-up (2026-12-23)
+
+`scripts/test262-ir-pages-artifacts.test.mjs` still demanded the dependency on the gate, so the CI step "Verify Test262
+compiler-path and website IR controls" was red on main and in the queue (seen in the build of PR 8696, run
+51299733350). It now checks the opposite: the shards need only the plan and do not name the gate.
