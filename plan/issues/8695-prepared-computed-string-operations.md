@@ -45,8 +45,9 @@ equality and the length. The question asked for two of the four.
 
 ## Implementation Plan
 
-- Only `planNativeStringValuePhysical` changes: "none" also requires that no executable `string.eq` and no `string.len`
-  is in the demands. Both are asked through one local predicate, which replaces the inline search for `string.eq`.
+- "None" in `planNativeStringValuePhysical` also requires that no executable `string.eq` and no `string.len` is in the
+  demands. `selectNativeValueResources` (#8682) answers both through one local predicate, the length as its new field
+  `lengths`.
 - No new resource: the length reads a field of the string type, the equality has its own row in the plan already.
 
 ### Acceptance
