@@ -55,8 +55,8 @@ The program already knows which constructors it holds as values: `heldConstructo
 | `src/ir/program/dynamic-held-constructors.ts` | The list of held constructors, TypedArrays included, is written once and exported; `heldConstructorRungs` reads it |
 | `src/ir/program/dynamic-builtin-super.ts`     | `builtinSuperTests` adds the held constructors where that fact holds                                               |
 
-- **Relation to #8663.** That issue makes the list longer (`Array`, `RegExp`, `Date`, …) for calls and `new`. This one makes
-  `super(…)` read it. Neither waits for the other: the TypedArrays are on the list today.
+- **Built after #8663**, which makes the list longer (`Array`, `RegExp`, `Date`, …) for calls and `new`. This issue makes
+  `super(…)` read it. If #8663 exports the one list, the second row of the table is done.
 - **Size first.** Twelve TypedArray constructions are added to `__ir_super_construct`. Measure the module before and after
   on the program above. If the growth is large, share one construction for the family, by element kind, as `new` over a
   value does.

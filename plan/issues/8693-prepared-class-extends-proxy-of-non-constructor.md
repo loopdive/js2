@@ -12,8 +12,8 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 parent: 7838
-depends_on: [8470, 8602]
-related: [8167, 8441, 8694]
+depends_on: [8470]
+related: [8167, 8441, 8602, 8694]
 ---
 
 # #8693 — `class extends` a proxy of a function that is no constructor
@@ -49,7 +49,8 @@ One module: `src/ir/program/dynamic-class-heritage.ts`.
 - The heritage is split with `answeringProxies.kindChain`, as every other site that answers a proxy does.
 - New case `proxy`: `proxyBase` (`dynamic-proxy-invocation.ts`) gives the innermost target without running a trap, and
   `whereConstructor` asks it. No: the `notConstructor` answer that is there. Yes: the stop, now by name.
-- Reused: both helpers, in the form PR 8584 gives them. No new helper, no new intrinsic.
+- Built after #8602 (PR 8584), whose `proxyConstruct` holds the same question as a local function ("is the innermost target
+  a constructor"). It becomes the exported one that both ask. No second helper, no new intrinsic.
 
 **Left out:** a proxy of a real constructor. Reading its `prototype` runs a trap, and the realm links a constructor to a
 function only (`js.object.link-constructor-heritage`).
