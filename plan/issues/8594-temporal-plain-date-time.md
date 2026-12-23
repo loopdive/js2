@@ -131,3 +131,31 @@ holds all of them.
 
 The strict rerun exists for three of the files; all three pass. The test262 runner was not used: a script puts the library
 in front of each file.
+
+A second set, 111 other files, ran on the same tree on the same day (primary runs only). 102 are drawn at random; 9 more
+were drawn at random by type from the files that include `temporalHelpers.js`, which the first 102 held too few of.
+
+| Type | Passes compiled | Of these with the helper |
+| --- | --- | --- |
+| Duration | 13 of 13 | 4 |
+| Instant | 10 of 10 | 3 |
+| Now | 2 of 2 | 0 |
+| PlainDate | 17 of 17 | 6 |
+| PlainDateTime | 18 of 19 | 7 |
+| PlainMonthDay | 5 of 5 | 1 |
+| PlainTime | 13 of 13 | 5 |
+| PlainYearMonth | 12 of 12 | 4 |
+| ZonedDateTime | 20 of 20 | 5 |
+| **All** | **110 of 111** | **35** |
+
+The one failure, `PlainDateTime/prototype/until/roundingincrement-does-not-divide.js`, traps at `Object.entries`. It
+passes on the same tree with 8514 (5d9c394c11).
+
+What one file costs to compile together with the library and run, on this set:
+
+| | Files | CPU seconds, median (range) | Peak memory in MB, median (range) | Module in MB, median |
+| --- | --- | --- | --- | --- |
+| Without the helper | 76 | 42 (35 to 55) | 1,412 (1,221 to 2,098) | 1.0 |
+| With the helper | 35 | 242 (191 to 281) | 6,371 (6,110 to 6,669) | 6.3 |
+
+About nine tenths of the CPU time with the helper is compiling (median 218 s).
