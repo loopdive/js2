@@ -15,6 +15,7 @@ import {
   I32,
   INPUT,
   instantiate,
+  lower,
   nullable,
   run,
 } from "./helpers/neutral-programs.js";
@@ -256,5 +257,169 @@ describe.each(PLACES)("#8531 memory of loop passes, %s", (place) => {
     const exports = run("linear", (tx) => program(tx, way, place)) as Exports & { memory: WebAssembly.Memory };
     expect(exports.run!(PASSES)).toBe(VALUE);
     expect(exports.memory.buffer.byteLength).toBeLessThan(20 * MIB);
+  });
+});
+
+/** One function with a loop, over boxes and numbers. */
+function single(name: string, body: (types: { box: number; numbers: number; number: number }) => NeutralInstr[]) {
+  return (tx: PhysicalModuleReservations): void => {
+    const fields = [
+      { name: "value", type: I32, mutable: true },
+      { name: "next", type: { kind: "anyref" } as ValType, mutable: true },
+    ];
+    const box = tx.reserveType("box", { kind: "struct", name: "box", superTypeIdx: -1, fields }).typeIndex;
+    const numbers = tx.reserveType("numbers", {
+      kind: "array",
+      name: "numbers",
+      element: I32,
+      mutable: true,
+    }).typeIndex;
+    const number = tx.reserveType("number", {
+      kind: "struct",
+      name: "number",
+      superTypeIdx: -1,
+      fields: [{ name: "value", type: { kind: "f64" }, mutable: false }],
+      role: "number",
+    }).typeIndex;
+    const fn = tx.reserveFunction(name, name, { params: [I32], results: [I32] });
+    tx.freezeReservations();
+    const locals = [
+      { name: "counter", type: I32 },
+      { name: "older", type: nullable(box) },
+      { name: "newer", type: nullable(box) },
+    ];
+    tx.fillFunction(fn, { locals, body: body({ box, numbers, number }) });
+    tx.defineExport("export run", "run", fn);
+  };
+}
+
+describe("#8531 a loop", () => {
+  const [counter, older, newer] = [1, 2, 3];
+  const spend = (numbers: number): NeutralInstr[] => [
+    constant(-1),
+    constant(SPENT_NUMBERS),
+    { op: "sequence.new", type: numbers },
+    { op: "drop" },
+  ];
+  const newBox = (box: number, value: number): NeutralInstr[] => [
+    constant(value),
+    { op: "object.null" },
+    { op: "record.new", type: box },
+  ];
+
+  it("keeps a box that is read only where a branch table leads", () => {
+    const program = single("table", ({ box, numbers }) => [
+      {
+        op: "block",
+        blockType: EMPTY,
+        body: [
+          {
+            op: "loop",
+            ofProgram: true,
+            blockType: EMPTY,
+            body: [
+              at(counter),
+              constant(1),
+              { op: "i32.add" },
+              to(counter),
+              ...spend(numbers),
+              ...when(is(counter, 3), [...newBox(box, VALUE), to(newer)]),
+              at(counter),
+              INPUT,
+              { op: "i32.lt_u" },
+              { op: "br_table", targets: [1], defaultDepth: 0 },
+            ],
+          },
+        ],
+      },
+      at(newer),
+      { op: "record.get", type: box, field: 0 },
+    ]);
+    expect(run("linear", program).run!(20)).toBe(VALUE);
+  });
+
+  it("gives back its passes when they write only what is older than the loop", () => {
+    const program = single("old values", ({ box, numbers }) => [
+      ...newBox(box, 0),
+      to(older),
+      ...newBox(box, VALUE),
+      to(newer),
+      ...repeat(counter, INPUT, [...spend(numbers), at(older), at(newer), { op: "record.set", type: box, field: 1 }]),
+      at(newer),
+      { op: "record.get", type: box, field: 0 },
+    ]);
+    const exports = run("linear", program) as Exports & { memory: WebAssembly.Memory };
+    expect(exports.run!(PASSES)).toBe(VALUE);
+    expect(exports.memory.buffer.byteLength).toBeLessThan(20 * MIB);
+  });
+
+  it("pays nothing when it only makes numbers", () => {
+    const lowered = lower(
+      "linear",
+      single("only numbers", ({ number }) => [
+        ...repeat(counter, INPUT, [
+          { op: "f64.const", value: 1.5 },
+          { op: "record.new", type: number },
+          { op: "drop" },
+        ]),
+        at(counter),
+      ]),
+    );
+    expect(lowered.globals).toEqual([]);
+    expect(lowered.functions).toHaveLength(1);
+  });
+});
+
+/** Each pass makes a string of more than a loop allocates before it looks at its memory. */
+const box = `function box(value, next) { "x".repeat(20000 + (value & 1)); return { value: value, next: next }; }`;
+
+describe("#8531 loops that end in another way agree with JavaScript", () => {
+  it.each([
+    [
+      "a variable that only the handler of an exception reads",
+      `function thrower(i) { if (i === 7) throw box(1, null); return box(i, null); }
+       function run(n) {
+         let sum = 0;
+         for (let r = 0; r < n; r++) {
+           let last = null;
+           try { for (let i = 0; i < 20; i++) { thrower(i); last = box(i + 100, null); sum = sum + last.value; } }
+           catch (e) { const others = [box(5, null), box(6, null), box(7, null)]; sum = sum + last.value * 1000 + others.length; }
+           last = null;
+         }
+         return sum;
+       }`,
+    ],
+    [
+      "an inner loop that an exception leaves after a write, and then a break out of the loop around it",
+      `function run(n) {
+         let sum = 0;
+         const old = box(0, null);
+         for (let r = 0; r < n; r++) {
+           box(1, null); box(2, null);
+           for (let q = 0; q < 5; q++) {
+             box(3, null);
+             if (q === 2) {
+               try { for (let k = 0; k < 9; k++) { box(k, null); if (k === 5) { old.next = box(77 + r, null); throw old; } } }
+               catch (e) { sum = sum + 1; }
+               break;
+             }
+           }
+           if (r % 3 === 1) { const others = [box(5, null), box(6, null)]; sum = sum + others[0].value + old.next.value; }
+         }
+         return sum + old.next.value;
+       }`,
+    ],
+  ])("%s", { timeout: 60_000 }, async (_, source) => {
+    const js = `${box}\n${source}`;
+    const built = await compilePreparedBenchmark(
+      typedEntryProgram(`${js}\nexport { run };`, [{ name: "run", arity: 1 }]),
+      {
+        target: "linear",
+      },
+    );
+    if (!built.ok) throw new Error(built.error);
+    const expected = new Function(`${js}\nreturn run;`)() as (n: number) => number;
+    const actual = instantiate(built.binary);
+    for (const n of [1, 3, 10]) expect(actual.run!(n)).toBe(expected(n));
   });
 });

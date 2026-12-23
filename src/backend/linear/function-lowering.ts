@@ -187,13 +187,13 @@ class FunctionLowering implements FunctionLocals {
   #region(loop: Loop<NeutralInstr>, blockType: BlockType, results: readonly ValType[]): Instr[] {
     const { regions } = this.#module;
     const region = { region: this.fresh("i32"), mark: this.fresh("i32") };
-    const isReference = (type: ValType, local: number): number[] => (regions.isReference(type) ? [local] : []);
-    this.#live ??= liveAtLoops(this.#fn.body, new Set(this.#locals.flatMap(isReference)));
-    const live = [...this.#live.get(loop)!].map((local) => ({ local, type: this.#locals[local]! }));
+    const references = this.#locals.flatMap((type, local) => (regions.isReference(type) ? [local] : []));
+    this.#live ??= liveAtLoops(this.#fn.body, new Set(references));
+    const live = [...this.#live.get(loop)!].map((local) => ({ type: this.#locals[local]!, read: get(local) }));
     const passes = this.#loop(loop, blockType, results, region, regions.pass(region, live));
     return [...regions.beforePasses(region), passes, ...regions.afterPasses(region)];
   }
-  /** What a branch out of the innermost `labels` does first. One that does nothing is noticed later. */
+  /** What a branch out of the innermost `labels` does first: it ends the region of the outermost loop it leaves. */
   #leave(labels: number): Instr[] {
     const left = this.#labels.slice(this.#labels.length - labels).find(({ region }) => region !== undefined);
     return left ? this.#module.regions.afterPasses(left.region!) : [];

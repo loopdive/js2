@@ -6,13 +6,16 @@ import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
+import type { DeclaredTypes } from "./declared-types.js";
 
 export class AllocatingCode {
   readonly #program: PhysicalModuleStorage<NeutralInstr>;
+  readonly #types: DeclaredTypes;
   readonly #functions = new Set<number>();
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>) {
+  constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes) {
     this.#program = program;
+    this.#types = types;
     const callers = program.functions.map((): number[] => []);
     const pending: number[] = [];
     program.functions.forEach(({ body }, index) => {
@@ -32,14 +35,15 @@ export class AllocatingCode {
     return allocates || [...callees].some((callee) => this.#functions.has(callee));
   }
 
-  /** A call of a function value may reach any function. */
+  /** A call of a function value may reach any function. A number or a boolean is no object here. */
   #look(code: readonly NeutralInstr[]): { allocates: boolean; callees: ReadonlySet<number> } {
     let allocates = false;
     const callees = new Set<number>();
     walkInstructionDag(code, (instr) => {
       if (instr.op === "call" || instr.op === "return_call")
         callees.add(physicalFunctionIndex(this.#program, instr.funcIdx));
-      else allocates ||= /^(?:record\.new|sequence\.new|function\.(?:tail_)?call$)/.test(instr.op);
+      else if (instr.op === "record.new") allocates ||= this.#types.primitive(instr.type) === undefined;
+      else allocates ||= /^(?:sequence\.new|function\.(?:tail_)?call$)/.test(instr.op);
     });
     return { allocates, callees };
   }

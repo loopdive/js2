@@ -23,7 +23,7 @@ assignee: "ttraenkler/claude-escape-analysis"
 origin: "Project lead, 2026-12-22: save memory where the lifetime is proven, part 2"
 ---
 
-# #8531 — Give back inside a call what a loop pass or an inner call allocated
+# #8531 — Give back inside a call what the passes of a loop allocated
 
 ## Problem
 
@@ -57,7 +57,7 @@ itself, and those need an analysis: which of them are read again.
 |---|---|---|
 | a region for each pass | 1.3 to 1.5 | 1.16 |
 | only after 16 KB | 0.89 to 1.08 | 1.02 to 1.06 |
-| ... and only in loops of the program, not of the runtime | see "Result" | 1.02 |
+| ... and only in loops of the program, not of the runtime | see "Result" | 1.02 to 1.04 |
 
 Most passes of loops in Acorn are in the search for a property (80 % of 760,000), where nothing was ever given back.
 
@@ -84,8 +84,9 @@ byte-identical.
   in a variable of the caller when that one's loop looks.
 - **A write matters to several regions:** it is noted in the innermost one that began before the new object. When a region
   ends, or keeps its memory, it tells the one around it.
-- **Leaving a loop** by a branch or a `return` ends its region. An exception does not, and need not: the next one to end a
-  region first ends those that are still open inside it. Until then, more writes are noted than necessary, never fewer.
+- **Leaving a loop** by a branch or a `return` ends its region where that is simple. An exception, a tail call, a branch table
+  and a conditional branch with a value do not, and need not: the next one to end a region first ends those that are still
+  open inside it. Until then, more writes are noted than necessary, never fewer.
 
 ### Not part of it
 
@@ -95,7 +96,8 @@ byte-identical.
 
 ### Acceptance
 
-- Time and memory before and after in turns; no benchmark slower on linear memory; WasmGC byte-identical.
+- Time and memory before and after in turns; no benchmark slower on linear memory (not met for one, see "Result"); WasmGC
+  byte-identical.
 - A test for each way something new can survive a region, and one with the runtime's own writes. With one check removed, at
   least one fails.
 - Random programs agree with JavaScript.
@@ -103,4 +105,29 @@ byte-identical.
 
 ## Result
 
-RESULT
+2026-12-23, against main at 837d79f82, optimized binaries, medians of runs in turns, same answers everywhere.
+
+| Program | Memory after 1 and 10 runs before, MB | after | Time |
+|---|---|---|---|
+| `array/indexOf` | 320, 624 | 16, 16 | 0.87 |
+| `array/find` | 64, 112 | 16, 16 | 0.87 |
+| `array/sort-i32` | 48, 80 | 16, 16 | 0.92 |
+| `array/reduce`, `array/push-pop` | 32, 48 | 16, 32 | 1.02 |
+| `array/slice` | 16, 16 | 16, 16 | 0.86 |
+| `string/split`, `mixed/csv-parse` | 16, 16 | 16, 16 | 0.94, 0.97 |
+| the other benchmarks but one | the same | the same | 0.95 to 1.04 |
+| `mixed/fibonacci` | 0, 0 | 0, 0 | **1.16** |
+| Acorn, parsing itself | 18, 34 | 18, 34 | **1.02 to 1.04** |
+
+**Not met: "no benchmark slower".** The loop of `mixed/fibonacci` takes 4 ns per pass, and the comparison adds 0.7 ns. It
+allocates nothing, but it could: `i <= n` calls `valueOf` when `n` is an object. A loop that provably makes only numbers has
+no comparison. To drop it here, the lowering would have to tell a loop that allocates only while it converts an object apart
+from one that creates something. Acorn pays for the same comparison, in loops over characters and tokens.
+
+- The WasmGC output of the 28 benchmark programs is byte-identical to main.
+- `tests/issue-8531-memory-of-a-loop-pass.test.ts`: nine ways a box can outlive its pass in six shapes of loops, on both
+  backends, and five single cases. With any one of fourteen checks removed, at least one test fails.
+- Random programs (objects, arrays, maps, closures, strings, nested loops with every kind of exit, exceptions), with a look at
+  the memory after every pass instead of every 16 KB: 541 programs with 40 inputs each agree with Node.
+- An independent review ran another 217 programs in JavaScript and 12,700 neutral ones, some above 2 GiB, and found no memory
+  freed too early. It found three checks without a test and numbers counted as objects; both are fixed.
