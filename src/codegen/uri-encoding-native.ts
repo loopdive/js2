@@ -33,6 +33,9 @@ import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3
 import { hexDigitCodeUnit, hexDigitValue } from "../runtime/wasmgc/values/string-number-grammar.js";
 import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
+/** The uppercase hex digit of the nibble on the stack, from the shared runtime. */
+const hexUnit = (nibble: Instr[]): Instr[] => neutralToGc(hexDigitCodeUnit(gcFragment(nibble)));
+
 /** Helper-name -> mask routed at the call site (calls.ts). */
 export const URI_ENCODE_MASK: Record<string, number> = {
   encodeURIComponent: 0b01,
@@ -114,10 +117,8 @@ export function emitNativeUriEncode(ctx: CodegenContext): void {
   // Emit one byte (in L_B) as %XX (uppercase). Consumes nothing; reads L_B.
   const emitPercentByte: Instr[] = [
     ...pushCh([c(37 /* '%' */)]),
-    ...pushCh(
-      neutralToGc(hexDigitCodeUnit(gcFragment([get(L_B), c(4), { op: "i32.shr_u" }, c(0xf), { op: "i32.and" }]))),
-    ),
-    ...pushCh(neutralToGc(hexDigitCodeUnit(gcFragment([get(L_B), c(0xf), { op: "i32.and" }])))),
+    ...pushCh(hexUnit([get(L_B), c(4), { op: "i32.shr_u" }, c(0xf), { op: "i32.and" }])),
+    ...pushCh(hexUnit([get(L_B), c(0xf), { op: "i32.and" }])),
   ];
 
   // isPreserved(c, mask): leaves i32 bool. Reads L_C and P_MASK.
