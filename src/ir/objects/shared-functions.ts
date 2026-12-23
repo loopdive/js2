@@ -10,6 +10,7 @@
  */
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";
+import { sharedConstruct } from "../program/dynamic-construct.js";
 import { sharedBuiltinFunction } from "../program/dynamic-realm-calls.js";
 import { retargetCalls } from "../program/retarget-calls.js";
 import { sharedConversionFunction } from "../program/to-primitive-variants.js";
@@ -27,7 +28,8 @@ export function liftSharedFunctions(
   const helpers = new Map<string, IrFuncRef>();
   const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
     if (binding.kind !== "runtime") return undefined;
-    const shared = sharedConversionFunction(binding.symbol) ?? sharedBuiltinFunction(binding.symbol);
+    const { symbol } = binding;
+    const shared = sharedConversionFunction(symbol) ?? sharedBuiltinFunction(symbol) ?? sharedConstruct(symbol);
     if (shared === undefined) return undefined;
     const { name, parameters, result } = shared;
     let lifted = helpers.get(name);
