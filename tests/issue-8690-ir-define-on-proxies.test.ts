@@ -1,0 +1,44 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8690) Array.from and Array.of define their elements on a proxy by its trap on the Prepared path, each program's
+// printed lines against node's. The proxies have a `set` trap: a proxy without one sets `length` with itself as the
+// receiver, which is issue 8559.
+import { afterEach, describe, it } from "vitest";
+import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
+
+afterEach(yieldToRpc);
+
+const CONSTRUCTOR = `
+function C() {
+  print("construct " + arguments.length);
+  return new Proxy({}, {
+    defineProperty: function (t, key, d) { print("define " + key + " " + JSON.stringify(d)); return Reflect.defineProperty(t, key, d); },
+    set: function (t, key, value) { print("set " + key + " " + value); t[key] = value; return true; }
+  });
+}
+`;
+
+describe("#8690 elements defined on a proxy", { timeout: 300_000 }, () => {
+  it("defines each element and sets length by the traps", () =>
+    printsAsNode(`${CONSTRUCTOR}
+print(Array.from.call(C, [1, 2])[1]);
+print(Array.from.call(C, { length: 1, 0: 4 }, function (v) { return v + 1; })[0]);
+print(Array.of.call(C, 7, 8).length);
+`));
+
+  it("throws where the trap throws or answers false, and closes the iterator", () =>
+    printsAsNode(`
+function Refusing() { return new Proxy({}, { defineProperty: function () { return false; } }); }
+function Throwing() { return new Proxy({}, { defineProperty: function () { throw 5; } }); }
+var iterator = {
+  next: function () { return { value: 1, done: false }; },
+  "return": function () { print("closed"); return {}; }
+};
+var iterable = {};
+iterable[Symbol.iterator] = function () { return iterator; };
+try { Array.of.call(Refusing, 7); } catch (e) { print(e instanceof TypeError); }
+try { Array.from.call(Refusing, iterable); } catch (e) { print(e instanceof TypeError); }
+try { Array.from.call(Throwing, iterable); } catch (e) { print(e); }
+`));
+});

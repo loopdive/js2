@@ -15,7 +15,7 @@ goal: ir-full-coverage
 parent: 7354
 assignee: ttraenkler/session-j
 depends_on: [8541, 8602]
-related: [8083, 8166, 8415]
+related: [8083, 8166, 8415, 8559]
 ---
 
 # IR path: elements defined on a proxy
@@ -37,7 +37,9 @@ constructs and defines by the same functions.
   turns `false` into the TypeError. It becomes `defineOnProxy`, used by both.
 - **What goes away.** The abort and its kind split in `created` (`dynamic-array-from.ts`), and `defineAt`.
 
-**Not here:** the species of an Array or TypedArray that is a proxy (issue 8460).
+**Not here:** the species of an Array or TypedArray that is a proxy (issue 8460); `length` set on
+a proxy without a `set` trap, whose target gets a write with the proxy as receiver (issue 8559, PR 8568): it stops by
+name as `proxy.length = 1` does.
 
 ### Acceptance criteria
 

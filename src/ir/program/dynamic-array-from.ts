@@ -14,7 +14,7 @@ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { byIterableKind, iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import { constructOr } from "./dynamic-function-operations.js";
 import { callArguments, indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { createDataPropertyOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
@@ -24,40 +24,18 @@ const LENGTH = "length";
 
 /**
  * The result of a call of Array.from or Array.of on `this` C: Construct(C, `args`) where C is a constructor other than
- * %Array%, else ArrayCreate(`length`). A constructed Proxy is the run-time abort: the realm's define of an element
- * does not call its `defineProperty` trap.
+ * %Array%, else ArrayCreate(`length`).
  */
 function created(b: ObjectStaticBuilders, call: BuiltinCall, args: readonly IrValueId[], length: IrValueId): Arm {
   const { instr, receiver } = call;
   const array: Arm = (r) => [realmCall("js.object.create-array", [length], r)];
-  const result = builtinMethodChain(
+  return builtinMethodChain(
     b,
     [() => identityTest(b, instr, ARRAY_ID, receiver, array)],
     constructOr(b.functionOperations, instr, receiver, args, array),
     CARRIER,
   );
-  if (b.memberAccess.proxies === undefined) return result;
-  return (r) => {
-    const object = b.fresh();
-    const proxy: Arm = (s) => b.abort(instr, "Array.from or Array.of constructing a Proxy", s);
-    return [
-      ...result(object),
-      ...b.answeringProxies.splitKinds(
-        instr,
-        object,
-        (kind) => kind === "proxy",
-        proxy,
-        () => (s) => [carried(object, s)],
-        r,
-        CARRIER,
-      ),
-    ];
-  };
 }
-
-/** `array`'s element `index` defined as `value`, under the key `key` (ToString(`index`)). */
-const defineAt = (array: IrValueId, key: IrValueId, value: IrValueId, descriptor: IrValueId): IrInstr =>
-  realmCall("js.object.define-data", [array, key, value, descriptor]);
 
 /** The value a `from` takes for the value `value` at `index`: `mapfn`'s answer, else `value` itself. */
 export type Mapping = (value: IrValueId, index: IrValueId, result: IrValueId) => IrInstr[];
@@ -65,6 +43,7 @@ export type Mapping = (value: IrValueId, index: IrValueId, result: IrValueId) =>
 /** `value`, mapped, defined at `index` on `array`. */
 function defineMapped(
   b: ObjectStaticBuilders,
+  instr: IrInstr,
   map: Mapping,
   array: IrValueId,
   descriptor: IrValueId,
@@ -72,7 +51,11 @@ function defineMapped(
   value: IrValueId,
 ): IrInstr[] {
   const [key, mapped] = [b.fresh(), b.fresh()];
-  return [...indexKey(b, index, key), ...map(value, index, mapped), defineAt(array, key, mapped, descriptor)];
+  return [
+    ...indexKey(b, index, key),
+    ...map(value, index, mapped),
+    ...createDataPropertyOrThrow(b, instr, array, key, mapped, descriptor),
+  ];
 }
 
 /**
@@ -94,7 +77,7 @@ const fromIterated =
       ...values((value, index) => {
         const next = b.fresh();
         return [
-          ...defineMapped(b, map, array, descriptor, index, value),
+          ...defineMapped(b, call.instr, map, array, descriptor, index, value),
           ...successor(b, index, next),
           writeSlot(slot, next),
         ];
@@ -120,7 +103,10 @@ const fromArrayLike =
       numberConst(0, zero),
       ...indexLoop(b, `${FROM} index`, zero, length, (index) => {
         const value = b.fresh();
-        return [...getIndex(b, items, index, value), ...defineMapped(b, map, array, descriptor, index, value)];
+        return [
+          ...getIndex(b, items, index, value),
+          ...defineMapped(b, call.instr, map, array, descriptor, index, value),
+        ];
       }),
       ...setLength(b, call.instr, FROM, array, read.key, length),
       carried(array, r),
@@ -206,7 +192,7 @@ export function arrayOf(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
     numberConst(FULL_DATA_DESCRIPTOR, descriptor),
     ...items.each((value, index) => {
       const key = b.fresh();
-      return [...indexKey(b, index, key), defineAt(array, key, value, descriptor)];
+      return [...indexKey(b, index, key), ...createDataPropertyOrThrow(b, instr, array, key, value, descriptor)];
     }),
     ...lengthKey.instrs,
     ...setLength(b, instr, "Array.of", array, lengthKey.key, count),

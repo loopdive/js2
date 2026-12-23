@@ -17,7 +17,7 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
 import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
-import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
+import { dataObject, TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import {
   BOOLEAN,
@@ -382,12 +382,55 @@ function proxyStatic(
       // TypeError. The arguments are padded to the static's `length`, 3.
       const [operand, attributes] = operands as readonly [IrValueId, IrValueId];
       const key = b.fresh();
-      const define = orThrow(b, instr, trap, proxy, (s) =>
-        proxies.internal(instr, trap, proxy, [key, attributes, "throw"], s),
-      );
+      const define = defineOnProxy(b, instr, proxies, proxy, key, attributes);
       return (r) => [...toPropertyKey(b, instr, operand, key), ...define(r)];
     }
   }
+}
+
+/** DefinePropertyOrThrow(`proxy`, `key`, ToPropertyDescriptor(`attributes`)) (§7.3.8), then `proxy`. */
+const defineOnProxy = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  proxies: ProxyArms,
+  proxy: IrValueId,
+  key: IrValueId,
+  attributes: IrValueId,
+): Arm =>
+  orThrow(b, instr, "defineProperty", proxy, (r) =>
+    proxies.internal(instr, "defineProperty", proxy, [key, attributes, "throw"], r),
+  );
+
+/**
+ * (#8690) CreateDataPropertyOrThrow(`object`, `key`, `value`) (§7.3.7): a proxy's [[DefineOwnProperty]], else the
+ * realm's define, which throws its TypeError.
+ */
+export function createDataPropertyOrThrow(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  key: IrValueId,
+  value: IrValueId,
+  descriptor: IrValueId,
+): IrInstr[] {
+  const define = (target: IrValueId) => realmCall("js.object.define-data", [target, key, value, descriptor]);
+  if (b.memberAccess.proxies === undefined) return [define(object)];
+  return withProxies(
+    b,
+    instr,
+    object,
+    (proxies, proxy) => (r) => {
+      const [set, attributes] = [b.fresh(), b.fresh()];
+      const flags = ["writable", "enumerable", "configurable"].map((name) => [name, set] as const);
+      return [
+        ...boxedBoolean(b, instr, (s) => [booleanConst(true, s)], set),
+        ...dataObject(b, [["value", value], ...flags], attributes),
+        ...defineOnProxy(b, instr, proxies, proxy, key, attributes)(r),
+      ];
+    },
+    (ordinary) => (r) => [define(ordinary), carried(ordinary, r)],
+    CARRIER,
+  )(b.fresh());
 }
 
 /** The Boolean `done` of a proxy's internal method `trap`, then `proxy`, or the TypeError where it answers false. */
