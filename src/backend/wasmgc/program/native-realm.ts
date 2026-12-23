@@ -433,7 +433,7 @@ function beginRealm(
       ...(uses("js.object.set-integrity", "js.object.test-integrity", "js.object.own-symbols", "js.object.own-keys")
         ? { completeOwnKeys: true as const }
         : {}),
-      ...(uses("js.object.prevent-extensions", "js.object.set-integrity")
+      ...(uses("js.object.prevent-extensions", "js.object.set-integrity", "js.object.create-raw-json")
         ? { nonExtensibleObjects: true as const }
         : {}),
       ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),

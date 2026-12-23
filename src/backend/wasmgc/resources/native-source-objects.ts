@@ -31,6 +31,7 @@ import {
 import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import { buildJsonQuoteDefinition } from "../../../runtime/wasmgc/values/json-bodies.js";
+import { buildRawJsonDefinition } from "../../../runtime/wasmgc/values/raw-json-body.js";
 import {
   FRESH_RECORD_OPERANDS,
   SHARED_RECORD_INITIALIZER,
@@ -966,6 +967,17 @@ const ROWS = {
         nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
         flatten.flatten.handle,
       ),
+  },
+  "js.object.create-raw-json": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    literals: ["rawJSON"],
+    body: (dependencies, tx) =>
+      buildRawJsonDefinition({
+        objectTypeIdx: dependencies.layouts.object.typeIndex,
+        createNull: dependencies.storage.createNull.handle,
+        defineData: dependencies.descriptors.defineData.handle,
+        rawJsonKey: literalKey(tx, dependencies)("rawJSON"),
+      }),
   },
   "js.object.parse-int": {
     signature: { params: [EXTERNREF, F64], results: [F64] },

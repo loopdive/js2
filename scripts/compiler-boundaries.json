@@ -466,6 +466,7 @@
         "src/runtime/wasmgc/values/emit-idioms.ts",
         "src/runtime/wasmgc/values/json-bodies.ts",
         "src/runtime/wasmgc/values/json-parse-errors.ts",
+        "src/runtime/wasmgc/values/raw-json-body.ts",
         "src/runtime/wasmgc/values/decimal-to-binary64.ts",
         "src/runtime/wasmgc/values/json-parse-string.ts",
         "src/runtime/wasmgc/values/json-reviver-bodies.ts",
@@ -3111,6 +3112,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/json-parse-errors.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/raw-json-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -20134,6 +20140,11 @@
     },
     {
       "path": "src/ir/program/dynamic-json-stringify.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-raw-json.ts",
       "state": "clean",
       "layer": "ir-program"
     },
