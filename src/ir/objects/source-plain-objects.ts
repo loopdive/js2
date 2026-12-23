@@ -165,10 +165,12 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
   const reads = new Set<string>();
   const bindings = new Set<string>();
   let reflective = false;
-  // (#8781) Where the program makes realms, a member call or a `new` can reach another realm's built-in, which only the
-  // realm's built-in caller and `new` of a value answer, and those only for a built-in they hold as a value.
+  // (#8781) Where the program makes realms, a member call, a `new` or an `instanceof` can reach another realm's built-in,
+  // which only the realm's built-in caller and `new` of a value answer, and those only for a built-in they hold as a
+  // value: a member call takes the method, a constructor's name holds it, and @@hasInstance counts as read.
   const crossRealm = sourceFiles.some((file) => realmCopyCount(file) > 0);
   return {
+    crossRealm,
     note(node: ts.Identifier | ts.StringLiteralLike) {
       if (spellsErrorStack(node)) reads.add(node.text);
       const { text, parent } = node;
@@ -468,14 +470,14 @@ export function programObjects(
   let functions = readsDeclarationValue;
   let namesSymbol = globalNames;
   let iteratorKey = false;
-  const symbolKeys = new Set<WellKnownSymbolName>();
+  const methods = methodValueSurvey(sourceFiles);
+  const symbolKeys = new Set<WellKnownSymbolName>(methods.crossRealm ? ["hasInstance"] : []);
   let delegatesYield = false;
   let derivedClasses = false;
   let rawJson = false;
   const builtinHeritages = new Set<HeritageConstructor>();
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
-  const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
   let globalObject = false;
   let argumentsObjects = false;
