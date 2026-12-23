@@ -39,7 +39,10 @@ function storageType(identity: IrModuleBindingIdentity): IrType {
   }
 }
 
-/** Prepare top-level variable storage by binding ID and declaration. */
+/**
+ * Prepare top-level variable storage by binding ID and declaration. Returns the sources that own a dynamic global
+ * (`IrModuleInitPlan.storesUndefined`).
+ */
 export function prepareSourceGlobals(
   sourceFiles: readonly ts.SourceFile[],
   identity: ReturnType<typeof buildIrPlanningIdentityContext>,
@@ -48,7 +51,8 @@ export function prepareSourceGlobals(
   globalByDeclaration: Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>,
   diagnostic: IrPlanningDiagnosticOwner,
   ownsScriptVarProperty: ((node: ts.Node) => boolean) | undefined,
-): void {
+): ReadonlySet<ts.SourceFile> {
+  const undefinedStores = new Set<ts.SourceFile>();
   for (const source of sourceFiles) {
     const bindings = source.statements.flatMap((statement) => moduleInitBindings(statement, "with-for-in-of-heads"));
     for (const bound of bindings) {
@@ -75,8 +79,10 @@ export function prepareSourceGlobals(
       const entry = globalById.get(global.globalBindingId) ?? { binding, identity: global };
       globalById.set(global.globalBindingId, entry);
       globalByDeclaration.set(declaration, entry);
+      if (entry.binding.type.kind === "dynamic") undefinedStores.add(source);
     }
   }
+  return undefinedStores;
 }
 
 /**

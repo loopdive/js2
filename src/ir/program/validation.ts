@@ -446,7 +446,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
     );
     if (plan.executable && (original.length !== 1 || plan.unitId !== original[0]!.id || !functions.has(plan.unitId)))
       invalid(`startup source ${source.id} lacks its one exact typed body`);
-    // A source of declarations only (`var x;`) owns one module-init unit that the startup never invokes.
+    // A source of declarations only (`var x: number;`) owns one module-init unit that the startup never invokes.
     if (!plan.executable && (original.length > 1 || plan.unitId !== (original[0]?.id ?? null)))
       invalid(`non-executable startup source ${source.id} names other than its one module-init unit`);
     if (plan.gaps.length) invalid(`startup source ${source.id} retains unresolved binding/export gaps`);
