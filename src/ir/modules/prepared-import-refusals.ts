@@ -15,11 +15,8 @@
  * - Such a read, from a module whose code can run before a module it imports has run
  *   (`ModuleExports.mayRunBeforeItsImports`: one on an import cycle or imported from one), of a binding with a home that
  *   is no function's. The home's owner then imports nothing, or it would be on the cycle or reached from it too. A
- *   named import of such a binding is not refused: this path evaluates the owner first, where the order of
- *   §16.2.1.6.1.3 may put the reader first (#8616).
- * - (#8825) Such a read of a class, by its imported name too.
- * - (#8825) A class of a module on an import cycle, or reached from one, where startup does not run those modules in the
- *   order of their requests: a read §16.2.1.6.1.3 puts before the class's definition would answer the class (#8828).
+ *   named import of such a binding is refused only where the read may come first (#8828, `early-module-reads.ts`), and
+ *   (#8825) no read of a class is: its home has a TDZ slot there.
  * - A read of a default import of `export default <identifier>` whose binding is written: the `*default*` binding
  *   holds the value the statement read (§16.2.3.7), but the read resolves to the identifier's own home, which
  *   follows its later writes (#8163). Or whose identifier is a namespace import, which has no home (#8162). (#8825) Or
@@ -36,7 +33,7 @@ import { IrUnsupportedError } from "../outcomes.js";
 import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
 
 /** The slice of the Prepared lowering plan (`SourceUnitLowering`) the refusals read. */
-interface ImportRefusalInput {
+export interface ImportRefusalInput {
   readonly input: { readonly checker: ts.TypeChecker; readonly sourceFiles: readonly ts.SourceFile[] };
   readonly identity: Pick<
     IrPlanningIdentityContext,
@@ -59,7 +56,7 @@ interface RefusalContext extends ImportRefusalInput {
  * The refusal is owned by the terminal unit whose code holds `node`, else by its module's init, else (an import
  * declaration of a module with no top-level code) by a unit of its module, else by none.
  */
-function refuse({ identity, diagnostic }: RefusalContext, node: ts.Node, detail: string): never {
+export function refuse({ identity, diagnostic }: RefusalContext, node: ts.Node, detail: string): never {
   const source = node.getSourceFile();
   const sourceId = identity.sourceIdBySourceFile.get(source)!;
   let owner =
@@ -96,28 +93,6 @@ function refuseDroppedDefaultExport(input: RefusalContext): void {
         !inertExpression(input, statement.expression, statement)
       )
         refuse(input, statement, "`export default <expression>` is evaluated only for an importer's read of its home");
-  }
-}
-
-/** Refuse the first class whose module's place among the modules of an import cycle is not its evaluation's. */
-function refuseMisorderedCycleClass(context: RefusalContext): void {
-  const { identity, input, moduleExports } = context;
-  const { sources } = identity.inventory;
-  const entryId = sources.find(({ kind }) => kind === "entry")?.id;
-  const entry = input.sourceFiles.find((source) => identity.sourceIdBySourceFile.get(source) === entryId);
-  if (!entry) return;
-  const requested = moduleExports.earlyModulesInRequestOrder(entry);
-  const startup = new Map(sources.map(({ id }, index) => [id, index]));
-  const place = (source: ts.SourceFile): number => startup.get(identity.sourceIdBySourceFile.get(source)!)!;
-  if (requested.every((source, index) => index === 0 || place(requested[index - 1]!) < place(source))) return;
-  for (const source of requested) {
-    const node = source.statements.find(ts.isClassDeclaration);
-    if (node)
-      refuse(
-        context,
-        node,
-        `class ${node.name?.text ?? "default"} is in an import cycle whose modules startup runs in another order (#8828)`,
-      );
   }
 }
 
@@ -174,17 +149,17 @@ function initializedName(input: RefusalContext, name: ts.Identifier, statement: 
 }
 
 /** Whether a statement between `declared` and `exported`, of one module, may run code that reads the default export. */
-function runsBetween(declared: ts.ClassDeclaration, exported: ts.ExportAssignment): boolean {
-  return exported
-    .getSourceFile()
-    .statements.some(
-      (statement) =>
-        statement.pos >= declared.end &&
-        statement.end <= exported.pos &&
-        !ts.isFunctionDeclaration(statement) &&
-        !ts.isImportDeclaration(statement) &&
-        !ts.isExportDeclaration(statement),
-    );
+function readBetween(moduleExports: ModuleExports, declared: ts.ClassDeclaration, exported: ts.ExportAssignment) {
+  const source = exported.getSourceFile();
+  if (!moduleExports.importsItself(source) && !moduleExports.mayRunBeforeItsImports(source)) return false;
+  return source.statements.some(
+    (statement) =>
+      statement.pos >= declared.end &&
+      statement.end <= exported.pos &&
+      !ts.isFunctionDeclaration(statement) &&
+      !ts.isImportDeclaration(statement) &&
+      !ts.isExportDeclaration(statement),
+  );
 }
 
 /** Refuse an import or a re-export of a name that `ModuleExports` finds no binding for, or more than one. */
@@ -206,7 +181,6 @@ function refuseUnlinkedName(input: RefusalContext, node: ts.Node): void {
 export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrPlanningDiagnosticOwner): void {
   const input: RefusalContext = { ...plan, diagnostic };
   refuseDroppedDefaultExport(input);
-  refuseMisorderedCycleClass(input);
   const { moduleExports, globalByDeclaration, directCalls } = input;
   const { checker, sourceFiles } = input.input;
   const readsHome = (node: ts.Expression, declaration: ts.Declaration): void => {
@@ -214,12 +188,12 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     if (!globalByDeclaration.has(declaration)) refuse(input, node, `${name} reads an export with no Prepared home`);
     if (
       !ts.isFunctionDeclaration(declaration) &&
+      !ts.isClassDeclaration(declaration) &&
       moduleExports.initializesBeforeItsReaders(declaration.getSourceFile()) &&
       moduleExports.mayRunBeforeItsImports(node.getSourceFile())
     )
       refuse(input, node, `${name} is read in code that may run before its export is initialized (an import cycle)`);
   };
-  const importedEarly = (node: ts.Node): boolean => moduleExports.mayRunBeforeItsImports(node.getSourceFile());
   const evaluated = new Set([...input.moduleInitStatements.values()].flat());
   /** `ns` other than as `ns.name`'s object, or as the expression of an `export default` the module-init leaves out. */
   const namespaceValue = (node: ts.Identifier, namespace: ts.NamespaceImport): void => {
@@ -258,7 +232,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
         `${node.text} reads \`export default ${resolution.expression.text}\`, a namespace import, and there is no namespace object (#8162)`,
       );
     const declared = exported?.valueDeclaration;
-    if (declared && ts.isClassDeclaration(declared) && runsBetween(declared, resolution) && importedEarly(resolution))
+    if (declared && ts.isClassDeclaration(declared) && readBetween(moduleExports, declared, resolution))
       refuse(
         input,
         node,

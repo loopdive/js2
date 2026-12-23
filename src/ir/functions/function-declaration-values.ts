@@ -217,25 +217,24 @@ export function declarationsReadAsValues(
   // (#7840) A read class is too: nothing calls a class's constructor but through its value. (#7844) So is a called
   // one: a class has no direct call, and its value's [[Call]] throws. (#8825) So is an exported one. Its statement, not
   // the prologue, initializes its home, so any module may own one: a read before that is a ReferenceError.
-  const prologueRunsFirst = (source: ts.SourceFile) => !multiple || moduleExports.initializesBeforeItsReaders(source);
   return startupSources.flatMap((source) => {
-    const ownsPrologueHomes = prologueRunsFirst(source);
+    const prologueRunsFirst = !multiple || moduleExports.initializesBeforeItsReaders(source);
     return source.statements.filter(
       (statement): statement is ValueDeclaration =>
         (isClassValueDeclaration(statement) &&
           (read.has(statement) || called.has(statement) || exported.has(statement))) ||
-        (ownsPrologueHomes && multiple && isModuleInitDefaultExport(statement) && read.has(statement)) ||
-        (ownsPrologueHomes &&
-          ts.isFunctionDeclaration(statement) &&
-          liveFunctionDeclaration(statement) === statement &&
-          (!multiple || supportsModuleHome(statement)) &&
-          ((statement.name !== undefined &&
-            (read.has(statement) ||
-              declarationsStoreInto(statement.name) ||
-              isSyncGeneratorDeclaration(statement) ||
-              buildsArgumentsWithHome(statement) ||
-              (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)))) ||
-            (exported.has(statement) && exportedAsValue(statement)))),
+        (prologueRunsFirst &&
+          ((multiple && isModuleInitDefaultExport(statement) && read.has(statement)) ||
+            (ts.isFunctionDeclaration(statement) &&
+              liveFunctionDeclaration(statement) === statement &&
+              (!multiple || supportsModuleHome(statement)) &&
+              ((statement.name !== undefined &&
+                (read.has(statement) ||
+                  declarationsStoreInto(statement.name) ||
+                  isSyncGeneratorDeclaration(statement) ||
+                  buildsArgumentsWithHome(statement) ||
+                  (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)))) ||
+                (exported.has(statement) && exportedAsValue(statement)))))),
     );
   });
 }
@@ -264,8 +263,9 @@ const isCallee = (callee: ts.Expression): boolean =>
  * declaration's is `var`-like: mutable and set at instantiation (the module-init stores the value before any other
  * code). (#7840) A class's is declared as its home is built: initialized where its statement runs (§15.7.15
  * InitializeBoundName), with a TDZ slot where a read may precede that (#8825, `readBeforeDefinition`), and not mutable
- * since select admits no write (`prepared-class-refusals.ts`, #7842). (#8093) A `*default*` binding is initialized at its statement too, and
- * no identifier writes it; (#8569) it has a TDZ slot, since a module that imports itself may read it before.
+ * since select admits no write (`prepared-class-refusals.ts`, #7842). (#8093) A `*default*` binding is initialized at
+ * its statement too, and no identifier writes it; (#8569) it has a TDZ slot, since a module that imports itself may
+ * read it before.
  */
 export function declarationValueBindings(
   sourceFile: ts.SourceFile,

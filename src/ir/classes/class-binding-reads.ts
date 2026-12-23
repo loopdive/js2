@@ -6,7 +6,7 @@
  *   ({@link classesEvaluatedAlone});
  * - a TDZ slot, where a read may run before the definition did ({@link readBeforeDefinition}). A read in the class's own
  *   source is found by symbol. One in another source runs through an import, so it can only come first where the module
- *   does not initialize before its readers (`ModuleExports.initializesBeforeItsReaders`).
+ *   imports itself or a reader may run before its imports (`ModuleExports.mayRunBeforeItsImports`).
  */
 import { ts } from "../../ts-api.js";
 import { isNonReferenceName, isTypePosition } from "../../shared/binding-writes.js";
@@ -118,8 +118,9 @@ export function readBeforeDefinition(
   node: ts.ClassDeclaration,
 ): boolean {
   const source = node.getSourceFile();
-  const importersMayComeFirst =
-    ts.isExternalModule(source) &&
-    (moduleExports.importsItself(source) || !moduleExports.initializesBeforeItsReaders(source));
-  return importersMayComeFirst || declaredClassReads(checker, node).some((read) => !readsAfterDefinition(read, node));
+  return (
+    moduleExports.importsItself(source) ||
+    moduleExports.mayRunBeforeItsImports(source) ||
+    declaredClassReads(checker, node).some((read) => !readsAfterDefinition(read, node))
+  );
 }

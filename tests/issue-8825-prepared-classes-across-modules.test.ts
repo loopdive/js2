@@ -3,8 +3,6 @@
 // #8825 — on the Prepared whole-program path a class is a value in a program of several modules: exported in every form,
 // imported, constructed, extended, tested with `instanceof` and read through a namespace. Its binding has a TDZ slot
 // where a read may come before its statement, on an import cycle too, so such a read throws a ReferenceError as in Node.
-// Each module of a cycle that Node evaluates first has the alphabetically first name: this path orders
-// them by name and refuses the others (#8828).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -233,6 +231,34 @@ ${declared}
 export function late() { return new B().b(); }`,
       },
     ]),
+    ...(
+      [
+        ["after", `import { b } from "./b.mjs"; import { L } from "./l.mjs"; import D from "./l.mjs";`],
+        ["before", `import { L } from "./l.mjs"; import D from "./l.mjs"; import { b } from "./b.mjs";`],
+      ] as const
+    ).map(([place, imports]): [string, string, Files] => [
+      `of a module that imports nothing, requested ${place} the reader`,
+      `import { A } from "./z.mjs"; export function run() { return new A().m(); }`,
+      {
+        "z.mjs": `${imports} import * as ns from "./l.mjs";
+export function named() { return new L().q(); }
+export function other() { return ns.L.name + D.name; }
+export class A { m() { return b(); } }`,
+        "b.mjs": `import { named, other } from "./z.mjs";
+${ATTEMPT}function uses() { return attempt(() => named()) + attempt(() => other()); }
+const seen = uses();
+export function b() { return seen + "|" + uses(); }`,
+        "l.mjs": `export class L { q() { return 1; } }\nexport default class {}`,
+      },
+    ]),
+    [
+      "on a cycle whose modules run in another order than their names",
+      `import { early } from "./a.mjs"; import "./z.mjs"; export function run() { return early(); }`,
+      {
+        "a.mjs": `import { seen } from "./z.mjs"; export class A {} export function early() { return seen + A.name; }`,
+        "z.mjs": `import { A } from "./a.mjs"; ${ATTEMPT}export const seen = attempt(() => A.name);`,
+      },
+    ],
   ])("throws a ReferenceError for an early read %s", (_label, main, modules) => agreesWithNode(main, modules), SLOW);
 
   it.each<[string, string, Files, string]>([
@@ -281,25 +307,10 @@ export function get() { return seen; }`,
       "before its default export",
     ],
     [
-      "a class of a module that imports nothing, read on a cycle",
-      `import { A } from "./z.mjs"; export function run() { return A.name; }`,
-      {
-        "z.mjs": `import { L } from "./l.mjs"; import { b } from "./b.mjs";
-export function leaf() { return L.name; }
-export class A { m() { return b(); } }`,
-        "b.mjs": `import { leaf } from "./z.mjs"; export function b() { return leaf(); }`,
-        "l.mjs": `export class L {}`,
-      },
-      "before its export is initialized (an import cycle)",
-    ],
-    [
-      "a cycle whose modules startup would run by name and not by request",
-      `import { early } from "./a.mjs"; import "./z.mjs"; export function run() { return early(); }`,
-      {
-        "a.mjs": `import { seen } from "./z.mjs"; export class A {} export function early() { return seen; }`,
-        "z.mjs": `import { A } from "./a.mjs"; export let seen = ""; try { seen = A.name; } catch (e) { seen = e.name; }`,
-      },
-      "is in an import cycle whose modules startup runs in another order (#8828)",
+      "a default export its own module may read before the statement",
+      `import { seen } from "./a.mjs"; export function run() { return seen; }`,
+      { "a.mjs": `import D from "./a.mjs"; class A {} export const seen = typeof D; export default A;` },
+      "before its default export",
     ],
   ])(
     "refuses %s",

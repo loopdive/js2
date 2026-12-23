@@ -14,7 +14,7 @@ area: ir
 sprint: current
 goal: ir-full-coverage
 parent: 7838
-depends_on: []
+depends_on: [8828]
 # 2026-12-23: the driver hands the new answers (which class a source evaluates, the TDZ question, dynamic text) to the
 # inventory, the select refusals and the startup plan; the answers themselves live in class-binding-reads.ts.
 loc-budget-allow:
@@ -41,8 +41,8 @@ class ("is exported, and the Prepared path has no class value to export").
   module graph, since its statement and not the module's prologue initializes it, and also where its module exports it.
   An anonymous `export default class` has the `*default*` home; its function name is `default`.
 - **TDZ.** `src/ir/classes/class-binding-reads.ts` (new) answers whether a read may run before the class statement: one in
-  the class's own source, found by symbol, or one through an import where the module does not initialize before its
-  readers (`ModuleExports.initializesBeforeItsReaders`, or it imports itself). Only then the home has a TDZ slot, the
+  the class's own source, found by symbol, or one through an import where a reader may run before its imports
+  (`ModuleExports.mayRunBeforeItsImports`, or the module imports itself). Only then the home has a TDZ slot, the
   mechanism of a `let` and of `*default*`, so programs that compiled before keep their bytes. This replaces the select
   refusal of an early read for top-level declarations; a nested class's binding has no slot and keeps it.
 - **Initializer.** A source whose only startup work is a class definition gets a module-init unit (`classesEvaluatedAlone`): in a
@@ -51,9 +51,10 @@ class ("is exported, and the Prepared path has no class value to export").
   (#7829). `export default C` too, since nothing writes the binding. A `--wit` program presents no such value and is
   refused by name.
 - **Refused by name.** A program with dynamic code (its text may read the class), a class of a Script beside another
-  source, a written binding, a read on an import cycle of a class whose module imports nothing (this path evaluates that
-  module first, #8616), a class on an import cycle whose modules startup runs by name in another order than their requests
-  (#8828; `refuseMisorderedCycleClass` never fires once startup has that order, and can go then), and a read of `export default C` that may run between the class and that statement.
+  source, a written binding, and a read of `export default C` that may run between the class and that statement (on an
+  import cycle, or in a module that imports itself).
+- **Order.** #8828 evaluates the modules in the order of their requests, so a class's TDZ slot answers every read on a
+  cycle, also of a class whose module imports nothing.
 - **Reuse.** `InitializeBinding` is one helper beside the TDZ check (`throw-reference-error.ts`), and one resolver answer
   (`declarationHome`) gives the home of a class and of an `export default <expression>`.
 
@@ -67,6 +68,8 @@ class ("is exported, and the Prepared path has no class value to export").
 
 - Test262, 29 positive files under `language/module-code`, `export` and `import` that name a class: 2 → 8 pass, none lost.
   `instn-named-bndng-dflt-cls.js` gave a wrong answer before.
+- About 150 small programs against Node: each agrees, is refused by name, or differs as a program of one source does
+  (`Symbol.toStringTag` of an instance, `Function.prototype.toString`, `Object.entries`, texts of messages).
 - Tests: `tests/issue-8825-prepared-classes-across-modules.test.ts`.
 
 ## Not here
