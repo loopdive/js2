@@ -3,7 +3,7 @@
 import { buildClosureMethodCallBody } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
 import { i32Const as n, localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { isLocalAccess, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, NO_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, StructTypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -24,7 +24,6 @@ const isGet = (op: NeutralInstr | undefined, index: number) => op?.op === "local
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
 const result = { kind: "val", type: anyref } as const;
-const NONE_HEAP_TYPE = -15;
 
 function signature(types: ReturnType<typeof indexPhysicalTypes>["entries"], type: number) {
   const def = types[type]?.definition;
@@ -355,7 +354,7 @@ function argumentFreeAllocations(
       eligible.has(physicalFunctionIndex(mod, code.function)) &&
       constI32(arity, 0) &&
       bag?.op === "object.null" &&
-      (bag.type === COMPARABLE_OBJECT || bag.type === NONE_HEAP_TYPE)
+      (bag.type === COMPARABLE_OBJECT || bag.type === NO_OBJECT)
     );
   };
   const owners = new Set<number>();
