@@ -153,6 +153,7 @@
         "src/ir/analysis/backend-legality.ts",
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/slot-ssa.ts",
+        "src/ir/analysis/counter-bounds.ts",
         "src/ir/analysis/induction.ts"
       ],
       "required": true,
@@ -348,6 +349,7 @@
         "src/backend/wasmgc/program/internal-gc-carriers.ts",
         "src/backend/wasmgc/program/invocation-context-plan.ts",
         "src/backend/wasmgc/program/invocation-context.ts",
+        "src/backend/wasmgc/program/invocation-families.ts",
         "src/backend/wasmgc/program/invocation-scope.ts",
         "src/backend/wasmgc/program/compact-record-access.ts",
         "src/backend/wasmgc/program/compact-record-reads.ts",
@@ -549,6 +551,7 @@
         "src/runtime/wasmgc/values/ordinary-object-descriptor-common.ts",
         "src/runtime/wasmgc/values/ordinary-object-descriptor-data.ts",
         "src/runtime/wasmgc/values/ordinary-object-key-definitions.ts",
+        "src/runtime/wasmgc/values/ordered-own-keys.ts",
         "src/runtime/wasmgc/values/ordinary-object-storage-bodies.ts",
         "src/runtime/wasmgc/values/ordinary-object-storage-definitions.ts",
         "src/runtime/wasmgc/values/prototype-companion-body.ts",
@@ -2657,6 +2660,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/invocation-families.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/invocation-scope.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -3088,6 +3096,11 @@
     },
     {
       "path": "src/shared/contracts/function-source-text.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/native-function-source.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -11014,6 +11027,14 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/codegen/statements/checked-counter-loop.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
       "path": "src/codegen/statements/loops.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -12788,6 +12809,22 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/analysis/counter-loop-copies.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/analysis/loop-counter.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
       "path": "src/ir/analysis/loop-shape.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13012,6 +13049,14 @@
       "destination": "ir-core",
       "owner": "8137",
       "nextBoundary": "The protected regions (try/catch/finally handlers and completion records) of a suspending body's state graph (#8137): pure IR over the plan contract; moves with suspending-state-graph.ts."
+    },
+    {
+      "path": "src/ir/async/suspending-write-order.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8714",
+      "nextBoundary": "The order in which a buffer of a suspending body writes slots and uses values: pure IR; moves with suspending-state-graph.ts."
     },
     {
       "path": "src/ir/async/generator-closures.ts",
@@ -13606,6 +13651,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/eval/block-publication.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8317",
+      "nextBoundary": "Move the TypeScript proof of statement and global descriptor safety into the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/global-var-eval.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13646,10 +13699,26 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/eval/switch-completion.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8284",
+      "nextBoundary": "Move the TypeScript switch completion proof with literal eval admission into the frontend."
+    },
+    {
       "path": "src/legacy/ir-bridge/extern-support.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "legacy-ir-bridge",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/control-flow/checked-counter-loop.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
@@ -17095,6 +17164,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/ordered-own-keys.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/ordinary-object-storage-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -19582,12 +19656,12 @@
       "nextBoundary": "The shared lift of a derived function (#7777): allocate, record provenance, build and finish; clean once builder.ts and identity.ts are."
     },
     {
-      "path": "src/ir/objects/to-primitive-helpers.ts",
+      "path": "src/ir/objects/shared-functions.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
-      "nextBoundary": "The Prepared program's shared OrdinaryToPrimitive helpers (#7777): lifts the variants a program calls and names the ir-program helper they are legalized from, like realm-builtin-caller.ts; moves with it."
+      "nextBoundary": "The Prepared program's shared functions (#7777, #8455): lifts the conversions and built-ins a program calls and names the ir-program helper each is legalized from, like realm-builtin-caller.ts; moves with it."
     },
     {
       "path": "src/ir/objects/property-read-base-helper.ts",
@@ -19595,7 +19669,7 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "7756",
-      "nextBoundary": "The Prepared program's shared property read base (#7756): builds the derived function with builder.ts and writes its body with the ir-program chain builders, so it cannot be ir-core; clean once builder.ts is, moving with to-primitive-helpers.ts."
+      "nextBoundary": "The Prepared program's shared property read base (#7756): builds the derived function with builder.ts and writes its body with the ir-program chain builders, so it cannot be ir-core; clean once builder.ts is, moving with shared-functions.ts."
     },
     {
       "path": "src/ir/realm/realm-builtin-caller.ts",
@@ -19768,6 +19842,11 @@
     },
     {
       "path": "src/ir/analysis/slot-ssa.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/counter-bounds.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

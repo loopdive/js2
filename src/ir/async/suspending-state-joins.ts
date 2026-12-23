@@ -24,7 +24,6 @@ import {
   type IrValueId,
 } from "../nodes.js";
 import { asAsyncStateId } from "../analysis/async-plan.js";
-import { stateSlotsOf } from "../analysis/effects.js";
 import type { GraphState, Resolve, StateBodyEmitter } from "./suspending-state-graph.js";
 
 export const I32 = irVal({ kind: "i32" });
@@ -56,17 +55,6 @@ export class Refused extends Error {}
 
 export function refuse(): never {
   throw new Refused();
-}
-
-/** The slots `instrs` write, at any depth, (#8139) also those an instruction writes without a `slot.write`. */
-export function writtenSlots(...buffers: (readonly IrInstr[])[]): Set<number> {
-  const written = new Set<number>();
-  for (const instr of buffers.flat())
-    forEachInstrDeep(instr, (nested) => {
-      if (nested.kind === "slot.write") written.add(nested.slotIndex);
-      for (const slot of stateSlotsOf(nested)) written.add(slot);
-    });
-  return written;
 }
 
 export abstract class StateGraphCore {
@@ -168,17 +156,18 @@ export abstract class StateGraphCore {
     this.slotValues.add(source);
     const pin = this.pins.get(slot);
     if (pin !== undefined) this.assign(pin, source);
-    else this.slots.set(slot, this.isPinned(source) ? this.copyOf(slot, source) : source);
+    else this.slots.set(slot, this.pinnedSlot(source) === undefined ? source : this.copyOf(source));
   }
 
-  /** Whether `value` is the phi of a slot pinned here. */
-  protected isPinned(value: IrValueId): boolean {
-    return [...this.pins.values()].includes(value);
+  /** The slot pinned here whose phi `value` is. */
+  protected pinnedSlot(value: IrValueId): number | undefined {
+    for (const [slot, phi] of this.pins) if (phi === value) return slot;
+    return undefined;
   }
 
-  /** A copy of the phi `source`, of the type of `slot`, that later writes of the phi do not change. */
-  protected copyOf(slot: number, source: IrValueId): IrValueId {
-    const copy = this.slotPhi(slot);
+  /** A copy of the pinned phi `source` that later writes of its slot do not change. */
+  protected copyOf(source: IrValueId): IrValueId {
+    const copy = this.slotPhi(this.typeOf(source));
     this.assign(copy, source);
     return copy;
   }
@@ -266,9 +255,9 @@ export abstract class StateGraphCore {
     return phi;
   }
 
-  /** A phi of `slot`, whose spill has slot storage. */
-  private slotPhi(slot: number): IrValueId {
-    const phi = this.newPhi(this.slotType(slot));
+  /** A phi of a slot's `type`, whose spill has slot storage. */
+  private slotPhi(type: IrType): IrValueId {
+    const phi = this.newPhi(type);
     this.slotValues.add(phi);
     return phi;
   }
@@ -290,7 +279,7 @@ export abstract class StateGraphCore {
     const phis = new Map<number, IrValueId>();
     for (const slot of written) {
       if (!this.slots.has(slot)) this.unjoined.add(slot);
-      else if (!this.pins.has(slot)) phis.set(slot, this.slotPhi(slot));
+      else if (!this.pins.has(slot)) phis.set(slot, this.slotPhi(this.slotType(slot)));
     }
     const head = { state, phis };
     this.arrive(head);
@@ -327,7 +316,7 @@ export abstract class StateGraphCore {
         continue;
       }
       if (!this.readSlots.has(slot)) continue;
-      const phi = this.slotPhi(slot);
+      const phi = this.slotPhi(this.slotType(slot));
       slots.set(slot, phi);
       phiOf.set(phi, (arrival) => arrival.slots.get(slot) ?? this.slotDefault(slot, arrival.state));
     }

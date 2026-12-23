@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8714 — a value a generator reads inside a `try` stays the value it read when the variable is written after the read.
-import { afterEach, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import type { IrInstr, IrValueId } from "../src/ir/nodes.js";
+import { WriteOrder } from "../src/ir/async/suspending-write-order.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -64,3 +66,50 @@ it(
     ),
   SLOW,
 );
+
+it(
+  "keeps a value that a conditional passes on, whichever arm it takes",
+  async () =>
+    logs(
+      `function* g(a, b) {
+  try {
+    var x = a > "b" ? a : a; a = "q"; log.push(x, a);
+    const y = (yield 1) ? a : (log.push("no"), a); a = "r"; log.push(y, a);
+    var z = b ? (yield 2, b ? a : a) : a; a = "s"; log.push(z + (a = "t") + a);
+    var u = (yield 3) || a; a = "u"; log.push(u, a);
+    for (var i = 0; i < 2; i++) { var w = i ? a : (yield i, a); a = a + i; log.push(w, a); }
+    var s; switch (i) { case 2: s = b ? a : a; a = "v"; default: log.push(s, a); }
+  } finally { log.push(x, z, a); }
+}`,
+      'g("p", 1)',
+    ),
+  SLOW,
+);
+
+it("answers which values outlive a write, one write after the other", () => {
+  const value = (id: number) => id as IrValueId;
+  const write = (slotIndex: number, id: number): IrInstr => ({
+    kind: "slot.write",
+    slotIndex,
+    value: value(id),
+    result: null,
+    resultType: null,
+  });
+  const read = (slotIndex: number, id: number): IrInstr => ({
+    kind: "slot.read",
+    slotIndex,
+    result: value(id),
+    resultType: null,
+  });
+  // 1 is used by the write itself, 2 after it, 3 only by a write of another slot, 4 at the end.
+  const order = new WriteOrder(
+    [read(0, 1), read(0, 2), write(0, 1), write(1, 2), read(0, 3), write(1, 3), read(1, 4), write(1, 3)],
+    [value(4)],
+  );
+  expect([
+    order.outlivesWrite(value(1), 0, 0),
+    order.outlivesWrite(value(2), 1, 0),
+    order.outlivesWrite(value(3), 4, 0),
+    order.outlivesWrite(value(4), 6, 1),
+  ]).toEqual([false, true, false, true]);
+});
