@@ -1,6 +1,6 @@
 ---
 id: 8483
-title: "30 rows in eleven test files fail on main"
+title: "28 rows in ten test files fail on main"
 status: ready
 sprint: current
 created: 2026-12-22
@@ -19,14 +19,15 @@ related: [8117, 8405, 8427, 8446, 3518, 3521, 3525, 3527, 3528, 7981, 7996, 8047
 origin: "Found while #8405, #8427 and #8446 had to change these files"
 ---
 
-# #8483 — 30 rows in eleven test files fail on main
+# #8483 — 28 rows in ten test files fail on main
 
 ## Problem
 
 Nothing runs a root test file until a PR changes it, so these went red unnoticed. Measured on main `f1df84e337`,
 2026-12-22, each file in its own process. The queue wants every changed file green, so the PRs that have to change a file
-mark its rows `it.fails`: #8405 the first three files, #8427 the next two, #8446 the four after that. The last two files are left as they are.
-A twelfth file, `issue-3518-object-create-null-source-admission`, is green again since #8372.
+mark its rows `it.fails`: #8405 the first three files, #8427 the next two, #8446 the three after that. The last two files are left as they are.
+Two more files are green again on main: `issue-3518-object-create-null-source-admission` since #8372, and
+`issue-7981-prepared-receiver-layout`, seen on 2026-12-23 at `31196d4d9e`.
 
 | File | Rows | What happens |
 |---|---|---|
@@ -42,18 +43,16 @@ A twelfth file, `issue-3518-object-create-null-source-admission`, is green again
 | | `replays the program in a child…`, `[defect 7] replays an A-produced program…` | the consumer loads `ir/from-ast.ts` by way of `frontend/builtins/build-ir.ts` |
 | `issue-3525-emitted-physical-plan-observation` | six rows `… permanently poisons only that emission…` | a changed body is not noticed; a changed function list is, with another message |
 | `issue-3527-emitted-support-receipts` | `refuses a modified completed helper body`, `refuses reordered physical functions` | neither is noticed |
-| `issue-7981-prepared-receiver-layout` | `keeps receiver layouts for direct Get alone…` | the module traps (`unreachable`) |
-| | `keeps argument views separate from this…` | gets 0, expects 3 |
 | `issue-7996-prepared-helper-layouts` | the only row | no layout is found |
 | `issue-8047-prepared-inherited-lookup-pairs` | the only row | gets 0, expects 6 |
 
 ## Implementation Plan
 
 - Find the commit that turned each row red (`git bisect` over the file's own process).
-- The 7981 and 8047 rows come first: a trap and two wrong numbers may be a defect of the compiler, not of the test.
+- The 8047 row comes first: a wrong number may be a defect of the compiler, not of the test.
 - For the others decide whether the guarantee still holds. If it was given up on purpose, the row goes; if not, the code
   is repaired. Either way `it.fails` goes.
 
 ### Acceptance
 
-- No `it.fails` names #8483, and all eleven files are green on main.
+- No `it.fails` names #8483, and all ten files are green on main.
