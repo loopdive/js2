@@ -6,7 +6,16 @@
  * answer: the realm's built-in caller aborts by name on a built-in the program does not hold.
  */
 import { ts } from "../../ts-api.js";
-import { isRealmCatalogKey, realmConstructorId, VALUE_BUILTIN_NAMES } from "../program/builtin-prototype-keys.js";
+import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
+import {
+  isNativeStringStatic,
+  isRealmCatalogKey,
+  realmConstructorId,
+  VALUE_BUILTIN_NAMES,
+} from "../program/builtin-prototype-keys.js";
+
+/** Whether the realm can hold the method `name` as a value. */
+const isHoldableMethod = (name: string): boolean => VALUE_BUILTIN_NAMES.has(name) || isNativeStringStatic(name);
 
 /**
  * The longest method name `text` ends in after its first word, its first letter as spelled (`UTC`) or in lower case.
@@ -16,27 +25,25 @@ function prefixedMethodName(text: string): string | undefined {
   const words = text.split(/(?=[A-Z])/);
   for (let start = 1; start < words.length; start++) {
     const spelled = words.slice(start).join("");
-    for (const name of [spelled, spelled[0]!.toLowerCase() + spelled.slice(1)])
-      if (VALUE_BUILTIN_NAMES.has(name)) return name;
+    for (const name of [spelled, spelled[0]!.toLowerCase() + spelled.slice(1)]) if (isHoldableMethod(name)) return name;
   }
   return undefined;
 }
 
 /** A built-in's own name (`ownKeys`, `getPrototypeOf`, `WeakMap`) spells no other. */
 const isBuiltinName = (text: string): boolean =>
-  VALUE_BUILTIN_NAMES.has(text) || isRealmCatalogKey(text, () => true) || realmConstructorId(text) !== undefined;
+  isHoldableMethod(text) || isRealmCatalogKey(text, () => true) || realmConstructorId(text) !== undefined;
 
-/** Whether `node` can name a property to read: a word as a string, a member, a key of an object pattern or literal. */
+/** Whether `node` can name a property to read: a word as a string, a member, a key of an object pattern. */
 function namesProperty(node: ts.Node): node is ts.Identifier | ts.StringLiteralLike {
   if (ts.isStringLiteralLike(node)) return /^\w+$/.test(node.text);
   if (!ts.isIdentifier(node)) return false;
   const { parent } = node;
   if (ts.isBindingElement(parent))
     return ts.isObjectBindingPattern(parent.parent) && (parent.propertyName ?? parent.name) === node;
-  return (
-    ts.isShorthandPropertyAssignment(parent) ||
-    ((ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) && parent.name === node)
-  );
+  if (ts.isShorthandPropertyAssignment(parent) || ts.isPropertyAssignment(parent))
+    return parent.name === node && isAssignmentPatternPart(parent.parent);
+  return ts.isPropertyAccessExpression(parent) && parent.name === node;
 }
 
 /** The methods whose names `sourceFiles` spell behind a prefix as the name of a property. */

@@ -87,8 +87,12 @@ The 7.9 GB reported earlier for "every method callable" did not come back on thi
 - `scripts/prepared-byte-identity.mts`, 805 programs: identical, also with main `29fe9122f9` merged.
 - 41 test262 files that list own keys, with their harness: identical (4 of them refused on both sides). None of the 2,999
   files spells a method behind a prefix.
-- **Refactor:** the six conditions on a method's name moved from the walk of `programObjects` into `methodNameSurvey`, the test
+- **Refactor:** the conditions on a method's name moved from the walk of `programObjects` into `methodNameSurvey`, the test
   of an iteration kind into `isIterationKind`; both are asked twice and written once.
+
+- **What it costs a program that copies nothing:** one that lists own keys and reads a member, or spells a word as a string,
+  that ends in a method's name holds that method (`r.currentValues`, with `Reflect.ownKeys`: about 10 to 25 kB unoptimised).
+  A key that an object literal only defines (`{ maxKeys: 3 }`) counts for nothing.
 
 Still an abort by name:
 
@@ -99,3 +103,9 @@ Still an abort by name:
 - `ArrayPrototypeSymbolIterator` in a program that spells `Symbol.iterator` nowhere. Both primordials files spell it.
 - `e instanceof TypeError` in a program that lists own keys: "an object's @@hasInstance" (PR 8588), as before.
 - Copies from `Object.getOwnPropertyNames` instead of `Reflect.ownKeys`.
+
+## Review
+
+A fresh-context review (2026-12-23, 107 programs against main and node) found no wrong answer and no program that was right
+on main and aborts here. It found that `String.fromCharCode` was missed, that keys an object literal defines were counted,
+and that the cost above was not stated: all three are changed.

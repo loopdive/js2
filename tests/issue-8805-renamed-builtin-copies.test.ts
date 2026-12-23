@@ -76,6 +76,19 @@ var out = parts.join("|");`),
 );
 
 it(
+  "copies of String, Number, Map, Date and RegExp",
+  async () =>
+    agrees(`${DENO}
+copyPropsRenamed(String, primordials, "String"); copyPrototype(String.prototype, primordials, "StringPrototype");
+copyPropsRenamed(Number, primordials, "Number"); copyPrototype(Map.prototype, primordials, "MapPrototype");
+copyPropsRenamed(Date, primordials, "Date"); copyPrototype(RegExp.prototype, primordials, "RegExpPrototype");
+const p = primordials, map = new Map([["a", 1]]);
+var out = [p.StringFromCharCode(65, 66), p.StringPrototypeSlice("abcd", 1, 3), p.NumberIsNaN(NaN), p.DateUTC(1970, 0, 2),
+  p.MapPrototypeGet(map, "a"), p.MapPrototypeHas(map, "b"), p.RegExpPrototypeTest(/b/, "abc")].join("|");`),
+  SLOW,
+);
+
+it(
   "a method replaced before the copy is the program's",
   async () =>
     agrees(
@@ -111,11 +124,14 @@ it("takes the name behind a prefix, and nothing of a built-in's own name", () =>
     ...renamedBuiltinNames([ts.createSourceFile("a.js", source, ts.ScriptTarget.Latest, true)]),
   ];
   expect(
-    names("o.ArrayPrototypeForEach; const { myFreeze, DateUTC: utc } = o; o['ObjectIsFrozen']; ({ MathMax } = o);"),
-  ).toEqual(["forEach", "freeze", "UTC", "isFrozen", "max"]);
+    names(
+      "o.ArrayPrototypeForEach; const { myFreeze, DateUTC: utc } = o; o['ObjectIsFrozen']; ({ MathMax, MathMin: m } = o); o.StringFromCharCode;",
+    ),
+  ).toEqual(["forEach", "freeze", "UTC", "isFrozen", "max", "min", "fromCharCode"]);
   expect(
     names(
-      "o.getPrototypeOf; o.ownKeys; o.WeakMap; o.freeze; o._toString; o.stringFromTemplate; const allKeys = 'get other.valueOf';",
+      `o.getPrototypeOf; o.ownKeys; o.WeakMap; o.freeze; o._toString; o.stringFromTemplate; const allKeys = 'get other.valueOf';
+f({ maxKeys: 3, userFilter }); String.fromCharCode;`,
     ),
   ).toEqual([]);
 });
