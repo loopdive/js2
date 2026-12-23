@@ -108,6 +108,3 @@ An adversarial review, 2026-12-23, found:
 - **Two rules decided whether a write reaches the global.** `stores` and `rebound` share `mayWriteGlobal`. So
   `{ let q = 1; q = 2; } typeof q` reads an absent global instead of stopping.
 - **`bindingFacts` grew**: the writes a node makes are `nameWrites` in a module of their own.
-
-`issue-7363-eval-a4` also had two rows that fail on main: they need a text that refuses the whole program, and
-`new DisposableStack(…)` no longer does. They use a class static block now.
