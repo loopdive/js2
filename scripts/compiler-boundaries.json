@@ -15305,6 +15305,14 @@
       "nextBoundary": "Source predicate of the uses through which the global object escapes, which make every Script var its property (#8143); moves with script-var-properties.ts under frontend/ts."
     },
     {
+      "path": "src/ir/realm/global-receiver-keys.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8813",
+      "nextBoundary": "Source census of the keys a sloppy function called without a receiver names on the global object (#8813); moves with script-var-properties.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/script-var-properties.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

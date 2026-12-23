@@ -16,6 +16,7 @@ import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
 import { globalObjectEscapesAt, KEYED_OBJECT_STATICS, mayBeGlobalFunctionThis } from "./global-object-escape.js";
 import { PROPERTY_DESCRIPTOR_FIELDS } from "../objects/descriptor-literal.js";
+import { GlobalReceiverKeys } from "./global-receiver-keys.js";
 import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { moduleInitBindings } from "../modules/module-init-vars.js";
@@ -72,6 +73,7 @@ export function scriptVarProperties(
       !ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) || ts.isClassLike(parent));
     const isGlobalObject = (node: ts.Expression) =>
       isScriptThis(node) || readsGlobalThisObject(node, globals.isPristineGlobal);
+    const receiverKeys = new GlobalReceiverKeys();
     const visit = (node: ts.Node): void => {
       const globalObject = ts.isExpression(node) && isGlobalObject(node);
       if (
@@ -86,6 +88,7 @@ export function scriptVarProperties(
       }
       if (ts.isIdentifier(node) && node.text === "eval" && !isNonReferenceName(node)) dynamicCode = true;
       if (ts.isWithStatement(node)) dynamicScope = true;
+      if (ts.isCallExpression(node)) receiverKeys.noteCall(node);
       if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
         const receiver = skipOuterExpressions(node.expression);
         const key = literalFieldName(node);
@@ -94,6 +97,7 @@ export function scriptVarProperties(
             observed.add(key);
             spelled.add(key);
           }
+          receiverKeys.noteMember(receiver, key);
           const target = outermostParenthesized(node);
           const site = target.parent;
           if (
@@ -163,6 +167,10 @@ export function scriptVarProperties(
           (scriptReceiverWrites && (source.text.includes("eval") || source.text.includes("with"))))
       )
         visit(source);
+    for (const key of receiverKeys.keys()) {
+      observed.add(key);
+      spelled.add(key);
+    }
     const unavailable = new Set<string>();
     for (const statement of script.statements) {
       for (const entry of moduleInitBindings(statement, "with-for-in-of-heads")) {

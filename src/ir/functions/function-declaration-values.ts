@@ -138,9 +138,9 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * its `prototype` included. (#7829) So is an exported declaration, which a local `export { … }` list names or (#7833)
  * an `export` modifier marks (`export default function` included), whose export is its value (`exportedAsValue`:
  * `exportsAsValue`). Its export has no other presentation, so a home its contract cannot have refuses by name
- * (`declarationValues`), not by its export's join. (#7737) A Script's declaration that reads its own receiver and is
- * called by name, in the Script or in a certified dynamic source, needs its value too: the dispatcher binds `this`
- * for that call (OrdinaryCallBindThis), which a direct call does not. (#8038) So does a sync generator: each of its
+ * (`declarationValues`), not by its export's join. (#7737) A declaration that reads its own receiver and is called by
+ * name, (#8813) in a Module or in a Script and its certified dynamic sources, needs its value too: the dispatcher binds
+ * `this` for that call (OrdinaryCallBindThis), which a direct call does not. (#8038) So does a sync generator: each of its
  * calls reads its function object's `prototype` (`ownFunctionObject` in from-ast), and (#8151) so may one whose entry
  * builds its arguments object, whose `callee` it is. (#8093) In a Module graph, so does an
  * `export default <expression>` that an importer reads. (#8300) A Script's name reads its live
@@ -217,7 +217,7 @@ export function declarationsReadAsValues(
               declarationsStoreInto(statement.name) ||
               isSyncGeneratorDeclaration(statement) ||
               buildsArgumentsWithHome(statement) ||
-              (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)))) ||
+              (calledByName.has(statement) && readsAmbientThisGlobal(statement)))) ||
             (exported.has(statement) && exportedAsValue(statement)))),
     ),
   );
