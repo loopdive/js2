@@ -365,7 +365,7 @@ export function ensureDateFormatStringHelper(ctx: CodegenContext): number {
   const funcIdx = mintDefinedFunc(ctx);
   ctx.funcMap.set("__date_format_string", funcIdx);
 
-  const { locals, body } = buildDateFormatString(ctx, civilIdx);
+  const { locals, body } = buildDateFormatString(ctx, [{ op: "call", funcIdx: civilIdx }]);
   pushDefinedFunc(ctx, funcIdx, { name: "__date_format_string", typeIdx: funcTypeIdx, locals, body, exported: false });
 
   return funcIdx;
