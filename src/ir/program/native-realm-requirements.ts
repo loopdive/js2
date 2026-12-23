@@ -762,7 +762,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set<string>(),
     base: [],
   },
-  // (#8039) Proxy: the constructor and `revocable`, with the carrier its proxies are and the TypeErrors of its traps.
+  // (#8039) Proxy: the constructor, `revocable` and (#8254) the revokers' algorithm, with the carrier its proxies are and the TypeErrors of its traps.
   {
     members: familyIntrinsics(["Proxy"]),
     contracts: new Set([
@@ -771,6 +771,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.proxy-target",
       "js.object.proxy-handler",
       "js.object.proxy-callable",
+      "js.object.proxy-revoke",
     ]),
     base: familyIntrinsics(["Proxy"]),
     throws: ["%TypeError%"],

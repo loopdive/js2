@@ -79,6 +79,7 @@ import {
   dynamicMemberWrite,
   type MemberAccessBuilders,
 } from "./dynamic-member-access.js";
+import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
@@ -449,6 +450,7 @@ export function legalizeDynamicValues(
     definitions,
     kindsOf: kinds.kindsOf,
     propertyReadBase: readBase.target,
+    sharedPropertyErrors: program.sharedToPrimitive === true,
     errors,
     objects: program.objects,
     stringOf,
@@ -604,6 +606,9 @@ export function legalizeDynamicValues(
         if (helper !== undefined) return helper(objectStatics, instr);
         const builtin = symbol === undefined ? undefined : builtinOfHelper(symbol);
         if (builtin !== undefined) return dynamicBuiltinFunction(objectStatics, instr, builtin);
+        const sentence = symbol === undefined ? undefined : propertyErrorOfHelper(symbol);
+        if (sentence !== undefined)
+          return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
         if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
