@@ -105,7 +105,13 @@ export interface NativeRealmDescription {
   readonly sourceUnits: readonly IrUnitId[];
   readonly sourceSignatureIds: readonly string[];
   readonly sourceAllocationOccurrences: readonly number[];
-  readonly objectUses: NativeObjectAccessRequirements["uses"];
+  /**
+   * (#8670) The object operations the realm provides, once each, in the order of their first use. With the selectors, the
+   * intrinsics and the accessors below it decides which resources a realm reserves; no reservation reads the uses.
+   */
+  readonly features: readonly Use["feature"][];
+  /** (#8670) The selectors `js.object.intrinsic` is called with, once each. */
+  readonly intrinsicSelectors: readonly number[];
   /**
    * The values the realm holds beyond its bootstrap pair, in `NATIVE_VALUE_INTRINSICS` order: (#7354 P1) the
    * Object.prototype methods where the program reads one ([[Get]] of its name, or the method itself), none otherwise,
@@ -200,11 +206,14 @@ function numberUses(access: NativeObjectAccessRequirements): NativeRealmDescript
   });
 }
 type Use = NativeObjectAccessRequirements["uses"][number];
+/** The selector of `use`, if it is a call of `js.object.intrinsic`. */
+const selectorOf = ({ feature, selector }: Use): number | undefined =>
+  feature === "js.object.intrinsic" ? selector : undefined;
 /** (#7354 G1) The catalog id `js.object.intrinsic` answers for `use`, if `use` is a call of it. */
-const intrinsicOf = (use: Use): string | undefined =>
-  use.feature === "js.object.intrinsic" && use.selector !== undefined
-    ? NATIVE_INTRINSIC_SELECTORS[use.selector]
-    : undefined;
+const intrinsicOf = (use: Use): string | undefined => {
+  const selector = selectorOf(use);
+  return selector === undefined ? undefined : NATIVE_INTRINSIC_SELECTORS[selector];
+};
 /**
  * (#7354 P1, #7557) The prototype methods held by name (`NATIVE_PROTOTYPE_METHODS`) in the groups a realm holds
  * together, by name and catalog id: a prototype's all, or (#7560) each alone (`SINGLY_HELD_PROTOTYPE_METHODS`).
@@ -234,9 +243,9 @@ const RAISING_FEATURES: Readonly<Record<RaisedErrorName, ReadonlySet<string>>> =
  * The errors the program raises beyond TypeError, in `NATIVE_ERROR_TAGS` order: only these does the realm reserve a
  * constructor for and, where the Error family is held, pin.
  */
-export const raisedErrors = (uses: readonly Use[]): readonly RaisedErrorName[] =>
+export const raisedErrors = (features: readonly Use["feature"][]): readonly RaisedErrorName[] =>
   (Object.keys(RAISING_FEATURES) as RaisedErrorName[]).filter((name) =>
-    uses.some((use) => RAISING_FEATURES[name].has(use.feature)),
+    features.some((feature) => RAISING_FEATURES[name].has(feature)),
   );
 /** (#7489) The keys of %Function.prototype%'s restricted accessors, and the uses whose key can name one. */
 const RESTRICTED_FUNCTION_KEYS: readonly (string | undefined)[] = ["caller", "arguments", undefined];
@@ -474,7 +483,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     // (#8353) `isError` is a member the program reaches by reading it, or by a key that names it (a descriptor query).
     pinned: (uses) => [
       ...(uses.some((u) => u.constantKey === ERROR_IS_ERROR) ? [ERROR_IS_ERROR_ID] : []),
-      ...raisedErrors(uses).map((name) => `%${name}%`),
+      ...raisedErrors(uses.map(({ feature }) => feature)).map((name) => `%${name}%`),
       ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%SyntaxError%"] : []),
       ...uses.flatMap(({ feature, selector }) => {
         const name =
@@ -751,8 +760,8 @@ const holdsValue =
  */
 export function heldCatalogRows(description: NativeRealmDescription): readonly NativeRealmIntrinsic[] {
   const values = heldValueIds(description);
-  const mathOwnProperties = usesSelector(description.objectUses, MATH_OWN_PROPERTIES_SELECTOR);
-  const mutableObject = usesSelector(description.objectUses, MUTABLE_OBJECT_SELECTOR);
+  const mathOwnProperties = description.intrinsicSelectors.includes(MATH_OWN_PROPERTIES_SELECTOR);
+  const mutableObject = description.intrinsicSelectors.includes(MUTABLE_OBJECT_SELECTOR);
   return heldRows(description).map((row) => {
     const properties = row.properties.filter(holdsValue(values));
     if (row.id === "%Object%" && mutableObject) {
@@ -774,7 +783,7 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
   });
 }
 const usesSelector = (uses: readonly Use[], selector: number): boolean =>
-  uses.some((use) => use.feature === "js.object.intrinsic" && use.selector === selector);
+  uses.some((use) => selectorOf(use) === selector);
 /** The catalog rows the realm `description` holds, each as far as a realm models it. */
 const heldRows = (description: NativeRealmDescription): readonly NativeRealmIntrinsic[] =>
   description.catalog.intrinsics.flatMap((row) =>
@@ -807,7 +816,7 @@ export const refersWithin = (ids: ReadonlySet<string>, property: NativeRealmProp
  * read-only data property's.
  */
 export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | undefined {
-  if (!description.objectUses.some((use) => use.feature === "js.object.unheld")) return undefined;
+  if (!description.features.includes("js.object.unheld")) return undefined;
   const values = heldValueIds(description);
   const blocksWrite = (property: NativeRealmProperty): boolean => property.kind === "accessor" || !property.writable;
   const objects = heldRows(description).flatMap(({ id, identityOnly, properties, callable, heldWith }) => {
@@ -920,7 +929,8 @@ function calculate(
     sourceUnits: source?.units.map((row) => row.unitId) ?? [],
     sourceSignatureIds: source?.signatures.map((row) => row.id) ?? [],
     sourceAllocationOccurrences: source?.allocations.map((row) => row.occurrence) ?? [],
-    objectUses: access.uses,
+    features: [...new Set(access.uses.map(({ feature }) => feature))],
+    intrinsicSelectors: [...new Set(access.uses.flatMap((use) => selectorOf(use) ?? []))],
     intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id)),
     restrictedFunctionAccessors: access.uses.some(readsRestrictedFunctionKey),
     ...(scriptProperties.length ? { scriptProperties } : {}),

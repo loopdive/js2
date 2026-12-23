@@ -51,7 +51,7 @@ export const REALM_THROW_SOURCE = `export function run(message: string): number 
   return object.value;
 }`;
 /** Constructed typed-IR backend control. This does not attest frontend admission of Object.create. */
-export function prepareBackendRealmProgram(): PreparedIrProgram {
+export function prepareBackendRealmProgram(creations = 1): PreparedIrProgram {
   const { packet } = sourcePacket({ "./entry.ts": "export function run(): number { return 7; }" });
   const original = packet.ir.functions.find((row) => row.name === "run")!;
   const builder = new IrFunctionBuilder(
@@ -60,7 +60,8 @@ export function prepareBackendRealmProgram(): PreparedIrProgram {
     original.exported,
   );
   builder.openBlock();
-  builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], { kind: "val", val: { kind: "externref" } });
+  for (let i = 0; i < creations; i++)
+    builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], { kind: "val", val: { kind: "externref" } });
   const result = builder.emitConst({ kind: "f64", value: 7 }, { kind: "val", val: { kind: "f64" } });
   builder.terminate({ kind: "return", values: [result] });
   const fn = builder.finish();

@@ -924,9 +924,7 @@ export function fillNativeBuiltinFunctionResources(
     "deleteOwn",
     buildBuiltinFunctionDeleteOwn({
       ...d,
-      mappedArguments: owner.dependencies.descriptorDependencies.access.uses.some(
-        (use) => use.feature === "js.object.bind-argument",
-      ),
+      mappedArguments: owner.dependencies.descriptorDependencies.mappedArguments,
     }),
   );
   fill("isExtensible", buildBuiltinFunctionExtensibility(d, false));

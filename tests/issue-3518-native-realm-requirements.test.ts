@@ -500,19 +500,24 @@ describe("semantic native realm catalog and real selected demands", () => {
     expect(r.description.sourceUnits).toEqual(r.source!.units.map((row) => row.unitId));
     expect(r.description.sourceAllocationOccurrences.length).toBeGreaterThan(0);
     // The source closure is a function object (F1a), so its creation is the one object use.
-    expect(r.description.objectUses.map((row) => row.feature)).toEqual(["js.object.init-function"]);
-    expect(r.access.uses).toEqual(r.description.objectUses);
+    expect(r.access.uses.map((row) => row.feature)).toEqual(["js.object.init-function"]);
+    expect(r.description.features).toEqual(["js.object.init-function"]);
     expect(r.description.catalog).toEqual(NATIVE_REALM_CATALOG);
     expect(r.description.completionScope).toBe("native-realm-bootstrap");
     expect(r.description.unavailable.length).toBeGreaterThan(40);
     expect(() => assertNativeRealmRequirementsIssued(r)).not.toThrow();
+  });
+  it("(#8670) describes a realm by what it provides, not by how often the program uses it", () => {
+    const [once, thrice] = [1, 3].map((creations) => realmInput(prepareBackendRealmProgram(creations)).requirements);
+    expect([once!.access.uses.length, thrice!.access.uses.length]).toEqual([1, 3]);
+    expect(thrice!.description).toEqual(once!.description);
   });
   it("selects a constructed typed-IR no-source object demand through genuine preparation", () => {
     const program = prepareBackendRealmProgram();
     const { requirements: r, input } = realmInput(program);
     expect(r.source).toBeUndefined();
     expect(r.description.sourceUnits).toEqual([]);
-    expect(r.description.objectUses.map((row) => row.feature)).toEqual(["js.object.create-null"]);
+    expect(r.description.features).toEqual(["js.object.create-null"]);
     expect(r.description.numberUses).toEqual([]);
     for (const functions of [program.ir.functions, r.projection.prepared.functions]) {
       const calls = functions
