@@ -31,10 +31,10 @@ import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { abortSiteOf, isWasmTrap, wasmErrorSite } from "../lib/wasm-exn-render.mjs";
 import { drainAndCaptureNativeStdout } from "../test262-native-drain.mjs";
 import { asyncRowVerdict } from "../test262-runtime-verdict.mjs";
 import { childLoop, errorText, runPool } from "./pool.mts";
+import { refusalOf, trapOf } from "./prepared-outcome.mts";
 import {
   type Assembly,
   type Entry,
@@ -49,9 +49,6 @@ import { assembleStandIn } from "./stand-in-harness.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const REPO_ROOT = resolve(dirname(SELF), "../..");
-const DETAIL_CAP = 600;
-/** (#7486) The site-naming run-time abort's helper: the innermost frame of every trap at a site. */
-const SITE_HELPER = "__js_value_unsupported_at";
 
 function standInAssembly(tools: Toolchain, source: string, meta: Meta): Assembly {
   const strict = meta.flags?.includes("onlyStrict") === true;
@@ -70,34 +67,10 @@ function origin(line: number | undefined, assembly: Assembly): string {
   return name === "directive" ? "test" : `harness:${name}`;
 }
 
-interface Gap {
-  readonly code?: string;
-  readonly stage?: string;
-  readonly detail?: string;
-  readonly location?: { readonly line?: number };
-}
-
+/** The refusal's row and the part of the program it falls in. */
 function gapRow(tools: Toolchain, result: Awaited<ReturnType<Entry["compile"]>>, assembly: Assembly) {
-  const failure = tools.entry.requiredPreparedFailure(result);
-  if (failure?.kind === "unsupported") {
-    const gap = failure.failure as Gap;
-    return {
-      phase: failure.phase,
-      code: gap.code,
-      stage: gap.stage,
-      detail: gap.detail?.slice(0, DETAIL_CAP),
-      line: gap.location?.line,
-      origin: origin(gap.location?.line, assembly),
-    };
-  }
-  // Otherwise the first error-severity diagnostic is the gap; the failure kind says which layer refused.
-  const first = result.errors.find((error) => error.severity === "error");
-  return {
-    phase: failure?.kind ?? (tools.entry.requiredPreparedFrontendFailure(result) ? "frontend" : "errors"),
-    detail: (first?.message ?? JSON.stringify(failure) ?? "compile failed").slice(0, DETAIL_CAP),
-    line: first?.line,
-    origin: origin(first?.line, assembly),
-  };
+  const refusal = refusalOf(tools.entry, result);
+  return { ...refusal, origin: origin(refusal.line, assembly) };
 }
 
 async function measureFile(tools: Toolchain, file: string, standIn: boolean): Promise<object> {
@@ -124,7 +97,7 @@ async function measureFile(tools: Toolchain, file: string, standIn: boolean): Pr
     if (meta.flags?.includes("async")) return { file, ...asyncRow(instance), ...flags, aborts: details };
     return { file, status: "pass", ...flags, aborts: details };
   } catch (error) {
-    const trap = trapOf(tools, result, instance, error);
+    const trap = trapOf(tools.entry, result, instance, error);
     return { file, status: "fail", ...flags, detail: errorText(error), ...trap, aborts: details };
   }
 }
@@ -143,37 +116,6 @@ function asyncRow(instance: WebAssembly.Instance) {
   });
   if (verdict === "pass") return { status: "pass" };
   return { status: "fail", detail: failure ?? (drainError ? errorText(drainError) : `async: ${verdict}`) };
-}
-
-/**
- * Where a run-time trap fired: the innermost Wasm frame's function name and the abort it was: (#7486) a run-time
- * abort site, with the function it was legalized in and the first frame past the abort's helper (`siteFrame`: that
- * function, or a copy the middle end made of it), or the abort body (#7354 U) of the innermost frame's function. Only
- * a Wasm trap counts; a host error (a stack-overflow `RangeError`) is not attributed to the frame it happened in.
- */
-function trapOf(
-  tools: Toolchain,
-  result: Awaited<ReturnType<Entry["compile"]>>,
-  instance: WebAssembly.Instance | undefined,
-  error: unknown,
-) {
-  if (!isWasmTrap(error)) return {};
-  const site = abortSiteOf(instance, tools.entry.requiredPreparedAbortSites?.(result));
-  const { frames, aborted } = wasmErrorSite(error, tools.entry.requiredPreparedAbortBodies?.(result) ?? [], site);
-  if (frames.length === 0) return {};
-  return {
-    trapFrame: frames[0],
-    ...(site ? { siteFrame: frames.find((frame) => frame !== SITE_HELPER) } : {}),
-    ...(aborted
-      ? {
-          abort: {
-            code: aborted.code,
-            name: aborted.name,
-            detail: aborted.detail.slice(0, DETAIL_CAP),
-          },
-        }
-      : {}),
-  };
 }
 
 const argv = process.argv.slice(2);
