@@ -42,3 +42,8 @@ A parent that keeps its `this` sees the same object twice.
 ## Implementation Plan
 
 In #8470: the same copied construction in `superConstruct` is the cause of both, and its removal fixes both.
+
+## Result
+
+`tests/issue-8470-super-construct.test.ts`, row "each super(…) makes its own object", runs both programs above, a parent
+that keeps its `this`, and the built-in parents `Object` and `Array`. All agree with node.
