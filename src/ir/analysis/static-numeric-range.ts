@@ -2,15 +2,13 @@
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
+import { addRanges, multiplyRanges, subtractRanges, type IntegerRange } from "./integer-range.js";
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
 }
 
-export interface StaticIntegerRange {
-  readonly min: number;
-  readonly max: number;
-}
+export type StaticIntegerRange = IntegerRange;
 
 export function staticRangeContextOf(source: {
   readonly oracle?: TypeOracle;
@@ -125,27 +123,11 @@ function staticIntegerRangeInner(
   const right = staticIntegerRangeInner(ctx, current.right, visiting);
   switch (current.operatorToken.kind) {
     case ts.SyntaxKind.PlusToken:
-      if (!left || !right) return undefined;
-      {
-        const min = left.min + right.min;
-        const max = left.max + right.max;
-        return Number.isSafeInteger(min) && Number.isSafeInteger(max) ? { min, max } : undefined;
-      }
+      return left && right && addRanges(left, right);
     case ts.SyntaxKind.MinusToken:
-      if (!left || !right) return undefined;
-      {
-        const min = left.min - right.max;
-        const max = left.max - right.min;
-        return Number.isSafeInteger(min) && Number.isSafeInteger(max) ? { min, max } : undefined;
-      }
+      return left && right && subtractRanges(left, right);
     case ts.SyntaxKind.AsteriskToken:
-      if (!left || !right) return undefined;
-      {
-        const products = [left.min * right.min, left.min * right.max, left.max * right.min, left.max * right.max];
-        const min = Math.min(...products);
-        const max = Math.max(...products);
-        return Number.isSafeInteger(min) && Number.isSafeInteger(max) ? { min, max } : undefined;
-      }
+      return left && right && multiplyRanges(left, right);
     case ts.SyntaxKind.PercentToken:
       if (!left || !right || left.min < 0 || right.min !== right.max || right.min <= 0) return undefined;
       return { min: 0, max: Math.min(left.max, right.min - 1) };
