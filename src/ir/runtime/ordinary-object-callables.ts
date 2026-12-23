@@ -185,8 +185,24 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.uint8-array-encode": declaration("js.object.uint8-array-encode", [EXTERNAL, I32, BOOLEAN], [EXTERNAL]),
   // (#8365) A zero-filled SharedArrayBuffer of a checked byte length, as `create-array-buffer`'s.
   "js.object.create-shared-array-buffer": declaration("js.object.create-shared-array-buffer", [FLAGS], [EXTERNAL]),
-  // (#8571) ArrayBufferCopyAndDetach of an ArrayBuffer to a checked byte length (NaN: its own).
-  "js.object.transfer-array-buffer": declaration("js.object.transfer-array-buffer", [EXTERNAL, FLAGS], [EXTERNAL]),
+  // (#8571) ArrayBufferCopyAndDetach of an ArrayBuffer to a checked byte length (NaN: its own), (#8692) and whether a
+  // resizable one answers a resizable one.
+  "js.object.transfer-array-buffer": declaration(
+    "js.object.transfer-array-buffer",
+    [EXTERNAL, FLAGS, BOOLEAN],
+    [EXTERNAL],
+  ),
+  // (#8692) An ArrayBuffer of a checked byte length under a checked maximum (NaN: a fixed length); the TypeError where
+  // one has a fixed length; its new checked byte length; whether a TypedArray follows its buffer's length.
+  "js.object.create-resizable-array-buffer": declaration(
+    "js.object.create-resizable-array-buffer",
+    [FLAGS, FLAGS],
+    [EXTERNAL],
+  ),
+  "js.object.require-resizable-array-buffer": declaration("js.object.require-resizable-array-buffer", [EXTERNAL], []),
+  "js.object.resize-array-buffer": declaration("js.object.resize-array-buffer", [EXTERNAL, FLAGS], []),
+  "js.object.view-tracks-length": declaration("js.object.view-tracks-length", [EXTERNAL], [BOOLEAN]),
+  "js.object.view-fixed-length": declaration("js.object.view-fixed-length", [EXTERNAL], [BOOLEAN]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
   // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and

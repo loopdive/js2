@@ -8,7 +8,6 @@ import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
   ARRAY_BUFFER_PROTOTYPE_ID,
-  BUFFER_BIGINT_CONTRACTS,
   DATE_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
@@ -632,8 +631,7 @@ function reserveKernelLayouts(
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
   const date = holdsDate ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "date") : undefined;
-  const bufferBigInts = BUFFER_BIGINT_CONTRACTS.some((name) => features.includes(name));
-  const buffers = holdsBuffers ? reserveNativeRealmBuffers(tx, key, layouts.object, heldIds, bufferBigInts) : undefined;
+  const buffers = holdsBuffers ? reserveNativeRealmBuffers(tx, key, layouts.object, heldIds, features) : undefined;
   return { indexKeys, arrays, layoutPlan, layouts, wrappers, date, buffers };
 }
 type KernelLayouts = ReturnType<typeof reserveKernelLayouts>;

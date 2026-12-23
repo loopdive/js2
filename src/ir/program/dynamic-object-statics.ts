@@ -46,6 +46,7 @@ import {
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { unnamedAccessError } from "./dynamic-property-read-base.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
+import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
 import {
   ownKeyList,
   ownPropertyOfKind,
@@ -817,15 +818,18 @@ function ordinaryObjectStatic(
     case "freeze":
     case "seal":
     case "preventExtensions": {
-      // PreventExtensions and SetIntegrityLevel of an ordinary object always succeed; the call answers `first`.
+      // PreventExtensions and SetIntegrityLevel of an ordinary object always succeed; the call answers `first`. (#8692)
+      // PreventExtensions of a view on a resizable buffer does not, which is the TypeError (§20.1.2.18 step 3).
       // ES2015+: a primitive argument is returned as is, never a TypeError.
-      const set = (r: IrValueId) =>
-        name === "preventExtensions"
-          ? [realmCall("js.object.prevent-extensions", [first], r)]
-          : b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
+      const prevents = name === "preventExtensions";
+      const set: Arm = prevents
+        ? preventExtensionsOf(b, first)
+        : (r) => b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
       return byKind(
         first,
-        (r) => [...set(b.fresh()), carried(first, r)],
+        prevents && b.program.objects.resizableBuffers
+          ? orThrow(b, instr, "Cannot prevent extensions of a view on a resizable buffer", first, set)
+          : (r) => [...set(b.fresh()), carried(first, r)],
         (_kind, r) => [carried(first, r)],
         result,
       );

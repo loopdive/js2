@@ -26,7 +26,7 @@ import {
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, holdsRegExpExec, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
 import { CARRIER, numberConst } from "./dynamic-value-types.js";
-import { functionReplacement } from "./regexp-function-replace.js";
+import { callsReplacers, functionReplacement } from "./regexp-function-replace.js";
 import { replaceMatches } from "./regexp-symbol-replace.js";
 import { requireGlobal } from "./is-regexp.js";
 import { argumentString } from "./string-operands.js";
@@ -106,8 +106,8 @@ function bySearchValue(
  * first. A string replacement is ToString, the flags read ({@link ownProtocol}) and the realm's search loop: from 0
  * for a global RegExp, whose `lastIndex` the spec neither reads nor converts, else from ToNumber(lastIndex). (#8347) A
  * function replacement runs the specification's steps ({@link replaceMatches}); it needs the realm's `exec`, which a
- * program whose RegExp literals may need indices withholds, and the reader of an argument list, which only a program
- * whose `replace` calls may pass a function installs (`argumentLists`): elsewhere it is the abort.
+ * program whose RegExp literals may need indices withholds, and an argument list ({@link callsReplacers}): elsewhere it
+ * is the abort.
  */
 const regexpReplace =
   (b: ObjectStaticBuilders, call: BuiltinCall, method: string, regexp: IrValueId, unsupported: Unsupported): Arm =>
@@ -131,7 +131,7 @@ const regexpReplace =
       ...ownProtocol(b, regexp, unsupported, byGlobal(b, fromZero, fromLastIndex), r),
     ];
     const functional = (replaceValue: IrValueId): Arm => {
-      if (!b.program.objects.argumentLists) return unsupported("with a function replacement");
+      if (!callsReplacers(b.program)) return unsupported("with a function replacement");
       if (!holdsRegExpExec(b.program.objects)) return unsupported(`with a function replacement, ${NO_EXEC_RESULT}`);
       return replaceMatches(b, instr, regexp, subject, functionReplacement(b, instr, method, replaceValue));
     };

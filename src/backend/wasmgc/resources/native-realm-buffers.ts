@@ -17,9 +17,11 @@ import {
   BUFFER_ACCESSORS,
   BUFFER_BIGINT_CONTRACTS,
   BUFFER_CONTRACTS,
+  BUFFER_RESIZE_CONTRACTS,
   BUFFER_TRANSFER_CONTRACTS,
   BUFFER_TRANSFER_IDS,
   NAMED_BUFFER_ACCESSORS,
+  RESIZABLE_BUFFER_CONTRACT,
   SHARED_ARRAY_BUFFER_PROTOTYPE_ID,
   SHARED_BUFFER_CONTRACTS,
   TYPED_ARRAY_PROTOTYPE_ID,
@@ -32,6 +34,7 @@ import {
   type BufferBigIntContract,
   type BufferContract,
   type BufferFamilyContract,
+  type BufferResizeContract,
   type BufferTransferContract,
   type SharedBufferContract,
   type TypedArrayContract,
@@ -58,6 +61,14 @@ import {
   type Definition,
   type RealmBufferOperands,
 } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
+import {
+  buildBufferResizeDefinition,
+  buildRequireResizableDefinition,
+  buildResizableBufferCreateDefinition,
+  buildViewByteLengthDefinition,
+  buildViewFixedLengthDefinition,
+  buildViewTracksLengthDefinition,
+} from "../../../runtime/wasmgc/values/realm-buffer-resize-bodies.js";
 import {
   withTypedArrayAccess,
   type TypedArrayAccess,
@@ -108,7 +119,7 @@ const F64: ValType = { kind: "f64" };
 /** The body of each of the buffers' contracts; its signature is the one the IR declares for it. */
 const BUFFER_BODIES: Readonly<
   Record<
-    BufferContract | SharedBufferContract | BufferTransferContract,
+    BufferContract | SharedBufferContract | BufferTransferContract | BufferResizeContract,
     (d: RealmBufferOperands) => ReturnType<typeof buildToIndexDefinition>
   >
 > = {
@@ -123,6 +134,11 @@ const BUFFER_BODIES: Readonly<
   "js.object.detach-array-buffer": buildArrayBufferDetachDefinition,
   "js.object.create-shared-array-buffer": (d) => buildByteBufferCreateDefinition(d, "sharedArrayBuffer"),
   "js.object.transfer-array-buffer": buildArrayBufferTransferDefinition,
+  "js.object.create-resizable-array-buffer": buildResizableBufferCreateDefinition,
+  "js.object.require-resizable-array-buffer": buildRequireResizableDefinition,
+  "js.object.resize-array-buffer": buildBufferResizeDefinition,
+  "js.object.view-tracks-length": buildViewTracksLengthDefinition,
+  "js.object.view-fixed-length": buildViewFixedLengthDefinition,
 };
 const BIGINT_BODIES: Readonly<
   Record<
@@ -215,21 +231,25 @@ export interface NativeRealmBuffers {
   /** The getters' functions by catalog id: the kernel's `algorithms`. */
   readonly algorithms: Readonly<Record<string, FunctionReservation>>;
   readonly typedArrays?: TypedArrayFunctions;
+  /** (#8692) The live window of a view, where the program can make a resizable buffer. */
+  readonly viewByteLength?: FunctionReservation;
 }
 
 /**
- * What the realm reserves beyond the buffers' base follows from `held`, the catalog ids of the rows it holds, and `bigints`,
- * whether the program uses a BigInt accessor.
+ * What the realm reserves beyond the buffers' base follows from `held`, the catalog ids of the rows it holds, and
+ * `features`, the contracts the program calls.
  */
 export function reserveNativeRealmBuffers(
   tx: PhysicalModuleReservations,
   key: string,
   object: TypeReservation,
   held: ReadonlySet<string>,
-  bigints: boolean,
+  features: readonly string[],
 ): NativeRealmBuffers {
-  const holdsTypedArrays = held.has(TYPED_ARRAY_PROTOTYPE_ID);
-  const uint8ArrayText = UINT8_ARRAY_FUNCTION_IDS.some((id) => held.has(id));
+  const holds = (...ids: readonly string[]) => ids.some((id) => held.has(id));
+  const varies = features.includes(RESIZABLE_BUFFER_CONTRACT);
+  const holdsTypedArrays = holds(TYPED_ARRAY_PROTOTYPE_ID);
+  const uint8ArrayText = holds(...UINT8_ARRAY_FUNCTION_IDS);
   const bytes = tx.reserveType(key + ":buffers:bytes", {
     kind: "array",
     name: "$RealmBytes",
@@ -253,10 +273,10 @@ export function reserveNativeRealmBuffers(
     uint8ArrayText || !UINT8_ARRAY_TEXT_CONTRACTS.some((text) => text === name);
   const contracts = [
     ...BUFFER_CONTRACTS,
-    ...(bigints ? BUFFER_BIGINT_CONTRACTS : []),
     ...(holdsTypedArrays ? TYPED_ARRAY_CONTRACTS.filter(reached) : []),
-    ...(held.has(SHARED_ARRAY_BUFFER_PROTOTYPE_ID) ? SHARED_BUFFER_CONTRACTS : []),
-    ...(BUFFER_TRANSFER_IDS.some((id) => held.has(id)) ? BUFFER_TRANSFER_CONTRACTS : []),
+    ...(holds(SHARED_ARRAY_BUFFER_PROTOTYPE_ID) ? SHARED_BUFFER_CONTRACTS : []),
+    ...(holds(...BUFFER_TRANSFER_IDS) ? BUFFER_TRANSFER_CONTRACTS : []),
+    ...[...BUFFER_BIGINT_CONTRACTS, ...BUFFER_RESIZE_CONTRACTS].filter((name) => features.includes(name)),
   ];
   const abort = (name: string) => reserve(name, [], []);
   return Object.freeze({
@@ -273,9 +293,12 @@ export function reserveNativeRealmBuffers(
     ),
     algorithms: Object.freeze(
       Object.fromEntries(
-        GETTERS.filter(({ id }) => held.has(id)).map(({ id, name }) => [id, reserve(name, [EXT], [EXT])]),
+        GETTERS.filter(({ id }) => holds(id)).map(({ id, name }) => [id, reserve(name, [EXT], [EXT])]),
       ),
     ),
+    ...(varies && {
+      viewByteLength: reserve("view-byte-length", [{ kind: "ref_null", typeIdx: carrier.typeIndex }], [I32]),
+    }),
     ...(holdsTypedArrays && {
       typedArrays: Object.freeze({
         elementGet: reserve("typed-array-element-get", [EXT, F64], [EXT]),
@@ -293,6 +316,7 @@ export const nativeRealmBufferInventory = (buffers: NativeRealmBuffers) => ({
     ...Object.values(buffers.contracts),
     ...Object.values(buffers.algorithms),
     ...Object.values(buffers.typedArrays ?? {}),
+    ...(buffers.viewByteLength ? [buffers.viewByteLength] : []),
   ],
   types: [buffers.bytes, buffers.carrier],
 });
@@ -327,13 +351,20 @@ export function fillNativeRealmBuffers(
     },
     boxNumber: d.boxNumber,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
+    viewByteLength: buffers.viewByteLength?.handle,
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
     throwRangeError: realmErrorThrow("RangeError")(d, kernel),
   };
   const fill = (handle: FunctionReservation | undefined, definition: { locals: LocalDef[]; body: NeutralInstr[] }) =>
     tx.fillFunction(handle!, definition);
-  for (const name of [...BUFFER_CONTRACTS, ...SHARED_BUFFER_CONTRACTS, ...BUFFER_TRANSFER_CONTRACTS])
+  for (const name of [
+    ...BUFFER_CONTRACTS,
+    ...SHARED_BUFFER_CONTRACTS,
+    ...BUFFER_TRANSFER_CONTRACTS,
+    ...BUFFER_RESIZE_CONTRACTS,
+  ])
     if (buffers.contracts[name]) fill(buffers.contracts[name], BUFFER_BODIES[name](operands));
+  if (buffers.viewByteLength) fill(buffers.viewByteLength, buildViewByteLengthDefinition(operands));
   for (const name of BUFFER_BIGINT_CONTRACTS)
     if (buffers.contracts[name]) fill(buffers.contracts[name], BIGINT_BODIES[name](operands, bigIntCarriers(bigints)));
   for (const { id, brand, slot } of GETTERS)
@@ -396,6 +427,7 @@ export function withTypedArrayAccessOf(
     {
       ...elementKeyOf(buffers).elementKey!,
       firstSlot: buffers.firstSlot,
+      viewByteLength: buffers.viewByteLength?.handle,
       elementGet: typed.elementGet.handle,
       elementSet: buffers.contracts["js.object.typed-array-set"]!.handle,
       isNumber: values.functions.isNumber.handle,

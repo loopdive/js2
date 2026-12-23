@@ -319,6 +319,8 @@ export interface ProgramObjects {
   readonly setsPrototypeOf: boolean;
   /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
   readonly recompilesRegExp?: true;
+  /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable (`dynamic-buffer.ts`). */
+  readonly resizableBuffers?: true;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
   /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
@@ -342,8 +344,9 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: PrimitiveObject
   wrapper === undefined || (wrapper === "String" ? objects.mayHoldStringObjects : objects.wrappers.has(wrapper));
 
 /**
- * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
- * (`dynamic-builtin-call.ts`), so the caller exists: the source spells a Function.prototype method held by name (every
+ * (#7557) Whether a call through a value may reach a built-in, which the realm's built-in caller answers
+ * (`dynamic-builtin-call.ts`), so the program has a dispatcher (`objects.functions`) and, where it has top-level code
+ * to install it, the caller (`sharedBuiltinCaller`): the source spells a Function.prototype method held by name (every
  * `f.call(…)` reaches the realm's `call` through the dispatcher, (#7560) as `apply` and `bind` are reached), reads a
  * built-in's name as a value, names `Function`, whose prototype is callable, or (#7979) names `Reflect`: a call of one
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
@@ -386,6 +389,7 @@ export const iteratesByProtocol = (
 export interface LegalizationProgram {
   /** Program-private call target and the retained lowering products that use it. */
   readonly propertyReadBase?: { readonly ref: IrFuncRef; readonly usedBy: WeakSet<IrFunction> };
+  /** (#7557) Module-init installs the realm's built-in caller; (#8720) without it a built-in reached by value aborts. */
   readonly sharedBuiltinCaller?: boolean;
   /** The native source realm can try a guarded read and write group. */
   readonly ownDataGroups?: boolean;

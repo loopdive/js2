@@ -45,6 +45,7 @@ import {
   BUFFER_CONSTRUCTORS,
   BUFFER_CREATION,
   BUFFER_GETTER_IDS,
+  BUFFER_RESIZE_METHOD,
   BUFFER_TRANSFER_METHODS,
   NAMED_BUFFER_ACCESSORS,
   ARRAY_BUFFER_PROTOTYPE_ID,
@@ -544,8 +545,11 @@ export { TYPED_ARRAY_PROTOTYPE_ID };
 export { TYPED_ARRAY_ID } from "../../runtime/contracts/native-realm-catalog.js";
 export {
   DATA_VIEW_ACCESSES,
+  BUFFER_RESIZE_METHOD,
   BUFFER_TRANSFER_METHODS,
   DETACHED_BUFFER_MESSAGE,
+  MAX_BYTE_LENGTH_KEY,
+  RESIZABLE_BUFFER_CONTRACT,
   type BufferTransferMethod,
   type DataViewMethod,
 } from "../../runtime/contracts/native-realm-catalog.js";
@@ -819,7 +823,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["date", DATE_FIELD_METHODS],
   ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD]],
   ["globalFunction", HELD_STRING_FUNCTION_NAMES],
-  ["buffer", [...BUFFER_TRANSFER_METHODS, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
+  ["buffer", [...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHOD, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
   ["disposableStack", DISPOSABLE_STACK_METHODS],
 ];
 /**

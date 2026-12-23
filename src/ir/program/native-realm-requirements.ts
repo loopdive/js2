@@ -31,6 +31,7 @@ import {
   SHARED_BUFFER_CREATION,
   SHARED_BUFFER_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
+  BUFFER_RESIZE_CONTRACTS,
   BUFFER_TRANSFER_CONTRACTS,
   NAMED_BUFFER_ACCESSORS,
   bufferGetterIds,
@@ -381,6 +382,8 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
 };
 /** (#8332) The contracts that walk every own key of an object, a non-enumerable method's too. */
 const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([...WHOLE_KEY_LIST_CONTRACTS, "js.object.set-integrity"]);
+/** The keys whose values are the family's own objects, which `pinnedMembers` holds by its own rules, not methods. */
+const OBJECT_LINKS: readonly string[] = ["constructor", "prototype"];
 /** (#8589) The values only the program's read of their key by name holds (`SPELLED_SYMBOL_KEYED_VALUES`), no pin. */
 const SPELLED_VALUES: ReadonlySet<string> = new Set(
   [...SPELLED_SYMBOL_KEYED_VALUES.values()].flatMap((values) => [...values.values()]),
@@ -406,7 +409,7 @@ function pinDataMethods(uses: readonly Use[]) {
               )));
     const row = modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((entry) => entry.id === id)!);
     return row.properties.flatMap((p) =>
-      p.key.value !== "constructor" && (all || keys.has(p.key.value) || always.includes(p.key.value))
+      !OBJECT_LINKS.includes(p.key.value) && (all || keys.has(p.key.value) || always.includes(p.key.value))
         ? propertyFunctions(p).filter((id) => !SPELLED_VALUES.has(id))
         : [],
     );
@@ -530,6 +533,7 @@ const BUFFER_FAMILY = bufferFamily(BUFFER_CREATION, [
   ...BUFFER_CONTRACTS,
   ...BUFFER_BIGINT_CONTRACTS,
   ...BUFFER_TRANSFER_CONTRACTS,
+  ...BUFFER_RESIZE_CONTRACTS,
 ]);
 /**
  * (#8038) The generator family: the objects on every generator function's and generator object's chain, and

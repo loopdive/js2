@@ -11,6 +11,7 @@
  * algorithm here: a call of one is the realm's named abort.
  */
 import { withTypedArrayTarget } from "./dynamic-typed-array.js";
+import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
@@ -301,8 +302,7 @@ const ownKeys: Steps = (b, { instr }, target, _operands, r) =>
   )(r);
 
 /**
- * §28.1.11 Reflect.preventExtensions: an ordinary object's [[PreventExtensions]] always answers `true`; (#8158) a
- * proxy's is its trap's.
+ * §28.1.11 Reflect.preventExtensions: [[PreventExtensions]] of the target, (#8158) a proxy's by its trap.
  */
 const preventExtensions: Steps = (b, { instr }, target, _operands, r) =>
   boxedBoolean(
@@ -313,7 +313,7 @@ const preventExtensions: Steps = (b, { instr }, target, _operands, r) =>
       instr,
       target,
       (proxies, proxy) => (s) => proxies.internal(instr, "preventExtensions", proxy, [], s),
-      (object) => (s) => [realmCall("js.object.prevent-extensions", [object], s)],
+      (object) => preventExtensionsOf(b, object),
       BOOLEAN,
     ),
     r,

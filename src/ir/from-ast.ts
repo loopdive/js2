@@ -241,6 +241,7 @@ import {
 } from "./dynamic/dynamic-binding-pattern.js";
 import { type AssignmentPattern, isAssignmentPattern } from "./bindings/destructuring-pattern-shape.js";
 import { delegateAsync, iterateAsync } from "./async/async-iteration.js";
+import * as disposal from "./dynamic/dynamic-disposal.js";
 import { delegateDynamic, iterateDynamic } from "./dynamic/dynamic-iteration.js";
 import { REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";
 import type { TypeErrorMaker } from "./realm/throw-type-error.js";
@@ -538,7 +539,6 @@ import {
   isOwnPropertyTestTerritory,
   objectStaticCallPlan,
   type ObjectStaticCapability,
-  type ObjectStaticPlan,
   type ObjectStaticsRealm,
 } from "./objects/object-statics.js";
 import { staticPrivateFieldOwner, staticPrivateThisCallClassName } from "./classes/private-member-syntax.js";
@@ -2464,6 +2464,12 @@ function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCt
     terminateImplicitSourceReturn(cx, []);
     return;
   }
+  // (#8591) A body with `using` declarations ends in the `try` that disposes them.
+  if (disposal.opensResources(stmts, cx)) {
+    lowerBodyStatements(statements, cx);
+    terminateTailFallOut(cx);
+    return;
+  }
   const denseReduction = denseArrayReductionPlan(stmts);
   if (denseReduction) {
     lowerVarDecl(denseReduction.accumulatorDeclaration, cx);
@@ -3419,6 +3425,8 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
    * loop must NOT inherit the same id — labels are per-loop unique).
    */
   readonly pendingLoopLabel?: IrLabelId;
+  /** (#8591) The innermost scope that disposes `using` declarations (`dynamic-disposal.ts`). */
+  readonly resources?: disposal.ResourceScope;
   /**
    * (#2856) Early-return barrier. Set `true` for statement buffers where a
    * Wasm-`return`-based early exit is UNSOUND: for-of bodies (an iterator-
@@ -4438,7 +4446,7 @@ function elementReader(source: IrValueId, cx: LowerCtx): (index: number) => IrVa
  * slot, so the declaration only brings the slot into scope. */
 function bindUninitializedModuleVar(d: ts.VariableDeclaration, name: string, cx: LowerCtx): boolean {
   const binding = cx.moduleBindings?.get(name);
-  if (!binding || (d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0) return false;
+  if (!binding || !isVarDeclarationList(d.parent as ts.VariableDeclarationList)) return false;
   requireMatchingModuleBindingOwner(binding, cx.ownerUnitId, cx.funcName);
   cx.scope.set(name, { kind: "moduleGlobal", globalRef: binding.globalRef, type: binding.type });
   return true;
@@ -4462,9 +4470,8 @@ function moduleInitScriptVarModel(cx: LowerCtx): ScriptVarModel {
 /** (#7106) A repeated top-level script `var` is the same `__mod_<name>` slot:
  * its initializer is a write, and a bare `var x;` repeat is a no-op. */
 function isRedeclaredModuleVar(d: ts.VariableDeclaration, name: string, cx: LowerCtx): boolean {
-  const lexical = ts.NodeFlags.Let | ts.NodeFlags.Const;
   return (
-    (d.parent.flags & lexical) === 0 &&
+    isVarDeclarationList(d.parent as ts.VariableDeclarationList) &&
     cx.moduleBindings?.has(name) === true &&
     cx.scope.get(name)?.kind === "moduleGlobal"
   );
@@ -4519,6 +4526,21 @@ function refuseAwaitUsing(list: ts.Node, cx: LowerCtx): void {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: 'await using' declaration in ${cx.funcName}`);
 }
 
+/** (#8591) Bind a `using` declaration's name to `value`, once it is a resource of the scope around it (§14.3.1.2). */
+function lowerResourceBinding(d: ts.VariableDeclaration, value: IrValueId, cx: LowerCtx): void {
+  disposal.resourceScopeOf(d.parent as ts.VariableDeclarationList, cx).add(value);
+  bindLocalName(d, (d.name as ts.Identifier).text, value, true, cx);
+}
+
+/**
+ * Refuse a declaration of a name the scope already binds: the scope would answer a read before the declaration, or by a
+ * closure made before it, with the outer binding.
+ */
+function refuseRedeclaration(d: ts.VariableDeclaration, name: string, cx: LowerCtx): void {
+  if (cx.scope.has(name) || (!cx.moduleBindings?.has(name) && isRepeatedVarBinding(d, name)))
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${name}' in ${cx.funcName}`);
+}
+
 /** Lower one variable declaration: a pattern, a module slot, a closure or a typed local. */
 function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, cx: LowerCtx): void {
   refuseAwaitUsing(d.parent, cx);
@@ -4533,6 +4555,11 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     );
   }
   const name = d.name.text;
+  if (disposal.declaresResources(d.parent as ts.VariableDeclarationList, cx)) {
+    refuseRedeclaration(d, name, cx);
+    lowerResourceBinding(d, lowerDynamicStoreOperand(d.initializer!, cx), cx);
+    return;
+  }
   if (cx.resolver?.ownsEvalVar?.(d)) {
     if (d.initializer) setEvalGlobalVar(cx.builder, name, lowerDynamicStoreOperand(d.initializer, cx));
     return;
@@ -4552,8 +4579,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   const redeclaredModuleVar = isRedeclaredModuleVar(d, name, cx);
   if (redeclaredModuleVar && !d.initializer) return;
   if (!d.initializer && !redeclaredModuleVar && bindUninitializedModuleVar(d, name, cx)) return;
-  if ((cx.scope.has(name) || (!cx.moduleBindings?.has(name) && isRepeatedVarBinding(d, name))) && !redeclaredModuleVar)
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${name}' in ${cx.funcName}`);
+  if (!redeclaredModuleVar) refuseRedeclaration(d, name, cx);
   if (!d.initializer) {
     lowerUninitializedVar(d, name, isConst, cx);
     return;
@@ -11036,10 +11062,10 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: for-of init shape unexpected (${cx.funcName})`);
   }
   // (#8115) These arms bind a slot of the loop's own; a `var` head names a hoisted binding they do not write.
-  if (isVarDeclarationList(init))
+  if (isVarDeclarationList(init) || disposal.declaresResources(init, cx))
     demoteToLegacy(
       "body-shape-rejected",
-      `ir/from-ast: for-of over ${describeIrType(iterableT)} with a var head (${cx.funcName})`,
+      `ir/from-ast: for-of over ${describeIrType(iterableT)} with a var or using head (${cx.funcName})`,
     );
   const decl = init.declarations[0]!;
   // (#4470 via #5166) The selector claims an ARRAY binding-pattern head
@@ -11885,6 +11911,10 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
     withNodeSourceSite(cx, stmt, () => lowerForStatement(stmt, cx, bodyOverride));
     return;
   }
+  if (disposal.opensResources(stmt, cx)) {
+    disposal.disposing(stmt, cx, (inner) => lowerForStatement(stmt, inner, bodyOverride));
+    return;
+  }
   if (!bodyOverride && lowerPreparedCountedStringAppend(stmt, cx)) return;
   const copies = lowerCheckedCounterLoop(stmt, cx, lowerExpr, (loop, c) => lowerForStatement(loop, c, bodyOverride));
   if (copies) {
@@ -12137,8 +12167,13 @@ function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrV
     lowerCountedLoop(stmt, cx, {
       ...frame,
       step: (bodyCx) => {
-        head(element(), bodyCx);
-        lowerStmt(stmt.statement, bodyCx);
+        const value = element();
+        const run = (stepCx: LowerCtx): void => {
+          head(value, stepCx);
+          lowerStmt(stmt.statement, stepCx);
+        };
+        if (disposal.opensResources(stmt, bodyCx)) disposal.disposing(stmt, bodyCx, run);
+        else run(bodyCx);
       },
     });
   if (stmt.awaitModifier) {
@@ -12199,6 +12234,7 @@ function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueI
       : (value, bodyCx) => lowerDynamicPattern(head, value, varLeafBinder(bodyCx), bodyCx);
   const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
   const shadow = forOfShadowNames(head, stmt.expression, names, cx);
+  if (disposal.declaresResources(init, cx)) return (value, bodyCx) => lowerResourceBinding(decl, value, bodyCx);
   const isConst = (init.flags & ts.NodeFlags.Const) !== 0;
   return ts.isIdentifier(head)
     ? (value, bodyCx) => bindLocalName(decl, head.text, value, isConst, bodyCx)
@@ -12725,6 +12761,10 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
  * the statements after it are dead, so lowering stops there (#7106).
  */
 function lowerBodyStatements(statements: readonly ts.Statement[], cx: LowerCtx): void {
+  if (disposal.opensResources(statements, cx)) {
+    disposal.disposing(statements, cx, (inner) => lowerBodyStatements(statements, inner));
+    return;
+  }
   for (const s of hoisting.executableStatements(statements, cx, true)) {
     lowerStmt(s, cx);
     if (cx.builder.activeBufferBranched()) return;

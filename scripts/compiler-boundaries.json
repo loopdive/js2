@@ -2469,6 +2469,14 @@
       "nextBoundary": "Frontend emit helper for the async iteration a coroutine's frame runs (`for await`, `yield*`); moves with dynamic-iteration.ts, whose iteration steps it answers."
     },
     {
+      "path": "src/ir/dynamic/dynamic-disposal.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8591",
+      "nextBoundary": "Frontend emit helper for the scope of using declarations (resources added, disposed in a try); separate the TypeScript questions about declaration lists from the pure IR calls when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/ir/bindings/destructuring-pattern-shape.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20388,6 +20396,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-buffer-resize-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/realm-typed-array-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -20659,6 +20672,11 @@
     },
     {
       "path": "src/ir/program/dynamic-typed-array-elements.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-typed-array-resize.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -21565,12 +21583,17 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/weak-holders.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/disposable-stacks.ts",
       "state": "clean",
       "layer": "foundation"
     },
     {
-      "path": "src/shared/contracts/weak-holders.ts",
+      "path": "src/shared/contracts/dynamic-disposal-helper.ts",
       "state": "clean",
       "layer": "foundation"
     },

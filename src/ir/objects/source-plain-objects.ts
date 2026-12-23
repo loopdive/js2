@@ -22,6 +22,7 @@ import {
 import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
+import { isUsingDeclarationList } from "../../shared/var-declaration-lists.js";
 import {
   delegatingFunction,
   isAsyncFunction,
@@ -32,6 +33,7 @@ import {
 import {
   isNonReferenceName,
   isStoreOnlyTarget,
+  isStoreTarget,
   occurrenceIsWriteTarget,
   outermostParenthesized,
   skipOuterExpressions,
@@ -76,6 +78,7 @@ import {
   type NativeStringStatic,
   type RealmFamily,
   type RealmObject,
+  MAX_BYTE_LENGTH_KEY,
 } from "../program/builtin-prototype-keys.js";
 import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
@@ -375,6 +378,17 @@ function takesConversion(node: ts.Node): boolean {
   );
 }
 
+/**
+ * (#8692) Whether `node` may name the option `maxByteLength` of an object: any spelling of it (within a string literal,
+ * which JSON.parse may read, too) but the read of a member, a buffer's getter.
+ */
+function namesLengthOption(node: ts.Node): boolean {
+  if (ts.isStringLiteralLike(node)) return node.text.includes(MAX_BYTE_LENGTH_KEY);
+  if (!ts.isIdentifier(node) || node.text !== MAX_BYTE_LENGTH_KEY) return false;
+  const access = node.parent;
+  return !ts.isPropertyAccessExpression(access) || access.name !== node || isStoreTarget(access);
+}
+
 /** The key `access` names: its property name, or its string literal element key. */
 function memberKeyOf(
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
@@ -514,6 +528,9 @@ const wellKnownSymbolRead = (node: ts.Node): WellKnownSymbolName | undefined =>
     ? wellKnownSymbolNamed(node.name.text)
     : undefined;
 
+/** (#8591) Whether `node` declares resources, whose disposal calls the method it reads by `Symbol.dispose`. */
+const disposes = (node: ts.Node): boolean => ts.isVariableDeclarationList(node) && isUsingDeclarationList(node);
+
 /** Whether evaluating `node` makes a function value. */
 const makesFunction = (node: ts.Node): boolean =>
   mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
@@ -555,6 +572,7 @@ export function programObjects(
   const methodValues = new Set<string>();
   const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
+  let resizableBuffers = false;
   let globalObject = false;
   let argumentsObjects = false;
   let deletes = false;
@@ -605,6 +623,7 @@ export function programObjects(
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
     computedRead ||= computedReadKey(node) !== undefined;
+    resizableBuffers ||= namesLengthOption(node);
     argumentsObjects ||= materializesStableArguments(
       node,
       hasArgumentsFrame(node) && lane.codeStrictness?.(node) !== undefined,
@@ -622,6 +641,10 @@ export function programObjects(
       symbolKeys.add("unscopables");
     }
     iterates ||= iteratesValue(node);
+    if (disposes(node)) {
+      realmFamilies.add("symbol");
+      functions = true;
+    }
     iteratesString ||= iteratesStringAt(node, lane.stringTyped);
     const presenceKeys = conversionPresenceTest(node);
     if (presenceKeys !== undefined) {
@@ -785,10 +808,9 @@ export function programObjects(
   // read its @@iterator), needs String.prototype held, but makes no String object.
   if (iteratesString) realmFamilies.add("stringIterator");
   const mayHoldStringObjects = wrappers.has("String");
-  if (callsStringMethods || iteratesString) wrappers.add("String");
+  if (callsStringMethods || iteratesString) holdWrapper(wrappers, realmFamilies, "String");
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
-  if (readsNumberFormat) wrappers.add("Number");
-  if (callsStringMethods || iteratesString || readsNumberFormat) realmFamilies.add("wrapper");
+  if (readsNumberFormat) holdWrapper(wrappers, realmFamilies, "Number");
   const holdsIterators = iteratorKey || namesArrayIterationKind || holdsNamedIterators(realmFamilies, methodValues);
   if (namesIterableCollection) holdSetProtocol(realmFamilies, methodValues, memberNames);
   return {
@@ -806,6 +828,7 @@ export function programObjects(
     ...(holdsIterators ? { holdsIterators: true as const } : {}),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
+    ...(resizableBuffers ? { resizableBuffers: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
     ...(methodNames.rawJson() ? { rawJson: true as const } : {}),
     ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
@@ -828,6 +851,15 @@ export function programObjects(
     regexpUnbuiltMatchParts,
     onlyRegExpPatterns: readsRegExpPattern(methodNames.ofRegExp) && lane.onlyRegExpPatterns?.() === true,
   };
+}
+
+function holdWrapper(
+  wrappers: Set<PrimitiveObjectConstructor>,
+  realmFamilies: Set<RealmFamily>,
+  kind: PrimitiveObjectConstructor,
+): void {
+  wrappers.add(kind);
+  realmFamilies.add("wrapper");
 }
 
 const ASYNC_FUNCTION_FAMILIES = ["generator", "function", "promise", "asyncFunction"] as const;

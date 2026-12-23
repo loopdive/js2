@@ -50,9 +50,7 @@ const globalFunction = (name: string, length: number): UnlistedMembers => ({
 
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%Array%": [method("Array")(["fromAsync", 1, ["GetIterator", "Await"]])],
-  "%ArrayBuffer.prototype%": [method("ArrayBuffer.prototype")(["resize", 1, ["ToIndex", "HostResizeArrayBuffer"]])],
   "%AsyncIteratorPrototype%": [symbolMethod("AsyncIteratorPrototype")("asyncDispose", 0, ["GetMethod", "Call"])],
-
   "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
   // V8's additions, not the specification's: Node's and Deno's primordials copy them, and a missing key would be silent.
   "%Error%": [

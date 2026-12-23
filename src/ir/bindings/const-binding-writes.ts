@@ -15,7 +15,7 @@
 import { ts, forEachChild } from "../../ts-api.js";
 import { GLOBAL_CONSTANTS, isUndeclaredInFile } from "../../shared/ambient-intrinsics.js";
 import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
-import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isConstantDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { collectPatternBindingNames, functionBodyBinds, importedNames } from "../analysis/ast-scope.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
@@ -69,7 +69,7 @@ export function immutableBindingOf(id: ts.Identifier): ImmutableBinding | undefi
     if ((ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isForStatement(n)) && n.initializer) {
       const init = n.initializer;
       if (ts.isVariableDeclarationList(init) && !isVarDeclarationList(init) && declares(init)) {
-        return init.flags & ts.NodeFlags.Const ? "const" : undefined;
+        return isConstantDeclarationList(init) ? "const" : undefined;
       }
     }
     if (ts.isCatchClause(n) && n.variableDeclaration && binds(n.variableDeclaration.name)) return undefined;
@@ -116,7 +116,7 @@ export function writtenInTopLevelFunction(declaration: ts.VariableDeclaration): 
 
 function bindingScopeOf(declaration: ts.VariableDeclaration): ts.Node {
   const list = declaration.parent;
-  if (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) {
+  if (list.flags & ts.NodeFlags.BlockScoped) {
     return ts.isVariableStatement(list.parent) ? blockScopeOf(list.parent.parent) : list.parent;
   }
   let scope: ts.Node = list;
@@ -178,7 +178,7 @@ function collectBlockDeclarations(statements: readonly ts.Statement[]): Readonly
   for (const st of statements) {
     if (ts.isVariableStatement(st)) {
       if (isVarDeclarationList(st.declarationList)) continue;
-      const binding = st.declarationList.flags & ts.NodeFlags.Const ? "const" : "mutable";
+      const binding = isConstantDeclarationList(st.declarationList) ? "const" : "mutable";
       for (const d of st.declarationList.declarations) {
         for (const name of collectPatternBindingNames(d.name)) declare(name, binding);
       }

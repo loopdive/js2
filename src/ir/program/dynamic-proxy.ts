@@ -28,6 +28,7 @@ import {
 } from "./dynamic-object-statics.js";
 import { ordinarySetPrototype } from "./dynamic-set-prototype.js";
 import { VALUE, slotValue, writeSlot } from "./dynamic-index-loop.js";
+import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
 import {
   computedMemberAccess,
   type MemberAccessBuilders,
@@ -687,7 +688,7 @@ const preventExtensions: ObjectTrapMethods["preventExtensions"] = (b, instr) => 
       },
       result,
     ),
-  forward: (target) => (r) => [realmCall("js.object.prevent-extensions", [target], r)],
+  forward: (target) => preventExtensionsOf(b, target),
 });
 
 /**

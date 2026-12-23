@@ -670,7 +670,6 @@ export function programDynamicContracts(
           [...(literalCode.publishingEvalSources?.keys() ?? [])].some((file) =>
             file.statements.some(ts.isFunctionDeclaration),
           ))),
-    runsTopLevelCode: identity.moduleInitUnitIdBySourceFile.size > 0,
     topLevelThis,
     resolvesScriptVar: propertyVars?.resolves,
     lane: {
@@ -684,7 +683,9 @@ export function programDynamicContracts(
     },
   });
   const { held: objects, costs } = facts;
-  const { builtinCaller } = costs;
+  // (#8720) The realm's caller exists only where module-init installs it.
+  const builtinCaller =
+    costs.valueCallsReachBuiltins && startupSources.some((file) => identity.moduleInitUnitIdBySourceFile.has(file));
   const readBase =
     propertyReadBase && nativeDynamicLane(policy)
       ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }

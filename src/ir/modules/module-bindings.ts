@@ -1889,8 +1889,7 @@ function identifierIsWritten(node: ts.Identifier): boolean {
 
 function isVarModuleDeclaration(declaration: ts.VariableDeclaration): boolean {
   return (
-    ts.isVariableDeclarationList(declaration.parent) &&
-    (declaration.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0
+    ts.isVariableDeclarationList(declaration.parent) && (declaration.parent.flags & ts.NodeFlags.BlockScoped) === 0
   );
 }
 

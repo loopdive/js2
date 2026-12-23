@@ -21,7 +21,7 @@
 import { ts } from "../../ts-api.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
-import { isInWithBody } from "../../shared/var-declaration-lists.js";
+import { isConstantDeclarationList, isInWithBody } from "../../shared/var-declaration-lists.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
@@ -48,7 +48,7 @@ export function sourceDynamicLocals(
 ): SourceDynamicLocals {
   // The stores other than the declaration's own. A `const` has none that land (each throws).
   const laterStores = (declaration: ts.VariableDeclaration): readonly IdentifierWrite[] | undefined =>
-    ts.isIdentifier(declaration.name) && (declaration.parent.flags & ts.NodeFlags.Const) === 0
+    ts.isIdentifier(declaration.name) && !isConstantDeclarationList(declaration.parent as ts.VariableDeclarationList)
       ? preparedOtherWrites(checker, declaration.name)
       : [];
   const widens = solved((declaration: ts.VariableDeclaration): boolean => {

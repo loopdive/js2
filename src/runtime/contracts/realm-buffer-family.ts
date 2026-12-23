@@ -111,6 +111,9 @@ export type BufferTransferMethod = (typeof BUFFER_TRANSFER_METHODS)[number];
 export const BUFFER_TRANSFER_IDS: readonly string[] = BUFFER_TRANSFER_METHODS.map(
   (name) => `%ArrayBuffer.prototype.${name}%`,
 );
+/** (#8692) §25.1.6.5: a realm holds it only where the program names it. */
+export const BUFFER_RESIZE_METHOD = "resize";
+export const BUFFER_RESIZE_ID = `%ArrayBuffer.prototype.${BUFFER_RESIZE_METHOD}%`;
 export const BUFFER_TRANSFER_CONTRACTS = Object.freeze(["js.object.transfer-array-buffer"] as const);
 export type BufferTransferContract = (typeof BUFFER_TRANSFER_CONTRACTS)[number];
 
@@ -195,12 +198,30 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   ...UINT8_ARRAY_TEXT_CONTRACTS,
 ] as const);
 export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];
+/**
+ * (#8692) The contracts of a buffer whose length varies: AllocateArrayBuffer under a maximum length (NaN: a fixed
+ * length), the TypeError of an operation on a buffer of a fixed length, the resize, whether a view follows its
+ * buffer's length, and IsTypedArrayFixedLength. A realm serves those its program calls; the first gives every view of
+ * the realm its live window.
+ */
+export const RESIZABLE_BUFFER_CONTRACT = "js.object.create-resizable-array-buffer";
+/** The option that asks for such a buffer (§25.1.3.7), and the getter of its maximum. */
+export const MAX_BYTE_LENGTH_KEY = "maxByteLength";
+export const BUFFER_RESIZE_CONTRACTS = Object.freeze([
+  RESIZABLE_BUFFER_CONTRACT,
+  "js.object.require-resizable-array-buffer",
+  "js.object.resize-array-buffer",
+  "js.object.view-tracks-length",
+  "js.object.view-fixed-length",
+] as const);
+export type BufferResizeContract = (typeof BUFFER_RESIZE_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([
   ...BUFFER_CONTRACTS,
   ...BUFFER_BIGINT_CONTRACTS,
   ...TYPED_ARRAY_CONTRACTS,
   ...SHARED_BUFFER_CONTRACTS,
   ...BUFFER_TRANSFER_CONTRACTS,
+  ...BUFFER_RESIZE_CONTRACTS,
 ]);
 export type BufferFamilyContract = (typeof BUFFER_FAMILY_CONTRACTS)[number];
 
@@ -228,9 +249,9 @@ export const NAMED_BUFFER_ACCESSORS = Object.freeze({
 export type NamedBufferAccessor = (typeof NAMED_BUFFER_ACCESSORS)[BufferAccessorOwner][number];
 export const bufferGetterId = (owner: BufferAccessorOwner, name: string) => `%get ${owner}.prototype.${name}%`;
 /**
- * The members of each buffer prototype beyond the modelled ones: catalog data a realm holds no value of. (#7978)
- * `resize` is not among ArrayBuffer's: no buffer of the realm is resizable, so the property is absent, as the
- * feature test `ArrayBuffer.prototype.resize` reads it; (#8365) `grow` is not among SharedArrayBuffer's alike.
+ * The members of each buffer prototype beyond the modelled ones: catalog data a realm holds no value of. (#8365)
+ * `grow` is not among SharedArrayBuffer's: no shared buffer of the realm is growable, so the property is absent, as
+ * the feature test `SharedArrayBuffer.prototype.grow` reads it.
  */
 export const BUFFER_UNMODELLED: Readonly<Record<BufferAccessorOwner, readonly string[]>> = {
   SharedArrayBuffer: ["growable", "maxByteLength"],

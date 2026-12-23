@@ -452,13 +452,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",
-      // (#8571) the getters of a buffer's state, and the transfers
+      // (#8571) the getters of a buffer's state, and the transfers, (#8692) and resize
       "%get ArrayBuffer.prototype.detached%",
       "%get ArrayBuffer.prototype.maxByteLength%",
       "%get ArrayBuffer.prototype.resizable%",
       "%ArrayBuffer.prototype.slice%",
       "%ArrayBuffer.prototype.transfer%",
       "%ArrayBuffer.prototype.transferToFixedLength%",
+      "%ArrayBuffer.prototype.resize%",
       "%ArrayBuffer.isView%",
       "%DataView%",
       "%get DataView.prototype.buffer%",
