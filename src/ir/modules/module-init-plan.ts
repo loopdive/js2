@@ -98,6 +98,8 @@ export interface BuildIrModuleInitPlanInput {
   /** (#8718) `IrModuleInitPlan.globalKeys` and `readsUnstoredGlobalKey`; absent: none. */
   readonly globalKeys?: readonly DeclaredGlobalKey[];
   readonly readsUnstoredGlobalKey?: boolean;
+  /** (#8862) `IrModuleInitPlan.storesUndefined`. */
+  readonly storesUndefined?: boolean;
   /** (#7672, #8373) The `var` names a property the global object has before the Script runs, so it binds nothing. */
   readonly repeatsGlobal?: (declaration: ts.Node) => boolean;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
@@ -348,13 +350,11 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
           statementBindingIds.push(globalBindingId);
         } else if (!identifier && scriptVarModel !== "with-for-in-of-heads") {
           // (#7953) The Prepared producer's IR binds each leaf's own global (`nestedVarBindings`).
-          const { start, end } = sourceRange(declaration, sourceFile);
           gaps.push(
             frozen({
               code: "destructuring-binding-abi" as const,
               detail: `top-level binding pattern ${names.join(", ")} has no one-to-one Program ABI slot`,
-              start,
-              end,
+              ...sourceRange(declaration, sourceFile),
             }),
           );
         }
@@ -550,8 +550,14 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
 
   collectLiveSeeds(input, liveSeeds);
   // A bare "let undefined;" throws even though it has no initializer to evaluate.
-  const restrictedGlobalConflict = input.scriptEntry && restrictedGlobalLexicalName(sourceFile) ? true : undefined;
-  const executable = hasStartupWork({ liveSeeds, evaluations, restrictedGlobalConflict });
+  const restrictedGlobalConflict = input.scriptEntry && restrictedGlobalLexicalName(sourceFile) !== undefined;
+  const work = {
+    liveSeeds: Object.freeze(liveSeeds),
+    evaluations: Object.freeze(evaluations),
+    ...(restrictedGlobalConflict ? { restrictedGlobalConflict: true as const } : {}),
+    ...(input.storesUndefined ? { storesUndefined: true as const } : {}),
+  };
+  const executable = hasStartupWork(work);
   const unitId = identityContext.moduleInitUnitIdBySourceFile.get(sourceFile) ?? null;
   if (executable && unitId === null) {
     gaps.push(
@@ -567,10 +573,8 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     sourceId,
     unitId,
     executable,
-    ...(restrictedGlobalConflict ? { restrictedGlobalConflict: true as const } : {}),
     bindings: Object.freeze(bindings),
-    liveSeeds: Object.freeze(liveSeeds),
-    evaluations: Object.freeze(evaluations),
+    ...work,
     exports: Object.freeze(exports),
     invocation: invocationPolicy(executable, input.target, input.deferTopLevelInit, input.called === true),
     gaps: Object.freeze(gaps),
