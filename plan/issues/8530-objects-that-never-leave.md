@@ -58,8 +58,11 @@ Target structure:
 
 - `src/ir/analysis/operand-fates.ts`: one table, what an instruction does with each operand. A kind without a row lets go of
   its operands. `ownership.ts` and `escape.ts` both ask it and lose their own switches and walkers.
-- `src/ir/passes/scalar-records.ts`: the one pass that uses the proof for JavaScript literals. It lists the uses that need
-  no object (read or write of a field the literal defines, a question about the kind); any other use keeps the object.
+- `src/ir/passes/scalar-records.ts`: the pass for JavaScript literals, with a proof of its own. It lists the uses that need no
+  object (read or write of a field the literal defines, a question about the kind); any other use keeps the object. The
+  analysis cannot answer for it: to the analysis every realm call lets go of its operands.
+- `src/ir/core/node-questions.ts`: two questions several passes ask (the intrinsic a call names, whether a function
+  suspends), each written out more than once before.
 - `program-middleend-ir.ts` runs it after inlining, before the choice of the backend.
 
 Quality criterion: one table instead of two switches, fewer lines in the two analyses than before, no backend knowledge.
@@ -77,11 +80,17 @@ Optimized standalone module, 300,000 passes, Node 22.24, container with 4 cores,
 | a literal inside a literal | 49.7 ms | 8.0 ms |
 | the literal comes from a function that is not inlined | 32.5 ms | 31.8 ms |
 
+- A list of 800 object literals, none of which can go: 5.7 s to compile before, 5.6 s after. The first version of the pass
+  looked through the rest of the function for each literal and took 9.9 s; the review found it.
 - Acorn: the standalone module is byte-identical, compile time unchanged (46.8 s and 46.5 s of processor time).
-- Random programs, standalone against Node: 3,400 comparisons, no difference.
-- Each way out has a row in `tests/issue-8530-local-records.test.ts` or `tests/ir/escape-analysis.test.ts`.
+- Random programs, standalone against Node: 3,400 comparisons, no difference. The generator is not in the repository.
+- The ways out have rows in `tests/issue-8530-local-records.test.ts` or `tests/ir/escape-analysis.test.ts`.
+
+The corrected analysis itself still has no user that changes the output. Its first will be #8531 or facts about parameters:
+a function that adds up a proven number array takes 0.47 ms for 100,000 elements, and 97 ms when a helper does the adding,
+because an array that is passed on stays a realm array (#8369; optimized standalone, best of 5, same container).
 
 Not covered: arrays, a literal that passes a merge or a variable that holds different objects, a literal made by a function
 that is not inlined, and summaries of what a called function does with its parameters. The summaries come with #8531 if
-that needs them. On linear memory the Prepared path takes object literals only once the backend PR 8524 is on main; the
-pass runs for it then without a change.
+that needs them. On linear memory the Prepared path takes object literals only once the backend PR 8524 is on main; there the pass
+is not tested yet.

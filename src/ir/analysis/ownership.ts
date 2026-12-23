@@ -33,7 +33,6 @@
 
 import type { AllocSiteRegistry } from "./alloc-registry.js";
 import { ALLOC_NAMESPACES } from "./alloc-registry.js";
-import { allocationEvidenceRule, allocationEvidenceOperand } from "./allocation-evidence/effect-rules.js";
 import {
   forEachInstrDeep,
   forEachNestedBuffer,
@@ -248,25 +247,9 @@ function applyInstrEffect(
   if (instr.result !== null && aliasDerived.has(instr.result) && !state.has(instr.result)) {
     state.set(instr.result, { ownership: "owned", access: AccessSet.empty() });
   }
-  switch (instr.kind) {
-    case "vec.get":
-    case "vec.len":
-    case "vec.set": {
-      const rule = allocationEvidenceRule(instr);
-      if (rule.kind !== "effects") throw new Error("allocation rule mismatch: ownership vector effect");
-      for (let index = 0; index < rule.ownership.length; index++) {
-        const event = rule.ownership[index]!;
-        const value = allocationEvidenceOperand(instr, event.operand);
-        if (event.op === "escape") markEscaped(state, value, allocOf);
-        else touch(state, value, allocOf, null, event.op);
-      }
-      break;
-    }
-    default:
-      for (const { value, fate } of operandUses(instr)) {
-        if (fate === "read" || fate === "write" || fate === "identity") touch(state, value, allocOf, null, fate);
-        else if (fate !== "carried") markEscaped(state, value, allocOf); // what carries it is an alias (collectAliases)
-      }
+  for (const { value, fate } of operandUses(instr)) {
+    if (fate === "read" || fate === "write" || fate === "identity") touch(state, value, allocOf, null, fate);
+    else if (fate !== "carried") markEscaped(state, value, allocOf); // what carries it is an alias (collectAliases)
   }
   // A nested instruction names the values of the whole function, so it shares the state.
   forEachNestedBuffer(instr, (buffer) => {

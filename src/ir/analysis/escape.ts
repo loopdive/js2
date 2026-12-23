@@ -27,7 +27,6 @@
 
 import type { AllocSiteRegistry } from "./alloc-registry.js";
 import { ALLOC_NAMESPACES } from "./alloc-registry.js";
-import { allocationEvidenceRule } from "./allocation-evidence/effect-rules.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr, type IrTerminator, type IrValueId } from "../core/nodes.js";
 import { operandUses } from "./operand-fates.js";
 import { analyzeOwnership, collectAllocs, type OwnershipResult } from "./ownership.js";
@@ -113,19 +112,8 @@ export function analyzeEscape(
 
   // Attribute escape edges by walking every instr + terminator.
   const visitInstr = (instr: IrInstr): void => {
-    switch (instr.kind) {
-      case "vec.get":
-      case "vec.len":
-      case "vec.set": {
-        const rule = allocationEvidenceRule(instr);
-        if (rule.kind !== "effects" || rule.directEscape.length !== 0)
-          throw new Error("allocation rule mismatch: vector direct escape");
-        break;
-      }
-      default:
-        for (const { value, fate } of operandUses(instr)) {
-          if (fate === "stored" || fate === "captured" || fate === "returned" || fate === "opaque") raise(value, fate);
-        }
+    for (const { value, fate } of operandUses(instr)) {
+      if (fate === "stored" || fate === "captured" || fate === "returned" || fate === "opaque") raise(value, fate);
     }
   };
 

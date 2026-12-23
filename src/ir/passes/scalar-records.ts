@@ -8,11 +8,10 @@
  * field the literal defines finds an own data property, so no prototype and no getter is asked.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { calledIntrinsic, suspendsFunction } from "../core/node-questions.js";
 import {
   collectTerminatorUses,
-  collectUses,
   directUses,
-  forEachInstrDeep,
   forEachNestedBuffer,
   mapNestedBuffers,
   type IrFunction,
@@ -33,32 +32,43 @@ const KIND_QUESTIONS: ReadonlySet<string> = new Set([
 ]);
 
 interface RecordLiteral {
-  /** The object and its plain copies. */
-  readonly holders: Set<IrValueId>;
-  readonly creation: IrInstr;
+  /** The object and its plain copies, with the instruction that makes each. */
+  readonly holders: ReadonlyMap<IrValueId, IrInstr>;
   /** Each definition of the literal, with the key it defines. */
   readonly definitions: ReadonlyMap<IrInstr, string>;
+  /** Everything else that is done with a holder. */
+  readonly uses: readonly IrInstr[];
 }
 
-type RecordUse = { readonly kind: "copy" | "question" } | { readonly kind: "read" | "write"; readonly key: string };
+type RecordAccess = { readonly kind: "read" | "write"; readonly key: string };
+type RecordUse = RecordAccess | { readonly kind: "question" };
 
 class FunctionFacts {
   readonly definitionOf = new Map<IrValueId, IrInstr>();
   readonly usersOf = new Map<IrValueId, IrInstr[]>();
   readonly leaving = new Set<IrValueId>();
+  readonly creations: IrInstr[] = [];
+  /** Where an instruction stands: its buffer, and its number in program order. */
+  readonly placeOf = new Map<IrInstr, { readonly buffer: readonly IrInstr[]; readonly order: number }>();
 
   constructor(fn: IrFunction) {
     for (const block of fn.blocks) {
-      for (const root of block.instrs)
-        forEachInstrDeep(root, (instr) => {
-          if (instr.result !== null) this.definitionOf.set(instr.result, instr);
-          for (const value of new Set(directUses(instr))) {
-            const users = this.usersOf.get(value);
-            if (users) users.push(instr);
-            else this.usersOf.set(value, [instr]);
-          }
-        });
+      this.read(block.instrs);
       for (const value of collectTerminatorUses(block)) this.leaving.add(value);
+    }
+  }
+
+  private read(buffer: readonly IrInstr[]): void {
+    for (const instr of buffer) {
+      this.placeOf.set(instr, { buffer, order: this.placeOf.size });
+      if (instr.result !== null) this.definitionOf.set(instr.result, instr);
+      if (calledIntrinsic(instr) === "js.object.create-default") this.creations.push(instr);
+      for (const value of new Set(directUses(instr))) {
+        const users = this.usersOf.get(value);
+        if (users) users.push(instr);
+        else this.usersOf.set(value, [instr]);
+      }
+      forEachNestedBuffer(instr, (nested) => this.read(nested));
     }
   }
 
@@ -76,35 +86,33 @@ class FunctionFacts {
   }
 }
 
-function realmFeature(instr: IrInstr): string | undefined {
-  return instr.kind === "call" && instr.target.binding.kind === "intrinsic" ? instr.target.binding.symbol : undefined;
-}
-
-/** The literal created at `start`: the definitions that follow before anything else sees the object. */
-function readLiteral(buffer: readonly IrInstr[], start: number, facts: FunctionFacts): RecordLiteral {
-  const creation = buffer[start]!;
-  const holders = new Set([creation.result!]);
-  const definitions = new Map<IrInstr, string>();
-  for (const instr of buffer.slice(start + 1)) {
-    if (!collectUses(instr, { deep: true }).some((value) => holders.has(value))) continue;
-    if (instr.kind === "coerce.to_externref" && instr.result !== null) {
-      holders.add(instr.result);
-      continue;
+/** The literal `creation` starts: its fields are the definitions that precede every other use of the object. */
+function readLiteral(creation: IrInstr, facts: FunctionFacts): RecordLiteral {
+  const holders = new Map([[creation.result!, creation]]);
+  const uses: IrInstr[] = [];
+  // The map grows while it is walked: a copy is a holder, too.
+  for (const holder of holders.keys())
+    for (const user of facts.usersOf.get(holder) ?? []) {
+      if (user.kind === "coerce.to_externref") holders.set(user.result!, user);
+      else uses.push(user);
     }
-    if (realmFeature(instr) !== "js.object.define-data") break;
+  uses.sort((left, right) => facts.placeOf.get(left)!.order - facts.placeOf.get(right)!.order);
+  const { buffer } = facts.placeOf.get(creation)!;
+  const definitions = new Map<IrInstr, string>();
+  for (const instr of uses) {
+    if (facts.placeOf.get(instr)!.buffer !== buffer || calledIntrinsic(instr) !== "js.object.define-data") break;
     const [target, key, value, word] = (instr as IrInstrCall).args as [IrValueId, IrValueId, IrValueId, IrValueId];
     const name = facts.stringOf(key);
     if (name === undefined || !holders.has(target) || holders.has(value) || !facts.isFullDataWord(word)) break;
     definitions.set(instr, name);
   }
-  return { holders, creation, definitions };
+  return { holders, definitions, uses: uses.filter((instr) => !definitions.has(instr)) };
 }
 
-function recordUse(instr: IrInstr, holders: ReadonlySet<IrValueId>, facts: FunctionFacts): RecordUse | undefined {
-  if (instr.kind === "coerce.to_externref") return { kind: "copy" };
+function recordUse(instr: IrInstr, holders: RecordLiteral["holders"], facts: FunctionFacts): RecordUse | undefined {
   if (instr.kind === "unary" && instr.op === "ref.is_null") return { kind: "question" };
   if (instr.kind === "intrinsic") return KIND_QUESTIONS.has(instr.id) ? { kind: "question" } : undefined;
-  const feature = realmFeature(instr);
+  const feature = calledIntrinsic(instr);
   if (feature !== "js.object.get" && feature !== "js.object.set") return undefined;
   const [target, name, ...rest] = (instr as IrInstrCall).args as [IrValueId, IrValueId, ...IrValueId[]];
   const receiver = rest.pop()!;
@@ -116,18 +124,13 @@ function recordUse(instr: IrInstr, holders: ReadonlySet<IrValueId>, facts: Funct
 
 /** Every use of the literal outside its own definitions, or `undefined` if one of them needs the object. */
 function replaceableUses(literal: RecordLiteral, facts: FunctionFacts): Map<IrInstr, RecordUse> | undefined {
+  for (const holder of literal.holders.keys()) if (facts.leaving.has(holder)) return undefined;
   const uses = new Map<IrInstr, RecordUse>();
   const keys = new Set(literal.definitions.values());
-  // The set grows while it is walked: a copy is a holder, too.
-  for (const holder of literal.holders) {
-    if (facts.leaving.has(holder)) return undefined;
-    for (const user of facts.usersOf.get(holder) ?? []) {
-      if (literal.definitions.has(user)) continue;
-      const use = recordUse(user, literal.holders, facts);
-      if (!use || ("key" in use && !keys.has(use.key))) return undefined;
-      if (use.kind === "copy") literal.holders.add(user.result!);
-      uses.set(user, use);
-    }
+  for (const user of literal.uses) {
+    const use = recordUse(user, literal.holders, facts);
+    if (!use || (use.kind !== "question" && !keys.has(use.key))) return undefined;
+    uses.set(user, use);
   }
   return uses;
 }
@@ -146,7 +149,7 @@ class RecordRewrite {
     const written = new Set([...uses.values()].flatMap((use) => (use.kind === "write" ? [use.key] : [])));
     const slotOf = new Map([...written].map((key) => [key, this.newSlot(key)]));
     const fieldValue = new Map<string, IrValueId>();
-    this.replacement.set(literal.creation, []);
+    for (const maker of literal.holders.values()) this.replacement.set(maker, []);
     for (const [definition, key] of literal.definitions) {
       const value = (definition as IrInstrCall).args[2]!;
       fieldValue.set(key, value);
@@ -154,15 +157,14 @@ class RecordRewrite {
       this.replacement.set(definition, slotIndex === undefined ? [] : [slotWrite(slotIndex, value)]);
     }
     for (const [instr, use] of uses) {
-      if (use.kind === "copy") this.replacement.set(instr, []);
-      else if (use.kind === "question") this.replacement.set(instr, [bitConst(instr, 0)]);
+      if (use.kind === "question") this.replacement.set(instr, [bitConst(instr, 0)]);
       else this.replaceAccess(instr as IrInstrCall, use, slotOf.get(use.key), fieldValue);
     }
   }
 
   private replaceAccess(
     instr: IrInstrCall,
-    use: { readonly kind: "read" | "write"; readonly key: string },
+    use: RecordAccess,
     slotIndex: number | undefined,
     fieldValue: ReadonlyMap<string, IrValueId>,
   ): void {
@@ -218,36 +220,18 @@ function applyRewrite(fn: IrFunction, rewrite: RecordRewrite): IrFunction {
   };
 }
 
-function creations(fn: IrFunction): { buffer: readonly IrInstr[]; index: number }[] {
-  const found: { buffer: readonly IrInstr[]; index: number }[] = [];
-  const visit = (buffer: readonly IrInstr[]): void =>
-    buffer.forEach((instr, index) => {
-      if (realmFeature(instr) === "js.object.create-default") found.push({ buffer, index });
-      forEachNestedBuffer(instr, visit);
-    });
-  for (const block of fn.blocks) visit(block.instrs);
-  return found;
-}
-
-/** Locals of a function that suspends live in its frame, so a literal stays an object there. */
-function suspends(fn: IrFunction): boolean {
-  return fn.asyncPlan !== undefined || (fn.funcKind !== undefined && fn.funcKind !== "regular");
-}
-
 export function scalarizeRecords(fn: IrFunction): IrFunction {
-  if (suspends(fn)) return fn;
-  let current = fn;
+  if (suspendsFunction(fn)) return fn;
   // A literal in a field of another one is free of it once the outer one is gone.
-  for (let found = creations(current); found.length > 0; found = creations(current)) {
+  for (let current = fn; ; ) {
     const facts = new FunctionFacts(current);
     const rewrite = new RecordRewrite(current.slots ?? []);
-    for (const { buffer, index } of found) {
-      const literal = readLiteral(buffer, index, facts);
+    for (const creation of facts.creations) {
+      const literal = readLiteral(creation, facts);
       const uses = replaceableUses(literal, facts);
       if (uses) rewrite.replace(literal, uses);
     }
     if (rewrite.replacement.size === 0) return current;
     current = applyRewrite(current, rewrite);
   }
-  return current;
 }

@@ -140,6 +140,12 @@ describe("#8530 a literal whose every use is known", () => {
         return seen;
       },
     ],
+    [
+      "compared",
+      (b, o, v) => {
+        return b.emitCoerceToExternref(b.emitIntrinsic("js.value.strict_eq", [o, v]));
+      },
+    ],
     ["one arm of a selection", (b, o, v) => b.emitSelect(b.emitRefIsNull(v), o, v, EXTERNREF)],
   ])("the object stays when it is %s", (_, use) => {
     const fn = withLiteral(use);

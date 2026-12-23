@@ -128,7 +128,7 @@ function thrown(run: () => void): Error {
 }
 
 describe("issue-6920 canonical allocation rule regressions", () => {
-  it("AR01 vector stores retain ownership escape and opaque backstop", () => {
+  it("AR01 vector stores retain ownership escape and are classified as stored", () => {
     const local = opaqueStore(false),
       stored = opaqueStore(true);
     const before = observe(local);
@@ -141,7 +141,7 @@ describe("issue-6920 canonical allocation rule regressions", () => {
     expect(result.ownership.ownershipOf(stored.inner)).toBe("escaped");
     expect(result.ownership.accessOf(stored.inner).toArray()).toEqual(["escape"]);
     expect(result.ownership.accessOf(stored.array).toArray()).toEqual(["write"]);
-    expect(result.escape.of(stored.inner)).toEqual({ classification: "opaque", stackAllocatable: false });
+    expect(result.escape.of(stored.inner)).toEqual({ classification: "stored", stackAllocatable: false });
     const store = stored.fn.blocks[0]!.instrs.find((i) => i.kind === "vec.set")!;
     expect(allocationEvidenceEffect(store)).toEqual({
       kind: "effects",

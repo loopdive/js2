@@ -6,6 +6,7 @@
  */
 import { directUses, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { allocationEvidenceOperand, allocationEvidenceRule } from "./allocation-evidence/effect-rules.js";
 
 /**
  * - `read` / `write`: the instruction looks at the object or changes a field of it, and keeps no reference;
@@ -28,6 +29,16 @@ function carriesReference(type: IrType | null): boolean {
   return type !== null && !(type.kind === "val" && NUMERIC_CARRIERS.has(type.val.kind));
 }
 
+/** The allocation evidence (#6920) authenticates the effects of a vector access, so its rule is the row here, too. */
+function vectorUses(instr: IrInstr): readonly OperandUse[] {
+  const rule = allocationEvidenceRule(instr);
+  if (rule.kind !== "effects") throw new Error("allocation rule mismatch: vector effect");
+  return rule.ownership.map(({ operand, op }) => ({
+    value: allocationEvidenceOperand(instr, operand),
+    fate: op === "escape" ? "stored" : op,
+  }));
+}
+
 /** What `instr` does with the values it uses at its own level. */
 export function operandUses(instr: IrInstr): readonly OperandUse[] {
   const all = (fate: OperandFate): OperandUse[] => directUses(instr).map((value) => ({ value, fate }));
@@ -38,8 +49,6 @@ export function operandUses(instr: IrInstr): readonly OperandUse[] {
     case "class.instanceof":
     case "refcell.get":
     case "closure.cap":
-    case "vec.len":
-    case "vec.get":
     case "forof.vec":
     case "string.len":
     case "string.eq":
@@ -58,8 +67,10 @@ export function operandUses(instr: IrInstr): readonly OperandUse[] {
       return instr.op === "i32.eq" || instr.op === "i32.ne" ? all("identity") : [];
     case "dyn.eq": // a loose comparison converts, which runs the program's code
       return all(instr.loose ? "opaque" : "identity");
-    case "unary":
     case "intrinsic":
+      if (instr.id === "js.value.strict_eq") return all("identity");
+      return all(carriesReference(instr.resultType) ? "carried" : "read");
+    case "unary":
     case "box":
     case "unbox":
     case "coerce.to_externref":
@@ -93,6 +104,10 @@ export function operandUses(instr: IrInstr): readonly OperandUse[] {
         { value: instr.cell, fate: "write" },
         { value: instr.value, fate: "stored" },
       ];
+    case "vec.get":
+    case "vec.len":
+    case "vec.set":
+      return vectorUses(instr);
     case "vec.set_length":
       return [
         { value: instr.vec, fate: "write" },
