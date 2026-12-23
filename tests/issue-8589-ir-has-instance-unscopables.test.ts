@@ -42,7 +42,9 @@ out += h.call(F, 2);`,
         `var out = "" + Object.keys({ a: 1 }).length;
 var proxy = new Proxy({ cause: "p" }, {});
 out += proxy.cause;
-try { throw new EvalError("b"); } catch (x) { out += x.message + (x instanceof EvalError) + (x instanceof TypeError); }`,
+try { throw new EvalError("b"); } catch (x) { out += x.message + (x instanceof EvalError) + (x instanceof TypeError); }
+function Made() {}
+out += new Made() instanceof Made;`,
         true,
         runnerOptions(),
       ),
