@@ -57,6 +57,16 @@ describe("#8844: an import() evaluates its module", () => {
     });
   });
 
+  it("that startup reached already, though it has nothing to run", async () => {
+    await modulesPrintAsNode({
+      "f.mjs": `export function f() { return "f"; }`,
+      "g.mjs": `export {};`,
+      "entry.mjs": `import { f } from "./f.mjs"; import "./g.mjs"; console.log(f());
+        import("./f.mjs").then((ns) => { console.log(ns.f(), ns.f === f); return import("./g.mjs"); })
+          .then((ns) => { console.log(Object.keys(ns).length); });`,
+    });
+  });
+
   it("that imports modules at run time too", async () => {
     await modulesPrintAsNode({
       "c.mjs": `console.log("c"); export const last = 3;`,
@@ -98,6 +108,33 @@ describe("#8844: an import() that fails", () => {
       "entry.mjs": `console.log("runs");
         import("./missing.mjs").then(() => { console.log("never"); }, (error) => { console.log(error instanceof Error); });`,
     });
+  });
+
+  it("rejects with a SyntaxError for a module that declares a name twice or does not link, and for what imports one", async () => {
+    const names = ["dup", "ambiguous", "circle", "missing", "above", "default"];
+    await modulesPrintAsNode({
+      "dup.mjs": `console.log("never"); var twice; function twice() {}`,
+      "one.mjs": `console.log("one"); export var x = 1; export { x as \\u03bc };`,
+      "two.mjs": `console.log("two"); export var x = 2;`,
+      "star.mjs": `export * from "./one.mjs"; export * from "./two.mjs";`,
+      "ambiguous.mjs": `export { x } from "./star.mjs";`,
+      "circle.mjs": `export { x } from "./circle2.mjs";`,
+      "circle2.mjs": `export { x } from "./circle.mjs";`,
+      "missing.mjs": `import { nope } from "./one.mjs"; console.log("never");`,
+      "above.mjs": `import "./missing.mjs"; console.log("never");`,
+      "default.mjs": `import d from "./one.mjs"; console.log("never");`,
+      "entry.mjs": `const told = (name) => (error) => { console.log(name, error.name, error instanceof SyntaxError); };
+        const never = () => { console.log("never"); };
+        ${names.map((name) => `import("./${name}.mjs").then(never, told("${name}"))`).join(".then(() => ")}${")".repeat(names.length - 1)}
+          .then(() => import("./star.mjs")).then((ns) => { console.log(Object.keys(ns).length); });`,
+    });
+  });
+
+  it("refuses the program for such a module that its entry imports", async () => {
+    const files = { "a.mjs": `export {};`, "b.mjs": `import { nope } from "./a.mjs";` };
+    expect(await modulesRefusal({ ...files, "entry.mjs": `import "./b.mjs"; import("./b.mjs");` })).toContain(
+      "import of nope resolves to no binding (missing)",
+    );
   });
 
   it("leaves the jobs of a module that throws at startup to run", async () => {

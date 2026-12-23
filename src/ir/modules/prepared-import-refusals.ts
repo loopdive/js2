@@ -229,7 +229,8 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     }
   };
   for (const [call, targets] of input.dynamicImports.targets)
-    for (const { module } of targets) {
+    for (const { module, error } of targets) {
+      if (error !== undefined) continue;
       const unloadable = unloadableModule(input, call, module);
       if (unloadable !== undefined) refuse(input, call, unloadable);
       if (ts.isExternalModule(module)) readsNamespace(call, module);

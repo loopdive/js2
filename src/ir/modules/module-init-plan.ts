@@ -85,9 +85,12 @@ export interface BuildIrModuleInitPlanInput {
   readonly declarationValues?: readonly ValueDeclaration[];
   /** (#7829) The program's carrier-export projection (`exportsAsValue`); absent: none. */
   readonly carrierExports?: CarrierExportProgram;
-  /** (#7363) The source holds a literal eval's text: its call site runs it, not startup (`literal-dynamic-code.ts`). */
+  /**
+   * A call site runs the init, not startup: (#7363) the source holds a literal eval's text (`literal-dynamic-code.ts`),
+   * or (#8844) only an `import()` reaches the module.
+   */
   readonly called?: boolean;
-  /** (#8844) Only an `import()` evaluates the module: its init is called, and has work whatever its statements. */
+  /** (#8844) An `import()` may evaluate the module: its init has work whatever its statements. */
   readonly evaluatedByImport?: true;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptEntry?: boolean;
@@ -174,11 +177,11 @@ function hasDefaultModifier(node: ts.Node): boolean {
 
 function invocationPolicy(
   executable: boolean,
-  { target, deferTopLevelInit, called, evaluatedByImport }: BuildIrModuleInitPlanInput,
+  { target, deferTopLevelInit, called }: BuildIrModuleInitPlanInput,
 ): IrModuleInitInvocationPolicy {
   const kind: IrModuleInitInvocationKind = !executable
     ? "none"
-    : called || evaluatedByImport
+    : called
       ? "called"
       : target === "wasi"
         ? "wasi-start-export"

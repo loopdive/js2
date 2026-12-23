@@ -20,18 +20,24 @@ import { programModuleOf } from "./module-export-resolution.js";
 export interface DynamicImportTarget {
   readonly specifier: string;
   readonly module: ts.SourceFile;
+  /** Why loading the module rejects with a SyntaxError: it is no source of the program. */
+  readonly error?: string;
 }
 
-const isLoadable = ({ module }: DynamicImportTarget): boolean => ts.isExternalModule(module);
+/** The modules an `import()` names that do not link, and what is wrong with each (`compiler/linked-program.ts`). */
+export type UnlinkedModules = ReadonlyMap<ts.SourceFile, string>;
+
+const isLoadable = ({ module, error }: DynamicImportTarget): boolean =>
+  error === undefined && ts.isExternalModule(module);
 
 export interface DynamicImports {
   /** What each `import()` of the program may load: a literal specifier's one module, or none. */
   readonly targets: ReadonlyMap<ts.CallExpression, readonly DynamicImportTarget[]>;
   /** The modules some `import()` may load: each one's namespace is read as an object. */
   readonly loaded: ReadonlySet<ts.SourceFile>;
-  /** The modules an `import()` evaluates, those that only such modules import among them. */
+  /** The modules startup does not evaluate: only an `import()` reaches them, or nothing does. */
   readonly deferred: ReadonlySet<ts.SourceFile>;
-  /** The modules with one guarded evaluation (`module-evaluation.ts`): `loaded` and all that those import. */
+  /** The modules with one guarded evaluation (`module-evaluation.ts`): `loaded`, all that those import, and `deferred`. */
   readonly evaluated: ReadonlySet<ts.SourceFile>;
   /** The other modules `module` imports, in the order it requests them (§16.2.1.6.1.3 step 11). */
   readonly requested: (module: ts.SourceFile) => readonly ts.SourceFile[];
@@ -80,6 +86,7 @@ interface DynamicImportProgram {
   readonly inventoryOptions?: {
     readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
   };
+  readonly unlinkedModules?: UnlinkedModules;
 }
 
 export function programDynamicImports({
@@ -87,11 +94,13 @@ export function programDynamicImports({
   sourceFiles,
   entrySource,
   inventoryOptions,
+  unlinkedModules = new Map(),
 }: DynamicImportProgram): DynamicImports {
   const calls = sourceFiles.flatMap(importCalls);
   if (calls.length === 0) return NO_DYNAMIC_IMPORTS;
-  const checked = programModuleOf(checker, sourceFiles);
-  const byName = new Map(sourceFiles.map((source) => [normalizeMultiFileName(source.fileName), source]));
+  const modules = [...sourceFiles, ...unlinkedModules.keys()];
+  const checked = programModuleOf(checker, modules);
+  const byName = new Map(modules.map((source) => [normalizeMultiFileName(source.fileName), source]));
   const bareNames = buildBareSpecifierLookup(byName);
   /** The module of a specifier: the checker's, or for one without an import or export, which it knows as no module, by name. */
   const moduleOf = (specifier: ts.StringLiteralLike): ts.SourceFile | undefined => {
@@ -102,13 +111,13 @@ export function programDynamicImports({
     const specifier = call.arguments[0];
     if (specifier && ts.isStringLiteralLike(specifier)) {
       const module = moduleOf(specifier);
-      return module ? [{ specifier: specifier.text, module }] : [];
+      return module ? [{ specifier: specifier.text, module, error: unlinkedModules.get(module) }] : [];
     }
     const names = new Map<string, ts.SourceFile>();
-    for (const module of sourceFiles)
+    for (const module of modules)
       for (const name of relativeSpecifiers(call.getSourceFile(), module))
         if (!names.has(name)) names.set(name, module);
-    return [...names].map(([specifier, module]) => ({ specifier, module }));
+    return [...names].map(([specifier, module]) => ({ specifier, module, error: unlinkedModules.get(module) }));
   };
   const targets = new Map(calls.map((call) => [call, targetsOf(call)]));
   const importsOf = (module: ts.SourceFile): ReadonlySet<ts.SourceFile> => {
@@ -137,13 +146,13 @@ export function programDynamicImports({
       .filter(isLoadable)
       .map((row) => row.module),
   );
-  const evaluated = reached(loaded);
   const eager = reached([entrySource]);
+  const deferred = new Set(sourceFiles.filter((module) => ts.isExternalModule(module) && !eager.has(module)));
   return {
     targets,
     loaded,
-    evaluated,
-    deferred: new Set([...evaluated].filter((module) => !eager.has(module))),
+    evaluated: reached([...loaded, ...deferred]),
+    deferred,
     requested: (module) => [...importsOf(module)].filter((other) => other !== module),
   };
 }

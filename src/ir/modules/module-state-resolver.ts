@@ -7,7 +7,7 @@ import type { IrFromAstResolver } from "../from-ast.js";
 import type { IrFuncRef } from "../nodes.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { LoadedModule } from "./dynamic-import-lowering.js";
-import type { DynamicImports } from "./dynamic-imports.js";
+import type { DynamicImports, DynamicImportTarget } from "./dynamic-imports.js";
 import { importMetaDeclaration } from "./module-state-homes.js";
 
 /** The slice of the Prepared lowering plan (`SourceUnitLowering`) the answers read. */
@@ -32,9 +32,10 @@ export function moduleStateResolver<G>(
     const unitId = identity.moduleInitUnitIdBySourceFile.get(module);
     return unitId && irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName });
   };
-  const loads = (module: ts.SourceFile): LoadedModule => {
+  const loads = ({ module, error }: DynamicImportTarget): LoadedModule => {
+    if (error !== undefined) return { throws: "%SyntaxError%", message: error };
     const [init, namespace] = [initOf(module), homeOf(module)];
-    return init && namespace ? { init, namespace } : { refusal: "it is compiled as a Script" };
+    return init && namespace ? { init, namespace } : { throws: "%Error%", message: "it is compiled as a Script" };
   };
   return {
     moduleEvaluation: () => {
@@ -48,7 +49,7 @@ export function moduleStateResolver<G>(
       return (
         targets && {
           literal: specifier !== undefined && ts.isStringLiteralLike(specifier),
-          targets: targets.map(({ specifier, module }) => ({ specifier, loads: loads(module) })),
+          targets: targets.map((target) => ({ specifier: target.specifier, loads: loads(target) })),
         }
       );
     },

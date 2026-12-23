@@ -1162,7 +1162,7 @@ function runPipeline(input: PipelineInput): CompileResult {
  * abort-body policy (#7354 U, `ir/control-flow/abort-bodies.ts`) and records its functions.
  */
 export function runPreparedIrPipelinePresentation(
-  input: PipelineInput & Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources">,
+  input: PipelineInput & Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "unlinkedModules">,
   unlowerableBodies?: AbortBodies,
 ): PreparedIrPipelinePresentationResult {
   const snapshot = { ...input, options: freezePreparedIrValue(input.options) as CompileOptions };
@@ -1223,6 +1223,7 @@ export function runPreparedIrPipelinePresentation(
       ...preparedSourceOptions(options, backendOptions),
       unlowerableBodies,
       literalDynamicCodeSources: snapshot.literalDynamicCodeSources,
+      unlinkedModules: snapshot.unlinkedModules,
     },
     backendOptions,
     output: {

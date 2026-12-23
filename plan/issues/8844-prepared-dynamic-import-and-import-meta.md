@@ -1,7 +1,7 @@
 ---
 id: 8844
 title: "Prepared path: import(), its options, and import.meta"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-23
 updated: 2026-12-23
@@ -17,6 +17,8 @@ depends_on: [8162, 8722]
 loc-budget-allow:
   # The dispatch of import() and import.meta: four imports and calls; the lowering is under src/ir/modules/.
   - src/ir/from-ast.ts
+  # The modules an import() rejects for, handed on to the preparation.
+  - src/compiler.ts
   # The program's dynamic imports handed to the inventory, the contracts and the init plans.
   - src/ir/prepared-program/program-source.ts
 ---
@@ -47,6 +49,9 @@ The compiler is ahead of time, so the module graph is closed when the program is
   loader: a closure that picks the module, calls its init and answers its namespace object. The helper
   (`src/ir/program/dynamic-import.ts`) makes the promise, converts the specifier, reads the attributes and enqueues a job
   that calls the loader; what the loader throws rejects. An import never evaluates a module synchronously.
+- **A module that does not link** (`src/compiler/linked-program.ts`), and one that imports it, is left out of the
+  program where only `import()` reaches it; its import rejects with a SyntaxError. Known are the names that resolve to
+  no binding or to several, and a top-level name declared twice.
 - **`import.meta`**: one extensible null-prototype object per module, made in the prologue of its module-init.
 - **Refused by name**: `import()` of a module that awaits, of one on an import cycle, of the Script entry itself, of one
   whose exports have no home; reads of `import.meta.url` and the other members Node defines.
@@ -60,8 +65,24 @@ The compiler is ahead of time, so the module graph is closed when the program is
 - A module loads one job after its `import()`. Node reads files first, so code that races an `import()` with other
   promise chains can see another order; the specification leaves that to the host.
 - A computed specifier matches a module's relative path, with or without the extension, spelled in its shortest form.
+- A loaded module with another early error is treated as any JavaScript dependency of the program: refused where the
+  early errors are enforced for the graph, else compiled. The early-error rules have false positives, so they are no
+  ground to reject an import that Node fulfils.
 - `import.meta` holds nothing. A read of a member through an alias answers `undefined`.
 
 ## Acceptance
 
 `tests/issue-8844.test.ts` compares each program with Node.
+
+## Results (2026-12-23)
+
+Prepared path, standalone, `scripts/ir-census/prepared-census.mts --harness real --jobs 1`:
+
+| List | Main `6e143a4f4e` | #8722's branch merged | With this change |
+| --- | --- | --- | --- |
+| the 502 files above | 23 | 23 | 286 |
+| 156 files of `language/module-code` and `language/import` | 30 | 66 | 66, the same files |
+| 150 control files outside the family | 139 | not measured | 139, the same files |
+
+What is left in the family is not `import()` itself: async function declarations as values and with a body that ends
+without `return` (#8401, #8330), async generators (#8386), exported classes (#7842), `Function` literals beside a module.

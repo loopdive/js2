@@ -18,10 +18,10 @@ import { isImportCall } from "./dynamic-imports.js";
 const DYNAMIC = irDynamic();
 const LOADER: IrClosureSignature = Object.freeze({ params: [DYNAMIC], returnType: DYNAMIC });
 
-/** What one specifier loads: the module's init and its namespace object's home, or why `import()` cannot load it. */
+/** What one specifier loads: the module's init and its namespace object's home, or the error that loading it throws. */
 export type LoadedModule =
   | { readonly init: IrFuncRef; readonly namespace: ModuleBindingGlobal }
-  | { readonly refusal: string };
+  | { readonly throws: "%Error%" | "%SyntaxError%"; readonly message: string };
 
 export interface DynamicImportSite {
   /** The one module a literal specifier names, or none. */
@@ -60,7 +60,8 @@ export function lowerDynamicImport(
 /** The namespace object of the module `name` names, evaluated. */
 function emitLoader(builder: IrFunctionBuilder, { literal, targets }: DynamicImportSite, name: IrValueId): IrValueId {
   const load = ({ specifier, loads }: DynamicImportSite["targets"][number]): IrValueId => {
-    if ("refusal" in loads) return throwRealmError("%Error%", `Cannot load '${specifier}': ${loads.refusal}`, builder);
+    if ("throws" in loads)
+      return throwRealmError(loads.throws, `Cannot load '${specifier}': ${loads.message}`, builder);
     builder.emitCall(loads.init, [], null);
     return builder.emitGlobalGet(loads.namespace.globalRef, DYNAMIC);
   };

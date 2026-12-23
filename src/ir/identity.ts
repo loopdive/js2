@@ -171,7 +171,7 @@ export interface BuildIrUnitInventoryOptions {
    * closure of the code that evaluates the class (`class-values.ts`).
    */
   readonly nestedClassMemberClosures?: boolean;
-  /** (#8844) The sources with a module-init whatever their statements: an `import()` evaluates them. */
+  /** (#8844) The sources with a module-init whatever their statements: an `import()` may evaluate them. */
   readonly evaluatedByImport?: ReadonlySet<ts.SourceFile>;
   /** Pre-transform ordinal anchors for same-span retained source units. */
   readonly canonicalUnitOrdinalAt?: (

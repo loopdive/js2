@@ -419,7 +419,7 @@ export function declarationValues(
         throw new IrUnsupportedError(
           "type-resolution-unsupported",
           "build",
-          `the ${name} object of a module that runs no top-level code (#8162)`,
+          `the ${name.replaceAll("*", "")} object of a module that runs no top-level code (#8162)`,
         );
       const global = moduleInitDynamicHome(plan.unitId, plan.sourceId, binding.globalBindingId!, name, {
         type: irDynamic(ts.isClassDeclaration(declaration) ? JS_TAG_IDS.Function : undefined),

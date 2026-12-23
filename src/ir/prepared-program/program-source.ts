@@ -44,7 +44,7 @@ import { buildIrUnitTypeMap } from "../propagate.js";
 import { buildIrModuleInitPlan } from "../modules/module-init-plan.js";
 import { preparedModuleInitPopulations } from "../modules/module-init.js";
 import { createModuleExports } from "../modules/module-export-resolution.js";
-import { programDynamicImports } from "../modules/dynamic-imports.js";
+import { programDynamicImports, type UnlinkedModules } from "../modules/dynamic-imports.js";
 import { evaluationFlags } from "../modules/module-evaluation.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
@@ -874,6 +874,8 @@ export interface IrProgramSourceInput extends DynamicSourceInput {
   readonly nativeStringOutputProjection?: "standalone-native";
   /** (#7363, #7487) Each literal dynamic-code site, its kind and the script holding its text; absent: none. */
   readonly literalDynamicCodeSources?: readonly import("../eval/literal-dynamic-code.js").LiteralDynamicCodeSource[];
+  /** (#8844) The modules an `import()` rejects for, which are no sources of the program. */
+  readonly unlinkedModules?: UnlinkedModules;
 }
 
 /** Frontend-only carrier; declarations never cross into PreparedIrProgram. */
@@ -1324,7 +1326,7 @@ export function prepareIrProgramSources(
   const nativeStringOutput = selectNativeStringOutputProjection(input);
   const code = programLiteralDynamicCode(input);
   const dynamicImports = programDynamicImports(input);
-  const inventoryOptions = sourceInventoryOptions(input, code.dependencies, dynamicImports.deferred);
+  const inventoryOptions = sourceInventoryOptions(input, code.dependencies, dynamicImports.evaluated);
   const inventory = buildIrUnitInventory(input.sourceFiles, inventoryOptions);
   if (sourceMapRequest !== undefined) sourceMapPreflightScannerTree(inventory);
   const identity = buildIrPlanningIdentityContext(inventory);
@@ -1417,8 +1419,8 @@ export function prepareIrProgramSources(
           deferTopLevelInit: input.deferTopLevelInit,
           declarationValues: dynamicContracts.declarationValues.filter((node) => node.getSourceFile() === sourceFile),
           carrierExports: input,
-          called: code.calledSources.has(sourceFile),
-          evaluatedByImport: dynamicImports.deferred.has(sourceFile) || undefined,
+          called: code.calledSources.has(sourceFile) || dynamicImports.deferred.has(sourceFile),
+          evaluatedByImport: dynamicImports.evaluated.has(sourceFile) || undefined,
           scriptEntry: input.entrySourceGoal === "script" && sourceFile === input.entrySource,
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,

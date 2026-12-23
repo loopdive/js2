@@ -111,7 +111,7 @@ export interface IrModuleInitPlan {
    * for a declared function's or a realm global's name, answers the presence test.
    */
   readonly readsUnstoredKeys?: true;
-  /** (#8844) Only an `import()` evaluates the module: its init holds the evaluation's state, whatever its statements. */
+  /** (#8844) An `import()` may evaluate the module: its init holds the evaluation's state, whatever its statements. */
   readonly evaluatedByImport?: true;
 }
 
@@ -129,10 +129,10 @@ export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] 
 
 /**
  * Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit, and
- * (#8844) a module that an `import()` evaluates binds nothing of the realm's.
+ * (#8844) a module that only an `import()` evaluates binds nothing of the realm's.
  */
 export function bindsRealm(plan: IrModuleInitPlan): boolean {
-  if (plan.evaluatedByImport) return false;
+  if (plan.evaluatedByImport && !runsAtStartup(plan)) return false;
   return (
     plan.invocation.kind !== "none" ||
     plan.executable ||

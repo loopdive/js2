@@ -27,6 +27,7 @@ import {
   usesReservedDynamicFunctionPrefix,
 } from "../ir/eval/literal-dynamic-code.js";
 import { failResult } from "../compiler/output.js";
+import { linkedProgram } from "../compiler/linked-program.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
@@ -627,7 +628,7 @@ function presentAnalyzed(
       ? []
       : pairLiteralDynamicCodeSources(analyzed.entryFile, analyzed.sourceFiles, added, isolatedEval);
   // (#7487) The one place a dynamic-code source's diagnostics enter the result.
-  const ast = withoutSloppyDuplicateParameters(analyzed, literalDynamicCodeSources);
+  const { ast, unlinked: unlinkedModules } = linkedProgram(withoutSloppyDuplicateParameters(analyzed, literalDynamicCodeSources));
   // (#7363) A dynamic-code source's supplied text is its own; the entry's is the unelided one.
   const supplied = new Map(
     [...Object.entries(graph), ...Object.entries(exactFiles)].map(([file, text]) => [
@@ -665,6 +666,7 @@ function presentAnalyzed(
     runEarlyErrorsOnAllowJs: singleSource || options.enforceJsEarlyErrors === true,
     options: pipelineOptions,
     literalDynamicCodeSources,
+    unlinkedModules,
     },
     abortBodies,
   );
