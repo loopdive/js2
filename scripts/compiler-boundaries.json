@@ -558,6 +558,7 @@
         "src/runtime/wasmgc/values/ordinary-object-access-bodies.ts",
         "src/runtime/wasmgc/values/arguments-object-body.ts",
         "src/runtime/wasmgc/values/mapped-argument-bodies.ts",
+        "src/runtime/wasmgc/values/module-namespace-bodies.ts",
         "src/runtime/wasmgc/values/source-object-bodies.ts",
         "src/runtime/wasmgc/values/kernel-get-body.ts",
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
@@ -2626,6 +2627,11 @@
       "destination": "ir-core",
       "owner": "7106-stage2-function-objects",
       "nextBoundary": "Frontend source-node/callback-driven lowering into symbolic IR; separate source admission from representation-neutral call construction."
+    },
+    {
+      "path": "src/ir/program/dynamic-iterated-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-addition.ts",
@@ -14791,6 +14797,14 @@
       "nextBoundary": "Frontend source-shape admission for the uses of a RegExp match result (an `.exec` call or a `regexp-match` script var, #7106 levers R2/S2); move with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/regexp/regexp-pattern-operands.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8496",
+      "nextBoundary": "Frontend source question for the operands of `match` and `search` (#8496); move with the other source-admission helpers when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/ir/modules/module-binding-value-kinds.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14981,6 +14995,14 @@
       "destination": "frontend-ts",
       "owner": "8093",
       "nextBoundary": "Pure TypeScript-AST export-graph resolver (ResolveExport over the program's source files, #8093/#8164); depends only on ts-api. Move with the frontend inventory when it is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/module-namespace-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8162",
+      "nextBoundary": "Emits a module's namespace object in its module-init from the export-graph resolver's names (#8162). Move with module-init-chunk-lowering.ts and module-export-resolution.ts when the frontend is split from ir-core."
     },
     {
       "path": "src/ir/modules/prepared-import-refusals.ts",
@@ -17998,6 +18020,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/mapped-argument-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/module-namespace-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -21474,6 +21501,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/disposable-stacks.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/weak-holders.ts",
       "state": "clean",
       "layer": "foundation"
@@ -21717,7 +21749,17 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-disposable-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-realm-iterators.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-disposables.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -21738,6 +21780,16 @@
     },
     {
       "path": "src/ir/program/dynamic-set-algebra.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-dispose.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-disposable-stacks.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -21788,6 +21840,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/bigint-bit-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-element-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

@@ -430,7 +430,7 @@ const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own propertie
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 /** The families whose objects reach the root's `toString` with a tag of their prototype's. */
-const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise"] as const;
+const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise", "disposableStack"] as const;
 
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may

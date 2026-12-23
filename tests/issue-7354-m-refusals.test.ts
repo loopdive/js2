@@ -18,6 +18,7 @@ import {
   refusal,
   runnerOptions,
   throwsAsNode,
+  unbuiltObjectStatic,
 } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -189,7 +190,7 @@ describe("#7354 M1 — refusals that stay", () => {
 // not mark native is a value whose call is the named abort.
 it("ends G45: an Object static that is not native at the run-time abort", async () => {
   await abortsAtRunTime(
-    "var o = Object.fromEntries([]);",
+    `var o = Object.${unbuiltObjectStatic()}({}, null);`,
     runnerOptions(),
     "call of a different builtin through a method value",
   );

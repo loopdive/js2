@@ -8,6 +8,7 @@ import { firstSlot, reserveSlotCarrier } from "../src/backend/wasmgc/resources/n
 import { createEmptyModule } from "../src/ir/types.js";
 import * as buffers from "../src/runtime/wasmgc/values/realm-buffer-bodies.js";
 import * as collections from "../src/runtime/wasmgc/values/realm-collection-bodies.js";
+import * as disposables from "../src/runtime/wasmgc/values/realm-disposable-bodies.js";
 import { readRealmDateTime, writeRealmDateTime } from "../src/runtime/wasmgc/values/realm-date-bodies.js";
 import * as generators from "../src/runtime/wasmgc/values/realm-generator-bodies.js";
 import * as iterators from "../src/runtime/wasmgc/values/realm-iterator-bodies.js";
@@ -111,6 +112,12 @@ const BODIES: Readonly<Record<string, Body>> = {
     "collection remove": collections.buildCollectionRemove,
     "collection clear": collections.buildCollectionClear,
     "collection size": (d) => collections.buildCollectionSize(d, 1, 1 as never, []),
+  }),
+  ...ofCarrier<disposables.DisposableOperands>("stackTypeIdx", {
+    "stack disposed": (d) => disposables.buildDisposableSlot(d, "disposed"),
+    "stack capability": (d) => disposables.buildDisposableSlot(d, "capability"),
+    "stack take": disposables.buildDisposableTake,
+    "stack disposed getter": (d) => disposables.buildDisposedGetter(d, 1, []),
   }),
   ...ofCarrier<buffers.RealmBufferOperands>("bufferTypeIdx", {
     "buffer detach": buffers.buildArrayBufferDetachDefinition,

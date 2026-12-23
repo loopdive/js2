@@ -36,6 +36,7 @@ import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.j
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { makeModuleInitSynthetic, makeUnitSynthetic } from "../modules/module-init.js";
+import { moduleNamespaceObject } from "../modules/module-namespace-objects.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import {
   bigIntOperandOption,
@@ -239,6 +240,11 @@ function lowerUnitOnce(
     // (#7363) This script's: a called eval source makes none, so a call of it never remakes a function object.
     moduleInitFunctionValues: () =>
       lowering.functionValues.filter((value) => value.declaration.getSourceFile() === source),
+    moduleInitNamespaceObject: () =>
+      moduleNamespaceObject(source, lowering.moduleExports, (declaration) => {
+        const global = lowering.globalByDeclaration.get(declaration);
+        return global && unitBinding(global);
+      }),
     isLexicalEvalBlockFunction: (fn) =>
       lowering.literalCode.lexicalBlockEvalSources.has(fn.getSourceFile()) ||
       lowering.literalCode.publishingEvalSources.has(fn.getSourceFile()),

@@ -11,6 +11,7 @@ import {
   ifArrayBrand,
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
+import { whereModuleBinding } from "./module-namespace-bodies.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
@@ -23,6 +24,7 @@ import {
   testEachKey,
   type AccessorCallOperands,
   type StorageLookupOperands,
+  readModuleBinding,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { entryLinkedObjects } from "./realm-family-bodies.js";
@@ -595,11 +597,12 @@ export function buildSourceObjectIntrinsicDefinition(d: {
  * global object has without storing it is answered before the find, which aborts on it.
  */
 export function buildSourceObjectHasOwnDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
-  const [entry, state] = [3, 4];
+  const [entry, state, getter] = [3, 4, d.globalObject ? 5 : 4];
   return {
     locals: [
       { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       ...(d.globalObject ? [{ name: "state", type: { kind: "i32" } } as const] : []),
+      ...(d.moduleBindings ? [{ name: "getter", type: { kind: "externref" } } as const] : []),
     ],
     body: [
       ...wherePresentGlobalKey(d, state, [
@@ -615,6 +618,10 @@ export function buildSourceObjectHasOwnDefinition(d: BuiltinFunctionPrototypeOpe
       { op: "local.tee", index: entry },
       { op: "object.is_null" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+      // (#8162) [[GetOwnProperty]] reads the binding of a namespace object's export, which may throw.
+      ...(d.moduleBindings
+        ? whereModuleBinding(d.entryTypeIdx, entry, [...readModuleBinding(d, 0, entry, getter), { op: "drop" }])
+        : []),
       { op: "local.get", index: 2 },
       {
         op: "if",

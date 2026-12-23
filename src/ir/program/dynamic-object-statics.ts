@@ -28,7 +28,8 @@ import {
   typeErrorThen,
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
-import { objectAssign } from "./dynamic-copy-properties.js";
+import { objectAssign, objectPropertyList } from "./dynamic-copy-properties.js";
+import { objectFromEntries, objectGroupBy } from "./dynamic-iterated-objects.js";
 import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   BOOLEAN,
@@ -437,8 +438,8 @@ const answersProxy = (name: NativeObjectStatic): name is ProxyAnswer =>
 
 /**
  * The algorithm of `Object.<name>(…args)` into `result`. `args` is as long as the static's `length`; for a static that
- * {@link readsEveryArgument} it holds every argument, or `argumentVector` does in a call through a value. (#8158) A static
- * of {@link PROXY_ANSWERS} runs the internal methods, and so the traps, of a proxy.
+ * {@link readsEveryArgument} it holds every argument, or `argumentVector` does in a call through a value. (#8158) A
+ * static of {@link PROXY_ANSWERS} runs the internal methods, and so the traps, of a proxy.
  */
 export function objectStatic(
   b: ObjectStaticBuilders,
@@ -449,6 +450,7 @@ export function objectStatic(
   argumentVector?: IrValueId,
 ): IrInstr[] {
   if (name === "assign") return objectAssign(b, { args, argumentVector }, instr, result);
+  if (name === "entries" || name === "values") return objectPropertyList(b, instr, name, args[0]!, result);
   if (!answersProxy(name)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
   return withProxies(
@@ -646,7 +648,7 @@ export const describedBy =
 function ordinaryObjectStatic(
   b: ObjectStaticBuilders,
   instr: Call,
-  name: Exclude<NativeObjectStatic, "assign">,
+  name: Exclude<NativeObjectStatic, "assign" | "entries" | "values">,
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
@@ -734,6 +736,8 @@ function ordinaryObjectStatic(
       );
     case "defineProperties":
       return onObject(unlessUnheldKey(b, instr, first, undefined, (r) => defineAll(first, second, r, "TypeError")));
+    case "fromEntries":
+      return objectFromEntries(b, instr, first)(result);
     case "getOwnPropertyDescriptor":
       return byConverted(
         first,
@@ -778,6 +782,8 @@ function ordinaryObjectStatic(
           nullish(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : [realmCall("js.object.create-default", [], r)],
         result,
       );
+    case "groupBy":
+      return objectGroupBy(b, instr, [first, second!])(result);
     case "getPrototypeOf":
       // §20.1.2.12: ToObject(O).[[GetPrototypeOf]](); a primitive's wrapper links to the realm's wrapper prototype.
       return byKind(

@@ -8,10 +8,8 @@
  *   could be observed: leaving it out would drop its effects (`export default (c = 5)`) or its throw.
  * - An import or a re-export of a name its module does not export, or that two `export *` provide (§16.2.1.7.3.1
  *   InitializeEnvironment: a SyntaxError at link time).
- * - A write of an import binding (an immutable binding, §9.1.1.5.5 CreateImportBinding: a TypeError).
  * - A read of a default import or of `ns.name` for `ns` a namespace import (§10.4.6.8 [[Get]]) whose binding has no
- *   home, or that resolves to no binding, or that writes, updates or deletes the member (§10.4.6.9 [[Set]] and
- *   §10.4.6.10 [[Delete]] answer false: in module code, a TypeError).
+ *   home.
  * - Such a read, from a module whose code can run before a module it imports has run
  *   (`ModuleExports.mayRunBeforeItsImports`: one on an import cycle or imported from one), of a binding with a home that
  *   is no function's. The home's owner then imports nothing, or it would be on the cycle or reached from it too. A
@@ -19,12 +17,13 @@
  *   §16.2.1.6.1.3 may put the reader first (#8616).
  * - A read of a default import of `export default <identifier>` whose binding is written: the `*default*` binding
  *   holds the value the statement read (§16.2.3.7), but the read resolves to the identifier's own home, which
- *   follows its later writes (#8163). Or whose identifier is a namespace import, which has no home (#8162).
+ *   follows its later writes (#8163).
  * - A namespace member call (`ns.f()`) with no direct-call plan.
- * - A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`): there is no namespace object yet (#8162).
+ * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
+ *   export with none, or whose exports the reader may read before the exporting module has run, as above.
  */
 import { ts } from "../../ts-api.js";
-import { identifierValueSymbol, occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
+import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isResolvedBinding, type ExportResolution, type ModuleExports } from "./module-export-resolution.js";
@@ -178,13 +177,18 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const namespaceValue = (node: ts.Identifier, namespace: ts.NamespaceImport): void => {
     const { parent } = node;
     const unevaluated = ts.isExportAssignment(parent) && !evaluated.has(parent);
-    const member = ts.isPropertyAccessExpression(parent) && parent.expression === node;
-    if (!member && !unevaluated && moduleExports.moduleOf(namespace.parent.parent.moduleSpecifier))
-      refuse(
-        input,
-        node,
-        `${node.text} is a namespace import read as a value, and there is no namespace object (#8162)`,
-      );
+    const module = moduleExports.moduleOf(namespace.parent.parent.moduleSpecifier);
+    if (!module || unevaluated || !moduleExports.readsNamespaceObject(node)) return;
+    readsHome(node, module);
+    const names = moduleExports.exportedNames(module);
+    // [[OwnPropertyKeys]] lists the exports in code unit order; the ordinary object lists its indices first.
+    if (names.length > 1 && names.some((name) => /^\d+$/.test(name)))
+      refuse(input, node, `${node.text} is the namespace of a module that exports an index`);
+    for (const name of names) {
+      const exported = moduleExports.resolve(module, name);
+      if (!isResolvedBinding(exported)) refuse(input, node, `export ${name} resolves to no binding (${exported})`);
+      readsHome(node, exported);
+    }
   };
   const visitIdentifier = (node: ts.Identifier): void => {
     if (!isValueReference(node) || ts.isExportSpecifier(node.parent)) return;
@@ -197,17 +201,9 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     );
     const resolution = binding && moduleExports.importBinding(binding);
     if (!resolution) return;
-    if (occurrenceIsWriteTarget(node, false))
-      refuse(input, node, `${node.text} writes an import binding, which is not writable`);
     if (!isResolvedBinding(resolution) || !ts.isExportAssignment(resolution)) return;
     if (!ts.isIdentifier(resolution.expression)) return void readsHome(node, resolution);
     const exported = checker.getSymbolAtLocation(resolution.expression);
-    if (exported?.declarations?.some(ts.isNamespaceImport))
-      refuse(
-        input,
-        node,
-        `${node.text} reads \`export default ${resolution.expression.text}\`, a namespace import, and there is no namespace object (#8162)`,
-      );
     const writes = exported ? bindingWrites(checker, sourceFiles, exported) : [];
     if (writes.some(({ target }) => !ts.isVariableDeclaration(target.parent) || target.parent.name !== target))
       refuse(
@@ -217,9 +213,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
       );
   };
   const visitNamespaceMember = (node: ts.PropertyAccessExpression, resolution: ExportResolution): void => {
-    if (occurrenceIsWriteTarget(node, false))
-      refuse(input, node, `${node.getText()} writes a namespace object's member, which is not writable`);
-    if (!isResolvedBinding(resolution)) refuse(input, node, `${node.getText()} resolves to no binding (${resolution})`);
+    if (!isResolvedBinding(resolution) || moduleExports.readsNamespaceObject(node.expression as ts.Identifier)) return;
     const call = node.parent;
     if (ts.isCallExpression(call) && call.expression === node) {
       if (!directCalls.has(call)) refuse(input, node, `${node.getText()}() has no direct-call plan`);

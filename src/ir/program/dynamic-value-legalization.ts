@@ -154,8 +154,8 @@ import {
   IS_OBJECT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
-  COPY_DATA_PROPERTIES_HELPER,
   REFERENCE_KEY_HELPER,
+  COPY_DATA_PROPERTIES_HELPER,
   EVALUATED_KEY_HELPER,
   SUPER_CONSTRUCT_HELPER,
   REALM_BUILTIN_CALL_HELPER,
@@ -167,7 +167,6 @@ import {
   realmConstructorOf,
   sourceRealmSelector,
   vectorOf,
-  type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
@@ -180,7 +179,7 @@ import {
   IR_DYN_ASYNC_GENERATOR_START,
   IR_DYN_ASYNC_START,
 } from "../../shared/contracts/async-function-helper.js";
-import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
+import { GLOBAL_OBJECT_ID } from "./builtin-prototype-keys.js";
 import {
   CARRIER,
   chainBuilders,
@@ -295,8 +294,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ASYNC_GENERATOR_START, asyncGeneratorStart],
   [IR_DYN_ASYNC_GENERATOR_FUNCTION, asyncGeneratorFunction],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
-  [COPY_DATA_PROPERTIES_HELPER, dynamicCopyDataProperties],
   [REFERENCE_KEY_HELPER, dynamicReferenceKey],
+  [COPY_DATA_PROPERTIES_HELPER, dynamicCopyDataProperties],
   [EVALUATED_KEY_HELPER, dynamicEvaluatedKey],
   [BIGINT_LITERAL_HELPER, bigintLiteral],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],

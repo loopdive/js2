@@ -319,6 +319,8 @@ export interface ProgramObjects {
   readonly setsPrototypeOf: boolean;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
+  /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
+  readonly onlyRegExpPatterns: boolean;
 }
 export type RegExpMatchPart = "indices";
 
@@ -354,6 +356,7 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("function") ||
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
+  objects.realmFamilies.has("disposableStack") ||
   objects.realmFamilies.has("intl") ||
   objects.realmFamilies.has("proxy") ||
   objects.argumentLists === true;
@@ -416,6 +419,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   realmFamilies: new Set<RealmFamily>(),
   wrappers: new Set<PrimitiveObjectConstructor>(),
   mayHoldStringObjects: false,
+  onlyRegExpPatterns: false,
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
@@ -490,6 +494,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "weakHolder") ||
         holdsFamily(program, "generator") ||
         holdsFamily(program, "promise") ||
+        holdsFamily(program, "disposableStack") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins) &&

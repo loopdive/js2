@@ -22,6 +22,12 @@ import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { EAGER_ITERATOR_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { DATE_FIELD_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
 import {
+  DISPOSABLE_STACK,
+  DISPOSABLE_STACK_METHODS,
+  DISPOSABLE_STACK_PROTOTYPE,
+  DISPOSED_GETTER_ID,
+} from "../../shared/contracts/disposable-stacks.js";
+import {
   KEYED_COLLECTIONS,
   SIZED_COLLECTIONS,
   collectionSizeGetterId,
@@ -39,6 +45,10 @@ import {
   BUFFER_CONSTRUCTORS,
   BUFFER_CREATION,
   BUFFER_GETTER_IDS,
+  BUFFER_TRANSFER_METHODS,
+  NAMED_BUFFER_ACCESSORS,
+  ARRAY_BUFFER_PROTOTYPE_ID,
+  bufferGetterId,
   SHARED_BUFFER_CONSTRUCTORS,
   SHARED_BUFFER_CREATION,
   SHARED_BUFFER_GETTER_IDS,
@@ -226,6 +236,7 @@ interface RealmFamilyNames {
   readonly proxy: "Proxy";
   readonly promise: "Promise";
   readonly weakHolder: WeakHolderName;
+  readonly disposableStack: typeof DISPOSABLE_STACK;
 }
 /**
  * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
@@ -294,6 +305,7 @@ export const NATIVE_GETTER_IDS: readonly (readonly [RealmFamily, readonly string
   ["typedArray", TYPED_ARRAY_GETTER_IDS],
   ["regexp", REGEXP_GETTER_IDS],
   ["symbol", [SYMBOL_DESCRIPTION_GETTER_ID]],
+  ["disposableStack", [DISPOSED_GETTER_ID]],
 ];
 /** (#8386) The generator families, each with its constructor and the [[Prototype]] of its functions. */
 export const GENERATOR_FUNCTIONS = [
@@ -311,6 +323,9 @@ export const GENERATOR_FUNCTIONS = [
   },
 ] as const;
 type GeneratorFamily = (typeof GENERATOR_FUNCTIONS)[number]["family"];
+/** (#8571) The getters of ArrayBuffer.prototype a realm holds only where the program names them, by name. */
+export const NAMED_BUFFER_GETTERS: readonly (readonly [name: string, id: string])[] =
+  NAMED_BUFFER_ACCESSORS.ArrayBuffer.map((name) => [name, bufferGetterId("ArrayBuffer", name)]);
 /**
  * (#8138) The constructors of generator functions a realm holds (%GeneratorFunction%, (#8386)
  * %AsyncGeneratorFunction%), by the families it `holds`: both the Function family (their [[Prototype]], %Function%)
@@ -362,6 +377,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("proxy", ["Proxy"]),
   ...constructors("promise", ["Promise"]),
   ...constructors("weakHolder", WEAK_HOLDER_NAMES),
+  ...constructors("disposableStack", [DISPOSABLE_STACK]),
 ]);
 
 /**
@@ -521,7 +537,9 @@ export { TYPED_ARRAY_PROTOTYPE_ID };
 export { TYPED_ARRAY_ID } from "../../runtime/contracts/native-realm-catalog.js";
 export {
   DATA_VIEW_ACCESSES,
+  BUFFER_TRANSFER_METHODS,
   DETACHED_BUFFER_MESSAGE,
+  type BufferTransferMethod,
   type DataViewMethod,
 } from "../../runtime/contracts/native-realm-catalog.js";
 /** (#8070) %TypedArray.prototype%'s methods. */
@@ -590,7 +608,8 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 /**
  * The families one of which a program must hold for an intrinsic to be in any chain: a collection's prototype,
  * (#8570) a weak holder's, (#7979) Reflect, (#8540) Atomics, (#8039) the Proxy constructor, (#8070)
- * %TypedArray.prototype%, (#8365) the shared buffers' prototype.
+ * %TypedArray.prototype%, (#8365) the shared buffers' prototype, (#8571) %ArrayBuffer.prototype%, (#8565) a
+ * DisposableStack's prototype.
  */
 type GatedFamily =
   | "collection"
@@ -599,8 +618,10 @@ type GatedFamily =
   | "proxy"
   | "typedArray"
   | "intl"
+  | "buffer"
   | "sharedBuffer"
-  | "atomics";
+  | "atomics"
+  | "disposableStack";
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
   ...WEAK_HOLDER_NAMES.map((name): [string, GatedFamily[]] => [`%${name}.prototype%`, ["weakHolder"]]),
@@ -609,7 +630,9 @@ const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   [intrinsicId("Atomics"), ["atomics"]],
   [intrinsicId("Proxy"), ["proxy"]],
   [TYPED_ARRAY_PROTOTYPE_ID, ["typedArray"]],
+  [ARRAY_BUFFER_PROTOTYPE_ID, ["buffer"]],
   [SHARED_ARRAY_BUFFER_PROTOTYPE_ID, ["sharedBuffer"]],
+  [intrinsicId(DISPOSABLE_STACK_PROTOTYPE), ["disposableStack"]],
 ]);
 /**
  * (#8119) The intrinsics a realm holds whole wherever they are in a chain, whose keys a miss is therefore certain of:
@@ -773,7 +796,8 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
  * (#8358) with the iterator helpers every iterator inherits, (#8091) with the Promise statics, whose names (`all`,
- * `resolve`) are as common; (#8154) Date.prototype's field methods.
+ * `resolve`) are as common; (#8154) Date.prototype's field methods; (#8571) ArrayBuffer.prototype's members held by
+ * name, its getters too, which a descriptor's `get` reads as values.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", [...GENERATOR_METHODS, ...EAGER_ITERATOR_HELPERS]],
@@ -788,6 +812,8 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["date", DATE_FIELD_METHODS],
   ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD]],
   ["globalFunction", HELD_STRING_FUNCTION_NAMES],
+  ["buffer", [...BUFFER_TRANSFER_METHODS, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
+  ["disposableStack", DISPOSABLE_STACK_METHODS],
 ];
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain

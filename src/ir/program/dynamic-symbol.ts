@@ -37,12 +37,14 @@ import {
   type CarrierKind,
   type LegalizationProgram,
   type ProgramObjects,
+  holdsIteratorPrototype,
 } from "./dynamic-value-kinds.js";
 import {
   COLLECTION_ITERATOR_KINDS,
   FAMILY_PRIMITIVES,
   FUNCTION_PROTOTYPE_ID,
   SPELLED_SYMBOL_KEYED_VALUES,
+  ITERATOR_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
 import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
@@ -183,6 +185,8 @@ export function unheldSymbolKeyOwners(
   const string =
     program.objects.wrappers.has("String") && !holdsFamily(program, "stringIterator") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
+  // (#8565) %IteratorPrototype%'s @@dispose.
+  const iteratorDispose = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
   // (#8083) Map.prototype's and Set.prototype's @@iterator, (#8126) held with their iterators.
   const iterableCollections =
     holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
@@ -193,6 +197,7 @@ export function unheldSymbolKeyOwners(
   );
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
+    ["dispose", iteratorDispose],
     ...unread,
     [
       "toPrimitive",
