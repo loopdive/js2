@@ -70,6 +70,7 @@ import type { NativeWrapperConstructor } from "../../runtime/contracts/native-re
 import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
 import {
+  accessesBigIntElement,
   OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
   isStringHtmlMethod,
@@ -579,6 +580,7 @@ export function programObjects(
         prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
+      if (accessesBigIntElement(node.text)) realmFamilies.add("bigint");
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (!valueOfPresenceKeys?.has(node)) methods.note(node);

@@ -15,6 +15,7 @@ import { irOrdinaryObjectCallableDeclaration } from "../../../ir/runtime/ordinar
 import { REALM_BRAND } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
   BUFFER_ACCESSORS,
+  BUFFER_BIGINT_CONTRACTS,
   BUFFER_CONTRACTS,
   BUFFER_RESIZE_CONTRACTS,
   BUFFER_TRANSFER_CONTRACTS,
@@ -30,6 +31,7 @@ import {
   TYPED_ARRAY_ELEMENTS,
   bufferGetterId,
   type BufferAccessorOwner,
+  type BufferBigIntContract,
   type BufferContract,
   type BufferFamilyContract,
   type BufferResizeContract,
@@ -37,6 +39,11 @@ import {
   type SharedBufferContract,
   type TypedArrayContract,
 } from "../../../runtime/contracts/realm-buffer-family.js";
+import type { BigIntCarrierTypes } from "../../../runtime/wasmgc/values/bigint-carrier-body.js";
+import {
+  buildDataViewGetBigIntDefinition,
+  buildDataViewSetBigIntDefinition,
+} from "../../../runtime/wasmgc/values/bigint-element-bodies.js";
 import { builtinTypeError, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildBufferSliceLength,
@@ -94,6 +101,8 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import type { NativeBigIntReservations } from "./native-bigint.js";
+import { bigIntCarriers } from "./native-bigint-operator-rows.js";
 import { realmRangeError } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
@@ -127,6 +136,15 @@ const BUFFER_BODIES: Readonly<
   "js.object.resize-array-buffer": buildBufferResizeDefinition,
   "js.object.view-tracks-length": buildViewTracksLengthDefinition,
   "js.object.view-fixed-length": buildViewFixedLengthDefinition,
+};
+const BIGINT_BODIES: Readonly<
+  Record<
+    BufferBigIntContract,
+    (d: RealmBufferOperands, types: BigIntCarrierTypes) => ReturnType<typeof buildToIndexDefinition>
+  >
+> = {
+  "js.object.data-view-get-bigint": buildDataViewGetBigIntDefinition,
+  "js.object.data-view-set-bigint": buildDataViewSetBigIntDefinition,
 };
 type TypedArrayOperands = RealmTypedArrayOperands & TypedArrayKeyOperands;
 const TYPED_ARRAY_BODIES: Readonly<
@@ -254,7 +272,7 @@ export function reserveNativeRealmBuffers(
     ...(holdsTypedArrays ? TYPED_ARRAY_CONTRACTS.filter(reached) : []),
     ...(holds(SHARED_ARRAY_BUFFER_PROTOTYPE_ID) ? SHARED_BUFFER_CONTRACTS : []),
     ...(holds(...BUFFER_TRANSFER_IDS) ? BUFFER_TRANSFER_CONTRACTS : []),
-    ...BUFFER_RESIZE_CONTRACTS.filter((name) => features.includes(name)),
+    ...[...BUFFER_BIGINT_CONTRACTS, ...BUFFER_RESIZE_CONTRACTS].filter((name) => features.includes(name)),
   ];
   const abort = (name: string) => reserve(name, [], []);
   return Object.freeze({
@@ -299,8 +317,9 @@ export const nativeRealmBufferInventory = (buffers: NativeRealmBuffers) => ({
   types: [buffers.bytes, buffers.carrier],
 });
 
-/** What the bodies read beyond the kernel: the realm's strings, and its Number and Boolean carriers. */
+/** What the bodies read beyond the kernel: the realm's strings, and its Number, Boolean and BigInt carriers. */
 export interface RealmBufferDependencies {
+  readonly bigints: NativeBigIntReservations;
   readonly flatten: NativeStringFlattenReservations;
   readonly values: NativeValueReservations;
 }
@@ -309,7 +328,7 @@ export function fillNativeRealmBuffers(
   tx: PhysicalModuleReservations,
   buffers: NativeRealmBuffers,
   kernel: NativeBuiltinFunctionReservations,
-  { flatten, values }: RealmBufferDependencies,
+  { bigints, flatten, values }: RealmBufferDependencies,
 ): void {
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   const heldPrototype = (name: string) => d.objects.find(({ id }) => id === `%${name}.prototype%`)?.global;
@@ -342,6 +361,8 @@ export function fillNativeRealmBuffers(
   ])
     if (buffers.contracts[name]) fill(buffers.contracts[name], BUFFER_BODIES[name](operands));
   if (buffers.viewByteLength) fill(buffers.viewByteLength, buildViewByteLengthDefinition(operands));
+  for (const name of BUFFER_BIGINT_CONTRACTS)
+    if (buffers.contracts[name]) fill(buffers.contracts[name], BIGINT_BODIES[name](operands, bigIntCarriers(bigints)));
   for (const { id, brand, slot } of GETTERS)
     if (slot !== "Symbol.toStringTag" && buffers.algorithms[id])
       fill(buffers.algorithms[id], buildBufferGetterDefinition(operands, brand, slot));

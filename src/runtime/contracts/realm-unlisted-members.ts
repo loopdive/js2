@@ -76,10 +76,10 @@ const compile = method("RegExp.prototype")(["compile", 2, ["RegExpInitialize"]])
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%Array%": [method("Array")(["fromAsync", 1, ["GetIterator", "Await"]])],
   "%Array.prototype%": [unscopables],
-  "%DataView.prototype%": ["BigInt64", "BigUint64", "Float16"].flatMap((element) => [
-    dataView([`get${element}`, 1, ["GetViewValue"]]),
-    dataView([`set${element}`, 2, ["SetViewValue"]]),
-  ]),
+  "%DataView.prototype%": [
+    dataView(["getFloat16", 1, ["GetViewValue"]]),
+    dataView(["setFloat16", 2, ["SetViewValue"]]),
+  ],
   "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
   "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],

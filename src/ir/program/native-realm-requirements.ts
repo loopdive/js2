@@ -14,6 +14,7 @@ import { startupScripts } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
+  BUFFER_BIGINT_CONTRACTS,
   BUFFER_CREATION,
   BUFFER_CONTRACTS,
   SHARED_BUFFER_CREATION,
@@ -35,6 +36,8 @@ import {
   REGEXP_SPLIT_ID,
   REGEXP_GETTER_IDS,
   REGEXP_LEGACY_STATIC_IDS,
+  BIGINT_ID,
+  BIGINT_STATICS,
   SYMBOL_DESCRIPTION_GETTER_ID,
   SYMBOL_ID,
   DATE_TIME_METHODS,
@@ -442,6 +445,7 @@ const iteratorHelpers = (uses: readonly Use[]): readonly string[] =>
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>
   NATIVE_VALUE_INTRINSICS.filter((id) => names.some((name) => id === `%${name}%` || id.startsWith(`%${name}.`)));
+const BIGINT_STATIC_IDS: readonly string[] = BIGINT_STATICS.map((name) => realmMethodId("BigInt", name));
 /** (#8071) The Promise family with its anonymous built-ins. */
 const PROMISE_HELD = [
   ...familyIntrinsics(["Promise"]),
@@ -487,6 +491,7 @@ function bufferFamily(
 }
 const BUFFER_FAMILY = bufferFamily(BUFFER_CREATION, [
   ...BUFFER_CONTRACTS,
+  ...BUFFER_BIGINT_CONTRACTS,
   ...BUFFER_TRANSFER_CONTRACTS,
   ...BUFFER_RESIZE_CONTRACTS,
 ]);
@@ -626,9 +631,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.bigint-from-string",
       "js.object.bigint-from-number",
       "js.object.bigint-to-string",
+      "js.object.bigint-arithmetic",
+      "js.object.bigint-compare",
+      "js.object.bigint-compare-number",
       "js.object.is-bigint",
+      ...BUFFER_BIGINT_CONTRACTS,
     ]),
-    base: familyIntrinsics(["BigInt"]),
+    base: familyIntrinsics(["BigInt"]).filter((id) => !BIGINT_STATIC_IDS.includes(id)),
+    pinned: (uses) => pinDataMethods(uses)(BIGINT_ID, "static"),
     throws: ["%SyntaxError%"],
   },
   // (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
