@@ -155,3 +155,11 @@ four compiles in parallel.
 2. With the switch on, every tampering test gives the same result as before.
 3. The three programs are measured again, old and new alternating.
 4. Code quality: no new flag, no cache that outlives a call, no check deleted.
+
+## Follow-up, 2026-12-23: the worker asks for the switch before it checks the bundle
+
+PR 8620 made `scripts/test262-worker.mjs` call `setPreparedValidation` before the loop that refuses a compiler bundle
+without the strict API. A bundle without it failed with a TypeError of the call, and `scripts/test262-compiler-path.test.mjs`
+("actual worker admission refuses missing strict APIs") is red on main since (`issue-tests-select`, merge-queue run
+51263474627). `setPreparedValidation` is one of the required names now, and the call follows the loop. A complete bundle
+behaves as before.
