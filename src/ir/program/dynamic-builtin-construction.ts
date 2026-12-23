@@ -234,5 +234,7 @@ function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: Heritage
     case "symbol":
     case "bigint":
       return over(0);
+    case "disposableStack":
+      return first(over(0));
   }
 }

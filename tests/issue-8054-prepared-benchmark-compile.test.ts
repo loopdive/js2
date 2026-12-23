@@ -140,7 +140,7 @@ describe("#8054 compilePreparedBenchmark", () => {
   }, 60_000);
 
   it("returns the refusal instead of a binary when the Prepared path refuses the program", async () => {
-    const js = `export const enabled = true;\n${SUM}`;
+    const js = `export class Total {}\n${SUM}`;
     const build = await compilePreparedBenchmark(typedEntryProgram(js, [{ name: "sum", arity: 1 }]), {
       target: "standalone",
     });
@@ -150,7 +150,7 @@ describe("#8054 compilePreparedBenchmark", () => {
       compilerPath: PREPARED_COMPILER_PATH,
     });
     if (build.ok) return;
-    expect(build.error).toContain("top-level global storage");
+    expect(build.error).toContain("no class value to export");
   }, 60_000);
 
   it("treats a function body the path could not lower as a refusal and names it", async () => {
