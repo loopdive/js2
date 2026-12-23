@@ -11,6 +11,7 @@ import {
   type NativeStringValueDemands,
 } from "../program/native-string-value-demands.js";
 import { assertPreparedIrProgram } from "../program-validation.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import {
   PreparedIrProgramInvariantError,
   type PreparedIrProgram,
@@ -113,9 +114,8 @@ export function planNativePromiseInventoryPreflight(
     );
   }
   const source = collectNativePromiseSourceCensus(program, projection, options);
-  // Descriptive census checks do not authenticate the whole prepared program.
-  // This live coordinator must authenticate even the no-demand return path.
-  assertPreparedIrProgram(program);
+  // Descriptive census checks do not authenticate the whole prepared program; the no-demand return path needs it too.
+  if (preparedValidationEnabled()) assertPreparedIrProgram(program);
   if (!source.required) return { kind: "not-required" };
   const observations = nativeStrings ? [observeNativeStringValueProducer(source, nativeStrings)] : [];
   const obligations: NativePromiseInventoryObligation[] = [];

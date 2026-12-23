@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { GlobalObjectEnumeration } from "../../../shared/contracts/provided-global-name.js";
 import type { NativeClosureDeclarationRequirements } from "./native-closures.js";
 import {
@@ -397,6 +398,15 @@ export function requireNativeBuiltinFunctionRequests(
 ): NativeBuiltinFunctionRequests {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx) fail("foreign or copied request issuer");
+  if (preparedValidationEnabled()) assertUnalteredRequestOwner(tx, pack, owner);
+  return pack;
+}
+/** The declaration checked all of this once; the pack is reused in every phase of the compile. */
+function assertUnalteredRequestOwner(
+  tx: PhysicalModuleReservations,
+  pack: NativeBuiltinFunctionRequests,
+  owner: Owner,
+): void {
   validateRequirements(owner.original);
   assertBuiltinFunctionDataRecord(owner.dependencies);
   if (
@@ -422,7 +432,6 @@ export function requireNativeBuiltinFunctionRequests(
     })
   )
     fail("changed literal tokens");
-  return pack;
 }
 export function nativeBuiltinFunctionRequestDependencies(
   tx: PhysicalModuleReservations,
