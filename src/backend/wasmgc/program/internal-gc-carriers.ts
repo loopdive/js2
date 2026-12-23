@@ -12,9 +12,12 @@ import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
 import { outlineFailureArms } from "./cold-branches.js";
 
+/** `WasmModule.javaScriptExports`, for the storage the projection works on. */
+type JavaScriptReadModule = PhysicalModuleStorage & { readonly javaScriptExports?: ReadonlySet<string> };
+
 /** Complete the backend-only projection before the compiler encodes its standalone module. */
 export function finalizeInternalGcProgram<
-  M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
+  M extends JavaScriptReadModule & { invocationContext?: InvocationContextSlots },
 >(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {
   const closed = internalGcCarriers(mod);
   if (closed === mod) return profiling ? profileOwnDataReads(mod, profiling) : mod;
@@ -29,16 +32,18 @@ const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);
 /** Project a closed Prepared Standalone module's extern carrier onto the GC hierarchy at emission.
  * The embedding only handles numbers or memory. An internal, unexported exception tag cannot be
  * supplied to Exception.getArg outside the module. Imported/exported tags and reference boundaries
- * keep the original model. Preserve producer-owned instructions and sharing between nested bodies.
+ * keep the original model, except (#8773) the exports only JavaScript reads. Preserve producer-owned
+ * instructions and sharing between nested bodies.
  */
-export function internalGcCarriers<M extends PhysicalModuleStorage>(mod: M): M {
+export function internalGcCarriers<M extends JavaScriptReadModule>(mod: M): M {
   if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref"))
     return mod;
   const flat = indexPhysicalTypes(mod.types).entries;
   const publicTypes = new Set<number>();
   const addressTaken = new Set<number>();
   const addr = (index: number) => addressTaken.add(mod.functions[physicalFunctionIndex(mod, index)]!.typeIdx);
-  for (const { desc } of mod.exports) {
+  for (const { name, desc } of mod.exports) {
+    if (mod.javaScriptExports?.has(name)) continue;
     switch (desc.kind) {
       case "memory":
         break;

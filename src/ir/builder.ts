@@ -103,7 +103,7 @@ export class IrFunctionBuilder {
   };
 
   constructor(
-    private readonly id: Pick<IrFunction, "unitId" | "name">,
+    readonly id: Pick<IrFunction, "unitId" | "name">,
     private readonly resultTypes: readonly IrType[],
     private readonly exported = false,
     // #1586: module-global allocation-site registry. Optional so test builders
