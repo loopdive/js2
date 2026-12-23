@@ -6,6 +6,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
+import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import type { EmptyArrayInferenceResult } from "../arrays/array-element-inference.js";
 import { type LocalArray, leastLengthBefore } from "../arrays/array-length-proof.js";
@@ -19,6 +20,9 @@ export interface VectorGroups {
   readonly groupOf: (expression: ts.Expression) => VectorGroup | undefined;
   /** The body of the function every use of the group is in. */
   readonly bodyOf: (group: VectorGroup) => ts.Node;
+  readonly solved: FixpointQuestions;
+  /** (#8886) The access of an array that is no vector finds an element. */
+  readonly bufferHasElement: (element: ts.ElementAccessExpression) => boolean;
 }
 
 export interface VectorElements {
@@ -28,6 +32,8 @@ export interface VectorElements {
   readonly namesElement: (element: ts.ElementAccessExpression) => boolean;
   /** The read finds an element, and what was stored there is a number itself, not the `undefined` of a missing one. */
   readonly findsElement: (element: ts.ElementAccessExpression) => boolean;
+  /** The number may stand for a missing element: a read of one, or a local that got its value from one. */
+  readonly mayBeMissing: (value: ts.Expression) => boolean;
 }
 
 /**
@@ -36,9 +42,8 @@ export interface VectorElements {
  */
 const MAX_STORED_INDEX = 2 ** 20;
 
-export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): VectorElements {
-  const gapless = new Map<VectorGroup, boolean>();
-
+export function vectorElements(vectors: VectorGroups): VectorElements {
+  const { oracle, groupOf, bodyOf, solved, bufferHasElement } = vectors;
   /** An upper bound of an index that is an integer and not negative. */
   const greatestIndex = (element: ts.ElementAccessExpression): number => {
     const range = staticIntegerRange({ oracle }, element.argumentExpression);
@@ -77,27 +82,39 @@ export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): Vecto
 
   const hasElement = (element: ts.ElementAccessExpression): boolean => isBelowLength(element, 1);
 
-  /** No store goes past the end, and nothing copies what may be a missing element of an array into it. */
-  const isGapless = (group: VectorGroup): boolean => {
-    const opensGap = (node: ts.Node): boolean =>
-      (ts.isElementAccessExpression(node) &&
-        groupOf(node.expression) === group &&
-        isStoreTarget(node) &&
-        !(isBelowLength(node, 0) && !isElementRead(storedInto(node)))) ||
-      (ts.isArrayLiteralExpression(node) && groupOf(node) === group && node.elements.some(isElementRead)) ||
-      (ts.isCallExpression(node) &&
-        ts.isPropertyAccessExpression(node.expression) &&
-        groupOf(node.expression.expression) === group &&
-        isElementRead(node.arguments[0])) ||
-      forEachChild(node, opensGap) === true;
-    if (!gapless.has(group)) gapless.set(group, !opensGap(bodyOf(group)));
-    return gapless.get(group)!;
+  const findsElement = (element: ts.ElementAccessExpression): boolean => {
+    const group = groupOf(element.expression);
+    return group === undefined ? bufferHasElement(element) : hasElement(element) && !opensGap(group);
   };
+  const mayBeMissing = (value: ts.Expression): boolean => {
+    const node = skipOuterExpressions(value);
+    if (ts.isElementAccessExpression(node)) return !findsElement(node);
+    const given = ts.isIdentifier(node) ? oracle.variableDeclarationOf(node)?.initializer : undefined;
+    const read = given && skipOuterExpressions(given);
+    return read !== undefined && ts.isElementAccessExpression(read) && !findsElement(read);
+  };
+  /** A store goes past the end, or something puts what may be a missing element of an array into the vector. */
+  const opensGap = solved((group: VectorGroup): boolean => {
+    const opens = (node: ts.Node): boolean => {
+      if (ts.isElementAccessExpression(node) && isStoreTarget(node) && groupOf(node.expression) === group) {
+        const stored = storedInto(node);
+        if (!isBelowLength(node, 0) || (stored && mayBeMissing(stored))) return true;
+      }
+      if (ts.isArrayLiteralExpression(node) && groupOf(node) === group && node.elements.some(mayBeMissing)) return true;
+      const pushed = ts.isCallExpression(node) ? node.arguments[0] : undefined;
+      if (pushed && isMethodOf(group, node as ts.CallExpression) && mayBeMissing(pushed)) return true;
+      return forEachChild(node, opens) === true;
+    };
+    return opens(bodyOf(group));
+  });
+  const isMethodOf = (group: VectorGroup, { expression }: ts.CallExpression): boolean =>
+    ts.isPropertyAccessExpression(expression) && groupOf(expression.expression) === group;
 
   return {
     hasElement,
     namesElement: (element) => countedLoopProvesElementRead(element) || greatestIndex(element) <= MAX_STORED_INDEX,
-    findsElement: (element) => isGapless(groupOf(element.expression)!) && hasElement(element),
+    findsElement,
+    mayBeMissing,
   };
 }
 
@@ -105,8 +122,4 @@ export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): Vecto
 function storedInto(target: ts.Expression): ts.Expression | undefined {
   const user = target.parent;
   return ts.isBinaryExpression(user) && user.operatorToken.kind === ts.SyntaxKind.EqualsToken ? user.right : undefined;
-}
-
-function isElementRead(value: ts.Expression | undefined): boolean {
-  return value !== undefined && ts.isElementAccessExpression(skipOuterExpressions(value));
 }

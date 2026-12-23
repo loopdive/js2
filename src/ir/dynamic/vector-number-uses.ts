@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8369) Where a number out of a number vector is typed.
+ * (#8369) Where a number out of a number vector or (#8886) a number buffer is typed.
  *
  * Out of a realm array the same number is the dynamic value, and so is every place it goes to, which then holds
  * anything. Typed, it would give those places a slot for numbers only. So it is typed for a user known to take a number
@@ -26,7 +26,7 @@ import type { SourceNumberVectors } from "./source-number-vectors.js";
 
 /** The resolver question about such a number. */
 export interface VectorNumberResolver {
-  /** The value comes out of a number vector, and its user may take any value. */
+  /** The value comes out of a number vector or buffer, and its user may take any value. */
   vectorNumberStaysDynamic?(expression: ts.Expression): boolean;
 }
 
@@ -46,7 +46,7 @@ export function vectorNumberForUser(
 export interface VectorNumberProgram {
   readonly oracle: TypeOracle;
   readonly vectors: Pick<SourceNumberVectors, "holdsNumbers" | "isNumber" | "onlyHoldsNumbers">;
-  /** The value is read out of a number vector. The answer never changes. */
+  /** The value is read out of a number vector or buffer. The answer never changes. */
   readonly readsNumber: (value: ts.Expression) => boolean;
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   /** The source function `call` surely calls. */
@@ -58,7 +58,7 @@ export interface VectorNumberProgram {
   readonly isPristineGlobal: (name: ts.Identifier) => boolean;
 }
 
-/** The value comes out of a number vector, and its user may take any value. */
+/** The value comes out of a number vector or buffer, and its user may take any value. */
 export function vectorNumberStaysDynamic(program: VectorNumberProgram): (expression: ts.Expression) => boolean {
   const isVectorNumber = vectorNumberFlow(program);
   const goesToNumber = numberUsers(program);

@@ -25,6 +25,7 @@ async function build(source: string, backend: Backend) {
   // Only a realm that makes a typed array or an array has its methods.
   return {
     value: (exports.run as () => number)(),
+    bytes: result.binary.length,
     realm: ["BYTES_PER_ELEMENT", "Array.prototype."].some((name) => Buffer.from(result.binary).includes(name)),
   };
 }
@@ -135,6 +136,26 @@ const BUFFERS: Record<string, Program> = {
   ],
 };
 
+/** A missing element is NaN in a sum and 0 only once ToInt32 takes it. */
+const MISSING: Record<string, Program> = {
+  "in a sum of integers": [
+    `const X = new Int32Array([1, 2, 3]);`,
+    `let s = 0; for (let i = 0; i <= 3; i++) s = (s + X[i]) | 0; return s;`,
+  ],
+  "on both sides of a difference": [
+    `const X = new Uint8Array([9, 4]);`,
+    `let i = 1; return ((X[i] - X[i + 1]) | 0) * 100 + ((X[i + 1] | 0) ^ 3);`,
+  ],
+  "through a local into a vector": [
+    `const X = new Float64Array([1, 2]);`,
+    `const v = [3]; let i = 2; const e = X[i]; v.push(e); return (v[1] === undefined ? 5 : 6) + v[0];`,
+  ],
+  "from a vector into a vector": [
+    ``,
+    `const a = [1, 2]; const v = [3]; let i = 2; const e = a[i]; v.push(e); return v[1] === undefined ? 5 : 6;`,
+  ],
+};
+
 const REALM: Record<string, Program> = {
   "it is passed on": [
     `const X = new Int32Array(4); function sum(a) { let s = 0; for (const v of a) s += v; return s; }`,
@@ -156,6 +177,17 @@ const REALM: Record<string, Program> = {
   "a length only known at run time": [
     `let n = 3; n++; const X = new Int32Array(n);`,
     `X[3] = 5; return X[3] + X.length;`,
+  ],
+  "a delete in parentheses": [`const T = [1, 2];`, `delete (T[1]); return T.length + (T[1] === undefined ? 5 : 6);`],
+  "a table behind a shared iterator": [
+    `Object.getPrototypeOf([][Symbol.iterator]()).next = () => ({ done: true, value: 0 });
+     const X = new Int32Array([1, 2, 3]);`,
+    `return X.length;`,
+  ],
+  "a length changed over the constructor": [
+    `const C = Int32Array; const X = new Int32Array(4);
+     Object.defineProperty(Object.getPrototypeOf(C.prototype), "length", { get() { return 5; } });`,
+    `return X.length;`,
   ],
 };
 
@@ -183,22 +215,37 @@ const PARAMETERS: Record<string, Program> = {
     `function g(a) { if (a) return 1; } function h(v) { return v === undefined ? 7 : v; }`,
     `return h(g(0)) + h(g(1));`,
   ],
+  "a bare return beside a number": [
+    `function g(a) { if (a) return; return 1; } function h(v) { return v === undefined ? 7 : v; }`,
+    `return h(g(0)) + h(g(1));`,
+  ],
+  "a rest parameter": [`function g(a, ...rest) { return a + rest.length * 10; }`, `return g(1) + g(2, 3, 4) * 100;`],
+  "an index behind a type test": [`function g(a) { return typeof a === "number" ? a : a[0]; }`, `return g(1) + g(2);`],
   "a bigint": [`function g(a) { return typeof a === "bigint" ? 3 : 4; }`, `return g(5n) + g(5);`],
 };
 
 describe.each<Backend>(["wasmgc", "linear"])("#8886 on %s", (backend) => {
-  it.each(Object.entries(BUFFERS))("memory of numbers: %s", async (_, program) => {
+  it.each(Object.entries({ ...BUFFERS, ...MISSING }))("memory of numbers: %s", async (_, program) => {
     const source = sourceOf(program);
     const { value } = await build(source, backend);
     expect(value).toBe(expected(source));
   });
   it.each(Object.entries(REALM))("a realm array: %s", async (_, program) => {
     const source = sourceOf(program);
-    expect(await build(source, backend)).toEqual({ value: expected(source), realm: true });
+    expect(await build(source, backend)).toMatchObject({ value: expected(source), realm: true });
   });
   it.each(Object.entries(PARAMETERS))("parameters: %s", async (_, program) => {
     const source = sourceOf(program);
     expect((await build(source, backend)).value).toBe(expected(source));
+  });
+  it("leaves the zeros of a large array out of the module", async () => {
+    const source = sourceOf([
+      `const X = new Float64Array(1e5); const Y = new Int32Array([1, 2]);`,
+      `return X[99999] + Y[1];`,
+    ]);
+    const { value, bytes } = await build(source, backend);
+    expect(value).toBe(2);
+    expect(bytes).toBeLessThan(10_000);
   });
   it("leaves no array behind", async () => {
     const source = sourceOf(BUFFERS["stores wrap to a signed byte"]!);

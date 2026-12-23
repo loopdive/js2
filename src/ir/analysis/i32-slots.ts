@@ -143,24 +143,25 @@ export function isSlotFreeI32IdentityLowered(expr: ts.BinaryExpression): boolean
 
 /** `expr` is an integer literal that fits in a signed 32-bit int. */
 export function i32LiteralValue(e: ts.Expression): number | null {
+  const value = numericLiteralValue(e);
+  // Not `-0`: it is observable in JS and an i32 local collapses it to `+0` (the #2789 / #1930-V1 rule).
+  if (value === undefined || !Number.isInteger(value) || Object.is(value, -0)) return null;
+  return value >= I32_MIN && value <= I32_MAX ? value : null;
+}
+
+/** The value of `1.5` or `-1.5`. */
+export function numericLiteralValue(e: ts.Expression): number | undefined {
   const inner = peelExpr(e);
-  if (ts.isNumericLiteral(inner)) {
-    const n = Number(inner.text.replace(/_/g, ""));
-    return Number.isInteger(n) && n >= I32_MIN && n <= I32_MAX ? n : null;
-  }
-  // `-<literal>`: only NON-ZERO, because `-0` is observable in JS and an i32
-  // local collapses it to `+0` (the #2789 / #1930-V1 rule).
-  if (
-    ts.isPrefixUnaryExpression(inner) &&
-    inner.operator === ts.SyntaxKind.MinusToken &&
-    ts.isNumericLiteral(inner.operand)
-  ) {
-    const n = Number(inner.operand.text.replace(/_/g, ""));
-    if (!Number.isInteger(n) || n === 0) return null;
-    const v = -n;
-    return v >= I32_MIN && v <= I32_MAX ? v : null;
-  }
-  return null;
+  if (ts.isNumericLiteral(inner)) return Number(inner.text.replace(/_/g, ""));
+  if (!ts.isPrefixUnaryExpression(inner) || inner.operator !== ts.SyntaxKind.MinusToken) return undefined;
+  return ts.isNumericLiteral(inner.operand) ? -Number(inner.operand.text.replace(/_/g, "")) : undefined;
+}
+
+/** The operands of a `+` or `-`, which i32 arithmetic computes modulo 2^32. */
+export function i32SumOperands(e: ts.Expression): readonly [ts.Expression, ts.Expression] | undefined {
+  if (!ts.isBinaryExpression(e)) return undefined;
+  const k = e.operatorToken.kind;
+  return k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken ? [e.left, e.right] : undefined;
 }
 
 export function isBitwiseToken(k: ts.SyntaxKind): boolean {
@@ -228,15 +229,7 @@ export function isWrapI32Lowerable(e: ts.Expression, promoted: IsPromotedI32, de
   if (depth > 64) return false;
   const inner = peelExpr(e);
   if (isCanonI32Lowerable(inner, promoted, depth)) return true;
-  if (ts.isBinaryExpression(inner)) {
-    const k = inner.operatorToken.kind;
-    if (k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken) {
-      return (
-        isWrapI32Lowerable(inner.left, promoted, depth + 1) && isWrapI32Lowerable(inner.right, promoted, depth + 1)
-      );
-    }
-  }
-  return false;
+  return i32SumOperands(inner)?.every((operand) => isWrapI32Lowerable(operand, promoted, depth + 1)) === true;
 }
 
 // ---------------------------------------------------------------------------

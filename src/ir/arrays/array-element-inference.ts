@@ -149,15 +149,28 @@ export class EmptyArrayElementInference {
   }
 }
 
-/**
- * Analyze one function body without rewriting or annotating its source AST. `isCandidate` picks the literals to find an
- * element type for: the empty ones, whose type nothing at the literal says.
- */
+type ElementOracle = Pick<TypeOracle, "typeFactOf" | "elementFactOf" | "contextualFactOf">;
+
+/** Analyze the empty literals of one function body, whose element type nothing at the literal says. */
 export function inferEmptyArrayElementTypes(
   fn: FunctionWithBody,
-  oracle?: Pick<TypeOracle, "typeFactOf" | "elementFactOf" | "contextualFactOf">,
+  oracle?: ElementOracle,
   isExactInt32?: ExactInt32Proof,
-  isCandidate: (literal: ts.ArrayLiteralExpression) => boolean = (literal) => literal.elements.length === 0,
+): EmptyArrayElementInference {
+  return inferElementTypes(fn, ({ elements }) => elements.length === 0, oracle, isExactInt32);
+}
+
+/** Analyze every literal of one function body. */
+export function inferArrayElementTypes(fn: FunctionWithBody, oracle: ElementOracle): EmptyArrayElementInference {
+  return inferElementTypes(fn, () => true, oracle);
+}
+
+/** Analyze one function body without rewriting or annotating its source AST. */
+function inferElementTypes(
+  fn: FunctionWithBody,
+  isCandidate: (literal: ts.ArrayLiteralExpression) => boolean,
+  oracle?: ElementOracle,
+  isExactInt32?: ExactInt32Proof,
 ): EmptyArrayElementInference {
   // (#3734) Absent proof ⇒ nothing narrows. Bound once so the two use sites
   // below need no non-null assertion.

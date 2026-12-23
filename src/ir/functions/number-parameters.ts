@@ -24,12 +24,13 @@ import {
 import { aliasedSymbol } from "../../shared/aliased-symbol.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { yieldsRight } from "../analysis/carrier-expression.js";
+import { everyYieldedValue, yieldsOperandOrSum } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
+import { isBitwiseOperator, isNumericArithmeticOperator } from "../analysis/operand-admissibility.js";
 import { isAsyncFunction } from "../async/generator-selection.js";
 import { callReadsBinding, preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { functionBodyAlwaysTerminates } from "./function-body-shape.js";
-import { someReturnedValue } from "./function-returns.js";
+import { everyReturn } from "./function-returns.js";
 
 type NamedFunction = ts.FunctionDeclaration & { readonly name: ts.Identifier; readonly body: ts.Block };
 
@@ -74,6 +75,8 @@ function isClosedFunction(statement: ts.Statement): statement is NamedFunction {
     ts.isExternalModule(statement.getSourceFile()) &&
     !statement.modifiers?.length &&
     statement.asteriskToken === undefined &&
+    // The arguments behind a rest parameter are read by the entry's count, which every parameter then shares.
+    !statement.parameters.some(({ dotDotDotToken }) => dotDotDotToken) &&
     !readsArguments(statement.body)
   );
 }
@@ -85,29 +88,19 @@ function readsArguments(node: ts.Node): boolean {
   );
 }
 
-/** Operators that answer a Number if either operand is one, because a BigInt beside a Number throws. */
-const MIXED_THROWS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.MinusToken,
-  ts.SyntaxKind.AsteriskToken,
-  ts.SyntaxKind.AsteriskAsteriskToken,
-  ts.SyntaxKind.SlashToken,
-  ts.SyntaxKind.PercentToken,
-  ts.SyntaxKind.AmpersandToken,
-  ts.SyntaxKind.BarToken,
-  ts.SyntaxKind.CaretToken,
-  ts.SyntaxKind.LessThanLessThanToken,
-  ts.SyntaxKind.GreaterThanGreaterThanToken,
-]);
+/** `name[k]`: from-ast reads no element of a number, though the code may only do so for a value that is none. */
+function isIndexed(name: string, node: ts.Node): boolean {
+  if (ts.isElementAccessExpression(node)) {
+    const receiver = skipOuterExpressions(node.expression);
+    if (ts.isIdentifier(receiver) && receiver.text === name) return true;
+  }
+  return forEachChild(node, (child) => isIndexed(name, child)) === true;
+}
+
 const UNSIGNED_SHIFTS: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
   ts.SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
 ]);
-const EITHER_OPERAND: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.AmpersandAmpersandToken,
-  ts.SyntaxKind.BarBarToken,
-  ts.SyntaxKind.QuestionQuestionToken,
-]);
-
 /** The parameters of `sources`, all files of the program, that only ever hold a number. */
 export function numberParameters(
   checker: ts.TypeChecker,
@@ -116,7 +109,8 @@ export function numberParameters(
   const calls = callsInSight(checker, sources);
   const solved = leastFixpointOfQuestions();
   const mayBeOther = solved((node: ts.Expression): boolean => !computesNumber(node));
-  const isNumber = (value: ts.Expression): boolean => !mayBeOther(skipOuterExpressions(value));
+  const isNumber = (value: ts.Expression): boolean =>
+    everyYieldedValue(value, (yielded) => !mayBeOther(skipOuterExpressions(yielded)));
 
   const computesNumber = (node: ts.Expression): boolean => {
     if (ts.isNumericLiteral(node)) return true;
@@ -125,18 +119,18 @@ export function numberParameters(
         ? true
         : node.operator !== ts.SyntaxKind.ExclamationToken && isNumber(node.operand);
     if (ts.isPostfixUnaryExpression(node)) return isNumber(node.operand);
-    if (ts.isConditionalExpression(node)) return isNumber(node.whenTrue) && isNumber(node.whenFalse);
-    if (yieldsRight(node)) return isNumber(node.right);
     if (ts.isBinaryExpression(node)) return binaryIsNumber(node);
     if (ts.isIdentifier(node)) return bindingIsNumber(node);
     return ts.isCallExpression(node) && callIsNumber(node);
   };
-  const binaryIsNumber = ({ left, right, operatorToken: { kind } }: ts.BinaryExpression): boolean => {
+  const binaryIsNumber = (node: ts.BinaryExpression): boolean => {
+    const { left, right } = node;
+    const { kind } = node.operatorToken;
     if (UNSIGNED_SHIFTS.has(kind)) return true;
-    if (MIXED_THROWS.has(kind) || isNumericCompoundAssignment(kind)) return isNumber(left) || isNumber(right);
-    const needsBoth =
-      kind === ts.SyntaxKind.PlusToken || kind === ts.SyntaxKind.PlusEqualsToken || EITHER_OPERAND.has(kind);
-    return needsBoth && isNumber(left) && isNumber(right);
+    // A BigInt beside a Number throws, so one operand decides.
+    if (isNumericArithmeticOperator(kind) || isBitwiseOperator(kind) || isNumericCompoundAssignment(kind))
+      return isNumber(left) || isNumber(right);
+    return yieldsOperandOrSum(node) && isNumber(left) && isNumber(right);
   };
   const bindingIsNumber = (name: ts.Identifier): boolean => {
     const declaration = checker.getSymbolAtLocation(name)?.valueDeclaration;
@@ -169,11 +163,11 @@ export function numberParameters(
     (fn: NamedFunction): boolean =>
       isAsyncFunction(fn) ||
       !functionBodyAlwaysTerminates(fn.body) ||
-      someReturnedValue(fn.body, (value) => !isNumber(value)),
+      !everyReturn(fn.body, (value) => value !== undefined && isNumber(value)),
   );
   const parameterMayBeOther = solved((parameter: ts.ParameterDeclaration): boolean => {
-    const { parent: fn, name, type, initializer, dotDotDotToken } = parameter;
-    if (!ts.isIdentifier(name) || type || initializer || dotDotDotToken) return true;
+    const { parent: fn, name, type, initializer } = parameter;
+    if (!ts.isIdentifier(name) || type || initializer || isIndexed(name.text, (fn as NamedFunction).body)) return true;
     const index = fn.parameters.indexOf(parameter);
     const passes = calls.get(fn)?.map((call) => call.arguments);
     return (

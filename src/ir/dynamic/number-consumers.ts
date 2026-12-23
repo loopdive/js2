@@ -5,7 +5,7 @@
  * `=== undefined`, `typeof` or a copy.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { isPlainAssignmentTarget, isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isPlainAssignmentTarget, isStoreTarget, outermostParenthesized } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { isCondition, isDiscardedValue } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
@@ -23,6 +23,8 @@ export interface NumberConsumption {
   readonly isNumber: (value: ts.Expression) => boolean;
   /** The array is memory of numbers. */
   readonly holdsNumbers: (array: ts.Expression) => boolean;
+  /** The number may stand for a missing element. */
+  readonly mayBeMissing: (value: ts.Expression) => boolean;
   /** Both operands of the equality are elements that differ from a missing one. */
   readonly tellsMissingApart: (equality: ts.BinaryExpression) => boolean;
 }
@@ -35,11 +37,10 @@ export interface NumberConsumers {
 }
 
 export function numberConsumers(program: NumberConsumption): NumberConsumers {
-  const { oracle, solved, isNumber, holdsNumbers, tellsMissingApart } = program;
+  const { oracle, solved, isNumber, holdsNumbers, mayBeMissing, tellsMissingApart } = program;
 
   const isConsumedAsNumber = (consumed: ts.Expression): boolean => {
-    let value = consumed;
-    while (ts.isParenthesizedExpression(value.parent)) value = value.parent;
+    const value = outermostParenthesized(consumed);
     const user = value.parent;
     if (oracle.typeFactOf(consumed).kind !== "number") return false;
     if (ts.isPrefixUnaryExpression(user)) return !isUpdate(user);
@@ -63,19 +64,8 @@ export function numberConsumers(program: NumberConsumption): NumberConsumers {
       );
     if (isNumberCompoundAssignOperator(operator)) return user.right === value && isNumber(other);
     // Two missing elements are equal; two NaN are not.
-    if (isEqualityOperator(operator) && mayBeMissing(other)) return tellsMissingApart(user);
-    return (
-      (operator === ts.SyntaxKind.PlusToken || isEqualityOperator(operator) || isNumericReaderOperator(operator)) &&
-      isNumber(other)
-    );
-  };
-
-  /** An element read, or a local that may hold one it was given. */
-  const mayBeMissing = (value: ts.Expression): boolean => {
-    const node = skipOuterExpressions(value);
-    if (ts.isElementAccessExpression(node)) return true;
-    const given = ts.isIdentifier(node) ? oracle.variableDeclarationOf(node)?.initializer : undefined;
-    return given !== undefined && ts.isElementAccessExpression(skipOuterExpressions(given));
+    if (isEqualityOperator(operator)) return tellsMissingApart(user) || (isNumber(other) && !mayBeMissing(other));
+    return (operator === ts.SyntaxKind.PlusToken || isNumericReaderOperator(operator)) && isNumber(other);
   };
 
   const hasOtherUser = solved((local: InitializedLocal): boolean => {

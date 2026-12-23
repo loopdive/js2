@@ -60,7 +60,7 @@ import { verifyIrIntrinsicInstruction } from "./intrinsic-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
-import { holdsIntegers } from "../core/number-buffers.js";
+import { BUFFER_LAYOUTS } from "../core/number-buffers.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
@@ -2642,7 +2642,7 @@ function elementAccessMismatches(
   const arrayType = "vec" in instr ? typeOf.get(instr.vec) : undefined;
   const elementType =
     "buffer" in instr
-      ? irVal({ kind: holdsIntegers(instr.buffer.element) ? "i32" : "f64" })
+      ? irVal({ kind: BUFFER_LAYOUTS[instr.buffer.element].value })
       : arrayType?.kind === "vec"
         ? arrayType.elementType
         : undefined;

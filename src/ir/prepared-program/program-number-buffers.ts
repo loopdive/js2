@@ -12,7 +12,7 @@ import type {
 } from "../../wasm/physical/module-reservations.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import type { IrFunction } from "../core/nodes.js";
-import { BUFFER_STORAGE, type IrNumberBuffer } from "../core/number-buffers.js";
+import { BUFFER_LAYOUTS, type BufferElementLayout, type IrNumberBuffer } from "../core/number-buffers.js";
 import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.js";
 
 interface NumberBufferReservation {
@@ -31,7 +31,7 @@ export function reserveNumberBuffers(
       if (instr.kind === "buffer.get" || instr.kind === "buffer.set") buffers.set(instr.buffer.id, instr.buffer);
     });
   const arrays = new Map<string, TypeReservation>();
-  const arrayOf = (kind: (typeof BUFFER_STORAGE)[IrNumberBuffer["element"]]): TypeReservation => {
+  const arrayOf = (kind: BufferElementLayout["storage"]): TypeReservation => {
     let array = arrays.get(kind);
     if (!array) {
       const name = `__number_buffer_${kind}`;
@@ -46,7 +46,7 @@ export function reserveNumberBuffers(
     return array;
   };
   return [...buffers.values()].map((buffer) => {
-    const array = arrayOf(BUFFER_STORAGE[buffer.element]);
+    const array = arrayOf(BUFFER_LAYOUTS[buffer.element].storage);
     // Nullable like the other constant arrays of a module: the numeric presentation widens no other reference.
     const type = { kind: "ref_null", typeIdx: array.typeIndex } as const;
     return { buffer, array, global: tx.reserveGlobal(`physical:number-buffer:${buffer.id}`, buffer.name, type, false) };
@@ -77,7 +77,7 @@ function initialElements({ element, length, contents }: IrNumberBuffer, type: nu
       { op: "i32.const", value: length },
       { op: "sequence.new_default", type },
     ];
-  const storage = BUFFER_STORAGE[element];
+  const { storage } = BUFFER_LAYOUTS[element];
   const constant = (value: number): NeutralInstr => {
     if (storage === "f32") return { op: "f32.const", value };
     return storage === "f64" ? { op: "f64.const", value } : { op: "i32.const", value };

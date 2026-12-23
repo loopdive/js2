@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8886) `buffer.*`: element read and write of a number buffer. */
-import { BUFFER_STORAGE } from "../core/number-buffers.js";
+import { BUFFER_LAYOUTS } from "../core/number-buffers.js";
 import type { IrInstrBufferGet, IrInstrBufferSet } from "../core/nodes.js";
 import type { IrBodyLoweringContext } from "./body-context.js";
 
@@ -12,7 +12,7 @@ export function emitBufferInstr<S>(
   if (!resolver.resolveNumberBuffer || !emitter.emitBufferGet || !emitter.emitBufferSet)
     throw new Error(`ir/lower: the backend lays out no number buffer (${func.name})`);
   const { global, array } = resolver.resolveNumberBuffer(instr.buffer);
-  const storage = BUFFER_STORAGE[instr.buffer.element];
+  const { storage } = BUFFER_LAYOUTS[instr.buffer.element];
   emitter.emitGlobalGet(global, out);
   emitValue(instr.index, out);
   if (instr.kind === "buffer.get") {

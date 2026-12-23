@@ -59,13 +59,14 @@ import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
 import { carrierOperand, isFunctionObjectValue } from "./functions/function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
 import {
+  bufferInteger,
+  isPresentBufferInteger,
   lowerBufferInteger,
   lowerNumberBufferRead,
   lowerNumberBufferStore,
   lowerNumberBufferUpdate,
   type NumberBufferLoweringHost,
   type NumberBufferResolver,
-  readsBufferInteger,
 } from "./arrays/number-buffer-lowering.js";
 import { holdsIntegers } from "./core/number-buffers.js";
 import { vectorNumberForUser, type VectorNumberResolver } from "./dynamic/vector-number-uses.js";
@@ -228,6 +229,7 @@ import {
   I32_COMPARE_BINOPS,
   i32IdentityBitwiseOperand,
   i32LiteralValue,
+  i32SumOperands,
   isBitwiseToken,
   isCanonI32Lowerable,
   type IsPromotedI32,
@@ -1242,9 +1244,9 @@ export interface IrFromAstResolver
   preparedRealmLiteral?(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression): boolean;
   /** (#8382) The array surely has the element when `access` is evaluated. */
   elementExists?(access: ts.ElementAccessExpression): boolean;
-  /** (#8886) `name` declares such an array. */
+  /** (#8886) `name` declares a number buffer. */
   isNumberBuffer?(name: ts.Identifier): boolean;
-  /** (#8886) How a member of a module-level array is read or stored that is memory of numbers. */
+  /** (#8886) How a member of a number buffer is read or stored. */
   numberBufferAccess?: NumberBufferResolver["numberBufferAccess"];
   /** (#8655) `name` holds a proven number vector (#8369): no code sets its `length`, so its elements are all in memory. */
   isNumberVector?(name: ts.Identifier): boolean;
@@ -3789,19 +3791,16 @@ function lowerNarrowedI32Element(value: ts.Expression, cx: LowerCtx): IrValueId 
  * REGRESS an expression #3758 already handles.
  */
 function isFusedI32Lowerable(e: ts.Expression, cx: LowerCtx): boolean {
-  return isWrapI32Lowerable(e, promotedI32Probe(cx)) || isI32Pure(e, cx) || holdsBufferInteger(e, cx);
+  return bufferInteger(peelExpr(e), cx.resolver) !== undefined || isFusedI32Operand(e, cx);
 }
 
-/** (#8886) The expression reads an integer out of a number buffer, and every other operand is an int32 as above. */
-function holdsBufferInteger(e: ts.Expression, cx: LowerCtx): boolean {
-  if (!cx.resolver?.numberBufferAccess) return false;
+/** The same for an operand of a sum, which i32 arithmetic computes from two int32 (or, #8886, uint32) values. */
+function isFusedI32Operand(e: ts.Expression, cx: LowerCtx): boolean {
+  if (isWrapI32Lowerable(e, promotedI32Probe(cx)) || isI32Pure(e, cx)) return true;
   const inner = peelExpr(e);
-  if (!ts.isBinaryExpression(inner)) return readsBufferInteger(inner, cx.resolver);
-  const k = inner.operatorToken.kind;
   return (
-    (k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken) &&
-    isFusedI32Lowerable(inner.left, cx) &&
-    isFusedI32Lowerable(inner.right, cx)
+    isPresentBufferInteger(inner, cx.resolver) ||
+    i32SumOperands(inner)?.every((operand) => isFusedI32Operand(operand, cx)) === true
   );
 }
 
@@ -3881,8 +3880,8 @@ function lowerAsI32(expr: ts.Expression, cx: LowerCtx, mode: "canon" | "wrap"): 
   const lit = i32LiteralValue(inner);
   if (lit !== null) return cx.builder.emitConst({ kind: "i32", value: lit }, IR_I32);
 
-  if (mode === "wrap" && ts.isElementAccessExpression(inner) && readsBufferInteger(inner, cx.resolver))
-    return lowerBufferInteger(inner, numberBufferHost(cx));
+  const integer = mode === "wrap" ? bufferInteger(inner, cx.resolver) : undefined;
+  if (integer) return lowerBufferInteger(integer, numberBufferHost(cx));
 
   if (ts.isIdentifier(inner)) {
     const b = cx.scope.get(inner.text);
@@ -3896,12 +3895,7 @@ function lowerAsI32(expr: ts.Expression, cx: LowerCtx, mode: "canon" | "wrap"): 
     // In wrap-only contexts a `>>>` result is consumed as its raw 32-bit
     // pattern, so it can use the same native emitter as signed bitwise ops.
     if (jsBitwiseBinop(k) !== null) return lowerBitwiseAsI32(inner, cx);
-    if (
-      mode === "wrap" &&
-      (k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken) &&
-      isFusedI32Lowerable(inner.left, cx) &&
-      isFusedI32Lowerable(inner.right, cx)
-    ) {
+    if (mode === "wrap" && i32SumOperands(inner)?.every((operand) => isFusedI32Operand(operand, cx))) {
       // The fused unit #3741 exists for. `i32.add` / `i32.sub` wrap mod 2^32,
       // which equals `ToInt32(f64.add/sub(a, b))` because both operands are
       // int32-range so the f64 result is exact (|a ± b| < 2^32 < 2^53).
@@ -7004,8 +6998,8 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== lhs) {
     return withMutationSourceSite(cx, lhs, () => lowerElementStore(lhs, rhs, cx));
   }
-  const intoBuffer = lowerNumberBufferStore(lhs, numberBufferHost(cx), ({ element }) =>
-    holdsIntegers(element) && isDiscardedValue(lhs.parent)
+  const intoBuffer = lowerNumberBufferStore(lhs, numberBufferHost(cx), (buffer) =>
+    holdsIntegers(buffer) && isDiscardedValue(lhs.parent)
       ? lowerBitwiseOperand(rhs, null, cx)
       : lowerExpr(rhs, cx, IR_F64),
   );
