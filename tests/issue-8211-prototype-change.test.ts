@@ -133,6 +133,49 @@ out += seen === proxy;
   180000,
 );
 
+it(
+  "gives an object the text its new prototype chain ends in",
+  () =>
+    agreesWithNode(
+      `
+var out = "", tag = Object.prototype.toString, plain = {}, array = [1, 2], view = new Uint8Array(2), heir = {}, json = {};
+Object.setPrototypeOf(plain, { x: 1 });
+out += plain;
+out += array;
+Object.setPrototypeOf(array, {});
+out += array;
+out += tag.call(view);
+Object.setPrototypeOf(view, {});
+out += view;
+Object.setPrototypeOf(heir, Map.prototype);
+out += heir;
+Object.setPrototypeOf(json, JSON);
+out += json;
+`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  180000,
+);
+
+it(
+  "converts an object key in a program that could read setPrototypeOf by a computed key",
+  () =>
+    agreesWithNode(
+      `
+var out = "", O = Object, x = [], object = { valueOf: function () { return "+1"; } };
+x[object] = 0;
+out += x["[object Object]"];
+out += typeof O;
+`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  180000,
+);
+
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 

@@ -11,7 +11,7 @@ import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from 
 import type { IrType } from "../core/types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { gap } from "./dynamic-value-gap.js";
-import { ordinaryToPrimitive } from "./ordinary-to-primitive.js";
+import { ordinaryToPrimitive, type ToPrimitiveBuilders } from "./ordinary-to-primitive.js";
 import {
   NUMBER_FALLBACK_HELPER,
   sharedConversionCall,
@@ -20,7 +20,7 @@ import {
   toPrimitiveVariantOfHelper,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
-import { hasBrand, isArrayLiteralCall, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
+import { hasBrand, isArrayLiteralCall, objectRoot, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
@@ -412,6 +412,8 @@ const SOURCE_TEXT = {
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";
 const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
+/** The families whose objects have a tag of their own, or of their prototype's. */
+const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise"] as const;
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 
@@ -437,6 +439,35 @@ export function conversionBuilders(
   const primitives = admitted.filter((kind) => !IS_OBJECT[kind]);
   /** The kinds an OrdinaryToPrimitive answers: without a callable kind no method runs, so only a built-in's text. */
   const answers: readonly CarrierKind[] = admitted.includes("function") ? primitives : ["string"];
+  /**
+   * The absent `toString` of an object where the realm's root holds none (`ordinaryToPrimitive`'s `rootToString`), in a
+   * program whose objects may have another tag than "Object" or a chain that does not end at the root. (#7933, #7932,
+   * #8040) A keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator object's.
+   * (#8211) Where `setPrototypeOf` may run, the object's links say at run time whether the root's `toString` is its own.
+   */
+  const rootTagBuilder = (instr: IrInstr): Pick<ToPrimitiveBuilders, "rootToString"> => {
+    const { createsFromPrototype, setsPrototypeOf, deletes, argumentsObjects } = program.objects;
+    const rootless: Arm = (r) => builders.abort(instr, ROOTLESS_CHAIN, r);
+    const tag = (object: IrValueId) => tagAnswer(builders, program, instr, object, ["object"]);
+    if (createsFromPrototype) return { rootToString: (_, r) => rootless(r) };
+    if (setsPrototypeOf)
+      return {
+        rootToString: (object, r) => {
+          const [root, inherits] = [fresh(), fresh()];
+          return [
+            ...objectRoot(errors, root),
+            realmCall("js.object.inherits", [object, root], inherits),
+            branch(inherits, tag(object), rootless, r, CARRIER),
+          ];
+        },
+      };
+    const tagged =
+      deletes ||
+      argumentsObjects ||
+      holdsRealmObject(program) ||
+      TAGGED_FAMILIES.some((family) => holdsFamily(program, family));
+    return tagged ? { rootToString: (object, r) => tag(object)(r) } : {};
+  };
   /** OrdinaryToPrimitive of `value` under `variant`, written out: the primitive, a carrier, into `result`. */
   const toPrimitiveBody = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     const { hint } = variant;
@@ -483,24 +514,7 @@ export function conversionBuilders(
                 return [...partial.instrs, branch(partial.unmodelled, unknown, known, r, CARRIER)];
               },
           }
-        : program.objects.createsFromPrototype || program.objects.setsPrototypeOf
-          ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
-          : program.objects.deletes ||
-              program.objects.argumentsObjects ||
-              holdsRealmObject(program) ||
-              holdsFamily(program, "collection") ||
-              holdsFamily(program, "weakHolder") ||
-              holdsFamily(program, "buffer") ||
-              holdsFamily(program, "generator") ||
-              holdsFamily(program, "promise")
-            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7933, #7932,
-              // #8040) a keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator
-              // object's.
-              {
-                rootToString: (object: IrValueId, r: IrValueId) =>
-                  tagAnswer(builders, program, instr, object, ["object"])(r),
-              }
-            : {}),
+        : rootTagBuilder(instr)),
       ...(holdsFamily(program, "date")
         ? {
             isDate: (object: IrValueId, r: IrValueId) => hasBrand(builders, object, REALM_BRAND.date, r),

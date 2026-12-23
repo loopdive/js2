@@ -56,3 +56,12 @@ They stop by name now:
 The review's other findings are fixed too: a proxy passes the check of the new
 prototype, `orThrow` serves both the proxy's and the ordinary change, and the
 comments that said no prototype can change are corrected.
+
+The merge queue then found one ES5 file lost (`Array/S15.4_A1.1_T9.js`): a program
+that reads any computed key while `Object` escapes could reach `setPrototypeOf`, so
+every object text without a `toString` of its own stopped. The object's links now
+decide at run time (`rootTagBuilder`): a chain that ends at Object.prototype has the
+root's text, any other still stops by name. `objectRoot` reads the root as a new
+object's link, because naming the intrinsic gives the realm methods the program has
+no answers for. The tag of a TypedArray and of an heir of `JSON`, `Reflect` or
+`Math` follows the changed chain too; both were wrong before.

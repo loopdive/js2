@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { orThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
-import { realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
+import { objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 
@@ -77,7 +76,7 @@ export function ordinarySetPrototype(
   const change: Arm = (r) => {
     const root = b.fresh();
     return [
-      ...b.realmIntrinsic(OBJECT_PROTOTYPE_ID, root),
+      ...objectRoot(b, root),
       ...guard(
         "js.object.same-value",
         [target, root],

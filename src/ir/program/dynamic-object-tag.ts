@@ -27,6 +27,7 @@ import {
   ITERATOR_OBJECTS,
   ITERATOR_PROTOTYPE_ID,
   REALM_BRAND,
+  TYPED_ARRAY_PROTOTYPE_ID,
   isFamilyPrimitive,
   iteratorPrototypeId,
   type RealmFamily,
@@ -261,7 +262,7 @@ function initialTag(
     if (holdsFamily(program, family))
       tagged.push({
         id,
-        inherited: family === "math" && program.objects.mathOwnProperties,
+        inherited: program.objects.setsPrototypeOf || (family === "math" && program.objects.mathOwnProperties),
         answer: (r) => [b.text(`[object ${name}]`, r)],
       });
   // (#7732, #7934) §21.2.3.5, §20.4.3.6: a family primitive's prototype has its own @@toStringTag.
@@ -314,16 +315,7 @@ function builtinTag(
   ]);
   // (#7978) §23.2.3.38: %TypedArray.prototype%'s @@toStringTag getter answers a TypedArray's [[TypedArrayName]].
   if (!b.admitted.includes("symbol") && holdsFamily(program, "typedArray"))
-    tagged.push([
-      REALM_BRAND.typedArray,
-      (s) => {
-        const tag = b.fresh();
-        return [
-          realmCall("js.object.typed-array-tag", [value], tag),
-          b.intrinsic(instr, "js.value.as_string", [tag], s),
-        ];
-      },
-    ]);
+    tagged.push([REALM_BRAND.typedArray, typedArrayTag(b, program, instr, value)]);
   const plain = tagged.reduceRight(
     (otherwise: Arm, [brand, tag]) =>
       (r: IrValueId): IrInstr[] => {
@@ -340,4 +332,21 @@ function builtinTag(
     (kind, _data, r) => (kind === "undefined" ? plain(r) : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)]),
     result,
   );
+}
+
+/** A TypedArray's tag, (#8211) unless a prototype change took it from the getter: then no object has one. */
+function typedArrayTag(b: ChainBuilders, program: LegalizationProgram, instr: IrInstr, value: IrValueId): Arm {
+  const named: Arm = (r) => {
+    const tag = b.fresh();
+    return [realmCall("js.object.typed-array-tag", [value], tag), b.intrinsic(instr, "js.value.as_string", [tag], r)];
+  };
+  if (!program.objects.setsPrototypeOf) return named;
+  return (r) => {
+    const [prototype, inherits] = [b.fresh(), b.fresh()];
+    return [
+      ...b.realmIntrinsic(TYPED_ARRAY_PROTOTYPE_ID, prototype),
+      realmCall("js.object.inherits", [value, prototype], inherits),
+      b.branch(inherits, named, (s) => [b.text(`[object ${OBJECT_TAG.object}]`, s)], r),
+    ];
+  };
 }
