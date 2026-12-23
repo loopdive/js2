@@ -70,9 +70,16 @@ class LeadingCodeReader {
     // A binding pattern reads members of the value.
     if (kind === undefined || !ts.isIdentifier(name)) return false;
     const isRepeated = this.held.has(name.text) && isVarDeclarationList(parent as ts.VariableDeclarationList);
-    if (initializer || !isRepeated) this.held.set(name.text, kind);
+    if (initializer || !isRepeated) this.hold(name.text, kind);
     if (initializer && wrapsAsDefault(helperFunction(initializer))) this.interops.add(name.text);
     return true;
+  }
+
+  /** The variable `name` holds another value now. */
+  private hold(name: string, kind: Kind): void {
+    this.held.set(name, kind);
+    this.interops.delete(name);
+    if (name === "exports") this.exported.clear();
   }
 
   /** What the expression gives; undefined where the reading ends. */
@@ -115,7 +122,8 @@ class LeadingCodeReader {
     let kind: Kind = "object";
     for (const property of properties) {
       if (ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name)) return undefined;
-      if (ts.isAccessor(property) || property.name.getText() === "__proto__") kind = "value";
+      if (ts.isAccessor(property) || ts.isPrivateIdentifier(property.name) || property.name.text === "__proto__")
+        kind = "value";
       const value = ts.isPropertyAssignment(property)
         ? this.read(property.initializer)
         : !ts.isShorthandPropertyAssignment(property) || this.readName(property.name);
@@ -166,11 +174,8 @@ class LeadingCodeReader {
     if (this.inBranch) return undefined;
     if (ts.isIdentifier(target)) {
       const kind = this.read(right);
-      const isExports = this.isExports(target);
-      if (!kind || !(isExports || isVariable(this.source, target.text))) return undefined;
-      this.held.set(target.text, kind);
-      this.interops.delete(target.text);
-      if (isExports) this.exported.clear();
+      if (!kind || !(this.isExports(target) || isVariable(this.source, target.text))) return undefined;
+      this.hold(target.text, kind);
       return kind;
     }
     const name = memberName(target);

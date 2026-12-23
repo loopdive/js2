@@ -17828,7 +17828,23 @@
       "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
+      "path": "src/cjs-wrapper-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+    },
+    {
       "path": "src/resolve/cjs-loader-graph.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+    },
+    {
+      "path": "src/resolve/cjs-leading-code.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

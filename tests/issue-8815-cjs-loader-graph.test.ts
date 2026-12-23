@@ -236,6 +236,21 @@ const PROGRAMS: Record<string, Files> = {
     "b.js": "module.exports = {};",
     "c.js": "exports.v = require('./b').z;",
   },
+  "files run in the order of their requires, not of their names": {
+    ...main(
+      `import a from "./a.js";\nimport z from "./z.js";\nimport c from "./c.js";\nimport log from "./log.js";`,
+      `a + "," + z + "," + c + "," + log.join("")`,
+    ),
+    ...LOG,
+    "a.js": "var z = require('./setup'), c = require('./lib');\nmodule.exports = c.v;",
+    "setup.js": "require('./cfg').on = true;\nrequire('./log').push('setup ');",
+    "lib.js": "var g = require('./cfg');\nexports.v = g.on;\nrequire('./log').push('lib ');",
+    "cfg.js": "module.exports = { on: false };",
+    "z.js": "require('./log').push('z ');\nmodule.exports = require('./y')();",
+    "y.js": "const log = require('./log'), cfg = require('./cfg');\nlog.push('y ');\nmodule.exports = () => cfg.on;",
+    "c.js": "require('./log').push('c');\nmodule.exports = require('./b') + require('./a');",
+    "b.js": "module.exports = 'b';",
+  },
   "a branch that is not taken loads nothing": {
     ...main(`import "./a.js";\nimport log from "./log.js";`, `log.join("")`),
     ...LOG,

@@ -16,6 +16,7 @@ sprint: current
 horizon: m
 es_edition: n/a
 related: [1279, 6663, 6725, 8054, 8162, 8549]
+depends_on: [8828]
 origin: "2026-12-23: npm packages on the Prepared path failed on how their modules were loaded, not on their code"
 ---
 # #8815 — CommonJS files as ES modules with a loader
@@ -101,7 +102,7 @@ Same 114 packages; no case that main gets right is lost.
 | --- | --- | --- |
 | main | 30 | 78 |
 | prototype | 40 | 89 |
-| this issue | 43 | 102 |
+| this issue, on the module order of #8828 | 43 | 103 |
 
 New with every case right: escape-string-regexp, ansi-regex, strip-ansi,
 decamelize, crc-32, murmurhash-js, pluralize, react-is, has-symbols, es-errors,
@@ -149,8 +150,8 @@ All within the spread of two runs of one version (up to about 10%).
 - `require` of an ES module: the graph is right in Node, but the Prepared path
   refuses a namespace used as a value (#8162). The ES module is evaluated with
   the program, not at the `require`.
-- A file loaded on demand (one on a `require` cycle, or required after other
-  effects) is a function body, where the Prepared path refuses some programs it
+- A file loaded on demand (one on a `require` cycle, required after other
+  effects, or with a `return` outside a function) is a function body, where the Prepared path refuses some programs it
   takes at the top level: a counter that an inner function writes, a block that
   declares a parameter's name again. main compiles some of those by moving the
   `require` ahead of the effects.
