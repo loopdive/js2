@@ -1510,7 +1510,7 @@ function withClosureCreationSite<T>(scope: FrontendSourceScope, declaration: ts.
 }
 
 /** Lowers `stmt` with it as the position of what it emits; false when it is that already, and the caller lowers it. */
-function entersSourceSite<S extends ts.Statement>(
+function entersSourceSite<S extends ts.Statement | ts.Expression>(
   cx: LowerCtx,
   stmt: S,
   lower: (stmt: S, cx: LowerCtx) => void,
@@ -2808,10 +2808,7 @@ function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx:
 }
 
 function lowerDiscardedExpression(expr: ts.Expression, cx: LowerCtx): void {
-  if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr) {
-    withNodeSourceSite(cx, expr, () => lowerDiscardedExpression(expr, cx));
-    return;
-  }
+  if (entersSourceSite(cx, expr, lowerDiscardedExpression)) return;
   if (ts.isParenthesizedExpression(expr)) {
     lowerDiscardedExpression(expr.expression, cx);
     return;
@@ -4651,6 +4648,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     );
   }
   if (moduleBinding) {
+    loweringTrace.typed(d, moduleBinding.type);
     storeModuleBinding(name, moduleBinding, value, cx, stringEncoding);
     const stored = cx.scope.get(name);
     const closureType = cx.builder.typeOf(closure);
@@ -4742,6 +4740,7 @@ function bindLocalName(
   { widenDynamic = false, promoteI32Slot = false, stringEncoding }: LocalNameStorage = {},
 ): void {
   const inferred = cx.builder.typeOf(value);
+  loweringTrace.typed(declaration, inferred);
   if (bindOrdinaryDescriptorCapture(declaration, name, value, inferred, cx)) return;
   // Slice 6 part 2 (#1181): mutable `let` bindings whose name is
   // reassigned anywhere in the function body bind as a `slot`
@@ -5135,7 +5134,7 @@ function lowerAwaitExpression(expr: ts.AwaitExpression, cx: LowerCtx, hint: IrTy
 }
 
 function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
-  if (loweringTrace.misses(expr)) return loweringTrace.within(expr, () => lowerExpr(expr, cx, hint));
+  if (loweringTrace.misses(expr)) return loweringTrace.value(expr, cx.builder, () => lowerExpr(expr, cx, hint));
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerExpr(expr, cx, hint));
   const value = vectorNumberForUser(lowerExprUnchecked(expr, cx, hint), expr, cx);
