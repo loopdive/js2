@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { Instr } from "../../../wasm/model/instructions.js";
+import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Two reusable f64 locals for exact binary Math.min/Math.max expansion. */
 export interface WasmMathMinMaxScratch {
@@ -18,7 +19,7 @@ export type WasmMathMinMaxOperation = "f64.max" | "f64.min";
  * propagate either NaN before relying on Wasm's signed-zero-aware min/max op.
  */
 export function emitWasmMathMinMax(
-  out: Instr[],
+  out: LoweredInstr[],
   scratch: WasmMathMinMaxScratch,
   operation: WasmMathMinMaxOperation,
 ): void {

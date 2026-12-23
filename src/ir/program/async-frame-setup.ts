@@ -72,14 +72,14 @@ export function planAsyncFrameSetup(
     let order = 0;
     for (const row of entries.values())
       if (row.order.sourceOrder === anchor.order) order = Math.max(order, row.order.declarationOrder + 1);
-    const input = {
+    const input = Object.freeze({
       fn,
       backend: options.backend,
       target: options.target,
       abiEntries: program.abi.entries,
       anchor,
       declarationOrderStart: order,
-    };
+    });
     if (fn.asyncPlan?.kind === "generator") {
       const outcome = planPreparedNativeGeneratorFrame(input);
       if (outcome.kind !== "planned") return outcome;

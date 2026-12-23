@@ -62,11 +62,6 @@ controls and a sample of the generator and async function files; a program witho
 Measured 2026-12-23 with the census of the Prepared path, base `aab80e8382` (#8162 plus #8333's branch at
 `2e359ff915`): of the 251 files of `language/module-code/top-level-await`, 13 pass before and 177 after.
 
-- **A value that is never computed.** After an `await`, a statement can leave a value unread that a generator's frame
-  cannot hold (`typeof await x;`). `fuseInstructions` leaves out such a value where computing it has no effect: its
-  instruction reads no state, writes none, throws nothing and calls nothing (`effectsArePure`, `!isSideEffecting`). A
-  getter, a call and a read of an uninitialized binding stay. So do `dyn.to_string` and `dyn.json_stringify`, which
-  `effectsOf` calls pure although they run a user's `toString` or `toJSON`.
 - **Simplified in the touched code:** starting a generator body is one function for closures and modules; one test for
   `await` (`suspendsAtAwait`) replaces two. 151 control files of generators, async functions, promises and modules give the same binaries before and after.
 
@@ -82,5 +77,3 @@ Measured 2026-12-23 with the census of the Prepared path, base `aab80e8382` (#81
 - Of the other 71: 12 skipped by the runner, 12 `for await`, 12 an exported class (#7842), 11 a `for (let …)` that
   shadows a top-level binding (the same without `await`), 8 a module that awaits and is imported, and single gaps
   (`Promise.withResolvers`, `import()`, a class heritage, a TypeScript parse error).
-- A string that no statement reads and that calls `toString` (`` `${await o}`; ``), or that is computed next to a `try`
-  with an `await` in it, is refused by name: the frame holds no string.

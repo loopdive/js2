@@ -52,21 +52,17 @@ describe("#8722 top-level await", { timeout: 240_000 }, () => {
     });
   });
 
-  it("drops an unread value of no effect after an await, and never one that has an effect", async () => {
-    const reader = `var out = ""; var o = { get g() { out += "g"; return "s"; }, toString() { out += "t"; return "u"; } };`;
+  it("evaluates a value that no statement reads after an await", async () => {
     await modulesAgreeWithNode({
-      "entry.mjs": `${reader} typeof await 1; typeof (await o).g; typeof o.g; "" + (await o); (await "ab").toUpperCase();`,
+      "entry.mjs": `var out = ""; var o = { get g() { out += "g"; return "s"; }, toString() { out += "t"; return "u"; } };
+        function call() { out += "c"; return "x"; }
+        typeof await 1; typeof (await o).g; typeof o.g; "" + (await o); (await "ab").toUpperCase();
+        \`\${await o}\`; await 1; String(o); call();`,
     });
     await modulesAgreeWithNode({
       "entry.mjs": `var out = ""; try { "" + (await Symbol()); } catch (e) { out += e.name; }
         function read() { typeof late; } try { read(); } catch (e) { out += e.name; } let late = await "x";`,
     });
-    // An unread string that a call or a `toString` computes still needs the frame, which holds no string.
-    const call = `function call() { out += "c"; return "x"; } await 1; call();`;
-    for (const unread of ["`${await o}`;", "await 1; String(o);", call])
-      expect(await modulesRefusal({ "entry.mjs": `${reader} ${unread}` })).toMatch(
-        /its frame cannot hold value \d+ of/,
-      );
   });
 
   it("refuses a module that another one waits for, and a default export that awaits and defines a function", async () => {

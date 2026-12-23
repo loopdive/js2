@@ -59,7 +59,6 @@ import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
 import { carrierOperand, isFunctionObjectValue } from "./functions/function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
-import { expressionIsDefinitelyBoolean } from "./numeric/definitely-boolean-expression.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
 import {
@@ -77,6 +76,7 @@ import { bindLexicalForInKey, forInDeclaration, type ForInHead } from "./binding
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
+  assignedIdentifier,
   updatedIdentifier,
   isCommaExpression,
   isLexicalBindingWrite,
@@ -91,7 +91,6 @@ import {
   setEvalGlobalVar,
   type LiteralDynamicCodeResolver,
 } from "./eval/literal-dynamic-code-lowering.js";
-import { isLogicalAssignmentFunctionTarget } from "./bindings/logical-assignment-name-targets.js";
 import {
   additiveOperandsProvable,
   binaryOperandsAdmissible,
@@ -116,7 +115,6 @@ import {
   nullComparisonFolds,
   undefinedCompareOperandAdmissible,
   nullishLeftAdmissible,
-  nullishLeftDecides,
   nullValueAdmissible,
   numberCompoundBinaryOperator,
   compoundStepOperator,
@@ -474,8 +472,15 @@ import {
 } from "../shared/var-declaration-lists.js";
 import { closedWithEnvironment } from "./lowering/with-statement.js";
 import * as objectEnvironments from "./lowering/object-environment.js";
+import { irOperandFamily } from "./analysis/ir-operand-family.js";
+import {
+  literalLogicalTruth,
+  logicalAssignmentOperator,
+  selectShortCircuit,
+  type ShortCircuitHost,
+  type ShortCircuitOperator,
+} from "./control-flow/logical-select.js";
 import { lowerOptionalChain, type OptionalChainHost } from "./control-flow/optional-chain.js";
-import { emitLogicalSelect, emitNullishTest, literalLogicalTruth } from "./control-flow/logical-select.js";
 import { isRepeatedVarBinding } from "./functions/function-local-var.js";
 import { objectIntegrityCallFold } from "./objects/object-integrity.js";
 import { thenArmTerminates } from "./functions/function-body-shape.js";
@@ -3488,10 +3493,11 @@ function collectPotentialStringEncodingWrites(root: ts.Node): readonly Potential
       // Assignment-expression side effects in the RHS happen before the outer
       // identifier write, so record them first for the abstract transfer.
       visit(node.right);
-      if (ts.isIdentifier(node.left)) {
+      const target = assignedIdentifier(node);
+      if (target) {
         const op = node.operatorToken.kind;
         writes.push({
-          name: node.left.text,
+          name: target.text,
           ...(op === ts.SyntaxKind.EqualsToken || op === ts.SyntaxKind.PlusEqualsToken ? { rhs: node.right } : {}),
           append: op === ts.SyntaxKind.PlusEqualsToken,
         });
@@ -6367,13 +6373,6 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
   // for a dynamic receiver, which — being a claim-then-demote the selector
   // never actually produces — was itself unreachable in a claimed function.
   if (recvType.kind === "dynamic") {
-    if (propName === "name" && isLogicalAssignmentFunctionTarget(expr.expression, cx.checker)) {
-      // (#7014) Legacy-only static `.name` fold — see logical-assignment-name-targets.ts.
-      demoteToLegacy(
-        "property-access-unsupported",
-        `ir/from-ast: .name of a logical-assignment NamedEvaluation target is a legacy static fold (${cx.funcName})`,
-      );
-    }
     return dynamicNamedPropertyRead(recv, propName, cx);
   }
   // (#7106 S1c) A raw externref receiver — the catch binding (`err.name`), a #7128 open carrier, a host handle — is
@@ -9310,16 +9309,16 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
   ) {
     return lowerArrayPrototypeBorrowCall(arrayBorrow, cx);
   }
-  // (#7106 S1c) `Object.prototype.toString.call(v)` on the ambient `Object`:
-  // the operand must already be the dynamic carrier (the selector admits no
-  // statically primitive operand); the classifier runs in the lane's runtime.
+  // (#7106 S1c) `Object.prototype.toString.call(v)` on the ambient `Object`: the operand must already be the dynamic
+  // carrier (the selector admits no statically primitive operand); (#8376) an unselected unit's is boxed onto it.
   const tagReceiver = objectTagCallReceiver(expr);
   if (
     tagReceiver !== undefined &&
     cx.scope.get("Object") === undefined &&
     cx.resolver?.isAmbientBinding?.(tagReceiver) !== false
   ) {
-    const raw = lowerExpr(expr.arguments[0]!, cx, irDynamic());
+    const operand = lowerExpr(expr.arguments[0]!, cx, irDynamic());
+    const raw = cx.unselected ? memberCarrier(operand, expr.arguments[0]!, cx) : operand;
     const rawType = cx.builder.typeOf(raw);
     if (rawType.kind === "dynamic") return cx.builder.emitDynObjectTag(raw);
     demoteToLegacy(
@@ -10079,7 +10078,7 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr) {
     return withNodeSourceSite(cx, expr, () => lowerPropertyAssignment(expr, cx, receiver));
   }
-  const lhs = expr.left;
+  const lhs = peelParensExpr(expr.left);
   // #3000 — private-field write (`this.#x = v`). Same mangling as the read
   // path so the write targets the identical legacy struct slot.
   const fieldName = ts.isPropertyAccessExpression(lhs)
@@ -10417,6 +10416,20 @@ function lowerCarrierCompound(
   reference: objectEnvironments.CarrierReference,
   cx: LowerCtx,
 ): UpdatedValues {
+  const logical = logicalAssignmentOperator(token);
+  if (logical !== undefined && rhs !== null) {
+    const old = reference.read();
+    const store = (arm: LowerCtx): IrValueId => {
+      const value = lowerExpr(rhs, arm, irDynamic());
+      reference.write(boxDynamicStoreOperand(value, rhs, arm));
+      return value;
+    };
+    const operands = [
+      { source: lhs, value: old },
+      { source: rhs, lower: store },
+    ] as const;
+    return { old, updated: selectShortCircuit(logical, ...operands, cx, shortCircuitHost) };
+  }
   refuseBigIntDynamicOperand(cx, lhs, ...(rhs === null ? [] : [rhs]));
   const old = reference.read();
   const step =
@@ -10490,9 +10503,14 @@ function lowerStatementMutation(expression: ts.Expression, cx: LowerCtx): boolea
 /** `x op= v` / `o.x op= v` / `a[i] op= v`: the operator's result; `null` for any other operator or target. */
 function lowerCompoundTarget(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId | null {
   const op = expr.operatorToken.kind;
-  if (!isNumberCompoundAssignOperator(op)) return null;
-  if (ts.isIdentifier(expr.left)) return lowerCompoundAssignment(expr.left, op, expr.right, cx);
-  return lowerMemberCompound(expr.left, op, expr.right, cx)?.updated ?? null;
+  const logical = functionObjects.onPreparedDynamicLane(cx.resolver) ? logicalAssignmentOperator(op) : undefined;
+  if (logical === undefined && !isNumberCompoundAssignOperator(op)) return null;
+  const target = peelParensExpr(expr.left);
+  if (ts.isIdentifier(target))
+    return logical === undefined
+      ? lowerCompoundAssignment(target, op, expr.right, cx)
+      : lowerLogicalIdentifierAssignment(target, logical, expr.right, cx);
+  return lowerMemberCompound(target, op, expr.right, cx)?.updated ?? null;
 }
 
 /** `++` / `--` of an identifier or a member; `null` for any other unary operator or operand. */
@@ -13177,6 +13195,22 @@ function lowerUnboundUpdate(id: ts.Identifier, cx: LowerCtx, action: string): Ir
   demoteToLegacy("compound-assign-unsupported", `ir/from-ast: ${action} "${id.text}" in ${cx.funcName}`);
 }
 
+/**
+ * §13.15.2, `x &&= v`, `x ||= v` and `x ??= v`: GetValue(x), and only when it does not decide the result, the assignment
+ * `x = v`, whose value it then is.
+ */
+function lowerLogicalIdentifierAssignment(
+  id: ts.Identifier,
+  op: ShortCircuitOperator,
+  rhs: ts.Expression,
+  cx: LowerCtx,
+): IrValueId {
+  const old = { source: id, value: lowerExpr(id, cx, irDynamic()) };
+  if (classifyIdentifierRead(id, cx).kind === "unresolvable-read") return old.value;
+  const assignment = { source: rhs, lower: (arm: LowerCtx) => lowerIdentifierAssignment(id, rhs, arm) };
+  return selectShortCircuit(op, old, assignment, cx, shortCircuitHost);
+}
+
 /** Store and return `<id> <op>= <expr>` through the existing binary producers.
  * Promoted slots retain i32 storage but return the JavaScript numeric value. */
 function lowerCompoundAssignment(
@@ -14770,7 +14804,7 @@ function lowerPreparedAsyncConcat(expr: ts.BinaryExpression, cx: LowerCtx): IrVa
 
 /** `x op= v` as a value, and (#7690) on the Prepared lane `o.x op= v`; `null` for any other binary expression. */
 function lowerCompoundAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId | null {
-  const claimed = ts.isIdentifier(expr.left) || functionObjects.onPreparedDynamicLane(cx.resolver);
+  const claimed = assignedIdentifier(expr) !== undefined || functionObjects.onPreparedDynamicLane(cx.resolver);
   return claimed ? lowerCompoundTarget(expr, cx) : null;
 }
 
@@ -14779,7 +14813,8 @@ function lowerCompoundAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): 
  * `null` for any other target.
  */
 function lowerAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId | null {
-  const { left, right } = expr;
+  const { right } = expr;
+  const left = peelParensExpr(expr.left);
   if (ts.isIdentifier(left)) return lowerIdentifierAssignment(left, right, cx);
   if (ts.isPropertyAccessExpression(left)) return lowerPropertyAssignment(expr, cx);
   if (ts.isElementAccessExpression(left)) return lowerElementStore(left, right, cx);
@@ -15370,48 +15405,39 @@ function lowerPreparedOptionalChain(expr: ts.Expression, cx: LowerCtx): IrValueI
  * Keep a common operand representation where possible. A mixed value join
  * boxes its operands. The right operand runs only in its selected branch.
  */
-function lowerShortCircuit(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: LowerCtx, hint?: IrType): IrValueId {
+function lowerShortCircuit(
+  expr: ts.BinaryExpression,
+  op: ShortCircuitOperator,
+  cx: LowerCtx,
+  hint?: IrType,
+): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerShortCircuit(expr, op, cx, hint));
-  const isNullish = op === ts.SyntaxKind.QuestionQuestionToken;
-  const rightWhenHeld = op !== ts.SyntaxKind.BarBarToken;
-  const opName = ts.tokenToString(op)!;
-
   // The truth of an operand decides `&&` and `||`, so there it can stand for the operand; it does not decide `??`.
+  const isNullish = op === ts.SyntaxKind.QuestionQuestionToken;
   const booleanPosition = !isNullish && hint !== undefined && asVal(hint)?.kind === "i32";
-  const truth = (value: IrValueId, operand: ts.Expression, ctx: LowerCtx): IrValueId =>
-    lowerToBooleanForCondition(value, operand, ctx) ??
+  const constant = isNullish ? undefined : literalLogicalTruth(peelParensExpr(expr.left));
+  if (constant !== undefined) {
+    const arm = constant === (op !== ts.SyntaxKind.BarBarToken) ? expr.right : expr.left;
+    const value = lowerExpr(arm, cx, irDynamic());
+    return booleanPosition ? shortCircuitHost.truth(value, arm, ts.tokenToString(op)!, cx) : value;
+  }
+  const left = { source: expr.left, value: lowerExpr(expr.left, cx, irDynamic()) };
+  const right = { source: expr.right, lower: (arm: LowerCtx) => lowerExpr(expr.right, arm, irDynamic()) };
+  return selectShortCircuit(op, left, right, cx, shortCircuitHost, booleanPosition);
+}
+
+const shortCircuitHost: ShortCircuitHost<LowerCtx> = {
+  truth: (value, operand, opName, cx) =>
+    lowerToBooleanForCondition(value, operand, cx) ??
     demoteToLegacy(
       "logical-value-unsupported",
       `ir/from-ast: operator '${opName}' cannot test this operand in ${cx.funcName}`,
-    );
-  const carrier = (value: IrValueId, operand: ts.Expression, side: "left" | "right", ctx: LowerCtx): IrValueId =>
-    functionObjects.logicalOperandCarrier(value, operand, side, opName, functionObjectLoweringHost(ctx));
-  const constant = isNullish ? undefined : literalLogicalTruth(peelParensExpr(expr.left));
-  if (constant !== undefined) {
-    const arm = constant === rightWhenHeld ? expr.right : expr.left;
-    const value = lowerExpr(arm, cx, irDynamic());
-    return booleanPosition ? truth(value, arm, cx) : value;
-  }
-  const lhs = lowerExpr(expr.left, cx, irDynamic());
-  const lhsType = cx.builder.typeOf(lhs);
-  if (isNullish && nullishLeftDecides(irOperandFamily(lhsType, expr.left))) return lhs;
-  const cond = isNullish ? emitNullishTest(cx.builder, carrier(lhs, expr.left, "left", cx)) : truth(lhs, expr.left, cx);
-  let rhs!: IrValueId;
-  let mixed = false;
-  const rhsBody = lowerSkippableBody(cx, (rhsCx) => {
-    rhs = lowerExpr(expr.right, rhsCx, irDynamic());
-    const rhsType = cx.builder.typeOf(rhs);
-    if (booleanPosition) rhs = truth(rhs, expr.right, rhsCx);
-    else if (!irTypeEquals(lhsType, rhsType) || irTypeIsBoolean(lhsType) !== irTypeIsBoolean(rhsType)) {
-      mixed = true;
-      rhs = carrier(rhs, expr.right, "right", rhsCx);
-    }
-  });
-  const selectedLhs = booleanPosition ? cond : mixed ? carrier(lhs, expr.left, "left", cx) : lhs;
-  const resultType = booleanPosition ? irBool() : mixed ? irDynamic() : lhsType;
-  return emitLogicalSelect(cx.builder, rightWhenHeld, { cond, lhs: selectedLhs, rhsBody, rhs }, resultType);
-}
+    ),
+  carrier: (value, operand, side, opName, cx) =>
+    functionObjects.logicalOperandCarrier(value, operand, side, opName, functionObjectLoweringHost(cx)),
+  skippableBody: lowerSkippableBody,
+};
 
 /** (#4787) `**` through the semantic `math.pow` intrinsic, sited at its left operand (where `a ** b` and `a **= b` start). */
 function emitNumberExponentiation(lhs: IrValueId, rhs: IrValueId, left: ts.Expression, cx: LowerCtx): IrValueId {
@@ -15646,57 +15672,6 @@ function tryLowerDynamicEq(
   const dynR = carrierOperand(rhs, expr.right, host);
   if (dynR === null) return null;
   return cx.builder.emitDynEq(dynL, dynR, { loose, negate });
-}
-
-/**
- * (#7144) The {@link OperandFamily} of a lowered value: the one mapping from an
- * IrType onto the vocabulary of `analysis/operand-admissibility.ts`, which every
- * typing gate below (and the selector, over its own proved families) consults.
- * `operand` supplies the boolean proof of an unbranded i32 — the same proof
- * {@link boxConcreteToDynamic} tags with.
- */
-function irOperandFamily(t: IrType, operand: ts.Expression): OperandFamily {
-  switch (t.kind) {
-    case "dynamic":
-      return "dynamic";
-    case "string":
-      return "string";
-    case "vec":
-      return asVal(t.elementType)?.kind === "f64" ? "vec<number>" : "vec<other>";
-    case "extern":
-      return "externref";
-    case "class":
-    case "object":
-    case "closure":
-    case "callable":
-    case "boxed":
-      return "reference";
-    case "val":
-      break;
-    default:
-      return "other";
-  }
-  switch (t.val.kind) {
-    case "f64":
-      return isValueVoid(operand) ? "undefined" : "number";
-    case "i32":
-      return irTypeIsBoolean(t) || expressionIsDefinitelyBoolean(operand) ? "boolean" : "int32";
-    case "externref":
-      return "externref";
-    case "ref":
-      return "ref";
-    case "ref_null":
-      return "nullable-ref";
-    default:
-      return "other";
-  }
-}
-
-/** A value `void x` (through parens, #7515 TS wrappers, a comma's right side): the f64 NaN sentinel for `undefined`. */
-function isValueVoid(operand: ts.Expression): boolean {
-  let candidate = skipOuterExpressions(operand);
-  while (isCommaExpression(candidate)) candidate = skipOuterExpressions(candidate.right);
-  return ts.isVoidExpression(candidate);
 }
 
 /** The dynamic `+` (`IR_DYN_ADD_FN`) over two carrier operands: the binary `+` and both `+=` arms. */

@@ -22,14 +22,16 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "../callable-bindings.js";
 import { heldType } from "../functions/closure-captures.js";
 import type { ScopeBinding } from "../from-ast.js";
+import { isFrameViewed } from "../core/frame-forms.js";
 import { liftSourceBody, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { isClassGeneratorMethod } from "./generator-selection.js";
 import { demoteToLegacy } from "../outcomes.js";
 
 /**
- * One entry binding as the body unit receives it; `slot` where the entry stored it in a slot. (#8348) A captured
- * binding's cell arrives as its `externref` view, which the frame holds; `held` is then the cell's type.
+ * One entry binding as the body unit receives it; `slot` where the entry stored it in a slot. (#8348) A binding
+ * the frame holds as a view (`core/frame-forms.ts`), such as a captured one's cell, arrives as that view; `held` is
+ * then its own type.
  */
 interface EntryValue {
   readonly name: string;
@@ -94,7 +96,7 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
   const homes: [string, ScopeBinding][] = [];
   for (const [name, binding] of cx.scope) {
     if (binding.kind === "local" && binding.value === self) selfNames.push(name);
-    else if (binding.kind === "local" && binding.type.kind === "boxed") {
+    else if (binding.kind === "local" && isFrameViewed(binding.type)) {
       const view = cx.builder.emitCoerceToExternref(binding.value, true);
       entry.push({ name, type: cx.builder.typeOf(view), value: view, slot: false, held: binding.type });
     } else if (binding.kind === "local") entry.push({ name, type: binding.type, value: binding.value, slot: false });
