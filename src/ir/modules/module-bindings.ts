@@ -5,6 +5,7 @@
 // fallback gate can import it without pulling in codegen/index.ts.
 
 import {
+  identifierValueSymbol,
   isJsPropertyDeclarationTarget,
   skipOuterExpressions,
   stripParens,
@@ -492,7 +493,7 @@ export function makeIrAmbientBindingPredicate(
     !isLib(d) && !repeated?.has(d) && !(quantifier === "every-but-expando" && isJsPropertyDeclarationTarget(d));
   return (node) => {
     try {
-      const symbol = checker.getSymbolAtLocation(node) ?? withBodyReferenceSymbol(node, checker);
+      const symbol = identifierValueSymbol(checker, node);
       if (symbol === undefined) return false;
       const declarations = [symbol.valueDeclaration ?? [], symbol.declarations ?? []].flat();
       if (quantifier === "some") return declarations.some(isLib);

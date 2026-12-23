@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * What a declaration binds its name to, and whether that binding can be a global one: the declaration half of
- * `builtin-global-binding.ts`'s walk over the sources. Syntax only; no checker.
+ * What a declaration binds its name to, and whether it, or a write of a name, can reach the global binding: the
+ * questions `builtin-global-binding.ts`'s walk over the sources asks of one name. Syntax only; no checker.
  */
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
+import { isNonReferenceName } from "../../shared/binding-writes.js";
+import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
+import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import type { NameBinding } from "./realm-member-writes.js";
 
 const FRESH: NameBinding = { kind: "fresh" };
@@ -87,3 +90,14 @@ export function mayIntroduceGlobal(name: ts.Identifier): boolean {
     (ts.isVariableStatement(list.parent) && ts.isSourceFile(list.parent.parent))
   );
 }
+
+/** (#8806) Whether the declaration of `name` may replace the global of that name. A module's top level is its own. */
+export const mayRebindGlobal = (name: ts.Identifier): boolean =>
+  mayIntroduceGlobal(name) && !isModuleSourceFile(name.getSourceFile());
+
+/**
+ * (#8806) Whether a write of `name` may store into the global of that name: a bare name no scope below the script binds,
+ * or a member name (`globalThis.X = …`), which is the global object's whatever the scopes around it bind.
+ */
+export const mayWriteGlobal = (name: ts.MemberName): boolean =>
+  !ts.isIdentifier(name) || isNonReferenceName(name) || !resolvesBelowScript(name);
