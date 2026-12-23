@@ -142,7 +142,7 @@ export interface CustomCapabilityRuntime {
   executorTypeIdx: number;
   executorFuncIdx: number;
   /** (#5197 R3-9) The builtin-fn metadata supertype the executor subtypes. */
-  capMetaTypeIdx: number;
+  capMetadataId: number;
   /** Index of the `$capability` capture, AFTER the metadata carrier's fields. */
   capabilityFieldIdx: number;
 }
@@ -160,7 +160,7 @@ export function buildCustomCapabilityExecutorInstrs(runtime: CustomCapabilityRun
     { op: "i32.const", value: 2 }, // (#3673) $arity — the executor takes (resolve, reject)
     closureBagInitInstr(), // (#4241) $bag
     { op: "i32.const", value: 0 }, // `bfnstate` delete-bits
-    { op: "i32.const", value: runtime.capMetaTypeIdx }, // `bfnid` metadata anchor
+    { op: "i32.const", value: runtime.capMetadataId }, // `bfnid` metadata anchor
     { op: "local.get", index: stateLocal },
     { op: "struct.new", typeIdx: runtime.executorTypeIdx },
   ];
@@ -312,7 +312,7 @@ export function ensureCustomCapabilityRuntime(ctx: CodegenContext): CustomCapabi
     stateTypeIdx,
     executorTypeIdx,
     executorFuncIdx,
-    capMetaTypeIdx,
+    capMetadataId: capMetaTypeIdx,
     capabilityFieldIdx,
   };
   (ctx as CtxWithCustomCapability).__promiseCustomCapability = result;
