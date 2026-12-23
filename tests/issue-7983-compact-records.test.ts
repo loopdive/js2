@@ -13,7 +13,7 @@ import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
-import { I31_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
 import { CACHED_INDEX_KEY_LIMIT } from "../src/runtime/wasmgc/values/string-index-key-body.js";
 import { HASHED_STRING_HASH_FIELD } from "../src/runtime/wasmgc/values/string-layouts.js";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
@@ -1083,13 +1083,13 @@ it("shares only a contiguous missing index range for the live Array.push prototy
   if (parent?.op !== "global.get" || cast?.op !== "ref.cast") throw new Error("Missing Array.prototype link");
   push!.body.unshift(
     { op: "local.get", index: 1 },
-    { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+    { op: "ref.test", typeIdx: SMALL_INTEGER },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: 1 },
-        { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
+        { op: "ref.cast", typeIdx: SMALL_INTEGER },
         { op: "i31.get_s" },
         { op: "i32.const", value: 37 },
         { op: "i32.eq" },

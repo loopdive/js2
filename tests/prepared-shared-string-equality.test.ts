@@ -3,7 +3,7 @@
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
-import { I31_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
 import { compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 
@@ -54,13 +54,13 @@ it("uses the Prepared equality helpers for composed strings and native i31 numbe
       expect(calls.filter((target) => target === "__str_flatten")).toHaveLength(expectedFlatten);
       if (name !== "__str_equals") expect(calls).toContain("__str_equals");
       if (name === "__js_strict_eq") {
-        const i31Test = fn.body.findIndex((op) => op.op === "ref.test" && op.typeIdx === I31_HEAP_TYPE);
+        const i31Test = fn.body.findIndex((op) => op.op === "ref.test" && op.typeIdx === SMALL_INTEGER);
         expect(i31Test).toBeGreaterThan(0);
         expect(fn.body.slice(i31Test - 1, i31Test + 4)).toEqual([
           { op: "local.get", index: 2 },
-          { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+          { op: "ref.test", typeIdx: SMALL_INTEGER },
           { op: "local.get", index: 3 },
-          { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+          { op: "ref.test", typeIdx: SMALL_INTEGER },
           { op: "i32.and" },
         ]);
         const direct = fn.body[i31Test + 4];

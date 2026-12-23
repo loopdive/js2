@@ -15,7 +15,6 @@ import { ASCII_TOKEN_REGION_PUNCTUATION } from "../src/shared/contracts/ascii-to
 import { asciiDispatchParent } from "../src/backend/wasmgc/program/ascii-dispatch-parent.js";
 import { BUILTIN_REALM_INITIALIZED } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
 import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
-import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 
 const skipScanner = scanner
@@ -331,6 +330,8 @@ export function miss() {
 `;
   const driver = String.raw`
 import { hit, miss } from "./scanner.mjs";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 export function hitWasm(): number { return +hit(); }
 export function missWasm(): number { return +miss(); }
 `;
@@ -349,11 +350,11 @@ export function missWasm(): number { return +miss(); }
     if (punctuation?.op !== "block" || punctuation.body.at(-1)?.op !== "return")
       throw new Error("expected the punctuation exit");
     walkInstructionDag(guard.body.slice(0, index), (op) => {
-      expect(op.op).not.toBe("struct.set");
+      expect(op.op).not.toBe("record.set");
     });
-    const stores = punctuation.body.flatMap((op, i) => (op.op === "struct.set" ? [i] : []));
+    const stores = punctuation.body.flatMap((op, i) => (op.op === "record.set" ? [i] : []));
     expect(stores).toHaveLength(2);
-    for (const i of stores) expect(punctuation.body[i - 1]?.op).toBe("ref.i31");
+    for (const i of stores) expect(punctuation.body[i - 1]?.op).toBe("integer.box");
     const body = [...guard.body];
     body[index] = { ...punctuation, body: [...punctuation.body.slice(0, -1), { op: "unreachable" }] };
     return { ...emitted, body: [{ ...guard, body }, miss] };
@@ -376,21 +377,21 @@ export function missWasm(): number { return +miss(); }
 }, 60_000);
 
 it("rejects a shared parent proof after alias effects or reassignment", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     { kind: "struct", fields: [] },
     { kind: "sub", final: true, superType: 0, type: { kind: "struct", fields: [] } },
     { kind: "func", params: [], results: [] },
   );
   const slots = { state: 0, initialize: 1, object: 0 };
-  const entry: Instr[] = [
+  const entry: NeutralInstr[] = [
     { op: "global.get", index: slots.state },
     { op: "i32.const", value: BUILTIN_REALM_INITIALIZED },
     { op: "i32.ne" },
     { op: "br_if", depth: 0 },
     { op: "local.tee", index: 1 },
     { op: "local.get", index: 1 },
-    { op: "struct.get", typeIdx: slots.object, fieldIdx: OBJECT_FIELD.proto },
+    { op: "record.get", type: slots.object, field: OBJECT_FIELD.proto },
     { op: "local.set", index: 2 },
     { op: "call", funcIdx: 2 },
   ];
@@ -422,16 +423,16 @@ it("rejects a shared parent proof after alias effects or reassignment", () => {
   const audit = () => asciiDispatchParent(mod, slots, 0, 1, [0, 1, 2]);
   expect(audit()).toEqual({ owner: 1, parent: 2 });
   for (const effect of [
-    { op: "struct.set", typeIdx: 1, fieldIdx: OBJECT_FIELD.proto },
-    { op: "struct.set", typeIdx: 1, fieldIdx: OBJECT_FIELD.flags },
+    { op: "record.set", type: 1, field: OBJECT_FIELD.proto },
+    { op: "record.set", type: 1, field: OBJECT_FIELD.flags },
     { op: "global.set", index: slots.state },
     { op: "call_ref", typeIdx: 2 },
-  ] satisfies Instr[]) {
+  ] satisfies NeutralInstr[]) {
     mod.functions[2]!.body.push(effect);
     expect(audit()).toBeUndefined();
     mod.functions[2]!.body.pop();
   }
-  const assignment: Instr[] = [entry.splice(7, 1)[0]!];
+  const assignment: NeutralInstr[] = [entry.splice(7, 1)[0]!];
   entry.push({
     op: "if",
     blockType: { kind: "empty" },

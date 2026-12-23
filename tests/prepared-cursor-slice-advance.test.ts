@@ -2,11 +2,13 @@
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { outlineCursorSliceMisses } from "../src/backend/wasmgc/program/outline-cursor-slice-miss.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
 import { planCursorSliceAdvance } from "../src/ir/strings/cursor-slice-advance.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 
 const method = `
 function consume(kind, amount) {
@@ -90,22 +92,26 @@ it("keeps method lookup after commit and resumes either source operation once on
 
 it("moves only the checked miss and rejects local live-outs and escaping branches", () => {
   const carrier: ValType = { kind: "anyref" };
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push({ kind: "func", params: [carrier], results: [carrier] });
-  const nop: Instr = { op: "nop" };
-  const miss: Instr[] = [...Array<Instr>(80).fill(nop), { op: "local.get", index: 0 }, { op: "local.tee", index: 2 }];
-  const branch: Instr = {
+  const nop: NeutralInstr = { op: "nop" };
+  const miss: NeutralInstr[] = [
+    ...Array<NeutralInstr>(80).fill(nop),
+    { op: "local.get", index: 0 },
+    { op: "local.tee", index: 2 },
+  ];
+  const branch: NeutralInstr = {
     op: "if",
     blockType: { kind: "val", type: carrier },
     then: miss,
     else: [{ op: "local.get", index: 1 }],
   };
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     { op: "local.get", index: 0 },
     { op: "call", funcIdx: 0 },
     { op: "local.set", index: 1 },
     { op: "local.get", index: 1 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     branch,
     { op: "local.tee", index: 2 },
     { op: "drop" },
@@ -121,7 +127,10 @@ it("moves only the checked miss and rejects local live-outs and escaping branche
     ],
     body,
   };
-  mod.functions.push({ name: "probe", typeIdx: 0, exported: false, locals: [], body: [{ op: "ref.null.eq" }] }, caller);
+  mod.functions.push(
+    { name: "probe", typeIdx: 0, exported: false, locals: [], body: [{ op: "object.null", type: COMPARABLE_OBJECT }] },
+    caller,
+  );
   expect(outlineCursorSliceMisses(mod, undefined)).toBe(mod);
   const split = outlineCursorSliceMisses(mod, 0);
   expect(split.functions[2]!.name).toBe("__module_cold_chunk_cursor_slice_1");
