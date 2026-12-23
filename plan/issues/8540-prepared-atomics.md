@@ -93,6 +93,10 @@ files of `built-ins/Atomics/` that do not use `$262.agent`:
 | `wait/cannot-suspend-throws.js` | for a host whose agent cannot block (`CanBlockIsFalse`); this one answers "timed-out", which the other `wait` files need |
 | 42 more, not run | `$262.agent`: a WasmGC program has no second agent, and its arrays cannot be shared with one |
 
+Beside these, three files outside the folder pass, but compile close to the runner's 30 s limit here and timed out in a
+run with two workers (2026-12-23, head `0e5ae2ba`): the `typedarray-arg-set-values-diff-buffer-*-sab.js` files of
+`TypedArray/prototype/set/`. Their time is the compiler's, for programs with every TypedArray constructor (#8657).
+
 The agent files stay open for these reasons (reasoning, not a measurement); the decision is the project lead's:
 
 - Wasm has no instruction that starts a thread: a host must.

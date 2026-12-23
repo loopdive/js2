@@ -353,7 +353,12 @@ describe("test262 per-lane gating — workflow wiring", () => {
     );
     // (#7551) In the merge queue the required context carries the IR
     // current-edition verdict instead of the legacy shards'.
-    expect(stepIf("merge-report", "IR current-edition gate (#7551)")).toBe("github.event_name == 'merge_group'");
+    expect(stepIf("merge-report", "IR current-edition gate (#7551)")).toBe(
+      "github.event_name == 'merge_group' && needs.compiler-path-measurement-plan.outputs.deferred == ''",
+    );
+    expect(stepIf("merge-report", "Record pending prefix without publishing a merge verdict")).toBe(
+      "github.event_name == 'merge_group' && needs.compiler-path-measurement-plan.outputs.deferred != ''",
+    );
   });
 
   it("the push/workflow_dispatch matrix carries only standalone", () => {
