@@ -1140,7 +1140,7 @@ export class IrFunctionBuilder {
       resultType,
       alloc,
     });
-    return result;
+    return this.frameHeld(result);
   }
 
   /**
@@ -1193,6 +1193,23 @@ export class IrFunctionBuilder {
       resultType,
       alloc,
     });
+    return this.frameHeld(result);
+  }
+
+  /** (#8348) A generator's native frame holds scalars only: its body keeps a cell or a closure in frame-held form. */
+  private frameHeld(value: IrValueId): IrValueId {
+    return this.funcKind === "generator"
+      ? this.emitFrameHeld(this.emitCoerceToExternref(value, true), this.typeOf(value))
+      : value;
+  }
+
+  /**
+   * (#8348) The cell or closure of `type` whose `externref` view is `view`, in a body whose native frame holds the
+   * view: the frame producer derives the reference again in every helper that reads it (`async-linear-prepare.ts`).
+   */
+  emitFrameHeld(view: IrValueId, type: IrType): IrValueId {
+    const result = this.freshValue(type);
+    this.pushInstr({ kind: "coerce.from_externref", value: view, result, resultType: type });
     return result;
   }
 
@@ -1862,10 +1879,10 @@ export class IrFunctionBuilder {
    * for ensuring `value` has a reference IrType — numeric ValTypes
    * (i32/f64) cannot be coerced and produce an invalid Wasm body.
    */
-  emitCoerceToExternref(value: IrValueId): IrValueId {
+  emitCoerceToExternref(value: IrValueId, frameView?: true): IrValueId {
     const resultType: IrType = irVal({ kind: "externref" });
     const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType });
+    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType, ...(frameView && { frameView }) });
     return result;
   }
 

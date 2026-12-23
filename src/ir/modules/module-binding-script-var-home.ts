@@ -30,7 +30,8 @@
  */
 import { isCheckerAny } from "../analysis/carrier-expression.js";
 import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
-import { isBareFunctionVar, isLeafModule, moduleBindingLexicalFlags } from "./module-init-vars.js";
+import { isLeafModule, moduleBindingLexicalFlags } from "./module-init-vars.js";
+import { sharesFunctionBinding } from "./script-function-bindings.js";
 import { GLOBAL_CONSTANTS } from "../../shared/ambient-intrinsics.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
@@ -99,9 +100,10 @@ export function irOwnedScriptVarHome(
         (leaf || (declaration.type === undefined && holdsUntypedValue(checker, declaration)))
         ? "dynamic"
         : undefined;
-    if (storesDynamic && isBareFunctionVar(declaration)) return undefined;
-    // (#7354 Fa, N1) The var's home would not hold the hoisted function, and a direct call of the name binds the
-    // declaration: a var sharing its name with a function declaration has no sound home.
+    // (#8232, #8300) A Script `var` of a function's name stores into the function's home.
+    if (storesDynamic && sharesFunctionBinding(declaration)) return undefined;
+    // (#7354 Fa, N1) Any other var sharing its name with a function declaration (a pattern, a loop head, a nested
+    // `var`) would need its own store into the function's home: it has no sound home.
     if (moduleDeclares(declaration.getSourceFile(), declaration.name.text, true))
       throw new IrUnsupportedError(
         "type-resolution-unsupported",
