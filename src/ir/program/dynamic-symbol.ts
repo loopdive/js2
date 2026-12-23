@@ -343,7 +343,7 @@ export function symbolMethodAnswer(
           return [...symbolDescriptiveString(b, instr, receiver, text), carried(text, r)];
         };
   return (result) =>
-    b.kindChain(
+    b.answeringProxies.kindChain(
       instr,
       receiver,
       result,
