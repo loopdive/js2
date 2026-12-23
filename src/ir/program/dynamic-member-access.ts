@@ -40,11 +40,12 @@ import {
 import {
   symbolDescriptiveString,
   unheldSymbolKeyOwners,
+  heldSpelledValues,
+  readSpelledValues,
   wellKnownSymbol,
-  wellKnownSymbolNamed,
   wellKnownSymbolOf,
 } from "./dynamic-symbol.js";
-import type { WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
+import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import { BOOLEAN, booleanConst, I32, i32Const } from "./dynamic-value-chains.js";
 import {
@@ -115,6 +116,8 @@ export interface MemberAccessBuilders
   readonly functionPrototype: boolean;
   /** Held prototype objects whose built-in iterator descriptor the realm omits. */
   readonly unheldSymbolKeys: ReturnType<typeof unheldSymbolKeyOwners>;
+  /** (#8589) The values under a key the source spells whose owner the realm holds (`heldSpelledValues`). */
+  readonly spelledValues: ReturnType<typeof heldSpelledValues>;
   readonly branch: (cond: IrValueId, then: Arm, else_: Arm, result: IrValueId, resultType?: IrType) => IrInstr;
   readonly kindChain: (
     instr: IrInstr,
@@ -917,6 +920,7 @@ export function accessSymbolKey(
   const spelled = name === undefined ? "a Symbol key known only at run time" : `Symbol.${name}`;
   const unresolved = unmodelledKeyPath(b, site.instr, site.recv, site.key, site.mode.kind === "write");
   return [
+    ...readSpelledValues(b, b.spelledValues, b.objects, name),
     ...unresolved.instrs,
     b.branch(
       unresolved.unmodelled,

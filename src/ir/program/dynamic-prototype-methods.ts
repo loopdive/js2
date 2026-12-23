@@ -40,6 +40,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  HAS_INSTANCE_ID,
   STRING_ITERATOR_ID,
   BIGINT_ID,
   BIGINT_STATICS,
@@ -65,6 +66,7 @@ import {
   heldGlobalFunction,
 } from "./builtin-prototype-keys.js";
 import {
+  functionHasInstance,
   isArray,
   isError,
   isView,
@@ -116,6 +118,7 @@ import {
   holdsIteratorPrototype,
   holdsRegExpExec,
   namesUnheldSymbol,
+  readsSymbolKey,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -517,6 +520,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]
       : []),
+    // (#8589) Function.prototype[@@hasInstance], held where the source reads its key.
+    ...(readsSymbolKey(objects, "hasInstance") ? [identityRung(HAS_INSTANCE_ID, functionHasInstance, {})] : []),
     // (#8129) String.prototype[@@iterator] alike.
     ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
       ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]

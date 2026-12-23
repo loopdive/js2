@@ -462,6 +462,7 @@ import {
   isPatternDeclaration,
   patternLeaves,
   planElementReads,
+  planFlatPatternReads,
   planPropertyReads,
   type BindingLeaf,
   type PatternDeclaration,
@@ -4405,8 +4406,8 @@ function lowerDeclarationPattern(d: PatternDeclaration, isConst: boolean, cx: Lo
     lowerPatternPlan(literalPlan, patternLoweringHost(cx, readsNoSource, localLeafBinder(isConst, cx)));
     return;
   }
-  // (#7928) A pattern the typed readers do not read (nested, defaults, computed keys) reads a dynamic value.
-  const typedReads = ts.isObjectBindingPattern(pattern) ? planPropertyReads(pattern) : planElementReads(pattern);
+  // (#7928) A pattern the typed readers cannot read, or (#8589) any on the Prepared lane (no static shape), is dynamic.
+  const typedReads = !functionObjects.onPreparedDynamicLane(cx.resolver) && planFlatPatternReads(pattern);
   const source = typedReads
     ? lowerExpr(d.initializer, cx, irVal({ kind: "externref" }))
     : lowerDynamicStoreOperand(d.initializer, cx);

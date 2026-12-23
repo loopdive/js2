@@ -19801,6 +19801,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/shared/contracts/array-unscopables.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/date-now.ts",
       "state": "clean",
       "layer": "foundation"

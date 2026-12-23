@@ -9,6 +9,7 @@ import {
 } from "../../shared/contracts/keyed-collections.js";
 import { WEAK_HOLDERS, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { ARRAY_UNSCOPABLES } from "../../shared/contracts/array-unscopables.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS, MATH_METHODS_CALLED_AS_VALUES } from "../../shared/contracts/math-methods.js";
 import {
@@ -236,6 +237,10 @@ export type NativeObjectPrototypeConversion = (typeof NATIVE_OBJECT_PROTOTYPE_CO
 export const OBJECT_PROTOTYPE_ID = objectPrototype;
 /** (#7557) The catalog id of every function's [[Prototype]]. */
 export const FUNCTION_PROTOTYPE_ID = functionPrototype;
+/** (#8589) §20.2.3.6: Function.prototype[@@hasInstance], which answers OrdinaryHasInstance(this, V). */
+export const HAS_INSTANCE_ID = "%Function.prototype[@@hasInstance]%";
+/** (#8547) §23.1.3.41: the object Array.prototype[@@unscopables] holds. */
+const ARRAY_UNSCOPABLES_ID = "%Array.prototype[@@unscopables]%";
 /** (#7350 B3a) The primitive wrapper constructors (§22.1.1, §21.1.1, §20.3.1). */
 export const NATIVE_WRAPPER_CONSTRUCTORS = Object.freeze(["String", "Number", "Boolean"] as const);
 export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[number];
@@ -659,16 +664,33 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
   ]),
   ["%String.prototype%", STRING_ITERATOR_ID],
 ]);
+/** (#8589) §23.1.3.41: the owner of an `@@unscopables` object, with the object. */
+const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.prototype%", ARRAY_UNSCOPABLES_ID]]);
+/**
+ * (#8589) The values under a well-known symbol that the realm holds only where the source reads the key by name, by
+ * symbol, each with its owner: that read (`Symbol.hasInstance`) names them, and elsewhere their owners are unheld for
+ * the key.
+ */
+export const SPELLED_SYMBOL_KEYED_VALUES: ReadonlyMap<WellKnownSymbolName, ReadonlyMap<string, string>> = new Map([
+  ["hasInstance", new Map([[FUNCTION_PROTOTYPE_ID, HAS_INSTANCE_ID]])],
+  ["unscopables", UNSCOPABLES_OBJECTS],
+]);
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
- * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` (writable, configurable).
+ * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` (writable, configurable), (#8589)
+ * then an `@@unscopables` owner's object (read-only, configurable).
  */
 function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
   return rows.map((row) => {
-    const [getter, iterator] = [SPECIES_ROWS.get(row.id), DEFAULT_ITERATORS.get(row.id)];
+    const [getter, iterator, unscopables] = [
+      SPECIES_ROWS.get(row.id),
+      DEFAULT_ITERATORS.get(row.id),
+      UNSCOPABLES_OBJECTS.get(row.id),
+    ];
     const own = [
       ...(getter === undefined ? [] : [symbolKeyed(accessor("", getter), "Symbol.species")]),
       ...(iterator === undefined ? [] : [symbolKeyed(reference("", iterator), "Symbol.iterator")]),
+      ...(unscopables === undefined ? [] : [symbolKeyed(reference("", unscopables, false), "Symbol.unscopables")]),
     ];
     return own.length === 0 ? row : { ...row, properties: [...row.properties, ...own] };
   });
@@ -1171,6 +1193,18 @@ function arrayRows(): NativeRealmIntrinsic[] {
     ]),
     ...members("Array", arrayStatics),
     ...members("Array.prototype", arrayMethods),
+    // (#8547) §23.1.3.41: an object without a prototype, `true` under each method that no `with` scope shows.
+    {
+      id: ARRAY_UNSCOPABLES_ID,
+      aliases: [ARRAY_UNSCOPABLES_ID],
+      prototype: null,
+      extensible: true,
+      immutablePrototype: false,
+      constructible: false,
+      normativeOptional: false,
+      legacy: false,
+      properties: ARRAY_UNSCOPABLES.map((name) => data(name, { kind: "boolean", value: true }, true, true, true)),
+    },
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 function freeze<T>(value: T): T {
@@ -1753,10 +1787,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
         ...methodProperties("Function.prototype", functionMethods.slice(0, 3)),
         reference("constructor", "%Function%"),
         ...methodProperties("Function.prototype", functionMethods.slice(3)),
-        {
-          ...reference("", "%Function.prototype[@@hasInstance]%", false, false),
-          key: { kind: "symbol", value: "Symbol.hasInstance" },
-        },
+        symbolKeyed(reference("", HAS_INSTANCE_ID, false, false), "Symbol.hasInstance"),
         accessor("caller", throwTypeError, throwTypeError),
         accessor("arguments", throwTypeError, throwTypeError),
       ],
@@ -1805,9 +1836,19 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     }),
     ...members("Object.prototype", legacyMethods, true),
     ...members("Function.prototype", functionMethods),
-    callable("%Function.prototype[@@hasInstance]%", "[Symbol.hasInstance]", 1, "OrdinaryHasInstance", [
-      "OrdinaryHasInstance",
-    ]),
+    {
+      ...callable(
+        HAS_INSTANCE_ID,
+        "[Symbol.hasInstance]",
+        1,
+        "OrdinaryHasInstance",
+        ["OrdinaryHasInstance"],
+        [],
+        false,
+        "native",
+      ),
+      heldWith: HAS_INSTANCE_ID,
+    },
     ...NATIVE_ERROR_CONSTRUCTORS.flatMap(errorRows),
     ...NATIVE_WRAPPER_CONSTRUCTORS.flatMap(wrapperRows),
     globalObjectRow,
@@ -1970,6 +2011,10 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8686) Appended, so no earlier selector moves.
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
+  // (#8589) Appended, so no earlier selector moves.
+  HAS_INSTANCE_ID,
+  // (#8589) Appended alike: the object a read of `Symbol.unscopables` names.
+  ARRAY_UNSCOPABLES_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
