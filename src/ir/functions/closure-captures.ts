@@ -2,14 +2,10 @@
 
 import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import {
-  identifierValueSymbol,
-  isLexicalBindingWrite,
-  isNonReferenceName,
-  varDeclaratorWrittenNames,
-} from "../../shared/binding-writes.js";
+import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
 import { collectPatternBindingNames } from "../analysis/ast-scope.js";
 import type { Encoding } from "../analysis/encoding.js";
+import { storesBinding } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
@@ -161,7 +157,8 @@ type CapturingFunction =
   | ts.FunctionExpression
   | ts.MethodDeclaration
   | ts.GetAccessorDeclaration
-  | ts.SetAccessorDeclaration;
+  | ts.SetAccessorDeclaration
+  | ts.ConstructorDeclaration;
 
 /**
  * Conservatively collect writes in the function-like enclosing a lifted closure. (#8489) With the `captured` symbols of
@@ -207,7 +204,7 @@ function collectOuterWrites(
   };
   const visit = (node: ts.Node): void => {
     if (node === fn) return;
-    if (ts.isIdentifier(node) && isLexicalBindingWrite(node) && !ofAnother(node)) writes.add(node.text);
+    if (ts.isIdentifier(node) && storesBinding(node) && !ofAnother(node)) writes.add(node.text);
     for (const id of varDeclaratorWrittenNames(node)) if (declared.has(id.text)) writes.add(id.text);
     if (ts.isVariableDeclaration(node)) for (const n of collectPatternBindingNames(node.name)) declared.add(n);
     forEachChild(node, visit);
@@ -274,7 +271,7 @@ export function collectFreeBindings(
       if (symbol?.declarations?.some((declaration) => declaredInside(declaration, fn))) return;
       referenced.add(node.text);
       if (symbol) symbols.add(symbol);
-      if (isLexicalBindingWrite(node)) written.add(node.text);
+      if (storesBinding(node)) written.add(node.text);
     }
     const descendant =
       nested || ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node);

@@ -94,25 +94,14 @@ describe("#7354 H2 — a written function declaration", () => {
   ])("reads %s from the home", (_label, body) => agreesWithNode(body), SLOW);
 
   it(
-    "a sloppy function called through the home ends at the abort where `this` would be the global object",
-    () => abortsAtRunTime("function f(){ return typeof this; } var h = f; f = h; var out = f();"),
+    "a sloppy function called through the home has the global object as its `this`",
+    () =>
+      agreesWithNode("function f(){ return typeof this + (this === globalThis); } var h = f; f = h; var out = f();"),
     SLOW,
   );
 
-  it.each([
-    [
-      "a second function declaration",
-      "function f(){ return 1; } function f(){ return 2; } var g = f;",
-      "function declaration 'f' read as a value has a second declaration",
-    ],
-    [
-      "a var beside it",
-      "function f(){ return 1; } var f = 2;",
-      "script var f shares its binding with a function declaration",
-    ],
-  ])("refuses %s by name", async (_label, source, message) => {
-    expect(await refusal(source)).toContain(message);
-  });
+  // (#8300) A second function declaration and a `var` of the name share the one binding:
+  // tests/issue-8300-script-function-bindings.test.ts.
 
   // (#7354 L0c) Compound and update writes reach the home too: `f++` is ToNumeric of the function (NaN), and `f += ''`
   // ends at the run-time abort where the function's source text would be its string.
@@ -127,11 +116,18 @@ describe("#7354 H2 — a written function declaration", () => {
     SLOW,
   );
 
-  // Write forms the module-binding write path does not lower refuse at the write.
-  it.each([
-    ["logical assignment", "function f(){ return 1; } f ||= 0;", "unsupported body ExpressionStatement shape"],
-    ["destructuring", "function f(){ return 1; } [f] = [3];", "unsupported body ExpressionStatement shape"],
-  ])("refuses a %s of the name at the write", async (_label, source, message) => {
-    expect(await refusal(source)).toContain(message);
+  // (#8505) A destructuring writes the home; a function read before it keeps its value.
+  it(
+    "destructures into the home as node does",
+    () =>
+      agreesWithNode(
+        "function f(){ return 1; } var g = f; [f] = [function(){ return 2; }]; var out = String(f()) + g(); [f] = [3]; out += f;",
+      ),
+    SLOW,
+  );
+
+  // A write form the module-binding write path does not lower refuses at the write.
+  it("refuses a logical assignment of the name at the write", async () => {
+    expect(await refusal("function f(){ return 1; } f ||= 0;")).toContain("unsupported body ExpressionStatement shape");
   });
 });

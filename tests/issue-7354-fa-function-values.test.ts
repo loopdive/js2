@@ -130,18 +130,8 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     // (#7354 H2) A second store into the binding is a store into its home: tests/issue-7354-h2-*.test.ts.
     // Function objects: `arguments` and properties (slice C). (#7354 C2) `this` binds: tests/issue-7354-c2-this.test.ts.
     // (#7680) `arguments.length` in a function expression reads the call's count: tests/issue-7562-prepared-arguments.test.ts.
-    // A var that shares its name with a function declaration: its home does not hold the hoisted function, and a
-    // direct call of the name would bind the declaration and ignore the var's store (review round 2, N1).
-    ...[
-      "var f = function (a) { return 1; }; function f(a) { return 2; } f(0);",
-      "function f(a) { return 2; } var f = function (a) { return 1; }; f(0);",
-      "var f = 1; function f(a) { return 2; } f(0);",
-      "function f(a) { return 2; } var f = 1; function h() { return f(0); } h();",
-    ].map((program) => [
-      `a var sharing its name with a function declaration: ${program}`,
-      program,
-      "script var f shares its binding with a function declaration",
-    ]),
+    // (#8300) A top-level `var` sharing its name with a function declaration stores into the function's home:
+    // tests/issue-8300-script-function-bindings.test.ts.
     // Literals without the all-dynamic contract keep the annotated-closure rule.
     // (#7743) An arrow function in a var is a function value now: an agreement test below.
     // (#7354 F1) A closure returned as a dynamic result is a function value
@@ -163,6 +153,12 @@ describe("#7354 Fa — function values on the Prepared path", () => {
 
   // (#7743) An untyped arrow function stored in a var is called through its function value.
   it("calls an arrow function stored in a var", () => agreesWithNode("var f = (a) => a; var out = String(f(1));"));
+
+  // (#8383) A rest parameter binds a new Array of the arguments (tests/issue-8383-prepared-rest-parameters.test.ts).
+  it("calls a function expression with a rest parameter", () =>
+    agreesWithNode(
+      "var f = function (...a) { return a; }; f(); var out = [f().length, f(1, 2).join(), f(1) !== f(1), f.length].join('|');",
+    ));
 
   // (#7717) A sloppy closure's mapped arguments object aliases its written parameter.
   it("reads `arguments` aliasing a written parameter", () =>
@@ -265,7 +261,6 @@ describe("#7354 Fa — the closure contracts", () => {
 
   it.each([
     ["an async generator", "var f = async function* () {};"],
-    ["an async function", "var f = async function () {};"],
     // (#7354 O2) Inside an exported function (a typed program) the checker types a descriptor literal's closures,
     // nested ones included (`ownedByDescriptorLiteral`).
     [
@@ -281,6 +276,8 @@ describe("#7354 Fa — the closure contracts", () => {
     // (#7926) A default is evaluated in the body's entry, from the first one on; a pattern binds there.
     ["a parameter default", "var f = function (a = 1) {};", { defaultParamStart: 0 }],
     ["a pattern parameter", "var f = function ({ a }) {};", {}],
+    // (#8383) The entry makes a rest parameter's Array, and the function's `length` stops at it.
+    ["a rest parameter", "var f = function (...a) {};", { defaultParamStart: 0 }],
     ["(#8123) a sync generator expression", "var f = function* (a) {};", {}],
   ])("gives %s the all-dynamic signature", (_, source, defaults) => {
     const { resolver, f } = contractsOf([source]);
@@ -291,8 +288,11 @@ describe("#7354 Fa — the closure contracts", () => {
     });
   });
 
-  it("knows a top-level var written only by its declaration holds its closure", () => {
-    const { resolver, f } = contractsOf(["var f = function (a) { return a; }; f(1);"]);
+  it.each([
+    ["with a fixed parameter", "var f = function (a) { return a; }; f(1);"],
+    ["(#8383) with a rest parameter", "var f = function (...a) { return a; }; f(1);"],
+  ])("knows a top-level var written only by its declaration holds its closure %s", (_, source) => {
+    const { resolver, f } = contractsOf([source]);
     expect(resolver.staticFunctionValue!(f)).toBe(true);
   });
 

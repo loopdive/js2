@@ -69,6 +69,7 @@
  * This shim is a direct polyfill of that flow against the JS Wasm API.
  */
 
+import { programTypeChecker } from "./checker/program-type-checker.js";
 import { ts } from "./ts-api.js";
 
 import { compileSourceSync } from "./compiler.js";
@@ -242,7 +243,7 @@ function makeAssertProbeProgram(source: string): { sourceFile: ts.SourceFile; ch
     host,
   );
   const sourceFile = program.getSourceFile(ASSERT_PROBE_FILE_NAME);
-  return sourceFile ? { sourceFile, checker: program.getTypeChecker() } : undefined;
+  return sourceFile ? { sourceFile, checker: programTypeChecker(program) } : undefined;
 }
 
 /**
