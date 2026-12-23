@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, it, vi } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 afterEach(() => vi.restoreAllMocks());
 
 it(
@@ -73,6 +73,36 @@ it(
     agreesWithNode(
       `var g = globalThis, f = g["parseInt"];
 var out = typeof f + ":" + f.name + ":" + f.length;`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  120000,
+);
+
+// The realm leaves out the property of a name whose other reads would not see it, so its access aborts by name.
+it.each([
+  `var isNaN = 4; out = globalThis.isNaN;`,
+  `var eval = 1; g.eval = 6; out = eval;`,
+  `var isNaN = 4; out = Object.getOwnPropertyDescriptor(g, "isNaN").value;`,
+  `g.parseInt = function () { return "mine"; }; out = parseInt("5");`,
+  `delete g.isNaN; try { out = isNaN(1); } catch (e) { out = e.name; }`,
+  `Object.defineProperty(g, "isNaN", { value: function () { return "mine"; } }); out = isNaN(1);`,
+  `g["parse" + "Float"] = function () { return "mine"; }; out = parseFloat("1");`,
+])(
+  "does not answer a global function another binding or a write may hide: %s",
+  async (source) => {
+    await abortsAtRunTime(`var out, g = globalThis;\n${source}`, runnerOptions(), undefined, freshRealmOut);
+  },
+  120000,
+);
+
+it(
+  "keeps the other global functions beside a name a script declares or calls",
+  () =>
+    agreesWithNode(
+      `var isNaN = 4, g = globalThis;
+var out = typeof g.parseInt + isNaN + isFinite(3) + typeof g.isFinite + (g.parseFloat === parseFloat);`,
       true,
       runnerOptions(),
       freshRealmOut,

@@ -33,7 +33,8 @@ import {
 import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { computedReadKey } from "../realm/realm-member-writes.js";
-import { isGlobalFunctionValueSite, readsGlobalThisObject } from "../realm/builtin-global-binding.js";
+import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
+import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import {
   holdsRegExpExec,
   namesUnheldSymbol,

@@ -11,7 +11,8 @@ import { isAmbientIntrinsicValueUse } from "../../shared/ambient-intrinsics.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isEqualityOperator, isGlobalUndefinedIdentifier } from "../analysis/operand-admissibility.js";
 import { immutableBindingOf } from "./const-binding-writes.js";
-import { isGlobalFunctionValueSite, readsGlobalThisObject } from "../realm/builtin-global-binding.js";
+import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
+import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import {
   nativeObjectPrototypeMethod,

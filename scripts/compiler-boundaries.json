@@ -20703,6 +20703,14 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/ir/realm/global-function-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Source-and-checker proof of which global functions the realm may hold as properties (#8213); moves with builtin-global-binding.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/builtin-global-binding.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -14,7 +14,6 @@
  */
 import { annexBBlockFunctions, cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
 import { resolvesInFunctionVarEnvironment, resolvesToSourceBinding } from "../analysis/ast-scope.js";
-import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
 import { ts } from "../../ts-api.js";
 import {
   sourceDirectEvalCallees,
@@ -562,12 +561,4 @@ export function scriptVarOfRealmGlobal(
     if (found) return found;
   }
   return undefined;
-}
-
-/** A candidate global function value. Direct calls, including parenthesized eval, have their own lowering. */
-export function isGlobalFunctionValueSite(expr: ts.Identifier): boolean {
-  if (!GLOBAL_FUNCTION_IDS.has(expr.text)) return false;
-  let site: ts.Expression = expr;
-  while (ts.isParenthesizedExpression(site.parent)) site = site.parent;
-  return !ts.isCallExpression(site.parent) || site.parent.expression !== site;
 }

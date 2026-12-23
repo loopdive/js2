@@ -101,12 +101,16 @@ export interface IrModuleInitPlan {
    * sloppy write creates the key, or the source spells one nothing stores. The realm then knows the object's own keys.
    */
   readonly readsUnstoredGlobalKey?: true;
+  /** (#8213) The global functions whose property the realm leaves out (`realm/global-function-values.ts`); absent: none. */
+  readonly unseededGlobalFunctions?: readonly string[];
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey"].filter((field) => Object.hasOwn(plan, field)),
+  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey", "unseededGlobalFunctions"].filter((field) =>
+    Object.hasOwn(plan, field),
+  ),
 ];
 
 /** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */

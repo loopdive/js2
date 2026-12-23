@@ -93,9 +93,10 @@ export interface BuildIrModuleInitPlanInput {
   readonly evalVarProperty?: boolean;
   /** A `var`'s or (#8143) an Annex B block function's var binding is the global object's property. */
   readonly scriptVarProperty?: (declaration: ts.VariableDeclaration | ts.FunctionDeclaration) => boolean;
-  /** (#8718) `IrModuleInitPlan.globalKeys` and `readsUnstoredGlobalKey`; absent: none. */
+  /** (#8718, #8213) The fields of `IrModuleInitPlan` with these names; absent: none. */
   readonly globalKeys?: readonly DeclaredGlobalKey[];
   readonly readsUnstoredGlobalKey?: boolean;
+  readonly unseededGlobalFunctions?: readonly string[];
   /** (#7672, #8373) The `var` names a property the global object has before the Script runs, so it binds nothing. */
   readonly repeatsGlobal?: (declaration: ts.Node) => boolean;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
@@ -558,6 +559,9 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     gaps: Object.freeze(gaps),
     ...(input.globalKeys?.length ? { globalKeys: Object.freeze(input.globalKeys.map(frozen)) } : {}),
     ...(input.readsUnstoredGlobalKey ? { readsUnstoredGlobalKey: true as const } : {}),
+    ...(input.unseededGlobalFunctions?.length
+      ? { unseededGlobalFunctions: Object.freeze([...input.unseededGlobalFunctions]) }
+      : {}),
   });
   verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
   return plan;

@@ -35,14 +35,18 @@ export const globalKeyPlans =
     startupSources: readonly ts.SourceFile[],
     goalOf: SourceGoalPlan,
     vars: ReturnType<typeof scriptVarProperties> | undefined,
+    unseededGlobalFunctions: readonly string[],
   ) =>
   (
     source: ts.SourceFile,
     receiverMayEscape: boolean,
-  ): { readonly globalKeys: IrModuleInitPlan["globalKeys"]; readonly readsUnstoredGlobalKey: boolean } | undefined =>
+  ):
+    | (Pick<IrModuleInitPlan, "globalKeys" | "unseededGlobalFunctions"> & { readonly readsUnstoredGlobalKey: boolean })
+    | undefined =>
     startupSources.includes(source)
       ? {
           globalKeys: declaredGlobalKeys(source, goalOf(source), vars?.names, libraryGlobals(startupSources)),
           readsUnstoredGlobalKey: isLibrarySource(source) || vars?.readsUnstoredKey(receiverMayEscape) === true,
+          unseededGlobalFunctions,
         }
       : undefined;

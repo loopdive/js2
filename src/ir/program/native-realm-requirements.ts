@@ -1003,9 +1003,11 @@ function globalObjectKeys(
   const readsUnstored = unboundKeys.length > 0 || startup.some((plan) => plan.readsUnstoredGlobalKey);
   if (stored.length || readsUnstored || bindingKeys.length) held.add(GLOBAL_OBJECT_ID);
   if (!held.has(GLOBAL_OBJECT_ID)) return undefined;
-  // The global function descriptors share one realm row: a read that reaches one of them seeds all.
-  if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
-    for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
+  // An access of one global function's key seeds all of them, so that each is there for a key known at run time only.
+  if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey))) {
+    const unseeded = new Set(startup.flatMap((plan) => plan.unseededGlobalFunctions ?? []));
+    for (const [name, id] of GLOBAL_FUNCTION_IDS) if (!unseeded.has(name)) held.add(id);
+  }
   return readsUnstored || uses.some(({ feature }) => feature === "js.object.for-in-keys")
     ? { declared, realm: STANDALONE_GLOBAL_NAMES }
     : { declared: stored };

@@ -35,6 +35,10 @@ isNaN need distinct function identities, lengths and names.
   presence guard for any other incomplete owner of the same key.
 - Alias calls without a native algorithm remain unsupported. A write that
   invalidates the static binding proof still prevents admission.
+- `realm/global-function-values.ts` names the functions whose property the realm
+  leaves out: a script declares the name, or a direct call of it stands beside
+  code that may write or delete the property. Access of such a key aborts by
+  name. The startup plan carries the names (2026-12-23).
 
 ## Validation
 
