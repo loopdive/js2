@@ -201,13 +201,13 @@ export const declaresMemberOf =
 
 /**
  * Whether `declaration`'s contracts are on the native lane, which is for functions no host calls: (#8330) an async
- * one's call answers its promise object ({@link isTypedAsync} has contracts of its own). An `export` modifier (also
+ * one's call answers its promise object ({@link keepsTypedAsyncContract} has contracts of its own). An `export` modifier (also
  * `export default`) leaves the lane, unless (#7833) the export is the declaration's function value or (#8050) the export
  * does not leave the program. A function exported by name (`export { f }`) keeps the native contract, and the
  * presentation's export join refuses it unless its export is its value, since its slots are not the host's.
  */
 function nativeContractLane(policy: LanePolicy, declaration: ts.FunctionDeclaration | undefined): boolean {
-  if (declaration && isTypedAsync(policy, declaration)) return false;
+  if (declaration && keepsTypedAsyncContract(policy, declaration)) return false;
   const hostCalled = declaration !== undefined && policy.hostCalled(declaration);
   return policy.target === "standalone" && !hostCalled;
 }
@@ -217,7 +217,7 @@ function nativeContractLane(policy: LanePolicy, declaration: ts.FunctionDeclarat
  * value whose call answers a promise object: one with a written result, and every one on linear memory, which has no
  * coroutine.
  */
-export const isTypedAsync = (policy: SourcePolicy, declaration: ts.FunctionDeclaration): boolean =>
+export const keepsTypedAsyncContract = (policy: SourcePolicy, declaration: ts.FunctionDeclaration): boolean =>
   isAsyncFunction(declaration) && (policy.backend !== "wasmgc" || syntacticAnnotation(declaration) !== undefined);
 
 function hasModifier(

@@ -187,3 +187,11 @@ Request changes for one hole, fixed:
   parameter).
 - `Object.prototype.toString.call(f)` and `Object.getPrototypeOf(f)` of an async declaration answer as for an ordinary
   function, where the declaration was refused before: #8368 (finding 2).
+
+### After the merge into PR 8509 (2026-12-23)
+
+- **A declaration with a written result keeps the typed contract** (`keepsTypedAsyncContract`, asked by the contract and
+  by the presentation). With the native contract it collided with the typed lowering of `async-from-ast.ts`; five
+  issue-3518 test files failed. Every async declaration keeps it on linear memory, which has no coroutine.
+- **A typed async function that awaits an untyped one is refused by name**, where the build threw an internal error.
+- An async generator declaration runs since #8401; the test holds both programs of the review with Node's answer.

@@ -3,7 +3,7 @@ import { isAsyncFunction } from "../ir/async/generator-selection.js";
 import {
   createsFunctionObjects,
   exportCarrierProjection,
-  isTypedAsync,
+  keepsTypedAsyncContract,
   nativeDynamicLane,
 } from "../ir/dynamic/source-dynamic-contracts.js";
 import {
@@ -413,7 +413,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const hostExport = exported && exportLeavesProgram(node, input);
         // (#8330) A Promise result is a host export's presentation: inside the program its declaration is a function
         // value whose call answers the promise object.
-        const typedAsync = isTypedAsync(input.policy, node);
+        const typedAsync = keepsTypedAsyncContract(input.policy, node);
         const presented = signature?.result === "promise" && !hostExport && !typedAsync ? undefined : signature;
         // (#8038, #8386) A generator is a function value too: its call answers a generator object; (#8330) so is an
         // async function where the lane makes function objects.
