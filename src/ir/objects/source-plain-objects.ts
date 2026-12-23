@@ -242,6 +242,10 @@ function constructorUse(node: ts.Identifier, member: string | undefined): "value
   return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "site" : undefined;
 }
 
+/** Whether `node`, whose `member` a read or a write names, needs the constructor itself: `Object.keys = f` changes it. */
+const needsConstructorObject = (node: ts.Identifier, member: string | undefined): boolean =>
+  !isInertIntrinsicUse(node) || (member !== undefined && isStoreTarget(node.parent as ts.Expression));
+
 /** The realm constructor `callee` names, if it names one. */
 const namedConstructor = (callee: ts.Expression): RealmConstructor | undefined =>
   ts.isIdentifier(callee) ? realmConstructorId(callee.text) : undefined;
@@ -691,7 +695,7 @@ export function programObjects(
       }
     }
     if (ctor?.family === "object") {
-      readsObjectValue ||= !isInertIntrinsicUse(node as ts.Identifier);
+      readsObjectValue ||= needsConstructorObject(node as ts.Identifier, read?.member);
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
       if (read?.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) staticValues.add(read.member);
     }

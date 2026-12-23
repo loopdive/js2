@@ -107,11 +107,19 @@ var out = Object.keys(o).join(",");`,
     );
   }, 120_000);
 
+  it("reads a key BigInt.prototype owns, where the program holds it", async () => {
+    await agreesWithNode(
+      `var P = BigInt.prototype;\nfunction r(v) { return v.toLocaleString; }\nvar out = typeof r(BigInt("1"));`,
+      true,
+      runnerOptions(),
+    );
+  }, 120_000);
+
   it.each([
     [
-      "a key BigInt.prototype owns, read where the program holds it",
-      `var P = BigInt.prototype;\nfunction r(v) { return v.toLocaleString; }\nout = typeof r(BigInt("1"));`,
-      "member read 'toLocaleString' of a bigint without it: BigInt.prototype's own, which the realm lacks",
+      "a key BigInt.prototype owns, read where the program does not hold it",
+      `function r(v) { return v.toLocaleString; }\nout = typeof r(BigInt("1"));`,
+      "member read 'toLocaleString' of a bigint needs BigInt.prototype's properties",
     ],
   ])(
     "aborts by name at %s",
