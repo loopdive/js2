@@ -85,7 +85,7 @@ import {
   buildErrorCreateDefinition,
   type ErrorCreateOperands,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
-import { buildGlobalKeyStateDefinition, declaredKeyTable } from "../../../runtime/wasmgc/values/global-key-bodies.js";
+import { buildGlobalKeyStateDefinition, globalKeyTable } from "../../../runtime/wasmgc/values/global-key-bodies.js";
 import {
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
@@ -194,8 +194,8 @@ export interface NativeBuiltinFunctionReservations {
    * the identity-only refusal.
    */
   readonly storedOwnKeys?: FunctionReservation;
-  /** (#8718) Where the realm holds the global object (`GlobalObjectOperands`): its keys' state and declared table. */
-  readonly globalKeys?: { readonly state: FunctionReservation; readonly declared: GlobalReservation };
+  /** (#8718) Where the realm holds the global object (`GlobalObjectOperands`): the table of its keys and the function that walks it. */
+  readonly globalKeys?: { readonly state: FunctionReservation; readonly table: GlobalReservation };
   readonly indexKey?: FunctionReservation;
   readonly globals: {
     readonly realm: GlobalReservation;
@@ -430,7 +430,7 @@ function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: bool
     ...functionRoles.map((role) => key + ":function:" + role),
     ...(holdsString ? [key + ":function:stringVirtualOwn"] : []),
     ...(enumeratesStoredKeys(requests) ? [key + ":function:storedOwnKeys"] : []),
-    ...(requests.requirements.globalKeys ? [key + ":function:globalKeyState", key + ":global:declared-keys"] : []),
+    ...(requests.requirements.globalKeys ? [key + ":function:globalKeyState", key + ":global:global-keys"] : []),
     ...requests.requirements.intrinsics.flatMap((row) =>
       ["type", "singleton", "algorithm", "lifted", "getter"].map((role) => key + ":" + row.id + ":" + role),
     ),
@@ -564,7 +564,7 @@ export function reserveNativeBuiltinFunctionResources(
         results: [i32],
       }),
       // Mutable: a program on a compiled library stores its own table before the realm is initialized.
-      declared: tx.reserveGlobal(key + ":global:declared-keys", key + ":declared-keys", ext, true),
+      table: tx.reserveGlobal(key + ":global:global-keys", key + ":global-keys", ext, true),
     });
   const globals = Object.freeze({ realm, objectPrototype, state, realmReady });
   const objects = Object.freeze(
@@ -616,7 +616,7 @@ export function reserveNativeBuiltinFunctionResources(
     ]),
     globals: Object.freeze([
       ...Object.values(globals),
-      ...(globalKeys ? [globalKeys.declared] : []),
+      ...(globalKeys ? [globalKeys.table] : []),
       ...entries.map((row) => row.singleton),
       ...objects.map((row) => row.global),
     ]),
@@ -732,7 +732,7 @@ function operands(
     ...(pack.globalKeys && {
       globalObject: {
         object: tx.physicalIndex(pack.objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!.global),
-        declaredKeys: tx.physicalIndex(pack.globalKeys.declared),
+        keys: tx.physicalIndex(pack.globalKeys.table),
         keyState: pack.globalKeys.state.handle,
       },
     }),
@@ -885,15 +885,15 @@ function errorCreateOperands(d: BuiltinFunctionPrototypeOperands): ErrorCreateOp
 function fillGlobalKeys(
   tx: PhysicalModuleReservations,
   { requests }: NativeBuiltinFunctionReservations,
-  { state, declared }: NonNullable<NativeBuiltinFunctionReservations["globalKeys"]>,
+  { state, table }: NonNullable<NativeBuiltinFunctionReservations["globalKeys"]>,
   d: BuiltinFunctionPrototypeOperands,
 ): void {
   const { layout } = nativeBuiltinFunctionRequestDependencies(tx, requests).arguments;
   const { globalKeys, objects = [] } = requests.requirements;
   const stored = new Set(objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!.properties.map(({ key }) => key));
-  const unstored = globalKeys!.realm?.filter((name) => !stored.has(name));
-  tx.fillGlobal(declared, declaredKeyTable(layout, globalKeys!.declared, d.text));
-  tx.fillFunction(state, buildGlobalKeyStateDefinition(d, unstored?.map(d.text)));
+  const realm = globalKeys!.realm?.filter((name) => !stored.has(name));
+  tx.fillGlobal(table, globalKeyTable(layout, { declared: globalKeys!.declared, realm }, d.text));
+  tx.fillFunction(state, buildGlobalKeyStateDefinition(d));
 }
 export function fillNativeBuiltinFunctionResources(
   tx: PhysicalModuleReservations,

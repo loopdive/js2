@@ -36,7 +36,7 @@ realm's own (`globalEnumeration.hidden`), each with its own validation and its o
 First version by Session I, written on 2026-12-23 from reading the code. Corrected on the same day from measurements on main 36388b7e14;
 the coordinator approved the three changes marked with *.
 
-**One table.** The kernel has one global, `declared-keys`. It holds a vector: for each name the program declares, in creation order, the name and
+**One table.** The kernel has one global, `global-keys`. It holds a vector: for each name the program declares, in creation order, the name and
 its state, in parts of 4,096 names, since V8 refuses an array literal of more than 10,000 operands. The bodies walk the vector; no name is in them.
 
 | State | Example | The kernel |
@@ -44,15 +44,16 @@ its state, in parts of 4,096 names, since V8 refuses an array literal of more th
 | stored | `var x` that something reads through `this` | the realm's start defines it in a loop; the storage answers |
 | declared | `function f() {}`, a `var` nothing reads that way | present and enumerable, although the storage lacks it |
 | undetermined | a name of a file that could be a Script or a Module | aborts, as before |
+| the realm's | `parseInt`, where the storage lacks it | present, not enumerable |
 
 - *The table is complete in every program that holds the global object, there is no "null" for the difficult ones. The plan had a null
   table where the program is not one Script or names one of the realm's globals. A Module contributes no name: its `var` is no
   property. `var escape` leaves the realm's property as it is; `function parseInt() {}` makes it enumerable, so it is in the table.
-- *One function of the kernel, `globalKeyState(key)`, answers what is known of a key without the storage: the table's state, else "present" for
-  one of the realm's about 75 globals that the storage lacks, else 0. It replaces three inlined copies. It has two bodies: this one, or, where no
-  code of the program can look for a key the storage lacks, the constant "undetermined" (attaching the realm's names to every program that
-  holds the global object costs about 5.6 KB: 37,353 → 43,056 and 25,047 → 30,634 bytes in two small programs). Its callers are the same in both
-  cases, and a library holds the whole runtime, so it always has the full body.
+- *One function of the kernel, `globalKeyState(key)`, answers what is known of a key without the storage: the state in the table, else 0. It
+  replaces three inlined copies. After the declared names the table holds the realm's about 75 globals that the storage lacks. A program none of
+  whose code can look for a key the storage lacks holds one entry without a name instead, "undetermined" for every other key: the realm's
+  names cost about 5.6 KB (37,353 → 43,056 and 25,047 → 30,634 bytes in two small programs). So the function has the same text in every
+  program, and what differs is data. (First it had two bodies, one of them the constant "undetermined"; changed at the coordinator's request.)
 - *In a module of its own the table is the initial value of its global, a constant expression. On a library, the program's start
   function stores the value of the same expression before the library's start runs. That half belongs to issue 8710's branch, since
   main has no program on a library yet; the global is mutable for it, in every module.
@@ -87,12 +88,12 @@ All figures of 2026-12-23; "before" is main 9e88baec57, "after" the same commit 
 
 **The bodies.** In two programs with other global names and another number of them, none of the kernel's functions differs (test); before, six did. On
 the branch of issue 8710 (2211f78701, this change merged into a scratch copy, a small library, 60 test262 files): 54 reach the end and the only
-thing in them that differs from the library is the initial value of `declared-keys`, 5 are refused at compile time as on main, and one is a script
+thing in them that differs from the library is the initial value of the table, 5 are refused at compile time as on main, and one is a script
 that TypeScript rejects. The start function that stores the program's table is part of issue 8710.
 
 A library that itself has a top-level `var` works too: four programs on
 `var keep = [Object.prototype.toString]; keep[0].call({}); var text = "" + {} + [1];`, the text on which every program failed with "another body of
-`initialize`", differ from it in `declared-keys` only.
+`initialize`", differ from it in the table only.
 
 **Programs that aborted and answer now** (each compared with Node):
 

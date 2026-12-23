@@ -44,6 +44,20 @@ it(
   SLOW,
 );
 
+it(
+  "what is known of other keys is data too: a program that looks for none has the same globalKeyState",
+  async () => {
+    const [plain, computed] = await Promise.all(
+      [`var x = 1; this.x;`, `var x = 1; ("no" + "pe") in this;`].map(async (source) =>
+        // Without the numbers of types, which differ between programs that hold other objects.
+        (await functionTexts(source)).get("$native-realm:builtins:globalKeyState")!.replace(/\d+/g, ""),
+      ),
+    );
+    expect(plain).toBe(computed);
+  },
+  SLOW,
+);
+
 it.each([
   [
     "a declaration's and a created key by computed names",

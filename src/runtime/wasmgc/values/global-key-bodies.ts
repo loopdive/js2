@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8718) The own string keys of the global object. The program's names are data: a table in a global, which the
-// kernel's bodies walk. So no body of the kernel depends on the names a program declares, and one compiled kernel
-// serves every program.
+// (#8718) The own string keys of the global object. What the kernel knows of them is data: a table in a global, which
+// its bodies walk. So no body of the kernel depends on the names a program declares or on whether it can look for
+// other ones, and one compiled kernel serves every program.
 
-import type { DeclaredGlobalKey } from "../../../shared/contracts/provided-global-name.js";
+import type { DeclaredGlobalKey, GlobalObjectKeys } from "../../../shared/contracts/provided-global-name.js";
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import {
   argumentVectorEach,
@@ -37,8 +37,8 @@ const I31 = -20;
 export interface GlobalObjectOperands {
   /** The global that holds the object. */
   readonly object: number;
-  /** The global that holds the program's table ({@link declaredKeyTable}). */
-  readonly declaredKeys: number;
+  /** The global that holds the program's table ({@link globalKeyTable}). */
+  readonly keys: number;
   /** {@link buildGlobalKeyStateDefinition}. */
   readonly keyState: FuncHandle;
 }
@@ -50,21 +50,26 @@ const n = (value: number): Instr => ({ op: "i32.const", value });
 const when = (then: Instr[]): Instr => ({ op: "if", blockType: { kind: "empty" }, then });
 const has = (state: Instr[], flag: number): Instr[] => [...state, n(flag), { op: "i32.and" }];
 
-/** The table of `keys`, a constant expression. */
-export function declaredKeyTable(
+/**
+ * The table of the global object's keys that the storage may lack, a constant expression: the declared ones, then the
+ * realm's. An entry without a name stands for every other key; where the realm's names are not given, nothing is known
+ * of those.
+ */
+export function globalKeyTable(
   layout: ArgumentVectorLayout,
-  keys: readonly DeclaredGlobalKey[],
+  { declared, realm }: GlobalObjectKeys,
   text: (name: string) => Instr[],
 ): Instr[] {
-  const part = (from: number): Instr[] =>
-    buildArgumentVector(
-      layout,
-      keys
-        .slice(from, from + KEYS_PER_PART)
-        .flatMap(({ name, state }) => [text(name), [n(STATE[state]), { op: "ref.i31" }, { op: "extern.convert_any" }]]),
-    );
-  const parts = Array.from({ length: Math.ceil(keys.length / KEYS_PER_PART) }, (_, index) =>
-    part(index * KEYS_PER_PART),
+  const entry = (name: Instr[], state: number): Instr[][] => [
+    name,
+    [n(state), { op: "ref.i31" }, { op: "extern.convert_any" }],
+  ];
+  const entries = [
+    ...declared.map(({ name, state }) => entry(text(name), STATE[state])),
+    ...(realm?.map((name) => entry(text(name), PRESENT)) ?? [entry([{ op: "ref.null.extern" }], UNDETERMINED)]),
+  ];
+  const parts = Array.from({ length: Math.ceil(entries.length / KEYS_PER_PART) }, (_, index) =>
+    buildArgumentVector(layout, entries.slice(index * KEYS_PER_PART, (index + 1) * KEYS_PER_PART).flat()),
   );
   return buildArgumentVector(layout, parts);
 }
@@ -88,13 +93,13 @@ export const tableWalkFrom = (first: number): TableWalkLocals => ({
 });
 
 /** `body` for each entry of the table, which gets its name and its state. */
-function eachDeclaredKey(
+function eachGlobalKey(
   d: TableOperands,
   { number, part, position }: TableWalkLocals,
   body: (name: Instr[], state: Instr[]) => readonly Instr[],
 ): Instr[] {
   if (!d.globalObject) return [];
-  const table: Instr[] = [{ op: "global.get", index: d.globalObject.declaredKeys }];
+  const table: Instr[] = [{ op: "global.get", index: d.globalObject.keys }];
   const name = argumentVectorElement(d, [get(part)], [get(position)]);
   const state: Instr[] = [
     ...argumentVectorElement(d, [get(part)], [get(position), n(1), { op: "i32.add" }]),
@@ -114,39 +119,37 @@ export const eachStoredGlobalKey = (
   d: TableOperands,
   locals: TableWalkLocals,
   body: (name: Instr[]) => readonly Instr[],
-): Instr[] => eachDeclaredKey(d, locals, (name, state) => [...has(state, STORED), when([...body(name)])]);
+): Instr[] => eachGlobalKey(d, locals, (name, state) => [...has(state, STORED), when([...body(name)])]);
 
-/** `body` for each key the program declares, in creation order; `undetermined` where it may be no property. */
+/** `body` for each enumerable key, in creation order; `undetermined` where a key may be no property. */
 export const eachEnumerableGlobalKey = (
   d: TableOperands,
   locals: TableWalkLocals,
   undetermined: Instr[],
   body: (name: Instr[]) => readonly Instr[],
 ): Instr[] =>
-  eachDeclaredKey(d, locals, (name, state) => [...has(state, UNDETERMINED), when(undetermined), ...body(name)]);
+  eachGlobalKey(d, locals, (name, state) => [
+    ...has(state, UNDETERMINED),
+    when(undetermined),
+    ...has(state, ENUMERABLE),
+    when([...body(name)]),
+  ]);
 
-/**
- * `(key) -> state`: 0 for a key the global object has only if its storage holds it. `realm`: the realm's globals that
- * the storage lacks; undefined where no code of the program can look for a key the storage lacks, so the kernel needs
- * no answer.
- */
-export function buildGlobalKeyStateDefinition(
-  d: StateOperands,
-  realm: readonly Instr[][] | undefined,
-): { locals: LocalDef[]; body: Instr[] } {
-  if (!realm) return { locals: [], body: [n(UNDETERMINED)] };
+/** `(key) -> state`: 0 for a key the global object has only if its storage holds it. */
+export function buildGlobalKeyStateDefinition(d: StateOperands): { locals: LocalDef[]; body: Instr[] } {
   const key = 0;
-  const isKey = (name: Instr[], state: Instr[]): Instr[] => [
-    get(key),
-    ...name,
-    { op: "call", funcIdx: d.sameValue },
-    when([...state, { op: "return" }]),
-  ];
   return {
     locals: [...TABLE_WALK_LOCALS],
     body: [
-      ...eachDeclaredKey(d, tableWalkFrom(key + 1), isKey),
-      ...realm.flatMap((name) => isKey(name, [n(PRESENT)])),
+      ...eachGlobalKey(d, tableWalkFrom(key + 1), (name, state) => [
+        get(key),
+        ...name,
+        { op: "call", funcIdx: d.sameValue },
+        ...name,
+        { op: "ref.is_null" },
+        { op: "i32.or" },
+        when([...state, { op: "return" }]),
+      ]),
       n(0),
     ],
   };
