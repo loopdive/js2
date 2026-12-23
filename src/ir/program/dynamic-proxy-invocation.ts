@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { argumentArray } from "./dynamic-array-like.js";
 import { constructOr, whereConstructor, constructList, getPrototype } from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { numberConst, CARRIER, carried } from "./dynamic-value-types.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
 import { CONSTRUCT_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
 import { namedKey, callWithList, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
-import { internalMethod, proxyGet, unlessRevoked } from "./dynamic-proxy.js";
+import { objectOperation } from "./dynamic-object-operations.js";
+import { internalMethod, unlessRevoked } from "./dynamic-proxy.js";
 import { mayBeProxy, proxyBase, targetOf } from "./proxy-target-checks.js";
 
 /** (#8254) The last target of `proxy` for `operation`, which throws where a proxy on the way is revoked. */
@@ -55,7 +55,7 @@ const prototypeReader =
         const primitive: Arm = (s) => [...liveProxyBase(b, instr, proxy, "construct").instrs, carried(prototype, s)];
         return [
           ...name.instrs,
-          ...proxyGet(b, instr, proxy, name.key, proxy)(prototype),
+          objectOperation(b, "get", [proxy, name.key, proxy], prototype),
           ...b.answeringProxies.splitKinds(
             instr,
             prototype,
