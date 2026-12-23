@@ -2,6 +2,7 @@
 
 import { ts } from "../../ts-api.js";
 import { occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
+import { moduleRequests, type RequestsModule } from "./module-requests.js";
 
 /**
  * (#8093) Export resolution over the program's own modules (§16.2.1.6.3 ResolveExport), the one answer the call graph,
@@ -54,7 +55,8 @@ export interface ModuleExports {
   /**
    * `module`'s initializer runs before any other module's code that reads its bindings: it is on no import cycle and
    * no module on one imports it, directly or not, so its own prologue may create them. A module that imports no other
-   * counts too, although one on a cycle may import it: this path evaluates it before every module that does (#8616).
+   * counts too, although one on a cycle may import it: it runs before every module that does, and a read by a function
+   * such a module's own imports called earlier is refused (#8828, `early-module-reads.ts`).
    */
   initializesBeforeItsReaders(module: ts.SourceFile): boolean;
   /** Whether `module` imports itself, so that code of it may read its bindings under other names. */
@@ -97,7 +99,8 @@ export function createModuleExports(
     return resolution;
   };
   let graph: ImportGraph | undefined;
-  const imports = (): ImportGraph => (graph ??= importGraph(sourceFiles, moduleOf, resolvedDependencies));
+  const imports = (): ImportGraph =>
+    (graph ??= importGraph(sourceFiles, moduleOf, moduleRequests(checker), resolvedDependencies));
   let early: ReadonlySet<ts.SourceFile> | undefined;
   const importsOf = (module: ts.SourceFile): readonly ts.SourceFile[] => imports().get(module)!;
   const mayRunBeforeItsImports = (module: ts.SourceFile): boolean =>
@@ -140,26 +143,31 @@ function importedName(binding: ts.ImportClause | ts.ImportSpecifier): string {
   return ts.isImportClause(binding) ? "default" : (binding.propertyName ?? binding.name).text;
 }
 
-/** The program module an `import` or `export … from` declaration names. */
-function importedModule(moduleOf: ModuleOf, statement: ts.Statement): ts.SourceFile | undefined {
-  return ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
+/** The program module `statement` requests, an `import` or `export … from` declaration. */
+function importedModule(
+  moduleOf: ModuleOf,
+  requestsModule: RequestsModule,
+  statement: ts.Statement,
+): ts.SourceFile | undefined {
+  return (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) && requestsModule(statement)
     ? moduleOf(statement.moduleSpecifier)
     : undefined;
 }
 
 type ResolvedDependencies = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
-/** The program modules each module imports or re-exports from, itself included. */
+/** The program modules each module requests (`moduleRequests`), itself included. */
 type ImportGraph = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
 type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
 
 function importGraph(
   sourceFiles: readonly ts.SourceFile[],
   moduleOf: ModuleOf,
+  requestsModule: RequestsModule,
   resolvedDependencies: ResolvedDependencies | undefined,
 ): ImportGraph {
   return new Map(
     sourceFiles.map((source) => {
-      const imported = source.statements.map((statement) => importedModule(moduleOf, statement));
+      const imported = source.statements.map((statement) => importedModule(moduleOf, requestsModule, statement));
       const edges = [...imported, ...(resolvedDependencies?.get(source) ?? [])];
       return [source, edges.filter((edge) => edge !== undefined)];
     }),
