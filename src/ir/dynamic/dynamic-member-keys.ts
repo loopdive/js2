@@ -11,6 +11,7 @@ import { irOperandFamily } from "../analysis/ir-operand-family.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { isFunctionObjectValue } from "../functions/function-object-lowering.js";
+import type { CarrierReference } from "../lowering/object-environment.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { WELL_KNOWN_SYMBOL_IDS, wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";
 import { REFERENCE_KEY_HELPER } from "../program/dynamic-realm-calls.js";
@@ -72,9 +73,27 @@ export const keyMayRunCode = (key: ts.Expression, type: IrType): boolean =>
   !PRIMITIVE_KEYS.includes(irOperandFamily(type, key)) &&
   symbolMemberReceiver(key, (name) => wellKnownSymbolId(name) !== undefined) === undefined;
 
-/** (#8577) The key of the reference `recv[key]` that a compound assignment or update reads and then writes. */
-export const referenceKey = (builder: IrFunctionBuilder, recv: IrValueId, key: IrValueId): IrValueId =>
-  builder.emitCall(irRuntimeFuncRef(REFERENCE_KEY_HELPER), [recv, key], irDynamic())!;
+/** The `dyn.member_get` / `dyn.member_set` operands of a member. */
+export interface DynamicMember {
+  readonly target: IrValueId;
+  readonly key: IrValueId;
+  /** A failed `[[Set]]` is ignored rather than a TypeError. */
+  readonly sloppy: boolean;
+  /** (#8577) A reference to the member converts its key, once for the read and the write. */
+  readonly convertsKey?: boolean;
+}
+
+/** A dynamic member as a {@link CarrierReference}: its `[[Get]]` and its `[[Set]]`. */
+export function memberReference(builder: IrFunctionBuilder, member: DynamicMember): CarrierReference {
+  const { target, sloppy } = member;
+  const key = member.convertsKey
+    ? builder.emitCall(irRuntimeFuncRef(REFERENCE_KEY_HELPER), [target, member.key], irDynamic())!
+    : member.key;
+  return {
+    read: () => builder.emitDynMemberGet(target, key),
+    write: (value) => builder.emitDynMemberSet(target, key, value, sloppy),
+  };
+}
 
 /** `recv.<propName>` through the dynamic reader, the name boxed as a string key. */
 export function dynamicNamedPropertyRead(
