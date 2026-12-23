@@ -3,7 +3,7 @@
  * Pure static analysis: which `let` / `const` locals of a function are provably
  * int32-valued at EVERY write (#1120, hardened by #1236 / #2789 / #1930).
  *
- * Extracted verbatim from `src/codegen/function-body.ts` (#3741) so the IR
+ * Moved out of `src/codegen/function-body.ts` (#3741) so the IR
  * front-end (`src/ir/from-ast.ts`) can reuse the SAME hardened proof without
  * importing the emit-heavy legacy function-body module — which would create an
  * import cycle (`codegen/index.ts` already imports `ir/`). No CodegenContext,
@@ -13,17 +13,17 @@
  *
  * (#1930 three-question doctrine.) This is a **Q-CANON** matcher: "is the
  * local's VALUE always exactly a signed int32?" — so `+` / `-` / `*` are
- * deliberately rejected (see the `#1236` comment inside `isI32SafeExpr`). Do
+ * deliberately rejected (see the `#1236` comment on `INT32_RESULT_OPERATORS`). Do
  * NOT copy arms in from the **Q-WRAP** matchers (`binary-ops.ts`'s
  * `isI32PureExpr`, `ir/from-ast.ts`'s `isI32WrapLowerable`), which answer the
  * different question "may this be evaluated in i32 GIVEN an enclosing ToInt32?"
  */
 import { forEachChild, ts } from "../../ts-api.js";
-import { isBindingSiteName } from "../../shared/binding-writes.js";
+import { directlyWrittenIdentifier, identifierWritesOf, isBindingSiteName } from "../../shared/binding-writes.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { isI32LoopVarRead, type CheckedBounds } from "./loop-counter.js";
-import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 import { isFunctionScopeBoundary } from "./ast-scope.js";
+import { fitsInt32 } from "./counter-bounds.js";
 
 /** A variable of a `let` or `const` statement: not of a loop head, a pattern or a catch clause. */
 function isLetOrConstStatementVariable(node: ts.Node): node is ts.VariableDeclaration {
@@ -88,77 +88,40 @@ function dropCaptured(region: ts.Node, candidates: Candidates): void {
   forEachChild(region, (child) => visit(child, false));
 }
 
-/**
- * Drops every candidate inside an assignment target (the left side of `[…] = …` / `{…} = …`): destructuring writes
- * element and property values that cannot be proven int32. A member target writes no candidate.
- */
-function dropDestructured(target: ts.Expression, candidates: Candidates): void {
-  if (ts.isParenthesizedExpression(target) || ts.isSpreadElement(target)) {
-    dropDestructured(target.expression, candidates);
-  } else if (ts.isIdentifier(target)) {
-    candidates.delete(target.text);
-  } else if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-    dropDestructured(target.left, candidates); // a target with a default: `[a = 0] = …`
-  } else if (ts.isArrayLiteralExpression(target)) {
-    for (const element of target.elements) dropDestructured(element, candidates);
-  } else if (ts.isObjectLiteralExpression(target)) {
-    for (const prop of target.properties) {
-      if (ts.isPropertyAssignment(prop)) dropDestructured(prop.initializer, candidates);
-      else if (ts.isShorthandPropertyAssignment(prop)) candidates.delete(prop.name.text);
-      else if (ts.isSpreadAssignment(prop)) dropDestructured(prop.expression, candidates);
-    }
-  }
+/** `x++` / `x--` are `x += 1` / `x -= 1`, which leave int32 at its bounds: same rule as the compounds (#7411). */
+const STEP_AS_COMPOUND: ReadonlyMap<ts.SyntaxKind, ts.SyntaxKind> = new Map([
+  [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.PlusEqualsToken],
+  [ts.SyntaxKind.MinusMinusToken, ts.SyntaxKind.MinusEqualsToken],
+]);
+
+function directWrite(node: ts.BinaryExpression | ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): Write {
+  if (!ts.isBinaryExpression(node)) return { kind: "compound", op: STEP_AS_COMPOUND.get(node.operator)! };
+  const op = node.operatorToken.kind;
+  // (#7394) Every compound operator is a write: `INT32_COMPOUND_OPERATORS` decides which keep the slot i32.
+  return op === ts.SyntaxKind.EqualsToken ? { kind: "assign", expr: node.right } : { kind: "compound", op };
 }
 
-const isDestructuringTarget = (node: ts.Node): node is ts.ArrayLiteralExpression | ts.ObjectLiteralExpression =>
-  ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node);
-
-/** Records every later write of each candidate, and drops the candidates written by destructuring or a loop head. */
+/**
+ * Records every assignment and update of each candidate, and drops the candidates a pattern or a loop head writes:
+ * those store element, property and key values that cannot be proven int32.
+ */
 function collectWrites(region: ts.Node, candidates: Candidates): void {
-  // (#7394) `(x) /= 4` and `x! %= 3` write `x` like the bare forms.
-  const record = (target: ts.Expression, write: Write): void => {
-    const name = skipTransparentExpressions(target);
-    if (ts.isIdentifier(name)) candidates.get(name.text)?.push(write);
-  };
   function visit(node: ts.Node): void {
     if (isFunctionScopeBoundary(node)) return;
-    if (ts.isBinaryExpression(node)) {
-      const op = node.operatorToken.kind;
-      if (op === ts.SyntaxKind.EqualsToken && isDestructuringTarget(node.left)) {
-        dropDestructured(node.left, candidates);
-      } else if (op === ts.SyntaxKind.EqualsToken) {
-        record(node.left, { kind: "assign", expr: node.right });
-      } else if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment) {
-        // (#7394) Every compound operator is a write: `isCompoundI32Safe` decides which keep the slot i32.
-        record(node.left, { kind: "compound", op });
-      }
-    } else if (ts.isForOfStatement(node) || ts.isForInStatement(node)) {
-      // The head writes an opaque element or key on each iteration. (`for (let x of …)` declares a fresh `x`.)
-      if (!ts.isVariableDeclarationList(node.initializer)) dropDestructured(node.initializer, candidates);
-    } else if (ts.isPostfixUnaryExpression(node) || ts.isPrefixUnaryExpression(node)) {
-      // (#7411) `x++` / `x--` are `x += 1` / `x -= 1`, which leave int32 at its bounds: same rule as the compounds.
-      if (node.operator === ts.SyntaxKind.PlusPlusToken) {
-        record(node.operand, {
-          kind: "compound",
-          op: ts.SyntaxKind.PlusEqualsToken,
-        });
-      } else if (node.operator === ts.SyntaxKind.MinusMinusToken) {
-        record(node.operand, {
-          kind: "compound",
-          op: ts.SyntaxKind.MinusEqualsToken,
-        });
-      }
+    const direct = directlyWrittenIdentifier(node);
+    if (direct) {
+      candidates.get(direct.text)?.push(directWrite(node as Parameters<typeof directWrite>[0]));
+    } else {
+      for (const { target } of identifierWritesOf(node)) candidates.delete(target.text);
     }
     forEachChild(node, visit);
   }
   forEachChild(region, visit);
 }
 
-const numericLiteralValue = (literal: ts.NumericLiteral): number => Number(literal.text.replace(/_/g, ""));
-
 function isInt32Literal(literal: ts.NumericLiteral): boolean {
-  const value = numericLiteralValue(literal);
-  return Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
+  const value = Number(literal.text);
+  return Number.isInteger(value) && fitsInt32(value);
 }
 
 /**
@@ -195,21 +158,14 @@ const INT32_COMPOUND_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.GreaterThanGreaterThanEqualsToken,
 ]);
 
-/** Same guard as `inferNumericReturnTypes`: a deeper tree counts as not safe. */
-const MAX_I32_SAFE_DEPTH = 64;
-
 /**
  * True iff `expr` evaluates to a value that is already a signed 32-bit integer, so that the receiving local can be
  * i32 without changing the program's observable values. `proven` holds the candidates still taken to be int32.
  */
-function isI32SafeExpr(
-  expr: ts.Expression,
-  proven: ReadonlySet<string>,
-  checked: CheckedBounds | undefined,
-  depth = 0,
-): boolean {
-  if (depth > MAX_I32_SAFE_DEPTH) return false;
-  const inner = (operand: ts.Expression): boolean => isI32SafeExpr(operand, proven, checked, depth + 1);
+function isI32SafeExpr(expr: ts.Expression, proven: ReadonlySet<string>, checked: CheckedBounds | undefined): boolean {
+  const inner = (operand: ts.Expression): boolean => isI32SafeExpr(operand, proven, checked);
+  const isCounterRead = (operand: ts.Expression): boolean =>
+    ts.isIdentifier(operand) && isI32LoopVarRead(operand, checked);
   if (
     ts.isParenthesizedExpression(expr) ||
     ts.isAsExpression(expr) ||
@@ -219,23 +175,24 @@ function isI32SafeExpr(
     return inner(expr.expression);
   }
   if (ts.isNumericLiteral(expr)) return isInt32Literal(expr);
-  if (ts.isIdentifier(expr)) return proven.has(expr.text) || isI32LoopVarRead(expr, checked);
+  if (ts.isIdentifier(expr)) return proven.has(expr.text) || isCounterRead(expr);
   if (ts.isBinaryExpression(expr)) return INT32_RESULT_OPERATORS.has(expr.operatorToken.kind);
-  if (ts.isPostfixUnaryExpression(expr))
-    return ts.isIdentifier(expr.operand) && isI32LoopVarRead(expr.operand, checked);
+  // (#7411) A candidate written by `++` / `--` is never i32-safe, so as a value only a loop counter's update is.
+  if (ts.isPostfixUnaryExpression(expr)) return isCounterRead(expr.operand);
   if (!ts.isPrefixUnaryExpression(expr)) return false;
   switch (expr.operator) {
     case ts.SyntaxKind.PlusToken:
     case ts.SyntaxKind.TildeToken:
       return inner(expr.operand);
-    case ts.SyntaxKind.MinusToken:
+    case ts.SyntaxKind.MinusToken: {
       // (#1930 Slice 3, the #2789 fix in the scalar lane.) `-x` with `x === 0` is `-0`, which an i32 local
       // collapses to `+0`. Only `-<non-zero integer literal>` has no such hazard.
-      return ts.isNumericLiteral(expr.operand) && inner(expr.operand) && numericLiteralValue(expr.operand) !== 0;
+      const { operand } = expr;
+      return ts.isNumericLiteral(operand) && isInt32Literal(operand) && Number(operand.text) !== 0;
+    }
     case ts.SyntaxKind.PlusPlusToken:
     case ts.SyntaxKind.MinusMinusToken:
-      // (#7411) A candidate written by `++` / `--` is never i32-safe, so only a loop counter qualifies.
-      return ts.isIdentifier(expr.operand) && isI32LoopVarRead(expr.operand, checked);
+      return isCounterRead(expr.operand);
     default:
       return false;
   }
@@ -288,7 +245,6 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checke
   dropCaptured(region, candidates);
   collectWrites(region, candidates);
 
-  // Membership of one local can depend on another (`a = b; b = next;`): start with all, remove until stable.
   const proven = new Set(candidates.keys());
   let changed = true;
   while (changed) {
