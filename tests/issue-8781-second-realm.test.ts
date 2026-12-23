@@ -1,0 +1,79 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8781 — `$262.createRealm()` on the Prepared path answers a copy of the program's realm: its own built-ins, its own
+// errors and RegExp getters, the agent's one symbol registry. The program is the Test262 prelude and a test body; node
+// answers the same source with a `vm` context as the other realm.
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { describe, expect, it } from "vitest";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { wasmErrorSite } from "../scripts/lib/wasm-exn-render.mjs";
+
+const SLOW = 300_000;
+const PRELUDE = readFileSync(new URL("../scripts/test262-fyi-runtime.js", import.meta.url), "utf8");
+
+/** node's `out` for `body` after the prelude, whose private entry answers a fresh context's global object. */
+const inTwoRealms = (body: string): string =>
+  String(new Function("__js2wasm_create_realm", `${body}\nreturn out;`)(() => runInNewContext("globalThis")));
+
+describe("#8781 a second realm on the Prepared path", () => {
+  it(
+    "answers its own built-ins, errors and getters, and shares the symbol registry",
+    async () => {
+      await agreesWithNode(
+        `${PRELUDE}
+var other = $262.createRealm().global;
+var second = $262.createRealm().global;
+var out = [other === globalThis, other.Array === Array, other.Array === second.Array, typeof other.Array].join();
+out += ";" + [other.Object.prototype === Object.prototype, other.RegExp.prototype === RegExp.prototype].join();
+out += ";" + [other.Object.getPrototypeOf(other.Array) === other.Function.prototype, other.Array.isArray([])].join();
+out += ";" + [other.Symbol.for("k") === Symbol.for("k"), other.Symbol.keyFor(Symbol.for("k"))].join();
+var get = Object.getOwnPropertyDescriptor(RegExp.prototype, "global").get;
+var otherGet = Object.getOwnPropertyDescriptor(other.RegExp.prototype, "global").get;
+try { get.call(other.RegExp.prototype); out += ";none"; } catch (e) { out += ";" + [e instanceof TypeError, e instanceof other.TypeError]; }
+try { otherGet.call(RegExp.prototype); out += ";none"; } catch (e) { out += ";" + [e instanceof TypeError, e.constructor === other.TypeError]; }
+try { other.JSON.parse("{"); out += ";none"; } catch (e) { out += ";" + [e instanceof SyntaxError, e instanceof other.SyntaxError]; }
+out += ";" + [[] instanceof other.Array, other.Array.of(1) instanceof Array].join();`,
+        true,
+        runnerOptions(),
+        inTwoRealms,
+      );
+    },
+    SLOW,
+  );
+
+  it(
+    "stops at the entry past the realms the Script makes",
+    async () => {
+      const result = await compileAfterRpc(
+        `${PRELUDE}\nfunction make() { return $262.createRealm(); }\nfor (var i = 0; i < 2; i++) make();`,
+        runnerOptions(),
+      );
+      const { exports } = instantiatePreparedArtifact(result).instance;
+      let trap: unknown;
+      try {
+        (exports.__module_init as () => void)();
+      } catch (error) {
+        trap = error;
+      }
+      expect((trap as Error).message).toBe("unreachable");
+      expect(wasmErrorSite(trap).frames[0]).toBe("native-realm:source-objects:js.object.create-realm");
+    },
+    SLOW,
+  );
+
+  it(
+    "holds no copy where the Script never makes a realm",
+    async () => {
+      const result = await compileAfterRpc(`${PRELUDE}\nvar out = typeof $262.createRealm;`, {
+        ...runnerOptions(),
+        emitWat: true,
+      });
+      expect(result.wat).not.toContain(":realm-1");
+      expect(result.wat).not.toContain("js.object.create-realm");
+    },
+    SLOW,
+  );
+});

@@ -27,6 +27,11 @@ type Call = Extract<IrInstr, { kind: "call" }>;
 const CONSTRUCT_HELPER = "__ir_construct:";
 export const isConstructHelper = (symbol: string): boolean => taggedArity(symbol, CONSTRUCT_HELPER) !== undefined;
 
+/** The name of the shared function that constructs with so many arguments. */
+const CONSTRUCT_FUNCTION = "__construct:";
+/** (#8781) Whether `name` is a shared construct function's. */
+export const isSharedConstruct = (name: string): boolean => taggedArity(name, CONSTRUCT_FUNCTION) !== undefined;
+
 /**
  * The shared function a construct helper symbol names, if it is one: a third family beside the conversions and the
  * built-ins (`objects/shared-functions.ts`), under the same program flag, `sharedToPrimitive`.
@@ -35,7 +40,7 @@ export const sharedConstruct = (symbol: string): SharedFunction | undefined => {
   const arity = taggedArity(symbol, CONSTRUCT_HELPER);
   if (arity === undefined) return undefined;
   const args = Array.from({ length: arity }, (_, index) => `argument${index}`);
-  return { name: `__construct:${arity}`, parameters: ["callee", ...args] };
+  return { name: CONSTRUCT_FUNCTION + arity, parameters: ["callee", ...args] };
 };
 
 /** `instr` at its site. `candidate` is the direct entry of the source binding the callee is read from, if any. */

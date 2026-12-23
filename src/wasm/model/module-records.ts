@@ -100,6 +100,30 @@ export interface InvocationContextSlots {
   };
 }
 
+/**
+ * (#8781) What the realm-copy pass (`backend/wasmgc/program/realm-copies.ts`) copies a native realm by, on a module
+ * whose program makes `count` realms: physical global indices, function handles and type indices.
+ */
+export interface RealmCopySlots {
+  readonly count: number;
+  /** The globals each realm has its own of: its identity, state, built-in functions and held objects. */
+  readonly globals: readonly number[];
+  /** The realm's identity, every built-in function's [[Realm]], and its state (above zero once initialized). */
+  readonly realm: number;
+  readonly state: number;
+  /** The built-in function types, whose [[Realm]] field names the realm a routed function runs in. */
+  readonly builtins: readonly TypeHandle[];
+  /** `(selector) -> global object`: initializes its realm. Each of its calls answers the next copy's. */
+  readonly entry: FuncHandle;
+  /**
+   * Functions that answer for a value of any realm: the first realm's nonzero answer, or each realm's effect. The
+   * built-in `match`, `(value) -> i32`, comes first.
+   */
+  readonly shared: readonly FuncHandle[];
+  /** Functions that run in the realm of their parameter `callee`, where it is a built-in function. */
+  readonly routed: readonly { readonly handle: FuncHandle; readonly callee: number }[];
+}
+
 export interface WasmFunction {
   name: string;
   typeIdx: TypeHandle;

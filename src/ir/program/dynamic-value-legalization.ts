@@ -116,6 +116,7 @@ import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
+import { CREATE_REALM_ENTRY, hostCreateRealm } from "./host-realm-entry.js";
 import { bigintLiteral } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
@@ -273,6 +274,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ARRAY_FROM_HELPER, sharedArrayFrom],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
+  [CREATE_REALM_ENTRY, hostCreateRealm],
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.

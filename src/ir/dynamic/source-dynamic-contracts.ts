@@ -101,6 +101,7 @@ import {
   type LiteralDynamicCodeSites,
 } from "../eval/literal-dynamic-code.js";
 import { sourceComputedGlobalReads } from "../../shared/intrinsic-prototype-writes.js";
+import { realmCopyCount } from "../realm/realm-entry.js";
 import {
   planSourceGoal,
   planTopLevelThis,
@@ -523,8 +524,9 @@ export interface DynamicSourceInput {
 }
 
 /**
- * (#8551) Whether a program reads the global object by a key it does not spell (`globalThis[name]`) and every property
- * a Script's declarations give that object is known, so a key no standard or host names is a proven own miss.
+ * (#8551) Whether a program reads the global object by a key it does not spell (`globalThis[name]`; (#8781) that of a
+ * realm it makes, `realm-entry.ts`) and every property a Script's declarations give that object is known, so a key no
+ * standard or host names is a proven own miss.
  */
 const readsGlobalNames = (
   startupSources: readonly ts.SourceFile[],
@@ -533,7 +535,7 @@ const readsGlobalNames = (
   script: ReturnType<typeof scriptVarProperties> | undefined,
   { isPristineGlobal }: RealmGlobals,
 ): boolean =>
-  sourceFiles.some((file) => sourceComputedGlobalReads(file).some(isPristineGlobal)) &&
+  sourceFiles.some((file) => sourceComputedGlobalReads(file).some(isPristineGlobal) || realmCopyCount(file) > 0) &&
   (startupSources.every((file) => sourceGoal(file) === "module") ||
     script?.declaredIn(startupSources[0]!)?.declaredProperties !== undefined);
 

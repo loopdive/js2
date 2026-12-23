@@ -2,10 +2,11 @@
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
-import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
+import type { InvocationContextSlots, RealmCopySlots, TypeDef } from "../../../wasm/model/module-records.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { liftInvocationContext } from "./invocation-context.js";
+import { copyRealms } from "./realm-copies.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
@@ -17,8 +18,9 @@ type JavaScriptReadModule = PhysicalModuleStorage & { readonly javaScriptExports
 
 /** Complete the backend-only projection before the compiler encodes its standalone module. */
 export function finalizeInternalGcProgram<
-  M extends JavaScriptReadModule & { invocationContext?: InvocationContextSlots },
->(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {
+  M extends JavaScriptReadModule & { invocationContext?: InvocationContextSlots; realmCopies?: RealmCopySlots },
+>(program: M, profiling?: PropertyReadTrainingRequest<M>): M {
+  const mod = copyRealms(program);
   const closed = internalGcCarriers(mod);
   if (closed === mod) return profiling ? profileOwnDataReads(mod, profiling) : mod;
   return fusePropertyReads(mod, liftInvocationContext(closed), profiling, (fused) =>

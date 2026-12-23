@@ -352,6 +352,7 @@
         "src/backend/wasmgc/program/internal-gc-carriers.ts",
         "src/backend/wasmgc/program/invocation-context-plan.ts",
         "src/backend/wasmgc/program/invocation-context.ts",
+        "src/backend/wasmgc/program/realm-copies.ts",
         "src/backend/wasmgc/program/invocation-families.ts",
         "src/backend/wasmgc/program/invocation-scope.ts",
         "src/backend/wasmgc/program/compact-record-access.ts",
@@ -2720,6 +2721,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/invocation-context.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/realm-copies.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -20076,6 +20082,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/host-realm-entry.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-buffer-slice.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20310,6 +20321,14 @@
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
       "nextBoundary": "The realm's built-in caller lifted into module-init (#7557): it names the ir-program helper its body is legalized from, so it cannot be ir-core; clean once builder.ts and identity.ts are, moving with module-init-chunk-lowering's frontend half."
+    },
+    {
+      "path": "src/ir/realm/realm-entry.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8781",
+      "nextBoundary": "The Test262 host's private realm entry (#8781): its front end reads the TS source and builds with builder.ts, its legalization arm writes an ir-program realm call, so it cannot be ir-core; splits with function-object-lowering's host entries."
     },
     {
       "path": "src/ir/program/dynamic-builtin-call.ts",

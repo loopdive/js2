@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { InvocationContextSlots } from "../wasm/model/module-records.js";
+import type { InvocationContextSlots, RealmCopySlots } from "../wasm/model/module-records.js";
 import type { RecordRoles } from "../wasm/model/record-roles.js";
 import type { FuncHandle, ValType } from "../wasm/model/instructions.js";
 export type {
@@ -27,6 +27,7 @@ export interface ExternClassMeta {
 
 export interface WasmModule {
   invocationContext?: InvocationContextSlots;
+  realmCopies?: RealmCopySlots;
   /** (#8773) Exports only JavaScript reads, which sees an `externref` and an `anyref` alike. */
   javaScriptExports?: ReadonlySet<string>;
   /** (#8381) Set on a program whose object operations its backend lowers itself. */

@@ -1,0 +1,189 @@
+file	status	detail
+built-ins/AggregateError/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Array/from/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Array/length/define-own-prop-length-overflow-realm.js	pass	
+built-ins/Array/of/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Array/proto-from-ctor-realm-one.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Array/proto-from-ctor-realm-two.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Array/proto-from-ctor-realm-zero.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Array/prototype/concat/create-proto-from-ctor-realm-array.js	fail	[object WebAssembly.Exception]
+built-ins/Array/prototype/concat/create-proto-from-ctor-realm-non-array.js	pass	
+built-ins/Array/prototype/filter/create-proto-from-ctor-realm-array.js	fail	[object WebAssembly.Exception]
+built-ins/Array/prototype/filter/create-proto-from-ctor-realm-non-array.js	pass	
+built-ins/Array/prototype/map/create-proto-from-ctor-realm-array.js	fail	[object WebAssembly.Exception]
+built-ins/Array/prototype/map/create-proto-from-ctor-realm-non-array.js	pass	
+built-ins/Array/prototype/slice/create-proto-from-ctor-realm-array.js	fail	[object WebAssembly.Exception]
+built-ins/Array/prototype/slice/create-proto-from-ctor-realm-non-array.js	pass	
+built-ins/Array/prototype/splice/create-proto-from-ctor-realm-array.js	fail	[object WebAssembly.Exception]
+built-ins/Array/prototype/splice/create-proto-from-ctor-realm-non-array.js	pass	
+built-ins/ArrayBuffer/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/AsyncDisposableStack/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/AsyncFunction/proto-from-ctor-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/AsyncGeneratorFunction/proto-from-ctor-realm-prototype.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/AsyncGeneratorFunction/proto-from-ctor-realm.js	compile_error	ir/from-ast: closure must have a return type annotation (<module-init>)
+built-ins/BigInt/prototype/valueOf/cross-realm.js	fail	Object(v) of a bigint: BigInt objects are not implemented
+built-ins/Boolean/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/DataView/proto-from-ctor-realm-sab.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/DataView/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Date/proto-from-ctor-realm-one.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Date/proto-from-ctor-realm-two.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Date/proto-from-ctor-realm-zero.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/DisposableStack/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Error/isError/errors-other-realm.js	fail	call through a value of a built-in the realm cannot call
+built-ins/Error/isError/non-error-objects-other-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Error/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Error/prototype/stack/getter-cross-realm.js	pass	
+built-ins/Error/prototype/stack/setter-cross-realm.js	pass	
+built-ins/FinalizationRegistry/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Function/call-bind-this-realm-undef.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Function/call-bind-this-realm-value.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Function/internals/Call/class-ctor-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Function/internals/Construct/base-ctor-revoked-proxy-realm.js	fail	call through a value of a built-in the realm cannot call
+built-ins/Function/internals/Construct/derived-return-val-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Function/internals/Construct/derived-this-uninitialized-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Function/proto-from-ctor-realm-prototype.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Function/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Function/prototype/apply/argarray-not-object-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Function/prototype/apply/this-not-callable-realm.js	pass	
+built-ins/Function/prototype/bind/get-fn-realm-recursive.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Function/prototype/bind/get-fn-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Function/prototype/bind/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/GeneratorFunction/proto-from-ctor-realm-prototype.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/GeneratorFunction/proto-from-ctor-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Iterator/proto-from-ctor-realm.js	fail	native-realm:builtins:callVector:realm-0
+built-ins/JSON/stringify/replacer-array-proxy-revoked-realm.js	fail	call through a value of a built-in the realm cannot call
+built-ins/JSON/stringify/value-bigint-cross-realm.js	fail	Object(v) of a bigint: BigInt objects are not implemented
+built-ins/Map/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/NativeErrors/EvalError/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/NativeErrors/RangeError/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/NativeErrors/ReferenceError/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/NativeErrors/SyntaxError/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/NativeErrors/TypeError/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/NativeErrors/URIError/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Number/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Object/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Promise/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Proxy/apply/arguments-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/apply/null-handler-realm.js	fail	call through a value of a built-in the realm cannot call
+built-ins/Proxy/apply/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/arguments-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/null-handler-realm.js	fail	call through a value of a built-in the realm cannot call
+built-ins/Proxy/construct/return-not-object-throws-boolean-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/return-not-object-throws-null-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/return-not-object-throws-number-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/return-not-object-throws-string-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/return-not-object-throws-symbol-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/return-not-object-throws-undefined-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/construct/trap-is-undefined-proto-from-cross-realm-newtarget.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Proxy/construct/trap-is-undefined-proto-from-newtarget-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Proxy/defineProperty/desc-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/defineProperty/null-handler-realm.js	fail	call through a value of a built-in the realm cannot call
+built-ins/Proxy/defineProperty/targetdesc-configurable-desc-not-configurable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/defineProperty/targetdesc-not-compatible-descriptor-not-configurable-target-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/defineProperty/targetdesc-not-compatible-descriptor-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/defineProperty/targetdesc-undefined-not-configurable-descriptor-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/defineProperty/targetdesc-undefined-target-is-not-extensible-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/defineProperty/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/deleteProperty/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/get-fn-realm-recursive.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Proxy/get-fn-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Proxy/get/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/getOwnPropertyDescriptor/result-type-is-not-object-nor-undefined-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/getOwnPropertyDescriptor/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/getPrototypeOf/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/has/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/isExtensible/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/ownKeys/return-not-list-object-throws-realm.js	fail	call through a value of a built-in the realm cannot call
+built-ins/Proxy/ownKeys/trap-is-not-callable-realm.js	fail	call through a value of a built-in the realm cannot call
+built-ins/Proxy/preventExtensions/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/revocable/tco-fn-realm.js	fail	ir/from-ast: direct call to "__js2wasm_global_script_eval" has no exact AST-site plan in <module-init>__closure_12
+built-ins/Proxy/set/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/Proxy/setPrototypeOf/trap-is-not-callable-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/RegExp/escape/cross-realm.js	fail	[object WebAssembly.Exception]
+built-ins/RegExp/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/RegExp/prototype/Symbol.split/splitter-proto-from-ctor-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+built-ins/RegExp/prototype/dotAll/cross-realm.js	pass	
+built-ins/RegExp/prototype/global/cross-realm.js	pass	
+built-ins/RegExp/prototype/hasIndices/cross-realm.js	pass	
+built-ins/RegExp/prototype/ignoreCase/cross-realm.js	pass	
+built-ins/RegExp/prototype/multiline/cross-realm.js	pass	
+built-ins/RegExp/prototype/source/cross-realm.js	pass	
+built-ins/RegExp/prototype/sticky/cross-realm.js	pass	
+built-ins/RegExp/prototype/unicode/cross-realm.js	pass	
+built-ins/RegExp/prototype/unicodeSets/cross-realm.js	pass	
+built-ins/Set/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/ShadowRealm/prototype/evaluate/throws-error-from-ctor-realm.js	fail	[object WebAssembly.Exception]
+built-ins/ShadowRealm/prototype/evaluate/wrapped-function-proto-from-caller-realm.js	fail	[object WebAssembly.Exception]
+built-ins/ShadowRealm/prototype/evaluate/wrapped-function-throws-typeerror-from-caller-realm.js	fail	[object WebAssembly.Exception]
+built-ins/SharedArrayBuffer/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/String/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/String/prototype/toString/non-generic-realm.js	pass	
+built-ins/String/prototype/valueOf/non-generic-realm.js	pass	
+built-ins/SuppressedError/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/Symbol/asyncDispose/cross-realm.js	pass	
+built-ins/Symbol/asyncIterator/cross-realm.js	pass	
+built-ins/Symbol/dispose/cross-realm.js	pass	
+built-ins/Symbol/for/cross-realm.js	pass	
+built-ins/Symbol/hasInstance/cross-realm.js	pass	
+built-ins/Symbol/isConcatSpreadable/cross-realm.js	pass	
+built-ins/Symbol/iterator/cross-realm.js	pass	
+built-ins/Symbol/keyFor/cross-realm.js	pass	
+built-ins/Symbol/match/cross-realm.js	pass	
+built-ins/Symbol/matchAll/cross-realm.js	pass	
+built-ins/Symbol/replace/cross-realm.js	pass	
+built-ins/Symbol/search/cross-realm.js	pass	
+built-ins/Symbol/species/cross-realm.js	pass	
+built-ins/Symbol/split/cross-realm.js	pass	
+built-ins/Symbol/toPrimitive/cross-realm.js	pass	
+built-ins/Symbol/toStringTag/cross-realm.js	pass	
+built-ins/Symbol/unscopables/cross-realm.js	pass	
+built-ins/ThrowTypeError/distinct-cross-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/proto-from-ctor-realm-sab.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/TypedArrayConstructors/ctors-bigint/length-arg/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/TypedArrayConstructors/ctors-bigint/no-args/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/TypedArrayConstructors/ctors-bigint/object-arg/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/TypedArrayConstructors/ctors-bigint/typedarray-arg/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/TypedArrayConstructors/ctors/buffer-arg/proto-from-ctor-realm-sab.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/TypedArrayConstructors/ctors/buffer-arg/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/TypedArrayConstructors/ctors/length-arg/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/TypedArrayConstructors/ctors/no-args/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/TypedArrayConstructors/ctors/object-arg/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/TypedArrayConstructors/ctors/typedarray-arg/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/detached-buffer-throws-realm.js	fail	call through a value of a built-in the realm cannot call
+built-ins/TypedArrayConstructors/internals/DefineOwnProperty/detached-buffer-throws-realm.js	fail	call through a value of a built-in the realm cannot call
+built-ins/TypedArrayConstructors/internals/Delete/BigInt/detached-buffer-realm.js	pass	
+built-ins/TypedArrayConstructors/internals/Delete/detached-buffer-realm.js	pass	
+built-ins/TypedArrayConstructors/internals/Get/BigInt/detached-buffer-realm.js	pass	
+built-ins/TypedArrayConstructors/internals/Get/detached-buffer-realm.js	pass	
+built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/detached-buffer-realm.js	fail	__realm_buffer_typed-array-internal-method-the-realm-does-not-model
+built-ins/TypedArrayConstructors/internals/GetOwnProperty/detached-buffer-realm.js	fail	__realm_buffer_typed-array-internal-method-the-realm-does-not-model
+built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/detached-buffer-realm.js	pass	
+built-ins/TypedArrayConstructors/internals/HasProperty/detached-buffer-realm.js	pass	
+built-ins/TypedArrayConstructors/internals/Set/BigInt/detached-buffer-realm.js	pass	
+built-ins/TypedArrayConstructors/internals/Set/detached-buffer-realm.js	pass	
+built-ins/WeakMap/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/WeakRef/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+built-ins/WeakSet/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
+harness/assert-throws-same-realm.js	pass	
+harness/asyncHelpers-throwsAsync-same-realm.js	pass	
+language/eval-code/indirect/realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/async-generator/eval-body-proto-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/call/eval-realm-indirect.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-getter-brand-check-multiple-evaluations-of-class-realm-function-ctor.js	fail	new with a 'prototype' that is a function, not an ordinary object
+language/expressions/class/private-getter-brand-check-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-method-brand-check-multiple-evaluations-of-class-realm-function-ctor.js	fail	new with a 'prototype' that is a function, not an ordinary object
+language/expressions/class/private-method-brand-check-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-setter-brand-check-multiple-evaluations-of-class-realm-function-ctor.js	fail	new with a 'prototype' that is a function, not an ordinary object
+language/expressions/class/private-setter-brand-check-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-static-field-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-static-getter-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-static-method-brand-check-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/class/private-static-setter-multiple-evaluations-of-class-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/generators/eval-body-proto-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/new/non-ctor-err-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/expressions/super/realm.js	compile_error	class B has a heritage that makes a function, which no unit lifts (#8167)
+language/expressions/tagged-template/cache-realm.js	compile_error	ir/from-ast: unsupported expression kind TaggedTemplateExpression in <module-init>
+language/types/reference/get-value-prop-base-primitive-realm.js	fail	native-realm:builtins:unmodelled:realm-0
+language/types/reference/put-value-prop-base-primitive-realm.js	fail	call through a value of a built-in the realm cannot call

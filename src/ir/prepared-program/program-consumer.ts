@@ -127,6 +127,9 @@ import { irCallableBindingKey } from "../callable-bindings.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../lower.js";
 import type { IrFuncRef, IrFunction, IrGlobalRef } from "../nodes.js";
+import { routedCallee } from "../realm/realm-entry.js";
+import { realmCopySlots } from "../../backend/wasmgc/program/realm-copies.js";
+import type { RealmCopySlots } from "../../wasm/model/module-records.js";
 import { ProgramAbiMap, type ProgramAbiFinalIndex } from "./program-abi.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import {
@@ -1117,6 +1120,49 @@ function reconcileNativeCallBindings(
     }
 }
 
+/** The units of the module's owned bodies, in module order, which is the plan's; `unowned` accepts every other one. */
+function emittedUnits(
+  functions: readonly WasmFunction[],
+  slotOwners: ReadonlyMap<WasmFunction, IrUnitId>,
+  plan: PhysicalSetupPlan,
+  unowned: (fn: WasmFunction) => boolean,
+): IrUnitId[] {
+  const emittedUnitIds: IrUnitId[] = [];
+  for (const fn of functions) {
+    const unitId = slotOwners.get(fn);
+    if (unitId !== undefined) emittedUnitIds.push(unitId);
+    else if (!unowned(fn)) emissionFailed(`module carries an unowned function ${fn.name}`);
+  }
+  if (emittedUnitIds.length !== plan.functions.length) {
+    emissionFailed(`module holds ${emittedUnitIds.length} owned bodies but the plan reserved ${plan.functions.length}`);
+  }
+  if (emittedUnitIds.some((unitId, index) => unitId !== plan.functions[index]!.unitId)) {
+    emissionFailed("module function ownership order contradicts the reserved program projection");
+  }
+  return emittedUnitIds;
+}
+
+/** (#8781) The realm-copy slots of a program that makes realms: one whose realm serves `js.object.create-realm`. */
+function realmCopies(
+  reservations: PhysicalModuleReservations,
+  inventory: ReturnType<typeof nativeRealmReservationInventory> | undefined,
+  requirements: NativeRealmRequirements | undefined,
+  functions: readonly IrFunction[],
+  slots: ReadonlyMap<IrUnitId, FunctionReservation>,
+): RealmCopySlots | undefined {
+  if (!inventory || !requirements) return undefined;
+  const entry = inventory.sourceObjects.find(({ feature }) => feature === "js.object.create-realm");
+  if (!entry) return undefined;
+  const counts = requirements.access.uses.flatMap(({ feature, selector }) =>
+    feature === "js.object.create-realm" && selector !== undefined ? [selector] : [],
+  );
+  const routed = functions.flatMap((fn) => {
+    const callee = routedCallee(fn);
+    return callee === undefined ? [] : [{ handle: slots.get(fn.unitId)!.handle, callee }];
+  });
+  return realmCopySlots(reservations, inventory.kernel, entry.token, Math.max(...counts), routed);
+}
+
 function materializePhysicalProgram(
   accepted: AcceptedPreparedIrProgram,
   plan: PhysicalSetupPlan,
@@ -1320,6 +1366,9 @@ function materializePhysicalProgram(
       module.invocationContext.booleanDemand = { check: check.handle, box: box.boxBoolean.handle };
   }
 
+  const copies = realmCopies(reservations, realmInventory, record.nativeRealm, runtime.prepared.functions, slots);
+  if (copies) module.realmCopies = copies;
+
   // 4. Lower every physical body into its reserved slot.
   const resolver = physicalBodyResolver(reconciliation, vectorTypes, stringTypes, exnTagIdx, sourceClosures);
   resolver.constantRealmIntrinsic = bindRealmReads(plan.nativeSourceObjects, record.nativeRealm, realmValues);
@@ -1383,29 +1432,17 @@ function materializePhysicalProgram(
   if (formatterPack) requireCompletedNativeNumberFormat(reservations, formatterPack);
 
   // 6. Receipts come from the module itself, never from the loop counter.
-  const emittedUnitIds: IrUnitId[] = [];
-  for (const fn of module.functions) {
-    const unitId = slotOwners.get(fn);
-    if (unitId === undefined) {
-      if (
-        fn !== startAdapter?.object &&
-        fn !== vectorHelper?.function.object &&
-        fn !== formatterPack?.functions["radix-body"].object &&
-        !nativeFunctions.has(fn) &&
-        !supportFunctions.has(fn)
-      ) {
-        emissionFailed(`module carries an unowned function ${fn.name}`);
-      }
-      continue;
-    }
-    emittedUnitIds.push(unitId);
-  }
-  if (emittedUnitIds.length !== plan.functions.length) {
-    emissionFailed(`module holds ${emittedUnitIds.length} owned bodies but the plan reserved ${plan.functions.length}`);
-  }
-  if (emittedUnitIds.some((unitId, index) => unitId !== plan.functions[index]!.unitId)) {
-    emissionFailed("module function ownership order contradicts the reserved program projection");
-  }
+  const emittedUnitIds = emittedUnits(
+    module.functions,
+    slotOwners,
+    plan,
+    (fn) =>
+      fn === startAdapter?.object ||
+      fn === vectorHelper?.function.object ||
+      fn === formatterPack?.functions["radix-body"].object ||
+      nativeFunctions.has(fn) ||
+      supportFunctions.has(fn),
+  );
   return recordEmissionObservation(
     Object.freeze({ module, emittedUnitIds: Object.freeze(emittedUnitIds) }),
     plan,

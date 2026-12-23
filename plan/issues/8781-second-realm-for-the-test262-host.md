@@ -1,7 +1,8 @@
 ---
 id: 8781
 title: "A second realm on standalone: `$262.createRealm` starts a second copy of the kernel"
-status: blocked
+status: in-progress
+assignee: ttraenkler/claude-8781-second-realm
 created: 2026-12-23
 updated: 2026-12-23
 priority: medium
@@ -14,7 +15,6 @@ language_feature: cross-realm
 goal: ir-full-coverage
 sprint: current
 parent: 7354
-blocked_by: "PR 8599 (#8551) on main; an answer on the hot-file edits below"
 related: [4274, 6657, 8551, 8710, 8718, 8732]
 ---
 
@@ -155,8 +155,54 @@ New module `src/backend/wasmgc/program/realm-copies.ts` (pure: module in, module
 - Code quality: one list of a realm's globals, taken from the kernel pack; no kernel body in a version for one and one for two realms; no
   function found by its name; one parameterised routing body for the four routed functions.
 
-## State (2026-12-23)
+## Slice 1 as built (2026-12-23)
 
-Stopped after Step 1, before code: slice 1 needs PR 8599 on main and one-line edits in two hot files (`native-realm.ts`,
-`dynamic-value-legalization.ts`), which need an answer from the backlog lane or the owner. The experiment's code stays on
-`claude/ir-8781-second-realm` (`plan/log/8781-second-realm-20261223/` there).
+Stacked on PR 8599 (#8551, head 248a145e28): it lands after it.
+
+**Modules.**
+
+| Module | Concern |
+|---|---|
+| `src/ir/program/host-realm-entry.ts` (new) | the private name `__js2wasm_create_realm` and its legalization arm: `js.object.create-realm` with the copy count as its selector, a sibling of `hostDetachArrayBuffer` |
+| `src/ir/realm/realm-entry.ts` (new) | front end: the count (`….createRealm(…)` calls in a Script that names the entry), the call's lowering, and the functions that run in their callee's realm (`routedCallee`) |
+| `src/backend/wasmgc/program/realm-copies.ts` (new) | the slots (`realmCopySlots`) and the pass (`copyRealms`): held functions, one copy per realm, the three dispatch shapes, `realm-of` by [[Realm]] |
+| `src/backend/wasmgc/resources/native-source-objects.ts` | the entry's row `js.object.create-realm`, which shares its body with `js.object.global-binding-object` (`globalObject`, through the existing `heldObject`) |
+| `src/ir/prepared-program/program-consumer.ts` | the slots are attached next to `invocationContext`; the receipt check moved into `emittedUnits`, which keeps `materializePhysicalProgram` under its budget |
+| `src/backend/wasmgc/program/internal-gc-carriers.ts` | `copyRealms` runs first in `finalizeInternalGcProgram`: the projection passes see the copies as ordinary functions, and the slots' type and function indices are still those of the reservations |
+| `src/ir/functions/function-object-lowering.ts` | `callsHostDetachEntry` became `hostEntryLowering`, one lookup for both private entries |
+| `src/ir/objects/source-method-name-survey.ts` | where the program makes realms, a member call or `new` of a built-in's name holds it as a value: only the built-in caller and `new` of a value answer another realm's built-in |
+| `src/ir/dynamic/source-dynamic-contracts.ts` (hot, one line) | `readsGlobalNames` is also true where the program makes realms: the copy's global object answers every built-in |
+| `src/ir/program/dynamic-value-legalization.ts` (hot, one row + import) | the helper row |
+| `scripts/test262-fyi-runtime.js` | `createRealm` takes `global` from the entry, with the `ReferenceError` fallback to the stand-in (`standIn`), as `evalScript` does |
+
+`native-realm.ts` is not edited: the consumer reaches the kernel pack through `nativeRealmReservationInventory`.
+
+**Routing.** Besides the built-in caller and the `__construct:N` functions, the kernel's own [[Call]] and [[Construct]]
+of a built-in (`callVector`, `construct`, `method0`–`method3`) are routed: the dispatcher reaches another realm's
+built-in through them. `realm-of` reads the [[Realm]] field over the built-in types; a value that is no built-in is
+realm 0 (the null test also keeps an uninitialized copy, whose identity is null, from matching).
+
+**Not this slice.** `new other.Function()` and GetFunctionRealm (slice 2), `other.eval` (slice 3). `new` of a
+constructor read from the global object by a computed key aborts on PR 8599's head too (`var g =
+globalThis["glob" + "alThis"]; new g.Array()`, "call through a value of a built-in the realm cannot call"); here the
+method-name survey holds the constructors for programs that make realms only. Element segments and `call_indirect`
+are not copied: no realm function is in a table.
+
+## Results (2026-12-23)
+
+**The 188 files** (`prepared-census.mts --harness real`; base PR 8599 head 248a145e28, branch this PR; five files
+that ran out of memory under `--jobs 2` were re-run alone):
+
+| | Base | Branch |
+|---|---|---|
+| pass | 0 | **47** (lost 0) |
+| the 14 that need the copy itself | 0 | 14 |
+
+Branch verdicts of the rest: 62 `new` with a function `prototype` (`new other.Function()`, slice 2), 49 run-time stop
+at an unmodelled row (Proxy, Function, GeneratorFunction of the other realm), 11 "call through a value of a built-in
+the realm cannot call", 9 JavaScript exceptions (mostly ArraySpeciesCreate across realms), 10 other. Per-file
+verdicts: `plan/log/8781-second-realm-20261223/census-slice1.tsv`.
+
+ES5 guard, byte identity and sizes: see the PR body.
+
+Tests: `tests/issue-8781-second-realm.test.ts`.

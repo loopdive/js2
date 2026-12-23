@@ -13,10 +13,12 @@ import {
   BUILTIN_RUNG_NAMES,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
+  VALUE_CONSTRUCTORS,
   familiesOfMethodValue,
   type RealmFamily,
 } from "../program/builtin-prototype-keys.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
+import { realmCopyCount } from "../realm/realm-entry.js";
 
 /** (#8157) The read, on `Object` and `Reflect`, whose descriptor can hold an accessor's getter. */
 export const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
@@ -37,6 +39,8 @@ const spellsErrorStack = (node: ts.Identifier | ts.StringLiteralLike): boolean =
     ts.findAncestor(node, ts.isWithStatement) !== undefined);
 
 /** A direct member call or definition does not take the method as a value. */
+const CONSTRUCTOR_NAMES: ReadonlySet<string> = new Set(VALUE_CONSTRUCTORS.map(({ name }) => name));
+
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   const access = node.parent;
   if (ts.isPropertyAssignment(access) || ts.isMethodDeclaration(access)) return access.name === node;
@@ -74,6 +78,9 @@ export function methodNameSurvey(sourceFiles: readonly ts.SourceFile[]) {
   const presenceKeys = new Set<ts.Node>();
   let reflective = false;
   const stringStatics = new Set<string>();
+  // (#8781) Where the program makes realms, a member call or a `new` can reach another realm's built-in, which only the
+  // realm's built-in caller and `new` of a value answer, and those only for a built-in they hold as a value.
+  const crossRealm = sourceFiles.some((file) => realmCopyCount(file) > 0);
   return {
     prototypeMethodNames,
     /** Whether `node` is a presence test of `valueOf` alone, whose key reads no method. */
@@ -109,7 +116,8 @@ export function methodNameSurvey(sourceFiles: readonly ts.SourceFile[]) {
       if (presenceKeys.has(node)) return;
       if (spellsErrorStack(node)) reads.add(text);
       reflective ||= text === "Reflect" || isDescriptorRead(text);
-      if (!VALUE_BUILTIN_NAMES.has(text) || isCalledOrDefinedMember(node)) return;
+      const named = VALUE_BUILTIN_NAMES.has(text) || (crossRealm && CONSTRUCTOR_NAMES.has(text));
+      if (!named || (!crossRealm && isCalledOrDefinedMember(node))) return;
       if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) && parent.name === node)
         bindings.add(text);
       else reads.add(text);

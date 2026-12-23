@@ -47,6 +47,8 @@ import { type IdentifierRead, realmIntrinsicRead } from "../bindings/identifier-
 import type { IrFromAstResolver } from "../from-ast.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
+import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
+import { callsCreateRealmEntry, lowerCreateRealmCall } from "../realm/realm-entry.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
 import {
   createsFunctionObjects,
@@ -596,8 +598,8 @@ export function lowerDynamicMemberCall(
  * The Prepared lane's call through the value of a callee that is neither an identifier nor a property access: an
  * element access (`o[k](…)`, its receiver is `this`), or (#7354 T) a callee that is no Reference — outer parentheses
  * skipped, so `(o.m)()` keeps its receiver while `(0, o.m)()`, `(c ? o.m : g)()`, `(o.m = g)()`, `f()()` and an IIFE
- * do not (§13.3.6.1) — called with `this` undefined as {@link lowerBindingCall} does; (#8168) the host's DetachArrayBuffer
- * entry. `undefined` elsewhere.
+ * do not (§13.3.6.1) — called with `this` undefined as {@link lowerBindingCall} does; (#8168, #8781) the host's private
+ * entries. `undefined` elsewhere.
  */
 export function lowerPreparedValueCallee(
   expr: ts.CallExpression,
@@ -611,7 +613,8 @@ export function lowerPreparedValueCallee(
   // (#7354 G1) A built-in the realm holds as a value (`TypeError(m)`) is called through it.
   if (ts.isIdentifier(callee) && realmIntrinsicRead(callee, lane) !== undefined)
     return lowerBindingCall(expr, undefined, host());
-  if (ts.isIdentifier(callee) && callsHostDetachEntry(callee, lane)) return lowerHostDetachCall(expr, host());
+  const hostEntry = ts.isIdentifier(callee) ? hostEntryLowering(expr, callee, lane) : undefined;
+  if (hostEntry) return hostEntry(expr, host());
   if (ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee))
     return undefined;
   return lowerBindingCall(expr, undefined, host());
@@ -665,11 +668,19 @@ export function lowerUnresolvableRead(name: string, builder: IrFunctionBuilder):
 }
 
 /**
- * (#8168) Whether `callee` names the Test262 host's private DetachArrayBuffer entry (`DETACH_ARRAY_BUFFER_ENTRY`) and
- * nothing in the program binds it.
+ * The lowering of a call of a Test262 host's private entry that `callee` names and nothing in the program binds:
+ * (#8168) DetachArrayBuffer (`DETACH_ARRAY_BUFFER_ENTRY`), (#8781) a new realm's global object (`CREATE_REALM_ENTRY`).
  */
-const callsHostDetachEntry = (callee: ts.Identifier, resolver: Parameters<typeof realmIntrinsicRead>[1]): boolean =>
-  callee.text === DETACH_ARRAY_BUFFER_ENTRY && resolver?.unboundGlobalName?.(callee) !== undefined;
+function hostEntryLowering(
+  expr: ts.CallExpression,
+  callee: ts.Identifier,
+  resolver: Parameters<typeof realmIntrinsicRead>[1],
+): ((expr: ts.CallExpression, cx: FunctionObjectLoweringHost) => IrValueId) | undefined {
+  if (resolver?.unboundGlobalName?.(callee) === undefined) return undefined;
+  if (callee.text === DETACH_ARRAY_BUFFER_ENTRY) return lowerHostDetachCall;
+  if (callee.text === CREATE_REALM_ENTRY && callsCreateRealmEntry(expr)) return lowerCreateRealmCall;
+  return undefined;
+}
 
 /**
  * (#8168) A call of the host's DetachArrayBuffer entry: its argument as a carrier, which the legalization detaches
