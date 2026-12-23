@@ -151,23 +151,20 @@ it.each([
   600000,
 );
 
-// (#8337) `new` and `super(…)` collect their arguments as a call does.
+// (#8337) `new` and `super(…)` collect their arguments as a call does. (#8720) Without the realm's caller, which only
+// top-level code installs, the list is a run-time abort, so a class member that spreads refuses no program.
 it.each([
   ["a call", "return Math.max(...[1, 2]);"],
-  [
-    "`new`",
-    `class A { constructor(x: any) {} } const xs: any = [1]; return typeof new A(...(xs as [any])) === "object" ? 1 : 0;`,
-  ],
+  ["`new`", `class A { constructor(...x: any[]) {} } const xs = [1]; return typeof new A(...xs) === "object" ? 1 : 0;`],
   [
     "`super(…)`",
-    `class A { constructor(x: any) {} } class B extends A { constructor(xs: any) { super(...(xs as [any])); } }
+    `class A { constructor(...x: any[]) {} } class B extends A { constructor(xs: any[]) { super(...xs); } }
      return typeof new B([1]) === "object" ? 1 : 0;`,
   ],
 ])(
-  "refuses only the function that spreads in %s in a program without top-level code",
+  "aborts where a function spreads in %s in a program without top-level code",
   async (_name, body) => {
-    const source = `export function run(): number { ${body} }`;
-    await expect(run({ "entry.ts": source })).rejects.toThrow(/^1 abort body\(ies\): .*runs no top-level code/);
+    await expect(run({ "entry.ts": `export function run(): number { ${body} }` })).rejects.toThrow(/^unreachable$/);
   },
   600000,
 );

@@ -5,8 +5,8 @@
  * rest element, `COPY_DATA_PROPERTIES_HELPER`), which defines each property on its target, `Object.assign`
  * (§20.1.2.1), which sets it, and (#8507) `Object.entries` and `Object.values` (EnumerableOwnProperties, §7.3.23),
  * which append it to a list. Every step is the realm's own operation in the specification's order: ToObject of the
- * source, [[OwnPropertyKeys]] once, then per key [[GetOwnProperty]], [[Get]] and the store. A source the realm cannot
- * list (a proxy, a TypedArray) is that operation's run-time abort.
+ * source, [[OwnPropertyKeys]] once, then per key [[GetOwnProperty]], [[Get]] and the store, a proxy's by its traps. A
+ * source the realm cannot list (a TypedArray) is that operation's run-time abort.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -17,13 +17,12 @@ import { appendAt, emptyArray, indexKey } from "./dynamic-array-like.js";
 import { INDEX, forEachArgument, indexLoop, writeSlot } from "./dynamic-index-loop.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
 import { toObjectOrThrow } from "./dynamic-object-constructors.js";
-import { objectStatic, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { TO_OBJECT, argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { objectStatic, ownPropertyKeys, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { TO_OBJECT, argumentCount, getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, isSymbolKind, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey } from "./own-key-loop.js";
-import { ownKeyList } from "./own-property-guards.js";
 import { positions, stringLength } from "./string-positions.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -101,7 +100,7 @@ export function objectPropertyList(
       };
       return [...emptyArray(b, r), numberConst(0, zero), writeSlot(next, zero), ...walk(append)];
     };
-  return b.splitKinds(
+  return b.answeringProxies.splitKinds(
     instr,
     value,
     (kind) => kind === "undefined" || kind === "null",
@@ -213,7 +212,8 @@ function storeIfEnumerable(
   key: IrValueId,
   store: Store,
 ): IrInstr[] {
-  const [descriptor, absent, name, text, flag, enumerable, value] = Array.from({ length: 7 }, b.fresh);
+  const [descriptor, absent, flag, enumerable, value] = Array.from({ length: 5 }, b.fresh);
+  const read = getNamed(b, descriptor, "enumerable", flag);
   b.kinds.learn(descriptor, ["undefined", "object"]);
   return [
     ...objectStatic(b, instr, "getOwnPropertyDescriptor", [from, key], descriptor),
@@ -223,9 +223,8 @@ function storeIfEnumerable(
       absent,
       [],
       [
-        b.text("enumerable", text),
-        carried(text, name),
-        realmCall("js.object.get", [descriptor, name, descriptor], flag),
+        ...read.instrs,
+        read.get,
         b.intrinsic(instr, "js.value.to_boolean", [flag], enumerable),
         statementIf(enumerable, [
           ...computedMemberAccess(b.memberAccess, { instr, recv: from, key, mode: { kind: "read" } }, value),
@@ -252,7 +251,7 @@ function copySource(
     from,
     b.admitted.filter((kind) => IS_OBJECT[kind] || kind === "undefined"),
   );
-  return b.splitKinds(
+  return b.answeringProxies.splitKinds(
     instr,
     source,
     (kind) => IS_OBJECT[kind],
@@ -269,11 +268,11 @@ function copySourceKeys(b: ObjectStaticBuilders, instr: Call, from: IrValueId, c
   const object = b.fresh();
   b.kinds.learn(object, objectKinds(b.kinds.kindsOf(from)));
   return (keys) =>
-    b.splitKinds(
+    b.answeringProxies.splitKinds(
       instr,
       from,
       (kind) => IS_OBJECT[kind],
-      (r) => [carried(from, object), ...ownKeyList(b, instr, b.program, object, contract)(r)],
+      (r) => [carried(from, object), ...ownPropertyKeys(b, instr, object, contract)(r)],
       () => (r) => emptyArray(b, r),
       keys,
       CARRIER,
