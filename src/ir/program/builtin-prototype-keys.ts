@@ -10,6 +10,7 @@
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/legacy/ir-bridge/selection/realm-keys.ts` re-exports them).
  */
 import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js";
+import { constructorOwnMisses } from "../../runtime/contracts/realm-own-misses.js";
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
   HOST_ONLY_GLOBAL_NAMES,
@@ -191,7 +192,6 @@ export {
   GLOBAL_OBJECT_ID,
   SYMBOL_ID,
   SYMBOL_STATICS,
-  provesConstructorOwnMiss,
 } from "../../runtime/contracts/native-realm-catalog.js";
 
 /** (#7350 B3a) The realm's constructor families and their names: (#7354 G1) the Error constructors, the wrappers. */
@@ -419,13 +419,13 @@ const IDENTITY_ONLY_KEYS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
 
 /**
  * (#7350 B3a) The refusal of a static access to `key` of the pristine realm constructor `ctor` when its identity row
- * lacks `key`: the realm does not hold the property, and the kernel would abort the access at run time. The one test
- * a constant-key member access (`dynamic-member-access.ts`) and an `Object` static's target (`realm-static-call.ts`)
- * share.
+ * lacks `key` and is not known to be without it (`constructorOwnMisses`): the realm does not hold the property, and the
+ * kernel would abort the access at run time. The one test a constant-key member access (`dynamic-member-access.ts`) and
+ * an `Object` static's target (`realm-static-call.ts`) share.
  */
 export function identityOnlyKeyRefusal(ctor: RealmConstructor, key: string): string | undefined {
   const own = IDENTITY_ONLY_KEYS.get(ctor.id);
-  return own === undefined || own.has(key)
+  return own === undefined || own.has(key) || constructorOwnMisses(ctor.id, key) !== undefined
     ? undefined
     : `${ctor.name}.${key} is not reachable on this path yet (#7350 B3bc)`;
 }

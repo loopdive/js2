@@ -168,6 +168,17 @@ function constructorUse(node: ts.Identifier, member: string | undefined): "value
   return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "site" : undefined;
 }
 
+/** (#8812) Whether `node` is the object of a member some code writes or deletes (`Object.extend = f`). */
+function isWrittenObject(node: ts.Identifier): boolean {
+  const use = outermostParenthesized(node);
+  const access = use.parent;
+  return (
+    (ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) &&
+    access.expression === use &&
+    occurrenceIsWriteTarget(access)
+  );
+}
+
 /** The realm constructor `callee` names, if it names one. */
 const namedConstructor = (callee: ts.Expression): RealmConstructor | undefined =>
   ts.isIdentifier(callee) ? realmConstructorId(callee.text) : undefined;
@@ -523,7 +534,7 @@ export function programObjects(
       }
     }
     if (ctor?.family === "object") {
-      readsObjectValue ||= !isInertIntrinsicUse(node as ts.Identifier);
+      readsObjectValue ||= !isInertIntrinsicUse(node as ts.Identifier) || isWrittenObject(node as ts.Identifier);
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
       if (read?.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) staticValues.add(read.member);
     }

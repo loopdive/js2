@@ -382,6 +382,7 @@ function beginRealm(
   // through the dispatcher is the run-time abort, whatever its catalog implementation
   // (`NativeBuiltinFunctionBehavior`).
   const functions = requirements.description.intrinsics.filter((id) => held.find((row) => row.id === id)?.callable);
+  const { ownMisses } = requirements.description;
   const intrinsics = [...catalog.bootstrap, ...functions].map((id, index) => {
     const row = held.find((row) => row.id === id),
       call = row?.callable;
@@ -414,6 +415,7 @@ function beginRealm(
       aliases: row.aliases,
       ...(properties.length > 0 ? { properties } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
+      ...(row.identityOnly && ownMisses?.[id] ? { ownMisses: ownMisses[id] } : {}),
       ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),
     };
   });

@@ -133,6 +133,8 @@ export interface NativeRealmDescription {
   readonly restrictedFunctionAccessors: boolean;
   /** (#8547) The held rows the realm holds with every own property (`completeRow`), where a query lists their keys. */
   readonly completeRows?: readonly string[];
+  /** (#8812) The string keys the program names on a constructor held in part that it does not own, by catalog id. */
+  readonly ownMisses?: Readonly<Record<string, readonly string[]>>;
   readonly scriptProperties?: readonly string[];
   /**
    * (#7372 slice 3, #7363) The global object's keys no realm property answers: a key only a sloppy write creates, or
@@ -921,6 +923,13 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
     ),
   ];
 }
+/** (#8812) The {@link NativeObjectAccessUse.ownMisses} of `uses`, each key once, by constructor. */
+function namedOwnMisses(uses: readonly Use[]): Record<string, string[]> {
+  const keys = new Map<string, Set<string>>();
+  for (const { ownMisses = [], constantKey } of uses)
+    for (const id of ownMisses) keys.set(id, (keys.get(id) ?? new Set()).add(constantKey!));
+  return Object.fromEntries([...keys].map(([id, names]) => [id, [...names]]));
+}
 function calculate(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
@@ -945,6 +954,7 @@ function calculate(
     ...heldSymbolKeyedValues(access.uses, families),
   ]);
   const completeRows = reachCompleteRows(access.uses, held);
+  const ownMisses = namedOwnMisses(access.uses);
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
     bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
   );
@@ -988,6 +998,7 @@ function calculate(
       (id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id),
     ),
     ...(completeRows.length ? { completeRows } : {}),
+    ...(Object.keys(ownMisses).length ? { ownMisses } : {}),
     restrictedFunctionAccessors:
       access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
     ...(scriptProperties.length ? { scriptProperties } : {}),

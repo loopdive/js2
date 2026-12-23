@@ -501,7 +501,6 @@ describe("#7350 slice 1 — an expando program agrees with node", () => {
 });
 
 // A writable Number predicate must observe its live value after a write.
-const NOT_REACHABLE = (key: string) => `${key} is not reachable on this path yet (#7350 B3bc)`;
 const F = "function () { return 7; }";
 describe("#7350 slice 1 — an escaping name's writable member does not fold", () => {
   it.each([
@@ -539,12 +538,7 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
   );
 
   it.each([
-    ["String.k = v", "String.k = 1; var out = String(5);", NOT_REACHABLE("String.k")],
-    ["defineProperty(String, …)", 'Object.defineProperty(String, "k", {value: 1});', NOT_REACHABLE("String.k")],
     ["an alias write of eval", "var e = eval; e.k = 1;", 'identifier "eval" is not in scope'],
-    ["Boolean.k = v", "Boolean.k = 1; var out = Boolean(0);", NOT_REACHABLE("Boolean.k")],
-    ["defineProperty(Boolean, …)", 'Object.defineProperty(Boolean, "k", {value: 1});', NOT_REACHABLE("Boolean.k")],
-    ["delete Boolean.k", "delete Boolean.k;", NOT_REACHABLE("Boolean.k")],
     ["eval.k = v", 'eval.k = 1; var out = eval("1");', 'identifier "eval" is not in scope'],
     ["defineProperty(eval, …)", 'Object.defineProperty(eval, "k", {value: 1});', 'identifier "eval" is not in scope'],
   ])("%s refuses by name", async (_label, source, expected) => {
@@ -567,18 +561,12 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
     ["Object", "var O = Object; O.k = 1;"],
   ])("an alias write of %s aborts", (_label, source) => abortsAtRunTime(source + CALLS, runnerOptions()), SLOW);
 
-  // (#7580, #7710) `Object` holds `defineProperty` and `keys` as values, fixed: a write of one, and a new key on the
-  // identity row, abort.
+  // (#8812) No call of a program that writes a member of `Object` folds, so each member is an ordinary property.
   it.each([
-    ["Object.defineProperty = f", `Object.defineProperty = ${F}; var out = Object.defineProperty({}, "a", {});`],
-    ["Object.keys = f", `Object.keys = ${F}; var out = Object.keys({});`],
-    ["defineProperty(Object, …)", 'Object.defineProperty(Object, "k", {value: 1});'],
-  ])(
-    "%s aborts",
-    (_label, source) =>
-      abortsAtRunTime(source + CALLS, runnerOptions(), undefined, (body) => runInNewContext(body, {})),
-    SLOW,
-  );
+    ["Object.defineProperty = f", `Object.defineProperty = ${F}; var out = "" + Object.defineProperty({}, "a", {});`],
+    ["Object.keys = f", `Object.keys = ${F}; var out = "" + Object.keys({});`],
+    ["defineProperty(Object, …)", 'Object.defineProperty(Object, "k", {value: 1}); var out = "" + Object.k;'],
+  ])("%s takes effect", (_label, source) => agreesWithNode(source + CALLS, true, runnerOptions(), freshRealmOut), SLOW);
 
   // The write sits in a function nothing calls: the module's own call does not fold, (#7580) reads the static `Object`
   // holds and answers as node.

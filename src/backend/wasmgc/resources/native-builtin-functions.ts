@@ -790,6 +790,7 @@ function operands(
         )
           keys.add(member.initialName);
       }
+      for (const key of row.ownMisses ?? []) keys.add(key);
       return [
         {
           singleton: tx.physicalIndex(pack.entries[index]!.singleton),
