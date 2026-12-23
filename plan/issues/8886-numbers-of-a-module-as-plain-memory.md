@@ -1,10 +1,11 @@
 ---
 id: 8886
 title: "Prepared path: typed arrays, number tables and number parameters of a module as plain numbers"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-23
 updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: l
 complexity: L
@@ -91,16 +92,17 @@ Objects of a fixed shape (`expr-eval`) are not touched either. Both follow in is
 ## Result
 
 Time per program relative to V8 on the same machine (2026-12-23, linear memory, Node 22.24.0, shared 4-core cloud
-machine, median of 1.5 seconds after a warm-up; before is main at a6fa855dc). The results of all programs match V8's.
+machine, median of 1.5 seconds after a warm-up; before is main at a6fa855dc, after is main at 4fab5242a with this
+change). The results of all programs match V8's.
 
 | Program | Before | After |
 |---|---|---|
-| raytracer | 42-49x | @R |
-| nbody-sim | 153-209x | @N |
-| btree-index | 61-72x | @B |
-| lz77-codec | 195-207x | @L |
-| sha256-merkle | 76-132x | @S |
-| expr-eval | 26-29x | not touched |
+| raytracer | 42-49x | 0.5x |
+| nbody-sim | 153-209x | 3.4x |
+| btree-index | 61-72x | 2.6x |
+| lz77-codec | 195-207x | 12.5x |
+| sha256-merkle | 76-132x | 16.6x |
+| expr-eval | 26-29x | 31.8x, not touched |
 
 `btree-index` was measured with `| 0` behind one read of its table of children, which V8 does not need.
 
@@ -109,7 +111,7 @@ machine, median of 1.5 seconds after a warm-up; before is main at a6fa855dc). Th
   a vector, a bare `return`, patched prototypes, rest parameters), new refusals, and the zeros of large arrays in the
   linear module. Round two: no wrong result; swapped number parameters and three rarer forms ended the program. All are
   fixed, each wrong result with a test. Every program that still differs from Node behaves the same on main.
-- **Long integer sums** compile faster than before: 400 terms under `| 0` took 2.6 s on main and take 0.9 s, because the
+- **Long integer sums** compile faster than before: 400 terms under `| 0` took 2.6 s on main and take 0.9 s (single runs), because the
   terms are now asked about once instead of once per level.
 - **Zeros are left out** of every linear module's data, not only of these arrays.
 - **Simplified on the way:** one module says who takes a missing element as NaN; `proven-numbers.ts` asks one question
