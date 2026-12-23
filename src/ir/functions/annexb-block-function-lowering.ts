@@ -9,11 +9,11 @@
  *     `catch (f)` parameter in between would take an identifier write).
  */
 import { ts } from "../../ts-api.js";
+import { blockScopeStatements } from "../../shared/annexb-block-functions.js";
 import type { BlockFunctionHomeRefs } from "./annexb-block-function-values.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import type { ScopeBinding, IrFromAstResolver } from "../from-ast.js";
-import { listStatements } from "./entry-lexicals.js";
 import { blockFunctionScope } from "./function-hoisting.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { setEvalGlobalVar } from "../eval/literal-dynamic-code-lowering.js";
@@ -38,7 +38,7 @@ export interface BlockFunctionLoweringHost {
  * unbound there first.
  */
 export function instantiateBlockFunctions(scope: ts.Block | ts.CaseBlock, host: BlockFunctionLoweringHost): void {
-  const declared = listStatements(scope).filter(
+  const declared = blockScopeStatements(scope).filter(
     (statement): statement is ts.FunctionDeclaration =>
       ts.isFunctionDeclaration(statement) && host.homesOf(statement) !== undefined,
   );

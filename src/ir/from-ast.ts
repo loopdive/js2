@@ -279,7 +279,7 @@ import {
   readCell,
   writeCell,
 } from "./functions/entry-lexical-cells.js";
-import { listStatements } from "./functions/entry-lexicals.js";
+import { blockScopeStatements } from "../shared/annexb-block-functions.js";
 import { bindIteration, writtenByIteration, type IterationBindings } from "./functions/loop-iteration-bindings.js";
 import * as annexB from "./functions/annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
@@ -2509,7 +2509,7 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
 
 /** The entry of a block or a case block: the bindings of function code, then a script's block functions. */
 function enterBlock(block: ts.Block | ts.CaseBlock, cx: LowerCtx): void {
-  hoistBlockFunctions(listStatements(block), cx);
+  hoistBlockFunctions(blockScopeStatements(block), cx);
   annexB.instantiateBlockFunctions(block, annexBHost(cx));
 }
 

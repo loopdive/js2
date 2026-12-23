@@ -82,7 +82,7 @@ import {
   sourceFunctionCallee,
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
-import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
+import { hasNoAnnotation, syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
 import { isNonReferenceName, storesRightOperand, stripParens } from "../../shared/binding-writes.js";
@@ -299,11 +299,10 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
       ts.isArrowFunction(expression) ||
       objectMember) &&
     !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
-    expression.type === undefined &&
+    hasNoAnnotation(expression) &&
     (expression.asteriskToken === undefined ||
       !ts.isFunctionDeclaration(expression) ||
-      isFunctionLocalDeclaration(expression)) &&
-    expression.parameters.every((parameter) => parameter.type === undefined && parameter.questionToken === undefined)
+      isFunctionLocalDeclaration(expression))
   );
 }
 
