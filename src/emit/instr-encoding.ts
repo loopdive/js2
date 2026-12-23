@@ -199,6 +199,10 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       writeOpcode(enc, instr.op);
       enc.u32(instr.depth);
       break;
+    case "return":
+      // `properTail` marks the instruction for the tail-call pass (#8731); it is not an immediate.
+      enc.byte(OP.return);
+      break;
     case "call":
     case "return_call":
     case "ref.func": {

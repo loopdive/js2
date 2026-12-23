@@ -33,7 +33,6 @@ const OPCODE = {
   nop: OP.nop,
   block: OP.block,
   loop: OP.loop,
-  return: OP.return,
   drop: OP.drop,
   select: OP.select,
   "i64.add": OP.i64_add,

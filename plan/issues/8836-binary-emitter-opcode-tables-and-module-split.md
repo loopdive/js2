@@ -79,14 +79,15 @@ Acceptance:
 | | main bbe647139 | this change |
 |---|---:|---:|
 | `binary.ts` | 2,331 lines | 681 lines |
-| the six modules together | 2,331 | 1,819 |
-| `src/emit` | 4,776 | 4,264 |
-| `encodeInstr` | 1,132 lines, 248 arms | 263 lines, 30 arms with 80 labels, 239 table rows |
+| the six modules together | 2,331 | 1,822 |
+| `src/emit` | 4,776 | 4,267 |
+| `encodeInstr` | 1,132 lines, 248 arms | 267 lines, 31 arms with 81 labels, 238 table rows |
 | `emitBinaryWithSourceMapUnguarded` | 374 lines | 25 lines; largest section function 73 |
 
 Counted with `wc -l` and `awk '/^export function encodeInstr\(/,/^}/'` on 2026-12-23.
 
-Checks (2026-12-23, against main bbe647139, Node 22.23):
+Checks (2026-12-23, Node 22.23). The identity checks were run against main bbe647139 and again, after merging
+main, against afad5106f:
 
 - `scripts/prepared-byte-identity.mts`: 805 of 805 programs equal (761 compile, 43 refuse, 1 throws, as on main).
 - Ordinary pipeline (`hybrid-identity.mts`, the #8177 comparison tool): 813 of 813 lines equal.
@@ -122,6 +123,8 @@ correct state handling. Findings and what was done:
 - Unused import, needless re-exports and exports, narrating one-line comments, a stale comment, two dropped
   comments, wrapping `if` blocks, the bare block in `emitNameSection`, the duplicated dump condition, identical
   branches in `encodeTypeDef`, two tables that could overlap: fixed.
+- After the review, merging main (afad5106f) tripped the new check once: #8731 gave `return` a marker field
+  (`properTail`) that is not encoded. `return` has its own arm with that reason.
 - Not done: moving `BodyRecordingContext` out of `index-resolution.ts`. `relocationsFor` there decides from the
   recording scope whether an index immediate is relocatable, and `instr-encoding.ts` imports that module, so the
   scope cannot live in `instr-encoding.ts` without an import cycle.
