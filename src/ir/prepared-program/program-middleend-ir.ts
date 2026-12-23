@@ -10,6 +10,7 @@ import { constantFold } from "../passes/constant-fold.js";
 import { forwardInt32Words } from "../passes/forward-int32-words.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectTruth } from "../passes/project-truth.js";
+import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
 import { deadCode } from "../passes/dead-code.js";
@@ -89,6 +90,11 @@ export function optimizePreparedIrProgramIr(
   const nativeNumbers = standalone && numberBoundary?.box === "native" && numberBoundary.unbox === "native";
   // js.value.to_boolean is native on standalone and does not require js.boolean.unbox.
   const nativeBoolean = input.policy.booleanBoundary?.box === "native";
+  // A number stored into a field of a record that is gone needs no box.
+  const withoutLocalRecords = (fn: IrFunction): IrFunction => {
+    const scalar = scalarizeRecords(fn);
+    return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
+  };
   const hygienic = input.ir.functions.map((fn) => {
     const forwarded = nativeNumbers ? forwardBoxedNumbers(fn) : fn;
     const clean = hygiene(standalone ? projectTruth(forwarded, nativeBoolean) : forwarded);
@@ -111,7 +117,7 @@ export function optimizePreparedIrProgramIr(
     {
       ...inlined,
       functions: inlined.functions.map((fn, index) => {
-        const next = hygiene(fn);
+        const next = hygiene(withoutLocalRecords(fn));
         return next === hygienic[index] ? next : validate(next);
       }),
     },

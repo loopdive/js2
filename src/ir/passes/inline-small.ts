@@ -50,6 +50,7 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../nodes.js";
+import { suspendsFunction } from "../core/node-questions.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import type { IrUnitId } from "../identity.js";
 import { forkAllocInInstr, retireAllocsIn } from "./alloc-discipline.js";
@@ -505,11 +506,9 @@ function inlineBody(
   if (
     provenanceBearingUnitIds.has(callee.unitId) ||
     recursiveSet.has(callee.unitId) ||
-    callee.generatorBufferSlot !== undefined ||
     callee.closureSubtype !== undefined ||
-    callee.asyncPlan !== undefined ||
     callee.asyncRuntime !== undefined ||
-    (callee.funcKind ?? "regular") !== "regular"
+    suspendsFunction(callee)
   )
     return;
   // Import/capability boundaries stay shared across multiple local call sites.
