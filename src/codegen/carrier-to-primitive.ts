@@ -63,7 +63,7 @@
 import type { Instr } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import { buildClosureRefTestArms } from "./closure-classifier.js";
-import { NATIVE_FUNCTION_SOURCE } from "./callable-to-string.js";
+import { NATIVE_FUNCTION_SOURCE } from "../shared/contracts/native-function-source.js";
 import { nativeStringLiteralInstrs, stringConstantExternrefInstrs } from "./native-strings.js";
 import { addStringConstantGlobal } from "./registry/imports.js";
 import { CALL_ACCESSOR_GET } from "./accessor-driver.js";
