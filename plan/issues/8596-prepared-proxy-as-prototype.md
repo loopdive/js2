@@ -81,3 +81,8 @@ What such an object `C` does not do yet stops, as for any proxy:
 
 Review (2026-12-22, head `1373eb27`): the goal was not met, as five realm sites took such an object for no object
 (#8064 has them abort). Two allocation bodies became one, and the list above is complete for what the review tried.
+
+Merged with main `4457040f2b` (2026-12-23): such an object is never callable, also where its prototype is a callable
+proxy (#8602), and `Object.assign` (#8370) to and from it agrees with node; both are in the test. `setPrototypeOf`
+(#8211) with the prototype the object has answers `true`, on an object that is not extensible `false`; a real change is
+the named abort, as the link is immutable.

@@ -44,6 +44,24 @@ export const DATE_COMPONENT_GETTERS = {
 export type DateComponentGetter = keyof typeof DATE_COMPONENT_GETTERS;
 export const DATE_LEGACY_YEAR_BASE = 1900;
 
+/** (#8297) Three-letter weekday names, index 0 = Sunday (§21.4.4.41.2, Table 63): the formats write them. */
+export const DATE_WEEKDAY_ABBR = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+/** (#8297) Three-letter month names, index 0 = January (Table 64): the formats write them and the parser reads them. */
+export const DATE_MONTH_ABBR = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
 /**
  * Date.prototype's setters (§21.4.4.20 on), local and UTC alike: the component the first argument sets and how many
  * consecutive ones a call may set, which is the setter's `length`. In the realm catalog's row order.
@@ -69,10 +87,35 @@ export type DateComponentSetter = keyof typeof DATE_COMPONENT_SETTERS;
 /** Annex B's `setYear` (§B.2.3.2): `setFullYear` of a year alone, 0 to 99 counting from 1900. */
 export const DATE_SET_YEAR = "setYear";
 
+/** The text of the time value's fields (§21.4.4.36). */
+export const DATE_TO_ISO_STRING = "toISOString";
+
+/** (#8297) ToDateString's method, which ToPrimitive of a Date calls (`valueOf` is a time method). */
+export const DATE_TO_STRING_METHOD = "toString";
+
+/** (#8297) The realm contracts the Date family serves. Kept here for the IR and the backend, as the buffer list is. */
+export const DATE_CONTRACTS = Object.freeze([
+  "js.object.create-date",
+  "js.object.date-time",
+  "js.object.set-date-time",
+  "js.object.date-utc",
+  "js.object.date-component",
+  "js.object.date-iso-string",
+  "js.object.date-to-string",
+  "js.object.date-parse",
+] as const);
+export type DateContract = (typeof DATE_CONTRACTS)[number];
+
 /** The Date.prototype methods the Prepared path answers beyond the time value's own (`DATE_TIME_METHODS`). */
 export const DATE_FIELD_METHODS = [
   ...(Object.keys(DATE_COMPONENT_GETTERS) as DateComponentGetter[]),
   DATE_SET_YEAR,
+  DATE_TO_ISO_STRING,
   ...(Object.keys(DATE_COMPONENT_SETTERS) as DateComponentSetter[]),
 ] as const;
 export type DateFieldMethod = (typeof DATE_FIELD_METHODS)[number];
+
+export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
+
+/** Every Date.prototype method the realm models with an algorithm. */
+export const DATE_METHODS = [...DATE_TIME_METHODS, DATE_TO_STRING_METHOD, ...DATE_FIELD_METHODS] as const;

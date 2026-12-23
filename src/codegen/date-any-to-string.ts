@@ -48,6 +48,7 @@
 import type { Instr, ValType } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import { ensureDateFormatStringHelper } from "./expressions/builtins.js";
+import { DATE_FORMAT_TO_STRING } from "../runtime/wasmgc/values/date-format-body.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 // Imported from the leaf module, not the `native-strings.js` re-export: this
 // helper is called FROM `native-strings.ts`, and taking the re-export would add
@@ -57,8 +58,6 @@ import { addFuncType } from "./registry/types.js";
 
 /** §21.4.1.15 — the `[[DateValue]]` encoding of an Invalid Date. */
 const INVALID_DATE_SENTINEL = -9223372036854775808n;
-/** `__date_format_string` mode selector for §21.4.4.41 `toString`. */
-const DATE_FORMAT_MODE_TO_STRING = 2;
 
 /**
  * Mint (idempotently) `__date_any_to_string(anyref) -> ref $AnyString`, or
@@ -93,7 +92,7 @@ export function ensureDateAnyToStringHelper(ctx: CodegenContext): number | undef
       then: nativeStringLiteralInstrs(ctx, "Invalid Date"),
       else: [
         { op: "local.get", index: L_TS },
-        { op: "i32.const", value: DATE_FORMAT_MODE_TO_STRING },
+        { op: "i32.const", value: DATE_FORMAT_TO_STRING },
         { op: "call", funcIdx: fmtIdx },
       ],
     },

@@ -99,7 +99,6 @@ export const PURE_MATH_RUNTIME_PROVIDER_IDS = Object.freeze([
   "selfhost.math.log1p",
   "selfhost.math.log2",
   "selfhost.math.pow",
-  "selfhost.math.reduce-trig",
   "selfhost.math.round",
   "selfhost.math.sign",
   "selfhost.math.sin",
@@ -430,10 +429,16 @@ export const NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
 
 export type NativeAsyncCallableRuntimeProviderId = (typeof NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
-/** One measured grow/store callable; not a prefix registry or async frame intent. */
-export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze(["js.vector.elem-set.externref"] as const);
+/** The grow/store callable of each element carrier; not a prefix registry or async frame intent. */
+export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
+  "js.vector.elem-set.externref",
+  "js.vector.elem-set.f64",
+] as const);
 export type VectorCallableRuntimeFeature = (typeof VECTOR_CALLABLE_RUNTIME_FEATURES)[number];
-export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze(["native.js.vector.elem-set.externref"] as const);
+export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
+  "native.js.vector.elem-set.externref",
+  "native.js.vector.elem-set.f64",
+] as const);
 export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
 /** Semantic declarations only; no physical provider is granted by this catalogue. */
@@ -473,6 +478,9 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.set-date-time",
   "js.object.date-utc",
   "js.object.date-component",
+  "js.object.date-to-string",
+  "js.object.date-parse",
+  "js.object.date-iso-string",
   "js.object.to-index",
   "js.object.create-array-buffer",
   "js.object.create-data-view",
@@ -513,6 +521,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.own-enumerable-names",
   "js.object.own-symbols",
   "js.object.own-keys",
+  "js.object.number-exponential-shortest",
   "js.object.call-getter",
   "js.object.is-extensible",
   "js.object.prevent-extensions",
@@ -534,6 +543,9 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.scan-ascii-word",
   "js.object.scan-proven-trivia",
   "js.object.init-ascii-method",
+  "js.object.init-source-function",
+  "js.object.has-source-text",
+  "js.object.source-text",
   "js.object.string-split",
   "js.object.regexp-split",
   "js.object.string-char-code-at",
@@ -568,6 +580,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.parse-int",
   "js.object.json-parse",
   "js.object.json-quote",
+  "js.object.create-raw-json",
   "js.object.parse-float",
   "js.object.escape",
   "js.object.unescape",
@@ -615,6 +628,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.proxy-handler",
   "js.object.create-linked",
   "js.object.proxy-link",
+  "js.object.proxy-callable",
   "js.object.create-promise",
   "js.object.promise-state",
   "js.object.promise-result",
@@ -693,6 +707,9 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.set-date-time",
   "native.js.object.date-utc",
   "native.js.object.date-component",
+  "native.js.object.date-to-string",
+  "native.js.object.date-parse",
+  "native.js.object.date-iso-string",
   "native.js.object.to-index",
   "native.js.object.create-array-buffer",
   "native.js.object.create-data-view",
@@ -733,6 +750,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.own-enumerable-names",
   "native.js.object.own-symbols",
   "native.js.object.own-keys",
+  "native.js.object.number-exponential-shortest",
   "native.js.object.call-getter",
   "native.js.object.is-extensible",
   "native.js.object.prevent-extensions",
@@ -754,6 +772,9 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.scan-ascii-word",
   "native.js.object.scan-proven-trivia",
   "native.js.object.init-ascii-method",
+  "native.js.object.init-source-function",
+  "native.js.object.has-source-text",
+  "native.js.object.source-text",
   "native.js.object.string-split",
   "native.js.object.regexp-split",
   "native.js.object.string-char-code-at",
@@ -788,6 +809,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.parse-int",
   "native.js.object.json-parse",
   "native.js.object.json-quote",
+  "native.js.object.create-raw-json",
   "native.js.object.parse-float",
   "native.js.object.escape",
   "native.js.object.unescape",
@@ -835,6 +857,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.proxy-handler",
   "native.js.object.create-linked",
   "native.js.object.proxy-link",
+  "native.js.object.proxy-callable",
   "native.js.object.create-promise",
   "native.js.object.promise-state",
   "native.js.object.promise-result",

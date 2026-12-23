@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_NOW_ID, DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
-import { DATE_COMPONENT_SETTERS, DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
+import { DATE_COMPONENT_SETTERS, DATE_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
 import {
   KEYED_COLLECTIONS,
   collectionSizeGetterId,
@@ -175,6 +175,8 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "keys",
   "preventExtensions",
   "seal",
+  "assign",
+  "setPrototypeOf",
 ] as const);
 export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
 export const OBJECT_STATIC_NAMES = Object.freeze(objectStatics.map(([name]) => name));
@@ -273,8 +275,8 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
 }
 export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
-/** (#8328) §22.1.2.1-2: String's statics the realm calls natively over their argument vector (`dynamic-string-statics.ts`). */
-export const NATIVE_STRING_STATICS = ["fromCharCode", "fromCodePoint"] as const;
+/** (#8328, #8215) §22.1.2: String's statics the realm calls natively over their argument vector (`dynamic-string-statics.ts`). */
+export const NATIVE_STRING_STATICS = ["fromCharCode", "fromCodePoint", "raw"] as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
 /** The catalog id of `next` of the iterator objects of `kind`. */
@@ -363,7 +365,6 @@ export const REGEXP_MATCH_CONTRACTS = Object.freeze([
 ] as const);
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
-export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
 /** (#8154) `Date.parse`: held as a value, so its descriptor and identity are the realm's; its call is not modelled. */
 const DATE_PARSE_METHOD = "parse";
 const html = (tag: string, attribute?: string) => ({ tag, attribute });
@@ -500,7 +501,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   Error: [ERROR_IS_ERROR],
   Date: [DATE_UTC_METHOD],
-  "Date.prototype": [...DATE_TIME_METHODS, ...DATE_FIELD_METHODS],
+  "Date.prototype": DATE_METHODS,
   BigInt: BIGINT_STATICS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   Symbol: SYMBOL_STATICS,
@@ -563,6 +564,8 @@ const regexpMethods: readonly Method[] = [
   ["toString", 0, ["ToString"]],
 ];
 
+/** (#8215) The catalog id of `String.raw`, which a selector names. */
+export const STRING_RAW_ID = realmMethodId("String", "raw");
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
 export const intrinsicId = (name: string) => `%${name}%`;
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
@@ -1009,7 +1012,11 @@ const originalValueIntrinsics: readonly string[] = [
   "%Object%",
   OBJECT_PROTOTYPE_ID,
   ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS.map((name) => realmMethodId("Object.prototype", name)),
-  ...HELD_OBJECT_STATICS.map((name) => realmMethodId("Object", name)),
+  // (#8370, #8211) These keep the selector their catalog row had before they were native: one here would move every
+  // later one.
+  ...HELD_OBJECT_STATICS.filter((name) => name !== "assign" && name !== "setPrototypeOf").map((name) =>
+    realmMethodId("Object", name),
+  ),
   "%Function%",
   functionPrototype,
   ...NATIVE_PROTOTYPE_METHODS["Function.prototype"].map((name) => realmMethodId("Function.prototype", name)),
@@ -2015,6 +2022,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   HAS_INSTANCE_ID,
   // (#8589) Appended alike: the object a read of `Symbol.unscopables` names.
   ARRAY_UNSCOPABLES_ID,
+  // (#8215) Appended alike.
+  STRING_RAW_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

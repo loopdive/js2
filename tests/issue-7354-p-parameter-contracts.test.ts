@@ -6,9 +6,6 @@
 // the checker cannot vouch for it: `any`, or a body that can run off its end after a value. A JSDoc tag is no
 // contract either way (#7354 W2): a converted value returns as typed, an unconverted one as the dynamic value.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { programDynamicContracts } from "../src/ir/dynamic/source-dynamic-contracts.js";
-import { createIrSourceId } from "../src/ir/identity.js";
-import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { ts } from "../src/ts-api.js";
 import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
@@ -19,6 +16,7 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
+import { dynamicContractsOf } from "./helpers/program-dynamic-contracts.js";
 
 const options = (target: "standalone" | "gc" = "standalone"): Test262CompileOptions =>
   ({
@@ -238,47 +236,22 @@ describe("#7354 P — the parameter and result contracts", () => {
     return { checker: program.getTypeChecker(), file, f: file.statements.find(ts.isFunctionDeclaration)! };
   }
   const STANDALONE = { backend: "wasmgc", target: "standalone" } as const;
-  const ENTRY = { numberFormatOwner: createIrSourceId({ kind: "entry", order: 0, sourceKey: "/probe.ts" }) };
 
   // A host async frame keeps its own contracts: an untyped parameter there is no dynamic value.
   it("gives an untyped parameter of a host async function no dynamic contract", () => {
     const { checker, file, f } = declarationOf("async function f(n) { return 1; }");
-    const host = programDynamicContracts(
-      { checker, policy: { backend: "wasmgc", target: "host" } },
-      [file],
-      new AllocSiteRegistry(),
-      [file],
-      ENTRY,
-    );
+    const host = dynamicContractsOf(checker, { backend: "wasmgc", target: "host" }, [file]);
     expect(host.parameter(f, f.parameters[0]!)).toBeUndefined();
     const sync = declarationOf("function f(n) { return 1; }");
-    const native = programDynamicContracts(
-      { checker: sync.checker, policy: STANDALONE },
-      [sync.file],
-      new AllocSiteRegistry(),
-      [sync.file],
-      ENTRY,
-    );
+    const native = dynamicContractsOf(sync.checker, STANDALONE, [sync.file]);
     expect(native.parameter(sync.f, sync.f.parameters[0]!)).toEqual({ kind: "dynamic" });
   });
 
   it("keeps an annotated non-any result whose body runs off its end: the annotation is the contract", () => {
     const { checker, file, f } = declarationOf("function f(v: any): number | undefined { if (v === 1) return 2; }");
-    expect(
-      programDynamicContracts({ checker, policy: STANDALONE }, [file], new AllocSiteRegistry(), [file], ENTRY).result(
-        f,
-      ),
-    ).toBeUndefined();
+    expect(dynamicContractsOf(checker, STANDALONE, [file]).result(f)).toBeUndefined();
     const bare = declarationOf("function f(v: any) { if (v === 1) return 2; }");
-    expect(
-      programDynamicContracts(
-        { checker: bare.checker, policy: STANDALONE },
-        [bare.file],
-        new AllocSiteRegistry(),
-        [bare.file],
-        ENTRY,
-      ).result(bare.f),
-    ).toEqual({
+    expect(dynamicContractsOf(bare.checker, STANDALONE, [bare.file]).result(bare.f)).toEqual({
       kind: "dynamic",
     });
   });

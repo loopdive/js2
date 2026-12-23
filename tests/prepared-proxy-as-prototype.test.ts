@@ -2,7 +2,7 @@
 // (#8596) `Object.create(proxy)`: the object's own properties come first, then the proxy's traps with the object as the
 // receiver.
 import { it } from "vitest";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const TRACED = `var out = "", log = [];
 function add(name, v) { out += name + "=" + v + " " + log.join() + "\\n"; log = []; }
@@ -58,4 +58,54 @@ add("array", [plain.length, plain[1], 1 in plain, plain[7]]);
 plain[1] = "own";
 add("array write", [plain[1], Object.getPrototypeOf(plain)[1], Array.prototype.join.call(plain, "-")]);`,
   ],
+  [
+    "Object.assign to and from the object",
+    `var from = { b: 2, a: 3 };
+add("target", [Object.assign(child, from) === child, child.b, child.a, Object.keys(child)]);
+function thrown(run) { try { run(); return "none"; } catch (e) { return e instanceof TypeError; } }
+add("refused", [thrown(function () { Object.assign(child, { c: 1, refused: 2, d: 3 }); }), Object.keys(child)]);
+add("read-only", [thrown(function () { Object.assign(child, { own: 1 }); }), child.own]);
+Object.defineProperty(child, "hidden", { value: 1, enumerable: false });
+var to = {};
+add("source", [Object.assign(to, child) === to, Object.keys(to), to.own + to.b]);
+var spread = { x: 0, ...child };
+add("spread", Object.keys(spread));`,
+  ],
+  [
+    "setPrototypeOf that changes nothing",
+    `add("same", [Object.setPrototypeOf(child, proxy) === child, Reflect.setPrototypeOf(child, proxy)]);
+Object.preventExtensions(child);
+add("locked", [Reflect.setPrototypeOf(child, {}), Reflect.setPrototypeOf(child, null), Reflect.setPrototypeOf(child, proxy)]);
+try { Object.setPrototypeOf(child, {}); } catch (e) { add("throws", e instanceof TypeError); }
+add("prototype", [Object.getPrototypeOf(child) === proxy, child.a, Object.keys(child)]);`,
+  ],
 ] as const)("%s agree with node", (_label, body) => agreesWithNode(TRACED + body, true, runnerOptions()), 900_000);
+
+// (#8602) A proxy is callable where its target is; an object that inherits from one never is.
+it("is no function where its prototype is a callable proxy", async () => {
+  await agreesWithNode(
+    `
+var callable = new Proxy(function () { return 7; }, {});
+var child = Object.create(callable);
+function failure(run) { try { run(); return "none"; } catch (e) { return e instanceof TypeError ? "TypeError" : "other"; } }
+var out = [
+  callable(),
+  typeof child,
+  failure(function () { child(); }),
+  failure(function () { [1].map(child); }),
+  failure(function () { new child(); }),
+  failure(function () { Object.defineProperty({}, "x", { get: child }); }),
+].join();`,
+    true,
+    runnerOptions(),
+  );
+}, 180000);
+
+// (#8211) The realm cannot store another prototype for such an object: no change is made in silence.
+it("stops by name where its prototype would change", async () => {
+  await abortsAtRunTime(
+    "Object.setPrototypeOf(Object.create(new Proxy({}, {})), {});",
+    runnerOptions(),
+    "a prototype change of or to an object that is no ordinary one",
+  );
+}, 180000);
