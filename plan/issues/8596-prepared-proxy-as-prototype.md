@@ -87,4 +87,5 @@ proxy (#8602), and `Object.assign` (#8370) to and from it agrees with node; both
 (#8211) with the prototype the object has answers `true`, on an object that is not extensible `false`; a real change is
 the named abort, as the link is immutable, and so is one that the specification refuses as a cycle. Private elements
 (#8385) a class installs on it by a constructor that returns it are the object's own, apart from the proxy's, and reach
-no trap.
+no trap. Where the prototype is revoked (#8254) the object is not: its own properties answer, and what goes on to the
+prototype throws.

@@ -98,6 +98,24 @@ var twice = function (o) { try { new C(o); return "none"; } catch (e) { return e
 });
 add("own lists", [use(child), use(proxy), C.has(Object.create(proxy)), C.has(Object.create(child)), Object.keys(child)]);`,
   ],
+  [
+    "an object whose prototype is revoked, which is not revoked itself",
+    `var r = Proxy.revocable({ a: 1 }, {});
+var c = Object.create(r.proxy, { own: { value: 1, writable: true, enumerable: true, configurable: true } });
+r.revoke();
+function attempt(name, run) { try { add(name, run()); } catch (e) { add(name, e instanceof TypeError); } }
+attempt("own", function () { return c.own; });
+attempt("own write", function () { c.own = 2; return c.own; });
+attempt("keys", function () { return Object.keys(c); });
+attempt("inherited", function () { return c.a; });
+attempt("in", function () { return ["own" in c, "a" in c]; });
+attempt("new write", function () { c.b = 1; return "stored"; });
+attempt("prototype", function () { return [Object.getPrototypeOf(c) === r.proxy, Object.setPrototypeOf(c, r.proxy) === c]; });
+attempt("proxy of it", function () { return new Proxy(c, {}).own; });
+attempt("read through a proxy of it", function () { return new Proxy(c, {}).a; });
+attempt("delete", function () { return [delete c.own, Object.keys(c).length]; });
+attempt("deleted", function () { return c.own; });`,
+  ],
 ] as const)("%s agree with node", (_label, body) => agreesWithNode(TRACED + body, true, runnerOptions()), 900_000);
 
 // (#8602) A proxy is callable where its target is; an object that inherits from one never is.

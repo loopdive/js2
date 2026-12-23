@@ -21,7 +21,7 @@ export const createProxyCarrierType = (holdsPrivateElements: boolean): StructTyp
   name: "$Proxy",
   fields: [
     { name: "[[ProxyTarget]]", type: { kind: "externref" }, mutable: false },
-    { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: false },
+    { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: true },
     { name: "link", type: { kind: "externref" }, mutable: false },
     ...(holdsPrivateElements
       ? [{ name: "[[PrivateElements]]", type: { kind: "externref" as const }, mutable: false }]
@@ -133,5 +133,18 @@ export const buildProxyCallableDefinition = (
     },
     { op: "local.get", index: 0 },
     ...isFunction,
+  ],
+});
+
+/**
+ * (#8254) `(externref, externref) -> ()`: stores param 1, the absent handler that marks the proxy param 0 revoked. The
+ * target stays, which decides whether the proxy has [[Call]] and [[Construct]].
+ */
+export const buildProxyRevokeDefinition = (proxyTypeIdx: number): Definition => ({
+  locals: [],
+  body: [
+    ...proxy(proxyTypeIdx),
+    { op: "local.get", index: 1 },
+    { op: "record.set", type: proxyTypeIdx, field: PROXY_FIELD.handler },
   ],
 });
