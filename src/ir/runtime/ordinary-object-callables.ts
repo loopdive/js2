@@ -73,11 +73,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7934) The realm's interned well-known Symbol of an id (`WELL_KNOWN_SYMBOL_IDS`).
   "js.object.well-known-symbol": declaration("js.object.well-known-symbol", [I32], [EXTERNAL]),
   "js.object.get": declaration("js.object.get", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#8552) Get, HasProperty, Set, CreateDataProperty and Delete of ToString(index), the object being the receiver. The
+  // index is an integral Number from 0 to 2^53 - 1; -0 is the key "0".
+  "js.object.get-index": declaration("js.object.get-index", [EXTERNAL, FLAGS], [EXTERNAL]),
+  "js.object.has-index": declaration("js.object.has-index", [EXTERNAL, FLAGS], [BOOLEAN]),
+  "js.object.set-index": declaration("js.object.set-index", [EXTERNAL, FLAGS, EXTERNAL], [BOOLEAN]),
+  "js.object.create-index": declaration("js.object.create-index", [EXTERNAL, FLAGS, EXTERNAL], []),
+  "js.object.delete-index": declaration("js.object.delete-index", [EXTERNAL, FLAGS], [BOOLEAN]),
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
-  "js.object.try-array-index-read": declaration("js.object.try-array-index-read", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.try-element-field-read": declaration("js.object.try-element-field-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-own-data": declaration("js.object.try-copy-own-data", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-four-own-data": declaration(
@@ -559,6 +565,15 @@ const ACCESSOR_DEFINING: ReadonlySet<string> = new Set<OrdinaryObjectRuntimeFeat
   "js.object.descriptors-define",
 ]);
 export const definesAccessors = (symbol: string): boolean => ACCESSOR_DEFINING.has(symbol);
+
+/** The operations that answer a new object. (`js.object.create-index` creates a property of an object it is given.) */
+const OBJECT_CREATING: ReadonlySet<string> = new Set(
+  Object.values(DECLARATIONS)
+    .filter(({ feature, results }) => feature.startsWith("js.object.create-") && results.length > 0)
+    .map(({ feature }) => feature),
+);
+export const createsObject = (feature: string | undefined): boolean =>
+  feature !== undefined && OBJECT_CREATING.has(feature);
 
 /** Exact semantic binding only; neither display names nor runtime aliases qualify. */
 export function irOrdinaryObjectCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableDeclaration | undefined {

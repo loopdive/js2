@@ -337,7 +337,7 @@ export function realmConstructorOf(
 
 /**
  * (#7579) The front end's helper symbol for an array literal: its operands are the literal's length (an f64), then each
- * present element's index key (a string) and value, in source order. The legalization writes it as the realm's array.
+ * present element's index (an f64) and value, in source order. The legalization writes it as the realm's array.
  */
 export const ARRAY_LITERAL_HELPER = "__ir_array_literal";
 /** Whether `instr` is the front end's array literal call. */

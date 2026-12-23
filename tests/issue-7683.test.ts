@@ -9,7 +9,8 @@
  * same function evaluated as JavaScript.
  */
 import { describe, expect, it } from "vitest";
-import { countersOf, definitionsOf } from "../src/ir/analysis/induction.js";
+import { countersOf } from "../src/ir/analysis/induction.js";
+import { definitionsOf, IntegerRanges } from "../src/ir/analysis/value-ranges.js";
 import { slotSsaOf, type SlotDef } from "../src/ir/analysis/slot-ssa.js";
 import {
   asBlockId,
@@ -287,7 +288,7 @@ function countedToLength(relation: IrBinop, delta: number): IrFunction {
   return { ...f, blocks: [{ ...f.blocks[0]!, instrs }] };
 }
 
-const isCounter = (f: IrFunction): boolean => countersOf(f, slotSsaOf(f)!, definitionsOf(f)).has(0);
+const isCounter = (f: IrFunction): boolean => countersOf(f, new IntegerRanges(definitionsOf(f), slotSsaOf(f)!)).has(0);
 
 describe("#7683 counter proof", () => {
   it("proves an increasing and a decreasing counter with a constant bound", () => {
@@ -325,14 +326,22 @@ describe("#7683 counter proof", () => {
       "a second step in the same iteration",
       { wrapStep: (step) => [...step, read(20), num(21, 1), bin(22, "f64.add", 20, 21), write(22)] },
     ],
-    // `-5 < 0` bounds the sum, but the step itself is not an int32 constant.
-    ["a step whose negated constant leaves int32", { init: -5, bound: 0, step: "f64.sub", delta: -2147483648 }],
+    ["a sum that leaves int32", { init: 5, bound: 6, step: "f64.sub", delta: -2147483648 }],
     ["a slot another instruction keeps its state in", { after: [switchOn(0, [])] }],
     ["another write that is not a constant", { after: [write(90)] }],
-    // After the loop the read still reaches the header merge, but the condition has just failed.
-    ["a step after the loop", { after: [read(10), num(11, 1), bin(12, "f64.add", 10, 11), write(12)] }],
   ])("refuses %s", (_name, shape) => {
     expect(isCounter(counted(shape))).toBe(false);
+  });
+
+  it("proves a step of 2^31 that stays below it", () => {
+    expect(isCounter(counted({ init: -5, bound: 0, step: "f64.sub", delta: -2147483648 }))).toBe(true);
+  });
+
+  it("proves a step after the loop, unless an outer loop repeats it", () => {
+    const after = [read(10), num(11, 1), bin(12, "f64.add", 10, 11), write(12)];
+    expect(isCounter(counted({ after }))).toBe(true);
+    const [init, start, ...rest] = counted({ after }).blocks[0]!.instrs;
+    expect(isCounter(fn([init!, start!, whileLoop([bin(30, "f64.lt", 90, 90)], 30, rest)]))).toBe(false);
   });
 
   it("the largest bound a unit step cannot cross is still proven", () => {

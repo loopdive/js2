@@ -8,14 +8,12 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { BUFFER_LAYOUTS, holdsIntegers, type IrNumberBuffer } from "../core/number-buffers.js";
-import type { NumberBufferAccess } from "../dynamic/source-number-buffers.js";
+import type { SourceNumberVectors } from "../dynamic/source-number-vectors.js";
 import { asVal, irDynamic, type IrType, irVal, type IrValueId } from "../nodes.js";
 
-/** The resolver's questions about an array's member. */
+/** The resolver's number buffers, on the lane that has them. */
 export interface NumberBufferResolver {
-  numberBufferAccess?(access: ts.ElementAccessExpression | ts.PropertyAccessExpression): NumberBufferAccess | undefined;
-  /** The array has the element for sure. */
-  elementExists?(access: ts.ElementAccessExpression): boolean;
+  readonly numberVectors?: Pick<SourceNumberVectors, "buffers">;
 }
 
 /** A read of an integer out of a buffer, whose ToInt32 needs no conversion: a missing element is 0. */
@@ -43,7 +41,7 @@ export function lowerNumberBufferRead(
   access: ts.ElementAccessExpression | ts.PropertyAccessExpression,
   host: NumberBufferLoweringHost,
 ): IrValueId | undefined {
-  const found = host.resolver?.numberBufferAccess?.(access);
+  const found = host.resolver?.numberVectors?.buffers.accessOf(access);
   if (!found) return undefined;
   const { builder } = host;
   const { buffer, missing } = found;
@@ -64,14 +62,16 @@ export function bufferInteger(
   read: ts.Expression,
   resolver: NumberBufferResolver | undefined,
 ): BufferInteger | undefined {
-  const buffer = ts.isElementAccessExpression(read) ? resolver?.numberBufferAccess?.(read)?.buffer : undefined;
+  const buffer = ts.isElementAccessExpression(read)
+    ? resolver?.numberVectors?.buffers.accessOf(read)?.buffer
+    : undefined;
   return buffer && holdsIntegers(buffer) ? { access: read as ts.ElementAccessExpression, buffer } : undefined;
 }
 
 /** The integer as an operand of a sum, which a missing element would make NaN. */
 export function isPresentBufferInteger(read: ts.Expression, resolver: NumberBufferResolver | undefined): boolean {
   const integer = bufferInteger(read, resolver);
-  return integer !== undefined && resolver!.elementExists?.(integer.access) === true;
+  return integer !== undefined && resolver!.numberVectors!.buffers.hasElement(integer.access);
 }
 
 /** ToInt32 of the read. */
@@ -89,7 +89,7 @@ export function lowerNumberBufferStore(
   host: NumberBufferLoweringHost,
   lowerValue: (buffer: IrNumberBuffer) => IrValueId,
 ): IrValueId | undefined {
-  const found = host.resolver?.numberBufferAccess?.(access);
+  const found = host.resolver?.numberVectors?.buffers.accessOf(access);
   if (!found) return undefined;
   const element = elementOf(access, found.buffer, host);
   const value = lowerValue(found.buffer);
@@ -103,7 +103,7 @@ export function lowerNumberBufferUpdate(
   host: NumberBufferLoweringHost,
   update: (old: IrValueId) => IrValueId,
 ): { readonly old: IrValueId; readonly updated: IrValueId } | undefined {
-  const found = host.resolver?.numberBufferAccess?.(access);
+  const found = host.resolver?.numberVectors?.buffers.accessOf(access);
   if (!found) return undefined;
   const element = elementOf(access, found.buffer, host);
   const old = element.read(NaN);

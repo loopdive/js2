@@ -12,17 +12,19 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { isCondition, isDiscardedValue } from "../analysis/i32-slots.js";
+import { isCondition } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import {
   isEqualityOperator,
   isNumberCompoundAssignOperator,
   isNumericReaderOperator,
 } from "../analysis/operand-admissibility.js";
+import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
-import type { InitializedLocal } from "./proven-numbers.js";
+import { type InitializedLocal, isNumberFact } from "./proven-numbers.js";
+import type { VectorMethodCalls } from "./vector-method-calls.js";
 
-export interface NumberConsumption {
+export interface NumberConsumption extends Pick<VectorMethodCalls, "answeredTo" | "argumentOf" | "isDiscarded"> {
   readonly oracle: TypeOracle;
   readonly solved: FixpointQuestions;
   readonly isNumber: (value: ts.Expression) => boolean;
@@ -43,16 +45,19 @@ export interface NumberConsumers {
 
 export function numberConsumers(program: NumberConsumption): NumberConsumers {
   const { oracle, solved, isNumber, holdsNumbers, mayBeMissing, tellsMissingApart } = program;
+  const { answeredTo, argumentOf, isDiscarded } = program;
 
   const isConsumedAsNumber = (consumed: ts.Expression): boolean => {
     const value = outermostParenthesized(consumed);
     const user = value.parent;
-    if (oracle.typeFactOf(consumed).kind !== "number") return false;
+    // What a method answers for no element is `undefined` in its type too.
+    if (!ts.isCallExpression(consumed) && !isNumberFact(oracle.typeFactOf(consumed))) return false;
     if (ts.isPrefixUnaryExpression(user)) return !isUpdate(user);
+    const answered = answeredTo(value);
+    if (answered !== undefined) return answered !== "number";
     if (isCondition(value)) return true;
     // A value stored into such an array: it reads it back as a number.
-    if (ts.isCallExpression(user))
-      return ts.isPropertyAccessExpression(user.expression) && holdsNumbers(user.expression.expression);
+    if (ts.isCallExpression(user)) return ["stored", "converted"].includes(argumentOf(value) as string);
     // Neither key names an element. A store would create the property `undefined` names.
     if (ts.isElementAccessExpression(user))
       return user.argumentExpression === value && !isStoreTarget(user) && holdsNumbers(user.expression);
@@ -63,7 +68,7 @@ export function numberConsumers(program: NumberConsumption): NumberConsumers {
     if (operator === ts.SyntaxKind.EqualsToken)
       return (
         user.right === value &&
-        isDiscardedValue(user) &&
+        isDiscarded(user) &&
         ts.isElementAccessExpression(other) &&
         holdsNumbers(other.expression)
       );
@@ -99,7 +104,10 @@ export function numberConsumers(program: NumberConsumption): NumberConsumers {
   return { isConsumedAsNumber, isLocalConsumedAsNumber: (local) => !hasOtherUser(local) };
 }
 
-/** The number may stand for a missing element: a read that may find none, or a local that got its value from one. */
+/**
+ * The number may stand for a missing element: a read that may find none, (#8537) what a method answers for an empty
+ * array, or a local that got its value from one.
+ */
 export function mayBeMissingElement(
   value: ts.Expression,
   oracle: TypeOracle,
@@ -108,7 +116,8 @@ export function mayBeMissingElement(
   const node = skipOuterExpressions(value);
   const given = ts.isIdentifier(node) ? oracle.variableDeclarationOf(node)?.initializer : undefined;
   const read = given ? skipOuterExpressions(given) : node;
-  return ts.isElementAccessExpression(read) && !findsElement(read);
+  if (ts.isElementAccessExpression(read)) return !findsElement(read);
+  return vectorMethodCall(read)?.method.result === "element";
 }
 
 /** `v++`, `--v`. */

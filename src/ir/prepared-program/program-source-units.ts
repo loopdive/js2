@@ -511,9 +511,7 @@ function prepareSourceBuiltinResolvers(
           ...objectCreate.resolver(roots),
           resolveVecForElement: logicalNumberVector,
           elementExists: provenance.numberVectors.hasElement,
-          isNumberVector: provenance.numberVectors.isVector,
-          isNumberBuffer: (name: ts.Identifier) => provenance.numberVectors.buffers.bufferOf(name) !== undefined,
-          numberBufferAccess: provenance.numberVectors.buffers.accessOf,
+          numberVectors: provenance.numberVectors,
           // The lane capabilities this path binds, through the backend legality rule; every other one stays
           // unanswered. (#7354 T) The native number formatter (Str2-c): a `+` of a string and a number converts the
           // number like a template does. (#7375) ToNumber of a boxed boolean / string compound right-hand side.

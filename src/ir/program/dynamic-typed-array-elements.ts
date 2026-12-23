@@ -6,7 +6,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { TYPED_ARRAY_CONSTRUCTORS } from "./builtin-prototype-keys.js";
-import { getIndex } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { toIndex, unlessUndefined } from "./dynamic-buffer.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";

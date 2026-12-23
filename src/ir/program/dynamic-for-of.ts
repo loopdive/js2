@@ -33,16 +33,11 @@ import {
   type IterationKind,
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
-import {
-  byIndexedFamily,
-  elementAt,
-  iteratedLength,
-  lengthOfArrayLike,
-  type IndexedFamily,
-} from "./dynamic-array-like.js";
+import { byIndexedFamily, iteratedLength, lengthOfArrayLike, type IndexedFamily } from "./dynamic-array-like.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { createStringIterator } from "./dynamic-string-iterators.js";
 import { branded, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { slotLoop, successor } from "./dynamic-index-loop.js";
 import {
   closingDefaultIterator,
@@ -196,7 +191,7 @@ const indexedValues =
       ...slotLoop(b, b.slot(`${what} index`, { kind: "f64" }), zero, below, (index, next) => {
         const value = b.fresh();
         return [
-          ...elementAt(b, object, index, value),
+          ...getIndex(b, object, index, value),
           ...closingDefaultIterator(b, instr, what, step(value, index)),
           ...successor(b, index, next),
         ];

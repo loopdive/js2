@@ -420,6 +420,8 @@ export interface LegalizationProgram {
    * `receiverBindings`).
    */
   readonly observesNewTarget?: boolean;
+  /** (#8853) The build leaves the source text of functions out (`omitFunctionSource`). */
+  readonly omitsFunctionSource?: boolean;
 }
 
 /** A program that builds no ordinary object. */
@@ -555,9 +557,9 @@ export function carrierKindOf(
   // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
   if (
     feature === "js.object.get" ||
+    feature === "js.object.get-index" ||
     feature === "js.object.scan-ascii-word" ||
     feature === "js.object.date-iso-string" ||
-    feature === "js.object.try-array-index-read" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-tail-read"
   )

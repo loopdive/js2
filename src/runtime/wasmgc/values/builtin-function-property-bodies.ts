@@ -28,6 +28,8 @@ import {
 import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { orProxyTest } from "./proxy-realm-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
+import type { DenseArrayTypes } from "./dense-array-bodies.js";
+import { counterLoopInstrs } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { mayHaveUnstoredKey } from "./global-key-bodies.js";
 
@@ -55,6 +57,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   }[];
   /** A key's array index as an i64, or -1. */
   readonly arrayIndex: FuncHandle;
+  /** (#8536) The realm's arrays, whose elements may lie outside the table. */
+  readonly arrays?: DenseArrayTypes & { readonly expose: FuncHandle };
   readonly propertyStringType: number;
   readonly propertySymbolType: number;
   readonly provenOwnMisses: readonly {
@@ -552,7 +556,7 @@ export function buildBuiltinFunctionOwnDescriptor(d: BuiltinFunctionPropertyOper
   };
 }
 /** Remove an already verified configurable own entry from its live table. */
-export function tombstoneOwnEntry(
+function tombstoneOwnEntry(
   d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx" | "entryTypeIdx" | "mappedArguments">,
   object: number,
   entry: number,
@@ -649,6 +653,7 @@ export function buildBuiltinFunctionExtensibility(
 ): BuiltinFunctionDefinition {
   const body: NeutralInstr[] = prevent
     ? [
+        ...(d.arrays ? [...bag(d), call(d.arrays.expose)] : []),
         ...bag(d),
         ...bag(d),
         { op: "record.get", type: d.objectTypeIdx, field: 4 },
@@ -721,61 +726,42 @@ export function buildBuiltinFunctionWriteOwnStrict(d: BuiltinFunctionPropertyOpe
     ],
   };
 }
+/** The receivers with own indices from 0 to `count` - 1 that their table does not hold: String objects, dense arrays. */
+export interface VirtualIndices {
+  readonly indexKey: FuncHandle;
+  readonly receivers: readonly { readonly typeIdx: number; readonly count: readonly NeutralInstr[] }[];
+}
+
 /**
- * String's virtual indices precede its stored keys. All other keys use the same ordinary order, including
+ * The virtual indices precede the stored keys. All other keys use the same ordinary order, including
  * the full unsigned array-index domain and Symbols. An identity-only bag still has unknown keys unless (#8138) its
  * shape is whole: (#8045) only the `stored` list, which a caller completes itself (the for-in walk of the global
  * object), reads its stored ones.
  */
 export function buildBuiltinFunctionOwnKeys(
   d: BuiltinFunctionPropertyOperands,
-  stringKeys?: { readonly wrapperTypeIdx: number; readonly anyStrTypeIdx: number; readonly indexKey: FuncHandle },
+  virtual?: VirtualIndices,
   keys: "own" | "stored" = "own",
 ): BuiltinFunctionDefinition {
-  const stored = orderedOwnKeys(d, stringKeys ? 8 : 7);
-  const virtualPrefix: NeutralInstr[] =
-    stringKeys === undefined
-      ? []
-      : [
+  const stored = orderedOwnKeys(d, virtual ? 8 : 7);
+  const virtualPrefix: NeutralInstr[] = virtual
+    ? [
+        ...virtual.receivers.flatMap(({ typeIdx, count }): NeutralInstr[] => [
           ...bag(d),
-          { op: "object.is", type: stringKeys.wrapperTypeIdx },
+          { op: "object.is", type: typeIdx },
           {
             op: "if",
             blockType: empty,
-            then: [
-              ...bag(d),
-              { op: "object.as", type: stringKeys.wrapperTypeIdx },
-              { op: "record.get", type: stringKeys.wrapperTypeIdx, field: d.firstSlot },
-              { op: "record.get", type: stringKeys.anyStrTypeIdx, field: 0 },
-              set(7),
-              {
-                op: "block",
-                blockType: empty,
-                body: [
-                  {
-                    op: "loop",
-                    blockType: empty,
-                    body: [
-                      get(5),
-                      get(7),
-                      { op: "i32.ge_u" },
-                      { op: "br_if", depth: 1 },
-                      get(6),
-                      get(5),
-                      call(stringKeys.indexKey),
-                      call(d.push),
-                      get(5),
-                      n(1),
-                      { op: "i32.add" },
-                      set(5),
-                      { op: "br", depth: 0 },
-                    ],
-                  },
-                ],
-              },
-            ],
+            then: [...bag(d), { op: "object.as", type: typeIdx }, ...count, set(7)],
           },
-        ];
+        ]),
+        ...counterLoopInstrs<NeutralInstr>({
+          i: 5,
+          bound: [get(7)],
+          body: [get(6), get(5), call(virtual.indexKey), call(d.push)],
+        }),
+      ]
+    : [];
   const wholeShapes = d.partialObjectShapes.filter(({ whole }) => whole);
   return {
     locals: [
@@ -785,7 +771,7 @@ export function buildBuiltinFunctionOwnKeys(
       { name: "best", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "cursor", type: { kind: "i32" } },
       { name: "result", type: { kind: "externref" } },
-      ...(stringKeys ? [{ name: "stringLength", type: { kind: "i32" } } as const] : []),
+      ...(virtual ? [{ name: "virtualIndices", type: { kind: "i32" } } as const] : []),
       ...stored.locals,
     ],
     body: [

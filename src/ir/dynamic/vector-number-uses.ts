@@ -22,7 +22,9 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
 import { everyReturn } from "../functions/function-returns.js";
 import { asVal, irDynamic, type IrValueId } from "../nodes.js";
+import { isNumberFact } from "./proven-numbers.js";
 import type { SourceNumberVectors } from "./source-number-vectors.js";
+import { answeringFunction } from "./vector-method-calls.js";
 
 /** The resolver question about such a number. */
 export interface VectorNumberResolver {
@@ -45,7 +47,7 @@ export function vectorNumberForUser(
 
 export interface VectorNumberProgram {
   readonly oracle: TypeOracle;
-  readonly vectors: Pick<SourceNumberVectors, "holdsNumbers" | "isNumber" | "onlyHoldsNumbers">;
+  readonly vectors: Pick<SourceNumberVectors, "holdsNumbers" | "isNumber" | "onlyHoldsNumbers" | "isInPlace">;
   /** The value is read out of a number vector or buffer. The answer never changes. */
   readonly readsNumber: (value: ts.Expression) => boolean;
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
@@ -134,7 +136,7 @@ function numberUsers({
   /** The variable has a slot for numbers. A typed global gets its slot by its declared type. */
   const holdsNumbers = (variable: ts.VariableDeclaration): boolean =>
     vectors.onlyHoldsNumbers(variable) ||
-    (ts.isIdentifier(variable.name) && oracle.typeFactOf(variable.name).kind === "number" && isTypedGlobal(variable));
+    (ts.isIdentifier(variable.name) && isNumberFact(oracle.typeFactOf(variable.name)) && isTypedGlobal(variable));
   const storesNumber = (target: ts.Expression): boolean => {
     const node = skipOuterExpressions(target);
     if (ts.isElementAccessExpression(node)) return vectors.holdsNumbers(node.expression);
@@ -145,6 +147,8 @@ function numberUsers({
     const user = value.parent;
     if (ts.isExpression(user) && skipOuterExpressions(user) !== user) return goesToNumber(user);
     if (isDiscardedValue(value) || isCondition(value) || ts.isPrefixUnaryExpression(user)) return true;
+    // (#8537) The method takes the answer for a number, or for its truth.
+    if (vectors.isInPlace(answeringFunction(value))) return true;
     if (ts.isVariableDeclaration(user)) return holdsNumbers(user);
     if (ts.isReturnStatement(user)) return returnsNumbers(enclosingFunction(user));
     if (ts.isConditionalExpression(user)) return isNumberGoingToNumber(user);

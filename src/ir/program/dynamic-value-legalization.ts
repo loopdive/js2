@@ -272,13 +272,13 @@ function valueUses(
   }
   // Only a profitability filter. Every probe checks the actual receiver,
   // index and descriptor again, including after callbacks and loop backedges.
-  const loopIndex = (key: IrValueId): IrValueId | undefined => {
+  const holdsArrays = holdsFamily(program, "array");
+  const isLoopIndex = (key: IrValueId): boolean => {
     const value = boxedNumber(key);
     const read = value === undefined ? undefined : definitions.get(value);
-    return read?.kind === "slot.read" && updatedSlots.has(read.slotIndex) ? value : undefined;
+    return holdsArrays && read?.kind === "slot.read" && updatedSlots.has(read.slotIndex);
   };
-  const indexOf = updatedSlots.size && holdsFamily(program, "array") ? loopIndex : undefined;
-  return { useCounts, sourceEntries, guardSourceEntries, indexOf };
+  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex };
 }
 
 /**
@@ -499,7 +499,12 @@ export function legalizeDynamicValues(
     memberAccess,
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
-  const { useCounts, sourceEntries, guardSourceEntries, indexOf } = valueUses(fn, definitions, program, boxedNumber);
+  const { useCounts, sourceEntries, guardSourceEntries, isLoopIndex } = valueUses(
+    fn,
+    definitions,
+    program,
+    boxedNumber,
+  );
   const typeofs = typeofComparisons(fn, useCounts);
   const intoCarrier = carrierEntry(builders, types, definitions);
   const expand = (instr: IrInstr): readonly IrInstr[] => {
@@ -617,7 +622,7 @@ export function legalizeDynamicValues(
         if (conversion) return conversion;
         const selector = symbol === undefined ? undefined : sourceRealmSelector(symbol, program.objects);
         if (selector !== undefined) return builders.selectorCall("js.object.intrinsic", [], selector, instr.result!);
-        if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(builders, instr);
+        if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(instr);
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
         const ctor = dispatched ? realmConstructorOf(instr.args[1]!, definitions) : undefined;
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args.slice(2));
@@ -660,7 +665,7 @@ export function legalizeDynamicValues(
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
     program.ownDataGroups
-      ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters, indexOf)
+      ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters, isLoopIndex)
       : run.flatMap(lower);
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, lowerRun);
