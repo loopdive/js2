@@ -43,7 +43,7 @@ import { asVal, irDynamic, irVal, type IrClosureSignature, type IrType, type IrV
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { realmIntrinsicRead } from "../bindings/identifier-read.js";
+import { type IdentifierRead, realmIntrinsicRead } from "../bindings/identifier-read.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
@@ -88,6 +88,8 @@ export interface FunctionObjectLoweringHost {
    * closures are function objects, a call through a value is the native dispatcher `js.closure.call:N`.
    */
   readonly createsFunctionObjects: () => boolean;
+  /** (#8349) The program holds the realm's BigInt family: a dynamic value may be a BigInt. */
+  readonly holdsBigInts: () => boolean;
   /** (#7354 O1) The identifier reads the unchanged global built-in of its name (`builtin-global-binding.ts`). */
   readonly isPristineGlobal: (identifier: ts.Identifier) => boolean;
   /** (#7350) The member rule (`foldsBuiltinMember`): a fold of `X.k`, the identifier being `X`, reads the built-in. */
@@ -252,8 +254,20 @@ export function emitFunctionObjectInit(
   if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
   const ownsCaller = isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver);
   const identity = asciiPrefixMethodIdentity(fn);
+  const source =
+    !identity &&
+    (ts.isFunctionExpression(fn) ||
+      ts.isArrowFunction(fn) ||
+      (ts.isFunctionDeclaration(fn) && fn.body && !fn.modifiers?.length)) &&
+    fn.pos >= 0 &&
+    (fn.flags & ts.NodeFlags.JavaScriptFile) !== 0
+      ? fn.getText()
+      : undefined;
+  const metadata = identity ?? source;
   builder.emitCall(
-    irIntrinsicFuncRef(identity ? "js.object.init-ascii-method" : "js.object.init-function"),
+    irIntrinsicFuncRef(
+      identity ? "js.object.init-ascii-method" : source ? "js.object.init-source-function" : "js.object.init-function",
+    ),
     [
       builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature)),
       builder.emitCoerceToExternref(emitFunctionName(builder, fn, name)),
@@ -263,7 +277,7 @@ export function emitFunctionObjectInit(
       ),
       builder.emitConst({ kind: "i32", value: constructorKindOf(fn) }, irVal({ kind: "i32" })),
       builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
-      ...(identity ? [builder.emitCoerceToExternref(builder.emitStringConst(identity))] : []),
+      ...(metadata ? [builder.emitCoerceToExternref(builder.emitStringConst(metadata))] : []),
     ],
     null,
   );
@@ -621,14 +635,15 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
 }
 
 /**
- * Whether a callee no scope binds is called through a property of the global object: a mutable Script property (it
- * outranks a source callee plan for its initializer), a global direct eval's `var` (#7363), or (#8004) a name nothing
- * binds that code may create there, but only where the program creates a function value: without one no dispatcher
- * calls it, and the call keeps its by-name refusal (from-ast `lowerCall`).
+ * Whether a callee is called through a value the global environment holds and no call plan knows: a mutable Script
+ * property (it outranks a source callee plan for its initializer); a global direct eval's `var` (#7363), (#8004) a
+ * name nothing binds that code may create there, or (#8403) the global `undefined` only where the program creates a
+ * function value: without one no dispatcher calls it, and the call keeps its by-name refusal (from-ast `lowerCall`).
  */
-export const callsGlobalObjectProperty = (name: ts.Identifier, resolver: IrFromAstResolver | undefined): boolean =>
-  resolver?.readsScriptVarProperty?.(name) === true ||
-  (resolver?.createsFunctionValues?.() === true && resolver.unboundGlobalName?.(name) === "global-object");
+export const callsGlobalValue = (read: IdentifierRead<unknown>, resolver: IrFromAstResolver | undefined): boolean =>
+  read.kind === "script-property" ||
+  ((read.kind === "global-object-property" || read.kind === "global-undefined") &&
+    resolver?.createsFunctionValues?.() === true);
 
 const REALM_CALLABLES: ReadonlySet<string> = new Set(
   NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) => (callable ? [id] : [])),
@@ -887,7 +902,7 @@ export function callNativeMemberWithValues(
   );
 }
 
-function nativeClosureWithValues(
+export function nativeClosureWithValues(
   builder: IrFunctionBuilder,
   callee: IrValueId,
   receiver: IrValueId,
