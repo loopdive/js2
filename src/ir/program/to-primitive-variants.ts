@@ -83,6 +83,8 @@ export const REGEXP_TO_STRING_HELPER = "__ir_regexp_to_string";
  * (`dynamic-json-stringify.ts`): a nested array or object re-enters it.
  */
 export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
+/** (#8628) {@link JSON_SERIALIZE_HELPER} with the holder, and the replacer and gap of the call. */
+export const JSON_FORMAT_HELPER = "__ir_json_format";
 /** (#8474) The helper symbol of a dynamic operator's shared algorithm, which a site calls where an operand is no Number. */
 export const sharedOperatorHelper = (helper: string): string => `${helper}_shared`;
 export const SHARED_ADDITION_HELPER = sharedOperatorHelper(IR_DYN_ADD_FN);
@@ -121,6 +123,10 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],
   [REGEXP_TO_STRING_HELPER, { name: "__regexp_to_string", parameters: VALUE }],
   [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"] }],
+  [
+    JSON_FORMAT_HELPER,
+    { name: "__json_format", parameters: ["value", "key", "stack", "holder", "replacer", "names", "gap", "indent"] },
+  ],
   [ARRAY_FROM_HELPER, { name: "__array_from", parameters: FROM }],
   [TYPED_ARRAY_FROM_HELPER, { name: "__typed_array_from", parameters: FROM }],
   [SUPER_BUILTIN_HELPER, { name: "__super_builtin", parameters: ["parent", "prototype", "args"] }],

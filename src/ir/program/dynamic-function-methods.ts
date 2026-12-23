@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7557, #7560) §20.2.3 Function.prototype's `call`, `apply` and `bind` and a bound function's [[Call]] (§10.4.1.1), as
+ * (#7557, #7560) §20.2.3 Function.prototype methods and a bound function's [[Call]] (§10.4.1.1), as
  * rungs of the realm's built-in caller (`dynamic-builtin-call.ts`), each only where the source spells the method's
- * name. Every one ends in Call(F, thisArg, list), which throws the dispatcher's TypeError for a value that is not
+ * name. Each forwarding method ends in Call(F, thisArg, list), which throws the dispatcher's TypeError for a value that is not
  * callable and hands a built-in or bound callee back to the caller. Each list (`call`'s arguments after `thisArg`,
  * `apply`'s, a bound function's) has a run-time length and goes through the dispatcher over an argument vector
  * (`js.closure.apply-arguments`). `apply`'s list is CreateListFromArrayLike (§7.3.19): the runtime's
@@ -26,6 +26,7 @@ import {
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
+import { functionSourceText } from "./dynamic-function-operations.js";
 import { byProxy, objectStatic, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
@@ -76,6 +77,12 @@ function whereCallable(b: ObjectStaticBuilders, call: BuiltinCall, then: Arm, re
   const notCallable: Arm = (r) =>
     typeErrorAnswer(b, call.instr, "Function.prototype method called on a value that is not a function", r);
   return [...callable.instrs, b.branch(callable.cond, then, notCallable, result, CARRIER)];
+}
+
+/** §20.2.3.5. Use the actual receiver even when the realm method was saved or borrowed: a proxy has no text of its own. */
+function functionToString(b: FunctionMethodBuilders, site: CallerCall, result: IrValueId): IrInstr[] {
+  const unknown: Arm = (r) => b.abort(site.instr, "Function.prototype.toString without source", r);
+  return whereCallable(b, site, functionSourceText(b, site.receiver, unknown), result);
 }
 
 /** §20.2.3.3 Function.prototype.call(thisArg, ...args): Call(`this`, thisArg, the vector's elements after it). */
@@ -347,7 +354,7 @@ function boundName(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId
  * The caller's rungs for Function.prototype's methods, in the order it tests them: the list loop's element read where
  * the source spells `apply` or may build another argument list through it (`argumentLists`: (#7979) Reflect.apply or
  * Reflect.construct, (#8347) a RegExp replace's function replacement); a bound function's [[Call]] where it spells
- * `bind`; then `call`, `apply` and `bind`, each
+ * `bind`; then `call`, `apply`, `bind` and `toString`, each
  * where it is spelled (a method call `f.call(…)` reaches the caller through the dispatcher's built-in arm, so no site
  * tests them).
  */
@@ -380,5 +387,6 @@ export function functionMethodRungs(program: LegalizationProgram): CallerRung[] 
     ...method("call", call),
     ...method("apply", apply),
     ...method("bind", bind),
+    ...method("toString", functionToString),
   ];
 }

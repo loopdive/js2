@@ -107,6 +107,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Function.prototype.apply%",
       "%Function.prototype.bind%",
       "%Function.prototype.call%",
+      "%Function.prototype.toString%",
       // (#8589) OrdinaryHasInstance, held where the program reads @@hasInstance
       "%Function.prototype[@@hasInstance]%",
       // (#7354 G1) the Error family: the constructors and Error.prototype.toString

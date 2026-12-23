@@ -27,8 +27,7 @@ const SLOW = 180_000;
 it.each([
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
   ["freezing Date.prototype with unmodelled symbol keys", "Object.freeze(Date.prototype);", "%Date.prototype%"],
-  ["ToString of a constructor", "var s = String(Number);", "%Number%"],
-  ["ToString of Array", "var s = String(Array);", "%Array%"],
+  ["ToPrimitive of a constructor, whose valueOf is read first", 'var s = "" + Array;', "%Array%"],
   ["a write to a fixed static", "Object.keys = function () { return []; };", "%Object%"],
   // The integrity walk needs every own key, Symbols included, and the attributes of each. (An extensible receiver
   // answers isFrozen and isSealed false before any walk.)

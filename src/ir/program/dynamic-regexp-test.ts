@@ -178,8 +178,8 @@ export function unlessSubclassMade(
   then: Arm,
   resultType: IrType = CARRIER,
 ): Arm {
-  const { builtinHeritages, setsPrototypeOf } = b.program.objects;
-  const subclassed = [...(builtinHeritages ?? [])].some(({ family }) => family === "regexp");
+  const { newTargetConstructors, setsPrototypeOf } = b.program.objects;
+  const subclassed = [...(newTargetConstructors ?? [])].some(({ family }) => family === "regexp");
   if (!subclassed && !setsPrototypeOf) return then;
   return (r) => {
     const prototype = b.fresh();

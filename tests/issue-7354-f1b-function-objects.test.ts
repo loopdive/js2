@@ -5,13 +5,7 @@
 // and the harness's module-init statements against stand-in declarations. Each accepted program runs twice: with
 // node's answer (returns) and with a wrong one (throws); a refusal is asserted by its exact text.
 import { describe, expect, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  runnerOptions,
-  runPrepared,
-  throwsAsNode,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, runPrepared, throwsAsNode } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
@@ -76,20 +70,6 @@ describe("#7354 F1b — function objects", () => {
   it(
     "throws a TypeError for a strict write of a function's read-only length",
     () => throwsAsNode('"use strict"; function a() {} a.length = 5;'),
-    SLOW,
-  );
-
-  it.each([
-    [
-      "a Function.prototype key the realm does not hold",
-      "function a() {} var c = a.toString;",
-      "member read 'toString' of a function needs Function.prototype's properties",
-    ],
-  ])(
-    "ends a read of %s off a function at the run-time abort by name",
-    async (_label, source, reason) => {
-      await abortsAtRunTime(source, runnerOptions(), reason);
-    },
     SLOW,
   );
 
