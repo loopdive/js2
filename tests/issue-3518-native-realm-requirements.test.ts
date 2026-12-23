@@ -122,6 +122,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
       "%String.fromCharCode%",
+      "%String.fromCodePoint%",
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
       "%String.prototype.concat%",
@@ -186,13 +187,19 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8512) Array.prototype.at, shift and unshift
       "%Array.prototype.at%",
       "%Array.prototype.concat%",
+      "%Array.prototype.copyWithin%",
       // (#8114) entries, keys and values create an array iterator
       "%Array.prototype.entries%",
       "%Array.prototype.every%",
+      "%Array.prototype.fill%",
       "%Array.prototype.filter%",
       // (#8100) Array.prototype.find, findIndex, lastIndexOf, map, reduce, reduceRight and some
       "%Array.prototype.find%",
       "%Array.prototype.findIndex%",
+      "%Array.prototype.findLast%",
+      "%Array.prototype.findLastIndex%",
+      "%Array.prototype.flat%",
+      "%Array.prototype.flatMap%",
       "%Array.prototype.forEach%",
       // (#8122) Array.prototype.includes
       "%Array.prototype.includes%",
@@ -214,8 +221,12 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.sort%",
       "%Array.prototype.splice%",
       "%Array.prototype.toLocaleString%",
+      "%Array.prototype.toReversed%",
+      "%Array.prototype.toSorted%",
+      "%Array.prototype.toSpliced%",
       "%Array.prototype.unshift%",
       "%Array.prototype.values%",
+      "%Array.prototype.with%",
       "%Date%",
       "%Date.UTC%",
       "%Date.prototype.getTime%",

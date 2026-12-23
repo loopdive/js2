@@ -9,7 +9,7 @@ import {
 } from "../../shared/contracts/keyed-collections.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
-import { MATH_METHOD_LENGTHS, MATH_SUM_PRECISE, REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
+import { MATH_METHOD_LENGTHS, MATH_METHODS_CALLED_AS_VALUES } from "../../shared/contracts/math-methods.js";
 import {
   NATIVE_PROMISE_METHODS,
   NATIVE_PROMISE_STATICS,
@@ -295,6 +295,16 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "unshift",
   "at",
   "splice",
+  "flat",
+  "flatMap",
+  "findLast",
+  "findLastIndex",
+  "toReversed",
+  "toSorted",
+  "toSpliced",
+  "with",
+  "fill",
+  "copyWithin",
   ...ITERATION_KINDS,
 ] as const;
 export const REGEXP_ID = "%RegExp%";
@@ -595,7 +605,7 @@ const MATH: PlainObject = {
   methods: Object.entries(MATH_METHOD_LENGTHS).map(
     ([name, length]): Method => [name, length, mathRequires[name] ?? ["ToNumber"]],
   ),
-  nativeMethods: [...REALM_MATH_ALGORITHMS, MATH_SUM_PRECISE],
+  nativeMethods: MATH_METHODS_CALLED_AS_VALUES,
   tagged: true,
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,

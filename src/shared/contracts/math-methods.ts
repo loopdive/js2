@@ -69,6 +69,9 @@ export const REALM_MATH_ALGORITHMS: readonly RealmMathAlgorithm[] = [...EXACT_MA
 /** (#8359) §21.3.2.34: the one Math function whose argument is an iterable, not Numbers. */
 export const MATH_SUM_PRECISE = "sumPrecise";
 
+/** The Math functions a call through their function value runs. */
+export const MATH_METHODS_CALLED_AS_VALUES = [...REALM_MATH_ALGORITHMS, MATH_SUM_PRECISE] as const;
+
 /** ECMAScript Math function lengths (§21.3.2), including methods without a numeric intrinsic. */
 export const MATH_METHOD_LENGTHS: Readonly<Record<string, number>> = Object.freeze({
   ...Object.fromEntries(Object.entries(NUMERIC_MATH_METHODS).map(([name, plan]) => [name, plan.arity])),
