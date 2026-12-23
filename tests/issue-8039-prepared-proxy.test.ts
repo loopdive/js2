@@ -94,10 +94,11 @@ it(
   "refuses unsupported object operations but forwards calls to callable targets",
   async () => {
     await abortsAtRunTime(`var k = Object.freeze(new Proxy({}, {}));`, runnerOptions(), "call of a Proxy");
-    await abortsAtRunTime(
-      `var p = new Proxy({}, {}); p.a = 1;`,
+    // (#8559) A [[Set]] without a set trap is OrdinarySet with the proxy as its Receiver.
+    await agreesWithNode(
+      `var t = {}; var p = new Proxy(t, {}); p.a = 1; var out = p.a + ":" + t.a;`,
+      true,
       runnerOptions(),
-      "a Proxy's [[Set]] without a set trap",
     );
     await agreesWithNode(
       `var p = new Proxy(function () {return 6;}, {}); var out = typeof p + ":" + p();`,
