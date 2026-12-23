@@ -484,7 +484,9 @@ export function conversionBuilders(
     const unknownText: Arm = (r) => builders.abort(instr, SOURCE_TEXT[hint === "number" ? "default" : hint], r);
     // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
     const sourceText: Arm = (r) =>
-      hint === "number" ? boxedNaN(instr, r) : functionSourceText({ fresh, branch, text }, value, unknownText)(r);
+      hint === "number"
+        ? boxedNaN(instr, r)
+        : functionSourceText({ fresh, branch, text, program }, value, unknownText)(r);
     const b = {
       carrier: CARRIER,
       fresh,
