@@ -20,7 +20,7 @@ import {
 import type { NativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
 import type { NativeStringValueReservationInput } from "./native-string-values.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
-import { nativeAsyncCallableValueTypes } from "../../../ir/runtime/native-async-callables.js";
+import { preparedValueTypes } from "../../../ir/program/prepared-value-types.js";
 import { preparedIrCallableSignature } from "../../../ir/program/abi-signatures.js";
 import {
   preparedIrRuntimeAbiAnchor,
@@ -152,17 +152,12 @@ export function nativeCallAbiBindings(
   const anchor = preparedIrRuntimeAbiAnchor(demands.program.inventory);
   const bindings = new Map<string, NativeCallAbiBinding>();
   const entries = new Map(demands.program.abi.entries.map((row) => [row.plan.id, row]));
-  const ownerTypes = new Map<IrUnitId, ReturnType<typeof nativeAsyncCallableValueTypes>>();
+  const ownerTypes = new Map(demands.projection.prepared.functions.map((fn) => [fn.unitId, preparedValueTypes(fn)]));
   for (const use of uses) {
     const call = demands.occurrences[use.occurrence]!.instruction;
     if (call.kind !== "call") throw new Error(`${label}: lost selected call`);
-    let types = ownerTypes.get(use.ownerUnitId);
-    if (!types) {
-      const fn = demands.projection.prepared.functions.find((row) => row.unitId === use.ownerUnitId);
-      if (!fn) throw new Error(`${label}: selected call has no physical owner`);
-      types = nativeAsyncCallableValueTypes(fn);
-      ownerTypes.set(use.ownerUnitId, types);
-    }
+    const types = ownerTypes.get(use.ownerUnitId);
+    if (!types) throw new Error(`${label}: selected call has no physical owner`);
     const signature = preparedIrCallableSignature(
       call.args.map((id) => types.get(id)!),
       call.resultType ? [call.resultType] : [],
@@ -219,7 +214,7 @@ export function planNativeSourceObjectSetup(
   readonly setup: NativeSourceObjectPhysicalSetup | undefined;
   readonly gaps: readonly { readonly detail: string; readonly unitId: IrUnitId }[];
 } {
-  const uses = realm?.description.objectUses ?? [];
+  const uses = realm?.access.uses ?? [];
   if (!realm || uses.length === 0) return { setup: undefined, gaps: [] };
   const gaps: { detail: string; unitId: IrUnitId }[] = [];
   const served = uses.flatMap((use) => {

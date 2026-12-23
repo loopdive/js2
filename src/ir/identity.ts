@@ -161,10 +161,15 @@ export interface BuildIrUnitInventoryOptions {
   /** Optional checker used to resolve module edges before the syntactic fallback. */
   readonly checker?: ts.TypeChecker;
   /**
-   * Every constructor and method of a class directly inside a unit is a terminal unit, whatever the class's shape:
-   * the function-object lane's class value lowers each member from its own declaration (`class-values.ts`).
+   * (#8329) No member of a nested class is a terminal unit: the function-object lane's class value lowers each as a
+   * closure of the code that evaluates the class (`class-values.ts`).
    */
-  readonly nestedClassMemberUnits?: boolean;
+  readonly nestedClassMemberClosures?: boolean;
+  /**
+   * (#8710) The directory the source keys are under. It keeps the identities of a separately compiled library apart
+   * from those of a program with a file of the same name.
+   */
+  readonly sourceKeyRoot?: string;
   /** Pre-transform ordinal anchors for same-span retained source units. */
   readonly canonicalUnitOrdinalAt?: (
     sourceFile: ts.SourceFile,
@@ -270,19 +275,9 @@ function pathParts(fileName: string): string[] {
 }
 
 function commonDirectoryLength(fileNames: readonly string[]): number {
-  if (fileNames.length === 0) return 0;
-  const directories = fileNames.map((name) => pathParts(name).slice(0, -1));
-  let length = directories[0]!.length;
-  for (const directory of directories.slice(1)) {
-    length = Math.min(length, directory.length);
-    for (let i = 0; i < length; i++) {
-      if (directories[0]![i] !== directory[i]) {
-        length = i;
-        break;
-      }
-    }
-  }
-  return length;
+  const [first = [], ...rest] = fileNames.map((name) => pathParts(name).slice(0, -1));
+  const differs = first.findIndex((part, index) => rest.some((directory) => directory[index] !== part));
+  return differs < 0 ? first.length : differs;
 }
 
 function minimalUniquePathSuffix(fileName: string, peers: readonly string[]): string {
@@ -316,7 +311,7 @@ function sourceKind(sourceFile: ts.SourceFile, entry: ts.SourceFile | string | u
 
 function sourceKeys(
   sourceFiles: readonly ts.SourceFile[],
-  entry: ts.SourceFile | string | undefined,
+  { entrySource: entry, sourceKeyRoot }: BuildIrUnitInventoryOptions,
 ): { sourceFile: ts.SourceFile; kind: IrSourceKind; sourceKey: string }[] {
   const classified = sourceFiles.map((sourceFile) => ({ sourceFile, kind: sourceKind(sourceFile, entry) }));
   const projectNames = classified
@@ -332,7 +327,7 @@ function sourceKeys(
         : isSyntheticFileName(sourceFile.fileName)
           ? normalizePathKey(sourceFile.fileName)
           : parts.slice(commonLength).join("/") || parts.at(-1) || normalizePathKey(sourceFile.fileName);
-    return { sourceFile, kind, sourceKey };
+    return { sourceFile, kind, sourceKey: sourceKeyRoot ? `${sourceKeyRoot}/${sourceKey}` : sourceKey };
   });
   const byKey = new Map<string, string>();
   for (const { sourceFile, sourceKey } of keyed) {
@@ -480,6 +475,17 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
 
 function hasStaticModifier(node: ts.Node): boolean {
   return (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Static) !== 0;
+}
+
+/** The unit kind of a class member with code: `static constructor() {}` is a static method named so (§15.7). */
+function classMemberUnitKind(
+  member: ts.ConstructorDeclaration | ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration,
+): IrUnitKind {
+  const placement = hasStaticModifier(member) ? "static" : "instance";
+  if (ts.isConstructorDeclaration(member)) return placement === "static" ? "class-static-method" : "class-constructor";
+  if (ts.isGetAccessorDeclaration(member)) return `class-${placement}-getter`;
+  if (ts.isSetAccessorDeclaration(member)) return `class-${placement}-setter`;
+  return `class-${placement}-method`;
 }
 
 /**
@@ -1024,15 +1030,6 @@ class SourceInventoryBuilder {
     return record;
   }
 
-  private classMemberKind(
-    member: ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration,
-  ): IrUnitKind {
-    const placement = hasStaticModifier(member) ? "static" : "instance";
-    if (ts.isGetAccessorDeclaration(member)) return `class-${placement}-getter`;
-    if (ts.isSetAccessorDeclaration(member)) return `class-${placement}-setter`;
-    return `class-${placement}-method`;
-  }
-
   private processClass(
     node: ts.ClassDeclaration | ts.ClassExpression,
     lexicalOwnerId: IrLexicalOwnerId | null,
@@ -1059,8 +1056,7 @@ class SourceInventoryBuilder {
     const liftMethods = liftClassMethods(
       node,
       directNestedClass,
-      inheritedTerminalOwnerId !== null,
-      this.options.nestedClassMemberUnits,
+      this.options.nestedClassMemberClosures,
       fieldCallInventoryCandidate,
     );
     const fieldCallTerminalMembers: IrNestedClassFieldCallTerminalCandidate[] = [];
@@ -1149,16 +1145,16 @@ class SourceInventoryBuilder {
       // ("no consistent exact class-implicit-constructor inventory owner").
       const staticCtorMethod = isStatic && ts.isConstructorDeclaration(functionalMember);
       if (ts.isConstructorDeclaration(functionalMember) && !staticCtorMethod) hasExecutableConstructor = true;
-      const promoteNestedMember = promoteClassMember(functionalMember, directNestedClass, liftMethods);
+      const promoteNestedMember = promoteClassMember(
+        functionalMember,
+        directNestedClass && !this.options.nestedClassMemberClosures,
+        liftMethods,
+      );
 
       const unit =
         topLevelDeclaration || promoteNestedMember
           ? this.addTerminalUnit(
-              ts.isConstructorDeclaration(functionalMember)
-                ? staticCtorMethod
-                  ? "class-static-method"
-                  : "class-constructor"
-                : this.classMemberKind(functionalMember),
+              classMemberUnitKind(functionalMember),
               classRecord.id,
               member,
               promoteNestedMember
@@ -1172,11 +1168,7 @@ class SourceInventoryBuilder {
               promoteNestedMember ? (inheritedTerminalOwnerId ?? undefined) : undefined,
             )
           : this.addSupportUnit(
-              ts.isConstructorDeclaration(functionalMember)
-                ? staticCtorMethod
-                  ? "class-static-method"
-                  : "class-constructor"
-                : this.classMemberKind(functionalMember),
+              classMemberUnitKind(functionalMember),
               classRecord.id,
               inheritedTerminalOwnerId,
               member,
@@ -1389,7 +1381,7 @@ export function buildIrUnitInventory(
   sourceFiles: readonly ts.SourceFile[],
   options: BuildIrUnitInventoryOptions = {},
 ): IrUnitInventory {
-  const keyed = orderSourceKeys(sourceKeys(sourceFiles, options.entrySource), options);
+  const keyed = orderSourceKeys(sourceKeys(sourceFiles, options), options);
   const sources: IrSourceRecord[] = keyed.map(({ sourceFile, kind, sourceKey }, order) =>
     Object.freeze({
       id: createIrSourceId({ kind, order, sourceKey }),

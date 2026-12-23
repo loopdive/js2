@@ -90,6 +90,11 @@ export interface PreparedIrProgram {
   readonly allocations: AllocRegistrySnapshot;
   readonly runtimeSupport?: IrRuntimeSupport;
   readonly sourceMap?: IrPreparedSourceMap;
+  /**
+   * (#8710) The program holds all of the runtime, whatever its own text uses: it is a library other programs start
+   * from, or starts from one. Each plan answers for it from its own closed list.
+   */
+  readonly wholeRuntime?: true;
   readonly runtime: readonly PreparedIrProgramRuntimeProjection[];
   readonly reconciliation: "complete";
   readonly sealed: true;

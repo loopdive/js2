@@ -42,19 +42,28 @@ export function reservePreparedFrameLayout<K extends IrAsyncPlan["kind"]>(
     throw new Error(`prepared async resources: ${detail}`);
   };
   if (entry.key !== plan.primary.bindingId) fail("foreign primary slot");
-  const frame = transaction.reserveType(plan.frame.entry.id, {
-    kind: "struct",
-    name: plan.frame.entry.displayName,
-    fields: plan.frame.fields.map((field) => ({ ...field })),
-  });
+  const frame = transaction.reserveType(
+    plan.frame.entry.id,
+    {
+      kind: "struct",
+      name: plan.frame.entry.displayName,
+      fields: plan.frame.fields.map((field) => ({ ...field })),
+    },
+    "program",
+  );
   const value = (type: PreparedAsyncFrameSignatureType) => frameValType(type, frame, plan.frame.entry.id);
   const auxiliaries: Record<string, FunctionReservation> = {};
   for (const { key } of FRAME_AUXILIARIES[kind]) {
     const row = plan.auxiliaries[key as FrameAuxiliaryKey<K>];
-    auxiliaries[key] = transaction.reserveFunction(row.bindingId, row.entry.displayName, {
-      params: row.params.map(value),
-      results: row.results.map(value),
-    });
+    auxiliaries[key] = transaction.reserveFunction(
+      row.bindingId,
+      row.entry.displayName,
+      {
+        params: row.params.map(value),
+        results: row.results.map(value),
+      },
+      "program",
+    );
   }
   return Object.freeze({ frame, entry, ...auxiliaries }) as PreparedFrameReservations<K>;
 }

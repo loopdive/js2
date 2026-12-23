@@ -120,7 +120,7 @@ export function ownTypedIrProgramInput(input: TypedIrProgramInput): {
 
 export function ownTypedIrProgramOptions(options: TypedIrProgramOptions): TypedIrProgramOptions {
   const captured = copyIrPreparationData(options);
-  fields(captured, ["policy", "runtimePolicies", "controls"]);
+  fields(captured, ["policy", "runtimePolicies", "controls"], ["wholeRuntime"]);
   const controls = captured.controls;
   fields(controls, ["gvnMode", "ownership", "escape", "verifyIntermediateAllocations", "verifyDominanceNaive"]);
   if (

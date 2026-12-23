@@ -1,0 +1,9 @@
+[
+  { "prefix": "parallel/test-cluster-", "reason": "cluster: needs forked worker processes" },
+  { "prefix": "parallel/test-worker-", "reason": "worker_threads: needs threads with their own heap" },
+  { "prefix": "parallel/test-worker.", "reason": "worker_threads: needs threads with their own heap" },
+  { "prefix": "parallel/test-inspector-", "reason": "inspector: tests V8's debugging protocol" },
+  { "prefix": "parallel/test-inspector.", "reason": "inspector: tests V8's debugging protocol" },
+  { "prefix": "parallel/test-debugger-", "reason": "inspector: tests the client of V8's debugging protocol" },
+  { "prefix": "parallel/test-process-dlopen-", "reason": "native addons: loads a compiled .node file" }
+]

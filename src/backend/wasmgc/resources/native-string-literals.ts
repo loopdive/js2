@@ -140,6 +140,7 @@ export function declareNativeStringLiteralResources(
       add({
         key: `${requirements.key}:${selected.key}`,
         role: ["literal-global", selected.key],
+        owner: "program",
         space: "global",
         name: `__strlit_${globals.length}`,
         valueType: { kind: "ref", typeKey: selected.encoding === "utf8" ? keys.utf8 : keys.flat },
@@ -151,6 +152,7 @@ export function declareNativeStringLiteralResources(
       add({
         key: `${requirements.key}:${selected.key}`,
         role: ["literal-materializer", selected.key],
+        owner: "program",
         space: "function",
         name: `__strlit_materialize_${functions.length}`,
         signature: { params: [], results: [{ kind: "ref", typeKey: keys.any }] },
@@ -160,6 +162,7 @@ export function declareNativeStringLiteralResources(
       add({
         key: `${requirements.key}:${flatKey}`,
         role: ["literal-flat", selected.key],
+        owner: "program",
         space: "global",
         name: `__strlit_flat_${functions.length}`,
         valueType: { kind: "ref_null", typeKey: keys.flat },

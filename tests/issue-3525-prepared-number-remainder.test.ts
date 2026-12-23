@@ -89,7 +89,7 @@ function execute(source: PreparedIrProgram, backend: (typeof BACKENDS)[number]) 
   for (const row of plan.f64Leaves) {
     const binding = emittedProgramBindingIndex(emitted, row.entry.id);
     expect(binding?.space).toBe("function");
-    expect(receipts).toContainEqual({ key: row.entry.id, index: binding?.index });
+    expect(receipts).toContainEqual({ key: row.entry.structuralReferenceKey, index: binding?.index });
     expect(emitted.module.functions[binding!.index]?.name).toBe(row.symbol);
   }
   const bytes = emitBinary(emitted.module);
@@ -150,7 +150,7 @@ export function combine(left: number, right: number): number { return __fmod(lef
       const source = program();
       execute(source, backend);
       const token = accepted(source, backend);
-      const key = acceptedPhysicalSetupPlan(token).f64Leaves[0]!.entry.id;
+      const key = acceptedPhysicalSetupPlan(token).f64Leaves[0]!.entry.structuralReferenceKey;
       const original = PhysicalModuleReservations.prototype.fillFunction;
       let suppressed = 0;
       const fill = vi.spyOn(PhysicalModuleReservations.prototype, "fillFunction").mockImplementation(function (

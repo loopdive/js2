@@ -251,15 +251,8 @@ export function planNativeVectorResources(
       "native vector resources: selected projection does not belong to the requested program/backend/target",
     );
   }
-  const entry = program.inventory.sources.find((source) => source.kind === "entry");
-  if (!entry) {
-    throw new PreparedIrProgramInvariantError(
-      "invalid-prepared-data",
-      "native vector resources: missing entry-source anchor",
-    );
-  }
   return deriveNativeVectorResourcePlan({
-    anchor: entry.id,
+    wholeRuntime: program.wholeRuntime === true,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,

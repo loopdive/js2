@@ -37,7 +37,7 @@ export function physicalType(module: PhysicalModuleStorage, index: number): Excl
   return type.kind === "sub" ? type.type : type;
 }
 
-function physicalFunctionType(module: PhysicalModuleStorage, index: number): FuncTypeDef {
+export function physicalFunctionType(module: PhysicalModuleStorage, index: number): FuncTypeDef {
   const type = physicalType(module, index);
   if (type.kind !== "func") fail(`type ${index} is not a function signature`);
   return type;

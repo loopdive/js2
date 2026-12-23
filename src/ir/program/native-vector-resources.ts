@@ -20,7 +20,6 @@ import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js
 
 export type NativeVectorElement = "f64" | "externref";
 export interface NativeVectorResourcePlan {
-  readonly anchor: string;
   readonly layouts: readonly NativeVectorElement[];
   /** Complete semantic owner population, including owners with no vector calls. */
   readonly demands: readonly IrVectorCallableDemand[];
@@ -37,7 +36,7 @@ function fail(detail: string): never {
 }
 
 export interface NativeVectorResourceInput {
-  readonly anchor: string;
+  readonly wholeRuntime: boolean;
   readonly functions: readonly IrFunction[];
   readonly abiEntries: readonly PreparedIrAbiEntry[];
   readonly policy: RuntimeManifestPolicy;
@@ -48,7 +47,6 @@ export interface NativeVectorResourceInput {
 
 /** Pure bounded discovery, not program authentication or an emission acceptance capability. */
 export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput): NativeVectorResourcePlan {
-  if (!input.anchor) fail("missing entry-source anchor");
   const demands = collectVectorCallableDemands(input.functions);
   const layouts = new Set<NativeVectorElement>();
   const supported = input.backend === "wasmgc" && input.target === "standalone";
@@ -118,8 +116,7 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
     layouts.add("externref");
   }
   return freezePreparedIrValue({
-    anchor: input.anchor,
-    layouts: (["f64", "externref"] as const).filter((element) => layouts.has(element)),
+    layouts: (["f64", "externref"] as const).filter((element) => input.wholeRuntime || layouts.has(element)),
     demands,
     ...(helper ? { helper } : {}),
     exceptionRequired: helper !== undefined,
