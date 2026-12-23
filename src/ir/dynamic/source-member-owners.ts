@@ -38,10 +38,10 @@ export const mayReadRootOf =
 
 /** Whether every value of `receiver`'s type has the member `name` names before Object.prototype. */
 function hasOwnMember(checker: ts.TypeChecker, receiver: ts.Expression, name: ts.Node): boolean {
-  // The lib's Error interfaces leave out Error.prototype.toString.
+  // The lib's interfaces leave out the `toString` of an error and of a RegExp.
   const type = checker.getTypeAtLocation(receiver).getSymbol();
-  if (name.getText() === "toString" && realmConstructorId(type?.name ?? "")?.family === "error")
-    return type!.declarations!.every(isLibDeclaration);
+  const family = type?.declarations?.every(isLibDeclaration) ? realmConstructorId(type.name)?.family : undefined;
+  if (name.getText() === "toString" && (family === "error" || family === "regexp")) return true;
   const member = checker.getSymbolAtLocation(name);
   if (member?.declarations === undefined || (member.flags & ts.SymbolFlags.Optional) !== 0) return false;
   // An assignment (`o.m = f`, `F.prototype.m = f`) declares a member too, and may not have run.

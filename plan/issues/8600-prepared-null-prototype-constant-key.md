@@ -44,7 +44,7 @@ Measured on main `dfa39cd247`, 2026-12-23. `Object.prototype` was held only wher
 **Structure.** One question decides it: is the name a conversion method of Object.prototype (`objectPrototypeConversion`: `toString`, `valueOf`,
 `toLocaleString`)?
 
-- `src/ir/objects/source-plain-objects.ts`: a member read of such a name (`readsConversion`), or an `in` test of one, holds the `object` family. A write
+- `src/ir/objects/source-plain-objects.ts`: a member read of such a name (`readsConversion`), a pattern's element (`takesConversion`), or an `in` test of one, holds the `object` family. A write
   that reads no old value does not (`isStoreOnlyTarget`); a `delete` of the name does, since it uncovers the method.
 - `src/ir/dynamic/source-member-owners.ts` (new, with `declaresMemberOf` out of the long contracts file): `mayReadRootOf`. A read may reach the root unless
   two things are proved: the receiver's value has its checked type (`holdsItsType`), and that type always has another member of the name
@@ -69,7 +69,8 @@ Measured on main `dfa39cd247`, 2026-12-23. `Object.prototype` was held only wher
 
 ## Limits
 
-- A key known only at run time ends by name: `const k = "toString"; ({})[k]()`, and an own method uncovered by `delete o[k]` or `Reflect.deleteProperty`.
+- A name that no member access or pattern spells ends by name: `const k = "toString"; ({})[k]()`, `Reflect.get({}, "toString")`, and an own method
+  uncovered by `delete o[k]` or `Reflect.deleteProperty`. So does the method of a class whose constructor returns another object.
 - Where a guard narrowed a parameter and a call changes it after the guard, the call of the method ends by name.
 - `"toString" in f` for a function `f` ends by name once Object.prototype's is deleted: Function.prototype's own is not held.
 - `x.toString()` where `x` is a number, a string or a boolean at run time ends by name as before, unless the program holds the wrapper's prototype.

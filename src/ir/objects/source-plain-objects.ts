@@ -76,7 +76,7 @@ import {
   STRING_FROM_CHAR_CODE,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
-import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
+import { copiesDataProperties, isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
@@ -99,10 +99,11 @@ const spellsErrorStack = (node: ts.Identifier | ts.StringLiteralLike): boolean =
     (isNonReferenceName(node) && !ts.isVariableDeclaration(node.parent)) ||
     ts.findAncestor(node, ts.isWithStatement) !== undefined);
 
-/** A direct member call or definition does not take the method as a value. */
+/** A direct member call or definition does not take the method as a value; an assignment pattern's element does. */
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   const access = node.parent;
-  if (ts.isPropertyAssignment(access) || ts.isMethodDeclaration(access)) return access.name === node;
+  if (ts.isPropertyAssignment(access) || ts.isMethodDeclaration(access))
+    return access.name === node && !isAssignmentPatternPart(access.parent);
   if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
   const site = access.parent;
   return (
@@ -261,6 +262,21 @@ function readsConversion(
 ): boolean {
   if (objectPrototypeConversion(name.text) === undefined || isStoreOnlyTarget(access)) return false;
   return ts.isDeleteExpression(outermostParenthesized(access).parent) || mayReadRoot(name);
+}
+
+/** (#8600) Whether `node` is an element of an object pattern that takes a conversion method off its value. */
+function takesConversion(node: ts.Node): boolean {
+  let key: ts.Node | undefined;
+  if (ts.isBindingElement(node)) {
+    if (ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) key = node.propertyName ?? node.name;
+  } else if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
+    if (isAssignmentPatternPart(node.parent)) key = node.name;
+  }
+  return (
+    key !== undefined &&
+    (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) &&
+    objectPrototypeConversion(key.text) !== undefined
+  );
 }
 
 /** The key `access` names: its property name, or its string literal element key. */
@@ -555,6 +571,7 @@ export function programObjects(
       topLevelThis(node) === "script" ||
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
+    if (takesConversion(node)) realmFamilies.add("object");
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
     const memberKey = memberRead && memberKeyOf(memberRead);
     if (memberRead !== undefined && memberKey !== undefined) {

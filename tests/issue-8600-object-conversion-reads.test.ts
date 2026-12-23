@@ -63,6 +63,11 @@ if (typeof m === "symbol") { change(); out = m.toString(); }`,
       `var { toString: a } = {}, b; ({ valueOf: b } = {}); var out = typeof a + typeof b;`,
     ],
     [
+      "the method taken by nested patterns, a for-of head and with a default",
+      `var a, b, c, d; ({ x: { valueOf: a } } = { x: {} }); [{ toString: b }] = [{}]; for ({ valueOf: c } of [{}]) ;
+({ "toString": d = 5 } = {}); var out = typeof a + typeof b + typeof c + typeof d;`,
+    ],
+    [
       "a method deleted from in front of it",
       `var o = { toString() { return "z"; } }; delete (o.toString); delete Number.prototype.toString;
 var out = o.toString() + new Number(1).toString();`,
@@ -84,6 +89,9 @@ it.each([
   ["an optional own method", "export const o: { toString?(): string } = {}; export const v = o.toString;", true],
   ["a class's own method", 'class A { toString() { return "A"; } } export const v = new A().toString();', false],
   ["an error's method", 'export const e = new TypeError("a"); export const v = e.toString();', false],
+  ["a RegExp's method", 'export const v = new RegExp("a").toString();', false],
+  ["a pattern's element", "const { valueOf: v } = {} as any; export { v };", true],
+  ["a literal's own key", "export const o = { valueOf: 5 };", false],
   ["an error's other method", 'export const v = new Error("a").valueOf();', true],
 ])("holds Object.prototype for %s: %s", (_name, source, held) => expect(holdsObject(source)).toBe(held), SLOW);
 
@@ -96,7 +104,7 @@ it(
       `function f(m) { function change() { m = { a: 1 }; } if (typeof m === "symbol") { change(); return m.toString(); } }
 var out = f(Symbol("s"));`,
       runnerOptions(),
-      "call through a value of a built-in the realm cannot call",
+      "member read 'toString' of an object without it: Object.prototype's own, which the realm lacks",
       freshRealmOut,
     ),
   SLOW,
