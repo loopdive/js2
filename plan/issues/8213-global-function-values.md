@@ -38,7 +38,9 @@ isNaN need distinct function identities, lengths and names.
 - `realm/global-function-values.ts` names the functions whose property the realm
   leaves out: a script declares the name, or a direct call of it stands beside
   code that may write or delete the property. Access of such a key aborts by
-  name. The startup plan carries the names (2026-12-23).
+  name. The startup plan carries the names, and the global object's row leaves
+  them out by name, since `Number.parseInt` may hold the same function
+  (2026-12-23).
 
 ## Validation
 

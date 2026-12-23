@@ -153,6 +153,11 @@ export interface NativeRealmDescription {
   readonly completeRows?: readonly string[];
   /** (#8718) The held global object's own keys at the start. */
   readonly globalKeys?: GlobalObjectKeys;
+  /**
+   * (#8213) The global functions whose property the held global object lacks, by name: the realm may hold the function
+   * itself for another owner (`Number.parseInt`).
+   */
+  readonly unseededGlobalFunctions?: readonly string[];
   readonly unavailable: readonly { readonly id: string; readonly role: string }[];
   readonly completionScope: "native-realm-bootstrap";
 }
@@ -915,11 +920,16 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
 }
 const usesSelector = (uses: readonly Use[], selector: number): boolean =>
   uses.some((use) => selectorOf(use) === selector);
+const withoutUnseededFunctions = (row: NativeRealmIntrinsic, unseeded: readonly string[] = []): NativeRealmIntrinsic =>
+  unseeded.length
+    ? { ...row, properties: row.properties.filter(({ key }) => key.kind !== "string" || !unseeded.includes(key.value)) }
+    : row;
 /** The catalog rows the realm `description` holds, each as far as a realm models it, or (#8547) complete. */
 const heldRows = (description: NativeRealmDescription): readonly NativeRealmIntrinsic[] =>
   description.catalog.intrinsics.flatMap((row) => {
     if (row.heldWith !== undefined && !description.intrinsics.includes(row.heldWith)) return [];
     if (description.completeRows?.includes(row.id)) return [completeRow(row.id)!];
+    if (row.id === GLOBAL_OBJECT_ID) return [withoutUnseededFunctions(row, description.unseededGlobalFunctions)];
     return [withErrorStack(modelledRow(row), (id) => description.intrinsics.includes(id))];
   });
 /**
@@ -1034,10 +1044,8 @@ function globalObjectKeys(
   if (stored.length || readsUnstored || bindingKeys.length) held.add(GLOBAL_OBJECT_ID);
   if (!held.has(GLOBAL_OBJECT_ID)) return undefined;
   // An access of one global function's key seeds all of them, so that each is there for a key known at run time only.
-  if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey))) {
-    const unseeded = new Set(startup.flatMap((plan) => plan.unseededGlobalFunctions ?? []));
-    for (const [name, id] of GLOBAL_FUNCTION_IDS) if (!unseeded.has(name)) held.add(id);
-  }
+  if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
+    for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
   return readsUnstored || uses.some(({ feature }) => feature === "js.object.for-in-keys")
     ? { declared, realm: STANDALONE_GLOBAL_NAMES }
     : { declared: stored };
@@ -1067,6 +1075,7 @@ function calculate(
   ]);
   const completeRows = reachCompleteRows(access.uses, held);
   const globalKeys = globalObjectKeys(program.startup, access.uses, held);
+  const unseeded = globalKeys ? program.startup.flatMap((plan) => plan.unseededGlobalFunctions ?? []) : [];
   if (!selectedSource && !access.uses.length && !numbers && !globalKeys && !ownsGenerator(program)) return undefined;
   return {
     key: "native-realm",
@@ -1081,6 +1090,7 @@ function calculate(
     restrictedFunctionAccessors:
       access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
     ...(globalKeys ? { globalKeys } : {}),
+    ...(unseeded.length ? { unseededGlobalFunctions: [...new Set(unseeded)] } : {}),
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>
         row.callable?.implementation === "unavailable" ? [{ id: row.id, role: row.callable.algorithm }] : [],

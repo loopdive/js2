@@ -95,6 +95,10 @@ it.each([
   `delete g.isNaN; try { out = isNaN(1); } catch (e) { out = e.name; }`,
   `Object.defineProperty(g, "isNaN", { value: function () { return "mine"; } }); out = isNaN(1);`,
   `g["parse" + "Float"] = function () { return "mine"; }; out = parseFloat("1");`,
+  // Number's complete row holds the same functions for `Number.parseInt` and `Number.parseFloat`.
+  `Object.assign(g, { parseInt: function () { return "mine"; } }); out = parseInt("5");`,
+  `g.parseInt = function () { return "mine"; }; Object.getOwnPropertyNames(Number); out = parseInt("5");`,
+  `var parseInt = 3; Object.getOwnPropertyNames(Number); out = typeof g.parseInt;`,
 ])(
   "does not answer a global function another binding or a write may hide: %s",
   async (source) => {
