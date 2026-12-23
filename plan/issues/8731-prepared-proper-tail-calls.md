@@ -96,16 +96,16 @@ Not converted:
 
 ## Result
 
-Base main `36388b7e14`, 2026-12-23, standalone, real harness.
+Base main `83115f319d`, 2026-12-23, standalone, real harness.
 
 | Set | Before | After |
 | --- | --- | --- |
 | 33 `tco-*` files | 0 | 27 |
 | 100 control files | 96 pass, 4 skipped | 96 pass, 4 skipped |
 
-- Bytes: 802 of 805 programs equal. The other 3 are module code, so strict, with `return f(…)`. The ordinary pipeline:
-  14 of 14 programs equal (13 playground examples, one with tail calls).
-- Four loops of 5 million calls, base against head, five runs each on a loaded machine (load 57 to 80), so only the
+- Bytes: 802 of 805 programs equal. The other 3 are module code, so strict, with `return f(…)`. The ordinary pipeline,
+  against main `36388b7e14`: 14 of 14 programs equal (13 playground examples, one with tail calls).
+- Four loops of 5 million calls, this branch against main `36388b7e14`, five runs each on a loaded machine (load 57 to 80), so only the
   direction counts: faster in 17 of 20 pairs.
 
 | Loop | Bytes before | after | Median ms before | after |
