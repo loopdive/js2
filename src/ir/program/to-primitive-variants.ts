@@ -83,20 +83,22 @@ export interface SharedFunction {
   readonly result?: IrType;
 }
 
-const conversion = (name: string, result?: IrType): SharedFunction => ({ name, parameters: ["value"], result });
-
-const SHARED_FUNCTIONS: ReadonlyMap<string, SharedFunction> = new Map<string, SharedFunction>([
-  [NUMBER_FALLBACK_HELPER, conversion("__to_number_slow", F64)],
-  [ARRAY_TO_LOCALE_STRING_HELPER, conversion("__array_to_locale_string")],
-  [ARRAY_TO_STRING_HELPER, conversion("__array_to_string")],
+const VALUE: readonly string[] = ["value"];
+const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
+  [NUMBER_FALLBACK_HELPER, { name: "__to_number_slow", parameters: VALUE, result: F64 }],
+  [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", parameters: VALUE }],
+  [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],
   [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"] }],
   [SHARED_ADDITION_HELPER, { name: "__dynamic_add", parameters: ["left", "right"] }],
-  ...VARIANTS.map((variant) => [toPrimitiveHelper(variant), conversion(toPrimitiveName(variant))] as const),
+  ...VARIANTS.map((variant): [string, SharedFunction] => [
+    toPrimitiveHelper(variant),
+    { name: toPrimitiveName(variant), parameters: VALUE },
+  ]),
   ...OBJECT_OPERATION_FUNCTIONS,
 ]);
 
-/** The shared function a helper symbol names, if it names one of these. */
-export const sharedConversionFunction = (symbol: string): SharedFunction | undefined => SHARED_FUNCTIONS.get(symbol);
+/** The shared conversion a helper symbol names, if it names one. ToNumber's slow arms answer a Number. */
+export const sharedConversionFunction = (symbol: string): SharedFunction | undefined => SHARED_CONVERSIONS.get(symbol);
 
 /** A conversion site's call of the shared helper `symbol` on `args`, into `result` of `resultType`. */
 export function sharedConversionCall(
