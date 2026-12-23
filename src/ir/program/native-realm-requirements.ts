@@ -25,6 +25,7 @@ import {
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
+  REGEXP_SPLIT_ID,
   REGEXP_GETTER_IDS,
   REGEXP_LEGACY_STATIC_IDS,
   SYMBOL_DESCRIPTION_GETTER_ID,
@@ -37,6 +38,7 @@ import {
   OBJECT_STATIC_NAMES,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
+  ERROR_IS_ERROR,
   NATIVE_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
   NATIVE_INTRINSIC_SELECTORS,
@@ -64,6 +66,7 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_ID,
+  ERROR_IS_ERROR_ID,
   ERROR_TO_STRING_ID,
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
@@ -81,7 +84,8 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
 import { OWN_KEY_LIST_CONTRACTS } from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
-import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
+import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
+import { preparedValueTypes } from "./prepared-value-types.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import { issuedPacks } from "./issued-packs.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
@@ -177,7 +181,7 @@ function numberUses(access: NativeObjectAccessRequirements): NativeRealmDescript
     const rows = (view: "program" | "projection") => {
       const found = calls.get(callKey(owner.unitId, view)) ?? [];
       if (!found.length) return found;
-      const types = nativeAsyncCallableValueTypes(view === "program" ? owner.programFunction : owner.projectedFunction);
+      const types = preparedValueTypes(view === "program" ? owner.programFunction : owner.projectedFunction);
       for (const { call, declaration } of found) {
         const mismatch = nativeAsyncCallMismatch(call, declaration, types);
         if (mismatch) fail("noncanonical Number callable: " + mismatch);
@@ -337,6 +341,12 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
   creates: (use) => intrinsicOf(use) === "%Object%",
   always: [],
 };
+/** (#8332) The contracts that walk every own key of an object, a non-enumerable method's too. */
+const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([
+  "js.object.own-names",
+  "js.object.own-keys",
+  "js.object.set-integrity",
+]);
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
@@ -351,7 +361,7 @@ function pinDataMethods(uses: readonly Use[]) {
         ? computed.length > 0
         : mode === "static" &&
           (computed.some(addresses) ||
-            uses.some((use) => use.feature === "js.object.own-names" && addresses(use)) ||
+            uses.some((use) => WHOLE_KEY_QUERIES.has(use.feature) && addresses(use)) ||
             (id === MATH_ID &&
               uses.some(
                 (use) => use.feature === "js.object.for-in-keys" || use.feature === "js.object.descriptors-define",
@@ -453,7 +463,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // The Error family: the realm's own errors (`Error`, `TypeError`) and `Error.prototype.toString` come with any use,
   // and a bound caught value is one (the one way a realm error becomes a program value).
   {
-    members: [...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`), ERROR_TO_STRING_ID],
+    members: [...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`), ERROR_TO_STRING_ID, ERROR_IS_ERROR_ID],
     contracts: new Set(["js.object.create-error", "js.object.error-to-string", "js.object.json-parse"]),
     base: ["%Error%", "%TypeError%", ERROR_TO_STRING_ID],
     implied: bindsCaughtValue,
@@ -461,7 +471,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     // (its prototype is `heldWith` it); it never makes the family held.
     // (#7771) JSON.parse builds its SyntaxError with the family's own `js.object.create-error`, so it pins the
     // constructor without being a raised error (`RAISING_FEATURES` reserve a creator outside the family).
+    // (#8353) `isError` is a member the program reaches by reading it, or by a key that names it (a descriptor query).
     pinned: (uses) => [
+      ...(uses.some((u) => u.constantKey === ERROR_IS_ERROR) ? [ERROR_IS_ERROR_ID] : []),
       ...raisedErrors(uses).map((name) => `%${name}%`),
       ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%SyntaxError%"] : []),
       ...uses.flatMap(({ feature, selector }) => {
@@ -569,15 +581,19 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     throws: ["%SyntaxError%"],
   },
   // (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
-  // their views are on; (#8070) %TypedArray.prototype%'s methods and (#8098) %TypedArray%'s statics as the program
-  // reads them.
+  // their views are on; (#8070) %TypedArray.prototype%'s methods, (#8098) %TypedArray%'s statics and (#8332)
+  // Uint8Array's and its prototype's own functions as the program reads them.
   {
     members: TYPED_ARRAY_ROW_IDS,
     contracts: new Set(TYPED_ARRAY_CONTRACTS),
     base: [...BUFFER_BASE, ...TYPED_ARRAY_BASE_IDS],
+    // Uint8Array's own six also where a query of all its keys can reach their owner, whose row lists them.
     pinned: (uses) => {
       const methods = pinDataMethods(uses);
-      return [...methods(TYPED_ARRAY_ID, "computed"), ...methods(TYPED_ARRAY_PROTOTYPE_ID, "computed")];
+      return [
+        ...[TYPED_ARRAY_ID, TYPED_ARRAY_PROTOTYPE_ID].flatMap((id) => methods(id, "computed")),
+        ...["%Uint8Array%", "%Uint8Array.prototype%"].flatMap((id) => methods(id, "static")),
+      ];
     },
   },
   // (#7933) The keyed collections, as the wrapper families: each constructor the IR reads, alone; its prototype and
@@ -617,13 +633,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [ITERATOR_PROTOTYPE_ID, ...ITERATOR_PROTOTYPE_ACCESSOR_IDS, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
-  // (#8119) %IteratorPrototype%[@@iterator] and (#8129) String.prototype[@@iterator], each where the IR reads it
-  // (`iteratorMethodOf`'s test), as well as where the program reads @@iterator (`heldSymbolKeyedValues`).
-  ...[ITERATOR_PROTOTYPE_ITERATOR_ID, STRING_ITERATOR_ID].map((id) => ({
-    members: [id],
+  // The iterator and native getter identity tests read these functions directly, even when the
+  // corresponding owner is absent. A symbol property on a held owner also retains its value below.
+  {
+    members: [ITERATOR_PROTOTYPE_ITERATOR_ID, STRING_ITERATOR_ID, ...SPECIES_CONSTRUCTORS.map(speciesGetterId)],
     contracts: new Set<string>(),
-    base: [id],
-  })),
+    base: [],
+  },
   // (#8039) Proxy: the constructor and `revocable`, with the carrier its proxies are and the TypeErrors of its traps.
   {
     members: familyIntrinsics(["Proxy"]),
@@ -704,6 +720,7 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
  * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`).
  */
 const SYMBOL_KEYED_VALUES: readonly (readonly [symbol: number, owner: string, value: string])[] = [
+  [WELL_KNOWN_SYMBOL_IDS.split, REGEXP_PROTOTYPE_ID, REGEXP_SPLIT_ID],
   ...SPECIES_CONSTRUCTORS.map((name) => [WELL_KNOWN_SYMBOL_IDS.species, `%${name}%`, speciesGetterId(name)] as const),
   ...[...DEFAULT_ITERATORS].map(([owner, value]) => [WELL_KNOWN_SYMBOL_IDS.iterator, owner, value] as const),
 ];
@@ -881,11 +898,11 @@ function calculate(
   const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
   const script = startupScripts.length === 1 ? startupScripts[0]! : undefined;
   // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
-  // realm's globals name is an own miss.
+  // realm's globals name is an own miss, and (#8414) one they name is an own property.
   const globalEnumeration =
     script?.declaredProperties &&
     held.has(GLOBAL_OBJECT_ID) &&
-    (script.readsUndeclaredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
+    (script.readsUnstoredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
       ? globalObjectEnumeration(script.declaredProperties)
       : undefined;
   if (
@@ -897,10 +914,8 @@ function calculate(
     !ownsGenerator(program)
   )
     return undefined;
-  const anchor = program.inventory.sources.find((row) => row.kind === "entry");
-  if (!anchor) fail("missing prepared entry anchor");
   return {
-    key: "native-realm:" + JSON.stringify(anchor.id),
+    key: "native-realm",
     catalog: NATIVE_REALM_CATALOG,
     sourceUnits: source?.units.map((row) => row.unitId) ?? [],
     sourceSignatureIds: source?.signatures.map((row) => row.id) ?? [],
