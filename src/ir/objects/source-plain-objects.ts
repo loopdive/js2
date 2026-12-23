@@ -200,10 +200,17 @@ const iteratesValue = (node: ts.Node): boolean => {
   );
 };
 
+/** The statics that run GetIterator on their first argument, by the family of their constructor. */
+const ITERATING_STATICS: Partial<Record<RealmFamily, readonly string[]>> = {
+  array: ["from"],
+  typedArray: ["from"],
+  object: ["fromEntries", "groupBy"],
+};
+
 /**
  * (#8129) The value the source at `node` runs GetIterator on, where it spells one: a for-of's, a spread's or a
  * `yield*`'s operand, an array pattern's initializer or assigned value, the first argument of a keyed collection's
- * constructor or of an Array's or a TypedArray's `from`, or the receiver of a `[Symbol.iterator]` read.
+ * constructor or of one of {@link ITERATING_STATICS}, or the receiver of a `[Symbol.iterator]` read.
  */
 function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isForOfStatement(node) || ts.isSpreadElement(node)) return node.expression;
@@ -217,9 +224,9 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
       : undefined;
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
-    const family =
-      ts.isPropertyAccessExpression(callee) && callee.name.text === "from" && constructorFamily(callee.expression);
-    return family === "array" || family === "typedArray" ? node.arguments[0] : undefined;
+    if (!ts.isPropertyAccessExpression(callee)) return undefined;
+    const family = constructorFamily(callee.expression);
+    return family && ITERATING_STATICS[family]?.includes(callee.name.text) ? node.arguments[0] : undefined;
   }
   return ts.isElementAccessExpression(node) && iteratorKeyReceiver(node.argumentExpression) !== undefined
     ? node.expression
@@ -281,6 +288,7 @@ interface ProgramLane {
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
   readonly declaresMember?: (name: ts.Node) => boolean;
+  readonly moduleNamespaces?: boolean;
 }
 
 /** (#8139) A `yield*` of a sync generator. */
@@ -328,9 +336,11 @@ const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
 const DESCRIPTORS_READ = "getOwnPropertyDescriptors";
 const isDescriptorRead = (name: string | undefined): boolean => name === DESCRIPTOR_READ || name === DESCRIPTORS_READ;
 
-/** Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8651) to walk them. */
-const listsOwnProperties = (name: string | undefined): boolean =>
-  ownKeyListOf("Object", name) !== undefined || name === DESCRIPTORS_READ;
+/** (#8370, #8507, #8651) The statics of `Object` that walk a list of own keys without answering it. */
+const OWN_KEY_WALKS: ReadonlySet<string | undefined> = new Set(["assign", "entries", DESCRIPTORS_READ, "values"]);
+/** Whether `Object.<name>` makes a realm array: of own keys, as its answer or to walk them, or (#8582) of each group. */
+const makesRealmArray = (name: string | undefined): boolean =>
+  ownKeyListOf("Object", name) !== undefined || OWN_KEY_WALKS.has(name) || name === "groupBy";
 
 /**
  * (#8157) Whether a node reads a property descriptor: a folded `Object.getOwnPropertyDescriptor(s)` call, or Reflect's
@@ -395,7 +405,9 @@ const makesFunction = (node: ts.Node): boolean =>
  * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
  * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates. `lane.declaresMember`:
- * (#8588) whether the checker resolves a member name to a property only the program declares.
+ * (#8588) whether the checker resolves a member name to a property only the program declares. `lane.moduleNamespaces`:
+ * (#8162) whether the program holds a module namespace object, which has no prototype and a well-known symbol key,
+ * neither of which the source spells.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -404,7 +416,13 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { codeStrictness, generatorObjects = false, stringTyped = () => false, declaresMember }: ProgramLane = {},
+  {
+    codeStrictness,
+    generatorObjects = false,
+    stringTyped = () => false,
+    declaresMember,
+    moduleNamespaces = false,
+  }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -431,6 +449,8 @@ export function programObjects(
   let argumentLists = false;
   let replacesWithFunction = false;
   let listsOwnKeys = false;
+  // (#8162, #8582) A module namespace object and the groups of `Object.groupBy` have no prototype.
+  let rootless = moduleNamespaces;
   let readsDescriptors = false;
   let mathOwnProperties = false;
   let foldsObjectStatic = false;
@@ -540,7 +560,8 @@ export function programObjects(
     }
     const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
     present ||= ts.isObjectLiteralExpression(node) || mayOwnPrototype(node) || objectStatic !== undefined;
-    if (listsOwnProperties(objectStatic)) realmFamilies.add("array");
+    if (makesRealmArray(objectStatic)) realmFamilies.add("array");
+    rootless ||= objectStatic === "groupBy";
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
@@ -590,6 +611,9 @@ export function programObjects(
   };
   sourceFiles.forEach(visit);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
+  // With the root held, a conversion of an object without a prototype walks its chain and throws.
+  if (rootless) realmFamilies.add("object");
+  if (moduleNamespaces) realmFamilies.add("symbol");
   if (mathOwnProperties) realmFamilies.add("math");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
@@ -634,7 +658,7 @@ export function programObjects(
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
-  if (escapes || [...staticValues].some(listsOwnProperties)) realmFamilies.add("array");
+  if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
   // Both match and search construct a RegExp when the argument has no corresponding symbol method.
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
   // RegExpBuiltinExec creates an Array for a successful exec, match or search.

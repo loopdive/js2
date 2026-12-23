@@ -32,7 +32,7 @@ import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { declareDynamicSlot, type SlotContext } from "../functions/closure-captures.js";
 import { lowerDynamicDefault } from "../functions/parameter-entry-bindings.js";
-import { EVALUATED_KEY_HELPER, PROPERTY_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
+import { EVALUATED_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIfNullish } from "../realm/throw-type-error.js";
 
 const F64 = irVal({ kind: "f64" });
@@ -268,8 +268,6 @@ function objectRest(
   { builder }: DynamicPatternHost<unknown>,
 ): IrValueId {
   const rest = createLiteralObject(builder);
-  // The source's own keys are strings and Symbols, so each key read is compared as its property key.
-  const excluded = keys.map((key) => builder.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [key], irDynamic())!);
-  emitCopyDataProperties(builder, rest, source, excluded);
+  emitCopyDataProperties(builder, rest, source, keys);
   return builder.emitBox(rest, irDynamic());
 }

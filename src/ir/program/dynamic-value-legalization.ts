@@ -66,9 +66,7 @@ import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import { argumentsCount, dynamicCurrentThis, dynamicInstanceOf } from "./dynamic-function-operations.js";
 import {
-  dynamicCopySource,
   dynamicEvaluatedKey,
-  dynamicCopySourceKeys,
   dynamicHasProperty,
   dynamicWithBinding,
   dynamicObjectStatic,
@@ -111,6 +109,7 @@ import {
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
+import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
 import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
@@ -129,9 +128,8 @@ import {
   DERIVED_RESULT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
-  COPY_SOURCE_HELPER,
+  COPY_DATA_PROPERTIES_HELPER,
   EVALUATED_KEY_HELPER,
-  COPY_SOURCE_KEYS_HELPER,
   SUPER_CONSTRUCT_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
@@ -254,9 +252,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
-  [COPY_SOURCE_HELPER, dynamicCopySource],
+  [COPY_DATA_PROPERTIES_HELPER, dynamicCopyDataProperties],
   [EVALUATED_KEY_HELPER, dynamicEvaluatedKey],
-  [COPY_SOURCE_KEYS_HELPER, dynamicCopySourceKeys],
   [BIGINT_LITERAL_HELPER, bigintLiteral],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
   [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
