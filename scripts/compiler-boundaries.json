@@ -19415,6 +19415,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-splice.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-push.ts",
       "state": "clean",
       "layer": "ir-program"
