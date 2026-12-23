@@ -19553,6 +19553,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-copies.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-fill.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-at.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19564,6 +19574,11 @@
     },
     {
       "path": "src/ir/program/dynamic-array-splice.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-flat.ts",
       "state": "clean",
       "layer": "ir-program"
     },
