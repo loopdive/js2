@@ -9,18 +9,7 @@ import {
   type IrInstr,
   type IrValueId,
 } from "../core/nodes.js";
-import { effectsOf } from "./effects.js";
 import { irValueTypes } from "./value-types.js";
-
-type Writes = ReadonlySet<number> | "unknown";
-
-/** Parameter positions include any explicit receiver. Callers must invalidate all
- * aliases of each affected operand. These facts never license removing a call. */
-export interface PreparedCallEffects {
-  readonly returnsArgument?: number;
-  readonly writesValues: Writes;
-  readonly writesLayouts: Writes;
-}
 
 type Origin = number | "unknown";
 type Call = { target: IrFunction; args: readonly IrValueId[]; result: IrValueId | null };
@@ -56,10 +45,9 @@ function inspect(
   const edges = new Map<IrValueId, IrValueId[]>();
   const returned = asValueId(fn.valueCount);
   const calls: Call[] = [];
-  const writes: IrValueId[] = [];
   const blocks = new Map(fn.blocks.map((block) => [block.id, block]));
-  let unknown = !!fn.asyncPlan || fn.funcKind === "generator" || fn.funcKind === "async";
-  if (unknown || fn.resultTypes.length !== 1) origins.set(returned, "unknown");
+  const deferred = !!fn.asyncPlan || fn.funcKind === "generator" || fn.funcKind === "async";
+  if (deferred || fn.resultTypes.length !== 1) origins.set(returned, "unknown");
   fn.params.forEach(({ value }, index) => origins.set(value, index));
 
   function edge(from: IrValueId | null | undefined, to: IrValueId) {
@@ -102,39 +90,6 @@ function inspect(
       }
       origins.set(i.result, "unknown");
     }
-    // Deep traversal visits every nested write, including loop updates and finally.
-    // Avoid re-merging the scheduler's full call barriers over the resolved calls.
-    switch (i.kind) {
-      case "if":
-      case "if.stmt":
-      case "try":
-      case "switch":
-      case "labeled.block":
-      case "while.loop":
-      case "for.loop":
-      case "forof.vec":
-      case "forof.string":
-      case "br.label":
-        return;
-      case "class.set":
-      case "object.set":
-        writes.push(i.value);
-        return;
-      case "refcell.set":
-        writes.push(i.cell);
-        return;
-      case "vec.set":
-      case "vec.set_length":
-        writes.push(i.vec);
-        return;
-      case "dyn.to_string":
-      case "dyn.json_stringify":
-      case "dyn.object_tag":
-        unknown = true;
-        return;
-      default:
-        unknown ||= (i.kind === "intrinsic" && !!i.provider) || effectsOf(i).writesHeap;
-    }
   }
   for (const block of fn.blocks) {
     for (const root of block.instrs) forEachInstrDeep(root, visit);
@@ -146,16 +101,17 @@ function inspect(
       branch(t.ifFalse);
     }
   }
-  return { origins, edges, returned, calls, writes, unknown };
+  return { origins, edges, returned, calls };
 }
 
-/** A single parameter is a must-alias. Different inputs widen to unknown.
+/** The parameter, any explicit receiver included, that each function returns whatever path it takes. It never licenses
+ * removing the call. A single parameter is a must-alias. Different inputs widen to unknown.
  * Propagate each callee's return position through its own call arguments,
  * keeping different callers separate even at recursive edges. */
-export function preparedCallEffects(
+export function preparedReturnedArguments(
   functions: readonly IrFunction[],
   typesOf: typeof irValueTypes = irValueTypes,
-): ReadonlyMap<IrFunction, PreparedCallEffects> {
+): ReadonlyMap<IrFunction, number> {
   const resolve = directTargets(functions);
   const bodies = new Map(functions.map((fn) => [fn, inspect(fn, typesOf(fn), resolve)]));
   const callers = callersOf(bodies);
@@ -210,35 +166,10 @@ export function preparedCallEffects(
   }
   solveOrigins();
 
-  const results = new Map<IrFunction, PreparedCallEffects>();
-  for (const fn of functions) pending.add(fn);
-  for (const fn of pending) {
-    pending.delete(fn);
-    const body = bodies.get(fn)!;
-    const previous = results.get(fn);
-    const values = new Set<number>();
-    let unknown = body.unknown;
-    function write(value: IrValueId) {
-      const position = body.origins.get(value);
-      if (typeof position === "number") values.add(position);
-      else unknown = true;
-    }
-    for (const value of body.writes) write(value);
-    for (const { target, args } of body.calls) {
-      const effects = results.get(target);
-      if (!effects) continue;
-      if (effects.writesLayouts === "unknown" || effects.writesValues === "unknown") unknown = true;
-      else for (const index of effects.writesValues) write(args[index]!);
-    }
-    const position = body.origins.get(body.returned);
-    const next: PreparedCallEffects = {
-      ...(typeof position === "number" ? { returnsArgument: position } : {}),
-      writesValues: unknown ? "unknown" : values,
-      writesLayouts: unknown ? "unknown" : new Set(),
-    };
-    results.set(fn, next);
-    if (!previous || (previous.writesValues !== "unknown" && (unknown || previous.writesValues.size !== values.size)))
-      invalidate(fn);
+  const results = new Map<IrFunction, number>();
+  for (const [fn, { origins, returned }] of bodies) {
+    const position = origins.get(returned);
+    if (typeof position === "number") results.set(fn, position);
   }
   return results;
 }

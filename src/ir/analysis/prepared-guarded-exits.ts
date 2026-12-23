@@ -173,7 +173,7 @@ export function preparedGuardedExits(
   for (const region of regions) {
     const reads = sites.get(region.block) ?? new Map<IrInstrCall, PreparedFieldAccess>();
     for (const access of region.accesses)
-      if (access.kind === "read" && !access.requireCopyHit) reads.set(access.instruction, access);
+      if (access.kind === "read" && !access.success) reads.set(access.instruction, access);
     if (reads.size) sites.set(region.block, reads);
   }
   const incoming = new Map<IrBlock["id"], Path | null>([[entry.id, { reads: [], branches: [], bits: new Map() }]]);

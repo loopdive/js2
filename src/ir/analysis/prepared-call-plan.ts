@@ -4,9 +4,8 @@ import { closureMethodArity } from "../core/closure-invocation-callables.js";
 import { forEachInstrDeep, type IrFunction, type IrInstrCall, type IrValueId } from "../core/nodes.js";
 import { closureSignatureEquals, irTypeEquals } from "../core/types.js";
 import {
-  preparedCallEffects,
   preparedParameterEscapes,
-  type PreparedCallEffects,
+  preparedReturnedArguments,
   type PreparedParameterEscapes,
 } from "./prepared-call-effects.js";
 import { preparedReturnFacts, type PreparedResult } from "./prepared-return-facts.js";
@@ -15,8 +14,6 @@ import {
   preparedArrayTailRead,
   preparedFieldRegions,
   preparedFieldCarry,
-  type PreparedFieldRegion,
-  type PreparedFieldContinuation,
   type PreparedFieldCarry,
 } from "./prepared-field-regions.js";
 import { irValueTypes } from "./value-types.js";
@@ -24,7 +21,7 @@ import { preparedCallFrequencies, type PreparedCallFrequency } from "./prepared-
 import { preparedTrialCost, type PreparedTrialCost } from "./prepared-trial-cost.js";
 import type { PreparedIntegerContext } from "./prepared-integer-contexts.js";
 
-export interface PreparedFunctionFacts extends PreparedCallEffects, PreparedParameterEscapes {
+export interface PreparedFunctionFacts extends PreparedParameterEscapes {
   readonly size: number;
   readonly result: PreparedResult;
 }
@@ -37,12 +34,7 @@ export interface PreparedCallEdge {
   /** Guarded argument 0 is the evaluated closure, not the receiver. Its
    * typed self reference needs the same live target check as the call. */
   readonly args: readonly IrValueId[];
-  /** Missing suffix receives the JS undefined singleton on the guarded
-   * hit. No SSA id stands for it. arguments.length still uses actualArity. */
-  readonly missingArguments: number;
-  /** Caller-relative facts in formal order. Values originate in the caller,
-   * so argument positions here must not be interpreted as callee positions. */
-  readonly argumentFacts: readonly PreparedResult[];
+  /** What arguments.length says: a missing suffix of formals receives the JS undefined singleton on the guarded hit. */
   readonly actualArity: number;
   readonly receiver?: IrValueId;
   /** Measured ranking count retained for consumers that require training. */
@@ -55,7 +47,6 @@ export interface PreparedCallEdge {
   /** Guarded edges describe ONLY an authenticated target hit. A miss can
    * invoke arbitrary code; the calling function never inherits hit facts. */
   readonly summary: PreparedFunctionFacts;
-  readonly regions: readonly PreparedFieldRegion[];
   readonly carry?: PreparedFieldCarry;
   /** Candidate only on the matching conditional arm. Recheck receiver, data
    * method, target, realm readiness and live own data before forwarding. */
@@ -63,7 +54,6 @@ export interface PreparedCallEdge {
   /** Only on the exact guarded target and non-null tail hit. Never
    * weakens summary effects, which include arbitrary accessors on miss. */
   readonly arrayTailRead?: NonNullable<ReturnType<typeof preparedArrayTailRead>>;
-  readonly continuations: readonly PreparedFieldContinuation[];
   readonly guardedExits: readonly PreparedGuardedExit[];
 }
 
@@ -184,9 +174,6 @@ function projectSupplied(summary: PreparedFunctionFacts, count: number): Prepare
     result,
     returned: given(summary.returned),
     escapes: given(summary.escapes),
-    writesValues: summary.writesValues === "unknown" ? "unknown" : given(summary.writesValues),
-    writesLayouts: summary.writesLayouts === "unknown" ? "unknown" : given(summary.writesLayouts),
-    ...(result.kind === "argument" ? { returnsArgument: result.parameter } : {}),
   };
 }
 
@@ -212,20 +199,12 @@ export function preparedCallPlan(functions: readonly IrFunction[], heat?: Prepar
   }
   const ids = components(graph);
   const types = new Map(functions.map((fn) => [fn, irValueTypes(fn)]));
-  const effects = preparedCallEffects(functions, (fn) => types.get(fn)!);
+  const returnedArguments = preparedReturnedArguments(functions, (fn) => types.get(fn)!);
   const escapes = preparedParameterEscapes(functions);
-  const returns = preparedReturnFacts(functions, types, targets, effects);
+  const returns = preparedReturnFacts(functions, types, targets, returnedArguments);
   const summaries = new Map<IrFunction, PreparedFunctionFacts>();
-  for (const fn of functions) {
-    const result = returns.results.get(fn)!;
-    summaries.set(fn, {
-      ...effects.get(fn)!,
-      ...escapes.get(fn)!,
-      result,
-      size: sizes.get(fn)!,
-      ...(result.kind === "argument" ? { returnsArgument: result.parameter } : {}),
-    });
-  }
+  for (const fn of functions)
+    summaries.set(fn, { ...escapes.get(fn)!, result: returns.results.get(fn)!, size: sizes.get(fn)! });
   const fields = new Map(functions.map((fn) => [fn, preparedFieldRegions(fn, types.get(fn)!)]));
   const guardedExits = new Map(
     functions.map((fn) => [fn, preparedGuardedExits(fn, fields.get(fn)!.regions, types.get(fn)!)]),
@@ -239,9 +218,9 @@ export function preparedCallPlan(functions: readonly IrFunction[], heat?: Prepar
   for (const site of resolved) {
     const { call, caller } = site;
     const original = summaries.get(site.target)!;
-    const missingArguments = site.target.params.length - site.args.length;
     const actualArity = site.args.length - (site.kind === "guarded" ? 1 : 0);
-    const summary = missingArguments ? projectSupplied(original, site.args.length) : original;
+    const summary =
+      site.args.length < site.target.params.length ? projectSupplied(original, site.args.length) : original;
     const count = heat?.(caller, call, site.target) ?? 0;
     const recursive = ids.get(caller) === ids.get(site.target);
     // One instruction per cloned operation plus branches, parameter
@@ -259,8 +238,6 @@ export function preparedCallPlan(functions: readonly IrFunction[], heat?: Prepar
     const fieldValues = carry?.sharedFields.filter((field) => field.value !== undefined).length ?? 0;
     edges.set(call, {
       ...site,
-      regions: fields.get(site.target)!.regions,
-      continuations: fields.get(site.target)!.continuations,
       guardedExits: guardedExits.get(site.target)!,
       carry,
       ...(arrayTailRead && { arrayTailRead }),
@@ -277,15 +254,7 @@ export function preparedCallPlan(functions: readonly IrFunction[], heat?: Prepar
         fieldValues,
         frequency,
       ),
-      argumentFacts: site.target.params.map((_, i) =>
-        i >= site.args.length
-          ? { kind: "undefined" }
-          : site.kind === "guarded" && i === 0
-            ? { kind: "unknown" }
-            : returns.value(caller, site.args[i]!),
-      ),
       actualArity,
-      missingArguments,
       summary,
       recursive,
       cost,

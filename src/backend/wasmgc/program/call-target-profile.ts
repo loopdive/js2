@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { preparedCallPlan, type PreparedCallEdge } from "../../../ir/analysis/prepared-call-plan.js";
-import type { IrFunction } from "../../../ir/core/nodes.js";
+import type { PreparedCallEdge } from "../../../ir/analysis/prepared-call-plan.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import {
   readCallProfile,
@@ -92,14 +91,14 @@ function guardedEdgeFacts(edge: PreparedCallEdge): GuardedCallFacts | undefined 
   };
 }
 
-/** The facts of every guarded edge between `functions`, when `request` profiles a guarded site at all. */
+/** The facts of every guarded edge. `edges` is asked only when `request` profiles a guarded site at all. */
 export function guardedCallFacts(
   request: CallTargetProfile,
-  functions: readonly IrFunction[],
+  edges: () => Iterable<PreparedCallEdge>,
 ): GuardedFactLookup | undefined {
   if (!request.sites.some((site) => site.kind === "guarded")) return undefined;
   const facts: ByEdge<GuardedCallFacts> = new Map();
-  for (const edge of preparedCallPlan(functions).edges.values()) {
+  for (const edge of edges()) {
     const proof = edge.kind === "guarded" ? guardedEdgeFacts(edge) : undefined;
     if (proof) setEdge(facts, edge.caller.unitId, edge.call.args[1]!, edge.target.unitId, proof);
   }

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { dominanceOf } from "../analysis/dominance.js";
-import { preparedCallEffects } from "../analysis/prepared-call-effects.js";
+import { preparedReturnedArguments } from "../analysis/prepared-call-effects.js";
 import { slotSsaOf, type SlotDef } from "../analysis/slot-ssa.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
@@ -678,14 +678,14 @@ export function analyzePreparedValues(functions: readonly IrFunction[]) {
   });
   const targets = new Map<IrFunction["unitId"], (typeof bodies)[number] | undefined>();
   const typesOf = new Map(bodies.map(({ fn, types }) => [fn, types]));
-  const effects = preparedCallEffects(functions, (fn) => typesOf.get(fn)!);
+  const returnedArguments = preparedReturnedArguments(functions, (fn) => typesOf.get(fn)!);
   for (const body of bodies) targets.set(body.fn.unitId, targets.has(body.fn.unitId) ? undefined : body);
   for (const { fn, offset, returned, aliases, types, definitions } of bodies) {
     const result = (instr: Extract<IrInstr, { kind: "call" }>) => {
       if (instr.target.binding.kind !== "unit") return;
       const target = targets.get(instr.target.binding.unitId);
       if (target?.returned === undefined || target.fn.params.length !== instr.args.length) return;
-      const position = effects.get(target.fn)?.returnsArgument;
+      const position = returnedArguments.get(target.fn);
       return { returned: target.returned, argument: position === undefined ? undefined : instr.args[position] };
     };
     const prepared = { directReturn: result, aliases, fresh: () => next++ };

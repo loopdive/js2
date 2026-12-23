@@ -7,7 +7,7 @@ import { preparedFieldRegions } from "../src/ir/analysis/prepared-field-regions.
 import { irValueTypes } from "../src/ir/analysis/value-types.js";
 import { irUnitFuncRef, irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import { irClosureMethodReference } from "../src/ir/core/closure-invocation-callables.js";
-import { irVal } from "../src/ir/nodes.js";
+import { irVal, type IrFunction } from "../src/ir/nodes.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const ids = createTestIrFunctionIdentityFactory("prepared-call-plan");
@@ -51,14 +51,12 @@ it("isolates method hit proofs and never carries them through a replaceable JS c
   expect(plan.candidates).toHaveLength(1);
   const edge = plan.candidates[0]!;
   expect(edge.target).toBe(target);
-  expect(edge.summary.returnsArgument).toBe(1);
+  expect(edge.summary.result).toEqual({ kind: "argument", parameter: 1 });
   expect(edge.args).toEqual([callee, arg]);
   expect(edge.receiver).toBe(receiver);
   expect(edge.kind).toBe("guarded");
   expect(edge.heat).toBe(341);
   expect(plan.summaries.get(caller)?.result.kind).toBe("unknown");
-  expect(plan.summaries.get(caller)?.writesLayouts).toBe("unknown");
-  expect(plan.summaries.get(caller)?.writesValues).toBe("unknown");
 });
 
 it("models omitted trailing arguments without inventing a value id or alias", () => {
@@ -66,10 +64,7 @@ it("models omitted trailing arguments without inventing a value id or alias", ()
   const edge = plan.candidates[0]!;
   expect(edge.args).toEqual([callee]);
   expect(edge.actualArity).toBe(0);
-  expect(edge.missingArguments).toBe(1);
-  expect(edge.summary.returnsArgument).toBeUndefined();
   expect(edge.summary.result.kind).toBe("undefined");
-  expect(edge.argumentFacts).toEqual([{ kind: "unknown" }, { kind: "undefined" }]);
   expect(edge.summary.returned.size).toBe(0);
   expect(method(2).plan.edges.size).toBe(0);
   expect(method(1, true).plan.edges.size).toBe(0);
@@ -107,8 +102,9 @@ it.each([true, false])("solves slot identity across CFG backedges and direct cal
   c.terminate({ kind: "return", values: [result] });
   const caller = c.finish();
   const plan = preparedCallPlan([caller, loop]);
-  expect(plan.summaries.get(caller)?.returnsArgument).toBe(same ? 1 : undefined);
-  expect(plan.summaries.get(loop)?.returnsArgument).toBe(same ? 0 : undefined);
+  const returned = (fn: IrFunction) => plan.summaries.get(fn)!.result;
+  expect(returned(caller)).toEqual(same ? { kind: "argument", parameter: 1 } : { kind: "unknown" });
+  expect(returned(loop)).toEqual(same ? { kind: "argument", parameter: 0 } : { kind: "unknown" });
 });
 
 it("unions integer ranges across early returns and recursive calls and excludes cyclic edges", () => {
@@ -142,7 +138,7 @@ it("unions integer ranges across early returns and recursive calls and excludes 
   expect(plan.summaries.get(caller)?.result).toEqual({ kind: "i32", min: -4, max: 7 });
 });
 
-it("keeps fixed value writes separate from layout changes and ranks by measured hits per cost", () => {
+it("ranks candidates by measured hits per cost", () => {
   const cell = { kind: "boxed", inner: ref } as const;
   const b = new IrFunctionBuilder(ids.next("set"), [cell]);
   const box = b.addParam("box", cell),
@@ -161,11 +157,9 @@ it("keeps fixed value writes separate from layout changes and ranks by measured 
   const caller = c.finish();
   const plan = preparedCallPlan([caller, set], (_, call) => (call.result === last ? 50 : 5));
   expect(plan.candidates.map((c) => c.heat)).toEqual([50, 5]);
-  expect(plan.summaries.get(caller)?.writesValues).toEqual(new Set([1]));
-  expect(plan.summaries.get(caller)?.writesLayouts).toEqual(new Set());
 });
 
-it("keeps live cells but kills a saved field value across an alias store and ends the region at an unknown call", () => {
+it("keeps field accesses in one region across an alias store and ends it at an unknown call", () => {
   const b = new IrFunctionBuilder(ids.next("region"), [ref]);
   const a = b.addParam("a", ref),
     alias = b.addParam("alias", ref);
@@ -182,17 +176,13 @@ it("keeps live cells but kills a saved field value across an alias store and end
   const fn = b.finish();
   const { regions } = preparedFieldRegions(fn, irValueTypes(fn));
   expect(regions).toHaveLength(2);
-  expect(regions[0]?.accesses.map((a) => [a.key, a.kind, a.reuseDescriptor, a.reuseValue])).toEqual([
-    ["x", "read", false, undefined],
-    ["x", "read", true, first],
-    ["x", "write", false, undefined],
-    ["x", "read", true, undefined],
+  expect(regions.map(({ accesses }) => accesses.map(({ key, kind }) => `${kind} ${key}`))).toEqual([
+    ["read x", "read x", "write x", "read x"],
+    ["read x"],
   ]);
-  expect(regions[1]?.accesses[0]?.reuseDescriptor).toBe(false);
-  expect(regions[1]?.accesses[0]?.reuseValue).toBeUndefined();
 });
 
-it("limits shared checks to a successful receiver transfer and the actual taken CFG edge", () => {
+it("carries the checked lookup only across the first call of a receiver", () => {
   const signature = { params: [ref], returnType: ref };
   const b = new IrFunctionBuilder(ids.next("method"), [ref]);
   b.addParam("closure", { kind: "closure", signature });
@@ -227,8 +217,6 @@ it("limits shared checks to a successful receiver transfer and the actual taken 
   const [one, two] = preparedCallPlan([c.finish(), target]).candidates;
   expect(one?.carry?.before.map((a) => a.key)).toEqual(["cursor"]);
   expect(one?.carry?.prefix[0]?.instruction.result).toBe(first);
-  expect(one?.continuations).toEqual([{ from: 0, to: head, owner: receiver, sharedKeys: ["input"] }]);
-  expect(one?.regions[1]?.accesses[0]?.reuseValue).toBeUndefined();
   expect(two?.carry).toBeUndefined();
 });
 
@@ -299,8 +287,6 @@ it.each(["pair", "alias", "other-key", "getter", "argument-effect", "receiver", 
     caller.terminate({ kind: "return", values: [result] });
     const plan = preparedCallPlan([caller.finish(), target], () => 809);
     const edge = plan.candidates[0]!;
-    expect(edge.summary.writesValues).toBe("unknown");
-    expect(edge.summary.writesLayouts).toBe("unknown");
     if (mode === "argument-effect" || mode === "receiver") {
       expect(edge.carry).toBeUndefined();
       return;
@@ -411,7 +397,6 @@ it.each([
   const plan = preparedCallPlan([c.finish(), target]);
   expect(plan.edges.size).toBe(1);
   const edge = plan.candidates[0]!;
-  expect(edge.missingArguments).toBe(1);
   expect(edge.carry).toBeUndefined();
   expect(edge.conditionalRead).toEqual(mode === "selector" || mode === "direct" ? { key: "a" } : undefined);
 });
@@ -480,9 +465,6 @@ it.each([
   expect(edge.arrayTailRead?.key).toBe("items");
   expect(edge.arrayTailRead?.probe.result).toBe(probe);
   expect(edge.arrayTailRead?.branch.result).toBe(value);
-  // A getter in the original fallback remains observable.
-  expect(edge.summary.writesValues).toBe("unknown");
-  expect(edge.summary.writesLayouts).toBe("unknown");
 });
 
 it.each(["checked", "raw", "wrong-base", "effect-before-read"] as const)(
@@ -539,8 +521,6 @@ it.each(["checked", "raw", "wrong-base", "effect-before-read"] as const)(
     c.terminate({ kind: "return", values: [result] });
     const plan = preparedCallPlan([c.finish(), callee]);
     const edge = plan.candidates[0]!;
-    expect(edge.summary.writesValues).toBe("unknown");
-    expect(edge.summary.writesLayouts).toBe("unknown");
     expect(edge.guardedExits).toBe(plan.guardedExits.get(callee));
     if (mode === "wrong-base" || mode === "effect-before-read") {
       expect(edge.guardedExits).toEqual([]);

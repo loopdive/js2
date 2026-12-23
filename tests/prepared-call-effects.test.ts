@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it } from "vitest";
-import { preparedCallEffects, preparedParameterEscapes } from "../src/ir/analysis/prepared-call-effects.js";
+import { preparedParameterEscapes, preparedReturnedArguments } from "../src/ir/analysis/prepared-call-effects.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irRuntimeFuncRef, irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { irDynamic, irVal } from "../src/ir/nodes.js";
@@ -12,7 +12,7 @@ const ref = irVal({ kind: "externref" });
 const i32 = irVal({ kind: "i32" });
 const cell = { kind: "boxed", inner: ref } as const;
 
-it("maps an exact callee's return and fixed-cell writes through reordered arguments", () => {
+it("maps an exact callee's return through reordered arguments", () => {
   const b = new IrFunctionBuilder(ids.next("leaf"), [cell]);
   const receiver = b.addParam("receiver", cell);
   const x = b.addParam("value", ref);
@@ -28,12 +28,8 @@ it("maps an exact callee's return and fixed-cell writes through reordered argume
   c.emitRefCellSet(result, value);
   c.terminate({ kind: "return", values: [result] });
   const caller = c.finish();
-  expect(preparedCallEffects([caller, leaf]).get(caller)).toEqual({
-    returnsArgument: 1,
-    writesValues: new Set([1]),
-    writesLayouts: new Set(),
-  });
-  expect(preparedCallEffects([caller]).get(caller)).toEqual({ writesValues: "unknown", writesLayouts: "unknown" });
+  expect(preparedReturnedArguments([caller, leaf]).get(caller)).toBe(1);
+  expect(preparedReturnedArguments([caller]).get(caller)).toBeUndefined();
 });
 
 it.each([true, false])("includes loop backedges and early returns (same argument %s)", (same) => {
@@ -61,10 +57,10 @@ it.each([true, false])("includes loop backedges and early returns (same argument
     escapes: new Set(),
     returned: new Set(same ? [0] : [0, 1]),
   });
-  expect(preparedCallEffects([fn]).get(fn)?.returnsArgument).toBe(same ? 0 : undefined);
+  expect(preparedReturnedArguments([fn]).get(fn)).toBe(same ? 0 : undefined);
 });
 
-it("keeps the identity of a saved argument across a getter but drops field facts", () => {
+it("keeps the identity of a saved argument across a getter", () => {
   const b = new IrFunctionBuilder(ids.next("getter"), [irDynamic()]);
   const x = b.addParam("obj", irDynamic());
   const key = b.addParam("key", irDynamic());
@@ -73,11 +69,7 @@ it("keeps the identity of a saved argument across a getter but drops field facts
   b.terminate({ kind: "return", values: [x] });
   const getter = b.finish();
   expect(preparedParameterEscapes([getter]).get(getter)?.escapes).toEqual(new Set([0, 1]));
-  expect(preparedCallEffects([getter]).get(getter)).toEqual({
-    returnsArgument: 0,
-    writesValues: "unknown",
-    writesLayouts: "unknown",
-  });
+  expect(preparedReturnedArguments([getter]).get(getter)).toBe(0);
 });
 
 it("does not trust a hinted runtime call, raw control flow or an async body", () => {
@@ -100,28 +92,26 @@ it("does not trust a hinted runtime call, raw control flow or an async body", ()
   };
   for (const f of [fn, raw, asyncBody]) {
     expect(preparedParameterEscapes([f]).get(f)?.escapes).toEqual(new Set([0]));
-    expect(preparedCallEffects([f]).get(f)).toEqual({ writesValues: "unknown", writesLayouts: "unknown" });
+    expect(preparedReturnedArguments([f]).get(f)).toBeUndefined();
   }
 });
 
-it("propagates a recursive write through swapped parameters and widens a conflicting return", () => {
+it("widens a recursive return through swapped parameters", () => {
   const id = ids.next("recursive");
   const b = new IrFunctionBuilder(id, [cell]);
   const x = b.addParam("x", cell);
   const y = b.addParam("y", cell);
-  const value = b.addParam("value", ref);
   const cond = b.addParam("condition", i32);
   b.openBlock();
-  b.emitRefCellSet(x, value);
   const selected = b.emitIfElseValue(
     cond,
     () => x,
-    () => b.emitCall(irUnitFuncRef(id), [y, x, value, cond], cell),
+    () => b.emitCall(irUnitFuncRef(id), [y, x, cond], cell),
     cell,
   );
   b.terminate({ kind: "return", values: [selected] });
   const fn = b.finish();
-  expect(preparedCallEffects([fn]).get(fn)).toEqual({ writesValues: new Set([0, 1]), writesLayouts: new Set() });
+  expect(preparedReturnedArguments([fn]).get(fn)).toBeUndefined();
 });
 
 it("propagates stores through a recursive permutation up to a fixed point", () => {

@@ -13,7 +13,6 @@ import type { IrType } from "../core/types.js";
 import { irValueTypes } from "./value-types.js";
 import { slotSsaOf, type SlotDef } from "./slot-ssa.js";
 import { preparedIntegerContexts, type IntegerTarget as Target } from "./prepared-integer-contexts.js";
-import type { PreparedCallEffects } from "./prepared-call-effects.js";
 
 /** Representation of normal returns only. A number without bounds may
  * include NaN, signed zero or infinities. Bounds certify exact integers. */
@@ -84,7 +83,7 @@ function returnFlow(
   fn: IrFunction,
   types: Types,
   targets: ReadonlyMap<IrInstrCall, Target>,
-  effects: PreparedCallEffects | undefined,
+  returnedArgument: number | undefined,
   owners: Map<IrInstrCall, IrFunction>,
 ) {
   const values = new Map<IrValueId, PreparedResult>();
@@ -121,7 +120,7 @@ function returnFlow(
   fn.params.forEach(({ value }, parameter) => offer(value, { kind: "argument", parameter }));
   if (fn.resultTypes.length !== 1 || fn.asyncPlan || fn.funcKind === "generator" || fn.funcKind === "async")
     offer(out, unknown);
-  if (effects?.returnsArgument !== undefined) offer(out, { kind: "argument", parameter: effects.returnsArgument });
+  if (returnedArgument !== undefined) offer(out, { kind: "argument", parameter: returnedArgument });
   let opaque = !!fn.asyncPlan || fn.funcKind === "generator" || fn.funcKind === "async";
   function visit(i: IrInstr) {
     if (i.kind === "early.return") return edge(i.value, out);
@@ -201,11 +200,13 @@ export function preparedReturnFacts(
   functions: readonly IrFunction[],
   types: ReadonlyMap<IrFunction, Types>,
   targets: ReadonlyMap<IrInstrCall, Target>,
-  effects: ReadonlyMap<IrFunction, PreparedCallEffects>,
+  returnedArguments: ReadonlyMap<IrFunction, number>,
 ) {
   const callers = new Map<IrFunction, Set<IrFunction>>();
   const owners = new Map<IrInstrCall, IrFunction>();
-  const flows = new Map(functions.map((fn) => [fn, returnFlow(fn, types.get(fn)!, targets, effects.get(fn)!, owners)]));
+  const flows = new Map(
+    functions.map((fn) => [fn, returnFlow(fn, types.get(fn)!, targets, returnedArguments.get(fn), owners)]),
+  );
   for (const [fn, flow] of flows)
     for (const { target } of flow.calls) {
       const list = callers.get(target) ?? new Set<IrFunction>();
@@ -232,7 +233,7 @@ export function preparedReturnFacts(
     targets,
     owners,
   );
-  return { results, integerAt, inlinePredicates, value: (fn: IrFunction, id: IrValueId) => flows.get(fn)!.value(id) };
+  return { results, integerAt, inlinePredicates };
 }
 
 // Without profile data there is no need to build the full ranking, effect

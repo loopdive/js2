@@ -10,12 +10,8 @@ export interface PreparedFieldAccess {
   readonly owner: IrValueId;
   readonly key: string;
   readonly kind: "read" | "write";
-  /** Prior live cell, never proof of writability by itself. */
-  readonly reuseDescriptor: boolean;
-  readonly reuseValue?: IrValueId;
   /** A batch contributes only on the else edge of its exact miss test. */
   readonly success?: Extract<IrInstr, { kind: "if" | "if.stmt" }>;
-  readonly requireCopyHit: boolean;
   /** Caller SSA value after this access on its checked data path. */
   readonly currentValue?: IrValueId;
 }
@@ -26,12 +22,8 @@ export interface PreparedFieldAccess {
  * never replay a preceding store or enter a later region with stale facts. */
 export interface PreparedFieldRegion {
   readonly block: IrBlockId;
-  readonly start: number;
   readonly end: number;
   readonly accesses: readonly PreparedFieldAccess[];
-  readonly sharedReceiverChecks: number;
-  readonly descriptorReuses: number;
-  readonly valueReuses: number;
 }
 
 interface FieldTransfer {
@@ -44,9 +36,6 @@ interface FieldTransfer {
 
 export interface PreparedFieldCarry extends FieldTransfer {
   readonly prefix: readonly PreparedFieldAccess[];
-  /** A single receiver check may cover the two segments only on the
-   * authenticated, effect-free transfer edge with the identical receiver. */
-  readonly sharedKeys: readonly string[];
   /** Exact same receiver and key, conditional on every listed access and
    * method resolution taking its checked data path. */
   readonly sharedFields: readonly {
@@ -194,46 +183,6 @@ function dataBatch(ops: readonly IrInstr[], i: number) {
     return { call, success, kind: "replace" as const };
 }
 
-/** This evidence belongs to a single taken edge. Even at joins/backedges
- * never make the successor unconditional. A miss or another predecessor
- * must still enter with the original checks. */
-export interface PreparedFieldContinuation {
-  readonly from: IrBlockId;
-  readonly to: IrBlockId;
-  readonly owner: IrValueId;
-  readonly sharedKeys: readonly string[];
-}
-
-function connectRegions(
-  fn: IrFunction,
-  regions: readonly PreparedFieldRegion[],
-  receiver: IrValueId | null | undefined,
-) {
-  const heads = new Map(regions.filter((r) => r.start === 0).map((r) => [r.block, r]));
-  const tails = new Map(regions.map((r) => [r.block, r]));
-  const stable = new Set(fn.params.map((p) => p.value));
-  if (receiver != null) stable.add(receiver);
-  const paths: PreparedFieldContinuation[] = [];
-  for (const block of fn.blocks) {
-    const tail = tails.get(block.id);
-    if (!tail || tail.end !== block.instrs.length) continue;
-    const owner = tail.accesses.at(-1)!.owner;
-    if (!stable.has(owner)) continue;
-    const keys = new Set(tail.accesses.filter((a) => a.owner === owner).map((a) => a.key));
-    for (const to of blockSuccessors(block)) {
-      const head = heads.get(to as IrBlockId);
-      if (!head || head.block === fn.blocks[0]!.id || head.accesses[0]?.owner !== owner) continue;
-      paths.push({
-        from: block.id,
-        to: head.block,
-        owner,
-        sharedKeys: [...new Set(head.accesses.filter((a) => a.owner === owner && keys.has(a.key)).map((a) => a.key))],
-      });
-    }
-  }
-  return paths;
-}
-
 // A candidate is local to one taken branch, not a continuation proof.
 // Authenticate literal reads also inside a short-circuit arm, where there
 // is no top-level region. No preceding user code may run on this arm.
@@ -362,7 +311,6 @@ export function preparedFieldRegions(fn: IrFunction, types: ReadonlyMap<IrValueI
       prefix,
       conditionalSources: new Map<IrInstrCall, string>(),
       conditionalKey: undefined,
-      continuations: [] as PreparedFieldContinuation[],
     };
   const first = entry.instrs[0];
   const receiver = named(first, IR_CLOSURE_RECEIVER) && first.args.length === 0 ? first.result : undefined;
@@ -378,24 +326,11 @@ export function preparedFieldRegions(fn: IrFunction, types: ReadonlyMap<IrValueI
     const aliases = new Map<IrValueId, IrValueId>();
     const origin = (v: IrValueId) => aliases.get(v) ?? v;
     let accesses: PreparedFieldAccess[] = [];
-    const owners = new Map<IrValueId, Map<string, IrValueId | null>>();
-    let start = 0;
     let atEntry = block === entry;
     const ops = block.instrs;
     function flush(end: number) {
-      if (accesses.length)
-        regions.push({
-          block: block!.id,
-          start,
-          end,
-          accesses,
-          sharedReceiverChecks: new Set(accesses.map((item) => item.instruction)).size - owners.size,
-          descriptorReuses: accesses.filter((x) => x.reuseDescriptor).length,
-          valueReuses: accesses.filter((x) => x.reuseValue !== undefined).length,
-        });
-      owners.clear();
+      if (accesses.length) regions.push({ block: block!.id, end, accesses });
       accesses = [];
-      start = end + 1;
       atEntry = false;
     }
     function access(
@@ -411,29 +346,10 @@ export function preparedFieldRegions(fn: IrFunction, types: ReadonlyMap<IrValueI
         : kind === "read"
           ? (instruction.result ?? undefined)
           : instruction.args[2];
-      const cells = owners.get(owner) ?? new Map<string, IrValueId | null>();
-      const saved = cells.get(key);
-      const item: PreparedFieldAccess = {
-        instruction,
-        owner,
-        key,
-        kind,
-        requireCopyHit: success !== undefined,
-        success,
-        currentValue,
-        reuseDescriptor: cells.has(key),
-        ...(kind === "read" && saved != null ? { reuseValue: saved } : {}),
-      };
+      const item: PreparedFieldAccess = { instruction, owner, key, kind, success, currentValue };
       accesses.push(item);
       if (owner !== receiver) atEntry = false;
       if (atEntry) prefix.push(item);
-      if (kind === "write") {
-        // Different SSA references may still denote the same object. A
-        // checked data store preserves cell identity but kills every alias.
-        for (const group of owners.values()) if (group.has(key)) group.set(key, null);
-      }
-      cells.set(key, currentValue ?? null);
-      owners.set(owner, cells);
     }
     const keyOf = (value: IrValueId) => literals.get(origin(value));
     for (let i = 0; i < ops.length; i++) {
@@ -509,7 +425,6 @@ export function preparedFieldRegions(fn: IrFunction, types: ReadonlyMap<IrValueI
     prefix,
     conditionalSources: conditionalSources(fn, regions, types),
     conditionalKey: receiver == null ? undefined : firstConditionalKey(entry.instrs, receiver),
-    continuations: connectRegions(fn, regions, receiver),
   };
 }
 
@@ -537,5 +452,5 @@ export function preparedFieldCarry(
       fields.delete(use.key);
     }
   }
-  return { ...transfer, prefix, sharedFields, sharedKeys: sharedFields.map((field) => field.use.key) };
+  return { ...transfer, prefix, sharedFields };
 }

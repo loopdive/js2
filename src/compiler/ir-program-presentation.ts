@@ -76,6 +76,7 @@ import {
   guardedCallFacts,
   registerCallTargetProfile,
 } from "../backend/wasmgc/program/call-target-profile.js";
+import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
 import { buildLinearOptions } from "./linear-options.js";
 import {
   boundaryEntryTarget,
@@ -963,8 +964,10 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       }),
     );
     if (truthiness && capture.backend.mapTruthinessSites) registerTruthinessProfile(mod.types, truthiness, sites);
-    if (callTargets && capture.backend.mapCallTargetSites)
-      registerCallTargetProfile(mod.types, callTargets, sites, guardedCallFacts(callTargets, program.ir.functions));
+    if (callTargets && capture.backend.mapCallTargetSites) {
+      const facts = guardedCallFacts(callTargets, () => preparedCallPlan(program.ir.functions).edges.values());
+      registerCallTargetProfile(mod.types, callTargets, sites, facts);
+    }
   }
   const physical = emittedPhysicalSetupPlan(emission);
   if (physical.backend !== capture.backend.backend || physical.target !== capture.backend.target)
