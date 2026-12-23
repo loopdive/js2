@@ -257,8 +257,11 @@ export interface ProgramObjects {
   readonly derivedClasses?: true;
   /** (#8360) The source names `rawJSON`, so a value may be a raw JSON object. */
   readonly rawJson?: true;
-  /** (#8441) The realm constructors a class names as its heritage, whose object a `super(…)` makes. */
-  readonly builtinHeritages?: ReadonlySet<HeritageConstructor>;
+  /**
+   * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
+   * heritage, whose object a `super(…)` makes, and (#8593) those a `Reflect.construct` names as its target.
+   */
+  readonly newTargetConstructors?: ReadonlySet<HeritageConstructor>;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;

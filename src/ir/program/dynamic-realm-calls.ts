@@ -300,19 +300,6 @@ export function getNamed(
   return { key, instrs, get: realmCall("js.object.get", [object, key, object], result) };
 }
 
-/** The Boolean ToBoolean(Get(`descriptor`, `field`)) of a descriptor object into `result`. */
-export function flag(
-  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
-  instr: IrInstr,
-  descriptor: IrValueId,
-  field: string,
-  result: IrValueId,
-): IrInstr[] {
-  const value = b.fresh();
-  const read = getNamed(b, descriptor, field, value);
-  return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], result)];
-}
-
 const INTRINSIC_HELPER_PREFIX = "__ir_realm_intrinsic:";
 /**
  * (#7354 G1) The front end's helper symbol for a read of the realm's built-in function object `id` (an identifier
@@ -410,6 +397,13 @@ export const COPY_DATA_PROPERTIES_HELPER = "__ir_copy_data_properties";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
+/**
+ * (#8593) What a [[Construct]] with a newTarget writes around the step that allocates the built-in's object, `make`:
+ * GetPrototypeFromConstructor before it and the link to that prototype after it.
+ */
+export type Allocation = (make: Arm) => Arm;
+/** The allocation of a constructor's own `new`: `make` gives the object the realm's prototype. */
+export const ownAllocation: Allocation = (make) => make;
 /** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */
 export type RealmConstructionBuilders = ChainBuilders & {
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];

@@ -7522,6 +7522,14 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/codegen/analysis/binding-value-escape.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
       "path": "src/codegen/analysis/fnctor-ctor-self-dynamic.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20179,6 +20187,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-builtin-construction.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-builtin-methods.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20220,11 +20233,6 @@
     },
     {
       "path": "src/ir/program/dynamic-function-operations.ts",
-      "state": "clean",
-      "layer": "ir-program"
-    },
-    {
-      "path": "src/ir/program/dynamic-builtin-super.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20514,7 +20522,17 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-json-format.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-json-stringify.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-json-text.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20968,6 +20986,14 @@
       "nextBoundary": "Recognizes a primordial iterator key in a TypeScript member expression and emits the native key operand. Move the source recognition with the frontend and retain symbolic key lowering in IR."
     },
     {
+      "path": "src/ir/objects/renamed-builtin-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "Source scan of the built-in method names a program spells behind a prefix (#8805); moves with its one caller, source-plain-objects.ts, under frontend/ts."
+    },
+    {
       "path": "src/ir/objects/source-plain-objects.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20982,6 +21008,16 @@
     },
     {
       "path": "src/ir/program/retarget-calls.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-descriptor-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-ordinary-set.ts",
       "state": "clean",
       "layer": "ir-program"
     },

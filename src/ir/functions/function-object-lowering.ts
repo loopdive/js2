@@ -219,6 +219,14 @@ function emitFunctionName(builder: IrFunctionBuilder, fn: FunctionObjectSource, 
   return prefix ? builder.emitStringConcat(builder.emitStringConst(prefix), name) : name;
 }
 
+/** The text `fn` keeps: its own, but a dynamic function's declaration stands under the `name` it is given (#7487). */
+function sourceTextUnder(fn: FunctionObjectSource, name: FunctionObjectName): string {
+  const text = fn.getText();
+  if (!ts.isFunctionDeclaration(fn) || !fn.name || typeof name !== "string" || name === fn.name.text) return text;
+  const start = fn.getStart();
+  return text.slice(0, fn.name.getStart() - start) + name + text.slice(fn.name.end - start);
+}
+
 /**
  * (#7354 F1b) A Prepared source function is a function object from its creation on: `js.object.init-function` gives
  * the fresh `closure`'s bag its `length` (OrdinaryFunctionCreate, the §15.1.5 count the legacy metadata uses), `name`
@@ -260,7 +268,7 @@ export function emitFunctionObjectInit(
       (ts.isFunctionDeclaration(fn) && fn.body && !fn.modifiers?.length)) &&
     fn.pos >= 0 &&
     (fn.flags & ts.NodeFlags.JavaScriptFile) !== 0
-      ? fn.getText()
+      ? sourceTextUnder(fn, name)
       : undefined;
   const metadata = identity ?? source;
   builder.emitCall(
@@ -394,6 +402,24 @@ export function functionObjectDynamicValue(
   demoteToLegacy(
     "operand-coercion-unsupported",
     `ir/from-ast: function member operand has no canonical carrier (${cx.funcName})`,
+  );
+}
+
+/**
+ * The operand of a built-in call from-ast intercepts, on the dynamic carrier. The Prepared path converts any other one as
+ * a call's argument; the ordinary pipeline withdraws the function, as legacy has the typed form.
+ */
+export function interceptedOperand(
+  value: IrValueId,
+  source: ts.Expression,
+  method: string,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  const type = cx.builder.typeOf(value);
+  if (type.kind === "dynamic" || createsFunctionObjects(cx)) return functionObjectDynamicValue(value, source, cx);
+  demoteToLegacy(
+    "method-call-unsupported",
+    `ir/from-ast: ${method} of ${describeIrType(type)} operand is deferred (${cx.funcName})`,
   );
 }
 

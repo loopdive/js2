@@ -8,13 +8,10 @@
  * (step 2.b). A method the object does not hold is the realm's: Object.prototype's `valueOf` answers the object (not a
  * primitive, so it is skipped too: the realm's Get answers `undefined` for it, which is skipped the same way) and its
  * `toString` "[object Object]", (#7671) but in a program that can leave an object without the `toString` that constant
- * stands for (`ToPrimitiveBuilders.rootToString`); (F1b) a function's absent `toString` is Function.prototype.toString,
- * whose text the hint answers (`ToPrimitiveBuilders.sourceText`): (#8327) the one a source closure keeps, else (#8631)
- * a built-in's own, else the run-time abort. (#7574) Where the
- * realm's root holds its own conversion methods, the chain's Get is an object's whole answer (a method its chain lacks
- * is absent: a null-prototype chain, a deleted method), and a function's `toString` is the one its chain holds up to
- * (#7557) the one the program wrote on Function.prototype, else Function.prototype's own, never the root's behind it
- * (`ToPrimitiveBuilders.functionMethod`). In a program that creates no
+ * stands for (`ToPrimitiveBuilders.rootToString`); (F1b, #8338) a function's is Function.prototype.toString, which the
+ * realm holds, so a chain without one is the run-time abort (`ToPrimitiveBuilders.functionWithoutToString`). (#7574)
+ * Where the realm's root holds its own conversion methods, the chain's Get is the whole answer (a method the chain lacks
+ * is absent: a null-prototype chain, a deleted method). In a program that creates no
  * function value no method can be callable, so only `toString` is consulted. `@@toPrimitive` (§7.1.1 step 2) is reachable only
  * by naming `Symbol`, and such a program refuses by name. (#7354 G1) An error's `toString` is the realm's
  * Error.prototype.toString, which the dispatcher cannot call: recognised by identity and answered here; (#7561) so are
@@ -43,8 +40,8 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
   readonly isCallable: ((value: IrValueId) => { readonly instrs: IrInstr[]; readonly cond: IrValueId }) | undefined;
   /** Whether the carrier `value` holds a primitive (none of the program's object kinds), into `result`. */
   readonly isPrimitive: (value: IrValueId, result: IrValueId) => IrInstr[];
-  /** (F1b) The hint's answer of a function's source text, into `result`. */
-  readonly sourceText: (result: IrValueId) => IrInstr[];
+  /** (#8338) The abort of a function without a `toString`, where the realm's root holds none either. */
+  readonly functionWithoutToString: (result: IrValueId) => IrInstr[];
   /**
    * (#7354 G1, #7561) The realm's conversion methods a method read under `name` may be (`conversionMethodTests`):
    * built-ins the dispatcher cannot call, each tested on the method read and answered here.
@@ -56,11 +53,10 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
    */
   readonly builtinOnly?: (result: IrValueId) => IrInstr[];
   /**
-   * (#7574, #8631) Where the realm's root holds its conversion methods (the program holds the Object family), which a
-   * function's chain reaches behind Function.prototype's, which the realm lacks: `held` where the chain of `callee`
-   * answers `key` before that, else `absent`.
+   * (#7574, #8631) Where the realm's root holds its conversion methods (the program holds the Object family): `method`,
+   * but the run-time abort where the realm does not know all of `callee`'s own properties.
    */
-  readonly functionMethod?: (callee: IrValueId, key: IrValueId, held: Arm, absent: Arm) => Arm;
+  readonly functionMethod?: (callee: IrValueId, key: IrValueId, method: Arm) => Arm;
   /**
    * (#7671) Where the root holds no `toString` and the program can leave an object's realm chain without the one
    * "[object Object]" stands for (`ProgramObjects.deletes`, `createsFromPrototype`, `setsPrototypeOf`): Object.prototype.toString of
@@ -103,9 +99,9 @@ export function ordinaryToPrimitive(
     // Only a `toString` the realm lacks has an answer of its own; an absent method is skipped like any non-callable
     // one. A root that holds its `toString` leaves an object's chain none to lack.
     if (name !== "toString" || (b.functionMethod && kind === "object")) return [...named, ...method(r)];
-    if (b.functionMethod) return [...named, ...b.functionMethod(object, key, method, b.sourceText)(r)];
+    if (b.functionMethod) return [...named, ...b.functionMethod(object, key, method)(r)];
     const held = b.fresh();
-    const absent = kind === "object" ? rootToString : b.sourceText;
+    const absent = kind === "object" ? rootToString : b.functionWithoutToString;
     return [...named, realmCall("js.object.has", [object, key], held), b.branch(held, method, absent, r, b.carrier)];
   };
   // (#8297) A Date answers the default hint as String (ES5 §8.12.8, §21.4.4.45 Date.prototype[@@toPrimitive]), any
