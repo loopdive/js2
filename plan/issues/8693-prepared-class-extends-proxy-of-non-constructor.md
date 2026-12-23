@@ -1,9 +1,10 @@
 ---
 id: 8693
 title: "Prepared IR path: `class extends` a proxy of a function that is no constructor stops instead of throwing a TypeError"
-status: ready
+status: done
 created: 2026-12-23
 updated: 2026-12-23
+completed: 2026-12-23
 priority: medium
 horizon: s
 feasibility: easy
@@ -49,8 +50,9 @@ One module: `src/ir/program/dynamic-class-heritage.ts`.
 - The heritage is split with `answeringProxies.kindChain`, as every other site that answers a proxy does.
 - New case `proxy`: `proxyBase` (`dynamic-proxy-invocation.ts`) gives the innermost target without running a trap, and
   `whereConstructor` asks it. No: the `notConstructor` answer that is there. Yes: the stop, now by name.
-- Built after #8602 (PR 8584), whose `proxyConstruct` holds the same question as a local function ("is the innermost target
-  a constructor"). It becomes the exported one that both ask. No second helper, no new intrinsic.
+- Lands before #8602 (PR 8584), which holds the same question as a local function in `proxyConstruct` ("is the innermost
+  target a constructor"). PR 8584 merges the two calls into that helper when it takes this change in. No new helper here, no
+  new intrinsic.
 
 **Left out:** a proxy of a real constructor. Reading its `prototype` runs a trap, and the realm links a constructor to a
 function only (`js.object.link-constructor-heritage`).
@@ -73,5 +75,4 @@ function only (`js.object.link-constructor-heritage`).
 - Bytes: the 33 programs with `extends` that could be taken from the tests of #8167, #8329, #8441 and #8470 as plain text
   compile to the same module as before.
 
-The shared question from the plan ("is the innermost target a constructor") waits for #8602; until then the two calls stand
-side by side here.
+The two calls stand side by side here until PR 8584 merges them into its helper.
