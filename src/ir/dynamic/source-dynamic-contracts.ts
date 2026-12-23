@@ -84,7 +84,12 @@ import { syntacticAnnotation } from "../functions/effective-type-annotations.js"
 import { unsupportedLiteralSuper } from "../objects/literal-super.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
-import { skipOuterExpressions, storesRightOperand, stripParens } from "../../shared/binding-writes.js";
+import {
+  isPlainAssignmentTarget,
+  skipOuterExpressions,
+  storesRightOperand,
+  stripParens,
+} from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { earlyGlobalVarReads } from "../realm/early-global-var-read.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
@@ -935,7 +940,7 @@ function refuseImplicitDynamicFlows(
   checker: ts.TypeChecker,
   policy: LanePolicy,
   roots: readonly ts.Node[],
-  { carries, preparedOrdinaryPropertyRead }: SourceDynamicProvenance,
+  { carries, preparedOrdinaryPropertyRead, numberVectors }: SourceDynamicProvenance,
   aborted: RefusalOwners["aborted"],
   globals: RealmGlobals,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
@@ -949,6 +954,12 @@ function refuseImplicitDynamicFlows(
     const value = skipOuterExpressions(node);
     return value !== node && (checker.getTypeAtLocation(value).flags & ts.TypeFlags.NumberLike) !== 0;
   };
+  // (#8886) The store into a typed array applies ToNumber.
+  const isStoredIntoBuffer = ({ parent }: ts.Expression): boolean =>
+    ts.isBinaryExpression(parent) &&
+    ts.isElementAccessExpression(parent.left) &&
+    isPlainAssignmentTarget(parent.left) &&
+    numberVectors.buffers.bufferOf(parent.left.expression) !== undefined;
   const visit = (node: ts.Node): void => {
     if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
     const { parent } = node;
@@ -960,6 +971,7 @@ function refuseImplicitDynamicFlows(
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
       realmBuiltinOperand(e, globals) ||
       ts.isSpreadAssignment(parent) ||
+      isStoredIntoBuffer(e) ||
       isAssignmentPatternPart(e) ||
       // (#8668) The plan of the read types the function a getter returns.
       (ts.isPropertyAccessExpression(e) && preparedOrdinaryPropertyRead(e)?.resultType.kind === "callable");

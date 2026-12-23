@@ -77,8 +77,15 @@ export interface SequenceScan {
 export const ANY_OBJECT = -18;
 export const COMPARABLE_OBJECT = -19;
 export const SMALL_INTEGER = -20;
-/** The type of no object: its `object.null` is the absent object of a field of any record or sequence type. */
+/** The type of no object: its `object.null` is the absent object of a field of any record or sequence type, or of any object. */
 export const NO_OBJECT = -15;
+
+export interface ElementAccess {
+  op: "sequence.get" | "sequence.get_unsigned" | "sequence.set";
+  type: TypeHandle;
+  /** The code around the access compared the index with the length: linear memory needs no check of its own. */
+  inRange?: true;
+}
 
 export type ObjectOperation =
   // A record has named fields; `field` is the position in its declaration.
@@ -89,9 +96,7 @@ export type ObjectOperation =
   | { op: "sequence.new"; type: TypeHandle }
   | { op: "sequence.new_default"; type: TypeHandle }
   | { op: "sequence.new_fixed"; type: TypeHandle; length: number }
-  | { op: "sequence.get"; type: TypeHandle }
-  | { op: "sequence.get_unsigned"; type: TypeHandle }
-  | { op: "sequence.set"; type: TypeHandle }
+  | ElementAccess
   | { op: "sequence.length" }
   | { op: "sequence.copy"; to: TypeHandle; from: TypeHandle }
   | { op: "sequence.fill"; type: TypeHandle }

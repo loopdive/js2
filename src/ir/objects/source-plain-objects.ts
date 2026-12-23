@@ -35,6 +35,7 @@ import {
   isStoreOnlyTarget,
   isStoreTarget,
   occurrenceIsWriteTarget,
+  isDeleteOperand,
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
@@ -394,7 +395,7 @@ function readsConversion(
   mayReadRoot: ProgramLane["mayReadRoot"],
 ): boolean {
   if (objectPrototypeConversion(name.text) === undefined || isStoreOnlyTarget(access)) return false;
-  return ts.isDeleteExpression(outermostParenthesized(access).parent) || mayReadRoot?.(name) !== false;
+  return isDeleteOperand(access) || mayReadRoot?.(name) !== false;
 }
 
 /** (#8600) Whether `node` is an element of an object pattern that takes a conversion method off its value. */
