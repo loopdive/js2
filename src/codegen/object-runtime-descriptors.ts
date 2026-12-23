@@ -26,6 +26,7 @@
  * the `ObjectDescriptorHelperState` bundle so the `registerNative` call ORDER
  * (and therefore the minted func-index sequence) is preserved exactly.
  */
+import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import { buildObjectDataDescriptorBody } from "./object-descriptor-data.js";
 import { buildOrdinaryObjectAccessorDescriptorBody } from "../runtime/wasmgc/values/ordinary-object-descriptor-accessor.js";
 import type { Instr, ValType } from "../ir/types.js";
@@ -56,6 +57,7 @@ import { CLOSURE_PROTO_OF } from "./closure-prototype-edge.js";
 import { stringExoticLengthBeforeNamedKeyInstrs } from "./object-model/object-own-key-order.js"; // (#6770 S3)
 import { ensureDefineRejectionGlobal } from "./object-model/define-rejection-channel.js"; // (#6770 S4)
 import { installClosedStructPropertiesGuard } from "./object-model/proxy-own-keys-surfaces.js"; // (#6770 S7)
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 function closurePrototypeDescriptorArm(
   ctx: CodegenContext,
@@ -308,9 +310,9 @@ export function buildObjectDescriptorHelpers(ctx: CodegenContext, s: ObjectDescr
     const s4TypeErrorCtorIdx = ctx.funcMap.get("__new_TypeError")!;
     const s4ExnTagIdx = ensureExnTag(ctx);
     const s4ObjectIsIdx = ctx.funcMap.get("__object_is")!;
-    const s4Literal = (message: string): Instr[] => {
+    const s4Literal = (message: string): NeutralInstr[] => {
       addStringConstantGlobal(ctx, message);
-      return structuredClone(stringConstantExternrefInstrs(ctx, message));
+      return gcFragment(structuredClone(stringConstantExternrefInstrs(ctx, message)));
     };
     const s4DescriptorResources = {
       objectTypeIdx,
@@ -460,9 +462,9 @@ export function buildObjectDescriptorHelpers(ctx: CodegenContext, s: ObjectDescr
     const accTypeErrorCtorIdx = ctx.funcMap.get("__new_TypeError")!;
     const accExnTagIdx = ensureExnTag(ctx);
     const accObjectIsIdx = ctx.funcMap.get("__object_is")!;
-    const accLiteral = (message: string): Instr[] => {
+    const accLiteral = (message: string): NeutralInstr[] => {
       addStringConstantGlobal(ctx, message);
-      return structuredClone(stringConstantExternrefInstrs(ctx, message));
+      return gcFragment(structuredClone(stringConstantExternrefInstrs(ctx, message)));
     };
     // (#5316 r6) OWN-key predicate for the non-extensible arm below; see
     // OWN_KEY_PREDICATE for why it is this native and not `__desc_has_own`.
@@ -532,39 +534,41 @@ export function buildObjectDescriptorHelpers(ctx: CodegenContext, s: ObjectDescr
           ...(dpAccessorClosureArm ?? [{ op: "local.get", index: 0 }, { op: "return" }]),
         ],
       },
-      ...buildOrdinaryObjectAccessorDescriptorBody({
-        objectTypeIdx,
-        propEntryTypeIdx,
-        objFindIdx,
-        objInsertIdx,
-        objGrowIdx,
-        sameValueIdx: accObjectIsIdx,
-        flags: {
-          writable: FLAG_WRITABLE,
-          enumerable: FLAG_ENUMERABLE,
-          configurable: FLAG_CONFIGURABLE,
-          accessor: FLAG_ACCESSOR,
-          nonExtensible: OBJ_FLAG_NONEXTENSIBLE,
-          sealed: OBJ_FLAG_SEALED,
-          frozen: OBJ_FLAG_FROZEN,
-          noneHeap: NONE_HEAP,
-        },
-        nonExtensible: accNonExtensible,
-        errors: {
-          constructorIdx: accTypeErrorCtorIdx,
-          tagIdx: accExnTagIdx,
-          rejectionGlobal: ensureDefineRejectionGlobal(ctx), // (#6770 S4)
-          messages: [
-            accLiteral("TypeError: Cannot redefine property: configurable attribute of a non-configurable property"),
-            accLiteral("TypeError: Cannot redefine property: enumerable attribute of a non-configurable property"),
-            accLiteral(
-              "TypeError: Cannot redefine property: cannot convert a non-configurable data property to an accessor",
-            ),
-            accLiteral("TypeError: Cannot redefine property: get attribute of a non-configurable property"),
-            accLiteral("TypeError: Cannot redefine property: set attribute of a non-configurable property"),
-          ],
-        },
-      }),
+      ...neutralToGc(
+        buildOrdinaryObjectAccessorDescriptorBody({
+          objectTypeIdx,
+          propEntryTypeIdx,
+          objFindIdx,
+          objInsertIdx,
+          objGrowIdx,
+          sameValueIdx: accObjectIsIdx,
+          flags: {
+            writable: FLAG_WRITABLE,
+            enumerable: FLAG_ENUMERABLE,
+            configurable: FLAG_CONFIGURABLE,
+            accessor: FLAG_ACCESSOR,
+            nonExtensible: OBJ_FLAG_NONEXTENSIBLE,
+            sealed: OBJ_FLAG_SEALED,
+            frozen: OBJ_FLAG_FROZEN,
+            noneHeap: NONE_HEAP,
+          },
+          nonExtensible: accNonExtensible,
+          errors: {
+            constructorIdx: accTypeErrorCtorIdx,
+            tagIdx: accExnTagIdx,
+            rejectionGlobal: ensureDefineRejectionGlobal(ctx), // (#6770 S4)
+            messages: [
+              accLiteral("TypeError: Cannot redefine property: configurable attribute of a non-configurable property"),
+              accLiteral("TypeError: Cannot redefine property: enumerable attribute of a non-configurable property"),
+              accLiteral(
+                "TypeError: Cannot redefine property: cannot convert a non-configurable data property to an accessor",
+              ),
+              accLiteral("TypeError: Cannot redefine property: get attribute of a non-configurable property"),
+              accLiteral("TypeError: Cannot redefine property: set attribute of a non-configurable property"),
+            ],
+          },
+        }),
+      ),
     ];
     registerNative(
       "__defineProperty_accessor",

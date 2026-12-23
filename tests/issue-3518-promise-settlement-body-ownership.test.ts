@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import * as bodies from "../src/runtime/wasmgc/promise/settlement-bodies.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 import { promiseRejectionDispatcher } from "../src/codegen/registry/promise-rejection-dispatch.js";
+import { gcFragment, neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 const root = resolve(import.meta.dirname, "..");
 const schedulerPath = "src/codegen/async-scheduler.ts";
@@ -45,8 +46,17 @@ function adapters(undefinedInstructions: (ctx: any) => Instr[]) {
     "buildPromiseHookInstructions",
     "DENO_PROMISE_HOOK_DISPATCH",
     "promiseRejectionDispatcher",
+    "gcFragment",
+    "neutralToGc",
     js + "\nreturn { " + names.join(",") + " };",
-  )(undefinedInstructions, bodies.buildDenoPromiseHookCall, "__v8x_dispatch_promise_hook", promiseRejectionDispatcher);
+  )(
+    undefinedInstructions,
+    bodies.buildDenoPromiseHookCall,
+    "__v8x_dispatch_promise_hook",
+    promiseRejectionDispatcher,
+    gcFragment,
+    neutralToGc,
+  );
 }
 const resource = {
   promiseTypeIdx: 11,
@@ -166,11 +176,11 @@ describe("native Promise settlement canonical ownership (not full runtime closur
   });
   it("emits resolve hook before the one-shot guard and detaches before the callback loop", () => {
     const got = bodies.buildPromiseSettleBody(
-      { ...resource, resolveHook: { dispatchFuncIdx: 20, parentExternInstrs: [{ op: "ref.null.extern" }] } },
+      { ...resource, resolveHook: { dispatchFuncIdx: 20, parentExternInstrs: [{ op: "value.null" }] } },
       1,
     );
     expect(got.findIndex((n) => n.op === "call")).toBeLessThan(got.findIndex((n) => n.op === "if"));
-    expect(got.findIndex((n) => n.op === "struct.set" && n.fieldIdx === 2)).toBeLessThan(
+    expect(got.findIndex((n) => n.op === "record.set" && n.field === 2)).toBeLessThan(
       got.findIndex((n) => n.op === "block"),
     );
     expect(got.at(-1)).toEqual({ op: "local.get", index: 1 });

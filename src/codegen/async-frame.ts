@@ -1,5 +1,6 @@
-import type { Instr, ValType, WasmFunction } from "../ir/types.js";
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
+import type { Instr, ValType, WasmFunction } from "../ir/types.js";
 /**
  * Host-free async-frame substrate (#2895 PATH B, slice 1 — foundation).
  *
@@ -110,6 +111,7 @@ import {
   type AsyncFrameHandler,
   type AsyncFrameStateBody,
 } from "../runtime/wasmgc/async/frame-engine.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * (#1042) Stable funcMap indices of the six JS-host imports the **host settle
@@ -142,6 +144,9 @@ export interface HostAsyncImports {
   /** Exact prepared Promise<void> fulfillment provider. */
   undefinedIdx?: number;
 }
+
+/** The inert value a spill slot of `type` starts with. */
+const spillDefault = (type: ValType): Instr => neutralToGc([defaultSpillInstr(type)])[0]!;
 
 function asyncUndefinedInstrs(ctx: CodegenContext, info: AsyncFrameInfo): Instr[] {
   if (info.hostImports?.undefinedIdx !== undefined) {
@@ -895,18 +900,18 @@ export function awaitOperandProvablySettled(
 function nativeThenableAdoption(
   ctx: CodegenContext,
   promiseTypeIdx: number,
-): { resolveValueFuncIdx: number; newPendingPromise: Instr[] } | undefined {
+): { resolveValueFuncIdx: number; newPendingPromise: NeutralInstr[] } | undefined {
   const resolveValueFuncIdx = ctx.funcMap.get("__promise_resolve_value");
   if (resolveValueFuncIdx === undefined) return undefined;
   return {
     resolveValueFuncIdx,
     newPendingPromise: [
       { op: "i32.const", value: PROMISE_STATE_PENDING },
-      { op: "ref.null.extern" },
-      { op: "ref.null.extern" },
-      closureBagInitInstr(),
+      { op: "value.null" },
+      { op: "value.null" },
+      { op: "value.null" }, // (#4241) $bag
       { op: "i32.const", value: 1 },
-      { op: "struct.new", typeIdx: promiseTypeIdx },
+      { op: "record.new", type: promiseTypeIdx },
     ],
   };
 }
@@ -1756,16 +1761,18 @@ export function ensureAsyncResumeFunction(
     name: stepFulfillName,
     typeIdx: stepTypeIdx,
     locals: buildStepAdapterLocals(info.stateTypeIdx),
-    body: buildStepAdapterBody(
-      {
-        stateTypeIdx: info.stateTypeIdx,
-        sentField: SENT_FIELD,
-        errorField: ERROR_FIELD,
-        modeField: MODE_FIELD,
-        throwMode: MODE_THROW,
-        resumeFuncIdx,
-      },
-      /*reject*/ false,
+    body: neutralToGc(
+      buildStepAdapterBody(
+        {
+          stateTypeIdx: info.stateTypeIdx,
+          sentField: SENT_FIELD,
+          errorField: ERROR_FIELD,
+          modeField: MODE_FIELD,
+          throwMode: MODE_THROW,
+          resumeFuncIdx,
+        },
+        /*reject*/ false,
+      ),
     ),
     exported: info.host,
   };
@@ -1790,16 +1797,18 @@ export function ensureAsyncResumeFunction(
     name: stepRejectName,
     typeIdx: stepTypeIdx,
     locals: buildStepAdapterLocals(info.stateTypeIdx),
-    body: buildStepAdapterBody(
-      {
-        stateTypeIdx: info.stateTypeIdx,
-        sentField: SENT_FIELD,
-        errorField: ERROR_FIELD,
-        modeField: MODE_FIELD,
-        throwMode: MODE_THROW,
-        resumeFuncIdx,
-      },
-      /*reject*/ true,
+    body: neutralToGc(
+      buildStepAdapterBody(
+        {
+          stateTypeIdx: info.stateTypeIdx,
+          sentField: SENT_FIELD,
+          errorField: ERROR_FIELD,
+          modeField: MODE_FIELD,
+          throwMode: MODE_THROW,
+          resumeFuncIdx,
+        },
+        /*reject*/ true,
+      ),
     ),
     exported: info.host,
   };
@@ -2220,24 +2229,26 @@ export function ensureAsyncResumeFunction(
           // No `br` inside these nested ifs — the single advance/suspend
           // `br`/`return` is emitted flat below at a known control depth.
           out.push(
-            ...buildNativeAwaitClassification({
-              alwaysAsync: info.alwaysAsyncAwait === true,
-              awaitedLocal,
-              promiseLocal: pLocal,
-              frameLocal,
-              suspendedLocal,
-              promiseTypeIdx: info.promiseTypeIdx,
-              stateTypeIdx: info.stateTypeIdx,
-              sentField: SENT_FIELD,
-              errorField: ERROR_FIELD,
-              enqueueFuncIdx: rt?.enqueueFuncIdx ?? -1,
-              fulfillStepFuncIdx: info.stepFulfillFuncIdx ?? -1,
-              rejectStepFuncIdx: info.stepRejectFuncIdx ?? -1,
-              markRejectionHandledFuncIdx: rt?.markRejectionHandledFuncIdx ?? -1,
-              rejectionDispatchFuncIdx: rt?.rejectionDispatchFuncIdx,
-              setThrowMode: setStateI32FromConst(info, frameLocal, MODE_FIELD, MODE_THROW),
-              thenableAdoption: nativeThenableAdoption(ctx, info.promiseTypeIdx),
-            }),
+            ...neutralToGc(
+              buildNativeAwaitClassification({
+                alwaysAsync: info.alwaysAsyncAwait === true,
+                awaitedLocal,
+                promiseLocal: pLocal,
+                frameLocal,
+                suspendedLocal,
+                promiseTypeIdx: info.promiseTypeIdx,
+                stateTypeIdx: info.stateTypeIdx,
+                sentField: SENT_FIELD,
+                errorField: ERROR_FIELD,
+                enqueueFuncIdx: rt?.enqueueFuncIdx ?? -1,
+                fulfillStepFuncIdx: info.stepFulfillFuncIdx ?? -1,
+                rejectStepFuncIdx: info.stepRejectFuncIdx ?? -1,
+                markRejectionHandledFuncIdx: rt?.markRejectionHandledFuncIdx ?? -1,
+                rejectionDispatchFuncIdx: rt?.rejectionDispatchFuncIdx,
+                setThrowMode: gcFragment(setStateI32FromConst(info, frameLocal, MODE_FIELD, MODE_THROW)),
+                thenableAdoption: nativeThenableAdoption(ctx, info.promiseTypeIdx),
+              }),
+            ),
           );
 
           // Advance-or-suspend. STATE = resumeState for both (suspend → the
@@ -2273,14 +2284,14 @@ export function ensureAsyncResumeFunction(
           const suspendOrQueuedArm = buildNativeAwaitSuspendArm(
             info.alwaysAsyncAwait === true,
             suspendedLocal,
-            suspendArm,
-            [...storeSpills(info, resumeFctx, frameLocal, term.spillNames), { op: "return" }],
+            gcFragment(suspendArm),
+            gcFragment([...storeSpills(info, resumeFctx, frameLocal, term.spillNames), { op: "return" }]),
           );
           out.push({ op: "local.get", index: suspendedLocal });
           out.push({
             op: "if",
             blockType: { kind: "empty" },
-            then: suspendOrQueuedArm,
+            then: neutralToGc(suspendOrQueuedArm),
             else: advanceArm,
           });
           break;
@@ -2529,16 +2540,18 @@ export function ensureAsyncResumeFunction(
         { op: "drop" },
         { op: "return" },
       ]);
-      completed = { id: info.completedStateId, body: completedBody };
+      completed = { id: info.completedStateId, body: gcFragment(completedBody) };
     }
     chain = trackDetached(
-      buildAsyncFrameStateChain({
-        frameLocal,
-        stateTypeIdx: info.stateTypeIdx,
-        stateField: STATE_FIELD,
-        states,
-        ...(completed === undefined ? {} : { completed }),
-      }),
+      neutralToGc(
+        buildAsyncFrameStateChain({
+          frameLocal,
+          stateTypeIdx: info.stateTypeIdx,
+          stateField: STATE_FIELD,
+          states: states.map(({ id, body }) => ({ id, body: gcFragment(body) })),
+          ...(completed === undefined ? {} : { completed }),
+        }),
+      ),
     );
     for (const region of cfg.handlers) {
       const saved = resumeFctx.body;
@@ -2566,7 +2579,7 @@ export function ensureAsyncResumeFunction(
     return {
       id: region.id,
       parent: region.parent,
-      finalizerBody: finalizerBodies[index]!,
+      finalizerBody: gcFragment(finalizerBodies[index]!),
       ...(region.catchState === undefined ? {} : { catchState: region.catchState }),
       ...(name === undefined
         ? {}
@@ -2581,22 +2594,24 @@ export function ensureAsyncResumeFunction(
   });
   emitScopedClassLocalRebinds(ctx, resumeFctx, info.decl); // (#4618)
   resumeFctx.body.push(
-    buildAsyncFrameDispatch({
-      stateTypeIdx: info.stateTypeIdx,
-      stateField: STATE_FIELD,
-      modeField: MODE_FIELD,
-      nextMode: MODE_NEXT,
-      frameLocal,
-      resultPromiseLocal,
-      reasonLocal,
-      ...(hasHandlers ? { handlerLocal: inSrcTryLocal } : {}),
-      exnTag,
-      settleRejectIdx,
-      chain,
-      handlers,
-      ...(info.asyncGen && info.completedStateId !== undefined ? { completedStateId: info.completedStateId } : {}),
-      ...(info.host && hostGetCaughtIdx !== undefined ? { hostGetCaughtIdx } : {}),
-    }),
+    ...neutralToGc([
+      buildAsyncFrameDispatch({
+        stateTypeIdx: info.stateTypeIdx,
+        stateField: STATE_FIELD,
+        modeField: MODE_FIELD,
+        nextMode: MODE_NEXT,
+        frameLocal,
+        resultPromiseLocal,
+        reasonLocal,
+        ...(hasHandlers ? { handlerLocal: inSrcTryLocal } : {}),
+        exnTag,
+        settleRejectIdx,
+        chain: gcFragment(chain),
+        handlers,
+        ...(info.asyncGen && info.completedStateId !== undefined ? { completedStateId: info.completedStateId } : {}),
+        ...(info.host && hostGetCaughtIdx !== undefined ? { hostGetCaughtIdx } : {}),
+      }),
+    ]),
   );
 
   resumePlaceholder.locals = resumeFctx.locals;
@@ -2746,13 +2761,13 @@ function emitAsyncFrameEntry(
       if (derivedInitLocal !== undefined) {
         fctx.body.push({ op: "local.get", index: derivedInitLocal });
       } else {
-        fctx.body.push(defaultSpillInstr(cell.valType));
+        fctx.body.push(spillDefault(cell.valType));
       }
       fctx.body.push({ op: "struct.new", typeIdx: cell.refCellTypeIdx });
     } else if (derivedInitLocal !== undefined) {
       fctx.body.push({ op: "local.get", index: derivedInitLocal });
     } else {
-      fctx.body.push(defaultSpillInstr(info.spillTypes[i]!));
+      fctx.body.push(spillDefault(info.spillTypes[i]!));
     }
   }
   // (#4618) TDZ flag cells — one fresh 0-initialized i32 cell per flagged spill.
@@ -3169,13 +3184,13 @@ export function emitAsyncGenerator(ctx: CodegenContext, fctx: FunctionContext, d
       if (derivedInitLocal !== undefined) {
         fctx.body.push({ op: "local.get", index: derivedInitLocal });
       } else {
-        fctx.body.push(defaultSpillInstr(cell.valType));
+        fctx.body.push(spillDefault(cell.valType));
       }
       fctx.body.push({ op: "struct.new", typeIdx: cell.refCellTypeIdx });
     } else if (derivedInitLocal !== undefined) {
       fctx.body.push({ op: "local.get", index: derivedInitLocal });
     } else {
-      fctx.body.push(defaultSpillInstr(info.spillTypes[i]!));
+      fctx.body.push(spillDefault(info.spillTypes[i]!));
     }
   }
   // (#4618) TDZ flag cells — one fresh 0-initialized i32 cell per flagged spill.

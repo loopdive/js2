@@ -45,6 +45,9 @@ Results are written to the `AllocSiteRegistry` `ownership` namespace (ADR-0013)
 for allocated values and exposed per-function via `OwnershipResult.of(value)` /
 `.ownershipOf` / `.accessOf`.
 
+What an instruction does with each operand is one table, `src/ir/analysis/operand-fates.ts` (#8530), which this
+analysis and the escape analysis share. An instruction kind without a row lets go of its operands.
+
 ### Conservative defaults (the safety property)
 
 Anything the analysis cannot reason about gets the **TOP** element of each
