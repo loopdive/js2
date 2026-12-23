@@ -6,10 +6,11 @@
  * `typeof` of a name nothing resolves) asks the same function, so the two cannot drift. Pure: it emits nothing.
  */
 import ts from "typescript";
-import type { TypeOracle } from "../../checker/oracle.js";
+import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
 import { isAmbientIntrinsicValueUse } from "../../shared/ambient-intrinsics.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { isGlobalUndefinedIdentifier } from "../analysis/operand-admissibility.js";
+import { isEqualityOperator, isGlobalUndefinedIdentifier } from "../analysis/operand-admissibility.js";
+import { immutableBindingOf } from "./const-binding-writes.js";
 import { isGlobalFunctionValueSite, readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import {
@@ -74,8 +75,29 @@ export function isGlobalUndefinedRead(
   cx: Pick<IdentifierReadContext<unknown>, "scope" | "oracle" | "checker" | "resolver">,
 ): boolean {
   const oracle = cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined);
-  return isGlobalUndefinedIdentifier(id, cx.scope, (node) =>
-    cx.resolver?.isPristineBuiltinGlobal?.(node) ? "ambient" : (oracle?.undefinedReadOf(node) ?? "unknown"),
+  return (
+    isGlobalUndefinedIdentifier(id, cx.scope, (node) =>
+      cx.resolver?.isPristineBuiltinGlobal?.(node) ? "ambient" : (oracle?.undefinedReadOf(node) ?? "unknown"),
+    ) ||
+    // (#8660) The checker merges a Script's `var undefined` into the global symbol and answers `unknown`.
+    (id.text === "undefined" &&
+      !cx.scope.has(id.text) &&
+      immutableBindingOf(id) === "global constant" &&
+      (readsWithoutItsType(id) || UNTYPED.has(oracle?.typeFactOf(id).kind)))
+  );
+}
+
+/** The facts of an `undefined` that no declaration of the program gives another type. */
+const UNTYPED: ReadonlySet<TypeFact["kind"] | undefined> = new Set<TypeFact["kind"]>(["any", "undefined"]);
+
+/**
+ * (#8660) Whether no other expression takes its type from the read `id`: an operand of `typeof` or of an equality. A
+ * `var undefined = 1` types every other read, and what is inferred from it (a function's result), as a number.
+ */
+function readsWithoutItsType(id: ts.Identifier): boolean {
+  const parent = outermostExpression(id).parent;
+  return (
+    ts.isTypeOfExpression(parent) || (ts.isBinaryExpression(parent) && isEqualityOperator(parent.operatorToken.kind))
   );
 }
 
@@ -171,11 +193,15 @@ export function absentGlobalTypeof<Binding>(
   return classifyIdentifierRead(expr, cx).kind === "absent-global" ? "undefined" : undefined;
 }
 
-export function isTypeofOperand(expr: ts.Identifier): boolean {
+/** `expr` with the parentheses and type assertions around it. */
+function outermostExpression(expr: ts.Identifier): ts.Expression {
   let node: ts.Expression = expr;
   while (ts.isExpression(node.parent) && skipOuterExpressions(node.parent) === expr) node = node.parent;
-  return ts.isTypeOfExpression(node.parent);
+  return node;
 }
+
+export const isTypeofOperand = (expr: ts.Identifier): boolean =>
+  ts.isTypeOfExpression(outermostExpression(expr).parent);
 
 /**
  * Why a read of `identifier` has no binding. (#7354 Fa) A closure reading a local of its enclosing function that

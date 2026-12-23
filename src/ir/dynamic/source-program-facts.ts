@@ -137,6 +137,8 @@ export interface ProgramFactsInput {
   readonly functionObjects: boolean;
   /** The program reads one of its functions as a value. */
   readonly holdsFunctionValues: boolean;
+  /** (#8820) Some source runs top-level code: only its initializer can install the realm's built-in caller. */
+  readonly runsTopLevelCode: boolean;
   readonly topLevelThis: TopLevelThisPlan;
   readonly resolvesScriptVar: ((node: ts.Identifier) => boolean) | undefined;
   readonly lane: ProgramLane;
@@ -149,6 +151,7 @@ export function programFacts({
   absent,
   functionObjects,
   holdsFunctionValues,
+  runsTopLevelCode,
   topLevelThis,
   resolvesScriptVar,
   lane,
@@ -162,7 +165,7 @@ export function programFacts({
     resolvesScriptVar,
     lane,
   );
-  const builtinCaller = functionObjects && callsBuiltinsThroughValues(spelled);
+  const builtinCaller = functionObjects && runsTopLevelCode && callsBuiltinsThroughValues(spelled);
   const functions = spelled.functions || builtinCaller;
   const {
     coercesReceiver,

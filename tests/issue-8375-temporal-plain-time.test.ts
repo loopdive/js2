@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — the shared modules of the Temporal library and Temporal.PlainTime: how the modules link, the arithmetic that
-// goes beyond 2^53, and a program with the library in front on the standalone Prepared path.
+// goes beyond 2^53, and a program with the library in front.
 import { readFileSync, readdirSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -9,11 +9,10 @@ import type { RoundingMode } from "../src/stdlib/temporal/rounding.js";
 import { roundTimeDuration, timeDurationFromComponents } from "../src/stdlib/temporal/time-duration.js";
 import type { TimeUnit } from "../src/stdlib/temporal/units.js";
 import { ZonedDateTime } from "../src/stdlib/temporal/zoned-date-time.js";
-import { answersWithoutAborts, freshRealmOut, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { freshRealmOut, nodeOut } from "./helpers/node-out.js";
 import { linkedTemporalLibrary, TEMPORAL_MODULES } from "./helpers/temporal-library.js";
 import { withReplacedBuiltIns } from "./helpers/temporal-replaced-built-ins.js";
 
-const SLOW = 480_000;
 const DIRECTORY = new URL("../src/stdlib/temporal/", import.meta.url);
 
 describe("the modules link into one scope", () => {
@@ -75,11 +74,10 @@ describe("time durations are exact beyond 2^53 nanoseconds", () => {
 });
 
 it("takes no Date as an exact time", () => {
-  // Not in the program below: the Prepared path traps on the read of `date[Symbol.toPrimitive]`.
+  // Not in the table of #8712: the Prepared path traps on the read of `date[Symbol.toPrimitive]`.
   expect(() => new ZonedDateTime(new Date(0), "UTC")).toThrow(TypeError);
 });
 
-/** One program: the library makes each compile expensive. */
 const PROGRAM = `${linkedTemporalLibrary()}
 var r = [];
 function attempt(f) { try { return String(f()); } catch (e) { return e.name; } }
@@ -136,10 +134,4 @@ describe("with the library in front", () => {
   it("answers the same where the program replaced built-ins, in node", () => {
     expect(freshRealmOut(withReplacedBuiltIns(PROGRAM))).toBe(ANSWER);
   });
-
-  it(
-    "compiles every body and answers the same on the Prepared path",
-    () => answersWithoutAborts(PROGRAM, ANSWER, runnerOptions()),
-    SLOW,
-  );
 });
