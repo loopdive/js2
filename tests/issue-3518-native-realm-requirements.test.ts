@@ -154,6 +154,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8129) String.prototype[@@iterator], which creates a String iterator
       "%String.prototype[@@iterator]%",
       "%Number%",
+      "%Number.isFinite%",
+      "%Number.isInteger%",
+      "%Number.isNaN%",
+      "%Number.isSafeInteger%",
       // (#7007, #8588) the decimal formats precede thisNumberValue's two in §21.1.3 order
       "%Number.prototype.toExponential%",
       "%Number.prototype.toFixed%",
@@ -337,6 +341,15 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
+      // (#8358) Iterator.prototype's eager helpers and its two accessors' getters
+      "%IteratorPrototype.every%",
+      "%IteratorPrototype.find%",
+      "%IteratorPrototype.forEach%",
+      "%IteratorPrototype.reduce%",
+      "%IteratorPrototype.some%",
+      "%IteratorPrototype.toArray%",
+      "%get IteratorPrototype.constructor%",
+      "%get IteratorPrototype.Symbol.toStringTag%",
       // (#8138) %GeneratorFunction%, held as an identity whose call refuses
       "%GeneratorFunction%",
       // (#8038) %GeneratorPrototype%'s methods, each a resume of the receiver's frame
@@ -378,6 +391,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%DataView.prototype.setFloat32%",
       "%DataView.prototype.getFloat64%",
       "%DataView.prototype.setFloat64%",
+      // (#8419) binary16
+      "%DataView.prototype.getFloat16%",
+      "%DataView.prototype.setFloat16%",
       // (#7978) %TypedArray%, its prototype's getters and the nine constructors
       "%TypedArray%",
       "%get TypedArray.prototype.buffer%",
@@ -435,14 +451,6 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Float32Array%",
       "%Float64Array%",
       "%Uint8ClampedArray%",
-      // (#8108) the constructors' `get [Symbol.species]`
-      "%get Array[@@species]%",
-      "%get ArrayBuffer[@@species]%",
-      "%get Map[@@species]%",
-      "%get Promise[@@species]%",
-      "%get RegExp[@@species]%",
-      "%get Set[@@species]%",
-      "%get TypedArray[@@species]%",
       "%AwaitFulfilledFunctions%",
       "%AwaitRejectedFunctions%",
       // (#8386) the async generators
@@ -454,6 +462,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%AsyncGeneratorResumeFunctions%",
       "%AsyncGeneratorSettleFunctions%",
       "%AsyncGeneratorServeFunctions%",
+      // (#8108) the constructors' `get [Symbol.species]`
+      "%get Array[@@species]%",
+      "%get ArrayBuffer[@@species]%",
+      "%get Map[@@species]%",
+      "%get Promise[@@species]%",
+      "%get RegExp[@@species]%",
+      "%get Set[@@species]%",
+      "%get TypedArray[@@species]%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

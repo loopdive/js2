@@ -27,18 +27,11 @@ import {
 } from "./dynamic-realm-calls.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
-import {
-  holdsFamily,
-  holdsIteratorPrototype,
-  isSymbolKind,
-  type CarrierKind,
-  type LegalizationProgram,
-} from "./dynamic-value-kinds.js";
+import { holdsFamily, isSymbolKind, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import {
   COLLECTION_ITERATOR_KINDS,
   FAMILY_PRIMITIVES,
   FUNCTION_PROTOTYPE_ID,
-  ITERATOR_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
 import { BOOLEAN, CARRIER, STRING, carried, statementIf } from "./dynamic-value-types.js";
@@ -122,8 +115,6 @@ export function unheldSymbolKeyOwners(
   const string =
     program.objects.wrappers.has("String") && !holdsFamily(program, "stringIterator") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
-  // (#8121) %IteratorPrototype%'s @@toStringTag accessor.
-  const iteratorTag = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
   // (#8083) Map.prototype's and Set.prototype's @@iterator, (#8126) held with their iterators.
   const iterableCollections =
     holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
@@ -131,7 +122,6 @@ export function unheldSymbolKeyOwners(
       : [];
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
-    ["toStringTag", iteratorTag],
     ["unscopables", array],
     ["hasInstance", admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : []],
     [

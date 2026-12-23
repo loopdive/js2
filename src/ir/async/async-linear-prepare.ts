@@ -547,7 +547,8 @@ function fuseInstructions(
 
 /**
  * A closure may be packed once for initialization and again for publication. Neither the closure nor the packed
- * callable fits a native frame. Keep the whole straight-line construction in one helper with a single scalar exit.
+ * callable fits a native frame. A captured body variable also has a private cell between allocation and capture.
+ * Keep the whole straight-line construction in one helper. Only a native scalar or no result may leave it.
  * Count every use, including other blocks and terminators. A private intermediate must have no reader outside this
  * region. Never move a call, duplicate an allocation or cross a slot access, control boundary or suspension.
  */
@@ -570,10 +571,17 @@ function closureRegions(fn: IrFunction) {
       // initialization. Keep the producer in the same helper, in source order.
       const named = (start.kind === "call" || start.kind === "intrinsic") && start.resultType?.kind === "string";
       const closure = named ? ops[i + 1] : start;
-      if (closure?.kind !== "closure.new" || closure.result === null || fused.has(closure) || fused.has(start))
+      const cell = start.kind === "refcell.new";
+      if (
+        !closure ||
+        (!cell && closure.kind !== "closure.new") ||
+        closure.result === null ||
+        fused.has(closure) ||
+        fused.has(start)
+      )
         continue;
       uses ??= countUses();
-      if ((uses.get(closure.result) ?? 0) < 2) continue;
+      if ((uses.get(closure.result) ?? 0) < (cell ? 1 : 2)) continue;
       if (named && (start.result === null || uses.get(start.result) !== 1)) continue;
       const pending = new Map<IrValueId, number>();
       for (let j = i; j < ops.length; j++) {
@@ -585,7 +593,15 @@ function closureRegions(fn: IrFunction) {
           op.kind !== "string.const" &&
           op !== closure &&
           !(named && op.kind === "string.concat") &&
-          j !== i
+          j !== i &&
+          !(
+            cell &&
+            (op.kind === "refcell.set" ||
+              op.kind === "refcell.get" ||
+              op.kind === "closure.new" ||
+              op.kind === "box" ||
+              op.kind === "intrinsic")
+          )
         )
           break;
         for (const id of collectUses(op)) {
@@ -593,7 +609,11 @@ function closureRegions(fn: IrFunction) {
           if (left === 1) pending.delete(id);
           else if (left !== undefined) pending.set(id, left - 1);
         }
-        if (j > i && pending.size === 0 && op.resultType && isNativeFrameValue(op.resultType) && !fused.has(op)) {
+        // Plan constants are emitted directly and cannot carry the helper prefix.
+        const exit =
+          op.result === null ||
+          (op.kind !== "const" && op.kind !== "string.const" && op.resultType && isNativeFrameValue(op.resultType));
+        if (j > i && pending.size === 0 && exit && !fused.has(op)) {
           const prefix = ops.slice(i, j);
           for (const part of prefix) regions.set(part, null);
           regions.set(op, prefix);
