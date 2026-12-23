@@ -66,10 +66,7 @@ import {
 } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
 import { buildDateComponent } from "../../../runtime/wasmgc/values/date-component-body.js";
 import { buildDateIsoString } from "../../../runtime/wasmgc/values/date-iso-body.js";
-import {
-  buildBuiltinFunctionGet,
-  buildComputedPropertyKnown,
-} from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
+import { buildBuiltinFunctionGet } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   createRealmDate,
   readRealmDateTime,
@@ -257,9 +254,6 @@ const bigIntCarriers = ({ type, wide, limbs }: NativeBigIntReservations): BigInt
   wide: wide.typeIndex,
   limbs: limbs.typeIndex,
 });
-const ROOT_KEYS = NATIVE_REALM_CATALOG.intrinsics
-  .find((row) => row.id === OBJECT_PROTOTYPE_ID)!
-  .properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
 function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependencies): SourceObjectCreateOperands {
   return {
     objectTypeIdx: layouts.object.typeIndex,
@@ -1067,16 +1061,6 @@ const ROWS = {
         body: readBuiltinRealmGlobal(nativeBuiltinFunctionOperands(tx, kernel), tx.physicalIndex(object.global)),
       };
     },
-  },
-  "js.object.computed-known": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-    literals: ROOT_KEYS,
-    body: (dependencies, tx) =>
-      buildComputedPropertyKnown(
-        nativeBuiltinFunctionOperands(tx, dependencies.kernel),
-        dependencies.kernel.functions.has.handle,
-        ROOT_KEYS.map(literalKey(tx, dependencies)),
-      ),
   },
   "js.object.has-brand": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
