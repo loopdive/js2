@@ -32,6 +32,7 @@ import {
   buildBuiltinFunctionSlotDefinition,
   builtinFailure,
 } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { buildProgramAccessorDefinition } from "../../../runtime/wasmgc/values/program-accessor-body.js";
 import {
   buildBuiltinFunctionFindOwn,
   buildUnmodelledDispatch,
@@ -93,6 +94,7 @@ import {
   listsEveryOwnKey,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
+import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/realm-error-family.js";
 import { TYPED_ARRAY_PROTOTYPE_ID } from "../../../runtime/contracts/realm-buffer-family.js";
 import { WELL_KNOWN_SYMBOL_IDS as symbolIds } from "../../../runtime/contracts/well-known-symbols.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -372,7 +374,6 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
         key: d.requests.requirements.key + ":intrinsic:" + row.id,
         name: row.initialName,
         length: row.initialLength,
-        id: metadata.type.typeIndex,
       },
       "wrong metadata identity",
     );
@@ -757,7 +758,7 @@ function operands(
       properties: pack.requests.requirements.intrinsics[index]!.properties ?? [],
       typeIdx: entry.type.typeIndex,
       metadataTypeIdx: metadataTypeOf(entry),
-      metadataId: entry.metadata.metadata.id,
+      metadataId: entry.metadata.metadataOrdinal,
       liftedTypeIdx: entry.metadata.signature.liftedFuncTypeIndex,
       singleton: tx.physicalIndex(entry.singleton),
       lifted: entry.lifted.handle,
@@ -912,14 +913,24 @@ export function fillNativeBuiltinFunctionResources(
       owner.dependencies.descriptorDependencies.sameValueDependencies.values,
       nativeBuiltinFunctionRequestDependencies(tx, pack.requests).strings.layout.anyStrTypeIdx,
     );
+  const accessorDispatcher = (half: "get" | "set") =>
+    (owner.dependencies.accessorCalls ?? fail("an accessor function the program runs without its dispatchers"))[half]
+      .handle;
   pack.entries.forEach((entry, index) => {
     tx.fillGlobal(entry.singleton, [{ op: "ref.null", typeIdx: entry.type.typeIndex }]);
+    const half = PROGRAM_ACCESSOR_HALVES[entry.id];
     const wrapper = kinds.find((row) => entry.id === realmMethodId(row.kind + ".prototype", "valueOf"));
     tx.fillFunction(
       entry.algorithm,
       wrapper && representation
         ? { locals: [], body: wrapperThisValue(representation, wrapper, builtinFailure(d)) }
-        : buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!),
+        : half
+          ? buildProgramAccessorDefinition(d, {
+              half,
+              method: accessorDispatcher(half),
+              singleton: d.entries[index]!.singleton,
+            })
+          : buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!),
     );
     tx.fillFunction(entry.lifted, buildBuiltinFunctionLiftedDefinition(d, d.entries[index]!, index));
     tx.fillFunction(entry.getter, buildBuiltinFunctionSingletonDefinition(d, d.entries[index]!));
