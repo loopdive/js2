@@ -86,6 +86,8 @@ behind the passes. The passes read and write neutral operations; 38 files change
   instruction (`ref.null.eq`) that `receiver-writes.ts` did not know, so the write took the slow path. It is now
   `object.null` like any other null, and takes the fast one. With null excluded again, the module is byte-identical.
 - The 49 test files that reach an emitted Prepared module: none fails that passes on main.
+- `tests/issue-7984-receiver-paths.test.ts` may take 300 s instead of 180 s: on a loaded machine its long test took 208 s
+  before this change and 228 s after it.
 
 **Other branches.** Merging the tip of the stack on PR 8393 (`5cd51cfce4`) conflicts in 49 source files. After
 `scripts/neutralize-runtime.mjs --merge`, 12 of them keep one to three conflicts, and three that were never converted
