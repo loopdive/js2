@@ -207,6 +207,10 @@ export function realmFixture(program: PreparedIrProgram, utf8Storage = false, di
   return { ...f, kernel };
 }
 export type RealmFixture = ReturnType<typeof realmFixture>;
+/** A library compiler for a realm that serves no library function. */
+export const noLibrary = (): never => {
+  throw new Error("the fixture serves no library function");
+};
 export function fillRealmFixture(f: RealmFixture) {
   const { tx } = f;
   tx.freezeReservations();
@@ -216,7 +220,7 @@ export function fillRealmFixture(f: RealmFixture) {
     tx.fillGlobal(f.prefix.global, [{ op: "i32.const", value: 29 }]);
   }
   fillNativeStringValueResources(tx, f.strings);
-  fillNativeRealmResources(tx, f.realm);
+  fillNativeRealmResources(tx, f.realm, noLibrary);
   if (f.invocation && f.source)
     fillNativeInvocationResources(
       tx,
