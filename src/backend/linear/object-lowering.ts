@@ -7,6 +7,7 @@ import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import {
   ANY_OBJECT,
   COMPARABLE_OBJECT,
+  type ElementAccess,
   type ObjectOperation,
   SMALL_INTEGER,
 } from "../../wasm/model/neutral-instructions.js";
@@ -146,10 +147,10 @@ export class ObjectLowering {
         break;
       case "sequence.get":
       case "sequence.get_unsigned":
-        this.#readElement(instr.type, stack);
+        this.#readElement(instr, stack);
         break;
       case "sequence.set":
-        this.#writeElement(instr.type, stack);
+        this.#writeElement(instr, stack);
         break;
       case "sequence.length": {
         const { typeIdx } = stack.peek().type as { typeIdx: number };
@@ -385,14 +386,19 @@ export class ObjectLowering {
     ];
   }
 
-  #readElement(type: number, stack: OperandStack): void {
-    this.popAs(stack, I32);
-    this.#unboxBelow(stack);
-    const read = [...this.#elementBase(type), ...load(this.#module.layouts.sequence(type).elements)];
-    this.#produce(stack, read, this.#element(type));
+  /** The same for an index the program has compared with the length. */
+  #provenElementBase(type: number): Instr[] {
+    return [i32(this.#module.layouts.sequence(type).elementSize), op("i32.mul"), op("i32.add")];
   }
 
-  #writeElement(type: number, stack: OperandStack): void {
+  #readElement({ type, inRange }: ElementAccess, stack: OperandStack): void {
+    this.popAs(stack, I32);
+    this.#unboxBelow(stack);
+    const base = inRange ? this.#provenElementBase(type) : this.#elementBase(type);
+    this.#produce(stack, [...base, ...load(this.#module.layouts.sequence(type).elements)], this.#element(type));
+  }
+
+  #writeElement({ type, inRange }: ElementAccess, stack: OperandStack): void {
     const element = this.#element(type);
     for (const operand of [element, I32]) this.popAs(stack, operand);
     this.#unboxBelow(stack);
@@ -400,6 +406,7 @@ export class ObjectLowering {
     const value = this.#locals.scratch(this.#kind(element), 2);
     const { elements } = this.#module.layouts.sequence(type);
     const written = this.#module.regions.written(sequence, value, element);
-    stack.emit([set(value), ...this.#elementBase(type, sequence), ...written, get(value), ...store(elements)]);
+    const base = inRange && !written.length ? this.#provenElementBase(type) : this.#elementBase(type, sequence);
+    stack.emit([set(value), ...base, ...written, get(value), ...store(elements)]);
   }
 }

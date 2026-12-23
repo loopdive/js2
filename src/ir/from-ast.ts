@@ -38,6 +38,7 @@
 import {
   emitBindingReferenceError,
   emitInitializedCheck,
+  endTdz,
   initializeModuleBinding,
 } from "./realm/throw-reference-error.js";
 import {
@@ -62,6 +63,17 @@ import {
 import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
 import { carrierOperand, isFunctionObjectValue } from "./functions/function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
+import {
+  bufferInteger,
+  isPresentBufferInteger,
+  lowerBufferInteger,
+  lowerNumberBufferRead,
+  lowerNumberBufferStore,
+  lowerNumberBufferUpdate,
+  type NumberBufferLoweringHost,
+  type NumberBufferResolver,
+} from "./arrays/number-buffer-lowering.js";
+import { holdsIntegers } from "./core/number-buffers.js";
 import { vectorNumberForUser, type VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
@@ -221,10 +233,12 @@ import {
   I32_COMPARE_BINOPS,
   i32IdentityBitwiseOperand,
   i32LiteralValue,
+  type I32SumTerm,
+  i32SumTerms,
   isBitwiseToken,
   isCanonI32Lowerable,
   type IsPromotedI32,
-  isWrapI32Lowerable,
+  isDiscardedValue,
   JS_BITWISE_BINOPS,
   jsBitwiseBinop,
   peelExpr,
@@ -1245,7 +1259,7 @@ export interface IrFromAstResolver
   preparedRealmLiteral?(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression): boolean;
   /** (#8382) The array surely has the element when `access` is evaluated. */
   elementExists?(access: ts.ElementAccessExpression): boolean;
-  readonly numberVectors?: VectorMethodResolver["numberVectors"];
+  readonly numberVectors?: VectorMethodResolver["numberVectors"] & NumberBufferResolver["numberVectors"];
   /**
    * #3787 checker identity for the global String constructor. JavaScript
    * inputs compiled without lib declarations may leave the identifier
@@ -3722,7 +3736,17 @@ function lowerNarrowedI32Element(value: ts.Expression, cx: LowerCtx): IrValueId 
  * REGRESS an expression #3758 already handles.
  */
 function isFusedI32Lowerable(e: ts.Expression, cx: LowerCtx): boolean {
-  return isWrapI32Lowerable(e, promotedI32Probe(cx)) || isI32Pure(e, cx);
+  return bufferInteger(peelExpr(e), cx.resolver) !== undefined || isFusedI32Operand(e, cx);
+}
+
+/** The same for an operand of a sum, which i32 arithmetic computes from two int32 (or, #8886, uint32) values. */
+function isFusedI32Operand(e: ts.Expression, cx: LowerCtx): boolean {
+  if (isI32Pure(e, cx)) return true;
+  const promoted = promotedI32Probe(cx);
+  return i32SumTerms(e).every(
+    ({ value }) =>
+      isCanonI32Lowerable(value, promoted) || isI32Pure(value, cx) || isPresentBufferInteger(value, cx.resolver),
+  );
 }
 
 /** Invariant R — read a promoted slot and widen to the f64 every consumer expects. */
@@ -3801,6 +3825,9 @@ function lowerAsI32(expr: ts.Expression, cx: LowerCtx, mode: "canon" | "wrap"): 
   const lit = i32LiteralValue(inner);
   if (lit !== null) return cx.builder.emitConst({ kind: "i32", value: lit }, IR_I32);
 
+  const integer = mode === "wrap" ? bufferInteger(inner, cx.resolver) : undefined;
+  if (integer) return lowerBufferInteger(integer, numberBufferHost(cx));
+
   if (ts.isIdentifier(inner)) {
     const b = cx.scope.get(inner.text);
     if (b !== undefined && b.kind === "slot" && b.i32Storage === true) {
@@ -3813,19 +3840,10 @@ function lowerAsI32(expr: ts.Expression, cx: LowerCtx, mode: "canon" | "wrap"): 
     // In wrap-only contexts a `>>>` result is consumed as its raw 32-bit
     // pattern, so it can use the same native emitter as signed bitwise ops.
     if (jsBitwiseBinop(k) !== null) return lowerBitwiseAsI32(inner, cx);
-    if (
-      mode === "wrap" &&
-      (k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken) &&
-      isFusedI32Lowerable(inner.left, cx) &&
-      isFusedI32Lowerable(inner.right, cx)
-    ) {
-      // The fused unit #3741 exists for. `i32.add` / `i32.sub` wrap mod 2^32,
-      // which equals `ToInt32(f64.add/sub(a, b))` because both operands are
-      // int32-range so the f64 result is exact (|a ± b| < 2^32 < 2^53).
-      const lhs = lowerAsI32(inner.left, cx, "wrap");
-      const rhs = lowerAsI32(inner.right, cx, "wrap");
-      return cx.builder.emitBinary(k === ts.SyntaxKind.PlusToken ? "i32.add" : "i32.sub", lhs, rhs, IR_I32);
-    }
+  }
+  if (mode === "wrap") {
+    const terms = i32SumTerms(inner);
+    if (terms.length > 1 && terms.every(({ value }) => isFusedI32Operand(value, cx))) return lowerI32Sum(terms, cx);
   }
 
   // (#3758) Anything this function cannot produce itself but whose VALUE is
@@ -3845,6 +3863,19 @@ function lowerAsI32(expr: ts.Expression, cx: LowerCtx, mode: "canon" | "wrap"): 
     `ir/from-ast: i32-promoted slot store needs an exact i32 but '${ts.SyntaxKind[inner.kind]}' lowered to ` +
       `${describeIrType(cx.builder.typeOf(v))} in ${cx.funcName} (#3741)`,
   );
+}
+
+/**
+ * The fused unit #3741 exists for. `i32.add` / `i32.sub` wrap mod 2^32, which equals ToInt32 of the f64 sum: every term
+ * is an integer below 2^32, so a sum of fewer than 2^21 of them is exact.
+ */
+function lowerI32Sum(terms: readonly I32SumTerm[], cx: LowerCtx): IrValueId {
+  return terms
+    .map(({ value, subtracted }) => ({ term: lowerAsI32(value, cx, "wrap"), subtracted }))
+    .reduce((sum, { term, subtracted }) => ({
+      term: cx.builder.emitBinary(subtracted ? "i32.sub" : "i32.add", sum.term, term, IR_I32),
+      subtracted: false,
+    })).term;
 }
 
 /**
@@ -4510,6 +4541,11 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     (functionObjects.onPreparedDynamicLane(cx.resolver) && (sharesFunctionBinding(d) || isGlobalConstantVar(d)))
   ) {
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
+    return;
+  }
+  if (cx.resolver?.numberVectors?.buffers.bufferOf(d.name)) {
+    // Its memory has the elements from the start: only its name is initialized here.
+    endTdz(cx.builder, cx.moduleBindings!.get(name)!);
     return;
   }
   const redeclaredModuleVar = isRedeclaredModuleVar(d, name, cx);
@@ -6236,6 +6272,8 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
   if (builtinProtoMember !== null) return builtinProtoMember;
   const argumentsLength = argumentObject.argumentsLengthRead(expr, cx.argumentsFrame, cx.funcName); // (#7562)
   if (argumentsLength !== undefined) return argumentsLength;
+  const bufferLength = lowerNumberBufferRead(expr, numberBufferHost(cx));
+  if (bufferLength !== undefined) return bufferLength;
   const constant = constantMemberRead(expr, (name) => cx.scope.has(name), cx.resolver, functionObjectLoweringHost(cx));
   if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, irVal({ kind: "f64" }));
   const ordinary = lowerPreparedOrdinaryPropertyRead(expr, cx);
@@ -6926,6 +6964,12 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== lhs) {
     return withMutationSourceSite(cx, lhs, () => lowerElementStore(lhs, rhs, cx));
   }
+  const intoBuffer = lowerNumberBufferStore(lhs, numberBufferHost(cx), (buffer) =>
+    holdsIntegers(buffer) && isDiscardedValue(lhs.parent)
+      ? lowerBitwiseOperand(rhs, null, cx)
+      : lowerExpr(rhs, cx, IR_F64),
+  );
+  if (intoBuffer !== undefined) return intoBuffer;
   const fromSuper = literalSuper(cx, lhs, lowerDynamicStoreOperand, { rhs });
   if (fromSuper !== undefined) return fromSuper;
   if (lhs.questionDotToken) {
@@ -7073,6 +7117,20 @@ function lowerElementCompound(
 ): UpdatedValues {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== lhs)
     return withMutationSourceSite(cx, lhs, () => lowerElementCompound(lhs, token, rhs, cx));
+  const updated = (old: IrValueId): IrValueId => {
+    // A synthetic `1` for `++` and `--`, which have no right side.
+    const step = rhs === null ? cx.builder.emitConst({ kind: "f64", value: 1 }, IR_F64) : lowerExpr(rhs, cx, IR_F64);
+    if (asVal(cx.builder.typeOf(step))?.kind !== "f64") {
+      throw new IrUnsupportedError(
+        "compound-assign-unsupported",
+        "build",
+        `ir/from-ast: compound element write RHS must be f64 (got ${describeIrType(cx.builder.typeOf(step))}) in ${cx.funcName}`,
+      );
+    }
+    return emitNumberBinary(compoundStepOperator(token), old, step, lhs, rhs, cx);
+  };
+  const intoBuffer = lowerNumberBufferUpdate(lhs, numberBufferHost(cx), updated);
+  if (intoBuffer !== undefined) return intoBuffer;
   if (lhs.questionDotToken) {
     throw new IrUnsupportedError(
       "element-store-unsupported",
@@ -7145,25 +7203,32 @@ function lowerElementCompound(
       `ir/from-ast: compound element read yielded ${describeIrType(cx.builder.typeOf(oldValue))} in ${cx.funcName}`,
     );
   }
-  // (4) RHS — a synthetic `1` for `++`/`--`.
-  const rhsValue = rhs === null ? cx.builder.emitConst({ kind: "f64", value: 1 }, IR_F64) : lowerExpr(rhs, cx, IR_F64);
-  if (asVal(cx.builder.typeOf(rhsValue))?.kind !== "f64") {
-    throw new IrUnsupportedError(
-      "compound-assign-unsupported",
-      "build",
-      `ir/from-ast: compound element write RHS must be f64 (got ${describeIrType(cx.builder.typeOf(rhsValue))}) in ${cx.funcName}`,
-    );
-  }
-  // (5) binop — `++`/`--` has no RHS node — then (6) the store tail, keyed
-  // off the SAME slot (index and bounds proof) as the read.
-  const updated = emitNumberBinary(compoundStepOperator(token), oldValue, rhsValue, lhs, rhs, cx);
-  emitElementWrite(lhs, recv, vec, slot, updated, cx);
-  return { old: oldValue, updated };
+  // (4) RHS and (5) binop, then (6) the store tail, keyed off the SAME slot (index and bounds proof) as the read.
+  const newValue = updated(oldValue);
+  emitElementWrite(lhs, recv, vec, slot, newValue, cx);
+  return { old: oldValue, updated: newValue };
+}
+
+/** What the lowering of a number buffer's elements asks of the function around it. */
+function numberBufferHost(cx: LowerCtx): NumberBufferLoweringHost {
+  return {
+    builder: cx.builder,
+    resolver: cx.resolver,
+    checkInitialized: (array) => {
+      const name = skipOuterExpressions(array) as ts.Identifier;
+      const binding = cx.resolver?.resolveModuleBinding?.(name);
+      if (binding) lowerResolvedModuleBindingTdzCheck(name.text, binding, cx);
+    },
+    lowerIndex: (access) =>
+      lowerElementIndex(access, cx, (detail) => demoteToLegacy("element-access-unsupported", `ir/from-ast: ${detail}`)),
+  };
 }
 
 function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerElementAccess(expr, cx, hint));
+  const bufferElement = lowerNumberBufferRead(expr, numberBufferHost(cx));
+  if (bufferElement !== undefined) return bufferElement;
   // #2713 — an unconditional read would trap on a null receiver. The Prepared lane never gets here with a chain
   // (`lowerPreparedOptionalChain`); the ordinary pipeline leaves `a?.[i]` to legacy, which guards it.
   if (expr.questionDotToken) {
@@ -15649,14 +15714,10 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const v = lowerExpr(other, cx, irVal({ kind: "externref" }));
   const t = cx.builder.typeOf(v);
   // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof. (#8269) On the Prepared lane any
-  // receiver that lowers to the carrier does; elsewhere only a name, so the ordinary pipeline compiles as before.
+  // read off the carrier does; elsewhere only a name's, so the ordinary pipeline compiles as before.
   if (
     ts.isElementAccessExpression(other) &&
-    !(
-      functionObjects.onPreparedDynamicLane(cx.resolver) &&
-      ts.isCallExpression(other.expression) &&
-      cx.builder.isLastDynamicMemberRead(v)
-    ) &&
+    !(functionObjects.onPreparedDynamicLane(cx.resolver) && cx.builder.isLastDynamicMemberRead(v)) &&
     argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&

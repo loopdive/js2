@@ -104,6 +104,8 @@ const IR_INSTR_FIELDS = {
   "vec.set": { operands: ["vec", "index", "newValue"] },
   "vec.set_length": { operands: ["vec", "length"] },
   "vec.new_fixed": { operands: ["elements"] },
+  "buffer.get": { operands: ["index"] },
+  "buffer.set": { operands: ["index", "newValue"] },
   "forof.vec": { operands: ["vec"], buffers: ["body"] },
   "coerce.to_externref": value,
   "coerce.from_externref": value,
