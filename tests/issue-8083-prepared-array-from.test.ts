@@ -76,7 +76,7 @@ it(
     await abortsAtRunTime(
       `function T() { return new Proxy({}, {}); } Array.of.call(T, 1);`,
       runnerOptions(),
-      "Array.from or Array.of constructing a Proxy",
+      "a Proxy's [[Set]] without a set trap",
     );
   },
   SLOW,
