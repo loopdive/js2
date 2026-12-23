@@ -8,6 +8,7 @@ import {
 } from "../src/frontend/builtins/prepare-ordinary-object-access.js";
 const lane: OrdinaryObjectAccessLane = {
   carries: () => false,
+  returnsDynamic: () => false,
   needsDynamicCarrier: () => false,
   realmOwnsLiterals: false,
 };
@@ -24,7 +25,7 @@ function prepare(source: string, extra: Record<string, string> = {}, name?: stri
   };
   visit(root);
   expect(sites.length).toBeGreaterThan(0);
-  return { ast, sites, resolver: prepareOrdinaryObjectAccessResolver(ast.checker, ast.sourceFiles, root, lane) };
+  return { ast, sites, resolver: prepareOrdinaryObjectAccessResolver(ast.checker, ast.sourceFiles, lane) };
 }
 const expected = { key: "value", resultType: { kind: "val", val: { kind: "f64" } } };
 describe("source-owned ordinary property reads", () => {
@@ -107,12 +108,9 @@ describe("source-owned ordinary property reads", () => {
     expect(p.resolver.preparedOrdinaryPropertyRead(clone.sites[0]!)).toBeUndefined();
     const declaration = clone.ast.entryFile.statements.find(ts.isFunctionDeclaration)!;
     expect(
-      prepareOrdinaryObjectAccessResolver(
-        p.ast.checker,
-        p.ast.sourceFiles,
-        declaration,
-        lane,
-      ).preparedOrdinaryPropertyRead(clone.sites[0]!),
+      prepareOrdinaryObjectAccessResolver(p.ast.checker, p.ast.sourceFiles, lane).preparedOrdinaryPropertyRead(
+        clone.sites[0]!,
+      ),
     ).toBeUndefined();
   });
   it("accepts genuine module statements without making a synthetic source", () => {
@@ -125,9 +123,7 @@ describe("source-owned ordinary property reads", () => {
     const access = statement.declarationList.declarations[0]?.initializer;
     if (!access || !ts.isPropertyAccessExpression(access)) throw new Error("missing property read");
     expect(
-      prepareOrdinaryObjectAccessResolver(ast.checker, ast.sourceFiles, [statement], lane).preparedOrdinaryPropertyRead(
-        access,
-      ),
+      prepareOrdinaryObjectAccessResolver(ast.checker, ast.sourceFiles, lane).preparedOrdinaryPropertyRead(access),
     ).toEqual(expected);
   });
 });

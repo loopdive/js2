@@ -65,27 +65,28 @@ function isPlainMemberRead(reference: ts.Identifier): boolean {
 export interface OrdinaryObjectAccessLane {
   /** Whether `expression` stores the dynamic value (#7354 W). */
   readonly carries: (expression: ts.Expression) => boolean;
+  /** (#8668) Whether `getter` may return the dynamic value. */
+  readonly returnsDynamic: (getter: ts.GetAccessorDeclaration) => boolean;
   /** Whether the local `declaration` lives in the dynamic carrier (#7354 L0c). */
   readonly needsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
   /** (#8067) Whether the realm owns the program's literals: only the native dynamic lane has one. */
   readonly realmOwnsLiterals: boolean;
 }
 
-/** Exact source intent only. The packet's actual object/descriptor/Get graph grants runtime authority. */
-export function prepareOrdinaryObjectAccessResolver(
-  checker: ts.TypeChecker,
-  sourceFiles: readonly ts.SourceFile[],
-  declarationOrStatements: ts.FunctionLikeDeclaration | readonly ts.Statement[],
-  { carries, needsDynamicCarrier, realmOwnsLiterals }: OrdinaryObjectAccessLane,
-): {
+export interface OrdinaryObjectAccess {
+  /** The plan of the member read `expression`, computed at each call. */
   readonly preparedOrdinaryPropertyRead: (
     expression: ts.PropertyAccessExpression,
   ) => PreparedOrdinaryPropertyRead | undefined;
   readonly preparedRealmLiteral: (literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression) => boolean;
-} {
-  const plans = new WeakMap<ts.PropertyAccessExpression, PreparedOrdinaryPropertyRead>();
-  const roots: readonly ts.Node[] =
-    "kind" in declarationOrStatements ? [declarationOrStatements] : declarationOrStatements;
+}
+
+/** Exact source intent only. The packet's actual object/descriptor/Get graph grants runtime authority. */
+export function prepareOrdinaryObjectAccessResolver(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  { carries, returnsDynamic, needsDynamicCarrier, realmOwnsLiterals }: OrdinaryObjectAccessLane,
+): OrdinaryObjectAccess {
   // (#7354 O1) Every reference to a symbol in the program's sources, gathered once.
   let references: Map<ts.Symbol, ts.Identifier[]> | undefined;
   const referencesOf = (symbol: ts.Symbol): readonly ts.Identifier[] => {
@@ -137,8 +138,8 @@ export function prepareOrdinaryObjectAccessResolver(
     // `var` shares with its closures, which holds `undefined` until the literal is stored.
     return isDataOnlyLiteral(literal) &&
       ts.findAncestor(declaration, ts.isFunctionLike) !== undefined &&
-      !needsDynamicCarrier(declaration) &&
-      referencesOf(symbol!).every((reference) => reference === declaration.name || isPlainMemberRead(reference))
+      referencesOf(symbol!).every((reference) => reference === declaration.name || isPlainMemberRead(reference)) &&
+      !needsDynamicCarrier(declaration)
       ? literal
       : undefined;
   };
@@ -153,51 +154,44 @@ export function prepareOrdinaryObjectAccessResolver(
         property.name.text === key &&
         carries(ts.isPropertyAssignment(property) ? property.initializer : property.name),
     );
-  const visit = (node: ts.Node): void => {
-    const literal =
-      ts.isPropertyAccessExpression(node) && !node.questionDotToken ? ordinaryLiteral(node.expression) : undefined;
-    if (
-      literal &&
-      ts.isPropertyAccessExpression(node) &&
-      ts.isIdentifier(node.name) &&
-      !storesDynamic(literal, node.name.text)
-    ) {
-      const type = checker.getTypeAtLocation(node);
-      const parts = type.isUnion() ? type.types : [type];
-      // These are logical result intentions. The keyed descriptor/return proof
-      // must authenticate them before physical allocation; checker types alone
-      // do not grant either the Boolean payload read or callable projection.
-      if (parts.length > 0 && parts.every((part) => (part.flags & ts.TypeFlags.NumberLike) !== 0)) {
-        plans.set(node, Object.freeze({ key: node.name.text, resultType: F64 }));
-      } else if (parts.length > 0 && parts.every((part) => (part.flags & ts.TypeFlags.BooleanLike) !== 0)) {
-        plans.set(node, Object.freeze({ key: node.name.text, resultType: BOOLEAN }));
-      } else {
-        const getters = literal.properties.filter(
-          (property): property is ts.GetAccessorDeclaration =>
-            ts.isGetAccessorDeclaration(property) &&
-            ts.isIdentifier(property.name) &&
-            property.name.text === node.name.text,
-        );
-        const signature =
-          getters.length === 1 ? resolveOrdinaryObjectClosureSignature(checker, getters[0]!) : undefined;
-        if (signature?.kind === "supported" && signature.signature.returnType?.kind === "callable")
-          plans.set(node, Object.freeze({ key: node.name.text, resultType: signature.signature.returnType }));
-      }
-    }
-    ts.forEachChild(node, visit);
+  const resultType = (node: ts.PropertyAccessExpression, literal: ts.ObjectLiteralExpression): IrType | undefined => {
+    const type = checker.getTypeAtLocation(node);
+    const parts = type.isUnion() ? type.types : [type];
+    const getters = literal.properties.filter(
+      (property): property is ts.GetAccessorDeclaration =>
+        ts.isGetAccessorDeclaration(property) &&
+        ts.isIdentifier(property.name) &&
+        property.name.text === node.name.text,
+    );
+    // (#8668) A getter the checker types a primitive may return the dynamic value, as a property may store it.
+    const isPrimitive = (kind: ts.TypeFlags): boolean =>
+      parts.length > 0 && parts.every((part) => (part.flags & kind) !== 0) && !getters.some(returnsDynamic);
+    // These are logical result intentions. The keyed descriptor/return proof
+    // must authenticate them before physical allocation; checker types alone
+    // do not grant either the Boolean payload read or callable projection.
+    if (isPrimitive(ts.TypeFlags.NumberLike)) return F64;
+    if (isPrimitive(ts.TypeFlags.BooleanLike)) return BOOLEAN;
+    const signature = getters.length === 1 ? resolveOrdinaryObjectClosureSignature(checker, getters[0]!) : undefined;
+    return signature?.kind === "supported" && signature.signature.returnType?.kind === "callable"
+      ? signature.signature.returnType
+      : undefined;
   };
-  const owned = roots.every((root) => sourceFiles.includes(root.getSourceFile()));
-  if (owned) roots.forEach(visit);
   return Object.freeze({
     preparedOrdinaryPropertyRead(expression: ts.PropertyAccessExpression) {
-      return plans.get(expression);
+      const { name, questionDotToken } = expression;
+      if (questionDotToken || !ts.isIdentifier(name) || !sourceFiles.includes(expression.getSourceFile()))
+        return undefined;
+      const literal = ordinaryLiteral(expression.expression);
+      if (literal === undefined || storesDynamic(literal, name.text)) return undefined;
+      const result = resultType(expression, literal);
+      return result && Object.freeze({ key: name.text, resultType: result });
     },
     // (#7354 O1, #7579) The Prepared backend has no closed object struct and no vec: every literal it owns is the
     // realm's, an ordinary object or an array. (#8067) Only the native dynamic lane has a realm to own it; on
     // another lane the literal keeps its typed lowering, which refuses a literal the lane cannot represent (linear
     // has no struct or vec for it: `IrUnsupportedError` in `from-ast.ts`, the unit's abort body).
     preparedRealmLiteral(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression) {
-      return realmOwnsLiterals && owned && sourceFiles.includes(literal.getSourceFile());
+      return realmOwnsLiterals && sourceFiles.includes(literal.getSourceFile());
     },
   });
 }
