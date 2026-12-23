@@ -664,7 +664,7 @@ export function programDynamicContracts(
       objects,
       catches: costs.catches,
       sharedBuiltinCaller: builtinCaller,
-      sharedToPrimitive: sharedFunctionOwner !== undefined,
+      sharesFunctions: sharedFunctionOwner !== undefined,
       observesNewTarget: costs.observesNewTarget,
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,

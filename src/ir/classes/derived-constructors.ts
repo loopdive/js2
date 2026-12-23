@@ -6,7 +6,7 @@
  * (`__ir_class_heritage`), and the realm makes no source closure's [[Prototype]] writable, so the capture is
  * GetSuperConstructor's answer (§13.3.7.2).
  *
- * `new` makes the new object from new.target's `prototype` before the trampoline runs (`dynamicConstruct`), the one
+ * `new` makes the new object from new.target's `prototype` before the trampoline runs (`constructValue`), the one
  * OrdinaryCreateFromConstructor the base of the chain would make; `super(…)` hands it to the parent as its `this`
  * (`__ir_super_construct`, `dynamic-class-heritage.ts`), whose answer is bound as the derived `this`.
  *

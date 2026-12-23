@@ -368,12 +368,12 @@ export interface LegalizationProgram {
    */
   readonly numberFormatRadix?: IrFuncRef;
   /**
-   * (#7777) A conversion site calls its OrdinaryToPrimitive variant's helper symbol, which the program lifts one
+   * (#7777, #8455, #8585) A site calls the helper symbol of an algorithm the program shares, which the program lifts one
    * function for (`src/ir/objects/shared-functions.ts`). Else a site writes the algorithm in place.
    */
-  readonly sharedToPrimitive?: boolean;
+  readonly sharesFunctions?: boolean;
   /**
-   * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
+   * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`constructValue`): a class,
    * whose [[Call]] throws without the record, or a function that reads it (`source-program-facts.ts`,
    * `receiverBindings`).
    */
