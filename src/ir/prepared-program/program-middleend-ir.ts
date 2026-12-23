@@ -61,17 +61,25 @@ export function optimizePreparedIrProgramIr(
   runtimePolicies: readonly PreparedIrProgramProducerInput["policy"][] = [input.policy],
 ): IrProgramOptimizationResult {
   assertPreparedIrProgramPopulation(input);
-  const validate = (fn: IrFunction): IrFunction => {
+  // (#8794) Functions after hygiene that the verifier accepted. IR is never changed in place, so a function a later
+  // pass changed is another object and goes through both again.
+  const settled = new WeakSet<IrFunction>();
+  const verify = (fn: IrFunction): void => {
     const errors = verifyIrFunction(fn, undefined, undefined, { verifyDominanceNaive: controls.verifyDominanceNaive });
     if (errors.length)
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`,
       );
+    settled.add(fn);
+  };
+  const validate = (fn: IrFunction): IrFunction => {
+    if (!settled.has(fn)) verify(fn);
     if (controls.verifyIntermediateAllocations) assertFinalAllocProvenance(fn, allocations);
     return fn;
   };
-  const hygiene = (fn: IrFunction): IrFunction => runHygienePassesIr(fn, allocations, controls.gvnMode, counters);
+  const hygiene = (fn: IrFunction): IrFunction =>
+    settled.has(fn) ? fn : runHygienePassesIr(fn, allocations, controls.gvnMode, counters);
   const { backend, target, numberBoundary } = input.policy;
   // All projections share one optimized IR. Typed options require a unique backend/target pair per policy.
   const standalone = runtimePolicies.length === 1 && backend === "wasmgc" && target === "standalone";

@@ -44,19 +44,36 @@ byte-identical in all three.
 
 ## Implementation Plan
 
-- `src/ir/prepared-program/program-middleend-ir.ts`: hygiene to its fixpoint and the verifier become one step,
-  `settle(fn)`, which remembers its results in a `WeakSet` of the call. A function in the set is returned as it is.
-  The three sites call `settle`; the pairs `validate(hygiene(…))` go.
-- `src/compiler/ir-program-presentation.ts`: the module is copied only where there are observations of the original.
-- No new module, no option, no change of what the self-checks prove: with them on, the copy and the comparison stay.
+Two PRs, one per part.
 
-To check before coding: whether `analyzeEncoding`, which runs between the rounds and writes to the allocation
-registry, can change what hygiene does to a settled function (constant folding and dead code read that registry).
+1. `src/ir/prepared-program/program-middleend-ir.ts`: a `WeakSet` of the call holds each function that went through
+   hygiene and the verifier. Both return early for it. IR is never changed in place, so the object stands for its
+   content: a function a pass changed is another object and goes through both again. The check of allocation
+   provenance reads the registry, which later passes change, and still runs in each round.
+2. `src/compiler/ir-program-presentation.ts`: the module is copied only where there are observations of the original.
+   Without the copy the module holds single instructions and types that are constants of the compiler, shared by
+   every compile of the process (probed: 24 unfrozen kinds in three programs). `widenNonDefaultableTypes`, the one
+   step that rewrites in place, changes only slots with a type index, which no constant has. To pin with a test.
+
+No new module, no option, no change of what the self-checks prove: with them on, the copy and the comparison stay.
+
+A function that still changes in hygiene's tenth and last round got up to 30 rounds before and gets 10 now. None is
+near: the most seen was 4.
 
 ## Acceptance criteria
 
 - The programs of `scripts/prepared-byte-identity.mts` are byte-identical.
 - The measurement above repeated on the PR's head.
 - The existing finalization tests pass with the self-checks on and off.
-- Quality: `program-middleend-ir.ts` has one step instead of two paired calls, and neither file grows by more than ten
-  lines.
+- A test changes a function between two rounds: it is cleaned and verified again, and refused where it is broken.
+- Quality: neither file grows by more than twenty lines.
+
+## Result, part 1
+
+2026-12-23, on main 295ffe8b:
+
+- 805 of 805 programs of `scripts/prepared-byte-identity.mts` give the same line (760 modules, 45 refusals).
+- `assert.js`, `sta.js` and `temporalHelpers.js` without `propertyBagObserver` (the calls with spread rewritten), eight
+  interleaved runs: CPU 9.56 → 9.00 s (least), 9.82 → 9.37 s (median); wall 6.42 → 6.03 s (median); same bytes.
+- Four tests of `issue-3518-typed-middleend-controls` counted the repeated rounds. Three keep their numbers, with
+  passes that return changed functions; the counter test expects 2 hygiene rounds instead of 4.

@@ -55,6 +55,11 @@ const envNames = [
 function ambient(value: string) {
   for (const name of envNames) vi.stubEnv(name, value);
 }
+/** (#8794) Every function as a new object, as a pass that changed it returns it: the next round runs over it again. */
+const asChanged = <M extends { readonly functions: readonly IrFunction[] }>(module: M): M => ({
+  ...module,
+  functions: module.functions.map((fn) => ({ ...fn })),
+});
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
@@ -146,7 +151,8 @@ describe("resolved middle-end controls and historical compatibility", () => {
       expect(result.ir.functions).toHaveLength(1);
       expect(evaluateNumeric(result.ir.functions[0]!)).toBe(mode === "poison" ? 424247 : 10);
       expect(counters).toEqual({
-        functions: mode === "off" ? 0 : 4,
+        // (#8794) The round that merges and the one that confirms; no later pass changes the function.
+        functions: mode === "off" ? 0 : 2,
         merged: mode === "on" ? 1 : 0,
         poisoned: mode === "poison" ? 1 : 0,
       });
@@ -184,6 +190,10 @@ describe("resolved middle-end controls and historical compatibility", () => {
   it.each([false, true])("passes explicit naive=%s to all three intermediate verifications", (enabled) => {
     ambient(enabled ? "off" : "1");
     const naive = vi.spyOn(dominance, "crossCheckDominance");
+    const { inlineSmall } = inline;
+    const { runTaggedUnions } = tagged;
+    vi.spyOn(inline, "inlineSmall").mockImplementation((...args) => asChanged(inlineSmall(...args)));
+    vi.spyOn(tagged, "runTaggedUnions").mockImplementation((module) => runTaggedUnions(asChanged(module)));
     optimizePreparedIrProgramIr(
       producerInput(),
       new AllocSiteRegistry(),
@@ -260,19 +270,19 @@ describe("resolved middle-end controls and historical compatibility", () => {
     };
     vi.spyOn(inline, "inlineSmall").mockImplementation((...args) => {
       events.push("inline");
-      return implementations.inline(...args);
+      return asChanged(implementations.inline(...args));
     });
     vi.spyOn(mono, "monomorphize").mockImplementation((...args) => {
       events.push("mono");
       return implementations.mono(...args);
     });
-    vi.spyOn(tagged, "runTaggedUnions").mockImplementation((...args) => {
+    vi.spyOn(tagged, "runTaggedUnions").mockImplementation((module) => {
       events.push("tagged");
-      return implementations.tagged(...args);
+      return implementations.tagged(asChanged(module));
     });
     vi.spyOn(batch, "batchStringConcat").mockImplementation((...args) => {
       events.push("batch");
-      return implementations.batch(...args);
+      return { ...implementations.batch(...args) };
     });
     const counter = core.createGvnCounters();
     vi.spyOn(core, "gvnCore").mockImplementation((...args) => {
@@ -289,7 +299,7 @@ describe("resolved middle-end controls and historical compatibility", () => {
     );
     expect(events).toEqual(["gvn", "inline", "gvn", "mono", "tagged", "gvn", "batch", "gvn"]);
     expect(counter).toEqual({ functions: 4, merged: 0, poisoned: 0 });
-    expect(result.ir.functions[0]).toBe(input.ir.functions[0]);
+    expect(result.ir.functions[0]).toEqual(input.ir.functions[0]);
   });
 
   it("historical optimizer records once in finally and does not mask a post-merge sentinel", () => {
