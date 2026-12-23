@@ -100,6 +100,7 @@ export type {
   IrInstrVecSetLength,
   IrInstrVecNewFixed,
   IrInstrForOfVec,
+  IrInstrCoerceFromExternref,
   IrInstrCoerceToExternref,
   IrInstrThrow,
   IrInstrEarlyReturn,

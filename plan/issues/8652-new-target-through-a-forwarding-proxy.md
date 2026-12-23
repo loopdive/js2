@@ -35,8 +35,8 @@ Base: `claude/ir-8602-callable-proxies` (PR 8584), which makes the forwarding pa
   which `Reflect.construct` and `new` on a bound function use. It walks to the target of a bound function and records the
   function and its `new.target` separately.
 - `src/ir/program/dynamic-function-operations.ts`: `constructList` is exported and takes the read of `prototype`, because a
-  `new.target` that is a Proxy answers it through its `get` trap. That read gets the `new.target` as an argument now, since the
-  walk can replace it.
+  `new.target` that is a Proxy answers it through its `get` trap. It passes the `new.target` to that read, since the walk can
+  replace it.
 
 No second path for a construction, and fewer lines than before.
 
@@ -60,6 +60,9 @@ reads a caught value.
 | All 39 files of `Proxy/construct` and `Reflect/construct` that the sample script takes | 24 run to the end | 26: `trap-is-null-target-is-proxy.js`, `trap-is-undefined-target-is-proxy.js` |
 | 368 files, every second of the Proxy, Reflect, `new`, `new.target`, subclass and `bind` directories | 219 run to the end | 220, the first of the two above; no other outcome changes |
 | 30 small programs with a Proxy or a bound function as constructor, compared with node | 1 right, 26 abort, 2 wrong or thrown, 1 refused | 21 right, 7 abort, 1 wrong or thrown, 1 refused |
+
+Again on 2026-12-23, on PR 8584 at 4d90e220ee: the 39 files give 24 and 26 as above. Of 247 files, every third of the same
+directories, 184 run to the end before and 185 after; no other outcome changes.
 
 What stays as before:
 

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { orderedOwnKeys } from "./ordered-own-keys.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
@@ -17,7 +18,6 @@ import {
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
-import { PRIMITIVE_WRAPPER_DATA_FIELD } from "./primitive-wrapper-layouts.js";
 import { orProxyTest } from "./proxy-realm-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
@@ -282,6 +282,28 @@ export function enumeratedGlobal(d: Pick<BuiltinFunctionPropertyOperands, "objec
   const { declared, hidden } = object.globalEnumeration!;
   const stored = new Set(object.properties.map(({ key }) => key));
   return { global: object.global, declared, hidden: hidden.filter((name) => !stored.has(name)) };
+}
+/**
+ * (#8414) `declared` or `hidden` where the object in local 0 is the enumerated global object and the key in local 1 is
+ * one it has whatever its storage says: a declaration's (enumerable) or a realm global's (not enumerable). No program
+ * changes either answer: a declaration's property is not configurable, and a delete or define of a key the storage
+ * lacks aborts.
+ */
+export function unstoredGlobalKey(
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "sameValue" | "text">,
+  declared: Instr[],
+  hidden: Instr[],
+): Instr[] {
+  const enumerated = enumeratedGlobal(d);
+  if (!enumerated) return [];
+  const where = (keys: readonly string[], then: Instr[]) =>
+    testEachKey(d.sameValue, 1, keys.map(d.text), [{ op: "if", blockType: empty, then }]);
+  return ifSameValue(
+    d.sameValue,
+    0,
+    [{ op: "global.get", index: enumerated.global }],
+    [...where(enumerated.declared, declared), ...where(enumerated.hidden, hidden)],
+  );
 }
 /**
  * (#7372 slice 3) Branch out of the `depth`-th enclosing block where the object in local `storage` is the global
@@ -721,7 +743,7 @@ export function buildBuiltinFunctionOwnKeys(
   stringKeys?: { readonly wrapperTypeIdx: number; readonly anyStrTypeIdx: number; readonly indexKey: FuncHandle },
   keys: "own" | "stored" = "own",
 ): BuiltinFunctionDefinition {
-  const order = (left: number, right: number): Instr[] => [...nonnull(left), ...nonnull(right), call(d.keyBefore)];
+  const stored = orderedOwnKeys(d, stringKeys ? 8 : 7);
   const virtualPrefix: Instr[] =
     stringKeys === undefined
       ? []
@@ -734,7 +756,7 @@ export function buildBuiltinFunctionOwnKeys(
             then: [
               ...bag(d),
               { op: "ref.cast", typeIdx: stringKeys.wrapperTypeIdx },
-              { op: "struct.get", typeIdx: stringKeys.wrapperTypeIdx, fieldIdx: PRIMITIVE_WRAPPER_DATA_FIELD },
+              { op: "struct.get", typeIdx: stringKeys.wrapperTypeIdx, fieldIdx: d.firstSlot },
               { op: "struct.get", typeIdx: stringKeys.anyStrTypeIdx, fieldIdx: 0 },
               set(7),
               {
@@ -774,6 +796,7 @@ export function buildBuiltinFunctionOwnKeys(
       { name: "cursor", type: { kind: "i32" } },
       { name: "result", type: { kind: "externref" } },
       ...(stringKeys ? [{ name: "stringLength", type: { kind: "i32" } } as const] : []),
+      ...stored.locals,
     ],
     body: [
       ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfWholeShape(d, 0)) : []),
@@ -783,99 +806,7 @@ export function buildBuiltinFunctionOwnKeys(
       call(d.newVector),
       set(6),
       ...virtualPrefix,
-      {
-        op: "block",
-        blockType: empty,
-        body: [
-          {
-            op: "loop",
-            blockType: empty,
-            body: [
-              { op: "ref.null", typeIdx: d.entryTypeIdx },
-              set(4),
-              n(0),
-              set(5),
-              {
-                op: "block",
-                blockType: empty,
-                body: [
-                  {
-                    op: "loop",
-                    blockType: empty,
-                    body: [
-                      get(5),
-                      ...nonnull(1),
-                      { op: "array.len" },
-                      { op: "i32.ge_u" },
-                      { op: "br_if", depth: 1 },
-                      ...nonnull(1),
-                      get(5),
-                      { op: "array.get", typeIdx: d.mapTypeIdx },
-                      { op: "local.tee", index: 3 },
-                      { op: "ref.is_null" },
-                      { op: "i32.eqz" },
-                      {
-                        op: "if",
-                        blockType: empty,
-                        then: [
-                          ...entryField(d, 3, 2),
-                          n(flags.tombstone),
-                          { op: "i32.and" },
-                          { op: "i32.eqz" },
-                          {
-                            op: "if",
-                            blockType: empty,
-                            then: [
-                              get(2),
-                              { op: "ref.is_null" },
-                              {
-                                op: "if",
-                                blockType: { kind: "val", type: { kind: "i32" } },
-                                then: [n(1)],
-                                else: order(2, 3),
-                              },
-                              {
-                                op: "if",
-                                blockType: empty,
-                                then: [
-                                  get(4),
-                                  { op: "ref.is_null" },
-                                  {
-                                    op: "if",
-                                    blockType: { kind: "val", type: { kind: "i32" } },
-                                    then: [n(1)],
-                                    else: order(3, 4),
-                                  },
-                                  { op: "if", blockType: empty, then: [get(3), set(4)] },
-                                ],
-                              },
-                            ],
-                          },
-                        ],
-                      },
-                      get(5),
-                      n(1),
-                      { op: "i32.add" },
-                      set(5),
-                      { op: "br", depth: 0 },
-                    ],
-                  },
-                ],
-              },
-              get(4),
-              { op: "ref.is_null" },
-              { op: "br_if", depth: 1 },
-              get(6),
-              ...entryField(d, 4, 0),
-              { op: "extern.convert_any" },
-              call(d.push),
-              get(4),
-              set(2),
-              { op: "br", depth: 0 },
-            ],
-          },
-        ],
-      },
+      ...stored.body,
       get(6),
     ],
   };

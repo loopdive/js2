@@ -8,6 +8,7 @@
  * test that rules out every other kind proves the last one (`complement`), and a chain over all kinds may leave the
  * last kind untested (`KIND_ORDER`).
  */
+import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrFunction, IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import type { TagId } from "../core/tag-domain.js";
@@ -22,9 +23,12 @@ import {
   REALM_OBJECT_ROWS,
   isFamilyPrimitive,
   type FamilyPrimitive,
+  type HeritageConstructor,
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
+import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
+import type { WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 
 /**
@@ -108,17 +112,17 @@ export const KIND_ORDER = Object.keys(TO_STRING_ARM) as readonly CarrierKind[];
 /**
  * How `+` (§13.15.3) takes each kind: a string makes the addition a concatenation, and any other primitive is summed
  * through ToNumber; (F2) an object's and a function's role is their ToPrimitive's (`ordinary-to-primitive.ts`), taken
- * first. (#7732) A BigInt concatenates through its ToString; its numeric `+` (BigInt::add, or a mixed sum's TypeError)
- * is the run-time abort. (#7934) A Symbol's is ToNumber's TypeError, where the other side is no string (a string
- * concatenates, and ToString of the Symbol throws there).
+ * first. (#7732) A BigInt concatenates through its ToString; (#8349) its numeric `+` is BigInt::add or a mixed sum's
+ * TypeError, decided inside the numeric arm (`bigintArithmeticOr`). (#7934) A Symbol's is ToNumber's TypeError, where
+ * the other side is no string (a string concatenates, and ToString of the Symbol throws there).
  */
-export const ADD_ROLE: Readonly<Record<CarrierKind, "concat" | "numeric" | "abort" | "type-error" | "to-primitive">> = {
+export const ADD_ROLE: Readonly<Record<CarrierKind, "concat" | "numeric" | "type-error" | "to-primitive">> = {
   number: "numeric",
   boolean: "numeric",
   string: "concat",
   undefined: "numeric",
   null: "numeric",
-  bigint: "abort",
+  bigint: "numeric",
   symbol: "type-error",
   function: "to-primitive",
   proxy: "to-primitive",
@@ -232,26 +236,45 @@ export interface ProgramObjects {
   readonly present: boolean;
   readonly functions: boolean;
   readonly namesSymbol: boolean;
+  /**
+   * (#8389) The methods of RegExp.prototype under a well-known symbol a value may be, by the symbol's name: the source
+   * reads `Symbol.match` or, for `split`, `Symbol.species`, hands `Symbol` on, or asks for an object's symbol keys.
+   * Under any other symbol only the realm's own method can be ({@link mayReplaceSymbolMethod}).
+   */
+  readonly regexpSymbolMethods?: ReadonlySet<string>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
   readonly iteratorKey?: true;
+  /**
+   * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
+   * `with` statement's HasBinding reads it (§9.1.1.2.1).
+   */
+  readonly symbolKeys?: ReadonlySet<WellKnownSymbolName>;
   /** (#8139) A sync generator delegates (`yield*`): a generator's `next` may answer its inner iterator's result. */
   readonly delegatesYield?: true;
   /** (#8167) A class has a heritage other than `null`: a constructor's [[Prototype]] may be a program function. */
   readonly derivedClasses?: true;
+  /** (#8441) The realm constructors a class names as its heritage, whose object a `super(…)` makes. */
+  readonly builtinHeritages?: ReadonlySet<HeritageConstructor>;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;
   readonly globalObject: boolean;
   readonly argumentsObjects?: true;
   /**
-   * (#7979) The program may call Reflect.apply or Reflect.construct (it reads either, or Reflect as a value), whose
-   * CreateListFromArrayLike the built-in caller's element read serves (`withArgumentList`).
+   * The program may build a dispatcher argument list from an array-like, which the built-in caller's element read
+   * serves (`listElementTest`): (#7979) it may call Reflect.apply or Reflect.construct (it reads either, or Reflect as
+   * a value), whose CreateListFromArrayLike that is (`withArgumentList`); (#8316) it spreads arguments; (#8347) it holds the RegExp family and
+   * spells a `replace` member whose call may pass a function replacement, whose captures are such a list
+   * (`regexp-function-replace.ts`).
    */
-  readonly reflectLists?: true;
+  readonly argumentLists?: true;
+  /** (#8547) The source may list every own key of an object: it reads `Reflect.ownKeys`, or Reflect as a value. */
+  readonly listsOwnKeys?: true;
   /**
-   * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`, called,
-   * read as a value or reached through an escaping `Object`): the read of the realm's ones that answers an accessor's
-   * getter as a value.
+   * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`,
+   * `Object.getOwnPropertyDescriptors`, called, read as a value or reached through an escaping `Object`): the read of
+   * the realm's ones that answers an accessor's getter as a value. (#8651) `Object.getOwnPropertyDescriptors` lists
+   * every own key too (`listsOwnKeys`); through an escaping `Object` alone, a list the realm may lack a key of aborts.
    */
   readonly readsDescriptors?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
@@ -316,7 +339,9 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperCo
  * built-in's name as a value, names `Function`, whose prototype is callable, or (#7979) names `Reflect`: a call of one
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
  * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
- * without `new` is the caller's named abort, or (#8602) names `Proxy`: the caller runs a proxy's [[Call]].
+ * without `new` is the caller's named abort, or (#8347) may build an argument list from an array-like
+ * (`argumentLists`), which the dispatcher's list loop reads through the caller, or (#8602) names `Proxy`: the caller
+ * runs a proxy's [[Call]].
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
@@ -325,7 +350,8 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
   objects.realmFamilies.has("intl") ||
-  objects.realmFamilies.has("proxy");
+  objects.realmFamilies.has("proxy") ||
+  objects.argumentLists === true;
 
 /** Whether `families` hold iterator objects of any kind. */
 const holdsIteratorObjects = (families: ReadonlySet<RealmFamily>): boolean =>
@@ -365,12 +391,12 @@ export interface LegalizationProgram {
   readonly numberFormatRadix?: IrFuncRef;
   /**
    * (#7777) A conversion site calls its OrdinaryToPrimitive variant's helper symbol, which the program lifts one
-   * function for (`src/ir/objects/to-primitive-helpers.ts`). Else a site writes the algorithm in place.
+   * function for (`src/ir/objects/shared-functions.ts`). Else a site writes the algorithm in place.
    */
   readonly sharedToPrimitive?: boolean;
   /**
    * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
-   * whose [[Call]] throws without the record, or a function that reads it (`source-dynamic-contracts.ts`,
+   * whose [[Call]] throws without the record, or a function that reads it (`source-program-facts.ts`,
    * `receiverBindings`).
    */
   readonly observesNewTarget?: boolean;
@@ -405,12 +431,27 @@ export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): 
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
   holdsFamily(program, "generator") || holdsIteratorObjects(program.objects.realmFamilies);
+/** (#8395) Whether the program can reach the symbol `name`, and so give an object a method of its own under it. */
+export const mayReplaceSymbolMethod = (
+  objects: Pick<ProgramObjects, "regexpSymbolMethods">,
+  name: RegExpSymbolMethod["name"],
+): boolean => objects.regexpSymbolMethods?.has(name) === true;
+/** (#8589) Whether the source reads the well-known symbol `name` by name (`symbolKeys`). */
+export const readsSymbolKey = (objects: Pick<ProgramObjects, "symbolKeys">, name: WellKnownSymbolName): boolean =>
+  objects.symbolKeys?.has(name) === true;
+
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
  * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.
  */
 export const namesUnheldSymbol = (objects: Pick<ProgramObjects, "namesSymbol" | "realmFamilies">): boolean =>
   objects.namesSymbol && !objects.realmFamilies.has("symbol");
+/**
+ * (#8585) Whether a site calls the shared function of an algorithm that converts objects. In a program that names an
+ * unheld `Symbol` converting one refuses (`toPrimitive`), which has to stay the refusal of the function at the site.
+ */
+export const sharesConverting = (program: LegalizationProgram): boolean =>
+  program.sharedToPrimitive === true && !namesUnheldSymbol(program.objects);
 /** (#7709) Whether the realm of `program` holds a realm plain object (`Math`, `console`), whose tag is its own. */
 export const holdsRealmObject = (program: LegalizationProgram): boolean =>
   REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family));
@@ -435,6 +476,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsRealmObject(program) ||
         holdsFamily(program, "regexp") ||
         holdsFamily(program, "collection") ||
+        holdsFamily(program, "weakHolder") ||
         holdsFamily(program, "generator") ||
         holdsFamily(program, "promise") ||
         holdsFamily(program, "object") ||
@@ -452,7 +494,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
  * `js.boolean.box`), `null` (its tag or the null constant, the carrier's null reference), (#7579) an array literal's
  * call (an object, though typed the dynamic value), (#7609) the global object (an object), the dynamic value itself, a
  * native string (its own payload), a number (an f64 or `js.number.box`), (#7354 O2) the ordinary object
- * `js.object.create-default` or (#8463) `create-null` answered (whatever its tag: a function-local object's member
+ * `js.object.create-default` or (#8463) `create-null` answered (the latter whatever its tag: a function-local one's member
  * access boxes the externref it holds without one), (L0a) the carrier the realm's `js.object.get` answered, (#7354 Fa)
  * a function value (a packed callable, or (F1b) the dynamic value under the Function tag a declaration's home holds),
  * or, through a coercion or the function-value projection, its operand's kind. Any other value has none.
@@ -490,6 +532,8 @@ export function carrierKindOf(
     feature === "js.object.try-array-tail-read"
   )
     return "dynamic";
+  // (#8400) So is the string a realm function makes (`escape`, `encodeURI`); a number has its kind by type, above.
+  if (Object.values(REALM_STRING_FUNCTIONS).some((contract) => contract === feature)) return "dynamic";
   const projected = functionValueOperand(definition);
   if (projected !== undefined) return carrierKindOf(projected, types, definitions);
   return definition?.kind === "coerce.to_externref" ? carrierKindOf(definition.value, types, definitions) : undefined;

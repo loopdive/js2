@@ -44,7 +44,7 @@ for (const displaced of [false, true])
     }, 120000);
     it(PIN_ROW, () => {
       expect(pinned).toBeInstanceOf(Error);
-      expect((pinned as Error).message).toBe("WasmGcEmitter: string.const runtime is unavailable");
+      expect((pinned as Error).message).toBe("NeutralEmitter: string.const runtime is unavailable");
     });
     beforeEach((context) => {
       if (pinned && context.task.name !== PIN_ROW) context.skip();
