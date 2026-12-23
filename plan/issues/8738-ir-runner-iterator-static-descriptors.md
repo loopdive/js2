@@ -40,6 +40,12 @@ by assignment, which makes them enumerable. In the realm (#8361) they are not. S
 **Acceptance.** Correctness: no loss in the 781 files whose code names `Iterator`, on the IR path; the other lanes' text is
 unchanged. Quality: one template, one place for the condition.
 
+## State (2026-12-23)
+
+Paused: the project lead decided to land the open pull requests first. Done: the implementation and its test
+(`tests/issue-8738-iterator-binding-descriptors.test.ts`, 3 pass). **Not done:** the comparison of the 781 files, base
+`b42ebaad8e` against this branch. No pull request before it shows no loss.
+
 ## Follow-up
 
 Drop the declaration on the IR path. It needs two things in the compiler first:
