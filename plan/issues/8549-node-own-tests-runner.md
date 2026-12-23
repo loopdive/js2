@@ -3,7 +3,7 @@ id: 8549
 title: "Runner for Node's own tests (test/parallel, test/es-module) on the Prepared standalone path"
 status: done
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 completed: 2026-12-22
 priority: high
 feasibility: medium
@@ -15,7 +15,7 @@ goal: node-compatibility
 sprint: current
 horizon: m
 es_edition: n/a
-related: [1575, 4567, 4568, 4569, 4570, 4572, 8054]
+related: [1575, 4567, 4568, 4569, 4570, 4572, 8054, 8802]
 origin: "2026-12-22: Node compatibility has no measurement; the other Node lanes need one"
 ---
 # #8549 — Runner for Node's own tests on the Prepared standalone path
@@ -55,7 +55,8 @@ Node v24.24.0 is commit `5ce7963b998f5e944b6f18def1dbe23e7e2e164d`; it has
 | `fetch.mjs` | sparse checkout into `.node-tests-cache/<commit>` (gitignored); checks that HEAD is the pinned commit, the tree is unmodified and no needed file is left out. The commit id is the checksum |
 | `out-of-scope.json` | the reviewed list: file-name prefix and reason |
 | `corpus.mts` | test files (listed from the commit, not from the tree), file list, seeded sample, scope lookup |
-| `graph.mts` | the modules a test loads, and the missing ones |
+| `source-facts.mts` | what one source names and leaves unproven (#8802) |
+| `graph.mts` | the modules a test loads, the missing ones, and the program to compile: CommonJS files are one script (#8802) |
 | `unverified.mts` | what a clean finish cannot show |
 | `measure.mts` | compiles and runs one file: its row |
 | `identity.mts` | what the rows of an output file were measured with |
@@ -91,7 +92,9 @@ killed from outside) is `unmeasured`: no verdict, counted apart, retried by a
 resumed run. A child that dies before it is ready ends the run.
 
 A module is provided when the compiler's resolver finds its source inside the
-Node checkout and, for a `require`, Node's own resolver finds the same file. A
+Node checkout and, for a `require`, Node's own resolver finds the same file, or
+when a `require` in a program without ES modules names one of Node's modules that
+loads on js2's bindings (#8802), which `process` never does. A
 `require` inside a function, a branch or a `try` is listed as
 `conditionalModules`. A missing one refuses the file too, after those every load
 needs: the program could catch the abort.

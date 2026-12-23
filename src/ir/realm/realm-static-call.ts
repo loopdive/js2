@@ -335,11 +335,6 @@ function knownMathInput(input: ts.Expression | undefined, host: RealmGlobals): n
 /** ECMA-262 §21.3.2. Interior inputs still require the regular provider. */
 function exactUnaryBoundary(intrinsic: IrMathMethodPlan["intrinsic"], x: number): number | undefined {
   switch (intrinsic) {
-    case "math.sin":
-    case "math.cos":
-    case "math.tan":
-      if (!Number.isFinite(x)) return NaN;
-      return x === 0 ? (intrinsic === "math.cos" ? 1 : x) : undefined;
     case "math.asinh":
     case "math.sinh":
     case "math.cbrt":

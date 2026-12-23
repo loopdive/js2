@@ -131,7 +131,8 @@ export function liftInvocationContext<M extends PhysicalModuleStorage & { invoca
       ...fn,
       typeIdx: variant(fn.typeIdx, mask),
       locals,
-      body: body((privateMask === 7 && plan.ownedBodies.get(f)) || fn.body),
+      // An adapter that clears the construct record on a throw keeps its handler for that.
+      body: body((privateMask === 7 && slots.constructRecord.length === 0 && plan.ownedBodies.get(f)) || fn.body),
     };
   });
   const wrappers = new Map<number, number>();
