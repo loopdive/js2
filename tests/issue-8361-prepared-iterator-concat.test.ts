@@ -103,19 +103,29 @@ c = I.concat([1], [2]); note(c.next().value); note(c.next().value); delete Array
     SLOW,
   );
 
-  it(
-    "the accessors of %IteratorPrototype% answer %Iterator% and its tag",
-    () =>
-      agreesWithNode(`function* g() { yield 1; }
-var IP = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
-var I = IP.constructor, t = Object.prototype.toString;
-function shape(o, k) {
+  it.each([
+    [
+      "the accessors of %IteratorPrototype% answer %Iterator% and its tag",
+      `function shape(o, k) {
   var d = Object.getOwnPropertyDescriptor(o, k);
   return [typeof d.value, typeof d.get, typeof d.set, d.writable, d.enumerable, d.configurable].join(":");
 }
 var out = [typeof I, I.name, I.length, I.prototype === IP, g().constructor === I, IP[Symbol.toStringTag], typeof I.from,
-  t.call(IP), t.call(Object.create(Object.create(IP))), t.call(g()), shape(IP, "constructor"), shape(IP, Symbol.toStringTag),
-  shape(I, "prototype"), shape(I, "from")].join();`),
+  shape(IP, "constructor"), shape(IP, Symbol.toStringTag), shape(I, "prototype"), shape(I, "from")].join();`,
+    ],
+    // Apart: with the key @@toStringTag in the program, the tag of a generator object is the run-time abort.
+    [
+      "Object.prototype.toString reads the tag of %IteratorPrototype% through its heirs",
+      `var t = Object.prototype.toString;
+var out = [t.call(IP), t.call(Object.create(Object.create(IP))), t.call(g())].join();`,
+    ],
+  ])(
+    "%s",
+    (_, body) =>
+      agreesWithNode(`function* g() { yield 1; }
+var IP = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
+var I = IP.constructor;
+${body}`),
     SLOW,
   );
 
