@@ -877,8 +877,7 @@ test("IR shards keep the actual dynamic full-corpus harness and completion bound
   const body = (block) =>
     block.slice(block.indexOf("      - name: Run shard"), block.indexOf("      - name: Upload shard artifacts")).trim();
   assert.equal(body(measurement), body(legacy));
-  assert.match(measurement, /needs: \[compiler-path-measurement-plan, gate\]/);
-  assert.match(measurement, /github.event_name != 'merge_group' \|\| needs.gate.result == 'success'/);
+  assert.match(measurement, /needs: compiler-path-measurement-plan\n/);
   assert.match(measurement, /TEST262_ORACLE_MODE: honest/);
   assert.match(measurement, /TEST262_PATH_FILTER: ""/);
   assert.doesNotMatch(measurement, /Download compiled|Download selected|prewarm|--require-cache/);

@@ -36,3 +36,9 @@ Acceptance: the job graph tests pass, and queue runs after the merge start their
 ## Trade-off
 
 A group with a red gate now runs its shards for nothing.
+
+## Follow-up (2026-12-23)
+
+`scripts/test262-ir-pages-artifacts.test.mjs` also asserted the removed dependency. The first PR missed it, so the
+job `issue-tests-select`, which no rule requires, failed in every queue run from 09:37 UTC on. Merges went on, but the
+park job labelled healthy PRs with `hold`. The assertion now expects the plan as the only dependency.
