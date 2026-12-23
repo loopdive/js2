@@ -40,12 +40,26 @@
 //     outlive the arm and change the module scope);
 //   - the kept block is unwrapped only when it declares no lexical binding.
 
+import { resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
+import { isStoreTarget, stripParens } from "./shared/binding-writes.js";
 import { ts } from "./ts-api.js";
 
 const PROCESS_ENV_RE = /\bprocess\s*\.\s*env\b/;
 
 /** `undefined` = the read is not provable; otherwise the observed value. */
 type EnvValue = { value: string | undefined } | null;
+
+type Defines = Readonly<Record<string, string>>;
+
+/** What a `process.env.NAME` read gives; `null` for any other expression and for a `define` that is no string. */
+function envValue(expr: ts.Expression, define: Defines | undefined): EnvValue {
+  const read = processEnvRead(expr);
+  if (read === undefined) return null;
+  const defined = define?.[`process.env.${read.name}`];
+  if (defined === undefined) return { value: undefined };
+  const literal = parseStringLiteral(defined);
+  return literal === null ? null : { value: literal };
+}
 
 /**
  * Fold top-level `if` statements whose condition depends only on
@@ -55,27 +69,19 @@ type EnvValue = { value: string | undefined } | null;
  * @param define - the compile's `define` map; a `process.env.NAME` key with a
  *   string-literal value overrides the standalone `undefined`
  */
-export function foldStandaloneProcessEnvBranches(source: string, define?: Readonly<Record<string, string>>): string {
+export function foldStandaloneProcessEnvBranches(source: string, define?: Defines): string {
   if (!PROCESS_ENV_RE.test(source)) return source;
   const sf = ts.createSourceFile("__standalone_env_fold__.ts", source, ts.ScriptTarget.Latest, true);
   if (bindsProcess(sf)) return source;
 
   const blanks: Array<[number, number]> = [];
-  const envRead = (expr: ts.Expression): EnvValue => {
-    const name = processEnvKey(expr);
-    if (name === undefined) return null;
-    const defined = define?.[`process.env.${name}`];
-    if (defined === undefined) return { value: undefined };
-    const literal = parseStringLiteral(defined);
-    return literal === null ? null : { value: literal };
-  };
   const operand = (expr: ts.Expression): EnvValue => {
-    const inner = skipParens(expr);
+    const inner = stripParens(expr);
     if (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) return { value: inner.text };
-    return envRead(inner);
+    return envValue(inner, define);
   };
   const evaluate = (expr: ts.Expression): boolean | undefined => {
-    const e = skipParens(expr);
+    const e = stripParens(expr);
     if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) {
       const inner = evaluate(e.operand);
       return inner === undefined ? undefined : !inner;
@@ -96,7 +102,7 @@ export function foldStandaloneProcessEnvBranches(source: string, define?: Readon
           : undefined;
     if (equal === undefined) return undefined;
     // At least one side must be an env read; `"a" === "b"` is not ours to fold.
-    if (processEnvKey(skipParens(e.left)) === undefined && processEnvKey(skipParens(e.right)) === undefined) {
+    if (processEnvRead(stripParens(e.left)) === undefined && processEnvRead(stripParens(e.right)) === undefined) {
       return undefined;
     }
     const left = operand(e.left);
@@ -143,14 +149,31 @@ export function foldStandaloneProcessEnvBranches(source: string, define?: Readon
   return chars.join("");
 }
 
-function skipParens(expr: ts.Expression): ts.Expression {
-  let e = expr;
-  while (ts.isParenthesizedExpression(e)) e = e.expression;
-  return e;
+/**
+ * Replace every `process.env.NAME` read with its value: the Prepared path has no `process` object, so a read outside
+ * the folded branches would throw. Reads of a `process` the file binds itself stay.
+ */
+export function foldStandaloneProcessEnvReads(source: string, define?: Defines): string {
+  if (!PROCESS_ENV_RE.test(source)) return source;
+  let result = "";
+  let position = 0;
+  const visit = (node: ts.Node): void => {
+    const read = ts.isExpression(node) ? processEnvRead(node) : undefined;
+    if (!read) {
+      ts.forEachChild(node, visit);
+      return;
+    }
+    const known = envValue(node as ts.Expression, define);
+    if (!known || resolvesToSourceBinding(read.process) || isStoreTarget(node as ts.Expression)) return;
+    result += source.slice(position, node.getStart()) + (JSON.stringify(known.value) ?? "(void 0)");
+    position = node.end;
+  };
+  visit(ts.createSourceFile("__standalone_env_reads__.js", source, ts.ScriptTarget.Latest, true));
+  return result + source.slice(position);
 }
 
-/** `process.env.NAME` / `process.env["NAME"]` → `NAME`. */
-function processEnvKey(expr: ts.Expression): string | undefined {
+/** `process.env.NAME` / `process.env["NAME"]`: the `NAME`, and the `process` it is read from. */
+function processEnvRead(expr: ts.Expression): { name: string; process: ts.Identifier } | undefined {
   let object: ts.Expression;
   let name: string;
   if (ts.isPropertyAccessExpression(expr) && ts.isIdentifier(expr.name)) {
@@ -165,10 +188,10 @@ function processEnvKey(expr: ts.Expression): string | undefined {
   } else {
     return undefined;
   }
-  object = skipParens(object);
+  object = stripParens(object);
   if (!ts.isPropertyAccessExpression(object) || object.name.text !== "env") return undefined;
-  const root = skipParens(object.expression);
-  return ts.isIdentifier(root) && root.text === "process" ? name : undefined;
+  const root = stripParens(object.expression);
+  return ts.isIdentifier(root) && root.text === "process" ? { name, process: root } : undefined;
 }
 
 /** A `define` value is a JS expression literal; only plain string literals fold. */
@@ -178,7 +201,7 @@ function parseStringLiteral(text: string): string | null {
   const sf = ts.createSourceFile("__define__.ts", `(${trimmed})`, ts.ScriptTarget.Latest, false);
   const stmt = sf.statements[0];
   if (!stmt || !ts.isExpressionStatement(stmt)) return null;
-  const expr = skipParens(stmt.expression);
+  const expr = stripParens(stmt.expression);
   return ts.isStringLiteral(expr) ? expr.text : null;
 }
 
