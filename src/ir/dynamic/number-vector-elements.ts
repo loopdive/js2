@@ -33,13 +33,16 @@ export interface VectorElements {
   /** (#8537) Every element below the length was stored, and with a number itself. */
   readonly isGapless: (vector: ts.Expression) => boolean;
   /** (#8666) For how many elements the vector should have room when `literal` allocates it. */
-  readonly roomOf: (literal: ts.ArrayLiteralExpression) => number;
+  readonly roomOf: (
+    literal: ts.ArrayLiteralExpression,
+    completesNormally: (statement: ts.Statement) => boolean,
+  ) => number;
 }
 
 /**
  * For how many elements the program has not stored yet a vector may take memory: at most 8 MB, about 2 ms. A store past
- * the end fills the gap before it, which the realm's hash table would not, and (#8666) a loop may throw before it has
- * pushed what the vector has room for.
+ * the end fills the gap before it, which the realm's hash table would not, and (#8666) nested loops may push more than
+ * an int32 counts.
  */
 const MAX_ELEMENTS_AHEAD = 2 ** 20;
 
@@ -116,9 +119,9 @@ export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): Vecto
     return gapless.get(group)!;
   };
 
-  const roomOf = (literal: ts.ArrayLiteralExpression): number => {
+  const roomOf: VectorElements["roomOf"] = (literal, completesNormally) => {
     const { name } = ts.findAncestor(literal, ts.isVariableDeclaration)!;
-    return Math.min(surePushes({ oracle }, arrayOf(name as ts.Identifier)!), MAX_ELEMENTS_AHEAD);
+    return Math.min(surePushes({ oracle }, arrayOf(name as ts.Identifier)!, completesNormally), MAX_ELEMENTS_AHEAD);
   };
 
   return {

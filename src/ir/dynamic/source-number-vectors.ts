@@ -38,6 +38,7 @@ import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import { inPlaceCall } from "../functions/in-place-callback.js";
 import { arrayPrototypesArePristine } from "../realm/pristine-prototypes.js";
+import { completesNormally } from "./normal-completion.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
 import {
   type InitializedLocal,
@@ -299,6 +300,8 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const numbers = new Map<ts.Node, boolean>();
   const numberCalls = new Map<ts.Node, boolean>();
   const numberLocals = new Map<ts.Node, boolean>();
+  const isNumberOnce = (value: ts.Expression): boolean => proveOnce(numbers, value, () => isNumber(value));
+  const completes = (code: ts.Node): boolean => completesNormally({ oracle, isVector, isNumber: isNumberOnce }, code);
   return {
     isVector,
     readsNumber: (expression) => {
@@ -310,11 +313,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     },
     isInPlace,
     readsBoolean: (node) => isVectorCall(node) && vectorMethodCall(node)!.method.result === "boolean",
-    isNumber: (value) => proveOnce(numbers, value, () => isNumber(value)),
+    isNumber: isNumberOnce,
     onlyHoldsNumbers: (local) =>
       isInitializedLocal(local) && proveOnce(numberLocals, local, () => onlyHoldsNumbers(local)),
     hasElement: (access) => isVector(access.expression) && hasElement(access),
-    roomOf: (literal) => (isVector(literal) ? roomOf(literal) : undefined),
+    roomOf: (literal) => (isVector(literal) ? roomOf(literal, completes) : undefined),
   };
 }
 

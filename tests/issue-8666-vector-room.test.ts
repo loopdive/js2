@@ -6,7 +6,9 @@
 import binaryen from "binaryen";
 import { describe, expect, it } from "vitest";
 import { checkerOracleOf } from "../src/checker/oracle.js";
-import { surePushes } from "../src/ir/arrays/array-length-proof.js";
+import { sourceNumberVectors } from "../src/ir/dynamic/source-number-vectors.js";
+import { isHoistedVar } from "../src/ir/functions/function-hoisting.js";
+import { preparedOtherWrites } from "../src/ir/modules/module-binding-script-var.js";
 import { ts } from "../src/ts-api.js";
 import { readBinaryAllFeatures } from "./helpers/binaryen-read.js";
 import { describeVectorPrograms, filled, program, runAll } from "./helpers/number-vector-programs.js";
@@ -47,6 +49,7 @@ const GROW: Record<string, string> = {
 const LEAVE_EARLY: Record<string, string> = {
   "an exception out of the loop": `let n = 0; const o = {}; const a = []; try { for (let i = 0; i < 100; i++) { if (i === 7) n = n + o.p.q; a.push(i); } } catch (e) { n = 1000; } a.push(3); return n + a.length;`,
   "an exception a function throws": `const f = (o) => { const a = []; let s = 0; for (let i = 0; i < 100; i++) { a.push(i); if (i === 7) s = s + o.p.q; } return s + a.length; }; let n = 0; for (let k = 0; k < 3; k++) { try { f({}); n = n + 1; } catch (e) { n = n * 10 + 5; } } return n;`,
+  "an operator that throws, more often than memory has room for": `const f = (o) => { const c = 5; const a = []; let s = 0; for (let i = 0; i < 1000000; i++) { if ("p" in c) s = 1; a.push(i); } return s + a.length; }; let n = 0; for (let k = 0; k < 600; k++) { try { f({}); } catch (e) { n++; } } return n;`,
   "a return out of the loop": `const f = (m) => { const a = []; for (let i = 0; i < 100; i++) { if (i === m) return a.length * 10; a.push(i); } return a.length; }; return f(7) * 1000 + f(200);`,
   "a return in front of the loop": `const f = (m) => { const a = []; if (m > 1) return a.length; for (let i = 0; i < 100; i++) a.push(i); return a.length; }; return f(0) * 10 + f(2);`,
   "a continue of the loop around it": `let r = 0; for (let k = 0; k < 4; k++) { const a = []; if (k === 2) continue; for (let i = 0; i < 10; i++) a.push(k); r = r * 10 + a[9] + a.length; } return r;`,
@@ -80,51 +83,138 @@ describe.each(["standalone", "linear"] as const)("#8666 allocations on %s", (tar
   });
 });
 
-describe("#8666 limit", () => {
-  it("does not fill linear memory with room for loops that fail", async () => {
-    const body = `const f = (o) => { const a = []; let s = 0; for (let i = 0; i < 100000000; i++) { if ("p" in o) s = 1; a.push(i); } return s + a.length; };
-      let n = 0; for (let k = 0; k < 20; k++) { try { f(5); } catch (e) { n++; } } return n;`;
-    expect((await runAll(program(body), ["run"], "linear")).values).toEqual([20]);
-  });
-});
+const libHost = ts.createCompilerHost({});
+const otherFiles = new Map<string, ts.SourceFile | undefined>([
+  ["/other.ts", ts.createSourceFile("/other.ts", "const ELSEWHERE = 1;", ts.ScriptTarget.ESNext, true)],
+]);
 
-describe("#8666 sure pushes", () => {
-  it.each([
-    ["for (let i = 0; i < 10; i++) a.push(i);", 10],
-    ["for (let i = 0; i < 10; i++) { a.push(i); b.push(i); a.push(b.length); }", 20],
-    ["for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) a.push(i * j);", 12],
-    ["a.push(1); { a.push(2); } if (n) a.push(3); for (let i = 0; i < 10; i++) a.push(4);", 12],
-    ["for (let i = 0; i < 10; i++) { const f = () => { return 1; }; a.push(i); }", 10],
-    ["for (let i = 0; i < n; i++) a.push(i); a.push(1);", 1],
-    ["a.push(1); n = f(); for (let i = 0; i < 10; i++) a.push(i);", 1],
-    ["a.push(1); f`x`; a.push(1);", 1],
-    ["a.push(1); new F(); a.push(1);", 1],
-    ["for (let i = 0; i < 10; i++) { a.push(i); f(); }", 0],
-    ["for (let i = 0; i < 10; i++) { a.push(i); if (n) break; }", 0],
-    ["for (let i = 0; i < 10; i++) { a.push(i); if (n) continue; }", 0],
-    ["for (let i = 0; i < 10; i++) { a.push(i); if (n) return; }", 0],
-    ["for (let i = 0; i < 10; i++) { a.push(i); if (n) throw 1; }", 0],
-    ["if (n) return; for (let i = 0; i < 10; i++) a.push(i);", 0],
-    ["if (n) break; for (let i = 0; i < 10; i++) a.push(i);", 0],
-    ["a.push(1); if (n) continue; for (let i = 0; i < 10; i++) a.push(i);", 1],
-    ["for (let i = 0; i < 10; i++) { a.push(b[i]); b.length; }", 10],
-    ["for (let i = 0; i < 10; i++) { a.push(n.p); }", 0],
-    ["for (let i = 0; i < 10; i++) { a.push(n[i]); }", 0],
-    ["for (let i = 0; i < 10; i++) { a.push(undefined.p); }", 0],
-    ["b.push(1);", 0],
-  ])("counts the pushes of %s", (text, pushes) => {
-    const name = "/pushes.ts";
-    const source = `function run(n, f, F) { while (n) { const b = []; const a = []; ${text} } }`;
-    const file = ts.createSourceFile(name, source, ts.ScriptTarget.ESNext, true);
-    const host = {
-      ...ts.createCompilerHost({ noLib: true }),
-      getSourceFile: (f: string) => (f === name ? file : undefined),
-    };
-    const oracle = checkerOracleOf(ts.createProgram([name], { noLib: true }, host).getTypeChecker());
-    const loop = (file.statements[0] as ts.FunctionDeclaration).body!.statements[0] as ts.WhileStatement;
-    const statement = (loop.statement as ts.Block).statements[1] as ts.VariableStatement;
-    const allocation = statement.declarationList.declarations[0]!;
-    const isReceiver = (receiver: ts.Expression) => ts.isIdentifier(receiver) && receiver.text === "a";
-    expect(surePushes({ oracle }, { allocation, isReceiver })).toBe(pushes);
+/** For how many elements the vector `a` of `source` gets room, if it is one. */
+function roomIn(source: string): number | undefined {
+  const name = "/room.ts";
+  const file = ts.createSourceFile(name, source, ts.ScriptTarget.ESNext, true);
+  const getSourceFile: ts.CompilerHost["getSourceFile"] = (asked, options) => {
+    if (asked === name) return file;
+    if (!otherFiles.has(asked)) otherFiles.set(asked, libHost.getSourceFile(asked, options));
+    return otherFiles.get(asked);
+  };
+  const options: ts.CompilerOptions = { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.es2015.d.ts"] };
+  const checker = ts.createProgram([name, "/other.ts"], options, { ...libHost, getSourceFile }).getTypeChecker();
+  const { roomOf } = sourceNumberVectors({
+    sourceFiles: [file],
+    oracle: checkerOracleOf(checker),
+    carries: () => false,
+    otherWrites: (variable) => preparedOtherWrites(checker, variable),
+    isHoisted: (declaration) => isHoistedVar(declaration, checker),
+  });
+  const literalOfA = (node: ts.Node): ts.ArrayLiteralExpression | undefined =>
+    ts.isVariableDeclaration(node) && node.name.getText() === "a"
+      ? (node.initializer as ts.ArrayLiteralExpression)
+      : ts.forEachChild(node, literalOfA);
+  return roomOf(literalOfA(file)!);
+}
+
+/** What stands behind `const a = []`, and how many of its pushes surely happen. */
+const COUNTED: Readonly<Record<string, number>> = {
+  "for (let i = 0; i < 10; i++) a.push(i);": 10,
+  "for (let i = 0; i < 10; i++) { a.push(i); b.push(i); a.push(b.length); }": 20,
+  "for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) a.push(i * j);": 12,
+  "a.push(1); { a.push(2); } if (n) a.push(3); for (let i = 0; i < 10; i++) a.push(4);": 12,
+  "for (let i = 0; i < n; i++) a.push(i); a.push(1);": 1,
+  "a.push(1); for (let i = 0; i < 10; i++) { a.push(i); o(); }": 1,
+  "for (let i = 0; i < 1048577; i++) a.push(i);": 2 ** 20,
+  "for (let i = 0; i < 99999; i++) for (let j = 0; j < 99999; j++) a.push(j);": 2 ** 20,
+};
+
+/** Each stands behind a push and in front of another, and surely lets the other happen. */
+const COMPLETE_NORMALLY: readonly string[] = [
+  "",
+  "N + M + K;",
+  "ANY_TIME;",
+  "for (let i = 0, k = 1; i < 3; i++) { let x = i + k; k = -x; k += x * 2 - (i as number); k++; }",
+  "let x; x = 1;",
+  "while (n > 2 && !(n === 5)) n--;",
+  "do n -= 1; while (n % 3 !== 0 || n == 7);",
+  "b[0] = n; b.length;",
+  "b[0] += 1;",
+  "n = b[n] > b.length ? 1 : 2;",
+  "if (n < 2) n = 1; else { const x = b[0]; }",
+  "const f = () => { return o.p.q; }; function g() { return z; } ;",
+  "const c = [1, n, 'x', true]; c === o; o !== z; o ?? z; o, z;",
+];
+
+/** Each may throw, run code of the program or leave the loop. */
+const MAY_NOT_COMPLETE: readonly string[] = [
+  "break;",
+  "continue;",
+  "return;",
+  "throw 1;",
+  "o();",
+  "new o();",
+  "o`x`;",
+  "c.push(1);",
+  "b.push((o(), 1));",
+  "b.forEach(() => { o(); });",
+  "-b[(o(), 0)];",
+  "-(o(), 1);",
+  "'p' in o;",
+  "'p' in b;",
+  "1 in (2 as any);",
+  "o instanceof o;",
+  "z * 1;",
+  "1 - z;",
+  "big + 1;",
+  "sym < 1;",
+  "z == 1;",
+  "-z;",
+  "~sym;",
+  "z++;",
+  "n += z;",
+  "n = -(z as number);",
+  "o.p;",
+  "const x = o.p;",
+  "n ? 1 : o.p;",
+  "o[0];",
+  "c.length;",
+  "c[0];",
+  "delete o.p;",
+  "`${z}`;",
+  "[...z];",
+  "const [x] = z;",
+  "[n] = z;",
+  "({ n } = z);",
+  "for (const x of z) ;",
+  "for (const x in z) ;",
+  "({ [z]: 1 });",
+  "class X extends z {}",
+  "using x = z;",
+  "switch (n) { case 1: }",
+  "try { throw 1; } finally { }",
+  "yield 1;",
+  "await 1;",
+  "undeclared;",
+  "ambient;",
+  "ELSEWHERE;",
+  "CALLS;",
+  "LATER;",
+];
+
+describe("#8666 room", () => {
+  const roomBehind = (code: string) =>
+    roomIn(`interface I {} type T = I; const N = 5; let M = N + 1, K = M; declare const ambient: number;
+      async function* run(n: number, o: any, z: any, big: bigint, sym: symbol, c: any[]) {
+        while (n) { const b = []; b.push(n); const a = []; ${code} }
+      }
+      const CALLS = run(); const LATER = 1; var ANY_TIME = 1;`);
+
+  it.each(Object.entries(COUNTED))("is for the pushes of %s", (code, pushes) => {
+    expect(roomBehind(code)).toBe(pushes);
+  });
+
+  it.each(COMPLETE_NORMALLY)("counts on behind %s", (code) => {
+    expect(roomBehind(`a.push(1); ${code} a.push(2);`)).toBe(2);
+  });
+
+  it.each(MAY_NOT_COMPLETE)("does not count on behind %s", (code) => {
+    expect(roomBehind(`a.push(1); { ${code} } a.push(2);`)).toBe(1);
   });
 });

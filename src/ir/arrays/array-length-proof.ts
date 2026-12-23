@@ -2,10 +2,10 @@
 /**
  * (#8369) How long a local array is at least when a node is evaluated, and (#8666) how many elements it will surely get.
  *
- * The caller proves that nothing takes an element away and that no function captures the array. What ran before the node is then read off the blocks around it: a statement before it in one of them
- * ended normally, and each of its unconditional pushes added an element.
+ * The caller proves that nothing takes an element away and that no function captures the array. What ran before the node
+ * is then read off the blocks around it: a statement before it in one of them completed normally, and each of its
+ * unconditional pushes added an element.
  */
-import type { TypeOracle } from "../../checker/oracle.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { leastIterations, type StaticIntegerRangeContext } from "../analysis/static-numeric-range.js";
 import { vectorMethodCall } from "./vector-methods.js";
@@ -32,20 +32,18 @@ export function leastLengthBefore(ctx: StaticIntegerRangeContext, array: LocalAr
   return 0;
 }
 
-/**
- * (#8666) How many elements the statements behind the allocation push. An operator that throws (`"p" in 5`) can still
- * keep them from it.
- */
+/** (#8666) How many elements the statements behind the allocation push, up to the first that may not complete normally. */
 export function surePushes(
-  ctx: { readonly oracle: Pick<TypeOracle, "staticJsTypeOf" | "variableDeclarationOf"> },
+  ctx: StaticIntegerRangeContext,
   array: LocalArray,
+  completesNormally: (statement: ts.Statement) => boolean,
 ): number {
   const allocation = array.allocation.parent.parent;
   if (!ts.isBlock(allocation.parent)) return 0;
   const { statements } = allocation.parent;
   const behind = statements.slice(statements.indexOf(allocation as ts.Statement) + 1);
-  const leaving = behind.findIndex((statement) => mayLeave(ctx.oracle, statement));
-  return leastPushes(ctx, array, leaving < 0 ? behind : behind.slice(0, leaving));
+  const end = behind.findIndex((statement) => !completesNormally(statement));
+  return leastPushes(ctx, array, end < 0 ? behind : behind.slice(0, end));
 }
 
 function leastPushes(ctx: StaticIntegerRangeContext, array: LocalArray, statements: readonly ts.Statement[]): number {
@@ -62,17 +60,6 @@ function leastPushes(ctx: StaticIntegerRangeContext, array: LocalArray, statemen
 function isPush({ isReceiver }: LocalArray, expression: ts.Expression): boolean {
   const called = vectorMethodCall(expression);
   return called?.method.effect === "appends" && isReceiver(called.receiver);
-}
-
-/** What stands behind `node` may not run: `node` leaves the block, calls what may throw, or reads what may be missing. */
-function mayLeave(oracle: Pick<TypeOracle, "staticJsTypeOf">, node: ts.Node): boolean {
-  if (ts.isBreakOrContinueStatement(node) || ts.isReturnStatement(node) || ts.isThrowStatement(node)) return true;
-  if (ts.isCallLikeExpression(node) && vectorMethodCall(node)?.method.effect !== "appends") return true;
-  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-    const type = oracle.staticJsTypeOf(node.expression);
-    if (type === "mixed" || type === "undefined") return true;
-  }
-  return !ts.isFunctionLike(node) && forEachChild(node, (child) => mayLeave(oracle, child)) === true;
 }
 
 /** A `break` or `continue` may skip the rest of an iteration, or the iterations after it. */

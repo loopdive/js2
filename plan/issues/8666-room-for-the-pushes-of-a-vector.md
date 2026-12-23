@@ -64,9 +64,11 @@ The length stays the length: no program can tell the room. In the compiler the c
 ### Steps
 
 1. **The count.** `surePushes` in `src/ir/arrays/array-length-proof.ts`, next to `leastLengthBefore` and on the same
-   `leastPushes`: the pushes of the statements behind the allocation. It stops at the first statement that may leave the block
-   (`return`, `throw`, `break`, `continue`), call something that may throw (any call but a `push`) or read a property of what may
-   be missing: what is behind it is not sure.
+   `leastPushes`: the pushes of the statements behind the allocation, up to the first that may not complete normally. What is
+   behind it is not sure. `completesNormally` (`src/ir/dynamic/normal-completion.ts`) is the rule. It names what surely does and
+   refuses the rest, because most of the language may throw or run code of the program: literals and names that hold a value;
+   functions that are only made; elements and `length` of number vectors; `push` on one; operators on proven numbers; the operators
+   that convert nothing (`===`, `&&`, `!`, `,`, `=`); and blocks, declarations, `if` and loops made of those.
 2. **The room.** `vectorElements` (`number-vector-elements.ts`) bounds the count, `SourceNumberVectors.roomOf` answers it for a
    literal that is a number vector, and `lowerArrayLiteral` hands it to the capacity `vec.new_fixed` already has. The ordinary
    pipeline has no number vectors and keeps the capacity of its canonical plan.
@@ -77,9 +79,8 @@ The length stays the length: no program can tell the room. In the compiler the c
    pipeline), so that these modules need neither helper. No new IR instruction, no new emitter method, the same code on both
    backends.
 4. **The limit** is the one a store past the end already has (2^20 elements, 8 MB, about 2 ms; now `MAX_ELEMENTS_AHEAD`): both are
-   memory for elements the program has not stored yet. Only an operator that throws (`"p" in 5`) can end the loop early after
-   step 1. Such a loop to 10^8 would reserve 800 MB each time it fails, and linear memory is full after five; with the limit it is
-   8 MB.
+   memory for elements the program has not stored yet. After step 1 the program does store them, but the count has no bound of its
+   own: two nested loops to 99,999 push more than an int32 counts.
 5. **A bound known at run time** (`i < n`): only if the measurement supports it and the code stays small.
 
 ### Acceptance
@@ -133,9 +134,24 @@ local that is written once behind the loop, 0.138 with the length in memory, 0.1
 nothing, since the engine puts the helper in place. To keep the length in a local needs a proof that nothing in the loop reads it or
 throws; that is not part of this.
 
-**The limit** is 2^20 elements (8 MB), as for a store past the end. It covers what the canonical plan reserved before (10^6). A loop to
-10^8 that fails in its first round, 20 times in one entry call: with the limit 168 MB of linear memory and the right answer, without it
-`unreachable`, since 4 GB are full. The test `#8666 limit` runs this program.
+**The limit** is 2^20 elements (8 MB), as for a store past the end. It covers what the canonical plan reserved before (10^6). A longer
+fill starts with room for 2^20 and grows from there.
+
+**Fills that fail.** Linear memory is freed when the entry call ends, so room for pushes that never happen adds up. 600 calls in one
+entry call whose loop to 10^6 throws in its first round, by `"p" in 5` and by a symbol in a multiplication, 2026-12-23:
+
+| State | linear | WasmGC |
+| --- | --- | --- |
+| before this issue (79d1ad15db) | 600 | 600 |
+| first version, whose rule listed what may leave and missed operators (22d5967b85) | `unreachable`, 4 GB are full | 600 |
+| now | 600 | 600 |
+
+V8 answers 600. The first program is a test on both backends (`an operator that throws, more often than memory has room for`).
+
+**Reads before the declaration.** from-ast refuses a function that reads one of its own `let` or `const` too early, also through a
+closure or out of another `case`. A module's it compiles with a test, so a function that code before `const N = 1000` calls throws in
+its loop `i < N`. Such a name counts as readable when no statement of the module up to the end of its declaration can have called
+anything, by the same rule.
 
 **Fills by size**, ms for 10^6 pushes in all, 41 rounds in turns, 2026-12-23 05:55, load about 100. The bound is a number in the loop
 (room, before and now) or a parameter (no room; the store in place is what helps):
@@ -172,19 +188,27 @@ Each of these answers as before, and the store in place helps the vector that gr
 
 - a bound that is only known at run time;
 - pushes behind a condition, in a `while` loop, in a callback, or in a loop with `break` or `continue`;
-- pushes behind a call, an explicit `return` or `throw`, or a property read of an unknown value: a call may throw, and the room would
-  be for nothing;
+- pushes in or behind a statement that may not complete normally (step 1), because the room could be for nothing. That is stricter
+  than what throws in practice: an element of an array that is not a number vector (a parameter `xs` in `a.push(xs[i])`) may be a
+  getter, `s = s + "x"` is no operator on numbers, `Math.sqrt(i)` is a call, `N` of `import { N }` may not hold its value yet, and
+  `Infinity` and `undefined` have no declaration in the program;
 - elements that are stored by index in a loop with more than one statement;
 - the ordinary pipeline, which has no number vectors.
 
 ### Known limits
 
-- A loop to a million that fails by an operator (`"p" in 5`, a symbol in a multiplication) leaves 8 MB behind each time, so linear
-  memory (4 GB) is full after about 500 of them in one entry call (400 take 3071 MB). Before, the vector grew with its pushes. A loop
-  that fails by a missing property gets no room and is not concerned.
+- WasmGC modules get larger where a push may grow, see "Size" above: 100 bytes for `sieve` (706 → 806, +14 %; -O3 408 → 456, +12 %) and
+  121 for `matrix-multiply` (1114 → 1235, +11 %; -O3 772 → 880, +14 %). That is the cost of the `append` helper, once per module, for
+  0.53 and 0.82 of the time.
 - With -O3 Binaryen puts the grow helper in place too, and `sieve` is about as fast as without -O3.
 - Growing fills the new half with holes before it copies. Without that, 100,000 pushes without room take 1.59 instead of 2.57 ms per
   10^6 on linear memory and the same on WasmGC (`grow` writes the gap itself). Not part of this.
+
+### After the merge of 8537's review (a887a8a153)
+
+All 96 benchmark modules were built again. `array/*`, `sieve`, `matrix-multiply` and `fibonacci` are byte for byte those of the table
+above. Seven benchmarks that use the realm's arrays (`string/*`, `csv-parse`, `text-search`) are 41 to 63 bytes larger; they are byte
+for byte those of a887a8a153, so the growth comes from there.
 
 ### Simpler than before
 
@@ -193,10 +217,12 @@ the store behind the last element is written once (`emitPushInRoom`) for both pi
 
 ### Checks
 
-- `tests/issue-8666-vector-room.test.ts`, 83 tests: 20 programs against the JS engine on both backends; the module without the helper that
-  grows (its body replaced by `unreachable`) still answers right for each program whose pushes are all counted; the limit; the count.
-- 19 deliberate mistakes, one at a time, in the count, the limit, the helper and the lowering: each is noticed by a test. Two were not
-  at first (no limit; `break` in the block of the vector), and the tests were completed.
+- `tests/issue-8666-vector-room.test.ts`, 135 tests: 21 programs against the JS engine on both backends; the module without the helper
+  that grows (its body replaced by `unreachable`) still answers right for each program whose pushes are all counted; the count and its
+  limit; 13 pieces of code that surely complete normally and 52 that may not, one for each kind of thrower. All 52 fail when the
+  rule answers "yes" to everything.
+- 50 deliberate mistakes in the rule, the count and the limit, one at a time. About a third had no row at first; now each is noticed.
+- 8 in the helper and the lowering (first version): each is noticed by a test.
 - 960 random functions, 480 with one to three array methods and 480 with nested loops, conditions, `break`, `continue`, `return`,
   exceptions and a second name around the pushes: all answer what V8 does on both backends.
 - Acorn 23/23 files and 2/2 API cases on both backends, its modules byte for byte the same (4,134,647 and 2,966,205 bytes).
