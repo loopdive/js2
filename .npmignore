@@ -49,6 +49,7 @@ node_modules/
 # Dev scratch
 .tmp/
 .test262-cache/
+.test-src/
 test262-out/
 output/
 tmp_*
