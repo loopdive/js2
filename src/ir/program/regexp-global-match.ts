@@ -8,7 +8,7 @@ import { INDEX, readSlot } from "./dynamic-index-loop.js";
 import { appendAt, emptyArray, wherePositive } from "./dynamic-array-like.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { positions, stringLength } from "./string-positions.js";
-import { holdsLiteral } from "./string-operands.js";
+import { codePointWidth, holdsLiteral } from "./string-operands.js";
 
 export function setLastIndex(b: ObjectStaticBuilders, regexp: IrValueId, key: IrValueId, value: IrValueId): IrInstr[] {
   const ok = b.fresh();
@@ -44,8 +44,8 @@ function advance(
     b.intrinsic(instr, "math.min", [positive, limit], index),
   ];
   const p = positions(b.fresh, body);
-  const wide = p.both(p.pairAt(subject, p.integer(index)), unicode);
-  const amount = p.asNumber(p.select(wide, p.constant(2), p.constant(1)));
+  const width = codePointWidth(b, body, subject, p.integer(index));
+  const amount = p.asNumber(p.select(unicode, width, p.constant(1)));
   return [
     ...body,
     { kind: "binary", op: "f64.add", lhs: index, rhs: amount, result: next, resultType: F64 },

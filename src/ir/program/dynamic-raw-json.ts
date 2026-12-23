@@ -8,6 +8,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { operand, realmCall, syntaxErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, booleanOf, carried } from "./dynamic-value-types.js";
+import { codeUnitAt } from "./string-operands.js";
 import { positions } from "./string-positions.js";
 
 /** The code units a raw text neither starts nor ends with: tab, line feed, carriage return and space. */
@@ -19,7 +20,7 @@ const OPENING_BRACKETS = [0x5b, 0x7b];
 function refusedByItsEnds(b: ObjectStaticBuilders, text: IrValueId, string: IrValueId, body: IrInstr[]): IrValueId {
   const p = positions(b.fresh, body);
   const isOneOf = (at: IrValueId, units: readonly number[]): IrValueId[] => {
-    const unit = p.unitAt(string, at);
+    const unit = codeUnitAt(b, body, string, at);
     return units.map((each) => p.inRange(unit, each, 1));
   };
   return [

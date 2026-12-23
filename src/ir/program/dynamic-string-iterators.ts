@@ -12,6 +12,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { carried } from "./dynamic-value-types.js";
 import { requireObjectCoercible } from "./string-method-algorithms.js";
+import { codePointWidth } from "./string-operands.js";
 import { positions } from "./string-positions.js";
 
 /** A String iterator's values: the code point at the index while it is below the string's length. */
@@ -22,8 +23,7 @@ const STRING_SOURCE: IterationSource = {
     const instrs: IrInstr[] = [b.intrinsic(instr, "js.value.as_string", [string], text)];
     const p = positions(b.fresh, instrs);
     const at = p.integer(index);
-    // Past the end the code unit is no surrogate.
-    const width = p.select(p.pairAt(string, at), p.constant(2), p.constant(1));
+    const width = codePointWidth(b, instrs, string, at);
     return { instrs, position: index, found: p.below(at, p.length(text)), end: p.asNumber(p.add(at, width)) };
   },
   value: (b, _instr, string, position, end) => (r) => {
