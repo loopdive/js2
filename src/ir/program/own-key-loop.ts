@@ -36,8 +36,8 @@ export function forEachKey(
 
 /**
  * §20.1.2.9 Object.getOwnPropertyDescriptors after ToObject: a new object with the descriptor of each own property of
- * `object` under its key, Symbols included. No program code runs between the list and a descriptor, so none is
- * missing.
+ * `object` under its key, Symbols included. `object` is no Proxy (the caller's `byKind` stops there), so no
+ * program code runs between the list and a descriptor, and none is missing.
  */
 export function ownPropertyDescriptors(
   b: ObjectStaticBuilders,

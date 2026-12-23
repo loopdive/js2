@@ -15,7 +15,8 @@ afterAll(yieldToRpc);
 /** Each program compiles twice, with a realm. */
 const SLOW = 120_000;
 
-const PRELUDE = `var out = ""; function add(value) { out += value + "|"; }
+const ADD = `var out = ""; function add(value) { out += value + "|"; }`;
+const PRELUDE = `${ADD}
   function show(d) {
     Object.keys(d).forEach(function (key) {
       add(key + ":" + d[key].value + d[key].writable + d[key].enumerable + d[key].configurable);
@@ -43,7 +44,7 @@ const PROGRAMS: Readonly<Record<string, string>> = {
   "arrays, classes and arguments objects": `
     function f() { return arguments; }
     class C { static m() {} static get z() { return 1; } n() {} }
-    show(Object.getOwnPropertyDescriptors([5, 6])); 
+    show(Object.getOwnPropertyDescriptors([5, 6]));
     add(Object.keys(Object.getOwnPropertyDescriptors(f(7))).join()); add(Object.getOwnPropertyDescriptors(f(7))[0].value);
     add(Object.keys(Object.getOwnPropertyDescriptors(C)).sort().join());
     add(Object.keys(Object.getOwnPropertyDescriptors(C.prototype)).join());`,
@@ -65,7 +66,33 @@ describe("#8651 Object.getOwnPropertyDescriptors on the Prepared path", () => {
     );
   }
 
+  // Without `show`: a program with computed reads holds no String object for a literal (#8399).
+  it(
+    "agrees with node: a string",
+    async () => {
+      const source = `${ADD}
+        var d = Object.getOwnPropertyDescriptors("ab");
+        add(Object.keys(d).join()); add(d[1].value); add(d[1].writable); add(d[1].enumerable); add(d[1].configurable);
+        add(d.length.value); add(d.length.enumerable);`;
+      await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
+    },
+    SLOW,
+  );
+
   it.each(["new Proxy({}, {})", "new Uint8Array(2)", "Array.prototype"])("aborts at %s", async (object) => {
     await abortsAtRunTime(`Object.getOwnPropertyDescriptors(${object});`, runnerOptions());
+  });
+
+  // Its traps are program code: a Proxy may not be answered as if it were its target.
+  it("aborts at a Proxy with traps", async () => {
+    await abortsAtRunTime(
+      `var handler = {
+        ownKeys: function () { return ["a"]; },
+        getOwnPropertyDescriptor: function (target, key) { return Object.getOwnPropertyDescriptor(target, key); },
+      };
+      Object.getOwnPropertyDescriptors(new Proxy({ a: 1 }, handler));`,
+      runnerOptions(),
+      "call of a Proxy",
+    );
   });
 });

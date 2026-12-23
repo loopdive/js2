@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [8005, 8157, 8644, 8370, 8507]
+related: [8005, 8157, 8644, 8370, 8507, 8669]
 loc-budget-allow:
   # 2026-12-22 (#8651): +1 line, the static's row in the list of held statics.
   - src/runtime/contracts/native-realm-catalog.ts
@@ -54,10 +54,10 @@ runner, `TEST262_COMPILER_PATH=ir`, standalone:
 - The five others there: three use a Proxy (two with an `ownKeys` trap), two overwrite `Object` or `Object.keys`.
 - The six Temporal files stop earlier now, at a BigInt literal.
 
-A program that names the function without calling it can stop where it answered before: without the static the realm
-held all of `Object.prototype` for it, now only what the program uses. Smallest:
-`if (x) Object.getOwnPropertyDescriptors({}); "toString" in {}`. `getOwnPropertyNames`, `keys` and `Reflect.ownKeys` do
-the same on main. PR 8546 (`in` on what the realm leaves out) takes up that group.
+A program that names the function without calling it can stop where it answered before, for example
+`if (x) Object.getOwnPropertyDescriptors({}); "toString" in {}`. While the static was unavailable, naming it made the
+realm hold all of `Object.prototype`. `"toString" in {}` stops on main without it, and beside `Object.keys` too: #8669.
 
-Open: a Proxy as the argument, which no key list answers yet; objects whose key list the realm does not hold (typed
+Open: a Proxy as the argument, whose traps no key list runs yet: it stops by name. A string that is not a literal, or a
+literal in a program with computed reads, stops as it does in `getOwnPropertyNames` (#8399). Also open: objects whose key list the realm does not hold (typed
 arrays, `Array.prototype`) stop, as in `Reflect.ownKeys`.
