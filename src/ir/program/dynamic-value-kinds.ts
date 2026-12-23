@@ -256,7 +256,7 @@ export interface ProgramObjects {
   /**
    * The program may build a dispatcher argument list from an array-like, which the built-in caller's element read
    * serves (`listElementTest`): (#7979) it may call Reflect.apply or Reflect.construct (it reads either, or Reflect as
-   * a value), whose CreateListFromArrayLike that is (`withArgumentList`); (#8347) it holds the RegExp family and
+   * a value), whose CreateListFromArrayLike that is (`withArgumentList`); (#8316) it spreads arguments; (#8347) it holds the RegExp family and
    * spells a `replace` member whose call may pass a function replacement, whose captures are such a list
    * (`regexp-function-replace.ts`).
    */
