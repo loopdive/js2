@@ -122,9 +122,9 @@ Reflect and Object, and the iterators of Array and String.
 ### Limit
 
 A program that replaces the global `RangeError` or `TypeError` gets its own class from the library. `intrinsics.ts` names the two
-when it creates an error, because the Prepared path refuses `const kept = TypeError; new kept()` (compiler of 7dea763bf9). When
-[#8663](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8663-constructor-called-through-a-value) is done, `intrinsics.ts`
-can take the two at the start like the rest.
+when it creates an error, because the Prepared path refused `const kept = TypeError; new kept()` (compiler of 7dea763bf9).
+[#8663](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8663-constructor-called-through-a-value) allows it since
+2026-12-23, so `intrinsics.ts` can take the two at the start like the rest. That change is not made here.
 
 ### Cost
 
