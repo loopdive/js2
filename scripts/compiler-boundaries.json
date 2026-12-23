@@ -18102,6 +18102,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/ascii-cursor-checks.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/ascii-radix-reduction.ts",
       "state": "clean",
       "layer": "native-runtime"

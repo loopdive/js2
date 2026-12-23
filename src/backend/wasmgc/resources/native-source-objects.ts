@@ -102,6 +102,7 @@ import {
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
 import {
+  asciiCursorMiss,
   buildAdvanceAsciiPrefixDefinition,
   buildScannerLookaheadDefinition,
   type CursorMode,
@@ -475,16 +476,7 @@ function asciiCursorBody(
           };
     })();
     if (!mode || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
-      return {
-        locals: [],
-        body: [
-          kind === "word" || kind === "word-entry"
-            ? { op: "value.null" }
-            : kind === "radix"
-              ? { op: "f64.const", value: -1 }
-              : { op: "i32.const", value: kind === "dispatch" || kind === "lookahead" ? -1 : 0 },
-        ],
-      };
+      return { locals: [], body: [asciiCursorMiss(kind)] };
     const requiredMethods =
       mode.kind === "word" || mode.kind === "word-entry"
         ? ["charCodeAt", "slice"]
