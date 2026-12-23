@@ -5,6 +5,7 @@
 // (§13.15.5: an array or object literal left of `=` or as a for-of head). Only the leaves differ: a binding element
 // that names an identifier, or a DestructuringAssignmentTarget expression.
 import { ts } from "../../ts-api.js";
+import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { isForOfVarHeadList } from "../../shared/var-declaration-lists.js";
 import { type BindingLeaf, bindingDeclarationList, isBindingLeaf } from "./binding-pattern-plan.js";
 import { demoteToLegacy } from "../outcomes.js";
@@ -116,8 +117,9 @@ function assignmentTarget(target: ts.Expression): PatternTarget<AssignmentPatter
  * `for (target of v)`, and (#8115) a name a `for (var … of v)` head declares, which each step assigns.
  */
 export function isAssignedByPatternOrForOfHead(target: ts.Expression): boolean {
+  const head = outermostParenthesized(target);
   return (
-    (ts.isForOfStatement(target.parent) && target.parent.initializer === target) ||
+    (ts.isForOfStatement(head.parent) && head.parent.initializer === head) ||
     isForOfVarHeadName(target) ||
     isAssignmentPatternPart(target)
   );

@@ -643,7 +643,7 @@ describe("#3526 F2-S4 string.len has ONE emit authority", () => {
     // Honest scope, the F2-S3 disclosure repeated because it applies verbatim:
     // this pin holds on BOTH trees and is deliberately NOT the non-vacuity
     // signal for the retirement. A hand-built resolver carries no string
-    // runtime, so `WasmGcEmitter` refuses one frame earlier with its own
+    // runtime, so `NeutralEmitter` refuses one frame earlier with its own
     // "runtime is unavailable" message and the retired fallback is never
     // reached — the alternation below says so rather than hiding it. The
     // DISCRIMINATOR for sub-B is the source-shape pin below.
