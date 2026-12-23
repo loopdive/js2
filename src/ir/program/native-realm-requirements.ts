@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import {
-  KEYED_COLLECTIONS,
-  SIZED_COLLECTIONS,
-  collectionSizeGetterId,
-} from "../../shared/contracts/keyed-collections.js";
+import { SIZED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
+import { COLLECTION_CARRIED } from "../../shared/contracts/weak-holders.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { AWAIT_FUNCTIONS, PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
@@ -325,7 +322,8 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
   creates: (use) => use.feature === "js.object.create-wrapper" && use.selector === selector,
   always: ["valueOf", "toString"],
 }));
-const COLLECTION_PROTOTYPES: readonly PinnedPrototype[] = KEYED_COLLECTIONS.map(({ name }, selector) => ({
+/** (#7933) The keyed collections' prototypes and (#8570) the weak holders'. */
+const COLLECTION_PROTOTYPES: readonly PinnedPrototype[] = COLLECTION_CARRIED.map((name, selector) => ({
   name,
   creates: (use) => use.feature === "js.object.create-collection" && use.selector === selector,
   always: [],
@@ -628,11 +626,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ];
     },
   },
-  // (#7933) The keyed collections, as the wrapper families: each constructor the IR reads, alone; its prototype and
-  // methods as pinned, with the prototype's `size` getter.
+  // (#7933) The keyed collections, (#8570) and the weak holders in their carrier, as the wrapper families: each
+  // constructor the IR reads, alone; its prototype and methods as pinned, with a sized prototype's `size` getter.
   {
     members: [
-      ...familyIntrinsics(KEYED_COLLECTIONS.map(({ name }) => name)),
+      ...familyIntrinsics(COLLECTION_CARRIED),
       ...SIZED_COLLECTIONS.map(({ name }) => collectionSizeGetterId(name)),
     ],
     contracts: new Set(["js.object.create-collection"]),

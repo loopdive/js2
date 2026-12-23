@@ -171,8 +171,8 @@ Thread CPU per call against the same function in V8 (Node 24.24.0, shared machin
   and gets wrong are refused now; 30 are wrong on both. An earlier rule, which typed every place a vector feeds, did refuse
   some; reviews found them.
 - Compile time: 600 reads in one loop body take 2.2 s of CPU time, 22 s on main. For long sums see below.
-- One sum of elements reaches the depth of the compiler's stack earlier: 600 terms compile and 800 do not, 1,000 compile on
-  main (2026-12-23).
+- One sum of elements reaches the depth of the compiler's stack earlier: `return a[0] + a[1] + …` compiles with 600 terms
+  and not with 800, which main still compiles; with 1,000 terms that shape is refused on both (2026-12-23).
 - Test262: the 220 sampled files on the IR path have the same verdicts as on main.
 - Two expectations changed. `tests/issue-8049-…` compared slot types of a function that main replaces by an abort body
   (`d -= arr[0]` with a dynamic element); it now compiles, and the test asserts that too.
@@ -204,3 +204,6 @@ CPU time to compile one sum of elements that a local takes (perf script of the r
 
 The order of the two questions in the emission schedule (`lower-generic.ts`) changes no output: both must hold for a value to
 be anchored.
+
+The review of these fixes by an agent with fresh context found no wrong result and no crash that main does not have, over
+1,284 generated and 647 directed programs. Its one finding is the limit of 800 terms above, which stays.
