@@ -1,7 +1,8 @@
 ---
 id: 8687
 title: "IR path: a proxy is iterated and read as an array-like by its traps"
-status: in-progress
+status: done
+completed: 2026-12-23
 sprint: current
 created: 2026-12-23
 updated: 2026-12-23
@@ -61,3 +62,16 @@ skips, for a plain iterator as well.
 - No test262 file that names `Proxy` and iterates is lost.
 - Quality: the read of `@@iterator` by trap is written once, in `iteratorMethodOf`; elsewhere a proxy is an object as
   a function is (`IS_OBJECT`); no read by name in the protocol that bypasses `getNamedOf`.
+
+## Result (2026-12-23)
+
+Gained: `for-of/iterator-as-proxy.js` and `for-of/iterator-next-result-type.js`.
+
+
+Measured with issues 8684, 8687 and 8690 together against a5d2dd89b0 (PR 8584), standalone, Prepared path:
+
+- The 805 proving programs give the same bytes.
+- 1,505 test262 files (`Promise`, `Proxy`, `Array/{from,of}`, `TypedArrayConstructors/{from,of}`, `ArrayBuffer/slice`,
+  `RegExp/Symbol.split`, `Map`, `Set`, `for-of` without its folders), one run per side: 1,039 → 1,046 pass. Four files are
+  gained by these issues, none is lost. The other differences are files at the time limit, 60 before and 54 after; the
+  three that passed only before pass on both sides when run alone.
