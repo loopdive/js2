@@ -56,8 +56,7 @@ import type { ModuleExports } from "./module-export-resolution.js";
  * go unseen. The dynamic home needs it too: each script's module-init stores the hoisted `undefined` into its own
  * globals, so a script that runs first would read the carrier's null. (#7715, #7685, #8569) The bindings of
  * a module that `initializesBeforeItsReaders` meet both rules (`ownsStartup`). A called eval source declares nothing;
- * a `Function` source declares only its function, under a synthesized name no other code
- * spells. Neither stores into an identifier (a text that does is no site, `literal-dynamic-code.ts`: the write walks
+ * a `Function` source declares only its function, under a synthesized name no other code spells. Neither stores into an identifier (a text that does is no site, `literal-dynamic-code.ts`: the write walks
  * see only the declaring file), so neither stores a hoisted `undefined`, owns a binding asked about here or writes
  * one. An eval source runs only from its site, after the startup source's prologue; a function source's body only
  * when the value its site makes is called. Their reads break no proof: the site names `eval` or `Function`, so its
