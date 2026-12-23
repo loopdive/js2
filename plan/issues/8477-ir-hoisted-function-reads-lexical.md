@@ -111,11 +111,14 @@ After the review of 9657aa738a (2026-12-23), four errors of this change and an o
   declaration before it. The entry step had made that a dynamic cell, and the function was refused. The entry binds
   only what an unannotated function names (`hasNoAnnotation`, the rule of the all-dynamic signature).
 - An annotated function that writes such a binding threw out of the compile. Closures, nested functions and calls now
-  pass and bind a capture in one place each (`captureArgument`, `bindCapture`); the program is refused, as on main.
+  pass and bind a capture in one place each (`captureArgument`, `bindCapture`); the function around it is
+  refused by name while it is lowered, and the rest of the program runs (a callable contract has no cell).
 - A program with such a binding and no closure at all was refused as a whole ("a mutable capture cell needs a closure
   root"). The refusal had no reason left: cell types are reserved on their own. It is gone. A program that takes nothing
   from the native runtime, not even a string, can still be refused, now with "nondefaultable reference widening …"
   (`function t() { if (false) { function g() { x; } } var x = 1; return x; } if (t() !== 1) throw 1;`).
+  **Lost against main:** the same program with `let x = 1`, where main never saw the dead function's name. Not called, the
+  whole program is refused; with `return x;` in `g`, `t` aborts for a dynamic value that flows into a number.
 - **Older, on main too:** a call of an annotated nested function looked its captures up by name where the call stands.
   `const a = x; function g(): number { return a; } { const a = 50; return g(); }` answered 50. The call passes the
   binding that the function captured.

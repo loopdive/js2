@@ -480,9 +480,18 @@ export function captureArgument(
     : { value: cap.outerValue, type };
 }
 
-/** The type in which a nested function receives `cap`. */
+/**
+ * The type in which a nested function receives `cap`. On the Prepared lane its parameters are a callable contract, which
+ * has no cell: the function that declares it is refused, and not the whole program.
+ */
 export function captureParameterType({ name, mutable, type }: NestedCapture, cx: CaptureCellContext): IrType {
-  return mutable ? { kind: "boxed", inner: requireCellInnerType(name, type, "body-shape-rejected", cx) } : type;
+  if (!mutable) return type;
+  if (onPreparedDynamicLane(cx.resolver))
+    demoteToLegacy(
+      "body-shape-rejected",
+      `ir/from-ast: an annotated nested function shares the written "${name}" (${cx.funcName})`,
+    );
+  return { kind: "boxed", inner: requireCellInnerType(name, type, "body-shape-rejected", cx) };
 }
 
 /** Bind `cap`, received as `value`, in the scope of the function that captures it. */

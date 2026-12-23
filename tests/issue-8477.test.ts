@@ -6,6 +6,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { entryLexicals } from "../src/ir/functions/entry-lexicals.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -235,6 +236,9 @@ runs(
 runs(
   "a call passes the captured binding, not one of the same name at the call: %s",
   "function f(x: number): number { const a: number = x; function g(): number { return a; } { const a: number = 50; if (a > 3) return g() + a; } return 0; } if (f(1) !== 51) throw 1;",
+  "function f(x: number): number { const a: number = x; function g(y: number): number { return a * y; } let r: number = 0; for (let i = 0; i < 3; i++) { const a: number = 100; r += g(i) + a; } return r; } if (f(2) !== 306) throw 1;",
+  "function f(a: number): number { function g(): number { return a; } let r: number = 0; { const a: number = 50; r = g() + a; } return r; } if (f(1) !== 51) throw 1;",
+  "function f(x: number): number { const e: number = x; function g(): number { return e; } let r: number = 0; try { throw 50; } catch (e) { r = g(); } return r; } if (f(1) !== 1) throw 1;",
 );
 
 runs(
@@ -244,12 +248,20 @@ runs(
   "function f(n) { if (n) { k; } let k = 1; return k; } if (f(0) !== 1) throw 1;",
 );
 
-it(
-  "an annotated function that writes a captured binding is refused, and does not throw out of the compile",
-  async () => {
-    const source =
-      "function f(): number { let k: number = 1; function inc(): number { k++; return k; } inc(); return k; } f();";
-    expect((await compileAfterRpc(source, { ...runnerOptions(), fileName: "test.ts" })).success).toBe(false);
+it.each([
+  "function f(): number { let k: number = 1; function inc(): number { k++; return k; } inc(); return k; }",
+  "function f(x: number): number { function g(): number { x++; return x; } let s: number = 0; { let x: number = 9; x++; s = g() + x; } return s; }",
+  "function f(x: number): number { let k: number = x; function h() { return k; } function g(): number { k = 5; return 1; } h(); g(); return 1; }",
+])(
+  "an annotated function that writes a captured binding refuses the function around it, not the program: %s",
+  async (source) => {
+    const options = { ...runnerOptions(), fileName: "test.ts" };
+    const result = await compileAfterRpc(`${source} if (1 + 1 !== 2) throw 1;`, options);
+    expect(result.success, result.errors.map(({ message }) => message).join()).toBe(true);
+    expect((requiredPreparedAbortBodies(result) ?? []).map(({ detail }) => detail)).toEqual([
+      expect.stringContaining("an annotated nested function shares the written"),
+    ]);
+    expect(() => instantiatePreparedArtifact(result).instance.exports.__module_init()).not.toThrow();
   },
   SLOW,
 );
