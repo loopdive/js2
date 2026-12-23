@@ -9,6 +9,7 @@
  * (#7354 M1, C3) Object.prototype's keys, and (#7561) the wrapper prototypes', are the realm catalog's
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/legacy/ir-bridge/selection/realm-keys.ts` re-exports them).
  */
+import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
 import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js";
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
@@ -18,7 +19,7 @@ import {
   isProvidedGlobalName,
 } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
-import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
+import { DATE_FIELD_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
 import {
   KEYED_COLLECTIONS,
   SIZED_COLLECTIONS,
@@ -56,7 +57,6 @@ import {
   SYMBOL_PROTOTYPE_METHODS,
   BIGINT_STATICS,
   SYMBOL_STATICS,
-  DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
@@ -518,15 +518,15 @@ export {
  * native methods (thisBigIntValue's, thisSymbolValue's).
  */
 export const FAMILY_PRIMITIVES = {
-  bigint: { constructor: "BigInt", prototype: BIGINT_PROTOTYPE_ID, methods: BIGINT_PROTOTYPE_METHODS },
-  symbol: { constructor: "Symbol", prototype: SYMBOL_PROTOTYPE_ID, methods: SYMBOL_PROTOTYPE_METHODS },
+  bigint: { prototype: BIGINT_PROTOTYPE_ID, methods: BIGINT_PROTOTYPE_METHODS },
+  symbol: { prototype: SYMBOL_PROTOTYPE_ID, methods: SYMBOL_PROTOTYPE_METHODS },
 } as const;
 export type FamilyPrimitive = keyof typeof FAMILY_PRIMITIVES;
 export const isFamilyPrimitive = (kind: string): kind is FamilyPrimitive => Object.hasOwn(FAMILY_PRIMITIVES, kind);
 
 /** The name of the prototype a primitive of `kind` reads through ("Number.prototype", "BigInt.prototype"). */
 export const primitivePrototypeName = (kind: string): string =>
-  `${isFamilyPrimitive(kind) ? FAMILY_PRIMITIVES[kind].constructor : WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype`;
+  `${OBJECT_OF_PRIMITIVE[kind as keyof typeof OBJECT_OF_PRIMITIVE]}.prototype`;
 
 /**
  * The catalog id of the method `name` of a primitive kind's family prototype the realm holds with the family
@@ -543,6 +543,12 @@ export const WRAPPER_OF_PRIMITIVE = {
   number: "Number",
   boolean: "Boolean",
 } as const satisfies Readonly<Record<string, NativeWrapperConstructor>>;
+/** (#8752) The constructor of the object ToObject makes of each primitive kind. */
+export const OBJECT_OF_PRIMITIVE = {
+  ...WRAPPER_OF_PRIMITIVE,
+  symbol: "Symbol",
+  bigint: "BigInt",
+} as const satisfies Readonly<Record<string, PrimitiveObjectConstructor>>;
 
 /** (#7354 P1, G1) The realm's selector of the built-in function object `id` (`js.object.intrinsic`). */
 export { realmIntrinsicSelector } from "../../runtime/contracts/native-realm-catalog.js";
@@ -696,6 +702,7 @@ export const PROTOTYPE_METHOD_IDS: ReadonlyMap<string, string> = new Map(
   ),
 );
 export const PROTOTYPE_METHOD_NAMES: ReadonlySet<string> = new Set(PROTOTYPE_METHOD_IDS.keys());
+type DateTimeValueMethod = Exclude<(typeof DATE_TIME_METHODS)[number], "valueOf">;
 /**
  * (#7557) The member names of the built-in functions a call through a value may answer, by the group of
  * `heldBuiltinRungs` that names its rungs from it, and (#7709) the realm plain objects' methods
@@ -709,7 +716,9 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   number: NUMBER_DECIMAL_FORMAT_METHODS,
   conversions: ["toString", "valueOf"],
   localeString: "toLocaleString",
-  dateTime: DATE_TIME_METHODS,
+  // (#8297) `valueOf` is answered with `toString` by the conversion methods (`conversionMethods`), which
+  // OrdinaryToPrimitive and a call share: a rung here would be a second answer.
+  dateTime: DATE_TIME_METHODS.filter((name): name is DateTimeValueMethod => name !== "valueOf"),
   dataView: DATA_VIEW_METHODS,
   arrayBufferIsView: ARRAY_BUFFER_IS_VIEW,
   errorIsError: ERROR_IS_ERROR,

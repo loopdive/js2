@@ -1336,6 +1336,7 @@ function materializePhysicalProgram(
       invocationPack,
       nativeSourceClosureCallableBindings(reservations, sourceClosures, record.nativeInvocation),
       exceptionTag,
+      realmInventory?.proxies,
     );
     const box = nativePack?.number?.booleanBoxes;
     const check = nativePack?.number?.dynamicValues?.toBoolean;

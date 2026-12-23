@@ -8,6 +8,7 @@
  * test that rules out every other kind proves the last one (`complement`), and a chain over all kinds may leave the
  * last kind untested (`KIND_ORDER`).
  */
+import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrFunction, IrInstr, IrType, IrValueId } from "../core/nodes.js";
@@ -27,7 +28,6 @@ import {
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
-import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import type { WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 
@@ -280,12 +280,11 @@ export interface ProgramObjects {
    */
   readonly readsDescriptors?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
-  readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
   /**
-   * (#7732, #7934) The family primitives whose prototype the program reads (`BigInt.prototype`, `Symbol.prototype`),
-   * the one way to obtain (and change) it.
+   * The constructors whose prototype the program can obtain (and change), by reading it or from an object ToObject
+   * makes of a primitive.
    */
-  readonly familyPrototypes: ReadonlySet<FamilyPrimitive>;
+  readonly wrappers: ReadonlySet<PrimitiveObjectConstructor>;
   /**
    * (#7693) Whether a value of the program may be a String object, whose index keys are virtual (#7350 B3c): it obtains
    * String's wrappers. Holding String.prototype (`wrappers.has("String")`) does not tell: (#7661) the String methods the
@@ -331,7 +330,7 @@ export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | 
  * ToObject does not box): a String object only where the program may hold String objects, since holding
  * String.prototype alone does not make one; any other wrapper where its prototype is held.
  */
-export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperConstructor | undefined): boolean =>
+export const canMakeWrapper = (objects: ProgramObjects, wrapper: PrimitiveObjectConstructor | undefined): boolean =>
   wrapper === undefined || (wrapper === "String" ? objects.mayHoldStringObjects : objects.wrappers.has(wrapper));
 
 /**
@@ -342,7 +341,8 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperCo
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
  * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
  * without `new` is the caller's named abort, or (#8347) may build an argument list from an array-like
- * (`argumentLists`), which the dispatcher's list loop reads through the caller.
+ * (`argumentLists`), which the dispatcher's list loop reads through the caller, or (#8602) names `Proxy`: the caller
+ * runs a proxy's [[Call]].
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
@@ -351,6 +351,7 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
   objects.realmFamilies.has("intl") ||
+  objects.realmFamilies.has("proxy") ||
   objects.argumentLists === true;
 
 /** Whether `families` hold iterator objects of any kind. */
@@ -409,8 +410,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   namesSymbol: false,
   globalObject: false,
   realmFamilies: new Set<RealmFamily>(),
-  wrappers: new Set<NativeWrapperConstructor>(),
-  familyPrototypes: new Set<FamilyPrimitive>(),
+  wrappers: new Set<PrimitiveObjectConstructor>(),
   mayHoldStringObjects: false,
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),

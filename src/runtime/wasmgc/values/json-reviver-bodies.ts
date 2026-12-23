@@ -274,8 +274,8 @@ export function buildJsonReviverBodies(b: ReviverBodies, text: number, stringTyp
     body: [
       get(0),
       get(1),
-      toAny,
-      { op: "ref.test", typeIdx: k.rootTypeIdx },
+      { op: "ref.is_null" },
+      { op: "i32.eqz" },
       call(text),
       toExtern,
       set(2),

@@ -50,7 +50,7 @@ export function rawJson(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, r
       refused,
       (r) => syntaxErrorAnswer(b, instr, "Invalid value for JSON.rawJSON", r),
       (r) => [
-        b.intrinsic(instr, "js.value.undefined", [], reviver),
+        { kind: "const", value: { kind: "null", ty: CARRIER }, result: reviver, resultType: CARRIER },
         realmCall("js.object.json-parse", [string, reviver], parsed),
         realmCall("js.object.create-raw-json", [string], r),
       ],
