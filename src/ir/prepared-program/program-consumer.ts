@@ -122,8 +122,7 @@ import {
 } from "../../wasm/physical/module-reservations.js";
 import { irGlobalBindingKey, irTypeBindingKey } from "../abi-bindings.js";
 import { verifyIrBackendLegality } from "../backend/legality.js";
-import { LinearEmitter } from "../backend/linear-emitter.js";
-import { WasmGcEmitter } from "../backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../backend/neutral-emitter.js";
 import { irCallableBindingKey } from "../callable-bindings.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../lower.js";
@@ -148,6 +147,7 @@ import {
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
 import { createEmptyModule, type Instr, type ValType, type WasmFunction } from "../types.js";
+import type { LoweredInstr, NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 
 // ---------------------------------------------------------------------------
 // Module-private authority
@@ -455,15 +455,15 @@ function emissionFailed(detail: string): never {
 }
 
 /** A defined global's initial value. (#7354 H) The dynamic carrier's null is overwritten before any read. */
-const DEFAULT_INITS: Partial<Record<ValType["kind"], Instr>> = {
+const DEFAULT_INITS: Partial<Record<ValType["kind"], NeutralInstr>> = {
   i32: { op: "i32.const", value: 0 },
   i64: { op: "i64.const", value: 0n },
   f32: { op: "f32.const", value: 0 },
   f64: { op: "f64.const", value: 0 },
-  externref: { op: "ref.null.extern" },
+  externref: { op: "value.null" },
 };
 
-function defaultInit(type: ValType): Instr[] {
+function defaultInit(type: ValType): NeutralInstr[] {
   const init = DEFAULT_INITS[type.kind];
   return init ? [init] : emissionFailed(`no default initializer for global type ${type.kind}`);
 }
@@ -775,13 +775,13 @@ function fillFormatterSupport(
       const instruction = uses[0]!.instruction;
       if (Object.hasOwn(instruction, "storage") || Object.hasOwn(instruction, "materializer") || value.length > 10000)
         emissionFailed("formatter inline literal exceeds its accepted construction contract");
-      return neutralToGc(buildInlineNativeStringLiteral(pack.strings.layout, value));
+      return buildInlineNativeStringLiteral(pack.strings.layout, value);
     },
   };
-  const lowered = lowerIrFunctionBody<Instr[], ValType>(
+  const lowered = lowerIrFunctionBody<LoweredInstr[], ValType>(
     body,
     supportResolver,
-    new WasmGcEmitter(supportResolver),
+    new NeutralEmitter(supportResolver),
     wasmValueTypeConverter("wasmgc", supportResolver, body.name),
   );
   const reserved = pack.functions["radix-body"];
