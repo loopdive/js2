@@ -70,26 +70,27 @@ Acceptance
 
 ## Result
 
-Measured 2026-12-22, 23:18 to 23:20Z, #8523 (4e03f418be) and this change on it, shared machine, load 6. Calls of a built-in
-through a value, median of 21 runs in milliseconds:
+Measured 2026-12-23, 07:26 to 07:28Z, on PR 8580 (d451903785, with main 0ed08579e9) and with this change on it. Shared machine,
+load 9 to 10. Calls of a built-in through a value, median of 21 runs in milliseconds:
 
-| Program | Round | #8523 | this change |
+| Program | Round | PR 8580 | this change |
 |---|---|---|---|
-| `Object.getOwnPropertyDescriptor`, 6 built-ins, 3 million calls | 1 | 596 | 556 |
-| | 2 | 656 | 565 |
-| `Object.defineProperty`, 6 built-ins, 3 million calls | 1 | 638 | 554 |
-| | 2 | 682 | 577 |
-| `Array.isArray`, 40 built-ins, 1 million calls | 1 | 482 | 285 |
-| | 2 | 495 | 295 |
+| `Array.isArray`, 8 built-ins, 3 million calls | 1 | 198 | 109 |
+| | 2 | 257 | 157 |
+| `f.call("abcd", 1)` with `f = String.prototype.slice`, 8 built-ins, 3 million calls | 1 | 798 | 682 |
+| | 2 | 704 | 623 |
+| `Array.isArray`, 40 built-ins, 1 million calls | 1 | 598 | 303 |
+| | 2 | 387 | 227 |
 
-- The gain is 7 to 15 % with 6 built-ins and 40 % with 40. The hand-patched module was faster because it compared in line;
-  the compiler calls one shared comparison, which also tests that the left side is an object.
-- `__realm_builtin_caller` and every other function: no general `===` with a built-in on the right is left (11 of 17 calls in
-  the first two programs, 470 of 2,619 in the third).
-- **Compile time does not change.** CPU of 3 fresh processes each, 23:33 to 23:40Z: the program with 40 built-ins 19.0, 19.0,
-  18.0 s and 18.2, 18.9, 18.8 s; `Object/defineProperty/15.2.3.6-4-100.js` 7.2, 7.0, 6.9 s and 6.6, 6.8, 7.1 s.
-- **Size:** 64 to 66 bytes more in five test262 files, 11 bytes in the first two programs, 518 bytes (0.06 %) in the third: one
+- The gain is 39 to 49 % for `Array.isArray` and 12 to 15 % for `slice`, which does more itself.
+- No general `===` with a built-in on the right is left in these programs: 12 of 16 calls go in the first two, 567 of 2,742 in the
+  third. They call one shared comparison of references.
+- **Compile time does not change.** CPU of 3 fresh processes each on 2026-12-22, on #8523 at 4e03f418be: the program with 40
+  built-ins 19.0, 19.0, 18.0 s and 18.2, 18.9, 18.8 s; `Object/defineProperty/15.2.3.6-4-100.js` 7.2, 7.0, 6.9 s and 6.6, 6.8, 7.1 s.
+- **Size:** 64 to 66 bytes more in five test262 files, 12 bytes in the first two programs, 615 bytes (0.07 %) in the third: one
   shared comparison, and one byte more per call of it.
 - Byte-identical: typed code (`standalone` and Prepared), untyped code for the JS host, a Prepared program without a built-in.
 - **The limit:** the pass runs only in a program that reads a property of an untyped value. `var f = Array.isArray; f(1)` alone
   is byte-identical and keeps the general `===`.
+- **Not with the option `exceptionKindExport`,** which the test262 runner sets: since PR 8319 it switches the whole step off that
+  this pass belongs to. That is repaired in an issue of its own. The numbers above are without the option, as users compile.
