@@ -1,0 +1,89 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// Which object a member read of the source reaches its member on, as far as the checker's types prove it: the answers
+// `programObjects` holds the realm's prototypes by. Nothing checks JavaScript's values against those types, so an
+// answer that leaves a prototype out needs a receiver whose value has the type.
+
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { ts } from "../../ts-api.js";
+import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
+import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
+import { realmConstructorId } from "../program/builtin-prototype-keys.js";
+
+const isLibDeclaration = (declaration: ts.Declaration): boolean => declaration.getSourceFile().hasNoDefaultLib;
+
+/**
+ * (#8588) Whether `checker` resolves the member `name` names to a property only the program declares, none of the
+ * lib's: `programObjects`' `declaresMember`. An untyped receiver resolves no property, a string or a union with one
+ * resolves the lib's String member.
+ */
+export const declaresMemberOf =
+  (checker: ts.TypeChecker) =>
+  (name: ts.Node): boolean => {
+    const declarations = checker.getSymbolAtLocation(name)?.declarations ?? [];
+    return declarations.length > 0 && !declarations.some(isLibDeclaration);
+  };
+
+/**
+ * (#8600) Whether a read of the member `name` names may reach Object.prototype's: `programObjects`' `mayReadRoot`. It
+ * does not where the receiver's value has its checked type ({@link holdsItsType}) and that type always has another
+ * member of the name.
+ */
+export const mayReadRootOf =
+  (checker: ts.TypeChecker) =>
+  (name: ts.MemberName | ts.StringLiteralLike): boolean => {
+    const { expression } = name.parent as ts.PropertyAccessExpression | ts.ElementAccessExpression;
+    return !holdsItsType(checker, expression) || !hasOwnMember(checker, expression, name);
+  };
+
+/** Whether every value of `receiver`'s type has the member `name` names before Object.prototype. */
+function hasOwnMember(checker: ts.TypeChecker, receiver: ts.Expression, name: ts.Node): boolean {
+  // The lib's Error interfaces leave out Error.prototype.toString.
+  const type = checker.getTypeAtLocation(receiver).getSymbol();
+  if (name.getText() === "toString" && realmConstructorId(type?.name ?? "")?.family === "error")
+    return type!.declarations!.every(isLibDeclaration);
+  const member = checker.getSymbolAtLocation(name);
+  if (member?.declarations === undefined || (member.flags & ts.SymbolFlags.Optional) !== 0) return false;
+  // An assignment (`o.m = f`, `F.prototype.m = f`) declares a member too, and may not have run.
+  return member.declarations.every(({ parent }) =>
+    ts.isInterfaceDeclaration(parent)
+      ? parent.name.text !== "Object"
+      : ts.isClassLike(parent) || ts.isObjectLiteralExpression(parent),
+  );
+}
+
+/**
+ * Whether the value of `expression` has the type the checker gives it: it is made right here, a guard or an assignment
+ * narrowed an `any` to it, or its binding has a TypeScript annotation or holds nothing but such an initializer. A
+ * binding's inferred type is no proof: `var x = [1]; x = {};` and a call `f({})` of `function f(x = 1) {}` both run.
+ */
+function holdsItsType(checker: ts.TypeChecker, expression: ts.Expression): boolean {
+  const value = skipOuterExpressions(expression);
+  if (!ts.isIdentifier(value))
+    return ts.isLiteralExpression(value) || ts.isTemplateExpression(value) || MAKES_ITS_VALUE.has(value.kind);
+  const symbol = checker.getSymbolAtLocation(value);
+  const declaration = symbol?.valueDeclaration;
+  if (declaration === undefined) return false;
+  if (checker.getTypeOfSymbol(symbol!) === checker.getAnyType()) return true;
+  if (ts.isClassDeclaration(declaration)) return true;
+  if (!ts.isVariableDeclaration(declaration) && !ts.isParameter(declaration)) return false;
+  if (syntacticAnnotation(declaration) !== undefined) return true;
+  return (
+    ts.isVariableDeclaration(declaration) &&
+    ts.isIdentifier(declaration.name) &&
+    declaration.initializer !== undefined &&
+    holdsItsType(checker, declaration.initializer) &&
+    !preparedBindingRewritten(checker, declaration.name)
+  );
+}
+
+const MAKES_ITS_VALUE: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.ObjectLiteralExpression,
+  ts.SyntaxKind.ArrayLiteralExpression,
+  ts.SyntaxKind.NewExpression,
+  ts.SyntaxKind.FunctionExpression,
+  ts.SyntaxKind.ArrowFunction,
+  ts.SyntaxKind.ClassExpression,
+  ts.SyntaxKind.TrueKeyword,
+  ts.SyntaxKind.FalseKeyword,
+]);

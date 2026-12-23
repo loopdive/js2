@@ -12,7 +12,7 @@ import {
   type PhysicalDataSnapshot,
 } from "./data-snapshot.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../model/instructions.js";
-import type { NeutralInstr } from "../model/neutral-instructions.js";
+import type { LoweredInstr } from "../model/neutral-instructions.js";
 import type {
   TypeDef,
   FieldDef,
@@ -71,7 +71,7 @@ export interface PhysicalFunctionSignature {
 }
 export interface PhysicalFunctionDefinition {
   readonly locals: LocalDef[];
-  readonly body: Instr[] | NeutralInstr[];
+  readonly body: LoweredInstr[];
 }
 export type PhysicalModuleState = "reserving" | "filling" | "sealed" | "failed";
 
@@ -895,13 +895,8 @@ export class PhysicalModuleReservations {
   }
 
   /** A GC body without neutral operations stays the caller's own array. */
-  #stored(written: Instr[] | NeutralInstr[]): Instr[] {
+  #stored(written: LoweredInstr[]): Instr[] {
     return this.#keepsNeutral ? (written as Instr[]) : neutralToGc(written);
-  }
-
-  /** Neutral instructions as this ledger stores them, for a body that is put together before it is filled. */
-  stored(written: NeutralInstr[]): Instr[] {
-    return this.#check(() => this.#stored(written));
   }
 
   fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
@@ -944,7 +939,7 @@ export class PhysicalModuleReservations {
     }
   }
 
-  fillGlobal(token: GlobalReservation, written: Instr[] | NeutralInstr[]): void {
+  fillGlobal(token: GlobalReservation, written: LoweredInstr[]): void {
     this.#require("filling");
     this.#owned(token);
     if (token.kind !== "global") this.#fail("global fill requires a defined-global token");

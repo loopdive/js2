@@ -4,7 +4,7 @@
 // An object that declares the method itself needs none, and one without Object.prototype on its chain has none.
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { mayReadRootOf } from "../src/ir/dynamic/source-dynamic-contracts.js";
+import { mayReadRootOf } from "../src/ir/dynamic/source-member-owners.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { programObjects } from "../src/ir/objects/source-plain-objects.js";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -23,7 +23,14 @@ const holdsObject = (source: string): boolean => {
 
 describe("#8600 agrees with node", () => {
   it.each([
-    ["a presence test", `var o = {}; var out = "" + ("toString" in o) + ("valueOf" in o) + ("toLocaleString" in o);`],
+    ["a presence test of toString", `var out = "" + ("toString" in {});`],
+    ["a presence test of toLocaleString", `var out = "" + ("toLocaleString" in {});`],
+    [
+      "a presence test after the method is deleted",
+      `delete Object.prototype.toString; delete Object.prototype.toLocaleString; var P = Object.prototype;
+var out = "" + ("toString" in {}) + ("toString" in []) + ("toLocaleString" in {}) + Reflect.has({}, "toString") + ("valueOf" in {});
+delete P.valueOf; out += "valueOf" in {};`,
+    ],
     ["a presence test without Object.prototype", `var out = "" + ("toString" in Object.create(null));`],
     ["the type of the method", `var out = typeof ({}).toString;`],
     ["a call of each method", `var o = { x: 1 }; var out = o.toString() + o.toLocaleString() + (o.valueOf() === o);`],
@@ -35,8 +42,29 @@ var a = { x: 1 }; var out = "" + (read(a) === read({})) + a["toString"]();
 a.toString = 5; out += a.toString;`,
     ],
     [
+      "an own method that only some of the values have",
+      `var a = Math.max(1, 2) > 1 ? {} : { toString() { return "q"; } }, b = [{ toString() { return "t"; } }, { a: 1 }], c = {};
+if (c.zz) c.toString = function () { return "n"; };
+var out = a.toString() + c.toString(); for (var i = 0; i < 2; i++) out += b[i].toString();`,
+    ],
+    [
+      "a value of another type than the binding's first",
+      `var a = [1]; a = { b: 1 }; var b = { toString() { return "b"; } }; b = {};
+function P() {} P.prototype.toString = function () { return "p"; }; P.prototype = {};
+function f(x = 5) { return x.toString(); } var out = a.toString() + b.toString() + new P().toString() + f({});`,
+    ],
+    [
+      "a name narrowed to a Symbol and then changed",
+      `var m = Symbol("s"), out = ""; function change() { m = { a: 1 }; }
+if (typeof m === "symbol") { change(); out = m.toString(); }`,
+    ],
+    [
+      "the method taken by a pattern",
+      `var { toString: a } = {}, b; ({ valueOf: b } = {}); var out = typeof a + typeof b;`,
+    ],
+    [
       "a method deleted from in front of it",
-      `var o = { toString() { return "z"; } }; delete o.toString; delete Number.prototype.toString;
+      `var o = { toString() { return "z"; } }; delete (o.toString); delete Number.prototype.toString;
 var out = o.toString() + new Number(1).toString();`,
     ],
   ])("%s", (_name, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
@@ -51,25 +79,24 @@ it.each([
   ["an untyped receiver", "export const f = (m: any) => m.toString();", true],
   ["a deleted own method", "export const o: any = { toString() {} }; delete o.toString;", true],
   ["a write", "export const o: any = {}; o.toString = 5;", false],
+  ["a write by a pattern", "export const o: any = {}; [o.toString] = [5];", false],
+  ["a compound write", "export const o: any = {}; o.toString += 5;", true],
+  ["an optional own method", "export const o: { toString?(): string } = {}; export const v = o.toString;", true],
+  ["a class's own method", 'class A { toString() { return "A"; } } export const v = new A().toString();', false],
+  ["an error's method", 'export const e = new TypeError("a"); export const v = e.toString();', false],
+  ["an error's other method", 'export const v = new Error("a").valueOf();', true],
 ])("holds Object.prototype for %s: %s", (_name, source, held) => expect(holdsObject(source)).toBe(held), SLOW);
 
-// The checker's answer only decides what the program holds. Where a value is not what its type says, the read finds no
-// Object.prototype and must end by name: an answer of `undefined` would be wrong.
-const CHANGED = "function change() { m = { a: 1 }; } if (typeof m === 'symbol') { change();";
-it.each([
-  ["a call on a narrowed name", `var m = Symbol("s"), out = ""; ${CHANGED} out = m.toString(); }`],
-  ["a call on a narrowed parameter", `function f(m) { ${CHANGED} return m.toString(); } } var out = f(Symbol("s"));`],
-  [
-    "a read of a narrowed parameter",
-    `function f(m) { ${CHANGED} return m.toString; } } var out = "" + f(Symbol("s"));`,
-  ],
-])(
-  "ends by name for %s",
-  (_name, body) =>
+// The checker's answer only decides what the program holds. Where a guard narrowed a parameter that a call changes after
+// it, the method's call must end by name: any answer but node's would be wrong.
+it(
+  "ends by name for a call on a narrowed parameter",
+  () =>
     abortsAtRunTime(
-      body,
+      `function f(m) { function change() { m = { a: 1 }; } if (typeof m === "symbol") { change(); return m.toString(); } }
+var out = f(Symbol("s"));`,
       runnerOptions(),
-      "member read 'toString' of an object without it: Object.prototype's own, which the realm lacks",
+      "call through a value of a built-in the realm cannot call",
       freshRealmOut,
     ),
   SLOW,

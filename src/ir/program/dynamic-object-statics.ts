@@ -15,14 +15,15 @@ import type { IterationSlots } from "./dynamic-iterator-record.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { heldObjectOf, toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
+import { ownPropertyDescriptors } from "./own-key-loop.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
 import {
+  V8_ERROR_KEYS,
   WRAPPER_OF_PRIMITIVE,
   isRealmCatalogKey,
   nativeObjectStatic,
   objectStaticId,
-  objectPrototypeConversion,
 } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
@@ -321,19 +322,16 @@ function ordinaryHasProperty(
   known: string | undefined,
   result: IrValueId,
 ): IrInstr[] {
-  const resolved =
-    known !== undefined && objectPrototypeConversion(known) !== undefined && holdsFamily(b.program, "object");
-  const safeMiss = known !== undefined && !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family));
+  const safeMiss =
+    known !== undefined &&
+    !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
+    !(b.memberAccess.errors && V8_ERROR_KEYS.has(known));
   const [key, found] = [b.fresh(), b.fresh()];
   const query = [
     ...toPropertyKey(b, instr, operand, key, known),
-    realmCall(
-      resolved ? "js.object.has-resolved" : "js.object.has",
-      [receiver, key],
-      resolved || safeMiss ? result : found,
-    ),
+    realmCall("js.object.has", [receiver, key], safeMiss ? result : found),
   ];
-  if (resolved || safeMiss) return query;
+  if (safeMiss) return query;
   const refuse: Arm = (s) => {
     const unread = b.fresh();
     return [
@@ -342,20 +340,10 @@ function ordinaryHasProperty(
     ];
   };
   const absent: Arm = (s) => [booleanConst(false, s)];
-  const named: Arm = (s) => {
-    // The ordinary walk must end at null or the known root, without a projected property on the path.
-    const complete = b.fresh();
-    // Also rule out omitted implementation-defined Error properties.
-    const check: Arm = (r) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, refuse, r, BOOLEAN);
-    return [
-      realmCall("js.object.computed-known", [receiver, key], complete),
-      b.branch(complete, check, refuse, s, BOOLEAN),
-    ];
-  };
+  // A miss is certain unless a member the realm left out would answer the key, as for a read of it.
+  const named: Arm = (s) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, refuse, s, BOOLEAN);
   const miss: Arm = (s) => {
-    // (#8547) A program that copies built-ins asks `"get" in descriptor`: the walk tells there, as for a computed key.
-    if (known !== undefined) return b.program.objects.listsOwnKeys ? named(s) : refuse(s);
-    if (!b.admitted.includes("symbol")) return named(s);
+    if (known !== undefined || !b.admitted.includes("symbol")) return named(s);
     // ToPropertyKey has run exactly once. A symbol miss can still hide a well-known protocol property.
     const string = b.fresh();
     const symbol: Arm = (r) =>
@@ -727,6 +715,14 @@ function ordinaryObjectStatic(
           const length = b.fresh();
           return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
         },
+        result,
+      );
+    case "getOwnPropertyDescriptors":
+      return byConverted(
+        first,
+        (object) => (r) => ownPropertyDescriptors(b, instr, object, r),
+        (kind, r) =>
+          nullish(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : [realmCall("js.object.create-default", [], r)],
         result,
       );
     case "getPrototypeOf":

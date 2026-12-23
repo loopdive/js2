@@ -42,19 +42,20 @@ Measured on main `dfa39cd247`, 2026-12-23. `Object.prototype` was held only wher
 (`valueOfPresenceTest`). So a read of `toString` found no object to answer from and ended by name.
 
 **Structure.** One question decides it: is the name a conversion method of Object.prototype (`objectPrototypeConversion`: `toString`, `valueOf`,
-`toLocaleString`)? The four places that spelled `"valueOf"` ask it instead.
+`toLocaleString`)?
 
-- `src/ir/objects/source-plain-objects.ts`: a member read of such a name, or an `in` test of one, holds the `object` family. A plain write does not; a
-  `delete` of the name does, since it uncovers the method (`delete Number.prototype.toString`).
-- `src/ir/dynamic/source-dynamic-contracts.ts`: `mayReadRootOf`, beside `declaresMemberOf` and over the same symbol query. The read counts only where
-  the checker resolves the name to the lib's `Object`, or to nothing. So a Symbol's or an array's own `toString` and one the program declares hold nothing.
-  Without this rule 100 of 118 control programs grew by 5.4 KB (median), because `assert.js` calls `message.toString()` behind `typeof message === "symbol"`.
-  A type can be wrong at run time. The rule only decides what the program holds, so such a read ends by name and never answers `undefined`.
-- `src/ir/program/dynamic-object-statics.ts`: `in` with such a constant key walks the held prototype.
-- `src/ir/program/native-realm-requirements.ts` and `native-object-access-requirements.ts`: the held method is the one the key names, and the key
-  must stay the same between the program and its projection.
+- `src/ir/objects/source-plain-objects.ts`: a member read of such a name (`readsConversion`), or an `in` test of one, holds the `object` family. A write
+  that reads no old value does not (`isStoreOnlyTarget`); a `delete` of the name does, since it uncovers the method.
+- `src/ir/dynamic/source-member-owners.ts` (new, with `declaresMemberOf` out of the long contracts file): `mayReadRootOf`. A read may reach the root unless
+  two things are proved: the receiver's value has its checked type (`holdsItsType`), and that type always has another member of the name
+  (`hasOwnMember`). Nothing checks JavaScript's values against the inferred types, so a binding that is written twice, a default parameter and a call's
+  result prove nothing, and an optional or merely assigned member (`if (c) o.toString = f`) does not count as always there. Without any such rule
+  100 of 118 control programs grew by 5.4 KB (median), because `assert.js` calls `message.toString()` behind `typeof message === "symbol"`.
+- `src/ir/program/dynamic-object-statics.ts`: `in` asks `js.object.has` and then main's proof of absence (#8574) for these keys too. The separate contract
+  `js.object.has-resolved`, which trapped without a name after `delete Object.prototype.valueOf`, is removed with its body and its key check.
+- `src/ir/program/native-realm-requirements.ts`: the held method is the one the key of the presence test names.
 
-**Code quality:** no second list of names, no arm per name; the four edits replace a literal by the shared predicate.
+**Code quality:** no second list of names, no arm per name, one contract for HasProperty.
 
 ## Acceptance criteria
 
@@ -64,16 +65,13 @@ Measured on main `dfa39cd247`, 2026-12-23. `Object.prototype` was held only wher
 
 ## Results
 
-All on 2026-12-23, main `dfa39cd247` against the same with this change.
-
-- **test262:** of the 77 files that ended at one of these reads or tests, 10 pass now. The others test the presence of another key, but for one that needs an `eval` plan.
-- **Bytes:** 117 of 118 control programs are the same; `Error/prototype/toString/15.11.4.4-6-1.js`, which reads the method, grows from 106,513 to 112,049.
-  `print(({}).toString())` grows from 46,928 to 50,086 bytes: ten more functions with their types, globals and names, once per program, and about 127 bytes
-  for each further call. A literal's own method, own property, a method assigned to it and a class's method: same bytes as main.
+@@RESULTS@@
 
 ## Limits
 
-- Where a value is not what its type says (a name narrowed to a Symbol and then changed by a call), the read still ends by name.
+- A key known only at run time ends by name: `const k = "toString"; ({})[k]()`, and an own method uncovered by `delete o[k]` or `Reflect.deleteProperty`.
+- Where a guard narrowed a parameter and a call changes it after the guard, the call of the method ends by name.
+- `"toString" in f` for a function `f` ends by name once Object.prototype's is deleted: Function.prototype's own is not held.
 - `x.toString()` where `x` is a number, a string or a boolean at run time ends by name as before, unless the program holds the wrapper's prototype.
-  PR 8358 leaves that out as well; it is #8745.
+  PR 8358 leaves that out as well; it is #8745, whose file comes with its own PR.
 - `x.toString()` of a function is PR 8395's.

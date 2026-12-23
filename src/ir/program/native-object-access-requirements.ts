@@ -15,10 +15,10 @@ import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import {
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
+  type NativeStringValueBuffer,
   type NativeStringValueDemands,
   type NativeStringValueOwnerIndex,
 } from "./native-string-value-demands.js";
-import { objectPrototypeConversion } from "./builtin-prototype-keys.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
@@ -184,10 +184,13 @@ function operationRows(
       return [];
     const declaration = irOrdinaryObjectCallableDeclaration(row.instruction.target);
     if (!declaration) return [];
-    const { root, path } = buffer;
-    const region = { root: root.kind === "async-runtime" ? { ...root, kind: "async-plan" } : root, path };
-    return [{ occurrence, call: row.instruction, feature: declaration.feature, region }];
+    return [{ occurrence, call: row.instruction, feature: declaration.feature, buffer }];
   });
+}
+
+/** Where a buffer's operations are, with an async runtime body named as the plan it projects. */
+function bufferRegion({ root, path }: NativeStringValueBuffer) {
+  return { root: root.kind === "async-runtime" ? { ...root, kind: "async-plan" } : root, path };
 }
 
 function pairOperations(
@@ -198,10 +201,19 @@ function pairOperations(
   projectedDefs: ReadonlyMap<IrValueId, Definition>,
 ): readonly (readonly [number, number])[] {
   if (semantic.length !== projected.length) fail("semantic/projection property operation population differs");
+  const compared = new Map<NativeStringValueBuffer, NativeStringValueBuffer>();
   return projected.map((row, index) => {
     const original = semantic[index]!;
     if (row.feature !== original.feature) fail("semantic/projection property operation order differs");
-    same(row.region, original.region, "property operation region changed across projection");
+    // All operations of a buffer share its region, so only a new pair of buffers needs the comparison.
+    if (compared.get(row.buffer) !== original.buffer) {
+      same(
+        bufferRegion(row.buffer),
+        bufferRegion(original.buffer),
+        "property operation region changed across projection",
+      );
+      compared.set(row.buffer, original.buffer);
+    }
     same(row.call.target.binding, original.call.target.binding, "property binding changed across projection");
     same(row.call.site, original.call.site, "property source site changed across projection");
     if (row.feature === "js.object.bind-argument") {
@@ -220,17 +232,6 @@ function pairOperations(
         indexKey(row.call, projectedDefs),
         "parameter map position changed across projection",
       );
-    }
-    if (row.feature === "js.object.has-resolved") {
-      const conversion = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>) => {
-        const key = nativeValueOriginal(call.args[1]!, definitions, () =>
-          fail("cyclic resolved presence key"),
-        )?.instruction;
-        return key?.kind === "string.const" ? objectPrototypeConversion(key.value) : undefined;
-      };
-      const key =
-        conversion(original.call, semanticDefs) ?? fail("resolved HasProperty needs a conversion method's key");
-      same(key, conversion(row.call, projectedDefs), "resolved HasProperty key changed across projection");
     }
     if (row.feature === SHARED_RECORD_INITIALIZER || row.feature === DISTINCT_RECORD_INITIALIZER) {
       same(
