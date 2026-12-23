@@ -31,3 +31,7 @@ Found by the PR #7049 (#7223) round-2 review; all the same on main and head:
 2. Fix BigInt in the shared `+` path (`emitAnyAddFromExternTemps`), the wasi
    ToPrimitive gaps, and the module-slot write-back.
 3. Tests against node.
+
+## One more program (measured on main bec22e0842, 2026-12-22)
+
+`let n = 5; n -= [2n][0];` throws no TypeError on the ordinary and the legacy path. Prepared refuses the program.

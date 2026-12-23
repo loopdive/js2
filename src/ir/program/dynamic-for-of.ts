@@ -86,13 +86,8 @@ export function getIterator(
   result: IrValueId,
 ): IrInstr[] {
   const notIterable: Arm = (r) => typeErrorAnswer(b, instr, "object is not iterable", r);
-  return byIterableKind(
-    b,
-    instr,
-    value,
-    what,
-    (kind) => iteratorMethodOf(b, instr, value, kind, what, iterated, notIterable),
-    true,
+  return byIterableKind(b, instr, value, what, (kind) =>
+    iteratorMethodOf(b, instr, value, kind, what, iterated, notIterable),
   )(result);
 }
 
@@ -107,17 +102,12 @@ export function byIterableKind(
   value: IrValueId,
   what: string,
   iterate: (kind: CarrierKind) => Arm,
-  requireIterator = false,
 ): Arm {
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (kind === "undefined" || kind === "null") return typeErrorAnswer(b, instr, `${kind} is not iterable`, r);
-    // Array.from also needs ToObject for its array-like fallback. Only a
-    // required iterator can take the primitive lookup without that fallback.
-    const iterates =
-      kind === "string"
-        ? holdsFamily(b.program, "stringIterator")
-        : requireIterator || isOrdinaryObject(kind) || kind === "function";
-    return iterates ? iterate(kind)(r) : b.abort(instr, `${what} over ${article(kind)}`, r);
+    return kind !== "string" || holdsFamily(b.program, "stringIterator")
+      ? iterate(kind)(r)
+      : b.abort(instr, `${what} over ${article(kind)}`, r);
   };
   return (r) => b.kindChain(instr, value, r, arm, b.kinds.kindsOf(value), CARRIER);
 }
