@@ -20117,6 +20117,14 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/arrays/prepared-tagged-template.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8217",
+      "nextBoundary": "Move template site admission to the frontend and retain frozen template object construction in IR lowering."
+    },
+    {
       "path": "src/ir/arrays/prepared-array-literal.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
