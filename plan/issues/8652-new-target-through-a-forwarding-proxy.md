@@ -64,6 +64,10 @@ reads a caught value.
 Again on 2026-12-23, on PR 8584 at 4d90e220ee: the 39 files give 24 and 26 as above. Of 247 files, every third of the same
 directories, 184 run to the end before and 185 after; no other outcome changes.
 
+What stops now and ran before: a Proxy of a **bound** built-in, `new (new Proxy(Array.bind(null, 7), {}))(8)`. The built-in was
+called as a function, which gave the right result only by luck (`Array`, `Error`, `Boolean`) and a wrong one for `Object`, and
+ignored another `new.target`. `new` on the bound built-in without a Proxy stops as well.
+
 What stays as before:
 
 - `super(…)` in a program that reads `new.target` is refused (issue 8167).
