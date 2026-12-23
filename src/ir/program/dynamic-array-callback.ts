@@ -17,7 +17,6 @@ import {
   VALUE,
   writeSlot,
 } from "./dynamic-index-loop.js";
-import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";

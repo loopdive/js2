@@ -12,7 +12,6 @@ import {
 } from "./dynamic-array-like.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall } from "./dynamic-realm-calls.js";
 import { F64, numberConst } from "./dynamic-value-types.js";
 
 const METHOD = "pop";

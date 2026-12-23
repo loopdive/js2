@@ -108,6 +108,20 @@ function indexOfKey(b: Pick<ChainBuilders, "fresh" | "anyKind">, instr: IrInstr,
   return { unit, missing, instrs };
 }
 
+/** The write under the constant index key `key` to the string `recv`: `readOnly` where it owns the index, else `absent`. */
+export function stringIndexWrite(
+  b: MemberAccessBuilders,
+  instr: IrInstr,
+  recv: IrValueId,
+  key: IrValueId,
+  readOnly: Arm,
+  absent: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const { missing, instrs } = indexOfKey(b, instr, recv, key);
+  return [...instrs, b.branch(missing, absent, readOnly, result, b.carrier)];
+}
+
 /** Whether `object` is a String object that owns the index the property key `key` names, into the Boolean `result`. */
 export function stringObjectOwnsIndex(
   b: ChainBuilders,

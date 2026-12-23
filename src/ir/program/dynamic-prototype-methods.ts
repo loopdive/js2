@@ -3,14 +3,26 @@ import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/re
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
+import {
+  EAGER_ITERATOR_HELPERS,
+  HELPER_OBJECT_KINDS,
+  ITERATOR_GETTER_IDS,
+  type HelperObjectKind,
+} from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { weakHolderMethod } from "./dynamic-weak-holders.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
+import { iteratorConcat } from "./dynamic-iterator-concat.js";
+import { HELPER_METHODS } from "./dynamic-lazy-iterators.js";
+import { iteratorHelper } from "./dynamic-iterator-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
+import { REVOKER_ID } from "../../shared/contracts/proxy.js";
+import { revocable, revokeProxy } from "./dynamic-proxy-revocable.js";
 import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
+import { ASYNC_GENERATOR_ALGORITHMS, asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
 import { dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
@@ -40,6 +52,8 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  LAZY_ITERATOR_METHODS,
+  lazyIteratorMethodId,
   HAS_INSTANCE_ID,
   STRING_ITERATOR_ID,
   BIGINT_ID,
@@ -51,6 +65,7 @@ import {
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
   NATIVE_GETTER_IDS,
+  ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_METHODS,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
@@ -116,10 +131,12 @@ import {
   holdsFamily,
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
+  reachesIteratorPrototype,
   holdsRegExpExec,
   namesUnheldSymbol,
   readsSymbolKey,
   type LegalizationProgram,
+  type ProgramObjects,
 } from "./dynamic-value-kinds.js";
 import { objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
@@ -205,6 +222,25 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ),
 ]);
 
+/** The methods of %Iterator% making an iterator over others. */
+const LAZY_ITERATOR_STATICS = { concat: iteratorConcat } as const satisfies Record<HelperObjectKind, Algorithm>;
+
+/**
+ * (#8361) The rungs of the methods making an iterator over others that the source may reach, and of the methods of what
+ * they make. They have no name, so only the realm's caller holds their bodies: `concat` is most often an Array's or a
+ * String's, whose sites would each hold one.
+ */
+function lazyIteratorRungs({ lazyIteratorNames, methodValues }: ProgramObjects): BuiltinRung[] {
+  return [
+    ...HELPER_OBJECT_KINDS.filter((name) => lazyIteratorNames.has(name) || methodValues.has(name)).map((name) =>
+      identityRung(realmMethodId("Iterator", name), LAZY_ITERATOR_STATICS[name], {}),
+    ),
+    ...LAZY_ITERATOR_METHODS.map((method) =>
+      identityRung(lazyIteratorMethodId("helper", method), HELPER_METHODS[method], {}),
+    ),
+  ];
+}
+
 /** RegExp.prototype's methods under a well-known symbol, by the symbol. */
 const REGEXP_SYMBOL_ALGORITHMS: Readonly<Record<RegExpSymbolMethod["name"], Algorithm>> = {
   split: regexpSymbolSplit,
@@ -239,7 +275,10 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
 
 /** (#8157) One rung for every native getter of the program's families: one membership test, one call. */
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
-  const ids = NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held);
+  const ids = [
+    ...NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held),
+    ...(reachesIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
+  ];
   // A descriptor can expose any held @@species getter. TypedArray is reached
   // through the concrete constructors, not through a global of its own.
   if (holdsFamily(program, "symbol")) {
@@ -518,7 +557,31 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           }),
         )
       : []),
+    // (#8386) %AsyncGeneratorPrototype%'s methods, the @@asyncIterator it inherits, which answers its `this`, and the
+    // drivers of a generator's queue.
+    ...(holdsFamily(program, "asyncGenerator")
+      ? [
+          ...GENERATOR_METHODS.map((name) =>
+            identityRung(
+              realmMethodId("AsyncGeneratorPrototype", name),
+              (b, call, r) => asyncGeneratorMethod(b, name, call, r),
+              { name },
+            ),
+          ),
+          identityRung(ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {}),
+          ...ASYNC_GENERATOR_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {})),
+        ]
+      : []),
     ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
+    ...(holdsFamily(program, "lazyIterator") ? lazyIteratorRungs(objects) : []),
+    // (#8358) %IteratorPrototype%'s helpers.
+    ...(reachesIteratorPrototype(program)
+      ? EAGER_ITERATOR_HELPERS.map((name) =>
+          identityRung(realmMethodId("IteratorPrototype", name), (b, call, r) => iteratorHelper(b, name, call, r), {
+            name,
+          }),
+        )
+      : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]
@@ -531,6 +594,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     // (#8157) The native getters, held as values through a property descriptor's `get`.
     ...(objects.readsDescriptors ? nativeGetterRungs(program) : []),
+    ...(holdsFamily(program, "proxy")
+      ? [
+          identityRung(realmMethodId("Proxy", "revocable"), revocable, { name: "revocable", thisless: true }),
+          identityRung(REVOKER_ID, revokeProxy, {}),
+        ]
+      : []),
     // (#8071) `then` and `catch`, and the resolving functions' built-ins, which only the realm's caller reaches.
     ...(holdsFamily(program, "promise")
       ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))

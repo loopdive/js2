@@ -24,7 +24,11 @@ import {
   type RealmArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
 import type { PartialOwnKeyReceiver } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
-import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
+import {
+  heldPrototype,
+  nativeBuiltinFunctionOperands,
+  type NativeBuiltinFunctionReservations,
+} from "./native-builtin-functions.js";
 import type { NativeValueReservations } from "./native-values.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import {
@@ -114,14 +118,6 @@ export const nativeRealmArrayInventory = (arrays: NativeRealmArrays): readonly F
   arrays.define,
 ];
 
-export function nativeArrayPrototypeGlobal(
-  objects: ReturnType<typeof nativeBuiltinFunctionOperands>["objects"],
-): number {
-  const prototype = objects.find(({ id }) => id === "%Array.prototype%");
-  if (!prototype) throw new Error("native realm arrays: the realm holds no %Array.prototype%");
-  return prototype.global;
-}
-
 export function fillNativeRealmArrays(
   tx: PhysicalModuleReservations,
   arrays: NativeRealmArrays,
@@ -143,7 +139,7 @@ export function fillNativeRealmArrays(
     entryTypeIdx: d.entryTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
-    readPrototype: readBuiltinRealmGlobal(d, nativeArrayPrototypeGlobal(d.objects)),
+    readPrototype: readBuiltinRealmGlobal(d, heldPrototype(d.objects, "%Array.prototype%")),
     createWithPrototype: d.createWithPrototype,
     findOwn: d.findOrdinary,
     deleteOwn: kernel.functions.deleteOwn.handle,

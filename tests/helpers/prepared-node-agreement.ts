@@ -51,6 +51,22 @@ export const runnerOptions = (): Test262CompileOptions => ({
 const errors = (result: { errors: readonly { message: string; severity?: string }[] }) =>
   result.errors.filter((error) => error.severity !== "warning").map((error) => error.message);
 
+/**
+ * (#8016) Compile `source` as the standalone lane compiles a typed module (the host calls `__module_init`, then the
+ * program's exports); it must compile without errors.
+ */
+export async function compileDeferredModule(source: string, extra: Partial<Test262CompileOptions> = {}) {
+  const result = await compileAfterRpc(source, {
+    ...preparedOptions(),
+    fileName: "test.ts",
+    skipSemanticDiagnostics: true,
+    deferTopLevelInit: true,
+    ...extra,
+  });
+  expect(errors(result)).toEqual([]);
+  return result;
+}
+
 /** Compile `source` through the strict Prepared entry; it must compile and validate. */
 async function compilePrepared(source: string, options: Test262CompileOptions): Promise<CompileResult> {
   for (const spy of [

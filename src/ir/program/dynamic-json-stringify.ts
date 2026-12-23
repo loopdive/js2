@@ -393,27 +393,16 @@ export function sharedJsonSerialize(b: ObjectStaticBuilders, instr: Call): IrIns
 }
 
 /**
- * One-argument `JSON.stringify(v)` (`dyn.json_stringify`) into its string result. The operation answers a string, so
- * a value without a representation (`undefined`) is the run-time abort. The serializer converts objects, so a program
- * that names `Symbol` without holding the realm's refuses here, in the calling function: no function owns a refusal of
- * the shared helper's body.
+ * One-argument `JSON.stringify(v)` (`dyn.json_stringify`): its string, or `undefined`. The serializer converts objects, so
+ * a program that names `Symbol` without holding the realm's refuses here, in the calling function: no function owns a
+ * refusal of the shared helper's body.
  */
 export function dynamicJsonStringify(
   b: ObjectStaticBuilders,
   instr: Extract<IrInstr, { kind: "dyn.json_stringify" }>,
 ): IrInstr[] {
   if (namesUnheldSymbol(b.program.objects)) gap(`${METHOD} in a program that names 'Symbol'`);
+  b.kinds.learn(instr.result!, SERIALIZED);
   const { key, stack, instrs } = root(b);
-  const str = serialized(b, instr, instr.value, key, { stack });
-  return [
-    ...instrs,
-    ...str.instrs,
-    b.branch(
-      str.missing,
-      (r) => b.abortText(instr, `${METHOD} of a value without a JSON representation`, r),
-      (r) => [b.intrinsic(instr, "js.value.as_string", [str.text], r)],
-      instr.result!,
-      STRING,
-    ),
-  ];
+  return [...instrs, serialize(instr, instr.value, key, { stack }, instr.result!)];
 }

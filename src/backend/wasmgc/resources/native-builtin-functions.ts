@@ -94,8 +94,8 @@ import {
   NATIVE_WRAPPER_CONSTRUCTORS,
   initialObjectStringKeys,
   listsEveryOwnKey,
-  provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
+import { lacksOwnKey } from "../../../runtime/contracts/realm-own-misses.js";
 import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/realm-error-family.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -796,7 +796,7 @@ function operands(
       if (!row.identityOnly) return [];
       // The bag lookup has already missed. A seeded key can be absent after
       // deletion even if other properties on this singleton are unmodelled.
-      const keys = new Set(["length", "name"]);
+      const keys = new Set(["length", "name", ...(row.ownMisses ?? [])]);
       for (const { key, configurable } of row.properties ?? []) {
         if (configurable && typeof key === "string") keys.add(key);
       }
@@ -804,7 +804,7 @@ function operands(
         if (
           (member.behavior === "object-prototype-method" ||
             member.id === realmMethodId("Function.prototype", member.initialName)) &&
-          provesConstructorOwnMiss(row.id, member.initialName)
+          lacksOwnKey(row.id, member.initialName)
         )
           keys.add(member.initialName);
       }
@@ -872,6 +872,10 @@ export function nativeBuiltinFunctionOperands(
   pack: NativeBuiltinFunctionReservations,
 ): BuiltinFunctionPrototypeOperands {
   return operands(tx, pack, current(tx, pack));
+}
+/** The global of the prototype `id`, which a realm that creates objects over it holds. */
+export function heldPrototype(objects: BuiltinFunctionPrototypeOperands["objects"], id: string): number {
+  return objects.find((object) => object.id === id)?.global ?? fail(`${id} is not held`);
 }
 /** (#7354 G1) Error creation's operands: each held constructor's prototype object, by its selector. */
 function errorCreateOperands(d: BuiltinFunctionPrototypeOperands): ErrorCreateOperands {

@@ -16,7 +16,7 @@ import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 type OperationBuilders = Pick<ChainBuilders, "branch" | "fresh" | "kinds">;
 
 /** ToString(`index`) of an integral Number as a property key, into `key`. */
-function indexKey(b: OperationBuilders, index: IrValueId, key: IrValueId): IrInstr[] {
+export function indexKey(b: OperationBuilders, index: IrValueId, key: IrValueId): IrInstr[] {
   const text = b.fresh();
   return [
     { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [index], result: text, resultType: STRING },

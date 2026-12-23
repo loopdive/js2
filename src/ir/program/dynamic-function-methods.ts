@@ -14,7 +14,7 @@ import { IR_CLOSURE_ARGUMENT_LIST, IR_CLOSURE_BIND } from "../core/closure-invoc
 import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
 import {
   FUNCTION_PROTOTYPE_ID,
-  GENERATOR_FUNCTION_PROTOTYPE_ID,
+  GENERATOR_FUNCTIONS,
   functionPrototypeMethodId,
   type FunctionPrototypeMethod,
 } from "./builtin-prototype-keys.js";
@@ -34,6 +34,7 @@ import { I32, type Arm } from "./dynamic-value-chains.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import {
+  vectorOf,
   argumentCount,
   argumentOf,
   callSpliced,
@@ -240,7 +241,7 @@ function targetPrototype(
   const prototype = b.fresh();
   const implicit = [
     FUNCTION_PROTOTYPE_ID,
-    ...(holdsFamily(b.program, "generator") ? [GENERATOR_FUNCTION_PROTOTYPE_ID] : []),
+    ...GENERATOR_FUNCTIONS.flatMap(({ family, prototype: id }) => (holdsFamily(b.program, family) ? [id] : [])),
   ];
   const other =
     (bound: IrValueId) =>
@@ -384,5 +385,26 @@ export function functionMethodRungs(program: LegalizationProgram): CallerRung[] 
     ...method("apply", apply),
     ...method("bind", bind),
     ...method("toString", functionToString),
+  ];
+}
+
+/** Bind private state to a non-constructible realm algorithm with an anonymous public name. */
+export function anonymousBuiltin(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  { id, length }: { id: string; length: number },
+  state: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
+  const [absent, target, bindings, name, nameValue, count] = Array.from({ length: 6 }, b.fresh);
+  return [
+    b.intrinsic(instr, "js.value.undefined", [], absent),
+    ...b.realmIntrinsic(id, target),
+    ...vectorOf(b, [absent, ...state], bindings),
+    closureCall(IR_CLOSURE_BIND, [target, bindings], result),
+    b.text("", name),
+    carried(name, nameValue),
+    numberConst(length, count),
+    ...seedBoundFunction(b, result, nameValue, count),
   ];
 }

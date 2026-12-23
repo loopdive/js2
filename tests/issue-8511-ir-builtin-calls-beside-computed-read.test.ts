@@ -102,14 +102,12 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
     const called: readonly string[] = MATH_METHODS_CALLED_AS_VALUES;
     const without = Object.keys(MATH_METHOD_LENGTHS).filter((name) => !called.includes(name));
     expect(without.sort().join(" ")).toBe(
-      "acosh asinh atanh cbrt cos cosh expm1 f16round hypot log10 log1p log2 sin sinh tan tanh",
+      "acosh asinh atanh cbrt cosh expm1 f16round hypot log10 log1p log2 sinh tanh",
     );
   });
 });
 
 describe("#8501 the dispatcher's arm for a built-in", () => {
-  it.each([
-    ["a Set method", `var k = function (x) { return x; }; k(new Set([1]).union(new Set([2])));`],
-    ["a Date method", `var k = function (x) { return x; }; k(new Date(0).toLocaleString());`],
-  ])("is an abort with a name: %s", async (_, source) => expect(await abortsAtRunTime(source)).toBe(ABORT));
+  it("is an abort with a name: a Date method", async () =>
+    expect(await abortsAtRunTime(`var k = function (x) { return x; }; k(new Date(0).toLocaleString());`)).toBe(ABORT));
 });
