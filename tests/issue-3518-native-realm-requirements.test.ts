@@ -100,6 +100,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Error.prototype.toString%",
       // (#8353) Error.isError
       "%Error.isError%",
+      // (#8686) the accessor Error.prototype.stack
+      "%get Error.prototype.stack%",
+      "%set Error.prototype.stack%",
       "%EvalError%",
       "%RangeError%",
       "%ReferenceError%",
@@ -154,6 +157,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8129) String.prototype[@@iterator], which creates a String iterator
       "%String.prototype[@@iterator]%",
       "%Number%",
+      "%Number.isFinite%",
+      "%Number.isInteger%",
+      "%Number.isNaN%",
+      "%Number.isSafeInteger%",
       // (#7007, #8588) the decimal formats precede thisNumberValue's two in §21.1.3 order
       "%Number.prototype.toExponential%",
       "%Number.prototype.toFixed%",
@@ -227,6 +234,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.setYear%",
       "%Math.max%",
       "%Math.min%",
+      "%Math.trunc%",
       "%Math.pow%",
       "%Math.atan2%",
       // (#8359) Math.sumPrecise
