@@ -63,6 +63,9 @@ export type RuntimeFeature =
 
 export type HostCapabilityId = RuntimeHostCapabilityId;
 
+/** (#8427) A native provider serves both: its body is neutral, and the backend is chosen below it. */
+export const RUNTIME_BACKENDS = Object.freeze<readonly RuntimeBackend[]>(["linear", "wasmgc"]);
+
 export const RUNTIME_BACKEND_REQUIREMENTS = Object.freeze([
   "async.native.drive",
   "async.native.number-boundary",

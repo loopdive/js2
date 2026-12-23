@@ -3,44 +3,14 @@ import { argumentArray } from "./dynamic-array-like.js";
 import { constructOr, whereConstructor, constructList, getPrototype } from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
-import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
 import { CONSTRUCT_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
-import { namedKey, callWithList, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
+import { namedKey, callWithList, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { internalMethod } from "./dynamic-proxy.js";
-
-/** What decides `value`'s capabilities: a proxy's innermost target ({@link proxyBase}), any other value itself. */
-export const throughProxies = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) =>
-  mayBeProxy(b, value) ? proxyBase(b, instr, value) : { base: value, instrs: [] };
-
-/** Whether `value` may be a Proxy. */
-export const mayBeProxy = (b: ObjectStaticBuilders, value: IrValueId): boolean =>
-  b.kinds.kindsOf(value).includes("proxy");
-
-/** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
-export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
-  const slot = b.slot("proxy base", VALUE);
-  const object = b.fresh(),
-    target = b.fresh(),
-    is = b.fresh(),
-    base = b.fresh();
-  b.kinds.learn(
-    base,
-    b.admitted.filter((kind) => kind !== "proxy"),
-  );
-  const walk: IrInstr = {
-    kind: "while.loop",
-    cond: [readSlot(slot, object, CARRIER), ...b.kindTest(instr, "proxy", object, is, BOOLEAN)],
-    condValue: is,
-    body: [realmCall("js.object.proxy-target", [object], target), writeSlot(slot, target)],
-    result: null,
-    resultType: null,
-  };
-  return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
-}
+import { mayBeProxy, proxyBase } from "./proxy-target-checks.js";
 
 /**
  * §10.5.12 [[Call]] of `proxy` with `self` and the arguments of the caller vector `vector`: the `apply` trap's answer
@@ -126,7 +96,7 @@ export function proxyConstruct(
           target,
           vector,
           newTarget,
-          "a forwarded proxy with a built-in constructor",
+          () => (s) => b.abort(instr, "a forwarded proxy with a built-in constructor", s),
           { readPrototype: prototypeReader(b, instr) },
         ),
     });

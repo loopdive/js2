@@ -7,9 +7,10 @@ import type { ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { CARRIER } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
 
 /** `then` with `value` as an object that is no proxy, else the run-time abort `reason`. */
 export const unlessProxy = (
@@ -48,4 +49,34 @@ export function invariant(
     result,
     CARRIER,
   );
+}
+
+/** Whether `value` may be a Proxy. */
+export const mayBeProxy = (b: ObjectStaticBuilders, value: IrValueId): boolean =>
+  b.kinds.kindsOf(value).includes("proxy");
+
+/** What decides `value`'s capabilities: a proxy's innermost target ({@link proxyBase}), any other value itself. */
+export const throughProxies = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) =>
+  mayBeProxy(b, value) ? proxyBase(b, instr, value) : { base: value, instrs: [] };
+
+/** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
+export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
+  const slot = b.slot("proxy base", VALUE);
+  const object = b.fresh(),
+    target = b.fresh(),
+    is = b.fresh(),
+    base = b.fresh();
+  b.kinds.learn(
+    base,
+    b.admitted.filter((kind) => kind !== "proxy"),
+  );
+  const walk: IrInstr = {
+    kind: "while.loop",
+    cond: [readSlot(slot, object, CARRIER), ...b.kindTest(instr, "proxy", object, is, BOOLEAN)],
+    condValue: is,
+    body: [realmCall("js.object.proxy-target", [object], target), writeSlot(slot, target)],
+    result: null,
+    resultType: null,
+  };
+  return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
 }

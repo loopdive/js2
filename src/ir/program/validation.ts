@@ -481,8 +481,8 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();
   for (const projection of program.runtime) {
-    if (program.runtimeSupport !== undefined && (projection.backend !== "wasmgc" || projection.target !== "standalone"))
-      invalid("formatter runtime support requires a wasmgc:standalone projection");
+    if (program.runtimeSupport !== undefined && projection.target !== "standalone")
+      invalid("formatter runtime support requires a standalone projection");
     const key = `${projection.backend}:${projection.target}`;
     if (projections.has(key)) invalid(`program duplicates runtime projection ${key}`);
     projections.add(key);

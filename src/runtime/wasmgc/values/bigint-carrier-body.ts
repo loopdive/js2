@@ -1,14 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { WIDE_FIELD_MAG, WIDE_FIELD_SIGN } from "./bigint-carrier-layouts.js";
 
 /** Read the carrier's low signed 64 bits. This truncating view is not ToBigInt or value equality. */
-export function buildReadBigIntCarrierBody(type: TypeHandle): Instr[] {
+export function buildReadBigIntCarrierBody(type: TypeHandle): NeutralInstr[] {
   return [
     { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: type },
-    { op: "struct.get", typeIdx: type, fieldIdx: 0 },
+    { op: "value.to_object" },
+    { op: "object.as", type: type },
+    { op: "record.get", type: type, field: 0 },
   ];
 }
 
@@ -21,31 +22,34 @@ export interface BigIntCarrierTypes {
 /** Accessors over carriers held in locals: the wide test, a wide field, and the narrow i64 view. */
 function carrierAccess(types: BigIntCarrierTypes) {
   return {
-    isWide: (index: number): Instr[] => [
+    isWide: (index: number): NeutralInstr[] => [
       { op: "local.get", index },
-      { op: "ref.test", typeIdx: types.wide },
+      { op: "object.is", type: types.wide },
     ],
-    field: (local: number, fieldIdx: number): Instr[] => [
+    field: (local: number, fieldIdx: number): NeutralInstr[] => [
       { op: "local.get", index: local },
-      { op: "struct.get", typeIdx: types.wide, fieldIdx },
+      { op: "record.get", type: types.wide, field: fieldIdx },
     ],
-    low64: (index: number): Instr[] => [
+    low64: (index: number): NeutralInstr[] => [
       { op: "local.get", index },
-      { op: "ref.cast", typeIdx: types.narrow },
-      { op: "struct.get", typeIdx: types.narrow, fieldIdx: 0 },
+      { op: "object.as", type: types.narrow },
+      { op: "record.get", type: types.narrow, field: 0 },
     ],
   };
 }
 
 /** Main's exact canonical carrier equality; callers must supply actual BigInt carriers. */
-export function buildBigIntCarrierEqualityDefinition(types: BigIntCarrierTypes): { locals: LocalDef[]; body: Instr[] } {
+export function buildBigIntCarrierEqualityDefinition(types: BigIntCarrierTypes): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   const WA = 2;
   const WB = 3;
   const N = 4;
   const I = 5;
   const { isWide, field, low64 } = carrierAccess(types);
-  const returnFalse: Instr[] = [{ op: "i32.const", value: 0 }, { op: "return" }];
-  const body: Instr[] = [
+  const returnFalse: NeutralInstr[] = [{ op: "i32.const", value: 0 }, { op: "return" }];
+  const body: NeutralInstr[] = [
     ...isWide(0),
     ...isWide(1),
     { op: "i32.or" },
@@ -59,20 +63,20 @@ export function buildBigIntCarrierEqualityDefinition(types: BigIntCarrierTypes):
         { op: "i32.eqz" },
         { op: "if", blockType: { kind: "empty" }, then: returnFalse },
         { op: "local.get", index: 0 },
-        { op: "ref.cast", typeIdx: types.wide },
+        { op: "object.as", type: types.wide },
         { op: "local.set", index: WA },
         { op: "local.get", index: 1 },
-        { op: "ref.cast", typeIdx: types.wide },
+        { op: "object.as", type: types.wide },
         { op: "local.set", index: WB },
         ...field(WA, WIDE_FIELD_SIGN),
         ...field(WB, WIDE_FIELD_SIGN),
         { op: "i32.ne" },
         { op: "if", blockType: { kind: "empty" }, then: returnFalse },
         ...field(WA, WIDE_FIELD_MAG),
-        { op: "array.len" },
+        { op: "sequence.length" },
         { op: "local.tee", index: N },
         ...field(WB, WIDE_FIELD_MAG),
-        { op: "array.len" },
+        { op: "sequence.length" },
         { op: "i32.ne" },
         { op: "if", blockType: { kind: "empty" }, then: returnFalse },
         {
@@ -85,10 +89,10 @@ export function buildBigIntCarrierEqualityDefinition(types: BigIntCarrierTypes):
             { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, { op: "return" }] },
             ...field(WA, WIDE_FIELD_MAG),
             { op: "local.get", index: I },
-            { op: "array.get", typeIdx: types.limbs },
+            { op: "sequence.get", type: types.limbs },
             ...field(WB, WIDE_FIELD_MAG),
             { op: "local.get", index: I },
-            { op: "array.get", typeIdx: types.limbs },
+            { op: "sequence.get", type: types.limbs },
             { op: "i32.ne" },
             { op: "if", blockType: { kind: "empty" }, then: returnFalse },
             { op: "local.get", index: I },
@@ -117,12 +121,12 @@ export function buildBigIntCarrierEqualityDefinition(types: BigIntCarrierTypes):
 
 /** `(x > y) - (x < y)`: -1, 0 or 1. */
 function ordering(
-  x: Instr[],
-  y: Instr[],
+  x: NeutralInstr[],
+  y: NeutralInstr[],
   gt: "i64.gt_s" | "i32.gt_s" | "i32.gt_u",
   lt: "i64.lt_s" | "i32.lt_s" | "i32.lt_u",
-): Instr[] {
-  return [...x, ...y, { op: gt }, ...x, ...y, { op: lt }, { op: "i32.sub" }] as Instr[];
+): NeutralInstr[] {
+  return [...x, ...y, { op: gt }, ...x, ...y, { op: lt }, { op: "i32.sub" }] as NeutralInstr[];
 }
 
 /**
@@ -130,36 +134,42 @@ function ordering(
  * carriers. Canonical form puts every wide value outside the i64 range, so a narrow value ranks as sign 0 between the
  * negative and positive wide ones; two wide values of one sign order by magnitude, most significant limb first.
  */
-export function buildBigIntCarrierCompareDefinition(types: BigIntCarrierTypes): { locals: LocalDef[]; body: Instr[] } {
+export function buildBigIntCarrierCompareDefinition(types: BigIntCarrierTypes): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   const WA = 2;
   const WB = 3;
   const SA = 4;
   const SB = 5;
   const I = 6;
   const { isWide, field, low64 } = carrierAccess(types);
-  const get = (index: number): Instr[] => [{ op: "local.get", index }];
-  const signLevel = (param: number, wideLocal: number): Instr[] => [
+  const get = (index: number): NeutralInstr[] => [{ op: "local.get", index }];
+  const signLevel = (param: number, wideLocal: number): NeutralInstr[] => [
     ...isWide(param),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
       then: [
         { op: "local.get", index: param },
-        { op: "ref.cast", typeIdx: types.wide },
+        { op: "object.as", type: types.wide },
         { op: "local.tee", index: wideLocal },
-        { op: "struct.get", typeIdx: types.wide, fieldIdx: WIDE_FIELD_SIGN },
+        { op: "record.get", type: types.wide, field: WIDE_FIELD_SIGN },
       ],
       else: [{ op: "i32.const", value: 0 }],
     },
   ];
-  const limb = (wideLocal: number): Instr[] => [
+  const limb = (wideLocal: number): NeutralInstr[] => [
     ...field(wideLocal, WIDE_FIELD_MAG),
     { op: "local.get", index: I },
-    { op: "array.get", typeIdx: types.limbs },
+    { op: "sequence.get", type: types.limbs },
   ];
-  const magLen = (wideLocal: number): Instr[] => [...field(wideLocal, WIDE_FIELD_MAG), { op: "array.len" }];
+  const magLen = (wideLocal: number): NeutralInstr[] => [
+    ...field(wideLocal, WIDE_FIELD_MAG),
+    { op: "sequence.length" },
+  ];
   /** Return `sign × ordering` when the two magnitudes' parts differ. */
-  const returnIfDiffer = (x: Instr[], y: Instr[]): Instr[] => [
+  const returnIfDiffer = (x: NeutralInstr[], y: NeutralInstr[]): NeutralInstr[] => [
     ...x,
     ...y,
     { op: "i32.ne" },
@@ -169,7 +179,7 @@ export function buildBigIntCarrierCompareDefinition(types: BigIntCarrierTypes): 
       then: [...get(SA), ...ordering(x, y, "i32.gt_u", "i32.lt_u"), { op: "i32.mul" }, { op: "return" }],
     },
   ];
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     ...isWide(0),
     ...isWide(1),
     { op: "i32.or" },

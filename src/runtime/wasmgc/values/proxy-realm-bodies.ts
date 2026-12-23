@@ -7,10 +7,11 @@
  * object traps on a proxy; one that first tests "is an object" (an ordinary object or a closure) asks
  * {@link abortOnProxy} before.
  */
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 
-type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
+type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
 const PROXY_FIELD = { target: 0, handler: 1, link: 2 } as const;
 
@@ -24,15 +25,15 @@ export const createProxyCarrierType = (): StructTypeDef => ({
   ],
 });
 
-const proxy = (proxyTypeIdx: number): Instr[] => [
+const proxy = (proxyTypeIdx: number): NeutralInstr[] => [
   { op: "local.get", index: 0 },
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: proxyTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: proxyTypeIdx },
 ];
-const isProxy = (proxyTypeIdx: number, value: number): Instr[] => [
+const isProxy = (proxyTypeIdx: number, value: number): NeutralInstr[] => [
   { op: "local.get", index: value },
-  { op: "any.convert_extern" },
-  { op: "ref.test", typeIdx: proxyTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.is", type: proxyTypeIdx },
 ];
 
 /** The operand {@link abortOnProxy} takes: the proxy carrier, where the realm holds proxies. */
@@ -44,7 +45,7 @@ export interface ProxyOperand {
  * (#8064) The run-time abort where the local `value` is a proxy, before a test that knows an ordinary object and a
  * closure alone and would take it for no object. Nothing in a realm that holds no proxies.
  */
-export const abortOnProxy = ({ proxyTypeIdx }: ProxyOperand, value: number): Instr[] =>
+export const abortOnProxy = ({ proxyTypeIdx }: ProxyOperand, value: number): NeutralInstr[] =>
   proxyTypeIdx === undefined
     ? []
     : [...isProxy(proxyTypeIdx, value), { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] }];
@@ -59,13 +60,13 @@ export const buildIsProxyDefinition = (proxyTypeIdx: number): Definition => ({
  * (#8602) Widens the i32 test on the stack by "or the externref `local` holds a proxy", where the realm holds proxies:
  * a function's place takes a proxy too, whose [[Call]] the realm's built-in caller runs.
  */
-export const orProxyTest = (local: number, proxyTypeIdx: number | undefined): Instr[] =>
+export const orProxyTest = (local: number, proxyTypeIdx: number | undefined): NeutralInstr[] =>
   proxyTypeIdx === undefined
     ? []
     : [
         { op: "local.get", index: local },
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: proxyTypeIdx },
+        { op: "value.to_object" },
+        { op: "object.is", type: proxyTypeIdx },
         { op: "i32.or" },
       ];
 
@@ -78,9 +79,9 @@ export const buildProxyCreateDefinition = (proxyTypeIdx: number, linked: boolean
   body: [
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
-    linked ? { op: "local.get", index: 2 } : { op: "ref.null.extern" },
-    { op: "struct.new", typeIdx: proxyTypeIdx },
-    { op: "extern.convert_any" },
+    linked ? { op: "local.get", index: 2 } : { op: "value.null" },
+    { op: "record.new", type: proxyTypeIdx },
+    { op: "value.from_object" },
   ],
 });
 
@@ -90,7 +91,7 @@ export const buildProxyCreateDefinition = (proxyTypeIdx: number, linked: boolean
  */
 export const buildProxySlotDefinition = (proxyTypeIdx: number, field: keyof typeof PROXY_FIELD): Definition => ({
   locals: [],
-  body: [...proxy(proxyTypeIdx), { op: "struct.get", typeIdx: proxyTypeIdx, fieldIdx: PROXY_FIELD[field] }],
+  body: [...proxy(proxyTypeIdx), { op: "record.get", type: proxyTypeIdx, field: PROXY_FIELD[field] }],
 });
 
 /**
@@ -98,7 +99,10 @@ export const buildProxySlotDefinition = (proxyTypeIdx: number, field: keyof type
  * [[Call]] where its target has it (§10.5.14 step 7), so param 0 walks to the innermost target first. The realm's own
  * functions (ToPropertyDescriptor) ask it, which cannot call the program's walk (`proxyBase`).
  */
-export const buildProxyCallableDefinition = (proxyTypeIdx: number, isFunction: readonly Instr[]): Definition => ({
+export const buildProxyCallableDefinition = (
+  proxyTypeIdx: number,
+  isFunction: readonly NeutralInstr[],
+): Definition => ({
   locals: [],
   body: [
     {

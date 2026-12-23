@@ -16,6 +16,7 @@ import type { ToPrimitiveArgumentsBindings } from "../runtime/wasmgc/values/to-p
 import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { nativeStringLiteralInstrs } from "./native-strings.js";
 import { addFuncType } from "./registry/types.js";
+import { gcFragment } from "../wasm/physical/neutral-to-gc.js";
 
 const EXT: ValType = { kind: "externref" };
 const I32: ValType = { kind: "i32" };
@@ -323,10 +324,10 @@ export function captureArgumentsToPrimitiveBindings(
   if (brandIdx === undefined) return undefined;
   return {
     brandIdx,
-    stringFirst: [{ lookup: stringExtern("toString") }, { lookup: stringExtern("valueOf") }],
-    stringTag: stringExtern("[object Arguments]"),
-    numberFirst: [{ lookup: stringExtern("valueOf") }, { lookup: stringExtern("toString") }],
-    numberTag: stringExtern("[object Arguments]"),
+    stringFirst: [{ lookup: gcFragment(stringExtern("toString")) }, { lookup: gcFragment(stringExtern("valueOf")) }],
+    stringTag: gcFragment(stringExtern("[object Arguments]")),
+    numberFirst: [{ lookup: gcFragment(stringExtern("valueOf")) }, { lookup: gcFragment(stringExtern("toString")) }],
+    numberTag: gcFragment(stringExtern("[object Arguments]")),
   };
 }
 

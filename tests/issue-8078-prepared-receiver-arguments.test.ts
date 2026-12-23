@@ -5,15 +5,9 @@ import {
   passReceiverArguments,
   type ReceiverArgumentLayout,
 } from "../src/backend/wasmgc/program/receiver-arguments.js";
-import { emitBinary } from "../src/emit/binary.js";
-import {
-  createEmptyModule,
-  type FuncTypeDef,
-  type Instr,
-  type ValType,
-  type WasmFunction,
-  type WasmModule,
-} from "../src/ir/types.js";
+import type { FuncTypeDef, ValType, WasmFunction } from "../src/ir/types.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, type NeutralModule, neutralModule } from "./helpers/neutral-programs.js";
 
 const layout: ReceiverArgumentLayout = { receiver: 0, receiverType: 1, field: 1, misses: 1, propMap: 0 };
 const { receiverType, propMap } = layout;
@@ -22,47 +16,47 @@ const bridgeName = "__guarded_method_1_0";
 const i32: ValType = { kind: "i32" };
 const anyref: ValType = { kind: "anyref" };
 const view: ValType = { kind: "ref_null", typeIdx: propMap };
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const globalGet = (index: number): Instr => ({ op: "global.get", index });
-const num = (value: number): Instr => ({ op: "i32.const", value });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const make = (typeIdx: number): Instr => ({ op: "struct.new", typeIdx });
-const readView: Instr = { op: "struct.get", typeIdx: receiverType, fieldIdx: layout.field };
-const vector = (n: number): Instr[] => [num(n), { op: "array.new_fixed", typeIdx: propMap, length: 1 }];
-const receiver = (n: number): Instr[] => [num(9), ...vector(n), make(receiverType)];
-const increment = (index: number): Instr[] => [
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const globalGet = (index: number): PlainInstr => ({ op: "global.get", index });
+const num = (value: number): PlainInstr => ({ op: "i32.const", value });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const make = (typeIdx: number): NeutralInstr => ({ op: "record.new", type: typeIdx });
+const readView: NeutralInstr = { op: "record.get", type: receiverType, field: layout.field };
+const vector = (n: number): NeutralInstr[] => [num(n), { op: "sequence.new_fixed", type: propMap, length: 1 }];
+const receiver = (n: number): NeutralInstr[] => [num(9), ...vector(n), make(receiverType)];
+const increment = (index: number): NeutralInstr[] => [
   globalGet(index),
   num(1),
   { op: "i32.add" },
   { op: "global.set", index },
 ];
 
-function fn(name: string, typeIdx: number, body: Instr[], types: ValType[] = []): WasmFunction {
+function fn(name: string, typeIdx: number, body: NeutralInstr[], types: ValType[] = []): WasmFunction<NeutralInstr> {
   return { name, typeIdx, body, exported: false, locals: types.map((type, i) => ({ name: "l" + i, type })) };
 }
 
 // The array reference is permanent; its contents can change while an argument runs.
-function init(miss: Instr[] = [globalGet(layout.misses)]): Instr[] {
+function init(miss: NeutralInstr[] = [globalGet(layout.misses)]): NeutralInstr[] {
   return [
     get(1),
     call(layout.receiver),
     set(2),
     get(2),
-    { op: "ref.test", typeIdx: receiverType },
+    { op: "object.is", type: receiverType },
     {
       op: "if",
       blockType: { kind: "val", type: view },
-      then: [get(2), { op: "ref.cast", typeIdx: receiverType }, readView],
+      then: [get(2), { op: "object.as", type: receiverType }, readView],
       else: miss,
     },
     set(3),
   ];
 }
 
-const read: Instr[] = [get(3), num(0), { op: "array.get", typeIdx: propMap }];
+const read: NeutralInstr[] = [get(3), num(0), { op: "sequence.get", type: propMap }];
 const direct = [get(2), get(0)];
-const conditional: Instr = {
+const conditional: NeutralInstr = {
   op: "if",
   blockType: { kind: "val", type: anyref },
   then: [get(0)],
@@ -70,8 +64,8 @@ const conditional: Instr = {
 };
 interface Probe {
   name: string;
-  args: Instr[];
-  object?: Instr[];
+  args: NeutralInstr[];
+  object?: NeutralInstr[];
   result: number | "trap";
   entries: number;
   forwards: number;
@@ -80,7 +74,14 @@ interface Probe {
 const probes: Probe[] = [
   { name: "direct", args: direct, result: 12, entries: 1, forwards: 1 },
   { name: "missingLayout", object: [num(6), make(tagType)], args: direct, result: 51, entries: 1, forwards: 1 },
-  { name: "nullReceiver", object: [{ op: "ref.null.eq" }], args: direct, result: 51, entries: 1, forwards: 1 },
+  {
+    name: "nullReceiver",
+    object: [{ op: "object.null", type: COMPARABLE_OBJECT }],
+    args: direct,
+    result: 51,
+    entries: 1,
+    forwards: 1,
+  },
   { name: "mutatedDuringArgument", args: [get(2), get(2), call(3)], result: 77, entries: 1, forwards: 1, effects: 1 },
   { name: "reentrantMutation", args: [get(2), get(2), call(4)], result: 77, entries: 2, forwards: 1, effects: 1 },
   { name: "abruptArgument", args: [get(2), get(2), call(5)], result: "trap", entries: 0, forwards: 0, effects: 1 },
@@ -129,7 +130,7 @@ const probes: Probe[] = [
 ];
 
 function fixture() {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const slot = { name: "resolved", type: view, mutable: false };
   const tag = { name: "method", type: i32, mutable: false };
   const identity: FuncTypeDef = { kind: "func", params: [anyref], results: [anyref] };
@@ -158,18 +159,18 @@ function fixture() {
     mod.globals.push({ name, type: i32, mutable: true, init: [num(0)] });
     mod.exports.push({ name, desc: { kind: "global", index } });
   }
-  const miss: Instr[] = [globalGet(layout.misses)];
+  const miss: NeutralInstr[] = [globalGet(layout.misses)];
   const locals = [anyref, view, i32];
   const normalizer = fn("__closure_receiver", 3, [get(0)]);
   const leaf = fn("leaf", 4, [...init(miss), ...read, set(4), get(4)], locals);
-  const hit: Instr[] = [
+  const hit: NeutralInstr[] = [
     get(1),
-    { op: "ref.test", typeIdx: tagType },
+    { op: "object.is", type: tagType },
     { op: "i32.eqz" },
     { op: "br_if", depth: 0 },
     get(1),
-    { op: "ref.cast", typeIdx: tagType },
-    { op: "struct.get", typeIdx: tagType, fieldIdx: 0 },
+    { op: "object.as", type: tagType },
+    { op: "record.get", type: tagType, field: 0 },
     num(1),
     { op: "i32.ne" },
     { op: "br_if", depth: 0 },
@@ -186,11 +187,11 @@ function fixture() {
     fn("mutate", 3, [
       ...increment(2),
       get(0),
-      { op: "ref.cast", typeIdx: receiverType },
+      { op: "object.as", type: receiverType },
       readView,
       num(0),
       num(77),
-      { op: "array.set", typeIdx: propMap },
+      { op: "sequence.set", type: propMap },
       num(1),
       make(tagType),
     ]),
@@ -209,7 +210,7 @@ function fixture() {
   );
   for (const { name, args, object } of probes) {
     const idx = mod.functions.length;
-    const body: Instr[] = [...init(), ...read, { op: "drop" }, ...args, call(2)];
+    const body: NeutralInstr[] = [...init(), ...read, { op: "drop" }, ...args, call(2)];
     mod.functions.push(
       fn("source" + idx, 4, body, locals),
       fn(name, 5, [num(1), make(tagType), ...(object ?? receiver(12)), call(idx)]),
@@ -276,8 +277,8 @@ const reject: [string, (subject: Fixture) => void][] = [
   ],
 ];
 
-function compile(mod: WasmModule): WebAssembly.Module {
-  const wasm = new WebAssembly.Module(Uint8Array.from(emitBinary(mod)));
+function compile(mod: NeutralModule): WebAssembly.Module {
+  const wasm = new WebAssembly.Module(Uint8Array.from(emitGc(mod)));
   expect(WebAssembly.Module.imports(wasm)).toHaveLength(0);
   return wasm;
 }
@@ -338,7 +339,7 @@ it.each(reject)("leaves the module intact for %s", (_, change) => {
 it("rewrites a deeply nested shared body without flattening its branches", () => {
   const { mod, leaf } = fixture();
   const arm = leaf.body.slice(7);
-  let body: Instr[] = [num(1), { op: "if", blockType: { kind: "val", type: i32 }, then: arm, else: arm }];
+  let body: NeutralInstr[] = [num(1), { op: "if", blockType: { kind: "val", type: i32 }, then: arm, else: arm }];
   const depth = 8192;
   for (let i = 0; i < depth; i++) body = [{ op: "block", blockType: { kind: "val", type: i32 }, body }];
   leaf.body = [...leaf.body.slice(0, 7), ...body];
@@ -355,5 +356,5 @@ it("rewrites a deeply nested shared body without flattening its branches", () =>
   const op = nested?.[1];
   if (op?.op !== "if") throw new Error("Missing shared conditional");
   expect(op.then).toBe(op.else);
-  expect(op.then).toEqual([get(2), num(0), { op: "array.get", typeIdx: propMap }, set(5), get(5)]);
+  expect(op.then).toEqual([get(2), num(0), { op: "sequence.get", type: propMap }, set(5), get(5)]);
 });

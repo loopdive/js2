@@ -1,17 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { counterLoopInstrs, whileLoopInstrs } from "./emit-idioms.js";
 import { isWsBody } from "./string-number-grammar.js";
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const one: Instr = { op: "i32.const", value: 1 };
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const one: NeutralInstr = { op: "i32.const", value: 1 };
 
 /** `code = data[index]`, then leave the loop (`br_if 1`) unless it is whitespace. */
-function breakUnlessWhitespace(dataType: number, data: number, index: Instr[], code: number): Instr[] {
+function breakUnlessWhitespace(dataType: number, data: number, index: NeutralInstr[], code: number): NeutralInstr[] {
   return [
     get(data),
     ...index,
-    { op: "array.get_u", typeIdx: dataType },
+    { op: "sequence.get_unsigned", type: dataType },
     { op: "local.set", index: code },
     ...isWsBody(code),
     { op: "i32.eqz" },
@@ -26,7 +26,7 @@ export function skipLeadingWhitespace(
   start: number,
   end: number,
   code: number,
-): Instr[] {
+): NeutralInstr[] {
   return counterLoopInstrs({
     i: start,
     bound: [get(end)],
@@ -41,7 +41,7 @@ export function skipTrailingWhitespace(
   start: number,
   end: number,
   code: number,
-): Instr[] {
+): NeutralInstr[] {
   return whileLoopInstrs([
     get(end),
     get(start),
@@ -56,7 +56,13 @@ export function skipTrailingWhitespace(
 }
 
 /** Narrow the UTF-16 range [start, end) in place. Offsets are absolute in the flat string's data. */
-export function trimStringBounds(dataType: number, data: number, start: number, end: number, code: number): Instr[] {
+export function trimStringBounds(
+  dataType: number,
+  data: number,
+  start: number,
+  end: number,
+  code: number,
+): NeutralInstr[] {
   return [
     ...skipLeadingWhitespace(dataType, data, start, end, code),
     ...skipTrailingWhitespace(dataType, data, start, end, code),

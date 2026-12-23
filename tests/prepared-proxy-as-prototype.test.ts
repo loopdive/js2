@@ -3,6 +3,7 @@
 // receiver.
 import { it } from "vitest";
 import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 const TRACED = `var out = "", log = [];
 function add(name, v) { out += name + "=" + v + " " + log.join() + "\\n"; log = []; }
@@ -95,6 +96,12 @@ var out = [
   failure(function () { [1].map(child); }),
   failure(function () { new child(); }),
   failure(function () { Object.defineProperty({}, "x", { get: child }); }),
+  failure(function () { Reflect.construct(child, []); }),
+  failure(function () { Reflect.construct(callable, [], child); }),
+  failure(function () { new (new Proxy(child, {}))(); }),
+  failure(function () { Reflect.apply(child, null, []); }),
+  failure(function () { Function.prototype.bind.call(child, null); }),
+  failure(function () { Function.prototype.toString.call(child); }),
 ].join();`,
     true,
     runnerOptions(),
@@ -108,4 +115,22 @@ it("stops by name where its prototype would change", async () => {
     runnerOptions(),
     "a prototype change of or to an object that is no ordinary one",
   );
+}, 180000);
+
+// (#8674) A promise takes it for the ordinary object it is, whatever its prototype proxies.
+it("resolves a promise as an ordinary object", async () => {
+  await printsAsNode(`
+var child = Object.create(new Proxy({ a: 1 }, {}));
+Promise.resolve(child).then(function (v) { print("resolve " + (v === child)); });
+new Promise(function (f) { f(child); }).then(function (v) { print("resolving function " + (v === child)); });
+(async () => { var v = await child; print("await " + (v === child)); })();
+var thenable = Object.create(new Proxy({ then: function (f) { print("then " + (this === thenable)); f(7); } }, {}));
+Promise.resolve(thenable).then(function (v) { print("thenable " + v); });
+var heir = Object.create(new Proxy(Promise.resolve(1), {}));
+Promise.resolve(heir).then(null, function (e) { print("no promise " + (e instanceof TypeError)); });
+Promise.resolve(5).then(Object.create(new Proxy(function () {}, {}))).then(function (v) { print("no callback " + v); });`);
+}, 180000);
+
+it("stops by name where it becomes a string", async () => {
+  await abortsAtRunTime("String(Object.create(new Proxy({}, {})));", runnerOptions(), "call of a Proxy");
 }, 180000);
