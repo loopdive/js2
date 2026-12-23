@@ -34,6 +34,10 @@ const heldConstructors = (objects: ProgramObjects): readonly RealmConstructor[] 
 /** Whether a site writes `ctor`'s construction itself: ToString, ToNumber, ToBoolean or ToObject of one argument. */
 const isShort = ({ family }: RealmConstructor): boolean => family === "wrapper" || family === "object";
 
+/** Whether a `new` in `program` tests its callee for a constructor before it tests for a source function. */
+export const holdsShortConstructors = (program: LegalizationProgram): boolean =>
+  heldConstructors(program.objects).some(isShort);
+
 /** (#8654) Whether the program holds a constructor whose `new` is the shared function's (`HELD_CONSTRUCT_HELPER`). */
 const sharesHeldConstruct = (objects: ProgramObjects): boolean =>
   heldConstructors(objects).some((ctor) => !isShort(ctor));

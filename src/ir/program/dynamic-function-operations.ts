@@ -132,12 +132,15 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
   ];
 }
 
+/** (#8654) [[Construct]] of the realm constructors a callee may be, `otherwise` where it is none of them. */
+export type HeldConstruct = (otherwise: Arm) => Arm;
+
 /**
- * `new C(…args)` (§13.3.5.1.1 EvaluateNew, after its operands): IsConstructor(C), else a TypeError; then [[Construct]]
- * (§10.2.2): OrdinaryCreateFromConstructor reads C's `prototype` once and links the new object to it if it is an
- * ordinary object (`isOrdinaryObject`; another object kind is the run-time abort) or else to the realm's
- * Object.prototype; the body runs with the new object as `this` (the dispatcher); an object result (`IS_OBJECT`)
- * replaces the new object.
+ * `new C(…args)` (§13.3.5.1.1 EvaluateNew, after its operands), and (#8098) Construct(C, args) (§7.3.15):
+ * IsConstructor(C), else a TypeError; then [[Construct]] (§10.2.2): OrdinaryCreateFromConstructor reads C's
+ * `prototype` once and links the new object to it if it is an ordinary object (`isOrdinaryObject`; another object kind
+ * is the run-time abort) or else to the realm's Object.prototype; the body runs with the new object as `this` (the
+ * dispatcher); an object result (`IS_OBJECT`) replaces the new object.
  *
  * (#7844) Where the program observes new.target (`observesNewTarget`), the call is the last step after the callee is
  * recorded (`js.closure.publish-construct`): the callee's entry takes the saved newTarget, and a class's
@@ -147,20 +150,6 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
  * (`js.object.is-constructor`, the bit `init-function` sets from `constructorKindOf`: an accessor has no
  * [[Construct]]), and (#7557) the held built-ins that have none (`Builders.nonConstructors`).
  */
-export function dynamicConstruct(
-  b: Builders,
-  instr: Construct,
-  prototypeMethod?: string,
-  held?: HeldConstruct,
-): IrInstr[] {
-  b.kinds.learn(instr.result!, b.objects);
-  return constructValue(b, instr, instr.callee, instr.args, prototypeMethod, held)(instr.result!);
-}
-
-/** (#8654) [[Construct]] of the realm constructors a callee may be, `otherwise` where it is none of them. */
-export type HeldConstruct = (otherwise: Arm) => Arm;
-
-/** (#8098) Construct(`callee`, `args`) (§7.3.15) behind IsConstructor's TypeError: `new`'s steps after operands. */
 export function constructValue(
   b: Builders,
   instr: IrInstr,

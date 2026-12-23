@@ -2,8 +2,8 @@
 //
 // #7354 G1 — what the Error family does not answer on the Prepared path, and why each is sound: a refusal by name or
 // the run-time abort where JavaScript would answer, never a wrong value.
-// - V8's own error keys (`stack`, `captureStackTrace`, `stackTraceLimit`) refuse by name: the realm answers the
-//   specification, the engine beside it V8. (ES2022's `options.cause` is answered: #8108.)
+// - V8's own keys of Error (`captureStackTrace`,
+//   `stackTraceLimit`) refuse by name: the realm answers the specification, the engine beside it V8.
 // - A shadowed or written name is no longer the realm's constructor: the existing rules refuse it.
 // - The constructor called through another value (a variable) is answered: #8654, but in a program that
 //   constructs nothing through a value, one that reaches a parameter is the abort.
@@ -20,11 +20,6 @@ const CALLS = "\nvar k = function(){ return 1; }; k();";
 
 describe("#7354 G1 — refusals by name", () => {
   it.each([
-    [
-      "an error's stack",
-      "var e = new Error('m'); var s = e.stack;",
-      gapText("member read 'stack' (V8's own error property) where a value may be an error"),
-    ],
     [
       "Error.captureStackTrace",
       "var c = Error.captureStackTrace;",
@@ -64,6 +59,12 @@ describe("#7354 G1 — refusals by name", () => {
     SLOW,
   );
 });
+
+it(
+  "#7354 G1 — answers a second argument (options.cause)",
+  () => agreesWithNode("var e = new Error('m', { cause: 1 }); var out = e.message + e.cause + Object.keys(e).length;"),
+  SLOW,
+);
 
 describe("#7354 G1 — the run-time abort", () => {
   it.each([

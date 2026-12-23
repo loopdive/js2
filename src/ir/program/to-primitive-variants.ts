@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
+ * The functions a program's conversion and operator sites share, and the helper symbols their calls name. (#8474) A
+ * dynamic operator's (`shared-operator-site.ts`) takes both operands; the others convert one value.
+ *
  * (#7777) The variants of OrdinaryToPrimitive (§7.1.1.1, `ordinary-to-primitive.ts`) a program shares: one per
  * receiver and hint whose algorithm differs. Written out at every conversion site, the algorithm was most of a module
  * that converts often. A site now calls the variant's helper symbol, and the program holds one function per variant
@@ -8,6 +11,7 @@
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { F64 } from "./dynamic-value-types.js";
 
@@ -62,6 +66,8 @@ export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
  * (`dynamic-json-stringify.ts`): a nested array or object re-enters it.
  */
 export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
+/** (#8474) The dynamic `+`'s shared algorithm, which a site calls where an operand is no Number. */
+export const SHARED_ADDITION_HELPER = `${IR_DYN_ADD_FN}_shared`;
 
 /** (#8654) Construct of a held realm constructor over an argument list (`dynamic-held-constructors.ts`). */
 export const HELD_CONSTRUCT_HELPER = "__ir_held_construct";
@@ -86,6 +92,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],
   [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"] }],
   [HELD_CONSTRUCT_HELPER, { name: "__held_construct", parameters: ["callee", "list"] }],
+  [SHARED_ADDITION_HELPER, { name: "__dynamic_add", parameters: ["left", "right"] }],
   ...VARIANTS.map((variant): [string, SharedFunction] => [
     toPrimitiveHelper(variant),
     { name: toPrimitiveName(variant), parameters: VALUE },
