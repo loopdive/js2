@@ -19,10 +19,12 @@ import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 
 const SLOW = 300_000;
 const ABORT = "unmodelled:%GlobalObject%";
+/** Globals of the standard that the realm models and node 22 lacks. */
+const NEWER_THAN_NODE_22 = ["SuppressedError", "DisposableStack"];
 const MODELLED = [
   ...["Object", "Function", "Boolean", "Number", "String", "Symbol", "BigInt", "Array", "Date", "RegExp", "Proxy"],
   ...["Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError"],
-  "SuppressedError",
+  ...NEWER_THAN_NODE_22,
   ...["Map", "Set", "WeakMap", "WeakSet", "Promise", "ArrayBuffer", "DataView", "Int8Array", "Uint8Array"],
   ...["Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array"],
   ...["BigInt64Array", "BigUint64Array", "WeakRef", "FinalizationRegistry"],
@@ -69,7 +71,7 @@ describe("#8551 a computed read of the global object", () => {
       const inherited = ["constructor", "hasOwnProperty", "toString"];
       const unmodelled = ["parseInt", "eval", "Iterator"];
       // What a bare read of the name finds in a realm without a host, or of an earlier edition.
-      const lacking = ["Temporal", "Float16Array", "DisposableStack", "queueMicrotask", "process", "window"];
+      const lacking = ["Temporal", "Float16Array", "queueMicrotask", "process", "window"];
       const names = [...MODELLED, ...misses, ...inherited, ...unmodelled, ...lacking];
       const run = await moduleRunner(`const first = globalThis["Ma" + "p"];
 const values = [${MODELLED.join()}];
@@ -84,8 +86,9 @@ function answer(index) {
 }`);
       expect(run(names.length)).toBe(1);
       for (const [index, name] of names.entries()) {
-        // node 22 lacks SuppressedError, a global of the standard the realm models.
-        const node = name === "SuppressedError" ? 1 : inNode("return globalThis[k] === undefined ? 0 : 1;", name);
+        const node = NEWER_THAN_NODE_22.includes(name)
+          ? 1
+          : inNode("return globalThis[k] === undefined ? 0 : 1;", name);
         expect(run(index), name).toBe(unmodelled.includes(name) ? ABORT : lacking.includes(name) ? 0 : node);
       }
     },

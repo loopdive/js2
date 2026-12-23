@@ -184,6 +184,17 @@ describe("#7350 B3a — what the identity rows lack refuses by name or aborts", 
       ),
     SLOW,
   );
+  it(
+    "calls a static of Number that is the global function",
+    () =>
+      agreesWithNode(
+        'var out = String(Number.parseFloat("1.5x") + Number.parseInt("7", 8));' + CALLS,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
 
   it(
     "an Object static of a key the identity row has still answers",

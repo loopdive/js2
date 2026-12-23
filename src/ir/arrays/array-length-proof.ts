@@ -2,12 +2,12 @@
 /**
  * (#8369) How long a local array is at least when a node is evaluated.
  *
- * The caller proves that only `push` and element stores change the array (so it never shrinks) and that no function
- * captures it. What ran before the node is then read off the blocks around it: a statement before it in one of them
+ * The caller proves that nothing takes an element away and that no function captures the array. What ran before the node is then read off the blocks around it: a statement before it in one of them
  * ended normally, and each of its unconditional pushes added an element.
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { leastIterations, type StaticIntegerRangeContext } from "../analysis/static-numeric-range.js";
+import { vectorMethodCall } from "./vector-methods.js";
 
 export interface LocalArray {
   /** The declaration whose initializer allocates the array, empty. */
@@ -43,12 +43,8 @@ function leastPushes(ctx: StaticIntegerRangeContext, array: LocalArray, statemen
 }
 
 function isPush({ isReceiver }: LocalArray, expression: ts.Expression): boolean {
-  return (
-    ts.isCallExpression(expression) &&
-    ts.isPropertyAccessExpression(expression.expression) &&
-    expression.expression.name.text === "push" &&
-    isReceiver(expression.expression.expression)
-  );
+  const called = vectorMethodCall(expression);
+  return called?.method.effect === "appends" && isReceiver(called.receiver);
 }
 
 /** A `break` or `continue` may skip the rest of an iteration, or the iterations after it. */

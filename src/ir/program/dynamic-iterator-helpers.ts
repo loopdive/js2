@@ -8,7 +8,8 @@
 import type { EagerIteratorHelper } from "../../shared/contracts/iterator-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { createDataElement, emptyArray } from "./dynamic-array-like.js";
+import { emptyArray } from "./dynamic-array-like.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { readSlot, VALUE, writeSlot } from "./dynamic-index-loop.js";
 import {
   closeIterator,
@@ -159,7 +160,7 @@ const reduce = overCallback((b, call, visit) => (record) => (r) => {
 const toArray: Helper = (b, call) =>
   direct(b, call, (record) => (r) => [
     ...emptyArray(b, r),
-    ...forEachIteratorValue(b, call.instr, call.what, record, (value, count) => createDataElement(b, r, count, value)),
+    ...forEachIteratorValue(b, call.instr, call.what, record, (value, count) => [createIndex(r, count, value)]),
   ]);
 
 const HELPERS: Readonly<Record<EagerIteratorHelper, Helper>> = {

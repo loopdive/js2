@@ -58,7 +58,7 @@ export function ordinaryObjectStorageFields(
 }
 
 /** (#8385) The null list of private elements, in a program whose ordinary object has that field. */
-const emptyPrivateElements = (fieldCount: number): NeutralInstr[] =>
+export const emptyPrivateElements = (fieldCount: number): NeutralInstr[] =>
   fieldCount > OBJECT_FIELD_COUNT ? [{ op: "object.null", type: NO_OBJECT }] : [];
 
 /** What the header of a native subtype's allocation reads of its body's operands. */

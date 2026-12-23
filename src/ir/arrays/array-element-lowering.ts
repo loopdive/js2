@@ -7,6 +7,7 @@
 import { ts } from "../../ts-api.js";
 import { HOLE_F64_BITS, UNDEF_F64_BITS } from "../../shared/contracts/f64-value-markers.js";
 import { MAX_ARRAY_INDEX_EXCLUSIVE } from "../../shared/array-index-key.js";
+import { incrementedByOne } from "../../shared/binding-writes.js";
 
 import { isCanonI32Lowerable, makePlannedI32Probe, planI32Slots, type IsPromotedI32 } from "../analysis/i32-slots.js";
 import {
@@ -202,17 +203,8 @@ function countedPushPlan(
   const capacity = Number(condition.right.text);
   if (!Number.isSafeInteger(capacity) || capacity <= 0 || capacity > 1_000_000) return null;
 
-  const incrementor = loop.incrementor;
-  if (
-    !incrementor ||
-    (!ts.isPrefixUnaryExpression(incrementor) && !ts.isPostfixUnaryExpression(incrementor)) ||
-    incrementor.operator !== ts.SyntaxKind.PlusPlusToken ||
-    !ts.isIdentifier(incrementor.operand) ||
-    incrementor.operand.text !== indexName ||
-    checker.getSymbolAtLocation(incrementor.operand) !== indexSymbol
-  ) {
-    return null;
-  }
+  const counted = loop.incrementor && incrementedByOne(loop.incrementor);
+  if (!counted || checker.getSymbolAtLocation(counted) !== indexSymbol) return null;
 
   const statements = ts.isBlock(loop.statement) ? loop.statement.statements : [loop.statement];
   if (statements.length !== 1 || !ts.isExpressionStatement(statements[0])) return null;

@@ -13,13 +13,12 @@ import {
   arrayLikeElements,
   deleteOrThrow,
   emptyArray,
-  getIndex,
-  indexKey,
   presentElement,
   setOrThrow,
   STRING_ELEMENTS,
   type ElementsOf,
 } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { INDEX, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { mergeSort, type SortAfter } from "./dynamic-merge-sort.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -110,8 +109,7 @@ function sortedElements(
   const listed = b.slot("sort item count", INDEX);
   const append = (value: IrValueId): IrInstr[] => appendAt(b, listed, list, value);
   const collect = (index: IrValueId): IrInstr[] => {
-    const key = b.fresh();
-    if (order.skipsHoles) return [...indexKey(b, index, key), ...presentElement(b, object, key, append)];
+    if (order.skipsHoles) return presentElement(b, object, index, append);
     const value = b.fresh();
     return [...getIndex(b, object, index, value), ...append(value)];
   };
@@ -130,17 +128,10 @@ const inPlace: Placing = (b, instr, order, object, length, after) => (r) => {
   const list = b.fresh();
   const { zero, count, sorted, instrs } = sortedElements(b, instr, order, object, length, after, list);
   const writeBack = (index: IrValueId): IrInstr[] => {
-    const [key, value] = [b.fresh(), b.fresh()];
-    return [
-      ...indexKey(b, index, key),
-      ...getIndex(b, sorted, index, value),
-      ...setOrThrow(b, "sort", object, key, value),
-    ];
+    const value = b.fresh();
+    return [...getIndex(b, sorted, index, value), ...setOrThrow(b, "sort", object, index, value)];
   };
-  const removeHole = (index: IrValueId): IrInstr[] => {
-    const key = b.fresh();
-    return [...indexKey(b, index, key), ...deleteOrThrow(b, "sort", object, key)];
-  };
+  const removeHole = (index: IrValueId): IrInstr[] => deleteOrThrow(b, "sort", object, index);
   return [
     ...emptyArray(b, list),
     ...instrs,

@@ -1,7 +1,7 @@
 ---
 id: 8853
 title: "Half of the compiled Acorn module is error messages and function source text"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-12-23
 updated: 2026-12-23
@@ -15,11 +15,16 @@ area: ir
 goal: performance
 parent: 7682
 related: [2083, 7756, 7993, 8327, 8445, 8841]
+# 2026-12-23, slice 2: the public option with its description (4 lines), and one import where the pass is called.
+loc-budget-allow:
+  - src/index.ts
+  - src/ir/prepared-program/program-source.ts
 ---
 
 # #8853 — the text a Prepared module carries
 
-The project lead started slices 1 and 2 on 2026-12-23. Slice 1 is done, see [Result](#result-slice-1).
+The project lead started slices 1 and 2 on 2026-12-23. Both are done, see [slice 1](#result-slice-1) and
+[slice 2](#result-slice-2). Slices 3 and 4 are not started.
 
 ## Problem
 
@@ -141,3 +146,29 @@ whose key is in a local, was no longer fused (now pinned in `issue-7756`), and a
 Left for later: a fused read still passes a third operand that carries no value any more. Seven passes tell a read by it, and
 the open pull requests of the fast Acorn lane (8393 and those stacked on it) change the same places, so it goes after them,
 with the comments there that call it a diagnostic index.
+
+## Result, slice 2
+
+Measured 2026-12-23 on slice 1 with main 645a718e0 merged in, in the same container.
+
+| Module | Slice 1 | With `omitFunctionSource` | |
+| --- | ---: | ---: | ---: |
+| Acorn alone, WasmGC, as compiled | 1,942,566 | 1,516,621 | -21.9 % |
+| Acorn alone, WasmGC, `-Oz` | 1,601,166 | 1,175,135 | -26.6 % |
+| Corpus driver, WasmGC, as compiled | 2,497,990 | 2,064,964 | -17.3 % |
+| Corpus driver, linear memory, as compiled | 3,279,208 | 2,893,684 | -11.8 % |
+
+- **Acorn needs the option.** Without it, Acorn's module is byte-identical to slice 1: it holds code that may convert a
+  function to a string, for example `String(input)` of a value of any type, so its texts stay.
+- With the option, both backends give 23 of 23 syntax trees and 2 of 2 API cases.
+
+What changed:
+
+- `src/ir/program/function-source-demand.ts` runs once all functions of a program are lowered. One contract reads a source
+  text, and only lowered code calls it. Where no function calls it, function objects are created without their text.
+- The compile option `omitFunctionSource` leaves the texts out always. Every function then answers
+  `function () { [native code] }`. It holds for Prepared programs only, so the command line has no flag for it.
+- `retarget-calls.ts` has `replaceCalls`, the walk that `retargetCalls` and the new pass share.
+
+Review by an agent with fresh context, 2026-12-23: no wrong answer found. Fixed: the pass did not look into async states
+(no program reached that), it had a copy of the walk in `retarget-calls.ts`, and the tests covered one backend.

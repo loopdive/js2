@@ -32,9 +32,11 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { keyValues } from "../objects/key-values.js";
 import { isExactMathCallee } from "./math-method-table.js";
 import {
   memberWrites,
+  nameKeyValues,
   objectCreateCallee,
   realmMemberFacts,
   type MemberWrite,
@@ -311,6 +313,23 @@ function bindingFacts(
 }
 
 /**
+ * (#8532) Whether a read by key in `sourceFile` (`a["val" + "ues"]`, a pattern's computed key) may be of a member of
+ * `names`. What the names of its keys hold is taken from this file alone, and may be anything where the global object
+ * can be written under a name the file does not spell.
+ */
+export function mayReadByKey(sourceFile: ts.SourceFile, names: ReadonlySet<string>): boolean {
+  // A repeated global (#7672) as a key is a function's or a namespace's text, no member's name either way.
+  const { bindings, writes } = bindingFacts([sourceFile], NO_REPEATED);
+  const spelled = new Set(writes.flatMap((write) => ("key" in write && write.key !== undefined ? [write.key] : [])));
+  const nameValues = sourceMayWriteGlobalObject(sourceFile) ? undefined : nameKeyValues(bindings, spelled);
+  return writes.some((write) => {
+    if (!("computedKey" in write)) return false;
+    const values = keyValues(write.computedKey, nameValues);
+    return values === undefined || [...values].some((value) => typeof value === "string" && names.has(value));
+  });
+}
+
+/**
  * How a read of a name the program binds nowhere resolves (§9.1.1.4 the global Environment Record, whose object record
  * is the global object): `"absent"` where no code can create it, so `typeof` is "undefined" and a read throws a
  * ReferenceError; `"global-object"` where code may create it as a property of the global object, so the read asks that
@@ -330,6 +349,7 @@ interface BuiltinGlobalFacts {
     lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
   ) => (identifier: ts.Identifier) => UnboundGlobalName | undefined;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
+  readonly mayReadComputedKey: (name: string) => boolean;
 }
 
 const NO_REPEATED: RepeatedGlobals = new Map();
@@ -367,7 +387,7 @@ function builtinGlobalFacts(
     !bindings.has(identifier.text) && (libOnly(identifier) || (undeclaredByLib(identifier) && noUser(identifier)));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && !written.has("Object") && createCallees.every(pristine);
-  const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
+  const { writtenKeys, ambiguousGlobalReads, unspelledReadKeys } = realmMemberFacts(writes, bindings, createIsBuiltin);
   const mayWriteKey = (name: string, closedSites: ReadonlySet<ts.Node>): boolean =>
     ambiguousGlobalReads ||
     writtenKeys?.has(name) !== false ||
@@ -440,6 +460,7 @@ function builtinGlobalFacts(
         pristine(identifier)
       );
     },
+    mayReadComputedKey: (name) => unspelledReadKeys?.has(name) !== false,
   };
   byRepeated.set(repeated, facts);
   return facts;
@@ -486,6 +507,14 @@ function ancestorScopes(node: ts.Node): ts.Node[] {
   for (let current = node.parent; current; current = current.parent)
     if (ts.isFunctionLike(current) || ts.isSourceFile(current)) scopes.push(current);
   return scopes;
+}
+
+/** (#8496) Whether a read by key (`o[k]`, a pattern's computed key) in the sources whose key is no literal may evaluate it to `name`. */
+export function mayReadComputedKey(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+): (name: string) => boolean {
+  return builtinGlobalFacts(checker, sourceFiles).mayReadComputedKey;
 }
 
 /** Whether code in the closed program could write this property of the global object through a receiver alias. */

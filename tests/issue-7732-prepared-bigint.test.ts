@@ -5,7 +5,6 @@
 // BigInt is made at run time from a function parameter, so nothing folds and no operand is checker-typed `bigint`.
 import { afterEach, describe, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { BIGINT_ABORT } from "../src/ir/program/dynamic-bigint.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -47,6 +46,13 @@ function eq(a, b) { return a == b; }
 var out = [s("255") === s("0xff"), s("255") !== s("255"), s("255") === "255", s("255") === 255,
   s("${WIDE}") === s("${WIDE}"), eq(s("7"), s("0x7")), eq(s("7"), null), !!s("0"), !!s("18446744073709551616"),
   !!s("-1"), Object.prototype.toString.call(s("1"))].join(",");`);
+  }, 120_000);
+
+  // (#8378) `+b` was a named abort until ToNumber of a BigInt threw its TypeError.
+  it("throws the TypeError for ToNumber of a BigInt an untyped operand holds", async () => {
+    await agreesWithNode(`function op(a) { return +a; }
+var out;
+try { out = String(op(BigInt("1"))); } catch (e) { out = e.name; }`);
   }, 120_000);
 
   // (#8349) These were named aborts until BigInt arithmetic and ordering existed.
@@ -101,12 +107,19 @@ var out = Object.keys(o).join(",");`,
     );
   }, 120_000);
 
+  it("reads a key BigInt.prototype owns, where the program holds it", async () => {
+    await agreesWithNode(
+      `var P = BigInt.prototype;\nfunction r(v) { return v.toLocaleString; }\nvar out = typeof r(BigInt("1"));`,
+      true,
+      runnerOptions(),
+    );
+  }, 120_000);
+
   it.each([
-    ["+b", `function op(a) { return +a; }\nout = String(op(BigInt("1")));`, BIGINT_ABORT.toNumber],
     [
-      "a key BigInt.prototype owns, read where the program holds it",
-      `var P = BigInt.prototype;\nfunction r(v) { return v.toLocaleString; }\nout = typeof r(BigInt("1"));`,
-      "member read 'toLocaleString' of a bigint without it: BigInt.prototype's own, which the realm lacks",
+      "a key BigInt.prototype owns, read where the program does not hold it",
+      `function r(v) { return v.toLocaleString; }\nout = typeof r(BigInt("1"));`,
+      "member read 'toLocaleString' of a bigint needs BigInt.prototype's properties",
     ],
   ])(
     "aborts by name at %s",

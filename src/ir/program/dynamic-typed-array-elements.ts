@@ -5,7 +5,7 @@
  * of a realm TypedArray constructor, the Set of one element and (#8120) the copy of a range of elements.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { getIndex } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { toIndex, unlessUndefined } from "./dynamic-buffer.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -90,6 +90,16 @@ export function copyElements(
         ...setTypedArrayElement(b, instr, target, written, value),
       ];
     }),
+  ];
+}
+
+/** (#8571) `steps` where the Number `count` of elements to copy is above 0. */
+export function whereAny(b: ObjectStaticBuilders, count: IrValueId, steps: IrInstr[]): IrInstr[] {
+  const [none, any] = [b.fresh(), b.fresh()];
+  return [
+    numberConst(0, none),
+    { kind: "binary", op: "f64.gt", lhs: count, rhs: none, result: any, resultType: BOOLEAN },
+    statementIf(any, steps),
   ];
 }
 

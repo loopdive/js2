@@ -26,6 +26,7 @@ import {
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { functionSourceText } from "./dynamic-function-operations.js";
 import { byProxy, objectStatic, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
@@ -120,7 +121,7 @@ function boundCall(
 /**
  * §7.3.19 CreateListFromArrayLike step 6.b–c, for the runtime's loop: the caller called with a null callee (no call of
  * the program passes one), the array-like as `this` and the index as its one argument answers
- * Get(this, ToString(index)).
+ * Get(this, index).
  */
 function listElementTest(
   b: ObjectStaticBuilders,
@@ -131,14 +132,11 @@ function listElementTest(
     instrs: [{ kind: "unary", op: "ref.is_null", rand: callee, result: cond, resultType: BOOLEAN }],
     cond,
     answer: (r) => {
-      const index = argumentOf(b, vector, 0);
-      const [text, key] = [b.fresh(), b.fresh()];
-      b.kinds.learn(index.value, ["number"]);
+      const [argument, index] = [argumentOf(b, vector, 0), b.fresh()];
       return [
-        ...index.instrs,
-        ...b.stringOf(instr, index.value, text),
-        carried(text, key),
-        realmCall("js.object.get", [receiver, key, receiver], r),
+        ...argument.instrs,
+        b.intrinsic(instr, "js.number.unbox", [argument.value], index),
+        ...getIndex(b, receiver, index, r),
       ];
     },
   };
@@ -149,7 +147,7 @@ function listElementTest(
  * function's elements up to ToLength(Get(argArray, "length")), read in index order; a TypeError for a primitive, but
  * for an `undefined` or `null` argArray where `nullishIsEmpty` (Function.prototype.apply's step 3: no arguments). An
  * object whose own index properties the realm lacks (a String object, `unlessStringObject`) and a list above
- * {@link LIST_LIMIT} are the run-time abort.
+ * {@link LIST_LIMIT} are the run-time abort, as is (#8720) every list where no caller is installed to read its elements.
  */
 export function withArgumentList(
   b: FunctionMethodBuilders,
@@ -158,6 +156,8 @@ export function withArgumentList(
   nullishIsEmpty: boolean,
   then: (list: IrValueId) => Arm,
 ): Arm {
+  if (!b.program.sharedBuiltinCaller)
+    return (r) => b.abort(instr, "an argument list in a program without top-level code", r);
   const listOf = (count: IrValueId, r: IrValueId): IrInstr[] => {
     const list = b.fresh();
     return [closureCall(IR_CLOSURE_ARGUMENT_LIST, [argArray, count], list), ...then(list)(r)];

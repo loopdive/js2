@@ -24,7 +24,8 @@ import {
 } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
-import { createDataElement, emptyArray } from "./dynamic-array-like.js";
+import { emptyArray } from "./dynamic-array-like.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { aggregateError } from "./dynamic-error-constructors.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -269,7 +270,7 @@ function elementRecord(
   const [absent, alreadyCalled, boxed, count] = Array.from({ length: 4 }, b.fresh);
   return [
     b.intrinsic(instr, "js.value.undefined", [], absent),
-    ...createDataElement(b, state.values, index, absent),
+    createIndex(state.values, index, absent),
     ...vectorOf(b, [absent], alreadyCalled, 0),
     b.intrinsic(instr, "js.number.box", [index], boxed),
     ...vectorOf(b, [alreadyCalled, boxed, state.values, state.capability, state.remaining], record),
@@ -397,7 +398,7 @@ function elementFunction({ settled, aggregate }: ElementFunction): Algorithm {
         ...capability.instrs,
         ...remaining.instrs,
         ...(settled ? settledObject(b, settled, x, element) : [carried(x, element)]),
-        ...createDataElement(b, values.value, index, element),
+        createIndex(values.value, index, element),
         ...settleWhenDone(
           b,
           instr,

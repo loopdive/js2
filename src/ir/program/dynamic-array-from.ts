@@ -7,12 +7,13 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall, Call, InPlaceCall } from "./builtin-method-algorithms.js";
-import { arrayLikeItems, getIndex, indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import { arrayLikeItems, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { ARRAY_ID } from "./dynamic-array-species.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { byIterableKind, iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import { callArguments, indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import { createDataPropertyOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { createIndexOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructAnyOr } from "./dynamic-proxy-invocation.js";
 import { callbackCall, namedKey, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -41,8 +42,8 @@ function created(b: ObjectStaticBuilders, call: InPlaceCall, args: readonly IrVa
 /** The value a `from` takes for the value `value` at `index`: `mapfn`'s answer, else `value` itself. */
 export type Mapping = (value: IrValueId, index: IrValueId, result: IrValueId) => IrInstr[];
 
-/** `value`, mapped, defined at `index` on `array`. */
-function defineMapped(
+/** `value`, mapped, created at `index` on `array`. */
+function createMapped(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   map: Mapping,
@@ -50,12 +51,8 @@ function defineMapped(
   index: IrValueId,
   value: IrValueId,
 ): IrInstr[] {
-  const [key, mapped] = [b.fresh(), b.fresh()];
-  return [
-    ...indexKey(b, index, key),
-    ...map(value, index, mapped),
-    ...createDataPropertyOrThrow(b, instr, array, key, mapped),
-  ];
+  const mapped = b.fresh();
+  return [...map(value, index, mapped), ...createIndexOrThrow(b, instr, array, index, mapped)];
 }
 
 /**
@@ -76,7 +73,7 @@ const fromIterated =
       ...values((value, index) => {
         const next = b.fresh();
         return [
-          ...defineMapped(b, call.instr, map, array, index, value),
+          ...createMapped(b, call.instr, map, array, index, value),
           ...successor(b, index, next),
           writeSlot(slot, next),
         ];
@@ -104,7 +101,7 @@ const fromArrayLike =
       numberConst(0, zero),
       ...indexLoop(b, `${FROM} index`, zero, length, (index) => {
         const value = b.fresh();
-        return [...getIndex(b, items, index, value), ...defineMapped(b, call.instr, map, array, index, value)];
+        return [...getIndex(b, items, index, value), ...createMapped(b, call.instr, map, array, index, value)];
       }),
       ...setLength(b, call.instr, FROM, array, read.key, length),
       carried(array, r),
@@ -215,10 +212,7 @@ export function arrayOf(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
     items.count,
     b.intrinsic(instr, "js.number.box", [count], boxed),
     ...created(b, call, [boxed], count)(array),
-    ...items.each((value, index) => {
-      const key = b.fresh();
-      return [...indexKey(b, index, key), ...createDataPropertyOrThrow(b, instr, array, key, value)];
-    }),
+    ...items.each((value, index) => createIndexOrThrow(b, instr, array, index, value)),
     ...lengthKey.instrs,
     ...setLength(b, instr, "Array.of", array, lengthKey.key, count),
     carried(array, result),
