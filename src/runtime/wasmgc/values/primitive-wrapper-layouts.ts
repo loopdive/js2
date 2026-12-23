@@ -4,7 +4,6 @@ import { createOpenObjectSubtypeDeclaration } from "./object-layouts.js";
 
 export const PRIMITIVE_WRAPPER_KINDS = Object.freeze(["Boolean", "Number", "String", "Symbol", "BigInt"] as const);
 export type PrimitiveWrapperKind = (typeof PRIMITIVE_WRAPPER_KINDS)[number];
-export const PRIMITIVE_WRAPPER_DATA_FIELD = 6;
 
 /** Symbolic shapes only; a backend owner must authenticate all issued prerequisites. */
 export interface PrimitiveWrapperTypeKeys {

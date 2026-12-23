@@ -18,6 +18,7 @@ import {
   onObjectReceiver,
   regexpExecution,
   shadowedProtocol,
+  unlessSubclassMade,
 } from "./dynamic-regexp-test.js";
 import { splitLimit } from "./dynamic-string-split.js";
 import { type Arm, I32, holdsObject } from "./dynamic-value-chains.js";
@@ -71,7 +72,8 @@ function privateMatcher(
   };
   const branded: Arm = (r) => {
     const brand = b.fresh();
-    return [realmCall("js.object.is-regexp", [regexp], brand), b.branch(brand, unshadowed, no, r, BOOLEAN)];
+    const plain = unlessSubclassMade(b, instr, regexp, no, unshadowed, BOOLEAN);
+    return [realmCall("js.object.is-regexp", [regexp], brand), b.branch(brand, plain, no, r, BOOLEAN)];
   };
   return [
     ...b.realmIntrinsic(REGEXP_ID, intrinsic),

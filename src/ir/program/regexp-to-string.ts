@@ -20,7 +20,7 @@ export function regexpToString(
 ): Arm {
   const object: Arm = (r) =>
     b.program.sharedToPrimitive
-      ? [sharedConversionCall(instr, REGEXP_TO_STRING_HELPER, receiver, r, CARRIER)]
+      ? [sharedConversionCall(instr, REGEXP_TO_STRING_HELPER, [receiver], r, CARRIER)]
       : sourceAndFlags(b, instr, receiver, r);
   return (r) =>
     b.kindChain(
