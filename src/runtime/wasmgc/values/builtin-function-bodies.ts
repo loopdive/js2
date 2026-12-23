@@ -99,6 +99,8 @@ export interface BuiltinFunctionBodyOperands extends Pick<
    * dispatcher `(receiver, callee, …args)`.
    */
   readonly accessorCalls?: readonly [FuncHandle, FuncHandle];
+  /** (#8602) The realm's proxy carrier, where it holds proxies: a proxy can be an accessor half. */
+  readonly proxyTypeIdx?: number;
   /**
    * (#8038, #8130) Where the realm holds generator functions: the global of their [[Prototype]],
    * %GeneratorFunction.prototype% ({@link sourceClosurePrototype}).

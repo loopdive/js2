@@ -33,7 +33,7 @@ import {
 } from "../resources/native-realm-collections.js";
 import { reserveNativeRealmGenerators } from "../resources/native-realm-generators.js";
 import { ITERATOR_PROTOTYPE_IDS, reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
-import { reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
+import { realmCallableTest, reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
 import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
@@ -634,6 +634,7 @@ function reserveKernelLayouts(
   return { indexKeys, arrays, layoutPlan, layouts, wrappers, date, buffers };
 }
 type KernelLayouts = ReturnType<typeof reserveKernelLayouts>;
+type KernelFamilies = ReturnType<typeof reserveKernelFamilies>;
 
 /** The RegExp object, its matcher and its pattern compiler, each where the program needs it. */
 function reserveKernelRegExp(
@@ -765,6 +766,7 @@ function reserveKernelObjectModel(
   { features }: HeldFamilies,
   { equality, booleans, bigints, bigintPlan, symbols }: KernelValues,
   { arrays, layouts, layoutPlan }: KernelLayouts,
+  { proxies }: KernelFamilies,
 ) {
   const { key } = pack.requirements.description,
     strings = pack.strings.strings,
@@ -816,6 +818,7 @@ function reserveKernelObjectModel(
     errorDependencies: pack.substrate.errorDependencies,
     closures: population.closures,
     ...(arrays ? { arrayDefine: arrays.define } : {}),
+    ...(proxies ? { proxies } : {}),
   };
   const descriptors = reserveNativeObjectDescriptorResources(
     tx,
@@ -847,7 +850,7 @@ function reserveKernelResources(
   const objects = reserveKernelLayouts(tx, pack, held, values);
   const regexps = reserveKernelRegExp(tx, pack, inputs, held, objects);
   const families = reserveKernelFamilies(tx, pack, held, values, objects);
-  const model = reserveKernelObjectModel(tx, pack, inputs, held, values, objects);
+  const model = reserveKernelObjectModel(tx, pack, inputs, held, values, objects, families);
   const { layouts, wrappers, arrays, indexKeys, date, buffers } = objects;
   const { regexp, regexpMatch, regexpAccessors } = regexps;
   const { collections, generators, iterators, proxies, promises, realmSymbols, species, sumPrecise } = families;
@@ -873,6 +876,7 @@ function reserveKernelResources(
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
+    ...(proxies ? { proxies } : {}),
     algorithms: {
       ...regexpAccessors?.algorithms,
       ...collections?.algorithms,
@@ -1051,6 +1055,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...population,
     arrayIndexKey: k.arrays?.indexKey,
     generators: k.generators,
+    proxies: k.proxies,
     kernel: k.kernel,
     bigints: k.bigints,
     sourceObjects: k.sourceObjects.served,
@@ -1118,6 +1123,7 @@ export function fillNativeRealmResources(
     fillNativeBuiltinFunctionResources(tx, k.kernel);
     if (k.arrays)
       fillNativeRealmArrays(tx, k.arrays, {
+        isCallable: realmCallableTest(k.sourceObjects.served, k.kernel),
         kernel: k.kernel,
         values: pack.strings.number!.values,
         defineAccessorBody: nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies)

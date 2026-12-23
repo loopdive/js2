@@ -6,7 +6,7 @@
  * block/loop/if/try sub-bodies. This module provides a single implementation
  * so callers don't each duplicate the recursion logic.
  */
-import type { Instr } from "./instructions.js";
+import type { CatchClause, Instr } from "./instructions.js";
 import type { NeutralInstr } from "./neutral-instructions.js";
 
 /** What a body is written in. Both have the same nesting. */
@@ -95,6 +95,13 @@ export function isLocalAccess(
   return op.op === "local.get" || op.op === "local.set" || op.op === "local.tee";
 }
 
+/** The kinds of `I` that hold nested instruction lists. */
+type NestingOp<I extends NeutralInstr> = I extends NeutralInstr
+  ? [Extract<I[keyof I], NeutralInstr[] | CatchClause[]>] extends [never]
+    ? never
+    : I["op"]
+  : never;
+
 /** Map the immediate instruction buffers without changing the producer. */
 export function rewriteChildren(
   op: NeutralInstr,
@@ -109,6 +116,7 @@ export function rewriteChildren(
     case "if":
       return { ...op, then: rewrite(op.then), ...(op.else && { else: rewrite(op.else) }) };
     default:
-      return op;
+      // A new kind with nested lists fails to type-check here; `walkChildren` must learn it too.
+      return op satisfies { op: Exclude<NeutralInstr["op"], NestingOp<NeutralInstr>> };
   }
 }

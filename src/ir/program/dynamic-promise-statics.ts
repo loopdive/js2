@@ -141,7 +141,7 @@ const tryCall: Algorithm = (b, { instr, receiver, args, argumentVector }, result
     capabilityOf(b, capability, field),
   );
   const settle = settlement(b, instr, resolve!.value, reject!.value);
-  const callable = b.holds(instr, callback.value, ["function"]);
+  const callable = b.callable(instr, callback.value);
   const call: Arm = (r) => {
     if (argumentVector === undefined)
       return callbackCall(b, instr, "Promise.try", callback.value, absent, args.slice(1), r);
@@ -290,7 +290,7 @@ function combinator(name: Combinator): Algorithm {
     const [capability, promiseResolve, values, one, boxed, remaining] = Array.from({ length: 6 }, b.fresh);
     const collecting = name !== "race";
     const read = getNamed(b, ctor, "resolve", promiseResolve);
-    const callable = b.holds(instr, promiseResolve, ["function"]);
+    const callable = b.callable(instr, promiseResolve);
     const state = { values, capability, remaining };
     const done = (list: IrValueId): IrInstr[] => {
       if (name !== "any") return callCapability(b, instr, capability, "resolve", list);

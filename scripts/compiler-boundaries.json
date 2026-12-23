@@ -17029,6 +17029,11 @@
       "layer": "wasm-model"
     },
     {
+      "path": "src/wasm/physical/shared-locals.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
       "path": "src/wasm/physical/type-layout.ts",
       "state": "clean",
       "layer": "wasm-physical"
