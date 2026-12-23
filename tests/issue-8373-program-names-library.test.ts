@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import type { RealmLibrarySupply } from "../src/compiler/realm-library-supply.js";
 import { agreesWithNode, preparedOptions, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 
 const TIMEOUT = 120_000;
 
@@ -25,7 +26,11 @@ const list = (count) => {
   for (let i = 0; i < count; i++) out[i] = i;
   return out;
 };
-const Toolbox = { Point, move: (point, by) => helper(point, by), tag: () => TAG, list };
+function plain(point) {
+  point = arguments[0] === point ? 0 : point;
+  return typeof this + arguments[0];
+}
+const Toolbox = { Point, plain, move: (point, by) => helper(point, by), tag: () => TAG, list };
 Object.defineProperty(realm, "Toolbox", { value: Toolbox, writable: true, enumerable: false, configurable: true });
 Object.defineProperty(Date.prototype, "toToolbox", {
   value: function toToolbox() { return Point.from(this.getTime()); }, writable: true, enumerable: false, configurable: true,
@@ -49,6 +54,10 @@ const inNode = (body: string, library = BODY): string => {
   // The library's own `Math` is the realm's built-in, whatever the program does to the global one.
   runInContext(`(function (Math) { "use strict"; ${library} })({ floor: Math.floor });`, context);
   return String(runInContext(`${body}\n;String(out);`, context));
+};
+const refusal = async (body: string, using = options): Promise<string[]> => {
+  await yieldToRpc();
+  return (await compile(body, using)).errors.map(({ message }) => message);
 };
 const HEAD = `var out = ""; function add(v) { out += v + "|"; }
 function name(f) { try { f(); return "none"; } catch (e) { return e.name; } }\n`;
@@ -101,8 +110,7 @@ it(
   "keeps the built-ins it calls when the program writes them",
   async () => {
     await yieldToRpc();
-    const redeclared = await compile(`var Math = { floor: 1 }; Toolbox; Math.floor;`, options);
-    expect(redeclared.errors.map(({ message }) => message)).toEqual([
+    expect(await refusal(`var Math = { floor: 1 }; Toolbox; Math.floor;`)).toEqual([
       "the program declares Math, a global a realm library reads",
     ]);
     await yieldToRpc();
@@ -147,6 +155,65 @@ it(
   async () => {
     await yieldToRpc();
     await agreesWithNode(`var out = typeof Toolbox;`, true, preparedOptions());
+  },
+  TIMEOUT,
+);
+
+it(
+  "is strict code whatever the program's goal",
+  async () => {
+    await yieldToRpc();
+    await agrees(`add((0, Toolbox.plain)(4));`);
+  },
+  TIMEOUT,
+);
+
+it(
+  "is found by every way to spell its key",
+  async () => {
+    await yieldToRpc();
+    await agrees(`var T; ({ Toolbox: T } = globalThis); add(typeof T); ({ "Toolbox": T } = globalThis); add(typeof T);
+var { "Toolbox": U } = globalThis; add(typeof U); var { ["Toolbox"]: V } = globalThis; add(typeof V);`);
+    await yieldToRpc();
+    await agrees(`var g = this; add("Toolbox" in g); add(g.hasOwnProperty("Toolbox"));
+function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); } add(has(g, "Toolbox"));`);
+    await yieldToRpc();
+    await agrees(`add(new Function("return typeof Tool\\\\u0062ox")());`);
+    await yieldToRpc();
+    await agrees(`Toolbox.extra = 5; add(Toolbox.extra); Toolbox.Point.from = function () { return 6; };
+add(Toolbox.Point.from(1));`);
+    await yieldToRpc();
+    await agrees(`add(eval("1 + 1")); add(typeof Toolbox); add(typeof eval("Toolbox"));`);
+  },
+  TIMEOUT,
+);
+
+it(
+  "is not the var of a Module, and refuses a Script's declaration that has no storage in the realm",
+  async () => {
+    const moduleOptions = { ...options, fileName: "entry.mjs", scriptGoal: false, inferModuleStrictArguments: true };
+    const run = async (expected: string) => {
+      await yieldToRpc();
+      const result = await compile(
+        `var Toolbox; var before = typeof Toolbox; Toolbox = 3;
+if (before + typeof globalThis.Toolbox !== "${expected}") throw 1; export {};`,
+        moduleOptions,
+      );
+      expect(result.errors.filter(({ severity }) => severity !== "warning")).toEqual([]);
+      return instantiatePreparedArtifact(result).instance.exports.__module_init as () => void;
+    };
+    (await run("undefinedobject"))();
+    expect(await run("objectnumber")).toThrow(WebAssembly.Exception);
+    for (const source of [
+      `{ var Toolbox = 2; } this.Toolbox;`,
+      `for (var Toolbox of [1]) {} this.Toolbox;`,
+      `var { Toolbox } = { Toolbox: 5 }; this.Toolbox;`,
+      `Toolbox; { function Toolbox() {} }`,
+      `function Toolbox() {} new Date(5).toToolbox();`,
+    ])
+      expect(await refusal(source), source).toEqual([
+        "the program declares Toolbox, a realm library's global, in a form that has no storage in the realm yet",
+      ]);
   },
   TIMEOUT,
 );

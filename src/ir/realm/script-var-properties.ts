@@ -5,6 +5,7 @@ import { blockVarProperties } from "../functions/annexb-block-function-values.js
 import { scriptGlobalDeclarationKeys } from "../../shared/eval-declaration-names.js";
 import {
   identifierValueSymbol,
+  isExpandoSymbol,
   isNonReferenceName,
   outermostParenthesized,
   skipOuterExpressions,
@@ -42,7 +43,8 @@ export function scriptVarProperties(
   const conversions = new Set<string>();
   const implicit = new Set<string>();
   const withReceiverSymbols = new Map<string, ts.Symbol>();
-  const receiverSymbols = new Set<ts.Symbol>();
+  // What the checker binds a reference to a created property to: a "declaration" that created none of its own.
+  const createdSymbols = new Set<ts.Symbol>();
   const receiverProperties = new Map<string, boolean>();
   let blockVars: ReturnType<typeof blockVarProperties> | undefined;
   let readsUnstoredKeys = false;
@@ -166,7 +168,8 @@ export function scriptVarProperties(
     // (#8373) A realm library creates its properties before the Script runs; a `var` of the name finds them there.
     for (const name of libraryNames) implicit.add(name);
     const unavailable = new Set<string>();
-    for (const statement of script.statements) {
+    // A module's `var` is no property of the global object.
+    for (const statement of scriptGoal ? script.statements : []) {
       for (const entry of moduleInitBindings(statement, "with-for-in-of-heads")) {
         if (!("name" in entry)) continue;
         const { name, declaration } = entry;
@@ -192,7 +195,7 @@ export function scriptVarProperties(
           continue;
         }
         declarations.add(declaration);
-        if (fromLibrary) receiverSymbols.add(symbol);
+        if (fromLibrary) createdSymbols.add(symbol);
         else names.add(name.text);
       }
     }
@@ -244,7 +247,7 @@ export function scriptVarProperties(
       if (dynamicScope && symbol) withReceiverSymbols.set(key, symbol);
       else {
         implicit.add(key);
-        if (symbol) receiverSymbols.add(symbol);
+        if (symbol) createdSymbols.add(symbol);
       }
     }
     // (#8143) Only an escaped global object or a spelled key nothing creates reads a key its storage may lack. (#8414)
@@ -265,7 +268,7 @@ export function scriptVarProperties(
     if (implicit.has(node.text)) {
       if (isNonReferenceName(node) || evalMayDeclareAround(node, NO_SITES)) return false;
       const symbol = identifierValueSymbol(checker, node);
-      return symbol === undefined || receiverSymbols.has(symbol);
+      return symbol === undefined || createdSymbols.has(symbol) || isExpandoSymbol(symbol);
     }
     const expected = withReceiverSymbols.get(node.text);
     if (!expected || node.getSourceFile() !== script || isNonReferenceName(node)) return false;

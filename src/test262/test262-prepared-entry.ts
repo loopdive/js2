@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { redeclaredLibraryGlobal } from "../ir/realm-library/demand.js";
+import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   demandedLibraries,
   markLibrarySources,
@@ -588,7 +588,7 @@ function present(
       "prepared-reserved-dynamic-function-prefix",
       "identifier uses the reserved dynamic-function prefix",
     );
-  const request: PresentRequest = { exactFiles, entryFile, options, singleSource, profile, unlowerableBodies, isolatedEval };
+  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
   if (singleSource && options.realmLibraries)
     libraries = demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
@@ -603,6 +603,7 @@ interface PresentRequest {
   readonly exactFiles: Record<string, string>;
   readonly entryFile: string;
   readonly options: Test262CompileOptions;
+  readonly scriptGoal: boolean;
   readonly singleSource: boolean;
   readonly profile: ReturnType<typeof resolveCompileTargetProfile>;
   readonly unlowerableBodies: UnlowerableBodies;
@@ -626,7 +627,7 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, singleSource, profile, unlowerableBodies, isolatedEval }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -637,13 +638,8 @@ function presentAnalyzed(
       "prepared-source-graph-incomplete",
       "frontend did not retain the complete supplied name/text graph",
     );
-  const redeclared = redeclaredLibraryGlobal(analyzed.checker, analyzed.sourceFiles);
-  if (redeclared !== undefined)
-    return adapterRefusal(
-      entryFile,
-      "prepared-realm-library-global-redeclared",
-      `the program declares ${redeclared}, a global a realm library reads`,
-    );
+  const conflict = libraryConflict(analyzed.checker, analyzed.sourceFiles, scriptGoal);
+  if (conflict !== undefined) return adapterRefusal(entryFile, "prepared-realm-library-global-redeclared", conflict);
   const literalDynamicCodeSources =
     added.length === 0
       ? []

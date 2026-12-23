@@ -66,17 +66,18 @@ joined with each other into one text.
 A program gets it when its own code **names** one of the library's keys:
 
 - an identifier `Temporal` that resolves to no declaration of the program, or to a Script's `var`
-- a member name (`x.Temporal`, `d.toTemporalInstant`), as the key of an element access too
-- a string literal that is exactly the name of a global, beside the global object (`"Temporal" in this`,
-  `verify(this, "Temporal")`), by the scan of #8679. A label "Temporal" in data does not count
+- a property's name (`x.Temporal`, `d.toTemporalInstant`), as the key of an element access or of a destructuring too
+- a string literal that is exactly the name of a global, where the code holds the global object as a value
+  (`var g = this; "Temporal" in g`, `verify(this, "Temporal")`). Without that, a label "Temporal" does not count. The
+  scan of #8679 sees only a literal beside the global object, which misses the alias
 - a string literal that is exactly a member key (`"toTemporalInstant"`): no other data spells it
 
 Comments do not count: 39 lines of `language/` say "Temporal Dead Zone". A program with its own `class`, `let` or
 `import` of the name does not get the library by its identifier.
 
 **A key that nobody knows does not pull the library in.** It would add 700 KB and 18 s to each program with
-`globalThis[k]`. The program stops by name instead when such a key turns out to be `Temporal`, as it does for every
-built-in the realm does not hold. No answer is silently wrong. (#8341 planned to pull it in when the global object
+`globalThis[k]`. Such a program sees a realm without the library: `globalThis["Tem" + "poral"]` answers `undefined`, as
+every program does today. That answer is wrong, and only the image makes the right one cheap. (#8341 planned to pull it in when the global object
 escapes. With an image that costs little time, and the rule can change in one place, `demand.ts`.)
 
 **Cost for every other program: zero bytes.** Accepted by comparing binaries, not by argument.
@@ -91,7 +92,9 @@ object (writable, configurable, not enumerable). Its `@@toStringTag`, the constr
 |---|---|
 | `let` / `const` / `class Temporal` | shadows it; `globalThis.Temporal` stays |
 | `var Temporal;` | declares nothing new, the value stays the library's (CreateGlobalVarBinding with an existing property). The `var` is backed by the property the library created, so the Script does not declare it a second time |
-| `function Temporal() {}` | replaces the property; the library is not asked for by that name |
+| `var Temporal` in a block, a loop head or a pattern; a block's `function Temporal() {}` | refused by name: the realm has no shared storage for these forms yet |
+| `var Temporal` in a Module | the module's own binding; the property stays |
+| `function Temporal() {}` | replaces the property; the library is not asked for by that name. A program that needs it for a member is refused by name |
 | `delete globalThis.Temporal` | ordinary, the property is configurable; a read afterwards is a ReferenceError |
 | `Object.getOwnPropertyNames(globalThis)` | stops today for every program. With #8718 the list comes from the object and holds `Temporal` once |
 
@@ -137,7 +140,6 @@ change. The image then becomes the default.
 | Module | Content |
 |---|---|
 | `src/ir/realm-library/demand.ts` | what a library adds; which libraries a program names |
-| `src/ir/realm/keys-beside-global-object.ts` | the scan of #8679, shared |
 | `src/ir/realm-library/program-parts.ts` | the parts of a program: its own sources, each library's |
 | `src/compiler/realm-library-supply.ts` | the supply |
 
@@ -181,14 +183,27 @@ runner that is not in the change.
 
 **A limit found:** the TypeScript checker has one global scope. A Script that declares a global the library reads
 (`var Math = ...`) would make the library read the program's variable. Such a program is refused by name
-(`redeclaredLibraryGlobal`). With an image the question does not arise. No test262 file does it: #8647's library reads
+(`libraryConflict`). With an image the question does not arise. No test262 file does it: #8647's library reads
 12 globals (`Object`, `Date`, `BigInt`, …), and none of the 6,643 files that mention `Temporal` or `toTemporalInstant`
 declares one of them at its top level (counted from the syntax trees, 2026-12-23).
 
 **Left for step 3** (needs #8647 on main): the registry's row for Temporal, the runner's
 `TEST262_REALM_LIBRARIES=temporal`. A program of several files gets no library yet.
 
+## Review (2026-12-23)
+
+A fresh-context review ran some 100 small programs against node and found six groups of wrong answers. All are fixed or
+refused by name, each with a test:
+
+- The library ran as sloppy code in a Script run. It is strict now.
+- `var Temporal` as a loop head, in a pattern or in a block had a second storage. Refused by name.
+- A Module's own `var Temporal` was tied to the property. It is not any more.
+- An alias of the global object, a destructuring key or an escaped name in a `Function` text did not bring the library in.
+- `function Temporal() {}` switched off the members too (`toTemporalInstant`).
+- `Temporal.k = v` at the top level did not compile.
+- A literal `eval` stopped once the library was in the program.
+
 ## Found on the way
 
-A function that returns a top-level string `const` stops on main:
-`const U = "abc"; function f() { return U } f()`. It is unrelated and gets its own issue.
+- A function that returns a top-level string `const` stopped on main: #8769, which this change builds on.
+- `Object.defineProperty(globalThis, "x", …)` at the top level is refused on main: "globalThis is not in scope".

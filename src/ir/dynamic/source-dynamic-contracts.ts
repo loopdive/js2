@@ -86,7 +86,7 @@ import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lis
 import { isNonReferenceName, stripParens } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
-import { libraryGlobals, ownSources, partOf, programParts } from "../realm-library/program-parts.js";
+import { isLibrarySource, libraryGlobals, ownSources, partOf, programParts } from "../realm-library/program-parts.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { isClassMemberDeclaration, isMemberClosure } from "../classes/class-values.js";
 import {
@@ -533,7 +533,8 @@ export interface DynamicSourceInput {
  * `startupSources` are the sources startup runs, every one but the literal dynamic-code sources (#7487). The answers
  * that need the program's only script to run first are asked over them: the script-var homes
  * (`irOwnedScriptVarHome`), the function declarations read as values, the Annex B block functions and the static
- * function values. Every other answer here reads the whole program. (#7487) `literalCode`: the program's literal
+ * function values. Every other answer here reads the whole program, (#8373) a realm library's
+ * code apart from the program's own where the two may differ (`programParts`). (#7487) `literalCode`: the program's literal
  * dynamic-code sites. A `Function` site makes a value of its source's declaration as a declaration read as a value
  * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
@@ -938,7 +939,13 @@ function receiverBindings(
   let coercesReceiver = false;
   const visit = (node: ts.Node): void => {
     observesNewTarget ||= isClassDefinition(node) || isNewTargetObserver(node);
-    if (checksEval && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
+    if (
+      checksEval &&
+      !isLibrarySource(node.getSourceFile()) &&
+      ts.isIdentifier(node) &&
+      GLOBAL_ALIASES.has(node.text) &&
+      !isNonReferenceName(node)
+    )
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     // (#8383) A rest parameter's Array is made of the entry's count and extras, an arrow's too.
     closuresReadArgumentsEntry ||= ts.isParameter(node) && node.dotDotDotToken !== undefined;

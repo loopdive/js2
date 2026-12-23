@@ -15213,14 +15213,6 @@
       "nextBoundary": "Source-and-checker answer which realm libraries a program names (#8373); moves with program-parts.ts under frontend/ts."
     },
     {
-      "path": "src/ir/realm/keys-beside-global-object.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "8373",
-      "nextBoundary": "Source scan of the literal keys spelled beside the global object (#8373); moves with script-var-properties.ts under frontend/ts."
-    },
-    {
       "path": "src/compiler/realm-library-supply.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

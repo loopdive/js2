@@ -4,7 +4,7 @@
  * as one Module that startup runs first.
  */
 import type { MultiTypedAST } from "../checker/index.js";
-import type { ts } from "../ts-api.js";
+import { ts } from "../ts-api.js";
 import { type RealmLibrary, namesLibrary } from "../ir/realm-library/demand.js";
 import { markLibrarySource } from "../ir/realm-library/program-parts.js";
 
@@ -18,18 +18,15 @@ export interface RealmLibrarySupply {
 /** The library's name in the graph, which no file system path and no dynamic-code source has. */
 const libraryFileName = ({ name }: RealmLibrary): string => `<realm-library:${name}>.js`;
 
-/** The supplies whose library `entry` or a literal dynamic-code text of it names. */
+/** The supplies whose library the entry or a literal dynamic-code text of it names. */
 export function demandedLibraries(
   supplies: readonly RealmLibrarySupply[],
   { checker, entryFile }: MultiTypedAST,
   scriptGoal: boolean,
   dynamicCodeTexts: readonly string[],
 ): readonly RealmLibrarySupply[] {
-  return supplies.filter(
-    ({ library }) =>
-      namesLibrary(checker, entryFile, scriptGoal, library) ||
-      [...library.globals, ...library.members].some((key) => dynamicCodeTexts.some((text) => text.includes(key))),
-  );
+  const texts = dynamicCodeTexts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
+  return supplies.filter(({ library }) => namesLibrary(checker, entryFile, texts, scriptGoal, library));
 }
 
 /** `files` with the libraries' sources. */
@@ -45,6 +42,8 @@ export const withLibrarySources = (
 export function markLibrarySources(sources: readonly ts.SourceFile[], supplies: readonly RealmLibrarySupply[]): void {
   for (const { library } of supplies) {
     const source = sources.find(({ fileName }) => fileName.endsWith(libraryFileName(library)));
-    if (source) markLibrarySource(source, library);
+    if (source === undefined)
+      throw new Error(`the program's graph lacks the source of the realm library ${library.name}`);
+    markLibrarySource(source, library);
   }
 }

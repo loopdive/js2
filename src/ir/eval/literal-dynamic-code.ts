@@ -50,6 +50,7 @@ import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-e
 import { precedingStringBinding, readsBeforeAnyCode } from "../analysis/first-evaluation.js";
 import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { mayWriteGlobalKey } from "../realm/builtin-global-binding.js";
+import { ownSources } from "../realm-library/program-parts.js";
 import { identifierWritesOf, isCommaExpression } from "../../shared/binding-writes.js";
 import { moduleInitChunksRequired } from "../../shared/module-init-chunk-plan.js";
 import { namesBeforeScript, resolvesBelowScript, resolvesToSourceBinding } from "../analysis/ast-scope.js";
@@ -500,7 +501,7 @@ export function literalDynamicCodeSiteRefusal(
   return undefined;
 }
 
-/** The one script startup runs, every source but the literal sites' texts; undefined when there are more. */
+/** The program's one script startup runs, every source of its own but the literal sites' texts; undefined when there are more. */
 function soleStartupScript(
   code: LiteralDynamicCodeSites,
   sources: readonly ts.SourceFile[],
@@ -510,7 +511,7 @@ function soleStartupScript(
     ...code.functionSites.values(),
     ...[...(code.callerEvalFunctions?.values() ?? [])].map((call) => call.source),
   ]);
-  const startup = sources.filter((source) => !texts.has(source));
+  const startup = ownSources(sources).filter((source) => !texts.has(source));
   return startup.length === 1 ? startup[0] : undefined;
 }
 
