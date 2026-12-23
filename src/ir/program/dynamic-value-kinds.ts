@@ -253,6 +253,8 @@ export interface ProgramObjects {
   readonly delegatesYield?: true;
   /** (#8167) A class has a heritage other than `null`: a constructor's [[Prototype]] may be a program function. */
   readonly derivedClasses?: true;
+  /** (#8360) The source names `rawJSON`, so a value may be a raw JSON object. */
+  readonly rawJson?: true;
   /** (#8441) The realm constructors a class names as its heritage, whose object a `super(…)` makes. */
   readonly builtinHeritages?: ReadonlySet<HeritageConstructor>;
   readonly mathOwnProperties?: boolean;

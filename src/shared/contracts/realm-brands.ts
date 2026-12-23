@@ -65,6 +65,8 @@ export const REALM_BRAND = {
   FinalizationRegistry: numbered(14),
   /** (#8565) A DisposableStack's [[DisposableState]] and [[DisposeCapability]] (`realm-disposable-bodies.ts`). */
   disposableStack: numbered(15),
+  /** (#8360) A raw JSON object's [[IsRawJSON]]. */
+  rawJson: numbered(17),
 } as const satisfies Readonly<Record<string, RealmBrand>>;
 
 /** The brand an object has where it has any of `brands`. Only bits can be tested together. */
