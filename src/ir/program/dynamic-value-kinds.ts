@@ -8,6 +8,7 @@
  * test that rules out every other kind proves the last one (`complement`), and a chain over all kinds may leave the
  * last kind untested (`KIND_ORDER`).
  */
+import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrFunction, IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import type { TagId } from "../core/tag-domain.js";
@@ -233,6 +234,12 @@ export interface ProgramObjects {
   readonly present: boolean;
   readonly functions: boolean;
   readonly namesSymbol: boolean;
+  /**
+   * (#8389) The methods of RegExp.prototype under a well-known symbol a value may be, by the symbol's name: the source
+   * reads `Symbol.match` or, for `split`, `Symbol.species`, hands `Symbol` on, or asks for an object's symbol keys.
+   * Under any other symbol only the realm's own method can be ({@link mayReplaceSymbolMethod}).
+   */
+  readonly regexpSymbolMethods?: ReadonlySet<string>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
   readonly iteratorKey?: true;
   /** (#8139) A sync generator delegates (`yield*`): a generator's `next` may answer its inner iterator's result. */
@@ -300,6 +307,8 @@ export interface ProgramObjects {
   readonly createsFromPrototype: boolean;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
+  /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
+  readonly onlyRegExpPatterns: boolean;
 }
 export type RegExpMatchPart = "indices";
 
@@ -396,6 +405,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   wrappers: new Set<NativeWrapperConstructor>(),
   familyPrototypes: new Set<FamilyPrimitive>(),
   mayHoldStringObjects: false,
+  onlyRegExpPatterns: false,
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
@@ -415,12 +425,23 @@ export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): 
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
   holdsFamily(program, "generator") || holdsIteratorObjects(program.objects.realmFamilies);
+/** (#8395) Whether the program can reach the symbol `name`, and so give an object a method of its own under it. */
+export const mayReplaceSymbolMethod = (
+  objects: Pick<ProgramObjects, "regexpSymbolMethods">,
+  name: RegExpSymbolMethod["name"],
+): boolean => objects.regexpSymbolMethods?.has(name) === true;
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
  * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.
  */
 export const namesUnheldSymbol = (objects: Pick<ProgramObjects, "namesSymbol" | "realmFamilies">): boolean =>
   objects.namesSymbol && !objects.realmFamilies.has("symbol");
+/**
+ * (#8585) Whether a site calls the shared function of an algorithm that converts objects. In a program that names an
+ * unheld `Symbol` converting one refuses (`toPrimitive`), which has to stay the refusal of the function at the site.
+ */
+export const sharesConverting = (program: LegalizationProgram): boolean =>
+  program.sharedToPrimitive === true && !namesUnheldSymbol(program.objects);
 /** (#7709) Whether the realm of `program` holds a realm plain object (`Math`, `console`), whose tag is its own. */
 export const holdsRealmObject = (program: LegalizationProgram): boolean =>
   REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family));

@@ -133,6 +133,15 @@ export function callbackCallWithList(
   });
 }
 
+/** `whole` where `callee` is callable (IsCallable, §7.2.3), else the TypeError `message`. */
+export const requireCallable =
+  (b: ObjectStaticBuilders, instr: IrInstr, callee: IrValueId, message: string, whole: Arm): Arm =>
+  (r) => {
+    const callable = b.holds(instr, callee, ["function"]);
+    const invalid: Arm = (s) => typeErrorAnswer(b, instr, message, s);
+    return [...callable.instrs, b.branch(callable.cond, whole, invalid, r, CARRIER)];
+  };
+
 /** The operand `value` of a built-in's call, or `undefined` where the call passes none. */
 export function operand(b: Pick<ChainBuilders, "fresh" | "intrinsic">, instr: IrInstr, value: IrValueId | undefined) {
   if (value !== undefined) return { value, instrs: [] };
@@ -347,12 +356,10 @@ export const DERIVED_RESULT_HELPER = "__ir_derived_result";
 export const ARGUMENT_ARRAY_HELPER = "__ir_argument_array";
 
 /**
- * The front end's helper symbols of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
- * element): the object it reads for a source, or `undefined` where the source has nothing to copy
- * (`dynamicCopySource`), and that answer's own keys as a realm array (`dynamicCopySourceKeys`).
+ * The front end's helper symbol of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
+ * element): `(target, source, ...excluded)` (`dynamicCopyDataProperties`).
  */
-export const COPY_SOURCE_HELPER = "__ir_copy_source";
-export const COPY_SOURCE_KEYS_HELPER = "__ir_copy_source_keys";
+export const COPY_DATA_PROPERTIES_HELPER = "__ir_copy_data_properties";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;

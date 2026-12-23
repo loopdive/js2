@@ -547,6 +547,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.string-to-lower",
   "js.object.string-to-upper",
   "js.object.string-trim",
+  "js.object.string-trim-start",
+  "js.object.string-trim-end",
   "js.object.string-escape-quote",
   "js.object.delete",
   "js.object.string-buffer",
@@ -619,6 +621,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.enqueue-job",
   "js.object.take-jobs",
   "js.object.descriptor-fields",
+  "js.object.bind-export",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -760,6 +763,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.string-to-lower",
   "native.js.object.string-to-upper",
   "native.js.object.string-trim",
+  "native.js.object.string-trim-start",
+  "native.js.object.string-trim-end",
   "native.js.object.string-escape-quote",
   "native.js.object.delete",
   "native.js.object.string-buffer",
@@ -832,6 +837,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.enqueue-job",
   "native.js.object.take-jobs",
   "native.js.object.descriptor-fields",
+  "native.js.object.bind-export",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

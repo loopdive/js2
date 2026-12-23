@@ -7,6 +7,8 @@
  * receiver and hint whose algorithm differs. Written out at every conversion site, the algorithm was most of a module
  * that converts often. A site now calls the variant's helper symbol, and the program holds one function per variant
  * its sites call (`src/ir/objects/shared-functions.ts`), whose body the dynamic-value legalization writes as the algorithm.
+ * The table below also names the built-in algorithms that are shared by themselves: the joins of an Array, (#8363)
+ * `JSON.stringify` and (#8575) the two `from`.
  */
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -79,6 +81,10 @@ export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
 export const sharedOperatorHelper = (helper: string): string => `${helper}_shared`;
 export const SHARED_ADDITION_HELPER = sharedOperatorHelper(IR_DYN_ADD_FN);
 
+/** (#8575) `Array.from` and `%TypedArray%.from` of a constructor, the source, the mapper and its `this`. */
+export const ARRAY_FROM_HELPER = "__ir_array_from";
+export const TYPED_ARRAY_FROM_HELPER = "__ir_typed_array_from";
+
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
 /** The variant a helper symbol converts by, if it is one. */
@@ -93,6 +99,7 @@ export interface SharedFunction {
 }
 
 const VALUE: readonly string[] = ["value"];
+const FROM: readonly string[] = ["constructor", "items", "mapfn", "thisArg"];
 const OPERANDS: readonly string[] = ["left", "right"];
 /** (#8378) The rows of the numeric operators of one arity. */
 const operatorRows = (operators: object, parameters: readonly string[]): [string, SharedFunction][] =>
@@ -105,6 +112,8 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", parameters: VALUE }],
   [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],
   [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"] }],
+  [ARRAY_FROM_HELPER, { name: "__array_from", parameters: FROM }],
+  [TYPED_ARRAY_FROM_HELPER, { name: "__typed_array_from", parameters: FROM }],
   [SHARED_ADDITION_HELPER, { name: "__dynamic_add", parameters: OPERANDS }],
   ...VARIANTS.map((variant): [string, SharedFunction] => [
     toPrimitiveHelper(variant),

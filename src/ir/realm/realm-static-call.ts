@@ -3,8 +3,8 @@
  * (#7354 O1) The call form of a built-in the realm serves: `Object.<name>(…)` with `Object` the unshadowed global and
  * `%Object.<name>%` native in the catalog (`NATIVE_OBJECT_STATICS`), on the lane where the realm holds the program's
  * objects (closures are function objects there). Every argument is lowered as a carrier in source order, an extra one
- * is evaluated and dropped, a missing one is `undefined`; the call is one front-end helper, which the dynamic-value
- * legalization expands (`program/dynamic-object-statics.ts`).
+ * is evaluated and dropped (`Object.assign` reads every one), a missing one is `undefined`; the call is one front-end
+ * helper, which the dynamic-value legalization expands (`program/dynamic-object-statics.ts`).
  *
  * The receiver must be the unchanged global `Object` (`builtin-global-binding.ts`: lib-declared only, never assigned).
  * (#7580) The fold reads no member, and stays right where `Object` is a value because the kernel aborts every write
@@ -36,16 +36,17 @@ import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
-import { BIGINT_STATICS, STRING_FROM_CHAR_CODE, SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
+import { BIGINT_STATICS, SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
 import type { RealmStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { NUMBER_OF_NUMERIC_HELPER } from "../program/dynamic-realm-calls.js";
-import { objectStaticHelper } from "../program/dynamic-object-statics.js";
+import { objectStaticHelper, readsEveryArgument } from "../program/dynamic-object-statics.js";
 import {
   identityOnlyKeyRefusal,
+  isNativeStringStatic,
   nativeConstantStatic,
   nativeObjectStatic,
   realmConstructorId,
@@ -436,7 +437,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     member &&
     ts.isIdentifier(member.expression) &&
     ((member.name.text === DATE_UTC_METHOD && member.expression.text === "Date") ||
-      (member.name.text === STRING_FROM_CHAR_CODE && member.expression.text === "String") ||
+      (member.expression.text === "String" && isNativeStringStatic(member.name.text)) ||
       dispatchConverts(member.expression.text, member.name.text, call.arguments.indexOf(node))) &&
     globals.isPristineGlobal(member.expression)
   )
@@ -505,7 +506,7 @@ export function tryLowerRealmStaticCall(call: ts.CallExpression, host: FunctionO
     dynamicStoreOperand(host.lowerExpression(argument), argument, host, "Object static argument"),
   );
   const args = Array.from(
-    { length },
+    { length: readsEveryArgument(name) ? Math.max(length, values.length) : length },
     (_, index) => values[index] ?? host.builder.emitDynUndefined(JS_TAG_IDS.Undefined),
   );
   return host.builder.emitCall(irRuntimeFuncRef(objectStaticHelper(name)), args, irDynamic());
