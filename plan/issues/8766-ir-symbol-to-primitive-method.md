@@ -40,8 +40,10 @@ Acceptance
 - Correctness: the nine files of the directory, and `==`, a template and a property key of a Symbol object, equal Node;
   also with the method deleted and redefined.
 - Quality: that condition is deleted, and no second reader of thisSymbolValue exists.
-- `Object.create(Symbol.prototype) + ""`, `== 1` and as a key are TypeErrors (today the abort, where the program also makes
-  Symbol objects).
+- `Object.create(Symbol.prototype)` and `Symbol.prototype` itself, `+ ""`, `== 1` and as a key, are TypeErrors (today the
+  abort, where the program may also make Symbol objects).
+- The same in a program that makes no Symbol object, where such an object has its own `toString` or `valueOf`: today
+  `String(o)` answers with it. The method must be held wherever the program can obtain %Symbol.prototype%.
 - Also from that review: `builtinTag` (`dynamic-object-tag.ts`) writes its brand tests once each for `undefined`, a symbol
   and a bigint; one arm should do. `PRIMITIVE_OBJECT_CONSTRUCTORS` and `PRIMITIVE_WRAPPER_KINDS`
   (`primitive-wrapper-layouts.ts`) name the same five kinds in different orders, the second being the storage layout;
