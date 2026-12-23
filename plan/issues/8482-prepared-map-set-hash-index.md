@@ -1,9 +1,10 @@
 ---
 id: 8482
 title: "Prepared IR path: a hash index for Map and Set"
-status: ready
+status: done
+completed: 2026-12-23
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 priority: high
 horizon: m
 feasibility: hard
@@ -94,3 +95,47 @@ index's layout, one hash function, no string hash beside the property keys', no 
 
 A Proxy cannot be a key on this path yet: passing one to a built-in is refused by name ("call of a Proxy"), before this
 issue too. The lookup serves it all the same, by the object that holds its private elements.
+
+A BigInt key is hashed (plan, step 5), but no test pins it: this path takes a BigInt whose type the checker cannot see
+only with PR 8469.
+
+## Result (2026-12-22, base d169ffaeed, standalone, `prepared-program-required`)
+
+CPU ms without the compile, best of two, a loaded machine; "before" is the same source without this change.
+
+| Program | Before | After |
+| --- | --- | --- |
+| 16,000 keys, insert and look up: numbers in order | 3,105 | 11.2 |
+| multiples of 1,024 | 3,095 | 9.8 |
+| fractions | 3,793 | 9.8 |
+| strings with a long common prefix | 9,059 | 14.5 |
+| objects | 2,505 | 8.9 |
+| a Set of 1,000 / 16,000 / 64,000 objects | not measured | 0.8 / 9.8 / 44.3 |
+| adding and removing in turn, 1,000 live, the same keys | 982 | 3.2 |
+| the same, new keys | 999 | 2.5 |
+| LRU cache | 673 | 8.6 |
+| building Maps of 1 / 4 / 8 / 9 entries | 0.7 / 3.5 / 11.3 / 16.0 | 1.0 / 3.4 / 10.7 / 16.2 |
+| look-ups in them | 3.7 / 10.3 / 18.8 / 24.0 | 4.1 / 10.1 / 19.8 / 5.6 |
+| 100,000 Maps of three entries | 25.2 | 25.1 |
+
+Records beside a Map (best of two runs of five): 1,000,000 short-lived ones 60.7 and 63.6 before, 61.1 and 64.1 after;
+5,000,000 reads 52.7 and 54.3 before, 51.7 and 54.3 after; 400,000 kept ones 164 and 141 before, 137 and 145 after.
+
+**Bytes.** A program without a collection keeps its bytes (805 rows identical). 21 programs with one grow by 1,291 to
+1,355 bytes. The ten largest:
+
+| Program | Before | After |
+| --- | --- | --- |
+| iterator held open | 111,614 | 112,966 |
+| LRU | 99,807 | 101,162 |
+| WeakMap and WeakSet | 95,448 | 96,758 |
+| clear | 91,675 | 92,976 |
+| object keys | 88,296 | 89,607 |
+| random operations against a model | 87,284 | 88,596 |
+| remove and add again | 86,303 | 87,641 |
+| remove while iterating | 85,883 | 87,221 |
+| clear while iterating | 83,290 | 84,592 |
+| LRU of 1,000 | 82,161 | 83,511 |
+
+Functions, classes, generators, bound and built-in functions as keys are found again after a property was defined on
+them; objects after 12 properties were added, after a freeze and after a delete.

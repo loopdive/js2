@@ -6,7 +6,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { IrInstr, IrValueId } from "../src/ir/nodes.js";
 import { legalizeFreshOrdinaryRecordWrites } from "../src/ir/program/dynamic-fresh-ordinary-record.js";
-import { abortBodies, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -143,18 +143,34 @@ for (var x of c.g()) r.push(x);
 r.push(c.o.m(), c.loop(), c.v);
 var out = r.join();`,
   ],
+  [
+    // #8329: the initializers of these classes are closures.
+    "a nested class: each evaluation's fields are its own; derived, in another class's member, and unread",
+    `function make(n) {
+  return class C {
+    #x = n; static #s = n * 2; f = () => this.#x;
+    get() { return this.#x; } set(v) { this.#x = v; return ++this.#x; } static s() { return C.#s; }
+    static has(o) { return #x in o; }
+  };
+}
+function call(f) { try { return String(f()); } catch (e) { return e.constructor.name; } }
+function derived(P) {
+  class D extends P { #m = this.q; y = this.#m; constructor() { super(); this.z = this.#m + 1; } }
+  class E extends P { #a = this.q * 2; r() { return this.#a; } }
+  var d = new D();
+  return [d.y, d.z, new E().r()].join();
+}
+class P { q = 3; }
+class O {
+  #p = "p";
+  go() { var self = this; class I { #q = self.#p + "q"; r() { return self.#p + this.#q; } } return new I().r(); }
+}
+function unread() { class C { static #x; } class D { #y; } class E { static #z = 1; } return "ran"; }
+var A = make(1), B = make(5), a = new A(), b = new B();
+var out = [a.get(), b.get(), a.set(7), a.f(), A.s(), B.s(), A.has(a), A.has(b), call(() => a.get.call(b)),
+  derived(P), new O().go(), unread()].join();`,
+  ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
-
-it.each(["static #x;", "static x;", "#x;"])(
-  "a class nothing reads that declares `%s` aborts the function it stands in, and that function only",
-  async (field) => {
-    const program = `function helper() { class C { ${field} } return 1; }\nvar out = "ran";`;
-    await agreesWithNode(program, true, runnerOptions());
-    const bodies = await abortBodies(program, runnerOptions());
-    expect(bodies.map((body) => body.split(":")[0])).toEqual(["helper"]);
-  },
-  SLOW,
-);
 
 it("refuses a private name in a field's computed key at select", async () => {
   const source = "class C { static #m = 1; static [#m in {}] = 1; }";

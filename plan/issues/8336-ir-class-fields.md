@@ -19,13 +19,9 @@ parent: 7838
 depends_on: [7840, 7844, 8159, 8167]
 related: [7446, 7488, 7961]
 loc-budget-allow:
-  - src/ir/from-ast.ts
-  # 2026-12-22 (#8336): +30 lines, the seams only from-ast owns: the `classInitializer` option, the two places a unit's
-  # scope and body start, and `lowerNamedDefinition`, which replaces the object literal's NamedEvaluation chain so a
-  # field initializer shares it. The field logic is in classes/class-initializers.ts.
   - src/ir/identity.ts
-  # 2026-12-22 (#8336): +27 lines: `processClass` makes the two initializer units under the option
-  # `classInitializerUnits` and hands them the per-field support units. The class walk stays one function.
+  # 2026-12-23 (#8336): the file crosses 1,500 lines by 13: `processClass` makes the two initializer units of a
+  # top-level class declaration and hands them the per-field support units. The class walk stays one function.
 func-budget-allow:
   - src/ir/from-ast.ts::lowerFunctionAstToIr
   # 2026-12-22 (#8336): +6 lines, the two guarded statements above.
@@ -55,7 +51,7 @@ key (#8356), a `super` property or a direct `eval` in an initializer, and a stat
 
 1. **Two unit kinds** (`shared/contracts/ir-unit-inventory.ts`): `class-instance-initializer` and
    `class-static-initializer`, terminal, one of each per class that has such elements, made by `processClass` under the
-   inventory option `classInitializerUnits` (the lane that makes function objects). The existing per-field support
+   inventory option `classValues` (the lane that makes function objects; #8421's option for member closures, too). The existing per-field support
    units belong to them instead of to the constructor or `<module-init>`. A class without fields gets neither, so its
    program's inventory and bytes stay as they were; a class without a `constructor` keeps its implicit constructor as
    the support unit it is on main.
@@ -104,14 +100,21 @@ initializer, so its inventory keeps the unit. The calling convention of the init
 (`classes/class-initializer-units.ts`) that imports none of the class value modules: with it in `class-initializers.ts`,
 the entry of every unit (`this-binding.ts`) imported the class values, which import it.
 
-Known gaps, each refused by name or with its own issue: a member's read of a shadowed `NaN` (#8453); a block's, loop's or
-`catch`'s lexical binding read from an initializer of a class expression at the top level (a member's read of one is
-refused on main too; the closure form of #8421 is the remedy for both).
+After #8421 (2026-12-23, main 583772d322 merged): only a top-level class declaration's members are units, so only its
+initializers are. Any other class's are closures of the code that evaluates the definition, with the same contract and
+the same body (`emitInitializerClosure` calls `emitClassInitializer`). The static one runs at the end of the definition.
+The class's trampoline holds the instance one, after the heritage and the constructor's closure; an explicit derived
+constructor captures it, as an arrow captures `this`, and runs it where `super(…)` returns. The capture analysis takes
+an initializer as it takes a function, and so do the two analyses that give a shared variable a cell
+(`isFieldInitializer`). `liftedBodyContext` replaces the two copies of a lifted body's context in `from-ast.ts`, and
+`captureArguments` the loop there.
+
+Known gaps, each refused by name or with its own issue: a member's read of a shadowed `NaN` (#8453); a `let` of a
+top-level loop, or a rewritten one of a top-level block, read from a class in it, as from a function in it.
 
 What follows fits the same units: private fields and accessor storage are further elements of the ordered list, private
 methods are installed at the start of the same unit, an instance field's computed key is evaluated with the static
-ones and stored, and a static block is an element of the static unit with a `var` scope of its own. #8421 lowers the
-members of a class outside the top level as closures of the evaluating code; its fields will need that form too.
+ones and stored, and a static block is an element of the static unit with a `var` scope of its own.
 
 Acceptance: every review finding has a Node-agreement test; the 212 files of the first version still pass and no guard
 file is lost; programs without fields keep their bytes. Code quality: one module for initializers, one static

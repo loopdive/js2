@@ -32,30 +32,43 @@ export function classInitializerOf(
   return placement && { node: declarationByUnitId.get(id) as ts.ClassLikeDeclaration, placement };
 }
 
-/** The scope names of an initializer unit's parameters: the receiver, and the class's record where it has one. */
-const parameterNames = ({ node }: ClassInitializer): readonly string[] =>
+/** The scope names of an initializer's parameters: the receiver, and the class's record where it has one. */
+export const classInitializerNames = ({ node }: ClassInitializer): readonly string[] =>
   holdsClassRecord(node) ? ["this", classRecordName(node)] : ["this"];
 
 /** An initializer unit's contract: its parameters, and no result. */
 export function classInitializerContract(initializer: ClassInitializer): IrDirectCallSignature {
-  return { params: parameterNames(initializer).map(() => irDynamic()), returnType: null };
+  return { params: classInitializerNames(initializer).map(() => irDynamic()), returnType: null };
 }
 
-/** Run a class's initializer unit on `receiver`, with the class's record where it has one. */
-export const runInitializer = (
+/**
+ * Run a class's initializer on `receiver`, with the class's record where it has one: its unit, or (#8329) a nested
+ * class's closure.
+ */
+export function runInitializer(
   builder: IrFunctionBuilder,
-  unit: IrFuncRef,
+  code: IrFuncRef | IrValueId,
   receiver: IrValueId,
   classRecord: IrValueId | undefined,
-) => builder.emitCall(unit, classRecord === undefined ? [receiver] : [receiver, classRecord], null);
+): void {
+  const operands = classRecord === undefined ? [receiver] : [receiver, classRecord];
+  if (typeof code === "number") builder.emitClosureCall(code, operands, irDynamic());
+  else builder.emitCall(code, operands, null);
+}
 
 /** The source code an initializer unit runs. */
 export const classInitializerCode = ({ node, placement }: ClassInitializer): readonly ts.Expression[] =>
   classFields(node, placement).flatMap(({ initializer }) => initializer ?? []);
 
+/**
+ * The scope name of a nested derived class's instance initializer, which its constructor's closure captures and runs
+ * where `super(…)` returns: no identifier, and one of its own for each class a constructor may lie in.
+ */
+export const instanceInitializerName = (node: ts.ClassLikeDeclaration) => `initializer.${node.pos}`;
+
 /** The scope entries of an initializer unit's parameters ({@link classInitializerContract}), which its scope starts with. */
 export function classInitializerParameters(initializer: ClassInitializer, builder: IrFunctionBuilder) {
-  return parameterNames(initializer).map((name) => {
+  return classInitializerNames(initializer).map((name) => {
     const value = builder.addParam(name, irDynamic());
     return [name, { kind: "local" as const, value, type: irDynamic() }] as const;
   });

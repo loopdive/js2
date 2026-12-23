@@ -73,7 +73,8 @@ limit on a loaded machine and passed when repeated with 300 s.
 
 Of the 124 that do not pass, the largest groups are a direct `eval` in a field initializer (43), a class inside a
 function, class or block (36; #8421), a logical assignment to a private name (9), and an escape of a newer Unicode
-version in a private name (8).
+version in a private name (8). A class inside a function, class or block compiles since #8421 (2026-12-23: its initializers
+are closures, #8336); those 36 were not run again.
 
 **Receivers.** Of 52 kinds of object given to a class whose base returns its argument, 49 answer as Node: plain, frozen
 and sealed objects, functions, classes, built-ins, Proxies, wrappers, collections, buffers, iterators, promises. The

@@ -28,6 +28,16 @@ export function classHeritage(node: ts.ClassLikeDeclaration): ts.Expression | un
 export function isDerivedConstructor(fn: ts.Node): fn is ts.ConstructorDeclaration {
   return ts.isConstructorDeclaration(fn) && ts.isClassLike(fn.parent) && classHeritage(fn.parent) !== undefined;
 }
+/** (#8329) A class statement of the script or module itself, whose code reads module bindings alone. */
+export const isTopLevelClass = (node: ts.Node): node is ts.ClassDeclaration =>
+  ts.isClassDeclaration(node) && ts.isSourceFile(node.parent);
+
+/**
+ * Whether `node` is a field's initializer, which runs as a method of its own (§15.7.10), as a function's body does. A
+ * node the compiler made has no parent.
+ */
+export const isFieldInitializer = (node: ts.Node): boolean =>
+  node.parent !== undefined && ts.isPropertyDeclaration(node.parent) && node.parent.initializer === node;
 
 /** Where a class element lives: on each instance, or on the class. */
 export type ClassPlacement = "instance" | "static";

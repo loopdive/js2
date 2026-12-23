@@ -64,3 +64,7 @@ eca860efab, main 23f541439f) against c699738e4d (#8336's branch, main 14342e0bf5
 What still blocks the 141 others: 45 a direct `eval` in an initializer, 27 a `const f = function () {}` read from another
 unit or chunk (no class code), 25 a class inside a function or block (#7842), 12 a key that makes a function, 16 a
 logical assignment or `??` in the key, 2 a key whose ToPrimitive answers a Symbol, and single causes.
+
+After #8421 (2026-12-23): a class inside a function or block, which 25 of the files above are, has its initializers as
+closures (#8336). They take the record as the units do, so nothing here differs for them. The files were not run again
+on this head.

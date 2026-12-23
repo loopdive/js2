@@ -76,6 +76,26 @@ var p = new Proxy({}, { defineProperty(t, key, d) { trap.push(key, d.value); ret
 attempt(() => new F(p).x);
 var out = r.concat(trap).join();`,
   ],
+  [
+    // #8329: the initializers are closures there, which take the record of their evaluation as the units do.
+    "a nested class: keys once per definition, in element order with the static ones, one record per evaluation",
+    `function f(n) {
+  var l = [];
+  class C {
+    [(l.push("k1"), "a" + n)] = l.push("v1"); static [(l.push("k2"), "s" + n)] = l.push("v2");
+    [Symbol.iterator] = 3; ["f" + n] = () => n;
+  }
+  var c = new C(); new C();
+  return [l.join("/"), c["a" + n], C["s" + n], c["f" + n](), c["f" + n].name, c[Symbol.iterator]].join();
+}
+function g(P, n) {
+  class D extends P { [n + "d"] = this.b; constructor() { super(); this.z = this[n + "d"]; } }
+  class E extends P { [n + "e"] = this.b + 1; }
+  return [new D().z, new E()[n + "e"], Object.keys(new D()).join("/")].join();
+}
+class B { b = 4; }
+var out = [f(1), f(2), g(B, "x"), g(B, "y")].join();`,
+  ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it(

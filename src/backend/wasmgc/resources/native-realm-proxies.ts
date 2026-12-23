@@ -8,6 +8,7 @@ import {
   buildProxyCreateDefinition,
   buildProxySlotDefinition,
   createProxyCarrierType,
+  type ProxyOperand,
 } from "../../../runtime/wasmgc/values/proxy-realm-bodies.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { hasOptionalFields, type NativeObjectLayoutReservations } from "./native-object-layouts.js";
@@ -26,15 +27,22 @@ export const reserveNativeRealmProxies = (
   layouts: NativeObjectLayoutReservations,
 ): TypeReservation => tx.reserveType(key, createProxyCarrierType(hasOptionalFields(layouts)));
 
-/** What the proxy rows read of the source objects' dependencies. */
-export interface ProxyDependencies {
-  /** Where the realm holds proxies: their carrier. */
+/** Where the realm holds proxies: their carrier. */
+export interface ProxyCarrier {
   readonly proxies?: TypeReservation;
+}
+
+/** What the proxy rows read of the source objects' dependencies. */
+export interface ProxyDependencies extends ProxyCarrier {
   readonly layouts: NativeObjectLayoutReservations;
   readonly storage: NativeObjectStorageReservations;
 }
 
-function carrier({ proxies }: ProxyDependencies, tx: PhysicalModuleReservations): number {
+/** The carrier's type index for the bodies that abort on a proxy, where the realm holds proxies. */
+export const proxyOperand = (tx: PhysicalModuleReservations, { proxies }: ProxyCarrier): ProxyOperand =>
+  proxies ? { proxyTypeIdx: tx.physicalIndex(proxies) } : {};
+
+function carrier({ proxies }: ProxyCarrier, tx: PhysicalModuleReservations): number {
   if (!proxies) throw new Error("native realm proxies: missing proxy carrier");
   return tx.physicalIndex(proxies);
 }
