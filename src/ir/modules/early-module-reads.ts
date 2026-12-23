@@ -7,11 +7,14 @@
  * refused by name until those homes are filled at link time (#8616).
  *
  * Early code is what the references of the modules that ran before lead to: their top-level code, and every function
- * declaration that code names, directly or through another one. A function expression counts where it is written.
+ * declaration that code names, directly or through another one. A function expression counts where it is written. A
+ * planned direct call runs a function's body and leaves its home alone.
  */
 import { ts } from "../../ts-api.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
+import { materializesStableArguments } from "../analysis/ast-scope.js";
+import { isSyncGeneratorDeclaration } from "../async/generator-selection.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "../planning-identity.js";
 import { isResolvedBinding } from "./module-export-resolution.js";
@@ -28,6 +31,7 @@ export function refuseEarlyModuleReads(input: EarlyReadInput, diagnostic: IrPlan
   const homes = unguardedHomes(input);
   if (homes.size === 0) return;
   const early = new Map<ts.Declaration, ts.Node>();
+  const entered = new Set<ts.FunctionDeclaration>();
   const refuseEarly = (home: ts.Declaration): void => {
     const reference = early.get(home);
     if (reference)
@@ -45,7 +49,7 @@ export function refuseEarlyModuleReads(input: EarlyReadInput, diagnostic: IrPlan
     // This module's prologue answers its own early reads; without one, they would read the empty storage too.
     const hasPrologue = moduleExports.initializesBeforeItsReaders(source);
     for (const code of topLevelCode(source)) {
-      collectReferences(input, code, early);
+      collectReads(input, code, early, entered);
       if (!hasPrologue) own.filter((home) => ts.findAncestor(home, (node) => node === code)).forEach(refuseEarly);
     }
   }
@@ -73,18 +77,23 @@ function topLevelCode(source: ts.SourceFile): readonly ts.Node[] {
   });
 }
 
-/** Add to `found` each declaration `code` refers to, and what the function declarations among them refer to. */
-function collectReferences(
-  { input: { checker }, moduleExports }: EarlyReadInput,
+/** Add to `found` each home `code` may read, and what the function declarations it names or calls may read. */
+function collectReads(
+  { input: { checker }, moduleExports, directCalls }: EarlyReadInput,
   code: ts.Node,
   found: Map<ts.Declaration, ts.Node>,
+  entered: Set<ts.FunctionDeclaration>,
 ): void {
   const pending: ts.Node[] = [code];
-  const add = (reference: ts.Node, declarations: readonly ts.Declaration[] | undefined): void => {
+  const add = (reference: ts.Expression, declarations: readonly ts.Declaration[] | undefined): void => {
+    const bodyOnly = isDirectCallee(reference, directCalls);
     for (const declaration of declarations ?? []) {
-      if (found.has(declaration)) continue;
-      found.set(declaration, reference);
-      if (ts.isFunctionDeclaration(declaration)) pending.push(declaration);
+      const fn = ts.isFunctionDeclaration(declaration) ? declaration : undefined;
+      if (!found.has(declaration) && !(fn && bodyOnly && !readsOwnFunctionObject(fn)))
+        found.set(declaration, reference);
+      if (!fn || entered.has(fn)) continue;
+      entered.add(fn);
+      pending.push(fn);
     }
   };
   const visit = (node: ts.Node): void => {
@@ -99,4 +108,23 @@ function collectReferences(
     ts.forEachChild(node, visit);
   };
   for (let next = pending.pop(); next; next = pending.pop()) visit(next);
+}
+
+/**
+ * `reference` is the callee of a planned direct call, which reaches the function's unit without its value. A call with
+ * a spread argument has a plan too, but from-ast gives it to the dispatcher with the value where there is a home.
+ */
+function isDirectCallee(reference: ts.Expression, directCalls: EarlyReadInput["directCalls"]): boolean {
+  const { parent } = reference;
+  return (
+    ts.isCallExpression(parent) &&
+    parent.expression === reference &&
+    directCalls.has(parent) &&
+    !parent.arguments.some(ts.isSpreadElement)
+  );
+}
+
+/** The entry of `fn` reads its own home: (#8038) a generator's prototype, (#8151) an arguments object's `callee`. */
+function readsOwnFunctionObject(fn: ts.FunctionDeclaration): boolean {
+  return isSyncGeneratorDeclaration(fn) || materializesStableArguments(fn, true);
 }
