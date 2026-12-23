@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The writes that can change what is known about the encoding of a variable's text, found in the source alone. */
 import { assignedIdentifier, updatedIdentifier } from "../../shared/binding-writes.js";
+import { opensVarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
 import type { InPlaceResolver } from "../functions/in-place-callback.js";
 
@@ -18,8 +19,7 @@ export function collectPotentialStringEncodingWrites(
   const writes: PotentialStringEncodingWrite[] = [];
 
   const visit = (node: ts.Node): void => {
-    const isDeferred = ts.isFunctionLike(node) && resolver?.numberVectors?.isInPlace(node) !== true;
-    if (node !== root && (isDeferred || ts.isClassStaticBlockDeclaration(node))) return;
+    if (node !== root && opensVarScope(node) && resolver?.numberVectors?.isInPlace(node) !== true) return;
 
     if (
       ts.isBinaryExpression(node) &&

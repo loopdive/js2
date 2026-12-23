@@ -12,7 +12,6 @@ import {
   type DenseArrayTypes,
   denseArraySlots,
 } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
-import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import type {
   FunctionReservation,
   GlobalReservation,
@@ -21,6 +20,7 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import type { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
 
 export interface NativeDenseArrays {
   /** A subtype of the ordinary object, which every array but %Array.prototype% has. */
@@ -43,24 +43,15 @@ export function reserveNativeDenseArrays(
   { object, propEntry }: Pick<NativeObjectLayoutReservations, "object" | "propEntry">,
   elements: TypeReservation,
 ): NativeDenseArrays {
-  const shape = object.object;
-  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== OBJECT_FIELD.nextSeq + 1)
-    throw new Error("native dense arrays: the ordinary carrier is not extensible");
   const slots = { elementsTypeIdx: elements.typeIndex, entryTypeIdx: propEntry.typeIndex };
-  const type = tx.reserveType(`${key}:type`, {
-    kind: "struct",
-    name: "$RealmArray",
-    final: true,
-    superTypeIdx: object.typeIndex,
-    fields: [...shape.fields, ...denseArraySlots(slots)],
-  });
+  const type = reserveSlotCarrier(tx, `${key}:type`, "$RealmArray", object, denseArraySlots(slots));
   const anyObject = { kind: "ref", typeIdx: object.typeIndex } as const;
   const array = { kind: "ref", typeIdx: type.typeIndex } as const;
   const fn = (name: string, params: Parameters<typeof tx.reserveFunction>[2]["params"], results: typeof params = []) =>
     tx.reserveFunction(`${key}:${name}`, `${key}:${name}`, { params, results });
   return Object.freeze({
     type,
-    types: Object.freeze({ arrayTypeIdx: type.typeIndex, ...slots }),
+    types: Object.freeze({ arrayTypeIdx: type.typeIndex, ...slots, firstSlot: firstSlot(object) }),
     find: fn("find", [anyObject, EXTERNREF], [{ kind: "ref_null", typeIdx: propEntry.typeIndex }]),
     expose: fn("expose", [anyObject]),
     append: fn("append", [array, EXTERNREF]),

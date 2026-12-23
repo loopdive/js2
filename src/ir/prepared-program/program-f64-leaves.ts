@@ -13,8 +13,6 @@ import {
   isF64LeafRef,
   type F64LeafCallable,
 } from "./f64-leaf-callables.js";
-import type { IrLowerResolver } from "../lower.js";
-import { IrInvariantError } from "../outcomes.js";
 import type { ProgramAbiPlanEntry } from "../program/abi.js";
 import { canonicalProvider, preparedIrDataMismatch } from "../program/data.js";
 import { preparedIrCallableSignature } from "./program-abi-contracts.js";
@@ -25,7 +23,7 @@ import {
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
 import { RUNTIME_PROVIDERS } from "../runtime/manifest.js";
-import { lowerMathLibraryFunction } from "../self-hosted-ir.js";
+import { lowerLibraryFunction, mathLibrarySource } from "../self-hosted-ir.js";
 import type { ValType } from "../types.js";
 import type {
   FunctionReservation,
@@ -120,31 +118,17 @@ export function reserveF64LeafStorage(
 
 /**
  * The body of a pure f64 leaf in a module that reserved its callees: `calleeHandle` answers the function of a
- * callee by name, `storage` is the module's trig storage when a leaf addresses it. A leaf reaches nothing else, so
- * every other reference is an invariant failure.
+ * callee by name, `storage` is the module's trig storage when a leaf addresses it.
  */
 function f64LeafBody(
-  { ref, body }: F64LeafCallable,
+  { body }: F64LeafCallable,
   calleeHandle: (name: string) => number,
-  internFuncType: IrLowerResolver["internFuncType"],
   storage: TrigStorage | undefined,
 ): PhysicalFunctionDefinition {
   if (typeof body === "function") return body();
   if ("build" in body) return body.build();
   if ("buildOver" in body) return body.buildOver(storage!);
-  const foreign = (what: string) => (): never => {
-    throw new IrInvariantError(
-      "selection-preparation-mismatch",
-      "resolve",
-      `f64 leaf ${ref.name} references a ${what}`,
-    );
-  };
-  return lowerMathLibraryFunction(body, {
-    resolveFunc: (ref) => calleeHandle(ref.name),
-    resolveGlobal: foreign("global"),
-    resolveType: foreign("type"),
-    internFuncType,
-  });
+  return lowerLibraryFunction(mathLibrarySource(body), calleeHandle);
 }
 
 /**
@@ -160,12 +144,7 @@ export function fillF64Leaves(
   const trig = storage && fillTrigStorage(reservations, storage);
   const tokens = new Map(leaves.map((leaf) => [leaf.symbol, reserved(leaf)]));
   for (const [symbol, token] of tokens) {
-    const body = f64LeafBody(
-      f64LeafCallable(symbol)!,
-      (callee) => tokens.get(callee)!.handle,
-      (type) => reservations.internFunctionType(type.params, type.results),
-      trig,
-    );
+    const body = f64LeafBody(f64LeafCallable(symbol)!, (callee) => tokens.get(callee)!.handle, trig);
     reservations.fillFunction(token, body);
   }
 }

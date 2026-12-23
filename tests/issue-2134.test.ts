@@ -57,7 +57,7 @@ describe("#2134 — emission-schedule verifier", () => {
     expect(verifyEmissionSchedule(tree, [1, 1], [true, false], treeUses)).toEqual([]);
   });
 
-  it("REJECTS a write inside of an element access, which reads the vector's data before its operands (#8537)", () => {
+  it("REJECTS a write inside of an element access, which reads the vector's data before its operands (#8865)", () => {
     for (const access of [instr("vec.set", null), instr("vec.get", 2)]) {
       const tree = (operand: IrInstr) => {
         const uses = (i: IrInstr): readonly IrValueId[] => (i === access ? [vid(1)] : []);

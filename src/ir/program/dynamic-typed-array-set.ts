@@ -13,7 +13,8 @@ import { branded } from "./dynamic-builtin-methods.js";
 import { nonNegative, relativeMove, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
-import { copyElements, copyThroughClone } from "./dynamic-typed-array-elements.js";
+import { copyElements, copyThroughClone, whereAny } from "./dynamic-typed-array-elements.js";
+import { moveWithin } from "./dynamic-typed-array-resize.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
@@ -32,17 +33,16 @@ export const typedArraySet =
       receiver,
       args: [source, offset],
     } = call;
-    const [whole, zero, negative, at] = Array.from({ length: 4 }, b.fresh);
+    const [whole, zero, negative, at, targetLength] = Array.from({ length: 5 }, b.fresh);
     const outOfBounds: Arm = (s) => rangeErrorAnswer(b, instr, "offset is out of bounds", s);
     const fitting =
       (readLength: (length: IrValueId) => IrInstr[], copy: (count: IrValueId) => IrInstr[]): Arm =>
       (s) => {
-        const [length, last, targetLength, past] = Array.from({ length: 4 }, b.fresh);
+        const [length, last, past] = Array.from({ length: 3 }, b.fresh);
         const copied: Arm = (t) => [...copy(length), b.intrinsic(instr, "js.value.undefined", [], t)];
         return [
           ...readLength(length),
           { kind: "binary", op: "f64.add", lhs: length, rhs: at, result: last, resultType: F64 },
-          arrayLength(receiver, targetLength),
           { kind: "binary", op: "f64.gt", lhs: last, rhs: targetLength, result: past, resultType: BOOLEAN },
           b.branch(past, outOfBounds, copied, s, CARRIER),
         ];
@@ -67,6 +67,8 @@ export const typedArraySet =
       const kinds = b.kinds.kindsOf(source);
       return [
         ...requireInBounds(b, receiver),
+        // Before the source's `length`, whose getter may resize or detach the receiver's buffer (§23.2.3.26.2 step 3).
+        arrayLength(receiver, targetLength),
         ...arrayLikeObject(b, instr, source, kinds, "%TypedArray%.prototype.set source", undefined, object),
         ...fromObject(object)(s),
       ];
@@ -83,19 +85,26 @@ export const typedArraySet =
 
 /**
  * %TypedArray%.prototype.copyWithin (§23.2.3.6) of the validated receiver: the relative target, start and end in that
- * order, then the elements from start, as many as fit before both the end and the receiver's end, moved to the target;
- * the receiver is the answer.
+ * order, then the elements from start, as many as fit before both the end and the receiver's end, (#8692) where a
+ * conversion resized it too, moved to the target, (#8571) where there are any: only then does a receiver a conversion
+ * detached throw. The receiver is the answer.
  */
 export const typedArrayCopyWithin =
   (b: ObjectStaticBuilders, call: BuiltinCall): Arm =>
   (r) => {
     const { instr, receiver, args } = call;
     const length = b.fresh();
-    const { to, from, last, instrs } = relativeMove(b, instr, args, length);
+    const { to, from, count, last, instrs } = relativeMove(b, instr, args, length);
     return [
       arrayLength(receiver, length),
       ...instrs,
-      ...copyThroughClone(b, instr, "copyWithin index", receiver, [from, last], receiver, to),
+      ...whereAny(
+        b,
+        count,
+        moveWithin(b, instr, receiver, { from, last, to }, (end) =>
+          copyThroughClone(b, instr, "copyWithin index", receiver, [from, end], receiver, to),
+        ),
+      ),
       carried(receiver, r),
     ];
   };

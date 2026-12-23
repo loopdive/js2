@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7557, #7560) §20.2.3 Function.prototype's `call`, `apply` and `bind` and a bound function's [[Call]] (§10.4.1.1), as
+ * (#7557, #7560) §20.2.3 Function.prototype methods and a bound function's [[Call]] (§10.4.1.1), as
  * rungs of the realm's built-in caller (`dynamic-builtin-call.ts`), each only where the source spells the method's
- * name. Every one ends in Call(F, thisArg, list), which throws the dispatcher's TypeError for a value that is not
+ * name. Each forwarding method ends in Call(F, thisArg, list), which throws the dispatcher's TypeError for a value that is not
  * callable and hands a built-in or bound callee back to the caller. Each list (`call`'s arguments after `thisArg`,
  * `apply`'s, a bound function's) has a run-time length and goes through the dispatcher over an argument vector
  * (`js.closure.apply-arguments`). `apply`'s list is CreateListFromArrayLike (§7.3.19): the runtime's
@@ -14,7 +14,7 @@ import { IR_CLOSURE_ARGUMENT_LIST, IR_CLOSURE_BIND } from "../core/closure-invoc
 import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
 import {
   FUNCTION_PROTOTYPE_ID,
-  GENERATOR_FUNCTION_PROTOTYPE_ID,
+  GENERATOR_FUNCTIONS,
   functionPrototypeMethodId,
   type FunctionPrototypeMethod,
 } from "./builtin-prototype-keys.js";
@@ -27,12 +27,14 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { getIndex } from "./dynamic-index-operations.js";
+import { functionSourceText } from "./dynamic-function-operations.js";
 import { byProxy, objectStatic, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import {
+  vectorOf,
   argumentCount,
   argumentOf,
   callSpliced,
@@ -77,6 +79,12 @@ function whereCallable(b: ObjectStaticBuilders, call: BuiltinCall, then: Arm, re
   const notCallable: Arm = (r) =>
     typeErrorAnswer(b, call.instr, "Function.prototype method called on a value that is not a function", r);
   return [...callable.instrs, b.branch(callable.cond, then, notCallable, result, CARRIER)];
+}
+
+/** §20.2.3.5. Use the actual receiver even when the realm method was saved or borrowed: a proxy has no text of its own. */
+function functionToString(b: FunctionMethodBuilders, site: CallerCall, result: IrValueId): IrInstr[] {
+  const unknown: Arm = (r) => b.abort(site.instr, "Function.prototype.toString without source", r);
+  return whereCallable(b, site, functionSourceText(b, site.receiver, unknown), result);
 }
 
 /** §20.2.3.3 Function.prototype.call(thisArg, ...args): Call(`this`, thisArg, the vector's elements after it). */
@@ -139,7 +147,7 @@ function listElementTest(
  * function's elements up to ToLength(Get(argArray, "length")), read in index order; a TypeError for a primitive, but
  * for an `undefined` or `null` argArray where `nullishIsEmpty` (Function.prototype.apply's step 3: no arguments). An
  * object whose own index properties the realm lacks (a String object, `unlessStringObject`) and a list above
- * {@link LIST_LIMIT} are the run-time abort.
+ * {@link LIST_LIMIT} are the run-time abort, as is (#8720) every list where no caller is installed to read its elements.
  */
 export function withArgumentList(
   b: FunctionMethodBuilders,
@@ -148,6 +156,8 @@ export function withArgumentList(
   nullishIsEmpty: boolean,
   then: (list: IrValueId) => Arm,
 ): Arm {
+  if (!b.program.sharedBuiltinCaller)
+    return (r) => b.abort(instr, "an argument list in a program without top-level code", r);
   const listOf = (count: IrValueId, r: IrValueId): IrInstr[] => {
     const list = b.fresh();
     return [closureCall(IR_CLOSURE_ARGUMENT_LIST, [argArray, count], list), ...then(list)(r)];
@@ -233,7 +243,7 @@ function targetPrototype(
   const prototype = b.fresh();
   const implicit = [
     FUNCTION_PROTOTYPE_ID,
-    ...(holdsFamily(b.program, "generator") ? [GENERATOR_FUNCTION_PROTOTYPE_ID] : []),
+    ...GENERATOR_FUNCTIONS.flatMap(({ family, prototype: id }) => (holdsFamily(b.program, family) ? [id] : [])),
   ];
   const other =
     (bound: IrValueId) =>
@@ -343,7 +353,7 @@ function boundName(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId
  * The caller's rungs for Function.prototype's methods, in the order it tests them: the list loop's element read where
  * the source spells `apply` or may build another argument list through it (`argumentLists`: (#7979) Reflect.apply or
  * Reflect.construct, (#8347) a RegExp replace's function replacement); a bound function's [[Call]] where it spells
- * `bind`; then `call`, `apply` and `bind`, each
+ * `bind`; then `call`, `apply`, `bind` and `toString`, each
  * where it is spelled (a method call `f.call(…)` reaches the caller through the dispatcher's built-in arm, so no site
  * tests them).
  */
@@ -376,5 +386,27 @@ export function functionMethodRungs(program: LegalizationProgram): CallerRung[] 
     ...method("call", call),
     ...method("apply", apply),
     ...method("bind", bind),
+    ...method("toString", functionToString),
+  ];
+}
+
+/** Bind private state to a non-constructible realm algorithm with an anonymous public name. */
+export function anonymousBuiltin(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  { id, length }: { id: string; length: number },
+  state: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
+  const [absent, target, bindings, name, nameValue, count] = Array.from({ length: 6 }, b.fresh);
+  return [
+    b.intrinsic(instr, "js.value.undefined", [], absent),
+    ...b.realmIntrinsic(id, target),
+    ...vectorOf(b, [absent, ...state], bindings),
+    closureCall(IR_CLOSURE_BIND, [target, bindings], result),
+    b.text("", name),
+    carried(name, nameValue),
+    numberConst(length, count),
+    ...seedBoundFunction(b, result, nameValue, count),
   ];
 }
