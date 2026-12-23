@@ -19,6 +19,7 @@
  * (`js.object.promise-record-set`).
  */
 import {
+  ITERATING_COMBINATORS,
   KEYED_COMBINATORS,
   KEYED_ELEMENT_FUNCTIONS,
   NATIVE_PROMISE_STATICS,
@@ -54,7 +55,7 @@ import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dyna
 
 type Algorithm = PromiseAlgorithm["algorithm"];
 type Static = (typeof NATIVE_PROMISE_STATICS)[number];
-type CombinatorName = Extract<Static, "all" | "allKeyed" | "allSettled" | "allSettledKeyed" | "any" | "race">;
+type CombinatorName = (typeof ITERATING_COMBINATORS | typeof KEYED_COMBINATORS)[number];
 
 /** The elements of an element function's record; `place` is where its value goes in `values` ({@link Collection}). */
 const ELEMENT = Object.freeze({ alreadyCalled: 0, place: 1, values: 2, capability: 3, remaining: 4 } as const);
@@ -537,7 +538,7 @@ export const PROMISE_STATIC_ALGORITHMS: readonly PromiseAlgorithm[] = [
       algorithm: STATIC_ALGORITHMS[name],
     }),
   ),
-  ...elementAlgorithms(["all", "allSettled", "any"]),
+  ...elementAlgorithms(ITERATING_COMBINATORS),
 ];
 
 /** (#8586) The keyed combinators' element functions, for a program that names one (`RealmFamily` `keyedPromise`). */

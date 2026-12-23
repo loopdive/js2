@@ -95,6 +95,8 @@ export const AWAIT_FUNCTIONS = Object.freeze({
   awaitFulfilled: { id: "%AwaitFulfilledFunctions%", length: 1 },
   awaitRejected: { id: "%AwaitRejectedFunctions%", length: 1 },
 } as const);
+/** The combinators over an iterable (§27.2.4.1-3, §27.2.4.5). */
+export const ITERATING_COMBINATORS = Object.freeze(["all", "allSettled", "any", "race"] as const);
 /** The await-dictionary proposal's combinators over an object's own properties. */
 export const KEYED_COMBINATORS = Object.freeze(["allKeyed", "allSettledKeyed"] as const);
 /**

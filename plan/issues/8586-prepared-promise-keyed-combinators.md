@@ -46,7 +46,8 @@ runner reports them as standard.
 - `src/ir/program/dynamic-promise-capability.ts`: Invoke(value, "then") of a primitive reads what the program defines on
   the prototype the primitive reads through, instead of the run-time abort.
 - `src/ir/objects/source-plain-objects.ts`: the statics that iterate their first argument become one table with the
-  combinators in it, so `Promise.all("ab")` finds the String iterator.
+  combinators in it, so a direct call `Promise.all(v)` on a value
+  typed as a string finds the String iterator.
 - The keyed combinators' element functions are rows of their own, which only a program that names one of the two holds,
   as Await's closures are. The selectors of the five new ids stand past the second
   `%Object%`, beside `%AggregateError%`, not at the end of the list, so that landings do not conflict.
@@ -79,4 +80,10 @@ percent), the two new members of the Promise constructor, which is held whole.
 
 - A proxy as the argument of `allKeyed` or `allSettledKeyed` is the named run-time abort: the realm has no
   `[[OwnPropertyKeys]]` of a proxy.
+- A TypedArray as the argument of `allKeyed` or `allSettledKeyed` is the named run-time abort: the realm lists no index
+  keys of a TypedArray (#8174).
+- A string as the argument of `all`, `allSettled`, `any` or `race` iterates only in a direct call on a value typed as a
+  string (`Promise.all("ab")`). `Promise["all"]("ab")`, `Promise.all.call(Promise, "ab")` and an untyped parameter abort
+  by name unless the program iterates a string elsewhere. In a program without another array, a method of the result
+  (`v.join()`) aborts.
 - The keyed combinators are a proposal; the steps are those the test262 files quote.

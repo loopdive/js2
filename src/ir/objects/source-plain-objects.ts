@@ -68,7 +68,7 @@ import {
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
 } from "../../runtime/contracts/native-realm-catalog.js";
-import { KEYED_COMBINATORS } from "../../shared/contracts/promise-members.js";
+import { ITERATING_COMBINATORS, KEYED_COMBINATORS } from "../../shared/contracts/promise-members.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
@@ -158,7 +158,7 @@ const iteratesValue = (node: ts.Node): boolean => {
 const ITERATING_STATICS: Partial<Record<RealmFamily, readonly string[]>> = {
   array: ["from"],
   typedArray: ["from"],
-  promise: ["all", "allSettled", "any", "race"],
+  promise: ITERATING_COMBINATORS,
 };
 
 /**
@@ -178,9 +178,9 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
       : undefined;
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
-    const family = ts.isPropertyAccessExpression(callee) ? constructorFamily(callee.expression) : undefined;
-    const iterating = family && ITERATING_STATICS[family];
-    return iterating?.includes((callee as ts.PropertyAccessExpression).name.text) ? node.arguments[0] : undefined;
+    if (!ts.isPropertyAccessExpression(callee)) return undefined;
+    const family = constructorFamily(callee.expression);
+    return family && ITERATING_STATICS[family]?.includes(callee.name.text) ? node.arguments[0] : undefined;
   }
   return ts.isElementAccessExpression(node) && iteratorKeyReceiver(node.argumentExpression) !== undefined
     ? node.expression

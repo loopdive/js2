@@ -3,7 +3,8 @@
 // #8040 — on the Prepared path `Promise` is a realm constructor (§27.2): its identity, %Promise.prototype% with
 // `then`, `catch` and `finally` as non-enumerable members of the right `name` and `length`, and the prototype's own
 // @@toStringTag agree with node, as do the constructor's TypeErrors (a call without `new`, an executor that is not
-// callable). (#8096) `finally` is answered (promise states and jobs are #8071), (#8586) so is every static. Each compile takes seconds, so the sub-checks are batched.
+// callable). (#8096) `finally` is answered (promise states and jobs are #8071), (#8586) so is every static. Each compile
+// takes seconds, so the sub-checks are batched.
 import { afterEach, it, vi } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
