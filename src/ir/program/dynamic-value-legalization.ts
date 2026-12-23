@@ -68,6 +68,9 @@ import {
   dynamicInstanceOf,
 } from "./dynamic-function-operations.js";
 import {
+  dynamicCopySource,
+  dynamicEvaluatedKey,
+  dynamicCopySourceKeys,
   dynamicHasProperty,
   dynamicWithBinding,
   dynamicObjectStatic,
@@ -77,7 +80,12 @@ import {
 } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
 import { sharedArrayToLocaleString, sharedArrayToString } from "./dynamic-array-join.js";
-import { ARRAY_TO_LOCALE_STRING_HELPER, ARRAY_TO_STRING_HELPER } from "./to-primitive-variants.js";
+import { dynamicJsonStringify, sharedJsonSerialize } from "./dynamic-json-stringify.js";
+import {
+  ARRAY_TO_LOCALE_STRING_HELPER,
+  ARRAY_TO_STRING_HELPER,
+  JSON_SERIALIZE_HELPER,
+} from "./to-primitive-variants.js";
 import {
   IR_DYN_FOR_OF_ARRAY,
   IR_DYN_ITERATOR_CLOSE,
@@ -106,12 +114,19 @@ import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynam
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
 import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
+import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
 import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic-class-heritage.js";
+import { argumentArrayCall } from "./dynamic-array-like.js";
 import {
+  ARGUMENT_ARRAY_HELPER,
   CLASS_HERITAGE_HELPER,
+  LITERAL_PROTOTYPE_HELPER,
   DERIVED_RESULT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
+  COPY_SOURCE_HELPER,
+  EVALUATED_KEY_HELPER,
+  COPY_SOURCE_KEYS_HELPER,
   SUPER_CONSTRUCT_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
@@ -227,12 +242,18 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
+  [COPY_SOURCE_HELPER, dynamicCopySource],
+  [EVALUATED_KEY_HELPER, dynamicEvaluatedKey],
+  [COPY_SOURCE_KEYS_HELPER, dynamicCopySourceKeys],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
+  [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
   [DERIVED_RESULT_HELPER, derivedResult],
+  [ARGUMENT_ARRAY_HELPER, argumentArrayCall],
   [ARRAY_TO_STRING_HELPER, sharedArrayToString],
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
+  [JSON_SERIALIZE_HELPER, sharedJsonSerialize],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
 ]);
 
@@ -344,7 +365,14 @@ export function legalizeDynamicValues(
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
+  const slots = [...(fn.slots ?? [])];
+  const slot = (name: string, type: IrSlotDef["type"]) => {
+    const index = slots.length;
+    slots.push({ index, name, type });
+    return index;
+  };
   const functionOperations = {
+    slot,
     ...builders,
     program,
     objects: objectKinds(admitted),
@@ -353,12 +381,6 @@ export function legalizeDynamicValues(
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350
   // B3a) `dynamic-wrapper-constructors.ts`) is written with.
-  const slots = [...(fn.slots ?? [])];
-  const slot = (name: string, type: IrSlotDef["type"]) => {
-    const index = slots.length;
-    slots.push({ index, name, type });
-    return index;
-  };
   const objectStatics = {
     ...builders,
     stringOf,
@@ -466,6 +488,9 @@ export function legalizeDynamicValues(
       // (#7354 M1, B-tag) `Object.prototype.toString.call(v)`, which from-ast intercepts (`dynamic-object-tag.ts`).
       case "dyn.object_tag":
         return dynamicObjectTag(objectStatics, program, instr);
+      // (#8363) One-argument `JSON.stringify(v)`, which from-ast intercepts (`dynamic-json-stringify.ts`).
+      case "dyn.json_stringify":
+        return dynamicJsonStringify(objectStatics, instr);
       case "string.const":
         return typeofs.consumed.has(instr.result!) ? [] : [instr];
       case "dyn.undefined":
@@ -557,7 +582,8 @@ export function legalizeDynamicValues(
       case "coerce.to_externref": {
         const target = instr.resultType;
         const toCarrier = target?.kind === "dynamic" || (target?.kind === "val" && target.val.kind === "externref");
-        return !toCarrier || carrierKindOf(instr.value, types, definitions) !== undefined
+        // (#8348) A frame's view of a cell or a closure is no value of the language, so no kind admits it.
+        return !toCarrier || instr.frameView || carrierKindOf(instr.value, types, definitions) !== undefined
           ? [instr]
           : gap(`coerce.to_externref of ${unadmittedValue(instr.value, types, definitions)}`);
       }
