@@ -65,6 +65,7 @@ import {
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
+import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
 import {
@@ -74,6 +75,7 @@ import {
   REGEXP_EXEC_METHOD,
   STRING_MATCH_METHOD,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
@@ -85,6 +87,17 @@ import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 /** The realm's exec result still lacks the match indices requested by a literal's d flag. */
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
   parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
+
+/**
+ * (#8686) Whether `node` names a `stack` property: a read, a write or a query of an error's reaches Error.prototype's
+ * accessor. A variable of that name (`var stack = new DisposableStack()`) does so only in a `with`.
+ */
+const spellsErrorStack = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
+  node.text === ERROR_STACK &&
+  (ts.isStringLiteralLike(node) ||
+    ts.isShorthandPropertyAssignment(node.parent) ||
+    (isNonReferenceName(node) && !ts.isVariableDeclaration(node.parent)) ||
+    ts.findAncestor(node, ts.isWithStatement) !== undefined);
 
 /** A direct member call or definition does not take the method as a value. */
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {
@@ -115,12 +128,13 @@ const mayReplaceWithFunction = (access: ts.PropertyAccessExpression | ts.Element
  * reservation when a computed or reflective read can recover the same method.
  * Defer the decision until all files and their realm families are known.
  */
-function methodValueSurvey() {
+function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
   const reads = new Set<string>();
   const bindings = new Set<string>();
   let reflective = false;
   return {
     note(node: ts.Identifier | ts.StringLiteralLike) {
+      if (spellsErrorStack(node)) reads.add(node.text);
       const { text, parent } = node;
       reflective ||= text === "Reflect" || isDescriptorRead(text);
       if (!VALUE_BUILTIN_NAMES.has(text) || isCalledOrDefinedMember(node)) return;
@@ -128,7 +142,10 @@ function methodValueSurvey() {
         bindings.add(text);
       else reads.add(text);
     },
-    reserve(values: Set<string>, families: ReadonlySet<RealmFamily>, indirect: boolean) {
+    reserve(values: Set<string>, families: Set<RealmFamily>, indirect: boolean) {
+      // (#8686) An error whose `stack` the source names may be caught, or be the reason of a rejected promise.
+      if (reads.has(ERROR_STACK) && (families.has("promise") || sourceFiles.some(readsCatchPayload)))
+        families.add("error");
       if (indirect || reflective) for (const name of bindings) reads.add(name);
       for (const name of reads) {
         const owners = familiesOfMethodValue(name);
@@ -369,7 +386,7 @@ export function programObjects(
   const builtinHeritages = new Set<HeritageConstructor>();
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
-  const methods = methodValueSurvey();
+  const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
   let globalObject = false;
   let argumentsObjects = false;
