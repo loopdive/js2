@@ -2050,6 +2050,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   // (#8126) Appended, so no earlier selector moves.
   ...COLLECTION_ITERATOR_KINDS.flatMap((kind) => [iteratorPrototypeId(kind), iteratorNextId(kind)]),
+  // (#8570) Beside the collections, whose carrier stores a weak holder.
+  ...weakHolderRows().map(({ id }) => id),
   // (#8129) Appended, so no earlier selector moves.
   iteratorPrototypeId("String"),
   iteratorNextId("String"),
@@ -2072,8 +2074,6 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   REGEXP_SPLIT_ID,
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
-  // (#8570) Appended, so no earlier selector moves.
-  ...weakHolderRows().map(({ id }) => id),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
