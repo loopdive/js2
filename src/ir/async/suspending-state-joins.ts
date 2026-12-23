@@ -159,17 +159,34 @@ export abstract class StateGraphCore {
     this.current = state;
   }
 
-  /** Hold `source` in `slot`; (#8137) a pinned slot's phi is updated at once, in a `goto` to a fresh state. */
+  /**
+   * Hold `source` in `slot`; (#8137) a pinned slot's phi is updated at once, in a `goto` to a fresh state. (#8714) A
+   * later write changes such a phi in place, so a slot that is not pinned holds a copy of one.
+   */
   protected writeSlot(slot: number, source: IrValueId): void {
     if (!irTypeEquals(this.typeOf(source), this.slotType(slot))) refuse();
     this.slotValues.add(source);
     const pin = this.pins.get(slot);
-    if (pin === undefined) {
-      this.slots.set(slot, source);
-      return;
-    }
+    if (pin !== undefined) this.assign(pin, source);
+    else this.slots.set(slot, this.isPinned(source) ? this.copyOf(slot, source) : source);
+  }
+
+  /** Whether `value` is the phi of a slot pinned here. */
+  protected isPinned(value: IrValueId): boolean {
+    return [...this.pins.values()].includes(value);
+  }
+
+  /** A copy of the phi `source`, of the type of `slot`, that later writes of the phi do not change. */
+  protected copyOf(slot: number, source: IrValueId): IrValueId {
+    const copy = this.slotPhi(slot);
+    this.assign(copy, source);
+    return copy;
+  }
+
+  /** Update `phi` to `source` and continue in a fresh state. */
+  private assign(phi: IrValueId, source: IrValueId): void {
     const next = this.newState();
-    this.jump(this.current!, next, [[pin, source]]);
+    this.jump(this.current!, next, [[phi, source]]);
     this.moveTo(next);
   }
 
