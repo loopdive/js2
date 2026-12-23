@@ -27,6 +27,7 @@ import {
   directlyWrittenIdentifier,
   hasDynamicScope,
   identifierWritesOf,
+  isBindingSiteName,
   isLexicalBindingWrite,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
@@ -75,6 +76,20 @@ export function isStoredTo(node: ts.Expression): boolean {
     ts.isPrefixUnaryExpression(parent) &&
     (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken)
   );
+}
+
+/** Whether `node` or a node in it declares `first` or `second`, so that a name in it may mean that declaration. */
+function declaresEither(node: ts.Node, first: string, second: string): boolean {
+  if (ts.isIdentifier(node)) return (node.text === first || node.text === second) && isBindingSiteName(node);
+  return forEachChild(node, (child) => declaresEither(child, first, second)) ?? false;
+}
+
+/**
+ * Whether `arrayName[indexName]`, which the callers match by name, reads the loop's own array at its own index anywhere
+ * in `body` (#8639), and neither changes ({@link loopBodyMutatesIndexOrArray}).
+ */
+export function loopBodyKeepsElementRead(body: ts.Statement, indexName: string, arrayName: string): boolean {
+  return !declaresEither(body, indexName, arrayName) && !loopBodyMutatesIndexOrArray(body, indexName, arrayName);
 }
 
 /**
@@ -201,30 +216,12 @@ export function isIncreasingStep(incr: ts.Expression | undefined, name: string):
  *     binding via a call we can't statically see — conservative, matches #1196).
  */
 export function loopBodyMutatesStringReadInvariants(body: ts.Statement, indexName: string, recvName: string): boolean {
-  let mutates = false;
-  const declaresShadow = (name: ts.BindingName | undefined): boolean => {
-    if (!name) return false;
-    for (const n of collectPatternBindingNames(name)) {
-      if (n === indexName || n === recvName) return true;
-    }
-    return false;
-  };
+  // Body-local declaration shadowing recv/i — see the doc comment.
+  let mutates = declaresEither(body, indexName, recvName);
   function visit(node: ts.Node): void {
     if (mutates) return;
     const written = directlyWrittenIdentifier(node)?.text;
     if (written !== undefined && (written === indexName || written === recvName)) {
-      mutates = true;
-      return;
-    }
-    // Body-local declaration shadowing recv/i — see the doc comment.
-    if (
-      (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) &&
-      declaresShadow(node.name)
-    ) {
-      mutates = true;
-      return;
-    }
-    if (ts.isCatchClause(node) && declaresShadow(node.variableDeclaration?.name)) {
       mutates = true;
       return;
     }
