@@ -10,7 +10,6 @@ import {
   abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
-  refusal,
   runPrepared,
   runnerOptions,
 } from "./helpers/prepared-node-agreement.js";
@@ -64,14 +63,10 @@ it(
   SLOW,
 );
 
+// The realm's String.prototype.toLocaleLowerCase answers only the default mapping.
 it(
-  "refuses a tailored toLocaleLowerCase by name",
-  async () => {
-    // The realm's String.prototype.toLocaleLowerCase answers only the default mapping.
-    expect(await refusal('var out = "I".toLocaleLowerCase("tr");' + CALLS, runnerOptions())).toContain(
-      "method call .toLocaleLowerCase(...) on string not in slice 4",
-    );
-  },
+  "aborts at a tailored toLocaleLowerCase",
+  () => abortsAtRunTime('var out = "I".toLocaleLowerCase("tr");' + CALLS, runnerOptions()),
   SLOW,
 );
 
