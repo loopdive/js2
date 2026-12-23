@@ -46,12 +46,10 @@ Four of the 56 sites name a TypedArray (`new Uint8Array(x)`), with 5,215 instruc
 
 | Module | Change |
 |---|---|
-| `src/ir/program/dynamic-construct.ts` | new: what a `new` is at its site (`dynamicNew`), the general form in its one place, and the shared function's symbol and body |
+| `src/ir/program/dynamic-construct.ts` | new: what a `new` is at its site (`dynamicConstruct`), the general form in its one place, and the shared function's symbol and body |
 | `src/ir/program/dynamic-value-legalization.ts` | its `dyn.construct` arm and the `new` half of `expandInvocation` move there |
-| `src/ir/program/dynamic-function-operations.ts` | `dynamicConstruct` goes; it was `constructValue` plus one line |
-| `src/ir/objects/shared-functions.ts` | the families become a list, with `sharedConstruct` in it |
-| `src/ir/program/shared-function.ts` | new: the type `SharedFunction` and the call of one (`sharedFunctionCall`, before `sharedConversionCall`), out of `to-primitive-variants.ts`, which three families now use |
-| `LegalizationProgram.sharedToPrimitive` | becomes `sharesFunctions`: it gates every family |
+| `src/ir/program/dynamic-function-operations.ts` | its `dynamicConstruct` goes; it was `constructValue` plus one line. The name moves to `dynamic-construct.ts` |
+| `src/ir/objects/shared-functions.ts` | asks `sharedConstruct` too |
 
 What a site writes, the first row that applies:
 
@@ -127,3 +125,8 @@ column is the base against a copy of itself, which is the noise.
 
 `%Reflect.construct%` does not shrink. It has its own form, which it writes twice, with and without a newTarget. That is
 an issue of its own.
+
+**2026-12-23, merged with main.** A module behind an entry without top-level code now shares functions too, so in
+`tests/issue-8013-prepared-construct-bindings.test.ts` a shadowed constructor reaches the dispatcher through
+`__construct:2`; the row asks for that chain. Its results are unchanged. The shared functions keep main's names
+(`sharedConversionCall`, `sharedToPrimitive`), which other open PRs use, though they now serve more than conversions.

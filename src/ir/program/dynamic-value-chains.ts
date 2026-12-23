@@ -13,9 +13,9 @@ import type { IrType } from "../core/types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { gap } from "./dynamic-value-gap.js";
 import { ordinaryToPrimitive } from "./ordinary-to-primitive.js";
-import { sharedFunctionCall } from "./shared-function.js";
 import {
   NUMBER_FALLBACK_HELPER,
+  sharedConversionCall,
   toPrimitiveHelper,
   toPrimitiveVariant,
   toPrimitiveVariantOfHelper,
@@ -24,9 +24,12 @@ import {
 import { isArrayLiteralCall, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
+import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
+import { whereSourceClosure } from "./dynamic-function-operations.js";
+import { keyPathReaches, unmodelledKeyPath } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
@@ -409,6 +412,7 @@ const SOURCE_TEXT = {
 } as const;
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";
+const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create may leave a chain without the root";
 
@@ -417,7 +421,7 @@ const ROOTLESS_CHAIN =
  * hold, `TO_STRING_ARM`), ToNumber (`TO_NUMBER_ARM`) and `+`'s ToPrimitive (`primitiveOf`). The arm of an object and
  * of a function value is its OrdinaryToPrimitive (`ordinary-to-primitive.ts`), whose primitive each conversion
  * finishes in its own way. (#7777) A site calls the variant's helper symbol where the program shares the algorithm
- * (`LegalizationProgram.sharesFunctions`), whose function's body is `toPrimitiveBody`; else it writes that in place.
+ * (`LegalizationProgram.sharedToPrimitive`), whose function's body is `toPrimitiveBody`; else it writes that in place.
  */
 export function conversionBuilders(
   builders: ChainBuilders,
@@ -446,9 +450,19 @@ export function conversionBuilders(
         ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
-      // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
-      sourceText: (r: IrValueId) =>
-        hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, SOURCE_TEXT[hint], r),
+      // ToNumber reads any source text as NaN; ToString and `+` need the text itself. (#8631) A built-in's is the
+      // NativeFunction text, but where the program may delete Function.prototype's `toString` (Reflect's too): the
+      // realm lacks it, so cannot tell.
+      sourceText: (r: IrValueId) => {
+        if (hint === "number") return boxedNaN(instr, r);
+        const unknown: Arm = (s) => builders.abort(instr, SOURCE_TEXT[hint], s);
+        if (program.objects.deletes || holdsFamily(program, "reflect")) return unknown(r);
+        const native: Arm = (s) => {
+          const string = fresh();
+          return [text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
+        };
+        return whereSourceClosure({ fresh, branch }, value, unknown, native)(r);
+      },
       unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
         conversionMethodTests(statics(), program, name, {
@@ -460,8 +474,15 @@ export function conversionBuilders(
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
         ? {
-            hasOwn: (object: IrValueId, key: IrValueId, r: IrValueId) =>
-              builders.selectorCall("js.object.has-own", [object, key], 0, r),
+            functionMethod:
+              (callee: IrValueId, key: IrValueId, held: Arm, absent: Arm): Arm =>
+              (r) => {
+                const partial = unmodelledKeyPath(builders, instr, callee, key, false);
+                const walk = keyPathReaches(builders, callee, FUNCTION_PROTOTYPE_ID, key);
+                const known: Arm = (s) => [...walk.instrs, branch(walk.precedes, absent, held, s, CARRIER)];
+                const unknown: Arm = (s) => builders.abort(instr, PARTIAL_FUNCTION, s);
+                return [...partial.instrs, branch(partial.unmodelled, unknown, known, r, CARRIER)];
+              },
           }
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
@@ -480,9 +501,6 @@ export function conversionBuilders(
                   tagAnswer(builders, program, instr, object, ["object"])(r),
               }
             : {}),
-      ...(holdsFamily(program, "function")
-        ? { functionPrototype: (r: IrValueId) => builders.realmIntrinsic(FUNCTION_PROTOTYPE_ID, r) }
-        : {}),
       ...(holdsFamily(program, "date")
         ? {
             isDate: (object: IrValueId, r: IrValueId) =>
@@ -503,8 +521,8 @@ export function conversionBuilders(
    */
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
-    if (!program.sharesFunctions) return toPrimitiveBody(instr, value, variant, result);
-    return [sharedFunctionCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
+    if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
+    return [sharedConversionCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
   };
   const toStringArm = (
     instr: IrInstr,
@@ -585,7 +603,7 @@ export function conversionBuilders(
   // Leave Symbol protocol checks and shadowed-Symbol refusals in the converting function.
   const slowNumberKinds = admitted.filter((kind) => TO_NUMBER_ARM[kind] !== "unbox");
   const shareNumber =
-    program.sharesFunctions &&
+    program.sharedToPrimitive &&
     !program.objects.namesSymbol &&
     !admitted.includes("symbol") &&
     slowNumberKinds.includes("function") &&
@@ -629,7 +647,7 @@ export function conversionBuilders(
           return convert(r);
         // Keep the program-wide abort id and diagnostic owner at the first conversion site.
         if (converted.includes("bigint")) builders.abortSite(BIGINT_ABORT.toNumber, true);
-        return [sharedFunctionCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
+        return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
       };
       return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];
     }

@@ -170,7 +170,7 @@ export type FunctionObjectSource =
  * (#7354 O2) Whether a source function has [[Construct]], and which: a function declaration or expression
  * (MakeConstructor in §10.2.9's callers) or (#7840) a class (ClassDefinitionEvaluation, §15.7.14); an arrow, a method,
  * an accessor, a generator or an async function has none. `init-function` records the answer, which `new` asks
- * (`constructValue`). (#8038) A sync generator declaration's, (#8123) expression's or (#8124) method's kind says it
+ * (`dynamicConstruct`). (#8038) A sync generator declaration's, (#8123) expression's or (#8124) method's kind says it
  * is one: it gets its own `prototype`.
  */
 function constructorKindOf(fn: FunctionObjectSource): FunctionConstructorKind {
@@ -368,16 +368,18 @@ export const realmStatics =
 /**
  * (#7354 O2) Whether the closure literal `fn` is created as a function object: where closures are, every one except an
  * accessor that keeps the checker's typed signature (`sourceDynamicClosureSignature`: in an exported, typed #3518
- * function), as before O2.
+ * function), as before O2, and (#8329) a class member's, whose function object is its trampoline's (`class-values.ts`).
  */
-export function isFunctionObject(
+export function isFunctionObject<Fn extends ts.FunctionLikeDeclaration>(
   resolver:
     | { createsFunctionObjects?(): boolean; dynamicClosureSignature?(fn: ts.FunctionLikeDeclaration): unknown }
     | undefined,
-  fn: ts.FunctionLikeDeclaration,
-): boolean {
+  fn: Fn,
+): fn is Fn & FunctionObjectSource {
   return (
-    createsFunctionObjects(resolver) && (!ts.isAccessor(fn) || resolver?.dynamicClosureSignature?.(fn) !== undefined)
+    createsFunctionObjects(resolver) &&
+    !ts.isClassLike(fn.parent) &&
+    (!ts.isAccessor(fn) || resolver?.dynamicClosureSignature?.(fn) !== undefined)
   );
 }
 
@@ -548,6 +550,20 @@ export function lowerDynamicInstanceOf(expr: ts.BinaryExpression, cx: FunctionOb
   return cx.builder.emitDynInstanceOf(value, target);
 }
 
+/** The [[Get]] of `access` on `receiver`, a dynamic value already evaluated; an element access's key runs after it. */
+export function dynamicMemberRead(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  receiver: IrValueId,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  return ts.isPropertyAccessExpression(access)
+    ? namedMemberRead(cx.builder, receiver, access.name.text)
+    : cx.builder.emitDynMemberGet(
+        receiver,
+        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
+      );
+}
+
 export function lowerFunctionObjectMemberCall(
   expr: ts.CallExpression,
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
@@ -577,12 +593,7 @@ export function lowerDynamicMemberCall(
   );
   const value = lowerReceiver();
   const receiver = createsFunctionObjects(cx) ? functionObjectDynamicValue(value, access.expression, cx) : value;
-  const callee = ts.isPropertyAccessExpression(access)
-    ? namedMemberRead(cx.builder, receiver, access.name.text)
-    : cx.builder.emitDynMemberGet(
-        receiver,
-        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
-      );
+  const callee = dynamicMemberRead(access, receiver, cx);
   if (!createsFunctionObjects(cx))
     return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
   const plan = planRegExpLineTerminatorRange(expr);
@@ -851,7 +862,7 @@ function applyDynamicCallee(
  * extra ones by the callee's arity, and throws its catchable TypeError for a value that is not a source closure. Its
  * result is a dynamic value whose kind only the callee knows.
  */
-function nativeClosureCall(
+export function nativeClosureCall(
   callee: IrValueId,
   receiver: IrValueId,
   argumentSources: readonly ts.Expression[],

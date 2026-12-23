@@ -8,8 +8,8 @@
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall, Call, InPlaceCall } from "./builtin-method-algorithms.js";
-import { indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
-import { ARRAY_ID } from "./dynamic-array-species.js";
+import { arrayLikeItems, indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import { ARRAY_ID, unlessProxyMade } from "./dynamic-array-species.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { byIterableKind, iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import { constructOr } from "./dynamic-function-operations.js";
@@ -19,16 +19,14 @@ import { callbackCall, namedKey, operand, realmCall, typeErrorAnswer } from "./d
 import type { Arm } from "./dynamic-value-chains.js";
 import { sharesConverting } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
-import { sharedFunctionCall } from "./shared-function.js";
-import { ARRAY_FROM_HELPER } from "./to-primitive-variants.js";
+import { ARRAY_FROM_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
 
 const FROM = "Array.from";
 const LENGTH = "length";
 
 /**
  * The result of a call of Array.from or Array.of on `this` C: Construct(C, `args`) where C is a constructor other than
- * %Array%, else ArrayCreate(`length`). A constructed Proxy is the run-time abort: the realm's define of an element
- * does not call its `defineProperty` trap.
+ * %Array%, else ArrayCreate(`length`).
  */
 function created(b: ObjectStaticBuilders, call: InPlaceCall, args: readonly IrValueId[], length: IrValueId): Arm {
   const { instr, receiver } = call;
@@ -39,23 +37,7 @@ function created(b: ObjectStaticBuilders, call: InPlaceCall, args: readonly IrVa
     constructOr(b.functionOperations, instr, receiver, args, array),
     CARRIER,
   );
-  if (b.memberAccess.proxies === undefined) return result;
-  return (r) => {
-    const object = b.fresh();
-    const proxy: Arm = (s) => b.abort(instr, "Array.from or Array.of constructing a Proxy", s);
-    return [
-      ...result(object),
-      ...b.answeringProxies.splitKinds(
-        instr,
-        object,
-        (kind) => kind === "proxy",
-        proxy,
-        () => (s) => [carried(object, s)],
-        r,
-        CARRIER,
-      ),
-    ];
-  };
+  return unlessProxyMade(b, instr, result, "Array.from or Array.of");
 }
 
 /** `array`'s element `index` defined as `value`, under the key `key` (ToString(`index`)). */
@@ -139,8 +121,8 @@ const fromArrayLike =
 
 /**
  * GetMethod(`items`, @@iterator) by the kind of `items` (§23.1.2.1 steps 4-5, (#8098) §23.2.2.1 steps 5-6,
- * `byIterableKind`): an object (a function too) or (#8129) a String by its `@@iterator` (`iteratorMethodOf`),
- * `iterated` over its values or `arrayLike` of it.
+ * `byIterableKind`): a value of any kind by its `@@iterator` (`iteratorMethodOf`), `iterated` over its
+ * values or `arrayLike` of its object (`arrayLikeItems`).
  */
 export function iterableOrArrayLike(
   b: ObjectStaticBuilders,
@@ -152,7 +134,10 @@ export function iterableOrArrayLike(
 ): Arm {
   if (items === undefined) return (r) => typeErrorAnswer(b, instr, "undefined is not iterable", r);
   return byIterableKind(b, instr, items, what, (kind) =>
-    iteratorMethodOf(b, instr, items, kind, what, iterated, arrayLike(items)),
+    iteratorMethodOf(b, instr, items, kind, what, iterated, (r) => {
+      const object = b.fresh();
+      return [...arrayLikeItems(b, instr, items, kind, what)(object), ...arrayLike(object)(r)];
+    }),
   );
 }
 
@@ -205,7 +190,7 @@ export function sharedFrom(
   if (!sharesConverting(b.program)) return body(call);
   const args = [0, 1, 2].map((index) => operand(b, call.instr, call.args[index]));
   const values = [call.receiver, ...args.map((arg) => arg.value)];
-  return (r) => [...args.flatMap((arg) => arg.instrs), sharedFunctionCall(call.instr, helper, values, r, CARRIER)];
+  return (r) => [...args.flatMap((arg) => arg.instrs), sharedConversionCall(call.instr, helper, values, r, CARRIER)];
 }
 
 /** The body of a `from`'s shared function. */

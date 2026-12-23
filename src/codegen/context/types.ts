@@ -7,6 +7,7 @@
  * to reference context/state shapes.
  */
 import { ts } from "../../ts-api.js";
+import type { CheckedBounds } from "../../ir/analysis/loop-counter.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { UsageInference } from "../../checker/usage-inference.js";
 import type { IrUnitId } from "../../ir/identity.js";
@@ -1137,13 +1138,12 @@ export interface FunctionContext {
    */
   hoistedCharReads?: Map<string, HoistedCharRead>;
   /**
-   * #1120: Set of let/const locals whose lifecycle is fully constrained
-   * to int32 by explicit `| 0` (or other bitwise) coercion. These get
-   * allocated as i32 instead of f64, and the binary-op layer can use
-   * native i32 arithmetic for `(a + b) | 0`-style updates without the
-   * heavy f64 -> ToInt32 -> f64 round-trip.
+   * #1120: let/const locals that `| 0` (or another bitwise coercion) keeps in int32. They are allocated as i32, and
+   * `(a + b) | 0`-style updates use native i32 arithmetic instead of the f64 -> ToInt32 -> f64 round-trip.
    */
   i32CoercedLocals?: Set<string>;
+  /** (#3760) The loop bounds checked around the loop copy being compiled. */
+  checkedBounds?: CheckedBounds;
   /**
    * (#3123) let-bindings declared as a fnctor-subclass class instance
    * (`class C extends F`, F a top-level plain function) that are REASSIGNED

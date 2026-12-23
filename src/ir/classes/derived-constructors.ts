@@ -6,7 +6,7 @@
  * (`__ir_class_heritage`), and the realm makes no source closure's [[Prototype]] writable, so the capture is
  * GetSuperConstructor's answer (§13.3.7.2).
  *
- * `new` makes the new object from new.target's `prototype` before the trampoline runs (`constructValue`), the one
+ * `new` makes the new object from new.target's `prototype` before the trampoline runs (`dynamicConstruct`), the one
  * OrdinaryCreateFromConstructor the base of the chain would make; `super(…)` hands it to the parent as its `this`
  * (`__ir_super_construct`, `dynamic-class-heritage.ts`), whose answer is bound as the derived `this`.
  *
@@ -29,6 +29,7 @@ import {
 import { throwRealmError } from "../functions/function-object-lowering.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { DERIVED_RESULT_HELPER, SUPER_CONSTRUCT_HELPER } from "../program/dynamic-realm-calls.js";
 
@@ -44,9 +45,10 @@ const HERITAGE = "super";
 const NEW_OBJECT = "super.object";
 const THIS_RECORD = "super.this";
 
-/** The expression of a class's `extends` clause, `null` included; none for a base class. */
+/** The expression of a class's `extends` clause without its parentheses, `null` included; none for a base class. */
 export function classHeritage(node: ts.ClassLikeDeclaration): ts.Expression | undefined {
-  return node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+  const heritage = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+  return heritage && skipOuterExpressions(heritage.expression);
 }
 
 /** A derived class's explicit `constructor`, whose unit leads with the derived frame. */
@@ -65,6 +67,9 @@ export function derivedConstructorContract(fn: ts.Node): { readonly leadingDeriv
  */
 export const takesDerivedFrame = (fn: ts.Node, initShape: unknown): boolean =>
   initShape === undefined && isDerivedConstructor(fn);
+
+/** The types of a derived constructor's leading frame parameters ({@link derivedFrameParameters}). */
+export const DERIVED_FRAME: readonly IrType[] = [DYNAMIC, DYNAMIC, DYNAMIC];
 
 /** The scope entries of a derived constructor's leading frame parameters, which its scope starts with. */
 export function derivedFrameParameters(builder: IrFunctionBuilder) {
