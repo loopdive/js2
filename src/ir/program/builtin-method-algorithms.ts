@@ -153,8 +153,12 @@ export function mathSumPrecise(b: ObjectStaticBuilders, { instr, args }: Builtin
   ];
 }
 
-/** (#7771) JSON.parse: ToString of the text, then the realm's parser and reviver; an operand not passed is `undefined`. */
+/**
+ * (#7771) JSON.parse: ToString of the text, then the realm's parser and reviver; an operand not passed is `undefined`.
+ * (#8720) The reviver is called through the realm's caller, which only top-level code installs.
+ */
 export function jsonParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  if (!b.program.sharedBuiltinCaller) return b.abort(instr, "JSON.parse in a program without top-level code", result);
   const operands = [args[0], args[1]].map((value) => {
     const id = value ?? b.fresh();
     return { id, body: value === undefined ? [b.intrinsic(instr, "js.value.undefined", [], id)] : [] };

@@ -683,9 +683,12 @@ export function programDynamicContracts(
       onlyRegExpPatterns: onlyRegExpPatternsOf(checker, sourceFiles, input.oracle),
     },
   );
-  // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
-  const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
-  const functions = source.functions || builtinCaller;
+  // (#7557) A call through a value that may reach a built-in needs the dispatcher, as a source closure's does. (#8720)
+  // The realm's caller, which answers the built-ins there, exists only where module-init installs it.
+  const valueCallsReachBuiltins = functionObjects && callsBuiltinsThroughValues(source);
+  const builtinCaller =
+    valueCallsReachBuiltins && startupSources.some((file) => identity.moduleInitUnitIdBySourceFile.has(file));
+  const functions = source.functions || valueCallsReachBuiltins;
   const readBase =
     propertyReadBase && nativeDynamicLane(policy)
       ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }

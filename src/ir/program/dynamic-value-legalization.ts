@@ -168,7 +168,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
-import { closureMethodArity } from "../core/closure-invocation-callables.js";
+import { IR_CLOSURE_ARGUMENT_LIST, closureMethodArity } from "../core/closure-invocation-callables.js";
 import { containsDynamic, inCarrierForm, inCarrierTypes, needsDynamicLegalization } from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
@@ -571,6 +571,10 @@ export function legalizeDynamicValues(
         // (G1) a built-in's run-time abort.
         if (dispatched && !program.objects.functions)
           return gap(`${instr.target.name} in a program that creates no function value`);
+        // (#8720) A spread's list asks the realm's caller for each element. An abort, for a gap in a class member refuses
+        // the program.
+        if (instr.target.name === IR_CLOSURE_ARGUMENT_LIST && !program.sharedBuiltinCaller)
+          return builders.abort(instr, "spread arguments in a program without top-level code", instr.result!);
         const projected = functionValueOperand(instr);
         if (projected !== undefined) return intoCarrier(instr, projected, carrierKindOf(projected, types, definitions));
         return instr.target.binding.kind === "runtime" &&

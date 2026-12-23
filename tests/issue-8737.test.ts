@@ -41,9 +41,24 @@ it(
 );
 
 it(
-  "aborts at a built-in called through a value, which needs the realm's caller",
+  "answers a built-in called through a value at the call (#8720), and aborts where the realm's caller is needed",
   async () => {
     const source = `export function run(k: number): number { if (k < 0) { ${MAX} } return k + 1; }`;
+    expect(await run(source, 3)).toBe(4);
+    expect(await run(source, -3)).toBe(2);
+    const called =
+      "export function run(k: number): number { const m: any = Math.max; return Number(m.call(null, k, 2)); }";
+    await expect(run(called, 3)).rejects.toThrow("unreachable");
+  },
+  SLOW,
+);
+
+it(
+  "aborts at an argument list, whose elements the realm's caller reads (#8720)",
+  async () => {
+    const source = `export function run(k: number): number {
+  if (k < 0) return Number(Reflect.apply(Math.max as any, undefined, [k, 2])); return k + 1;
+}`;
     expect(await run(source, 3)).toBe(4);
     await expect(run(source, -3)).rejects.toThrow("unreachable");
   },
@@ -51,13 +66,12 @@ it(
 );
 
 it(
-  "refuses an argument list by name where nothing installs the realm's caller",
+  "answers a string replacement, and aborts at a function one, whose arguments are such a list (#8720)",
   async () => {
-    const result = await compiled(
-      "export function run(k: number): number { return Number(Reflect.apply(Math.max as any, undefined, [k, 2])); }",
-    );
-    expect(result.success).toBe(false);
-    expect(result.errors.map((error) => error.message).join()).toContain("needs the realm's built-in caller");
+    const source = `function go(a: any, b: any): any { return a.replace(/x/g, b); }
+export function run(k: number): number { return go("axbx", k < 0 ? function () { return "y"; } : "y") === "ayby" ? 1 : 0; }`;
+    expect(await run(source, 3)).toBe(1);
+    await expect(run(source, -3)).rejects.toThrow("unreachable");
   },
   SLOW,
 );

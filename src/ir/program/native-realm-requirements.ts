@@ -361,6 +361,8 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
 };
 /** (#8332) The contracts that walk every own key of an object, a non-enumerable method's too. */
 const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([...WHOLE_KEY_LIST_CONTRACTS, "js.object.set-integrity"]);
+/** The keys whose values are the family's own objects, which `pinnedMembers` holds by its own rules, not methods. */
+const OBJECT_LINKS: readonly string[] = ["constructor", "prototype"];
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
@@ -382,7 +384,7 @@ function pinDataMethods(uses: readonly Use[]) {
               )));
     const row = modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((entry) => entry.id === id)!);
     return row.properties.flatMap((p) =>
-      p.key.value !== "constructor" && (all || keys.has(p.key.value) || always.includes(p.key.value))
+      !OBJECT_LINKS.includes(p.key.value) && (all || keys.has(p.key.value) || always.includes(p.key.value))
         ? propertyFunctions(p)
         : [],
     );
