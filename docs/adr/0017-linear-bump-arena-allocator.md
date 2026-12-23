@@ -76,5 +76,10 @@ memory of a call from the host back when the call ends, without an option and fo
   leaves the call keep its memory. Nothing else does.
 - The memory given back is cleared, because the allocator hands out zeros.
 
-So modules with globals and results that are references are not excluded, as they are for `arena-reset`. Reclaiming while a
-call still runs stays deferred.
+So modules with globals and results that are references are not excluded, as they are for `arena-reset`.
+
+## Amendment 2026-12-23 (#8531): and per pass of a loop
+
+While a call still runs, a loop of the program gives back what its passes allocated, by the same comparison. It looks each
+time it has allocated 16 KB, and it also keeps the memory when a variable that is read again refers to something new. Regions
+lie inside each other; the call from the host is the outermost. Freeing a single object stays deferred.

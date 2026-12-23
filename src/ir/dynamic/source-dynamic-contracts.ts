@@ -831,7 +831,7 @@ export function programDynamicContracts(
       ? {
           propertyReadBase: (functions: readonly IrFunction[]) =>
             functions.some((fn) => readBase.usedBy.has(fn))
-              ? buildSharedPropertyReadBase(propertyReadBase, allocations, { objects, catches: false })
+              ? buildSharedPropertyReadBase(propertyReadBase, allocations, { ...legalizationProgram(), catches: false })
               : undefined,
         }
       : {}),
