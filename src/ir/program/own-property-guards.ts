@@ -189,8 +189,8 @@ export function unlessStringObject(
  * the realm may not hold every key it lists; an enumerable list needs no guard (every key a partial intrinsic lacks is
  * a non-enumerable built-in). (#8399) None guards against a String object: the realm that lists keys formats its
  * virtual indices and reads their attribute. (#8547) In a program that spells `Reflect.ownKeys` the kernel's own refusal
- * guards that list (`partialOwnKeys`, the root and Function.prototype included). (#8507) A TypedArray's keys, which the realm
- * lists for none of them, are the run-time abort.
+ * guards that list (`partialOwnKeys`, the root and Function.prototype included). (#8507) A TypedArray's string
+ * keys, which the realm lists for none of them, are the run-time abort.
  */
 export function ownKeyList(
   b: ChainBuilders,
@@ -205,7 +205,7 @@ export function ownKeyList(
     keys === "enumerable-strings" || (keys === "all" && program.objects.listsOwnKeys)
       ? list
       : unlessUnheldOwnKey(b, instr, program, object, undefined, list);
-  if (!holdsFamily(program, "typedArray")) return ordinary;
+  if (keys === "symbols" || !holdsFamily(program, "typedArray")) return ordinary;
   const listed = branded(b, object, REALM_BRAND.typedArray, (r) => b.abort(instr, TYPED_ARRAY_KEYS, r), ordinary);
   return (r) => b.answeringProxies.splitKinds(instr, object, isOrdinaryObject, listed, () => ordinary, r, CARRIER);
 }

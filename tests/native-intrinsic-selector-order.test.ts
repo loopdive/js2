@@ -7,8 +7,8 @@ import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { NATIVE_INTRINSIC_SELECTORS } from "../src/runtime/contracts/native-realm-catalog.js";
 
-const PINNED = 522;
-const SHA256 = "347df13b64ce2aec6b786692b0ae747084b5acb3bb010d86df03e13797ca91f5";
+const PINNED = 533;
+const SHA256 = "a6fa35ae72e15dde0ce897286a57de4f9416550de40143b33b036b7eece696e1";
 
 it("the realm's selectors keep their place: a new intrinsic is appended", () => {
   const pinned = NATIVE_INTRINSIC_SELECTORS.slice(0, PINNED).join("\n");
