@@ -2,8 +2,8 @@
 //
 // (#8692) A resizable ArrayBuffer (the `maxByteLength` option and `resize`, §25.1) on the Prepared path, and the views
 // that follow its length, each against node.
-import { afterEach, describe, it } from "vitest";
-import { agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { agreesWithNode, runPrepared, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 afterEach(yieldToRpc);
 
@@ -74,4 +74,22 @@ note("iterate", function () { var b = make(3, 8), v = new Uint8Array(b), s = "",
 note("set shrinks", function () { var b = make(4, 8), v = new Uint8Array(b); v.set({ length: 3, get 0() { b.resize(2); return 1; }, 1: 2, 2: 3 }); return v.join(); });
 note("map after a resize", function () { var b = make(3, 8), v = new Uint8Array(b); v.fill(1); return v.map(function (x, i) { if (i === 0) b.resize(1); return x === undefined ? 9 : x + 1; }).join(); });
 `));
+
+  // Neither program names ArrayBuffer.prototype, as printing would, and the second makes no ArrayBuffer itself.
+  it.each([
+    [
+      "a resizable buffer",
+      `var u = new Uint8Array(new ArrayBuffer(2, { maxByteLength: 4 })), { resize } = u.buffer;
+u.buffer.resize(4);
+if (u.length !== 4 || !u.buffer.resizable || resize.name !== "resize") throw 1;`,
+    ],
+    [
+      "a fixed one",
+      `var u = new Uint8Array(2), name = "";
+try { u.buffer.resize(1); } catch (e) { name = e.name; }
+if (name !== "TypeError" || !("resize" in u.buffer) || Reflect.get(u.buffer, "resize").length !== 1) throw 1;`,
+    ],
+  ])("reaches resize through the buffer of a view on %s", async (_which, source) => {
+    expect(await runPrepared(source, runnerOptions())).toBe("returned");
+  });
 });
