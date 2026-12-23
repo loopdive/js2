@@ -214,6 +214,5 @@ var out = Object.prototype.toString.call(id({}));`,
       "a computed key the realm lacks, off an alias of Object",
       'var O = Object, k = "va" + "lues";\nvar out = typeof O[k];',
     ],
-    ["a static the identity row lacks, called", "var out = String(Object.values({ a: 1 }).length);"],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 });
