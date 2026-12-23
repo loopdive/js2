@@ -105,6 +105,7 @@ number, `h` keeps `picked` a number, and `f` still aborts (below).
 
 - In JavaScript a function that reads a getter's function through its object (`const o = { get v() { return function () {}; } };
   return o.v;`) aborts, before #8492 too: the read keeps the function's type, and boxing it has no descriptor proof.
+- `sourceDynamicProvenance` takes ten positional parameters. They become one input object in a change of its own.
 - `d -= arr[0]` with an untyped `arr` aborts: a compound with a dynamic right side has no number for it (#7490).
 - `let n = 0; n = "s" + n` at the top level is refused; #8508 (PR 8547) lifts that.
 - TypeScript rows that were refused before #8492 as well and still are: `return a[0]` of an array literal, `return o.m()`,
