@@ -15,7 +15,8 @@ import { ts, forEachChild } from "../../ts-api.js";
 import { GLOBAL_CONSTANTS, isUndeclaredInFile } from "../../shared/ambient-intrinsics.js";
 import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
-import { collectPatternBindingNames, functionBodyBinds, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
+import { collectPatternBindingNames, functionBodyBinds } from "../analysis/ast-scope.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /**
  * The first identifier in `root` that writes a `const` binding: any assignment,

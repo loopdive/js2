@@ -873,6 +873,10 @@ export function nativeBuiltinFunctionOperands(
 ): BuiltinFunctionPrototypeOperands {
   return operands(tx, pack, current(tx, pack));
 }
+/** The global of the prototype `id`, which a realm that creates objects over it holds. */
+export function heldPrototype(objects: BuiltinFunctionPrototypeOperands["objects"], id: string): number {
+  return objects.find((object) => object.id === id)?.global ?? fail(`${id} is not held`);
+}
 /** (#7354 G1) Error creation's operands: each held constructor's prototype object, by its selector. */
 function errorCreateOperands(d: BuiltinFunctionPrototypeOperands): ErrorCreateOperands {
   return {

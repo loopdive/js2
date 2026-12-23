@@ -35,7 +35,7 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
-import { makeModuleInitSynthetic } from "../modules/module-init.js";
+import { makeModuleInitSynthetic, makeUnitSynthetic } from "../modules/module-init.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import {
   bigIntOperandOption,
@@ -52,6 +52,7 @@ import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import { sourceCallableUnit, type FunctionValueGlobal } from "../functions/function-declaration-values.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
+import { classInitializerCode, classInitializerOf } from "../classes/class-initializer-units.js";
 import {
   isLiteralFunctionSite,
   literalFunctionDeclaration,
@@ -316,12 +317,16 @@ function lowerUnitOnce(
   const moduleInit = unit.kind === "module-init";
   // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
   const population = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : undefined;
+  // (#8336) An initializer unit runs its class's field initializers, and is lowered from no source function.
+  const initializer = classInitializerOf(identity, unit);
   const declaration = population
     ? makeModuleInitSynthetic(lowering.moduleInitStatements.get(source)!)
-    : identity.declarationByUnitId.get(unit.id)!;
+    : initializer
+      ? makeUnitSynthetic(unit.displayName, [])
+      : identity.declarationByUnitId.get(unit.id)!;
   if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
-  const sourceRoots = population ?? declaration;
+  const sourceRoots = population ?? (initializer ? classInitializerCode(initializer) : declaration);
   const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
   Object.assign(resolver, prepareSourceBuiltinResolvers(lowering, sourceRoots));
   const signature = lowering.signatures.get(unit.id);
@@ -331,7 +336,9 @@ function lowerUnitOnce(
     ...(lowering.sourceMap === undefined ? {} : { sourceMap: lowering.sourceMap(unit) }),
     funcName: unit.displayName,
     exported: lowering.exportedUnits.has(unit.id),
-    ...dynamicContracts.codeStrictness(moduleInit ? source : declaration),
+    ...(initializer
+      ? { classInitializer: initializer, functionCodeStrict: true }
+      : dynamicContracts.codeStrictness(moduleInit ? source : declaration)),
     identityContext: identity,
     checker: input.checker,
     oracle: input.oracle,
@@ -476,7 +483,7 @@ function logicalNumberVector(element: ValType): IrVecLowering | null {
 /** Combine source-owned call/read plans; no physical provider is selected here. */
 function prepareSourceBuiltinResolvers(
   { input, dynamicContracts: provenance, objectCreate }: SourceUnitLowering,
-  roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  roots: ts.FunctionLikeDeclaration | readonly ts.Node[],
 ) {
   return {
     ...provenance.conversions,

@@ -41,13 +41,11 @@ constructs and defines by the same functions.
   Array.
 - **What goes away.** The abort and its kind split in `created` (`dynamic-array-from.ts`), and `defineAt`.
 
-**Not here:** the species of an Array or TypedArray that is a proxy (issue 8460); `length` set on
-a proxy without a `set` trap, whose target gets a write with the proxy as receiver (issue 8559, PR 8568): it stops by
-name as `proxy.length = 1` does.
+**Not here:** the species of an Array or TypedArray that is a proxy (issue 8460). `length` set on a proxy without a `set`
+trap writes the target since issue 8559 (PR 8568); a test row covers it.
 
-Two programs that ran before, without asking the proxy, stop by name now: `Array.of.call(new Proxy(Array, {}), 1, 2)`
-(a proxy without a `construct` trap around a built-in constructor) and `Array.of.call(new Proxy(N, {}), 1)` in a program
-that reads `new.target`. The first gave node's answer by luck; for the second the construction was a wrong one.
+One program that ran before, without asking the proxy, stops by name now: `Array.of.call(new Proxy(Array, {}), 1, 2)`
+(a proxy without a `construct` trap around a built-in constructor). It gave node's answer by luck.
 
 ### Acceptance criteria
 
