@@ -55,6 +55,7 @@ import {
   WRAPPER_OF_PRIMITIVE,
   isFamilyPrimitive,
   isHeritageConstructor,
+  objectPrototypeConversion,
   isNativeStringStatic,
   realmConstructorId,
   VALUE_CONSTRUCTORS,
@@ -93,6 +94,7 @@ import { isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 import { classHeritage } from "../classes/derived-constructors.js";
 import { REGEXP_STRING_METHODS } from "../regexp/regexp-pattern-operands.js";
+import { exactKey, keyValues } from "./key-values.js";
 import { hasSpread } from "../functions/spread-arguments.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 
@@ -352,6 +354,21 @@ function valueOfPresenceTest(node: ts.Node): readonly ts.Node[] | undefined {
 }
 
 /**
+ * (#8784) `delete o.toString` and the root's other conversion methods. `o` can be the root, reached through a chain
+ * (`Object.getPrototypeOf({})`): only a root that holds the method can lose it.
+ */
+function deletesRootConversion(node: ts.Node): boolean {
+  if (!ts.isDeleteExpression(node)) return false;
+  const target = skipOuterExpressions(node.expression);
+  const key = ts.isPropertyAccessExpression(target)
+    ? target.name.text
+    : ts.isElementAccessExpression(target)
+      ? exactKey(keyValues(target.argumentExpression))
+      : undefined;
+  return key !== undefined && objectPrototypeConversion(key) !== undefined;
+}
+
+/**
  * (#7557) Whether a node is the `toString` or the `call` of the object tag the front end folds
  * (`objectTagCallReceiver`). It names no member the program reads: the fold answers the tag.
  */
@@ -461,6 +478,7 @@ export function programObjects(
   const symbolKeys = new Set<WellKnownSymbolName>();
   let delegatesYield = false;
   let derivedClasses = false;
+  let rawJson = false;
   const builtinHeritages = new Set<HeritageConstructor>();
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
@@ -547,7 +565,7 @@ export function programObjects(
     parsesJson ||=
       ts.isIdentifier(node) &&
       read?.object?.family === "json" &&
-      (read.member === undefined || read.member === "parse") &&
+      (read.member === undefined || read.member === "parse" || read.member === "rawJSON") &&
       !ts.isTypeOfExpression(outermostParenthesized(node).parent);
     // (#8316, #8337) Spread uses the iterator protocol and the caller's list reader on a private array.
     const spreadCall = spreadsArguments(node);
@@ -600,6 +618,7 @@ export function programObjects(
     rootless ||= objectStatic === "groupBy";
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
+    if (deletesRootConversion(node)) realmFamilies.add("object");
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     functions ||= makesFunction(node);
@@ -638,6 +657,7 @@ export function programObjects(
     ) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
+      rawJson ||= node.text === "rawJSON";
       if (isNativeStringStatic(node.text)) namedStringStatics.add(node.text);
       if (REGEXP_STRING_METHODS.has(node.text) || node.text === REGEXP_EXEC_METHOD) regexpMethodNames.add(node.text);
       if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
@@ -712,6 +732,7 @@ export function programObjects(
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
+    ...(rawJson ? { rawJson: true as const } : {}),
     ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,

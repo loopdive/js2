@@ -67,9 +67,14 @@ export function isFunctionLocalDeclaration(node: ts.Node): node is ts.FunctionDe
   return ts.isFunctionDeclaration(node) && node.body !== undefined && !ts.isSourceFile(node.parent);
 }
 
+/** The function `node` is declared in, if any. */
+export function enclosingFunction(node: ts.Node): ts.FunctionLikeDeclaration | undefined {
+  return ts.findAncestor(node.parent, ts.isFunctionLike) as ts.FunctionLikeDeclaration | undefined;
+}
+
 /** The body of the function `node` is declared in, if any. */
 export function enclosingFunctionBody(node: ts.Node): ts.Node | undefined {
-  return (ts.findAncestor(node.parent, ts.isFunctionLike) as ts.FunctionLikeDeclaration | undefined)?.body;
+  return enclosingFunction(node)?.body;
 }
 
 /** (#7829) A program's carrier-export projection (`exportCarrierProjection`), of the exports of its entry. */
