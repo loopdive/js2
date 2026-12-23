@@ -24,6 +24,15 @@ import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.
 import { isI32LoopVarRead, type CheckedBounds } from "./loop-counter.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 
+/** A variable of a `let` or `const` statement: not of a loop head, a pattern or a catch clause. */
+function isLetOrConstStatementVariable(node: ts.Node): node is ts.VariableDeclaration {
+  return (
+    ts.isVariableDeclaration(node) &&
+    ts.isVariableStatement(node.parent.parent) &&
+    isLetOrConstDeclarationList(node.parent.parent.declarationList)
+  );
+}
+
 /**
  * #1120: Detect locals that should be allocated as `i32` instead of `f64`
  * because every value flowing through them is constrained to a 32-bit
@@ -103,12 +112,7 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checke
     }
     if (ts.isIdentifier(node) && isBindingSiteName(node)) {
       const { text, parent } = node;
-      if (
-        ts.isVariableDeclaration(parent) &&
-        ts.isVariableStatement(parent.parent.parent) &&
-        isLetOrConstDeclarationList(parent.parent.parent.declarationList) &&
-        !candidates.has(text)
-      ) {
+      if (isLetOrConstStatementVariable(parent) && !candidates.has(text)) {
         recordCandidate(text, { kind: "init", expr: parent.initializer });
       } else {
         shadowedNames.add(text);
