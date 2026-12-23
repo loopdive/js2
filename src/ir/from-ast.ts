@@ -16712,7 +16712,20 @@ function lowerGeneratorClosureStart(
   cx: LowerCtx,
   coroutine = false,
 ): void {
-  generatorClosures.lowerGeneratorClosureStart(self, functionObject, cx, {
+  generatorClosures.lowerGeneratorClosureStart(
+    self,
+    functionObject,
+    cx,
+    generatorBodyLowering(lowerBody, cx, coroutine),
+  );
+}
+
+function generatorBodyLowering(
+  lowerBody: (cx: LowerCtx) => void,
+  cx: LowerCtx,
+  coroutine: boolean,
+): generatorClosures.GeneratorBodyLowering<LowerCtx> {
+  return {
     bodyContext: (builder, scope, funcName, argumentsFrame): LowerCtx => ({
       ...cx,
       builder,
@@ -16724,7 +16737,7 @@ function lowerGeneratorClosureStart(
     storeSlot: (binding, body) => lowerMutableParameterStorage(binding, body, body.funcName, body.scope, body.builder),
     lowerBody,
     ...(coroutine ? { async: true as const } : {}),
-  });
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -77,6 +77,17 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   cx: C,
   lowering: GeneratorBodyLowering<C>,
 ): void {
+  const values = [startGeneratorBody(self, functionObject, cx, lowering)];
+  cx.builder.terminate({ kind: "return", values });
+}
+
+/** Lift the body unit of {@link lowerGeneratorClosureStart} and start it: its generator object or coroutine's promise. */
+export function startGeneratorBody<C extends GeneratorClosureContext>(
+  self: IrValueId | undefined,
+  functionObject: IrValueId,
+  cx: C,
+  lowering: GeneratorBodyLowering<C>,
+): IrValueId {
   const count = argumentsCount(cx);
   const counted = count === undefined ? [] : [count];
   const selfNames: string[] = [];
@@ -137,10 +148,9 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   if (unframed) demoteToLegacy("body-shape-rejected", `ir/from-ast: ${name}: ${unframed}`);
   const call = [functionObject, ...entry.map((binding) => binding.value), ...counted];
   const generator = cx.builder.emitCall(irUnitFuncRef(body), call, irDynamic())!;
-  const result = lowering.async
+  return lowering.async
     ? cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_START), [generator], irDynamic())!
     : generator;
-  cx.builder.terminate({ kind: "return", values: [result] });
 }
 
 /**
