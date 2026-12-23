@@ -12,6 +12,7 @@ import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./bui
 import { startupScripts } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
 import {
   BUFFER_CREATION,
   BUFFER_CONTRACTS,
@@ -48,7 +49,6 @@ import {
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
-  REALM_MATH_ALGORITHMS,
   GENERATOR_FUNCTION_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHOD_IDS,
@@ -584,7 +584,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
   bufferFamily(SHARED_BUFFER_CREATION, SHARED_BUFFER_CONTRACTS, BUFFER_FAMILY.base),
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
-  // with it (%Intl%'s services with their getters).
+  // with it (%Intl%'s services with their getters). (#8402) Math holds every member the realm calls natively, because a
+  // key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any of them.
   ...REALM_OBJECT_ROWS.map(({ name, id }): HeldFamily => {
     const members = [...new Set([...familyIntrinsics([name]), ...rowsHeldWith(id)])];
     if (name === "Math")
