@@ -626,13 +626,15 @@ function entries(
 }
 
 /**
- * Bodies are shared canonical recipes; only the existing unit owner supplies lifted slots.
+ * Bodies are shared canonical recipes; only the existing unit owner supplies lifted slots. (#8602) `proxies`: the
+ * realm's proxy carrier, if it holds proxies.
  */
 export function fillNativeInvocationResources(
   tx: PhysicalModuleReservations,
   pack: NativeInvocationReservations,
   callables: NativeSourceClosureCallables,
   exception: TagReservation | TagImportReservation,
+  proxies?: TypeReservation,
 ): InvocationContextSlots {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate fill");
@@ -684,6 +686,7 @@ export function fillNativeInvocationResources(
       },
     }),
     ...(pack.builtinCaller ? { builtinCaller: builtinCallerArm(tx, pack, pack.builtinCaller) } : {}),
+    ...(proxies ? { proxyTypeIdx: tx.physicalIndex(proxies) } : {}),
   };
   if (owner.borrowedSubstrate.value === undefined) fillNativeInvocationSubstrateResources(tx, owner.substrate);
   else requireCompletedNativeInvocationSubstrate(tx, owner.substrate, substrateDependencies(owner.dependencies));

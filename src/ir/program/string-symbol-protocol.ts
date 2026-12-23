@@ -6,9 +6,9 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
-import { type ObjectStaticBuilders, byProxy } from "./dynamic-object-statics.js";
-import { proxyInvoke } from "./dynamic-proxy-invocation.js";
-import { callbackCall, operand as argument, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { requireCallable } from "./dynamic-builtin-methods.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { callbackCall, operand as argument } from "./dynamic-realm-calls.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -41,37 +41,22 @@ export function bySymbolMethod(
       ),
     ];
   };
-  /** `call` with the arguments, an absent one as `undefined`. */
-  const passing =
-    (call: (values: readonly IrValueId[]) => Arm): Arm =>
-    (r) => {
-      const passed = args.map((value) => argument(b, instr, value));
-      return [...passed.flatMap(({ instrs }) => instrs), ...call(passed.map(({ value }) => value))(r)];
-    };
-  const invoke = passing(
-    (values) => (r) => callbackCall(b, instr, `String.prototype.${name}`, method, operand, values, r),
-  );
-  const unproxied: Arm = (r) =>
-    b.splitKinds(
-      instr,
-      method,
-      (k) => k === "function",
-      invoke,
-      () => (s) => typeErrorAnswer(b, instr, `Symbol.${name} is not callable`, s),
-      r,
-      CARRIER,
-      b.admitted,
-    );
-  const present = b.kinds.kindsOf(method).includes("proxy")
-    ? byProxy(
+  const invoke: Arm = (r) => {
+    const passed = args.map((value) => argument(b, instr, value));
+    return [
+      ...passed.flatMap(({ instrs }) => instrs),
+      ...callbackCall(
         b,
         instr,
+        `String.prototype.${name}`,
         method,
-        (proxy) => passing((values) => proxyInvoke(b, instr, proxy, values, operand)),
-        () => unproxied,
-        CARRIER,
-      )
-    : unproxied;
+        operand,
+        passed.map(({ value }) => value),
+        r,
+      ),
+    ];
+  };
+  const present: Arm = (r) => requireCallable(b, instr, method, `Symbol.${name} is not callable`, invoke, r);
   return [
     ...b.splitKinds(
       instr,

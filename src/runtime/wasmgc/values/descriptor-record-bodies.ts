@@ -90,12 +90,13 @@ export const DESCRIPTOR_RECORD_LITERALS: readonly string[] = [
 /**
  * ToPropertyDescriptor(attributes) -> (word, value, get, set). A non-object is a TypeError; the realm's error object
  * (whose properties the kernel does not serve) is the run-time abort. Each present field is read once (HasProperty,
- * then Get); a flag is its value's ToBoolean (`toBoolean`); `get` / `set` must be callable or `undefined`; accessor and
- * data fields together are a TypeError.
+ * then Get); a flag is its value's ToBoolean (`toBoolean`); `get` / `set` must be callable (`isCallable`) or
+ * `undefined`; accessor and data fields together are a TypeError.
  */
 export function buildToPropertyDescriptorDefinition(
   d: DescriptorRecordOperands,
   toBoolean: FuncHandle,
+  isCallable: FuncHandle,
 ): SourceObjectDefinition {
   const record = descriptorRecordLocals(1);
   const [word, value, getter, setter] = record.slots as [number, number, number, number];
@@ -109,7 +110,7 @@ export function buildToPropertyDescriptorDefinition(
         : "accessor" in row
           ? [
               get(field),
-              call(d.match),
+              call(isCallable),
               ...buildClosureUndefinedTest(field, d.anyValueTypeIdx),
               { op: "i32.or" },
               { op: "i32.eqz" },

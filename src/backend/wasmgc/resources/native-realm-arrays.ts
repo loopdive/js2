@@ -120,6 +120,7 @@ export function fillNativeRealmArrays(
     readonly values: NativeValueReservations;
     /** The descriptor pack's accessor ValidateAndApplyPropertyDescriptor. */
     readonly defineAccessorBody: FunctionReservation;
+    readonly isCallable: FuncHandle;
   },
 ): void {
   const { kernel, values } = dependencies;
@@ -127,6 +128,7 @@ export function fillNativeRealmArrays(
   const operands: RealmArrayOperands = {
     kernel: d,
     read: kernel.functions.get.handle,
+    isCallable: dependencies.isCallable,
     objectTypeIdx: d.objectTypeIdx,
     entryTypeIdx: d.entryTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
