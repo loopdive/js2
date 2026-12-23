@@ -56,4 +56,5 @@ the delete finds nothing, and the conversions answer "[object Object]" for the m
 
 ## Not here
 
-`list.length = {}` in such a program still aborts: the length has a conversion of its own (#8783).
+`list.length = {}` still aborts where the delete is on another object or removes only the root's `valueOf`: the length
+has a conversion of its own (#8783). After `delete root.toString` it is node's TypeError.

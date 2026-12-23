@@ -135,6 +135,16 @@ export function readBuiltinRealmGlobal(
 export function builtinUndefined(d: Pick<BuiltinFunctionBodyOperands, "undefinedGlobal">): Instr[] {
   return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
 }
+/** ToObject of parameter 0 where it is an ordinary object; any other value is the run-time abort. */
+function ordinaryObjectItself(d: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">): Instr[] {
+  return [
+    get(0),
+    { op: "any.convert_extern" },
+    { op: "ref.test", typeIdx: d.objectTypeIdx },
+    { op: "if", blockType: { kind: "empty" }, then: [get(0), { op: "return" }] },
+    { op: "unreachable" },
+  ];
+}
 /** Throw the error `create` builds from `message` (an externref string) on the kernel's exception tag. */
 export function builtinThrow(
   d: Pick<BuiltinFunctionBodyOperands, "exceptionTag">,
@@ -552,13 +562,7 @@ export function buildBuiltinFunctionAlgorithmDefinition(
         : behavior === "throw-type-error"
           ? builtinFailure(d, 2)
           : id === OBJECT_VALUE_OF_ID
-            ? [
-                get(0),
-                { op: "any.convert_extern" },
-                { op: "ref.test", typeIdx: d.objectTypeIdx },
-                { op: "if", blockType: { kind: "empty" }, then: [get(0), { op: "return" }] },
-                { op: "unreachable" },
-              ]
+            ? ordinaryObjectItself(d)
             : [{ op: "unreachable" }];
   return { locals: [], body };
 }

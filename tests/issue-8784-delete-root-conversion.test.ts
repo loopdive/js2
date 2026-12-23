@@ -57,16 +57,29 @@ describe("#8784 a deleted conversion method of a root the program never names", 
   );
 
   // Such a delete makes the realm hold the root's valueOf, which the length's own conversion then calls first.
-  it.each([
-    ["its own toString", "{ toString: function () { return '2'; } }"],
-    ["a toString that is no function", "{ toString: 1 }"],
-    ["a toString that answers an object", "{ toString: function () { return {}; } }"],
-  ])(
-    "an array length from an object with %s",
-    (_name, value) =>
+  it(
+    "an array length from an object with a toString of its own",
+    () =>
       agreesWithNode(
         `${TRY} var o = { toString: 1 }; delete o.toString;
-       var list = [1, 2, 3]; run(function () { list.length = ${value}; return "set"; }); out += list.length;`,
+       [{ toString: function () { return "2"; } }, { toString: 1 }, { toString: function () { return {}; } }].forEach(
+         function (value) {
+           var list = [1, 2, 3];
+           run(function () { list.length = value; return "set"; });
+           out += list.length;
+         });`,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+
+  it(
+    "an array length from an object, after the root lost its toString",
+    () =>
+      agreesWithNode(
+        `${TRY} delete root.toString; run(function () { var list = [1]; list.length = {}; });`,
         true,
         runnerOptions(),
         freshRealmOut,
