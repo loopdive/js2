@@ -274,6 +274,8 @@ export const REALM_BRAND = {
    * %GeneratorFunction.prototype%.
    */
   generatorFunction: 0x100000,
+  /** (#8386) An async generator object's record (`realm-generator-bodies.ts`), which no generator method accepts. */
+  asyncGenerator: 0x40000000,
   /** (#8114) An array iterator's [[IteratedObject]], [[ArrayIteratorNextIndex]] and [[IterationKind]]. */
   arrayIterator: 0x1000000,
   /** (#8126) A Map iterator's and a Set iterator's slots, as an array iterator's (`realm-iterator-bodies.ts`). */
@@ -281,8 +283,6 @@ export const REALM_BRAND = {
   setIterator: 0x4000000,
   /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
   stringIterator: 0x8000000,
-  /** (#8386) An async generator object's record (`realm-generator-bodies.ts`), which no generator method accepts. */
-  asyncGenerator: 0x40000000,
 } as const;
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
