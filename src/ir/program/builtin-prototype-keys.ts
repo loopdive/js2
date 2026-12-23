@@ -66,6 +66,7 @@ import {
   REGEXP_TEST_METHOD,
   FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
+  GLOBAL_OBJECT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
@@ -94,6 +95,7 @@ import {
   type NativeRealmProperty,
   type NativeWrapperConstructor,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/realm-global-functions.js";
 import {
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECT_METHODS,
@@ -596,6 +598,22 @@ export function globalObjectEnumeration(declared: readonly string[]): GlobalObje
     ? undefined
     : { declared, hidden: STANDALONE_GLOBAL_NAMES };
 }
+
+/** (#8688) The global object's function names the realm holds as values. */
+export const GLOBAL_FUNCTION_NAMES: ReadonlySet<string> = new Set(GLOBAL_FUNCTION_IDS.keys());
+/**
+ * (#8688) The built-ins the realm can store on its global object, by name: its constructors, its functions, the global
+ * object itself and its plain objects, but one held only by the members the source names (`console`).
+ */
+export const GLOBAL_NAME_IDS: ReadonlyMap<string, string> = new Map([
+  ...[...REALM_CONSTRUCTORS.values()].map(({ name, id }) => [name, id] as const),
+  ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined).map(({ name, id }) => [name, id] as const),
+  ...GLOBAL_FUNCTION_IDS,
+  ["globalThis", GLOBAL_OBJECT_ID],
+]);
+
+/** (#8688) The {@link GLOBAL_NAME_IDS} the global object's catalog row already has a property for. */
+export const GLOBAL_ROW_KEYS = realmStringKeys(GLOBAL_OBJECT_ID);
 
 /**
  * (#7586) Whether the realm's global object holds `name` only through its [[Prototype]]: a key of `Object.prototype`

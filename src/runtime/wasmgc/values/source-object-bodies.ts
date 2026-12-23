@@ -277,6 +277,8 @@ type SourceObjectSetOperands = Pick<
   | "isExtensible"
   | "nonExtensibleObjects"
   | "unmodelled"
+  | "sameValue"
+  | "text"
 > &
   StorageLookupOperands &
   AccessorCallOperands;

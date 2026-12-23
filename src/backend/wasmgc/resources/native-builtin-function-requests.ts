@@ -86,6 +86,8 @@ export interface NativeBuiltinObject {
   readonly createdProperties?: readonly string[];
   /** (#8045) With the global object, where a for-in can walk it: its own keys beyond those stored on it. */
   readonly globalEnumeration?: GlobalObjectEnumeration;
+  /** (#8688) With the global object: the stored built-ins the program also reads without asking it. */
+  readonly foldedKeys?: readonly string[];
 }
 export interface NativeBuiltinFunctionRequirement {
   readonly id: string;
@@ -547,7 +549,7 @@ export function nativePublicBuiltinFunctionRequestDependencies(
   return publicOwners.get(pack)!.identities;
 }
 
-type HeldOwnKeys = Pick<NativeBuiltinObject, "id" | "identityOnly" | "fixed"> & {
+type HeldOwnKeys = Pick<NativeBuiltinObject, "id" | "identityOnly" | "fixed" | "globalEnumeration"> & {
   readonly properties?: readonly { readonly key: string | number }[];
 };
 /**
@@ -592,6 +594,8 @@ function partialOwnKeyRows(
     if (!row) throw new Error("native realm: unknown own names receiver " + held.id);
     if (holdsCompleteRow(held, row)) return [];
     if (allKeys && (held.identityOnly || held.fixed)) return [held.id];
+    // (#8688) Its enumeration names every string key it does not store.
+    if (!allKeys && held.globalEnumeration) return [];
     // (#7816) A partially materialized ordinary singleton already rejects enumeration in the bag's ownKeys.
     // Its stored entries only suffice for individual keys; comparing the complete catalog again adds no protection.
     if (!row.callable && row.identityOnly && row.initialStringKeys) return [];

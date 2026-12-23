@@ -108,14 +108,23 @@ export interface IrModuleInitPlan {
    * for a declared function's or a realm global's name, answers the presence test.
    */
   readonly readsUnstoredKeys?: true;
+  /** (#8688) The built-ins the program names on the startup Script's global object, which stores them. */
+  readonly namedGlobals?: readonly string[];
+  /** (#8688) The built-ins it stores that the program also reads bare, without asking the object. */
+  readonly bareGlobals?: readonly string[];
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["restrictedGlobalConflict", "createdProperties", "declaredProperties", "readsUnstoredKeys"].filter((field) =>
-    Object.hasOwn(plan, field),
-  ),
+  ...[
+    "restrictedGlobalConflict",
+    "createdProperties",
+    "declaredProperties",
+    "readsUnstoredKeys",
+    "namedGlobals",
+    "bareGlobals",
+  ].filter((field) => Object.hasOwn(plan, field)),
 ];
 
 /** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */

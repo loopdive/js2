@@ -8,7 +8,13 @@ import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
-import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
+import {
+  GLOBAL_NAME_IDS,
+  GLOBAL_ROW_KEYS,
+  globalObjectEnumeration,
+  realmGlobalMayHold,
+  rowsHeldWith,
+} from "./builtin-prototype-keys.js";
 import { bindsRealm } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
@@ -69,6 +75,7 @@ import {
   type NativeRealmProperty,
   type UnheldKeys,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { reference } from "../../runtime/contracts/realm-catalog-rows.js";
 import {
   ERROR_ID,
   ERROR_IS_ERROR_ID,
@@ -135,6 +142,9 @@ export interface NativeRealmDescription {
   readonly createdProperties?: readonly string[];
   /** (#8045) Where a for-in can walk the held global object: its keys beyond those stored on it. */
   readonly globalEnumeration?: GlobalObjectEnumeration;
+  /** (#8688) The built-ins the global object stores by name, and the stored ones no write may replace. */
+  readonly namedGlobals?: readonly string[];
+  readonly foldedKeys?: readonly string[];
   readonly unavailable: readonly { readonly id: string; readonly role: string }[];
   readonly completionScope: "native-realm-bootstrap";
 }
@@ -287,7 +297,11 @@ interface HeldFamily {
   readonly contracts: ReadonlySet<string>;
   readonly base: readonly string[];
   readonly implied?: (program: PreparedIrProgram) => boolean;
-  readonly pinned?: (uses: readonly Use[], named: ReadonlySet<string>) => readonly string[];
+  readonly pinned?: (
+    uses: readonly Use[],
+    named: ReadonlySet<string>,
+    globals: ReadonlySet<string>,
+  ) => readonly string[];
   readonly throws?: readonly string[];
 }
 /**
@@ -578,8 +592,10 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
         members,
         contracts: new Set(),
         base: [MATH_ID, ...REALM_MATH_ALGORITHMS.map((method) => realmMethodId(name, method))],
-        pinned: (uses) =>
-          usesSelector(uses, MATH_OWN_PROPERTIES_SELECTOR) ? pinDataMethods(uses)(MATH_ID, "static") : [],
+        pinned: (uses, _named, globals) =>
+          usesSelector(uses, MATH_OWN_PROPERTIES_SELECTOR) || globals.has(MATH_ID)
+            ? pinDataMethods(uses)(MATH_ID, "static")
+            : [],
       };
     return { members, contracts: new Set(), base: members };
   }),
@@ -704,11 +720,16 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
 /**
  * (#7354 G1, #7350 B3a) The family members the realm holds, derived only from what the program's IR emitted: for each
  * family the program uses (an intrinsic read of a member, a use of one of its contracts, or what the family implies),
- * its base and every other member the IR reads. The legalization decides what to emit (`holdsFamily`); this never
- * re-derives that decision from the source, so the two cannot disagree. Where a family is not held no code reads it.
+ * its base and every other member the IR reads. (#8688) `globals`: the built-ins a name of the global object reads, by
+ * id. The legalization decides what to emit (`holdsFamily`); this never re-derives that decision from the source, so
+ * the two cannot disagree. Where a family is not held no code reads it.
  */
-function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
-  const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
+function heldFamilies(
+  uses: readonly Use[],
+  program: PreparedIrProgram,
+  globals: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const named = new Set([...uses.map(intrinsicOf).filter((id): id is string => id !== undefined), ...globals]);
   // A named HasProperty use needs the actual root descriptor even if it never reads the method value.
   if (uses.some((use) => use.feature === "js.object.has-resolved")) {
     named.add(OBJECT_PROTOTYPE_ID);
@@ -726,7 +747,7 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
     ...used.flatMap((family) => [
       ...family.base,
       ...family.members.filter((id) => named.has(id) || thrown.includes(id)),
-      ...(family.pinned?.(uses, named) ?? []),
+      ...(family.pinned?.(uses, named, globals) ?? []),
     ]),
     ...(holdsGeneratorFunction((family) => used.includes(linked[family])) ? [GENERATOR_FUNCTION_ID] : []),
   ]);
@@ -796,10 +817,17 @@ const holdsValue =
  */
 export function heldCatalogRows(description: NativeRealmDescription): readonly NativeRealmIntrinsic[] {
   const values = heldValueIds(description);
-  const mathOwnProperties = description.intrinsicSelectors.includes(MATH_OWN_PROPERTIES_SELECTOR);
+  const mathOwnProperties =
+    description.intrinsicSelectors.includes(MATH_OWN_PROPERTIES_SELECTOR) ||
+    description.namedGlobals?.includes("Math") === true;
   const mutableObject = description.intrinsicSelectors.includes(MUTABLE_OBJECT_SELECTOR);
+  const namedGlobals = (description.namedGlobals ?? [])
+    .filter((name) => !GLOBAL_ROW_KEYS.has(name))
+    .map((name) => reference(name, GLOBAL_NAME_IDS.get(name)!));
   return heldRows(description).map((row) => {
     const properties = row.properties.filter(holdsValue(values));
+    if (row.id === GLOBAL_OBJECT_ID && namedGlobals.length)
+      return { ...row, properties: [...properties, ...namedGlobals.filter(holdsValue(values))] };
     if (row.id === "%Object%" && mutableObject) {
       const { fixed: _fixed, identityOnly, ...ordinary } = row;
       return { ...ordinary, ...(properties.length === row.properties.length ? {} : { identityOnly }), properties };
@@ -921,11 +949,14 @@ function calculate(
     !!source &&
     !!(source.signatures.length || source.shapes.length || source.units.length || source.allocations.length);
   const numbers = convertsNumbers(access);
-  const families = heldFamilies(access.uses, program);
+  const namedGlobals = program.startup.flatMap((plan) => plan.namedGlobals ?? []);
+  const namedGlobalIds = new Set(namedGlobals.map((name) => GLOBAL_NAME_IDS.get(name)!));
+  const families = heldFamilies(access.uses, program, namedGlobalIds);
   const held = new Set([
     ...families,
     ...heldPrototypeMethods(access.uses),
     ...heldSymbolKeyedValues(access.uses, families),
+    ...namedGlobalIds,
   ]);
   const completeRows = reachCompleteRows(access.uses, held);
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
@@ -953,6 +984,8 @@ function calculate(
     (script.readsUnstoredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
       ? globalObjectEnumeration(script.declaredProperties)
       : undefined;
+  // (#8688) No program reaches the global object to replace a built-in where the realm does not hold it.
+  const foldedKeys = held.has(GLOBAL_OBJECT_ID) ? program.startup.flatMap((plan) => plan.bareGlobals ?? []) : [];
   if (
     !selectedSource &&
     !access.uses.length &&
@@ -977,6 +1010,8 @@ function calculate(
     ...(scriptProperties.length ? { scriptProperties } : {}),
     ...(createdProperties.length ? { createdProperties } : {}),
     ...(globalEnumeration ? { globalEnumeration } : {}),
+    ...(namedGlobals.length ? { namedGlobals } : {}),
+    ...(foldedKeys.length ? { foldedKeys } : {}),
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>
         row.callable?.implementation === "unavailable" ? [{ id: row.id, role: row.callable.algorithm }] : [],

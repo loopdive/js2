@@ -94,6 +94,9 @@ export interface BuildIrModuleInitPlanInput {
   readonly declaredProperties?: readonly string[];
   /** (#8143) Code may read a key of the global object that its storage lacks (`IrModuleInitPlan`). */
   readonly readsUnstoredKeys?: boolean;
+  /** (#8688) The built-ins the program names on the global object, and those stored there it reads bare. */
+  readonly namedGlobals?: readonly string[];
+  readonly bareGlobals?: readonly string[];
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
 }
@@ -551,6 +554,8 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     ...(input.createdProperties?.length ? { createdProperties: Object.freeze([...input.createdProperties]) } : {}),
     ...(input.declaredProperties?.length ? { declaredProperties: Object.freeze([...input.declaredProperties]) } : {}),
     ...(input.readsUnstoredKeys && input.declaredProperties?.length ? { readsUnstoredKeys: true as const } : {}),
+    ...(input.namedGlobals?.length ? { namedGlobals: Object.freeze([...input.namedGlobals]) } : {}),
+    ...(input.bareGlobals?.length ? { bareGlobals: Object.freeze([...input.bareGlobals]) } : {}),
   });
   verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
   return plan;

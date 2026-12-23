@@ -97,19 +97,49 @@ export const abortWhereMarked = (
  * (#7580) The step before a write about to take effect on the storage `storage` pushes (a `$Object`): a function's
  * bag or (#7826) a plain object. On fixed storage (`BUILTIN_FIXED_FLAG`) it aborts: the Prepared path answers its
  * fixed properties without reading them, so no define, [[Set]] or delete may change one, whatever route reached the
- * object. (#8150) It clears the guard mark (`BUILTIN_GUARDED_FLAG`), so the RegExp VM's gate sees the change. Each
- * emitted only where the realm holds such a row.
+ * object. (#8688) So too where the key, local 1 in every caller, is one of the global object's `foldedKeys`. (#8150) It
+ * clears the guard mark (`BUILTIN_GUARDED_FLAG`), so the RegExp VM's gate sees the change. Each emitted only where the
+ * realm holds such a row.
  */
 export const beforeEffectiveWrite = (
-  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects" | "objectTypeIdx" | "unmodelled">,
+  d: Pick<
+    BuiltinFunctionPropertyOperands,
+    "entries" | "objects" | "objectTypeIdx" | "unmodelled" | "sameValue" | "text"
+  >,
   storage: readonly Instr[],
 ): Instr[] => [
+  ...d.objects.flatMap(({ global, foldedKeys, unmodelledAbort }) =>
+    foldedKeys
+      ? whereObjectIs(
+          d,
+          storage,
+          global,
+          testEachKey(d.sameValue, 1, foldedKeys.map(d.text), [
+            { op: "if", blockType: empty, then: [call(unmodelledAbort!), { op: "unreachable" }] },
+          ]),
+        )
+      : [],
+  ),
   ...(holdsMarked(d, "fixed")
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : []),
   ...(holdsMarked(d, "guarded")
     ? clearObjectFlag(d.objectTypeIdx, [...storage, { op: "extern.convert_any" }], BUILTIN_GUARDED_FLAG)
     : []),
+];
+/** `then` where the object `object` pushes (a `$Object`) is the held object in `global`. */
+const whereObjectIs = (
+  { objectTypeIdx }: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx">,
+  object: readonly Instr[],
+  global: number,
+  then: Instr[],
+): Instr[] => [
+  ...object,
+  { op: "global.get", index: global },
+  { op: "any.convert_extern" },
+  { op: "ref.cast", typeIdx: objectTypeIdx },
+  { op: "ref.eq" },
+  { op: "if", blockType: empty, then },
 ];
 /**
  * The named abort of the held identity-only object that `object` leaves, if it is one. (#7923) Its identity, not its
@@ -121,16 +151,7 @@ const abortIfIdentityOnlyObject = (
   object: readonly Instr[],
 ): Instr[] =>
   d.objects.flatMap(({ identityOnly, global, unmodelledAbort }): Instr[] =>
-    identityOnly
-      ? [
-          ...object,
-          { op: "global.get", index: global },
-          { op: "any.convert_extern" },
-          { op: "ref.cast", typeIdx: d.objectTypeIdx },
-          { op: "ref.eq" },
-          { op: "if", blockType: empty, then: [call(unmodelledAbort!), { op: "unreachable" }] },
-        ]
-      : [],
+    identityOnly ? whereObjectIs(d, object, global, [call(unmodelledAbort!), { op: "unreachable" }]) : [],
   );
 /**
  * (#7609) The seal of what the realm does not model of the ordinary object `object` leaves, beyond its own
@@ -273,14 +294,20 @@ export const testEachKey = (
   ]);
 /**
  * (#8045) The global object a for-in can walk (`globalEnumeration`), where the realm holds it: its storage global, its
- * declared keys, and the hidden keys it does not store (storage answers a stored one, which a script can delete).
+ * declared keys, the hidden keys it does not store (storage answers a stored one, which a script can delete), and
+ * (#8688) those it does.
  */
 export function enumeratedGlobal(d: Pick<BuiltinFunctionPropertyOperands, "objects">) {
   const object = d.objects.find(({ globalEnumeration }) => globalEnumeration);
   if (!object) return undefined;
   const { declared, hidden } = object.globalEnumeration!;
   const stored = new Set(object.properties.map(({ key }) => key));
-  return { global: object.global, declared, hidden: hidden.filter((name) => !stored.has(name)) };
+  return {
+    global: object.global,
+    declared,
+    hidden: hidden.filter((name) => !stored.has(name)),
+    storedHidden: hidden.filter((name) => stored.has(name)),
+  };
 }
 /**
  * (#8414) `declared` or `hidden` where the object in local 0 is the enumerated global object and the key in local 1 is

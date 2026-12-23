@@ -22,6 +22,8 @@ import {
   sourceMayWriteUnspelledMember,
 } from "../../shared/intrinsic-prototype-writes.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
+import { literalFieldName } from "../objects/literal-field-name.js";
+import { uncalledMemberCode } from "./uncalled-member-functions.js";
 import {
   isNonReferenceName,
   occurrenceIsWriteTarget,
@@ -36,6 +38,7 @@ import {
   type NameBinding,
 } from "./realm-member-writes.js";
 import {
+  GLOBAL_NAME_IDS,
   REALM_GLOBAL_NAMES,
   inheritedGlobalKey,
   isUnheldGlobalName,
@@ -226,6 +229,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   const escaped = new Set<string>();
   const writes: MemberWrite[] = [];
   const createCallees: ts.Identifier[] = [];
+  const uncalled = uncalledMemberCode(sourceFiles);
   const bind = (name: string, binding: NameBinding, introduces?: Set<string>): void => {
     introduces?.add(name);
     const list = bindings.get(name);
@@ -255,6 +259,10 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
       if (binding) bind(node.text, binding, mayIntroduceGlobal(node) ? declared : undefined);
       if (!isNonReferenceName(node) && !keepsValue(node)) escaped.add(node.text);
     }
+    // (#8688) A member read of a built-in's name may obtain it from the global object, where the realm stores it.
+    const member =
+      ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? literalFieldName(node) : undefined;
+    if (member !== undefined && GLOBAL_NAME_IDS.has(member) && !uncalled(node)) escaped.add(member);
     memberWrites(node, (write) => writes.push(write));
     const createCallee = ts.isCallExpression(node) ? objectCreateCallee(node) : undefined;
     if (createCallee) createCallees.push(createCallee);

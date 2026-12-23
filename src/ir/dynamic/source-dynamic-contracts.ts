@@ -61,6 +61,7 @@ import {
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
   mayWriteGlobalKey,
+  readsGlobalThisObject,
   scriptVarOfRealmGlobal,
 } from "../realm/builtin-global-binding.js";
 import {
@@ -85,6 +86,7 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordi
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
 import { isNonReferenceName, storesRightOperand, stripParens } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
+import { globalNameReads, type GlobalNameReads } from "../realm/global-name-reads.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { isClassMemberDeclaration, isMemberClosure } from "../classes/class-values.js";
@@ -383,6 +385,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly sharedFunctionOwner?: IrUnitId;
   readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
+  /** (#8688) The built-ins the program names on the startup Script's global object. */
+  readonly globalNames?: GlobalNameReads;
   /** An implementation is needed only if a retained lowered function actually called it. */
   readonly propertyReadBase?: (functions: readonly IrFunction[]) => IrFunction | undefined;
   /** (#7354 F1b, #7840) The top-level declarations read as values (`function-declaration-values.ts`). */
@@ -602,6 +606,7 @@ export function programDynamicContracts(
     functionObjects &&
     node.text === "Symbol" &&
     globals.isPristineGlobal(node) &&
+    !globalNames?.namedGlobals.includes("Symbol") &&
     (isolated ??= programIsolatesSymbol(checker, sourceFiles, sourceGoal));
   const topLevelThis = planTopLevelThis(sourceGoal);
   // Every verified global eval text executes against the entry's global object. Only the
@@ -634,6 +639,16 @@ export function programDynamicContracts(
           evalGlobalNames,
         )
       : undefined;
+  const declaredKeys = propertyVars?.declaredIn(propertyVars.source)?.declaredProperties;
+  const globalNames =
+    declaredKeys !== undefined
+      ? globalNameReads(
+          sourceFiles,
+          (node) => topLevelThis(node) === "script" || readsGlobalThisObject(node, globals.isPristineGlobal),
+          globals.isPristineGlobal,
+          [...declaredKeys, ...evalGlobalNames],
+        )
+      : undefined;
   const source = programObjects(
     sourceFiles,
     // (#8093) A `*default*` home holds an expression's value, no function object of the program's.
@@ -653,6 +668,7 @@ export function programDynamicContracts(
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
       declaresMember: declaresMemberOf(checker),
+      namedGlobals: globalNames?.namedGlobals,
     },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
@@ -726,6 +742,7 @@ export function programDynamicContracts(
     sharedFunctionOwner,
     evalGlobalNames,
     scriptVarProperties: propertyVars,
+    globalNames,
     declarationValues,
     blockFunctions,
     codeStrictness,

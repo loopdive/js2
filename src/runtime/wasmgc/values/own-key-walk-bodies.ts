@@ -10,7 +10,11 @@ import { argumentVectorEach, argumentVectorElement, type ArgumentVectorTypes } f
 import { ordinaryParent, type BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
-import { enumeratedGlobal } from "./builtin-function-property-bodies.js";
+import {
+  enumeratedGlobal,
+  testEachKey,
+  type BuiltinFunctionPropertyOperands,
+} from "./builtin-function-property-bodies.js";
 
 /** The kernel's own-key list and own-property read, and the vector its list is. */
 export interface OwnKeyWalkOperands extends ArgumentVectorTypes {
@@ -94,6 +98,116 @@ export function abortAtPartialReceivers(
     },
   ]);
 }
+
+/** What the global object's own-name list reads beyond the walk. */
+export type GlobalOwnNamesOperands = OwnKeyWalkOperands &
+  Pick<BuiltinFunctionPropertyOperands, "objects" | "sameValue" | "text" | "arrayIndex" | "newVector" | "push"> & {
+    /** The kernel's list of an object's stored keys, where the realm holds an enumerated global object. */
+    readonly storedOwnKeys?: FuncHandle;
+  };
+
+/**
+ * (#8688) The own-key list of the object in local 0: `ownKeys`' but for the global object `globalEnumeration` describes,
+ * whose storage lacks some keys. Its built-ins come first, then the keys the Script declares, then the created ones:
+ * the declared keys are listed before the first stored key that names no built-in. A stored array index, which would
+ * come before all, aborts.
+ */
+export function ownNameList(
+  d: GlobalOwnNamesOperands,
+  locals: {
+    readonly stored: number;
+    readonly index: number;
+    readonly key: number;
+    readonly names: number;
+    readonly state: number;
+  },
+): Instr[] {
+  const { stored, index, key, names, state } = locals;
+  const object: Instr = { op: "local.get", index: 0 };
+  const ownKeys: Instr[] = [object, { op: "call", funcIdx: d.ownKeys }];
+  const enumerated = enumeratedGlobal(d);
+  if (!enumerated) return ownKeys;
+  // `state`: whether the declared keys are listed yet, and for one stored key whether it is a declared one.
+  const LISTED = 1;
+  const DECLARED = 2;
+  const is = (flag: number): Instr[] => [
+    { op: "local.get", index: state },
+    { op: "i32.const", value: flag },
+    { op: "i32.and" },
+  ];
+  const put = (value: number): Instr[] => [
+    { op: "i32.const", value },
+    { op: "local.set", index: state },
+  ];
+  const list = (name: readonly Instr[]): Instr[] => [
+    { op: "local.get", index: names },
+    ...name,
+    { op: "call", funcIdx: d.push },
+  ];
+  const listDeclared = (): Instr[] => [
+    ...is(LISTED),
+    { op: "i32.eqz" },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [...enumerated.declared.flatMap((name) => list(d.text(name))), ...put(LISTED)],
+    },
+  ];
+  const append = list([{ op: "local.get", index: key }]);
+  const scriptKey: Instr[] = [
+    ...listDeclared(),
+    ...testEachKey(d.sameValue, key, enumerated.declared.map(d.text), [
+      { op: "if", blockType: { kind: "empty" }, then: put(LISTED | DECLARED) },
+    ]),
+    ...is(DECLARED),
+    { op: "if", blockType: { kind: "empty" }, then: put(LISTED), else: append },
+  ];
+  return [
+    object,
+    { op: "global.get", index: enumerated.global },
+    { op: "call", funcIdx: d.sameValue },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "externref" } },
+      then: [
+        { op: "call", funcIdx: d.newVector },
+        { op: "local.set", index: names },
+        ...enumerated.hidden.flatMap((name) => list(d.text(name))),
+        ...eachOwnKey({ ...d, ownKeys: d.storedOwnKeys! }, [object], { keys: stored, index, key }, [
+          ...abortAtArrayIndex(d, key),
+          {
+            op: "block",
+            blockType: { kind: "empty" },
+            body: [
+              {
+                op: "block",
+                blockType: { kind: "empty" },
+                body: [
+                  ...testEachKey(d.sameValue, key, enumerated.storedHidden.map(d.text), [{ op: "br_if", depth: 0 }]),
+                  ...scriptKey,
+                  { op: "br", depth: 1 },
+                ],
+              },
+              ...append,
+            ],
+          },
+        ]),
+        ...listDeclared(),
+        { op: "local.get", index: names },
+      ],
+      else: ownKeys,
+    },
+  ];
+}
+
+/** The abort of a stored key of the global object that is an array index: it would precede the keys storage lacks. */
+const abortAtArrayIndex = (d: Pick<GlobalOwnNamesOperands, "arrayIndex">, key: number): Instr[] => [
+  { op: "local.get", index: key },
+  { op: "call", funcIdx: d.arrayIndex },
+  { op: "i64.const", value: 0n },
+  { op: "i64.ge_s" },
+  { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+];
 
 /** What the for-in snapshot reads beyond the walk: the kernel's carriers, chain and SameValue, and the string type. */
 export interface ForInKeysOperands extends BuiltinFunctionPrototypeOperands, OwnKeyWalkOperands {
@@ -337,13 +451,7 @@ function globalLevel(
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: [
-          get(key),
-          { op: "call", funcIdx: d.arrayIndex },
-          { op: "i64.const", value: 0n },
-          { op: "i64.ge_s" },
-          { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
-        ],
+        then: [...abortAtArrayIndex(d, key)],
       },
     ],
     locals: ["atGlobal"],

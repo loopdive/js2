@@ -3,6 +3,7 @@
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { isIssuedTypedIrProgram, settledChecks } from "./settled-verdict.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
+import { GLOBAL_NAME_IDS } from "./builtin-prototype-keys.js";
 import { bindsRealm, moduleInitPlanFields, type IrModuleInitPlan, type IrModuleInitBindingIntent } from "./startup.js";
 import type { IrSiteId, IrInstr } from "../core/nodes.js";
 import type {
@@ -477,6 +478,12 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
       (declared !== undefined && [...scriptProperties].some((name) => !declared.includes(name)))
     )
       invalid(`startup source ${source.id} has invalid declared Script properties`);
+    for (const names of [plan.namedGlobals, plan.bareGlobals])
+      if (
+        invalidRealmKeys(names, scriptProperties, startupScripts) ||
+        names?.some((name) => !GLOBAL_NAME_IDS.has(name) || declared?.includes(name))
+      )
+        invalid(`startup source ${source.id} has an invalid built-in of the global object`);
     if (plan.readsUnstoredKeys !== undefined && (plan.readsUnstoredKeys !== true || declared === undefined))
       invalid(`startup source ${source.id} reads undeclared keys of no declared Script`);
   }

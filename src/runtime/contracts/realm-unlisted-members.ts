@@ -17,6 +17,7 @@ import {
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
 } from "./realm-catalog-rows.js";
+import { GLOBAL_FUNCTION_IDS } from "./realm-global-functions.js";
 import type { WellKnownSymbolName } from "./well-known-symbols.js";
 
 interface UnlistedMembers {
@@ -52,10 +53,10 @@ const getter =
       rows: [heldAlone(callable(id, `get ${name}`, 0, `get ${owner}.${name}`, ["RequireInternalSlot"]))],
     };
   };
-/** The global function `name`, which `Number` holds too (§21.1.2.12-13). */
-const globalFunction = (name: string, length: number): UnlistedMembers => ({
-  properties: [reference(name, `%${name}%`)],
-  rows: [heldAlone(callable(`%${name}%`, name, length, name, ["ToString"]))],
+/** A global function's name, whose value `Number` holds too (§21.1.2.12-13); its row is among the global functions. */
+const globalFunction = (name: string): UnlistedMembers => ({
+  properties: [reference(name, GLOBAL_FUNCTION_IDS.get(name)!)],
+  rows: [],
 });
 
 const UNSCOPABLES_ID = "%Array.prototype[@@unscopables]%";
@@ -99,7 +100,7 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   ]),
   "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
-  "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],
+  "%Number%": [globalFunction("parseFloat"), globalFunction("parseInt")],
   "%RegExp%": [method("RegExp")(["escape", 1, ["EncodeForRegExpEscape"]])],
   "%RegExp.prototype%": [
     { ...compile, properties: compile.properties.map(legacyProperty) },

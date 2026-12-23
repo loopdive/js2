@@ -118,20 +118,28 @@ export const nodeOut = (body: string): string => String(new Function(`${body}\nr
  */
 export const freshRealmOut = (body: string): string => String(runInNewContext(`${body}\n;String(out);`, {}));
 
-/**
- * (#8045) node's `out` for the Script `body` in a fresh realm of a process of its own: for a program that enumerates
- * the global object, to which the vitest worker's V8 flags add an enumerable `gc` in every realm.
- */
-export const scriptRealmOut = (body: string): string =>
+const ownProcessOut = (body: string, run: "runInNewContext" | "runInThisContext"): string =>
   execFileSync(
     process.execPath,
     [
       "--no-expose-gc",
       "-e",
-      'process.stdout.write(String(require("node:vm").runInNewContext(require("node:fs").readFileSync(0, "utf8"))))',
+      `process.stdout.write(String(require("node:vm").${run}(require("node:fs").readFileSync(0, "utf8"))))`,
     ],
     { input: `${body}\n;out;`, encoding: "utf8" },
   );
+
+/**
+ * (#8045) node's `out` for the Script `body` in a fresh realm of a process of its own: for a program that enumerates
+ * the global object, to which the vitest worker's V8 flags add an enumerable `gc` in every realm.
+ */
+export const scriptRealmOut = (body: string): string => ownProcessOut(body, "runInNewContext");
+
+/**
+ * (#8688) node's `out` for the Script `body` in the main realm of a process of its own: for a program that defines
+ * attributes or an accessor on the global object, which a `node:vm` context's proxy of it answers wrongly.
+ */
+export const mainRealmOut = (body: string): string => ownProcessOut(body, "runInThisContext");
 
 /** `body`'s `out` equals node's (`node`), and a program asserting a wrong `out` throws. */
 export async function agreesWithNode(

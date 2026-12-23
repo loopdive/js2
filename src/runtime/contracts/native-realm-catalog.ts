@@ -53,6 +53,7 @@ import {
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
 } from "./realm-catalog-rows.js";
+import { GLOBAL_FUNCTION_IDS, GLOBAL_FUNCTION_ROWS } from "./realm-global-functions.js";
 import { COMPLETE_ROW_IDS, UNLISTED_MEMBER_ROWS, unlistedProperties } from "./realm-unlisted-members.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
 import {
@@ -1811,6 +1812,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...intlRows(),
     ...sharedBufferRows(),
     ...UNLISTED_MEMBER_ROWS,
+    ...GLOBAL_FUNCTION_ROWS,
   ]);
   return rows.map((row) => ({
     ...row,
@@ -1923,6 +1925,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("Error", ERROR_IS_ERROR),
   // (#8221) Keep every existing selector stable.
   ...NUMBER_PREDICATES.map((key) => realmMethodId("Number", key)),
+  // (#8688) Appended, so no earlier selector moves.
+  ...GLOBAL_FUNCTION_IDS.values(),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

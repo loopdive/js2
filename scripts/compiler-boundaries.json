@@ -15213,6 +15213,22 @@
       "nextBoundary": "Source predicate of the uses through which the global object escapes, which make every Script var its property (#8143); moves with script-var-properties.ts under frontend/ts."
     },
     {
+      "path": "src/ir/realm/global-name-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8688",
+      "nextBoundary": "Source predicate of the built-ins a program names on the global object (#8688); moves with global-object-escape.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/realm/uncalled-member-functions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8688",
+      "nextBoundary": "Source predicate of the functions no call reaches by name (#8688); moves with global-name-reads.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/script-var-properties.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18720,6 +18736,11 @@
     },
     {
       "path": "src/runtime/contracts/realm-catalog-rows.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
+      "path": "src/runtime/contracts/realm-global-functions.ts",
       "state": "clean",
       "layer": "runtime-contracts"
     },

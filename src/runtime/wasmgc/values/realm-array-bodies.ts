@@ -21,9 +21,11 @@ import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import {
   abortAtPartialReceivers,
   eachOwnKey,
-  type OwnKeyWalkOperands,
+  ownNameList,
+  type GlobalOwnNamesOperands,
   type PartialOwnKeyReceiver,
 } from "./own-key-walk-bodies.js";
+import { enumeratedGlobal } from "./builtin-function-property-bodies.js";
 
 /** The realm string literals the array bodies read. */
 export const REALM_ARRAY_LITERALS = Object.freeze([
@@ -159,18 +161,19 @@ export function createArrayDataProperty(
  * `"all"`). Each reads the keys by the realm's own-key walk.
  */
 export function buildOwnKeyListDefinition(
-  d: OwnKeyWalkOperands & {
+  d: GlobalOwnNamesOperands & {
     readonly createArray: FuncHandle;
     readonly defineArray: FuncHandle;
     readonly indexKey: FuncHandle;
     readonly anyStrTypeIdx: number;
-    readonly sameValue: FuncHandle;
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
     readonly partialReceivers: readonly PartialOwnKeyReceiver[];
     readonly keys: "strings" | "enumerable-strings" | "symbols" | "all";
   },
 ): Definition {
-  const [keys, array, index, key, outputIndex, word] = [1, 2, 3, 4, 5, 6];
+  const [keys, array, index, key, outputIndex, word, names] = [1, 2, 3, 4, 5, 6, 7];
+  // (#8688) Only the own names of the global object are known: a list that reads or omits by descriptor aborts there.
+  const namesGlobal = d.keys === "strings" && enumeratedGlobal(d) !== undefined;
   const enumerableOnly = d.keys === "enumerable-strings";
   const append: Instr[] = [
     ...createArrayDataProperty(d.defineArray, [get(array)], [get(outputIndex), call(d.indexKey)], [get(key)]),
@@ -192,7 +195,8 @@ export function buildOwnKeyListDefinition(
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
       { name: "outputIndex", type: { kind: "i32" } },
-      ...(enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
+      ...(enumerableOnly || namesGlobal ? [{ name: "word", type: { kind: "i32" } as const }] : []),
+      ...(namesGlobal ? [{ name: "names", type: { kind: "externref" } as const }] : []),
     ],
     body: [
       ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(0)]),
@@ -212,6 +216,7 @@ export function buildOwnKeyListDefinition(
               ...(d.keys === "symbols" ? [{ op: "i32.eqz" } as const] : []),
               { op: "if", blockType: empty, then: enumerableOnly ? enumerable : append },
             ],
+        namesGlobal ? ownNameList(d, { stored: keys, index, key, names, state: word }) : undefined,
       ),
       get(array),
     ],

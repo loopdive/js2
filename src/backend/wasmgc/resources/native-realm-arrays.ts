@@ -246,6 +246,7 @@ export function nativeRealmOwnKeyListDefinition(
     ...d,
     partialReceivers: nativePartialOwnKeyReceivers(d, kernel, OWN_KEY_LIST_PARTIALS[contract](kernel.requests)),
     ownKeys: kernel.functions.ownKeys.handle,
+    ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
     ownDescriptor: kernel.functions.ownDescriptor.handle,
     keys: OWN_KEY_LISTS[contract].keys,
     createArray: arrays.create.handle,
