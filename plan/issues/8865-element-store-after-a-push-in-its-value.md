@@ -53,6 +53,9 @@ number vectors, which made the case reachable.
 
 - The programs above answer as Node does on the Prepared path. Three of the four new rows of `issue-8369` are red on main
   837d79f823; the fourth pins an index that pushes. One new test in `issue-2134` covers the check itself.
-- 805 proving programs (`scripts/prepared-byte-identity.mts`): the same bytes as main 837d79f823, so programs without such a
-  push keep their code and speed.
+- 805 proving programs (`scripts/prepared-byte-identity.mts`): the same bytes as main 837d79f823. A store or read whose index
+  or value calls a helper that writes, such as `%`, gets one more local (4 bytes in the review's example). Its loop of 40
+  million stores took the same time before and after (best of 14 runs, 576 ms on both).
 - 240 random programs with pushes in values and indices against Node 25: 177 agree, 63 are refused, none is wrong.
+- Adversarial review with fresh context: met. Another 460 random programs, none wrong (19 wrong on main). Its remarks on two
+  comments are taken in.
