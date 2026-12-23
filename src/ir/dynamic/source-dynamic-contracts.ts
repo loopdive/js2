@@ -95,7 +95,7 @@ import { earlyGlobalVarReads } from "../realm/early-global-var-read.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { scriptVarEntries } from "../realm-library/demand.js";
 import { libraryGlobals, ownSources, partOf, programParts } from "../realm-library/program-parts.js";
-import { globalKeyPlans } from "../realm/declared-global-keys.js";
+import { globalKeyPlans, leavesRealmGlobals } from "../realm/declared-global-keys.js";
 import { valuelessGlobalVars } from "../realm/valueless-global-vars.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { isClassMemberDeclaration, isMemberClosure } from "../classes/class-values.js";
@@ -119,7 +119,13 @@ import {
   type LiteralDynamicCodeSites,
 } from "../eval/literal-dynamic-code.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
-import { planSourceGoal, planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
+import { sourceComputedGlobalReads } from "../../shared/intrinsic-prototype-writes.js";
+import {
+  planSourceGoal,
+  planTopLevelThis,
+  type SourceGoalPlan,
+  type TopLevelThisPlan,
+} from "../functions/this-binding.js";
 
 type Carries = SourceDynamicProvenance["carries"];
 type Signature = { readonly params: readonly IrType[]; readonly returnType: IrType | null };
@@ -566,6 +572,21 @@ function valueExportTest(input: DynamicSourceInput): (fn: ts.FunctionDeclaration
 }
 
 /**
+ * (#8551) Whether a program reads the global object by a key it does not spell (`globalThis[name]`), and that object
+ * holds each built-in under its name: every property a Script's declarations give it is known, and none is the realm's.
+ */
+const readsGlobalNames = (
+  startupSources: readonly ts.SourceFile[],
+  sourceFiles: readonly ts.SourceFile[],
+  sourceGoal: SourceGoalPlan,
+  vars: ReturnType<typeof scriptVarProperties> | undefined,
+  { isPristineGlobal }: RealmGlobals,
+): boolean =>
+  sourceFiles.some((file) => sourceComputedGlobalReads(file).some(isPristineGlobal)) &&
+  (startupSources.every((file) => sourceGoal(file) === "module") ||
+    (vars !== undefined && sourceGoal(vars.source) === "script" && leavesRealmGlobals(vars.source)));
+
+/**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
  * `startupSources` are the sources startup runs, every one but the literal dynamic-code sources (#7487). The answers
@@ -708,6 +729,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
+      globalNames: readsGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals),
       inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts).numberVectors.isInPlace,
       ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),

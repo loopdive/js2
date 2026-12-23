@@ -645,6 +645,7 @@ import {
   classifyIdentifierRead,
   isGlobalUndefinedRead,
   isTypeofOperand,
+  readsGlobalCarrier,
   unboundIdentifierDetail,
 } from "./bindings/identifier-read.js";
 import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
@@ -14917,8 +14918,7 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
   const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
   return {
     binding: (node) =>
-      bindingHoldsDynamic(node, cx) ||
-      (prepared && ts.isIdentifier(node) && classifyIdentifierRead(node, cx).kind === "unresolvable-read"),
+      bindingHoldsDynamic(node, cx) || (prepared && ts.isIdentifier(node) && readsGlobalCarrier(node, cx)),
     call: (call) => {
       if (ts.isIdentifier(call.expression)) {
         // (#7106 Stage 4) A call through a dynamic binding (`format(actual)`) answers the carrier; a direct call its

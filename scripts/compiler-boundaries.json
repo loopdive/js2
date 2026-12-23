@@ -20615,6 +20615,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-bigint-array-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/realm-typed-array-keys.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -20911,6 +20916,11 @@
     },
     {
       "path": "src/ir/program/dynamic-typed-array-elements.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-typed-array-content.ts",
       "state": "clean",
       "layer": "ir-program"
     },

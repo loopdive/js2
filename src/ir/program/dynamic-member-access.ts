@@ -133,8 +133,8 @@ export interface MemberAccessBuilders
     resultType: IrType,
   ) => IrInstr[];
   /**
-   * (#7978) Where the program holds TypedArrays: the [[Set]] of a value that may be no Number, which converts it where
-   * the object is a TypedArray and the key names an element (`typedArrayElementWrite`).
+   * (#7978) Where the program holds TypedArrays: the [[Set]], which converts the value where the object is a TypedArray
+   * and the key names an element (`typedArrayElementWrite`).
    */
   readonly typedArrayWrite?: (
     instr: IrInstr,
@@ -617,9 +617,7 @@ function putValue(
   const set: Arm = (r) => {
     if (receiver !== undefined && "key" in property)
       return [sharedObjectOperation("set", [recv, property.key, value, receiver], r)];
-    return b.typedArrayWrite && b.kindsOf(value).some((kind) => kind !== "number")
-      ? b.typedArrayWrite(instr, recv, property, value, ordinary, r)
-      : ordinary(r);
+    return b.typedArrayWrite ? b.typedArrayWrite(instr, recv, property, value, ordinary, r) : ordinary(r);
   };
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
   if (failure === "answer") return set(result);

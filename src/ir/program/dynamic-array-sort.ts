@@ -24,6 +24,7 @@ import { mergeSort, type SortAfter } from "./dynamic-merge-sort.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { type Arm, i32Const } from "./dynamic-value-chains.js";
+import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
 /** What tells the two sorts apart. */
@@ -209,11 +210,34 @@ const ARRAY_ORDER: SortOrder = {
 
 /**
  * CompareTypedArrayElements (§23.2.4.7): by default numeric, NaN after every other Number and -0 before +0, as
- * `x > y`, or `x` NaN and `y` not, or `x` equal to `y` with `1 / x > 1 / y` (only +0 after -0).
+ * `x > y`, or `x` NaN and `y` not, or `x` equal to `y` with `1 / x > 1 / y` (only +0 after -0). (#8653) Two BigInts
+ * have no comparison yet: the run-time abort.
  */
 const TYPED_ARRAY_ORDER: SortOrder = {
   skipsHoles: false,
-  byDefault: (b, instr) => (x, y, after) => {
+  byDefault: (b, instr) => {
+    const numeric = numericOrder(b, instr);
+    if (!holdsFamily(b.program, "bigintArray")) return numeric;
+    return (x, y, after) => {
+      const bigint = b.fresh();
+      return [
+        ...b.anyKind(instr, ["bigint"], x, bigint),
+        b.branch(
+          bigint,
+          (r) => b.abortAs(instr, "%TypedArray%.prototype.sort of BigInts without a comparator", r, BOOLEAN),
+          (r) => numeric(x, y, r),
+          after,
+          BOOLEAN,
+        ),
+      ];
+    };
+  },
+};
+
+/** The default order of two Number elements. */
+const numericOrder =
+  (b: ObjectStaticBuilders, instr: IrInstr): SortAfter =>
+  (x, y, after) => {
     const [nx, ny, greater, xNaN, yNaN, yNumber, nanAfter, equal, one, xInverse, yInverse, inverseGreater] = Array.from(
       { length: 12 },
       b.fresh,
@@ -236,8 +260,7 @@ const TYPED_ARRAY_ORDER: SortOrder = {
       booleanOf("i32.or", greater, nanAfter, either),
       booleanOf("i32.or", either, signAfter, after),
     ];
-  },
-};
+  };
 
 /** Array.prototype.sort over any array-like. */
 export const arraySort = (elementsOf: ElementsOf) => sortOf("sort", elementsOf, ARRAY_ORDER, inPlace);
