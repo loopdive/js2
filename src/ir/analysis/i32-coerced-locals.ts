@@ -19,6 +19,7 @@
  * different question "may this be evaluated in i32 GIVEN an enclosing ToInt32?"
  */
 import { forEachChild, ts } from "../../ts-api.js";
+import { lexicalVariableDeclarationOf } from "./ast-scope.js";
 import { isI32LoopVarRead, type CheckedBounds } from "./loop-counter.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 
@@ -66,6 +67,7 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checke
     | { kind: "assign"; expr: ts.Expression }
     | { kind: "compound"; op: ts.SyntaxKind };
   const candidates = new Map<string, Mutation[]>();
+  const declarations = new Map<string, ts.VariableDeclaration>();
   function recordCandidate(name: string, m: Mutation): void {
     let list = candidates.get(name);
     if (!list) {
@@ -79,7 +81,8 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checke
   // (e.g. an outer `let y = 2` and a block-scoped `let y`) breaks our
   // by-name candidate model: the hoisting pre-pass and the per-scope
   // codegen would see different types for the same name. Drop these
-  // names entirely to keep correctness.
+  // names entirely to keep correctness. (#8639) So does a `var y`
+  // next to a block's `let y`.
   const shadowedNames = new Set<string>();
 
   // Pass 1: collect declarations
@@ -98,15 +101,14 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checke
     }
     if (ts.isVariableStatement(node)) {
       const isLetConst = (node.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
-      if (isLetConst) {
-        for (const v of node.declarationList.declarations) {
-          if (ts.isIdentifier(v.name)) {
-            const nm = v.name.text;
-            if (candidates.has(nm)) {
-              shadowedNames.add(nm);
-            } else {
-              recordCandidate(nm, { kind: "init", expr: v.initializer });
-            }
+      for (const v of node.declarationList.declarations) {
+        if (ts.isIdentifier(v.name)) {
+          const nm = v.name.text;
+          if (!isLetConst || candidates.has(nm)) {
+            shadowedNames.add(nm);
+          } else {
+            recordCandidate(nm, { kind: "init", expr: v.initializer });
+            declarations.set(nm, v);
           }
         }
       }
@@ -337,7 +339,10 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checke
       return ts.isIdentifier(expr.operand) && isI32LoopVarRead(expr.operand, checked);
     }
     if (ts.isIdentifier(expr)) {
-      return i32Set.has(expr.text) || isI32LoopVarRead(expr, checked);
+      // (#8639) Another declaration may hide the candidate here: `for (const x of a) { const y = x; }`.
+      const { text } = expr;
+      const isCandidate = i32Set.has(text) && lexicalVariableDeclarationOf(expr) === declarations.get(text);
+      return isCandidate || isI32LoopVarRead(expr, checked);
     }
     if (ts.isBinaryExpression(expr)) {
       const o = expr.operatorToken.kind;

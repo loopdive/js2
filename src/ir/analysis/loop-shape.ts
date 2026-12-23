@@ -26,6 +26,7 @@ import { collectPatternBindingNames, collectReferencedIdentifiers } from "./ast-
 import {
   hasDynamicScope,
   identifierWritesOf,
+  isBindingSiteName,
   isLexicalBindingWrite,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
@@ -76,6 +77,11 @@ export function isStoredTo(node: ts.Expression): boolean {
   );
 }
 
+/** Whether `node` declares a variable, parameter, function or class `first` or `second`: a read below it may mean that. */
+function declaresEither(node: ts.Node, first: string, second: string): boolean {
+  return ts.isIdentifier(node) && (node.text === first || node.text === second) && isBindingSiteName(node);
+}
+
 /**
  * #1196: Detect mutations of the loop index or array binding inside a for-loop
  * body. Used by the bounds-check elimination pass — we can only elide bounds
@@ -85,6 +91,8 @@ export function isStoredTo(node: ts.Expression): boolean {
  * binding:
  *   - Any store into `i` or `arr` ({@link identifierWritesOf}), and a direct
  *     `eval` or `with`, which may hide one (#3760)
+ *   - A declaration that hides `i` or `arr` (#8639): the element read is matched
+ *     by name
  *   - Method calls on `arr` (`arr.push()`, `arr.length = …`, etc.)
  *   - `arr.length = …` assignment
  *   - Any nested function / arrow / class — closures could capture and mutate
@@ -105,7 +113,10 @@ export function loopBodyMutatesIndexOrArray(body: ts.Statement, indexName: strin
     if (mutates) return;
 
     // Any store into the index / array binding: assignment, update, destructuring target, for-in/of head, `var`.
-    if (identifierWritesOf(node).some(({ target }) => target.text === indexName || target.text === arrayName)) {
+    if (
+      declaresEither(node, indexName, arrayName) ||
+      identifierWritesOf(node).some(({ target }) => target.text === indexName || target.text === arrayName)
+    ) {
       mutates = true;
       return;
     }
@@ -201,13 +212,6 @@ export function isIncreasingStep(incr: ts.Expression | undefined, name: string):
  */
 export function loopBodyMutatesStringReadInvariants(body: ts.Statement, indexName: string, recvName: string): boolean {
   let mutates = false;
-  const declaresShadow = (name: ts.BindingName | undefined): boolean => {
-    if (!name) return false;
-    for (const n of collectPatternBindingNames(name)) {
-      if (n === indexName || n === recvName) return true;
-    }
-    return false;
-  };
   function visit(node: ts.Node): void {
     if (mutates) return;
     if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
@@ -227,14 +231,7 @@ export function loopBodyMutatesStringReadInvariants(body: ts.Statement, indexNam
       return;
     }
     // Body-local declaration shadowing recv/i — see the doc comment.
-    if (
-      (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) &&
-      declaresShadow(node.name)
-    ) {
-      mutates = true;
-      return;
-    }
-    if (ts.isCatchClause(node) && declaresShadow(node.variableDeclaration?.name)) {
+    if (declaresEither(node, indexName, recvName)) {
       mutates = true;
       return;
     }
