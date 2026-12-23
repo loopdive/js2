@@ -6,9 +6,11 @@
  * is no program value), so an entry's index never changes and an iteration in progress passes over it; the vectors
  * only grow. Keys are compared by SameValue: the caller canonicalizes -0.
  */
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
+import { testBrand } from "./ordinary-object-descriptor-common.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
@@ -139,7 +141,7 @@ const newVector = (d: CollectionOperands): NeutralInstr[] => [
 export function createRealmCollection(
   d: CollectionOperands,
   prototype: readonly NeutralInstr[],
-  brand: number,
+  brand: RealmBrand,
 ): NeutralInstr[] {
   return [
     ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype, brand),
@@ -286,24 +288,19 @@ export function buildCollectionClear(d: CollectionOperands): SourceObjectDefinit
  */
 export function buildCollectionSize(
   d: Pick<CollectionOperands, "collectionTypeIdx" | "firstSlot">,
-  brand: number,
+  brand: RealmBrand,
   boxNumber: FuncHandle,
   incompatible: readonly NeutralInstr[],
 ): SourceObjectDefinition {
   const typed: NeutralInstr[] = [get(0), { op: "value.to_object" }, { op: "object.as", type: d.collectionTypeIdx }];
-  const branded: NeutralInstr[] = [
-    ...typed,
-    { op: "record.get", type: d.collectionTypeIdx, field: OBJECT_FIELD.flags },
-    i32(brand),
-    { op: "i32.and" },
-  ];
+  const flags: NeutralInstr[] = [...typed, { op: "record.get", type: d.collectionTypeIdx, field: OBJECT_FIELD.flags }];
   return {
     locals: [],
     body: [
       get(0),
       { op: "value.to_object" },
       { op: "object.is", type: d.collectionTypeIdx },
-      { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then: branded, else: [i32(0)] },
+      { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then: testBrand(flags, brand), else: [i32(0)] },
       { op: "i32.eqz" },
       { op: "if", blockType: EMPTY, then: [...incompatible] },
       ...typed,
