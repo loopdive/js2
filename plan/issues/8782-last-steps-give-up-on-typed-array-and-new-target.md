@@ -49,11 +49,13 @@ The runtime states what the steps need, or builds the function so that they need
 
 - `buildBuiltinFunctionGet` answers `ordinaryHits`, the number of its leading instructions that return only what is right
   for a TypedArray too. `withTypedArrayAccess` puts the arm behind them instead of in front. `fusePropertyReads` then
-  finds the `block` it expects and needs no change and no mark. `nativeRealmGetDefinition` puts the two together.
+  finds the `block` it expects and needs no change and no mark.
 - That is right for a hit in the object's own storage, because an element key is never in a TypedArray's storage. It is
   wrong for the step to the parent: `ta["5"]` past the end is `undefined`, also where a prototype has a property `"5"`.
-  So the fast read stops at a TypedArray after its own miss (`typedArrayType` in `buildHintedDataGet`), as it already does
-  for a string wrapper.
+  So before that step the fast read asks `js.object.typed-array-key` and stops at an element key (`elementKey` in
+  `buildHintedDataGet`). Every other name goes on to the parent there, also on an `ArrayBuffer` or `DataView`, which
+  share the carrier. The first version stopped at the carrier instead; the review measured that this made inherited
+  names slower, and every method call such as `ta.set` reads one.
 
 **`new.target`.** `InvocationContextSlots.constructRecord` names the two globals that a call helper clears when its call
 throws. `invocationExpression` accepts an exit that restores the three call globals and then clears exactly these. Such a
@@ -100,5 +102,17 @@ modules differ by up to 20 %. Fastest run, before and after:
 | method calls | both | 432, 399 |
 
 The calls point the right way, but the difference is inside the noise.
+
+**Reads on a TypedArray or buffer**, 1 million rounds, fastest of 9, two rounds each, V8 of Node 25:
+
+| Read through one function | before | first version | now |
+| --- | --- | --- | --- |
+| inherited name, `Uint8Array` | 508, 483 | 535, 515 | 515, 484 |
+| inherited name, `ArrayBuffer` | 463, 453 | 504, 488 | 468, 459 |
+| own name, `Uint8Array` | 230, 221 | 210, 212 | 216, 211 |
+| element, key `"0"` or `"1"` | 1811, 1788 | 1803, 1804 | 1812, 1822 |
+
+**The kept handler** for `new.target` is pinned only by the hand-built module in `tests/prepared-invocation-context.test.ts`.
+Neither the author nor the reviewer (44 checks) found a program in which the record survives without it.
 
 **Not measured:** a program on the precompiled library (#8759), whose code is not on main.

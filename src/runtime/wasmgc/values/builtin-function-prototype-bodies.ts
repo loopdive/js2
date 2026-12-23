@@ -30,8 +30,8 @@ export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropert
   readonly lookup: FuncHandle;
   readonly hashedStringType: number;
   readonly stringWrapperType?: number;
-  /** (#8782) The carrier of the realm's TypedArrays, whose element keys are not in their storage. */
-  readonly typedArrayType?: number;
+  /** (#8782) The carrier of the realm's TypedArrays, and `js.object.typed-array-key`: -2 where a key names no element. */
+  readonly elementKey?: { readonly bufferTypeIdx: number; readonly key: FuncHandle };
   readonly isExtensible: FuncHandle;
   /** The program can make an object non-extensible: OrdinarySet checks extensibility before it creates a property. */
   readonly nonExtensibleObjects?: true;

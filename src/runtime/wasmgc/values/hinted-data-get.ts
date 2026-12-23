@@ -10,7 +10,7 @@ import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-protot
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { entryField, holdsIdentityOnlyObject } from "./builtin-function-property-bodies.js";
-import { i32Const as n, localGet as get, localSet as set } from "./emit-idioms.js";
+import { f64Const, i32Const as n, localGet as get, localSet as set } from "./emit-idioms.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
 import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
@@ -26,7 +26,7 @@ export function buildHintedDataGet(
   firstLocal: number,
   foundStatus: () => readonly Instr[],
 ): BuiltinFunctionDefinition {
-  const { hashedStringType, stringWrapperType, typedArrayType } = d;
+  const { hashedStringType, stringWrapperType, elementKey } = d;
   const [base, key, map, hash] = [firstLocal, firstLocal + 1, firstLocal + 2, firstLocal + 3];
   const occupiedKey = firstLocal + 4;
   const occupiedHash = firstLocal + 5;
@@ -38,8 +38,23 @@ export function buildHintedDataGet(
     { op: "ref.cast", typeIdx: d.objectTypeIdx },
     { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx },
   ];
-  const rejectCarrier = (typeIdx: number | undefined): Instr[] =>
-    typeIdx === undefined ? [] : [get(base), { op: "ref.test", typeIdx }, miss];
+  const rejectStringWrapper = (): Instr[] =>
+    stringWrapperType === undefined ? [] : [get(base), { op: "ref.test", typeIdx: stringWrapperType }, miss];
+  // (#8782) An element key is never in a TypedArray's storage, so its absence there proves nothing.
+  const rejectElementKey = (): Instr[] =>
+    elementKey === undefined
+      ? []
+      : [
+          get(base),
+          { op: "ref.test", typeIdx: elementKey.bufferTypeIdx },
+          {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "i32" } },
+            then: [get(0), get(1), { op: "call", funcIdx: elementKey.key }, f64Const(-2), { op: "f64.ne" }],
+            else: [n(0)],
+          },
+          miss,
+        ];
   const rejectIdentityOnly = (): Instr[] => [
     ...objectField(OBJECT_FIELD.flags),
     n(BUILTIN_IDENTITY_ONLY_FLAG),
@@ -112,15 +127,14 @@ export function buildHintedDataGet(
       ...(holdsIdentityOnlyObject(d) ? rejectIdentityOnly() : []),
       ...readTable(),
       // A string wrapper might have a virtual own index, even on an empty-table miss.
-      ...rejectCarrier(stringWrapperType),
-      // (#8782) An element key is never in a TypedArray's storage, so a hit above is right, but absence proves nothing.
-      ...rejectCarrier(typedArrayType),
+      ...rejectStringWrapper(),
+      ...rejectElementKey(),
       ...requireAbsent(),
       ...objectField(OBJECT_FIELD.proto),
       { op: "local.tee", index: base },
       { op: "ref.is_null" },
       miss,
-      ...rejectCarrier(stringWrapperType),
+      ...rejectStringWrapper(),
       // An identity-only parent may have unknown keys. Accept only a live data hit.
       ...readTable(),
     ],

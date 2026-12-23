@@ -88,7 +88,7 @@ it(
 );
 
 it(
-  "a throw between new and the callee leaves no new.target for a later call",
+  "new.target and calls after a throw between new and the callee answer as in Node",
   () =>
     agreesWithSteps(`${READS}
 function T() { return typeof new.target; } function F(f) { if (new.target === undefined) return "called"; f(); }
