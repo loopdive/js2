@@ -87,7 +87,12 @@ const PATCHABLE: ReadonlySet<string> = new Set<PatchableIntrinsic>([
 const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["globalThis", "self", "window", "global"]);
 
 /** Names that run source text as code. */
-const DYNAMIC_CODE_NAMES: ReadonlySet<string> = new Set(["eval", "Function"]);
+export const DYNAMIC_CODE_NAMES: ReadonlySet<string> = new Set(["eval", "Function"]);
+
+/** (#8157) The read, on `Object` and `Reflect`, whose descriptor can hold an accessor's getter. */
+export const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
+/** (#8651) That read for every own key, on `Object` alone. */
+export const DESCRIPTORS_READ = "getOwnPropertyDescriptors";
 
 /**
  * Names that reach a prototype without spelling `X.prototype`:
@@ -398,9 +403,10 @@ function writtenName(node: ts.Node): string | undefined {
   if (ts.isIdentifier(node)) return isOwnWriteTarget(node) ? node.text : undefined;
   if (!ts.isCallExpression(node)) return undefined;
   const callee = node.expression;
-  const defines = ts.isPropertyAccessExpression(callee) && callee.name.text === "defineProperty";
-  const key = node.arguments[1];
-  return (defines || reflectKeyedWrite(callee) !== undefined) && key !== undefined ? nameText(key) : undefined;
+  const defined = ts.isPropertyAccessExpression(callee) ? DEFINED_KEY.get(callee.name.text) : undefined;
+  const key = node.arguments[defined ?? 1];
+  const defines = defined !== undefined || reflectKeyedWrite(callee) !== undefined;
+  return defines && key !== undefined ? nameText(key) : undefined;
 }
 
 /** (#8005) The Reflect functions that write a member by a key operand, by what the write does to the member. */
@@ -429,14 +435,20 @@ function isMemberName(node: ts.Identifier): boolean {
   return ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
 }
 
-/** The names that define a member by a key operand (`defineProperty`) or by a map's keys (`defineProperties`). */
-const DEFINE_NAMES: ReadonlySet<string> = new Set(["defineProperty", "defineProperties"]);
+/** The names that define a member by a key operand, and the operand's index. */
+const DEFINED_KEY: ReadonlyMap<string, number> = new Map([
+  ["defineProperty", 1],
+  ["__defineGetter__", 0],
+  ["__defineSetter__", 0],
+]);
+/** {@link DEFINED_KEY}'s names, and the one that defines members by a map's keys. */
+const DEFINE_NAMES: ReadonlySet<string> = new Set([...DEFINED_KEY.keys(), "defineProperties"]);
 
 /**
  * A member may be installed under a name the source does not spell:
  *   - a store `x[e] = v` or a computed literal key `{ [e]: v }` whose `e` is no
  *     constant;
- *   - `defineProperty` or (#8005) `Reflect.set` called directly (by any
+ *   - `defineProperty`, (#8725) `__defineGetter__`, `__defineSetter__` or (#8005) `Reflect.set` called directly (by any
  *     spelling the walk reads: `Object.defineProperty`,
  *     `Object["defineProperty"]`) with a key that is no constant, or reached
  *     any other way (an alias, `.call`, `.apply`), and `defineProperties`
@@ -455,7 +467,7 @@ function installsUnspelledMember(node: ts.Node): boolean {
     const use = outermost(node as ts.Expression);
     const call = use.parent;
     if (!ts.isCallExpression(call) || call.expression !== use) return true;
-    const key = call.arguments[1];
+    const key = call.arguments[DEFINED_KEY.get(name) ?? 1];
     return name !== "defineProperties" && key !== undefined && !isConstantKey(key);
   }
   if (name === "Reflect" && ts.isIdentifier(node)) {
@@ -510,7 +522,7 @@ function isOwnWriteTarget(target: ts.Expression): boolean {
  * `x.constructor` used only as an identity (`x.constructor !== C`) or for its
  * `name`, as assert.js's `assert.throws` reads it: neither reaches a prototype.
  */
-function isObservedConstructor(name: ts.Node): boolean {
+export function isObservedConstructor(name: ts.Node): boolean {
   const access = name.parent;
   if (!ts.isIdentifier(name) || name.text !== "constructor" || !ts.isPropertyAccessExpression(access)) return false;
   if (access.name !== name) return false;

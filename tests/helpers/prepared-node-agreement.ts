@@ -16,10 +16,22 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../../src/test262/test262-prepared-entry.js";
+import { HELD_OBJECT_STATICS, OBJECT_STATIC_NAMES } from "../../src/runtime/contracts/native-realm-catalog.js";
 import { abortSiteOf, wasmErrorSite } from "../../scripts/lib/wasm-exn-render.mjs";
 import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
 
 export { yieldToRpc } from "./prepared-compile-after-rpc.js";
+
+/**
+ * An `Object` static the realm catalogues without an algorithm, for the rows on what such a static does. A row that
+ * calls it passes `null` second, as `setPrototypeOf` needs in node. Once each has an algorithm, those rows go.
+ */
+export function unbuiltObjectStatic(): string {
+  const unbuilt = OBJECT_STATIC_NAMES.find((name) => !HELD_OBJECT_STATICS.includes(name));
+  if (unbuilt === undefined)
+    throw new Error("every Object static is built: delete the rows that use unbuiltObjectStatic");
+  return unbuilt;
+}
 
 export const preparedOptions = (): Test262CompileOptions =>
   ({

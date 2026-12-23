@@ -9,8 +9,7 @@
  * OrdinaryObjectCreate(%Object.prototype%), the allocation an empty object literal uses; an object or a function is
  * itself; a string, number or Boolean is ToObject's wrapper of it (`js.object.create-wrapper`, whose prototype the
  * realm then holds). The argument is already evaluated (the front end, left to right), so an extra one has run and is
- * ignored. Any other callee holding the constructor (through a variable) reaches the dispatcher, whose built-in arm is
- * the run-time abort.
+ * ignored. A call through a value is the same construction (`dynamic-held-constructors.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { WRAPPER_OF_PRIMITIVE, isFamilyPrimitive, realmConstructorId } from "./builtin-prototype-keys.js";
@@ -85,23 +84,33 @@ export function dynamicObjectConstruction(
 }
 
 /** ToObject of a with receiver. Unlike Object(value), a nullish value throws. */
-export function dynamicWithObject(b: RealmConstructionBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
-  const value = instr.args[0]!;
-  // ToObject preserves a Proxy itself. HasBinding and the selected reference perform the traps.
+export const dynamicWithObject = (b: RealmConstructionBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] =>
+  toObjectOrThrow(b, instr, instr.args[0]!, instr.result!);
+
+/**
+ * ToObject (§7.1.18) of `value` into `object`, with its TypeError for `undefined` and `null`: a with receiver, and
+ * `Object.assign`'s target. A Proxy stays itself; the operations that follow perform its traps.
+ */
+export function toObjectOrThrow(
+  b: RealmConstructionBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  object: IrValueId,
+): IrInstr[] {
   return b.answeringProxies.kindChain(
     instr,
     value,
-    instr.result!,
+    object,
     (kind, result) => {
-      const object = toObjectOf(b, value, kind, result);
-      if (object) return object.instrs;
+      const made = toObjectOf(b, value, kind, result);
+      if (made) return made.instrs;
       return kind === "null" || kind === "undefined"
         ? typeErrorThen(
             { ...b, carrier: CARRIER },
             "Cannot convert undefined or null to object",
             b.intrinsic(instr, "js.value.undefined", [], result),
           )
-        : b.abort(instr, "no ToObject carrier for this with receiver", result);
+        : b.abort(instr, `no ToObject carrier for ${article(kind)}`, result);
     },
     b.kinds.kindsOf(value),
     CARRIER,

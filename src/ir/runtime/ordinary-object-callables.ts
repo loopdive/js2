@@ -56,6 +56,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-default": declaration("js.object.create-default", [], [EXTERNAL]),
   "js.object.create-arguments": declaration("js.object.create-arguments", [EXTERNAL, EXTERNAL, BOOLEAN], [EXTERNAL]),
   "js.object.bind-argument": declaration("js.object.bind-argument", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#8162) One export of a module namespace object being made: its key and the getter that reads its binding.
+  "js.object.bind-export": declaration("js.object.bind-export", [EXTERNAL, EXTERNAL, EXTERNAL], []),
   "js.object.read-parameter": declaration("js.object.read-parameter", [EXTERNAL], [EXTERNAL]),
   "js.object.write-parameter": declaration("js.object.write-parameter", [EXTERNAL, EXTERNAL], []),
   "js.object.create-null": declaration("js.object.create-null", [], [EXTERNAL]),
@@ -124,6 +126,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.data-view-length": declaration("js.object.data-view-length", [EXTERNAL, FLAGS], []),
   "js.object.data-view-get": declaration("js.object.data-view-get", [EXTERNAL, FLAGS, I32, I32], [FLAGS]),
   "js.object.data-view-set": declaration("js.object.data-view-set", [EXTERNAL, FLAGS, FLAGS, I32, I32], []),
+  // (#8734) The same of a BigInt, whose element type is the position in `BIGINT_ELEMENTS`.
+  "js.object.data-view-get-bigint": declaration(
+    "js.object.data-view-get-bigint",
+    [EXTERNAL, FLAGS, I32, I32],
+    [EXTERNAL],
+  ),
+  "js.object.data-view-set-bigint": declaration(
+    "js.object.data-view-set-bigint",
+    [EXTERNAL, FLAGS, EXTERNAL, I32, I32],
+    [],
+  ),
   // (#8168) DetachArrayBuffer of an object that is an ArrayBuffer.
   "js.object.buffer-slice-length": declaration("js.object.buffer-slice-length", [EXTERNAL], [FLAGS]),
   "js.object.buffer-slice-copy": declaration("js.object.buffer-slice-copy", [EXTERNAL, EXTERNAL, FLAGS, FLAGS], []),
@@ -366,6 +379,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-to-lower": declaration("js.object.string-to-lower", [EXTERNAL], [EXTERNAL]),
   "js.object.string-to-upper": declaration("js.object.string-to-upper", [EXTERNAL], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),
+  "js.object.string-trim-start": declaration("js.object.string-trim-start", [EXTERNAL], [EXTERNAL]),
+  "js.object.string-trim-end": declaration("js.object.string-trim-end", [EXTERNAL], [EXTERNAL]),
   // (#8588) CreateHTML's attribute value with every `"` replaced by `&quot;`.
   "js.object.string-escape-quote": declaration("js.object.string-escape-quote", [EXTERNAL], [EXTERNAL]),
   "js.object.has-source-closure-layout": declaration("js.object.has-source-closure-layout", [EXTERNAL], [BOOLEAN]),
@@ -414,6 +429,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.bigint-from-string": declaration("js.object.bigint-from-string", [EXTERNAL], [EXTERNAL]),
   "js.object.bigint-from-number": declaration("js.object.bigint-from-number", [FLAGS], [EXTERNAL]),
   "js.object.bigint-to-string": declaration("js.object.bigint-to-string", [EXTERNAL, FLAGS], [EXTERNAL]),
+  // (#8349) `a <operation> b` of two BigInt carriers (the operation a `BIGINT_ARITHMETIC` value), and a BigInt's
+  // ordering (-1, 0, 1) against another BigInt or against a Number (NaN where the Number is NaN).
+  "js.object.bigint-arithmetic": declaration("js.object.bigint-arithmetic", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
+  "js.object.bigint-compare": declaration("js.object.bigint-compare", [EXTERNAL, EXTERNAL], [FLAGS]),
+  "js.object.bigint-compare-number": declaration("js.object.bigint-compare-number", [EXTERNAL, FLAGS], [FLAGS]),
   // (#7732) `typeof v === "bigint"`: the realm's own carrier test.
   "js.object.is-bigint": declaration("js.object.is-bigint", [EXTERNAL], [BOOLEAN]),
   // (#7934) A new Symbol with a native-string description (null: none); a Symbol's description, a native string or
@@ -435,6 +455,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
  */
 const ACCESSOR_DEFINING: ReadonlySet<string> = new Set<OrdinaryObjectRuntimeFeature>([
   "js.object.define-accessor",
+  "js.object.bind-export",
   "js.object.descriptor-define",
   "js.object.reflect-array-length",
   "js.object.descriptors-define",

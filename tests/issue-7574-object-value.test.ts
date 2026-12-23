@@ -9,7 +9,13 @@
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  runnerOptions,
+  unbuiltObjectStatic,
+} from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const CALLS = "\nvar k = function(){ return 1; }; k();";
@@ -182,7 +188,7 @@ describe("#7574 — a written static is the one a call finds", () => {
     ],
     [
       "a static written on the global",
-      "Object.values = function () { return 1; };\nvar out = String(Object.values({}));",
+      `Object.${unbuiltObjectStatic()} = function () { return 1; };\nvar out = String(Object.${unbuiltObjectStatic()}({}));`,
     ],
   ])("agrees with node for %s", async (_label, body) => agrees(body), SLOW);
 });

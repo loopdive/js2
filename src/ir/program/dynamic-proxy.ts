@@ -25,7 +25,7 @@ import {
   toPropertyKey,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
-import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { VALUE, slotValue, writeSlot } from "./dynamic-index-loop.js";
 import {
   computedMemberAccess,
   type MemberAccessBuilders,
@@ -86,15 +86,18 @@ export function dynamicProxyConstruction(
   return [...padded.instrs, ...object(target, object(handler, create))(result)];
 }
 
-/** `then` with `value` as an object that is no proxy, else the run-time abort `reason`. */
-const unlessProxy = (
+/** `then` with `value` as a value that is no proxy, else the run-time abort `reason`. */
+export const unlessProxy = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   value: IrValueId,
   reason: string,
   then: (object: IrValueId) => Arm,
   resultType: IrType,
-): Arm => byProxy(b, instr, value, () => (s) => b.abortAs(instr, reason, s, resultType), then, resultType);
+): Arm =>
+  b.kinds.kindsOf(value).includes("proxy")
+    ? byProxy(b, instr, value, () => (s) => b.abortAs(instr, reason, s, resultType), then, resultType)
+    : then(value);
 
 /**
  * `then` with a trap's `target` as no proxy, else the run-time abort: an invariant check reads the target's own
@@ -144,19 +147,6 @@ interface ForwardingWalk {
   readonly instrs: IrInstr[];
   readonly reached: IrValueId;
   readonly found: number;
-}
-
-/** A read of a slot into a value of known kinds. */
-interface SlotValue {
-  readonly value: IrValueId;
-  readonly read: IrInstr;
-}
-
-/** A read of the slot `slot` into a fresh value of `kinds`. */
-function slotValue(b: ObjectStaticBuilders, slot: number, kinds: readonly CarrierKind[]): SlotValue {
-  const value = b.fresh();
-  b.kinds.learn(value, kinds);
-  return { value, read: readSlot(slot, value, CARRIER) };
 }
 
 /**
@@ -532,6 +522,24 @@ const unlessFalsish =
     const falsish = (s: IrValueId) => throwTypeError(`'${trap}' on proxy: trap returned falsish`, s);
     return [...answer(done), b.branch(done, ok, falsish, result, resultType)];
   };
+
+/** Get(`object`, `key`) of an Object into `result`, a Proxy's by its `get` trap: `key` is no member the realm left out. */
+export const getOfObject = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  key: IrValueId,
+  result: IrValueId,
+): IrInstr[] =>
+  b.answeringProxies.splitKinds(
+    instr,
+    object,
+    (kind) => kind === "proxy",
+    (r) => proxyGet(b, instr, object, key, object, r),
+    () => (r) => [realmCall("js.object.get", [object, key, object], r)],
+    result,
+    CARRIER,
+  );
 
 /**
  * §10.5.8 [[Get]](key, receiver) of `proxy` into `result`, a carrier: the member read's and Reflect.get's. `forward`:

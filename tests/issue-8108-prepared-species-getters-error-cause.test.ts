@@ -2,14 +2,12 @@
 //
 // #8108 — on the Prepared path each species constructor (%Array%, %ArrayBuffer%, %Map%, %Promise%, %RegExp%,
 // %Set%, %TypedArray%) has its own `@@species` accessor whose getter returns `this`; Promise's SpeciesConstructor
-// reads it. TypedArraySpeciesCreate follows a redefinition. ArraySpeciesCreate guards the original
-// accessor. An Error constructor's `options.cause` is InstallErrorCause's own non-enumerable `cause`. A
-// program that redefines a species restores the original descriptor at its end: node runs it in this worker's
-// realm.
-import { runInNewContext } from "node:vm";
+// reads it. ArraySpeciesCreate (#8699 has its own test) and TypedArraySpeciesCreate follow a redefinition. An Error
+// constructor's `options.cause` is InstallErrorCause's own non-enumerable `cause`. A program that redefines a species
+// restores the original descriptor at its end: node runs it in this worker's realm.
 import { afterEach, it, vi } from "vitest";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
-import { abortsAtRunTime, runnerOptions, agreesWithNode, freshRealmOut } from "./helpers/prepared-node-agreement.js";
+import { runnerOptions, agreesWithNode, freshRealmOut } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -78,18 +76,6 @@ Object.defineProperty(Array, Symbol.species, { get: function () { throw new Eval
 try { [1].slice(0); } catch (x) { print("threw " + (x instanceof EvalError)); }
 Object.defineProperty(Array, Symbol.species, originals[0]);
 Object.defineProperty(TypedArray, Symbol.species, originals[1]);`),
-  SLOW,
-);
-
-it.each([["Array", "[1, 2].slice(1);"]])(
-  "a redefined @@species of %s is the run-time abort",
-  async (name, use) =>
-    abortsAtRunTime(
-      `Object.defineProperty(${name}, Symbol.species, { get: function () { return undefined; } });\n${use}`,
-      runnerOptions(),
-      "a redefined @@species of a realm constructor",
-      (body) => runInNewContext(body),
-    ),
   SLOW,
 );
 

@@ -8,11 +8,13 @@ import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { AWAIT_FUNCTIONS, PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
+import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
 import { startupScripts } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
+  BUFFER_BIGINT_CONTRACTS,
   BUFFER_CREATION,
   BUFFER_CONTRACTS,
   SHARED_BUFFER_CREATION,
@@ -28,9 +30,10 @@ import {
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
-  REGEXP_SPLIT_ID,
   REGEXP_GETTER_IDS,
   REGEXP_LEGACY_STATIC_IDS,
+  BIGINT_ID,
+  BIGINT_STATICS,
   SYMBOL_DESCRIPTION_GETTER_ID,
   SYMBOL_ID,
   DATE_TIME_METHODS,
@@ -48,7 +51,7 @@ import {
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
-  REALM_MATH_ALGORITHMS,
+  METHODS_HELD_WITH_MATH,
   GENERATOR_FUNCTION_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHOD_IDS,
@@ -220,12 +223,13 @@ const intrinsicOf = (use: Use): string | undefined => {
 };
 /**
  * (#7354 P1, #7557) The prototype methods held by name (`NATIVE_PROTOTYPE_METHODS`) in the groups a realm holds
- * together, by name and catalog id: a prototype's all, or (#7560) each alone (`SINGLY_HELD_PROTOTYPE_METHODS`).
+ * together, by name and catalog id: (#7560) each of `SINGLY_HELD_PROTOTYPE_METHODS` alone, a prototype's others as one.
  */
 const PROTOTYPE_METHODS = Object.entries(NATIVE_PROTOTYPE_METHODS).flatMap(([parent, names]) =>
-  (SINGLY_HELD_PROTOTYPE_METHODS.has(parent) ? names.map((name) => [name]) : [names]).map(
-    (group: readonly string[]) => ({ names: group, ids: group.map((name) => realmMethodId(parent, name)) }),
-  ),
+  [
+    names.filter((name) => !SINGLY_HELD_PROTOTYPE_METHODS.has(name)),
+    ...names.filter((name) => SINGLY_HELD_PROTOTYPE_METHODS.has(name)).map((name) => [name]),
+  ].map((group: readonly string[]) => ({ names: group, ids: group.map((name) => realmMethodId(parent, name)) })),
 );
 /**
  * (#7354 P1, #7557) The prototype methods the realm holds: a group's all where some use names one of them, by a
@@ -437,6 +441,7 @@ const iteratorHelpers = (uses: readonly Use[]): readonly string[] =>
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>
   NATIVE_VALUE_INTRINSICS.filter((id) => names.some((name) => id === `%${name}%` || id.startsWith(`%${name}.`)));
+const BIGINT_STATIC_IDS: readonly string[] = BIGINT_STATICS.map((name) => realmMethodId("BigInt", name));
 /** (#8071) The Promise family with its anonymous built-ins. */
 const PROMISE_HELD = [
   ...familyIntrinsics(["Promise"]),
@@ -468,7 +473,7 @@ function bufferFamily(
     throws: ["%RangeError%"],
   };
 }
-const BUFFER_FAMILY = bufferFamily(BUFFER_CREATION, BUFFER_CONTRACTS);
+const BUFFER_FAMILY = bufferFamily(BUFFER_CREATION, [...BUFFER_CONTRACTS, ...BUFFER_BIGINT_CONTRACTS]);
 /**
  * (#8038) The generator family: the objects on every generator function's and generator object's chain, and
  * %GeneratorPrototype%'s methods.
@@ -591,7 +596,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       return {
         members,
         contracts: new Set(),
-        base: [MATH_ID, ...REALM_MATH_ALGORITHMS.map((method) => realmMethodId(name, method))],
+        base: [MATH_ID, ...METHODS_HELD_WITH_MATH.map((method) => realmMethodId(name, method))],
         pinned: (uses) =>
           usesSelector(uses, MATH_OWN_PROPERTIES_SELECTOR) ? pinDataMethods(uses)(MATH_ID, "static") : [],
       };
@@ -605,9 +610,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.bigint-from-string",
       "js.object.bigint-from-number",
       "js.object.bigint-to-string",
+      "js.object.bigint-arithmetic",
+      "js.object.bigint-compare",
+      "js.object.bigint-compare-number",
       "js.object.is-bigint",
+      ...BUFFER_BIGINT_CONTRACTS,
     ]),
-    base: familyIntrinsics(["BigInt"]),
+    base: familyIntrinsics(["BigInt"]).filter((id) => !BIGINT_STATIC_IDS.includes(id)),
+    pinned: (uses) => pinDataMethods(uses)(BIGINT_ID, "static"),
     throws: ["%SyntaxError%"],
   },
   // (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
@@ -753,7 +763,7 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
  * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`).
  */
 const SYMBOL_KEYED_VALUES: readonly (readonly [symbol: number, owner: string, value: string])[] = [
-  [WELL_KNOWN_SYMBOL_IDS.split, REGEXP_PROTOTYPE_ID, REGEXP_SPLIT_ID],
+  ...REGEXP_SYMBOL_METHODS.map(({ symbol, id }) => [symbol, REGEXP_PROTOTYPE_ID, id] as const),
   ...SPECIES_CONSTRUCTORS.map((name) => [WELL_KNOWN_SYMBOL_IDS.species, `%${name}%`, speciesGetterId(name)] as const),
   ...[...DEFAULT_ITERATORS].map(([owner, value]) => [WELL_KNOWN_SYMBOL_IDS.iterator, owner, value] as const),
 ];

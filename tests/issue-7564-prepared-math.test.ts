@@ -135,7 +135,7 @@ add(max(arg("a", 1), arg("b", NaN), arg("c", 3), arg("d", 4)));`,
 
   it.each([
     ["sin", "1"],
-    ["exp", "0"],
+    ["cosh", "0"],
   ])(
     "holds Math.%s and traps when its unavailable algorithm is called",
     { timeout: SLOW },
@@ -144,6 +144,10 @@ add(max(arg("a", 1), arg("b", NaN), arg("c", 3), arg("d", 4)));`,
         "__js_value_unsupported_at",
       );
     },
+  );
+
+  it("(#8511) calls a held Math.exp, whose algorithm is written", { timeout: SLOW }, () =>
+    agreesWithNode("var keep = Math.exp; var out = keep(0) + ' ' + keep(1);", true, runnerOptions()),
   );
 });
 

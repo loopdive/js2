@@ -479,6 +479,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.data-view-length",
   "js.object.data-view-get",
   "js.object.data-view-set",
+  "js.object.data-view-get-bigint",
+  "js.object.data-view-set-bigint",
   "js.object.buffer-slice-length",
   "js.object.buffer-slice-copy",
   "js.object.detach-array-buffer",
@@ -545,6 +547,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.string-to-lower",
   "js.object.string-to-upper",
   "js.object.string-trim",
+  "js.object.string-trim-start",
+  "js.object.string-trim-end",
   "js.object.string-escape-quote",
   "js.object.delete",
   "js.object.string-buffer",
@@ -572,6 +576,9 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.bigint-from-string",
   "js.object.bigint-from-number",
   "js.object.bigint-to-string",
+  "js.object.bigint-arithmetic",
+  "js.object.bigint-compare",
+  "js.object.bigint-compare-number",
   "js.object.is-bigint",
   "js.object.symbol-create",
   "js.object.symbol-for",
@@ -613,6 +620,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.enqueue-job",
   "js.object.take-jobs",
   "js.object.descriptor-fields",
+  "js.object.bind-export",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -686,6 +694,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.data-view-length",
   "native.js.object.data-view-get",
   "native.js.object.data-view-set",
+  "native.js.object.data-view-get-bigint",
+  "native.js.object.data-view-set-bigint",
   "native.js.object.buffer-slice-length",
   "native.js.object.buffer-slice-copy",
   "native.js.object.detach-array-buffer",
@@ -752,6 +762,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.string-to-lower",
   "native.js.object.string-to-upper",
   "native.js.object.string-trim",
+  "native.js.object.string-trim-start",
+  "native.js.object.string-trim-end",
   "native.js.object.string-escape-quote",
   "native.js.object.delete",
   "native.js.object.string-buffer",
@@ -779,6 +791,9 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.bigint-from-string",
   "native.js.object.bigint-from-number",
   "native.js.object.bigint-to-string",
+  "native.js.object.bigint-arithmetic",
+  "native.js.object.bigint-compare",
+  "native.js.object.bigint-compare-number",
   "native.js.object.is-bigint",
   "native.js.object.symbol-create",
   "native.js.object.symbol-for",
@@ -820,6 +835,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.enqueue-job",
   "native.js.object.take-jobs",
   "native.js.object.descriptor-fields",
+  "native.js.object.bind-export",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

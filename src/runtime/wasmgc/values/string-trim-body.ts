@@ -3,12 +3,13 @@ import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructio
 import type { NativeStringLayout } from "./string-layouts.js";
 import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
-import { trimStringBounds } from "./string-whitespace.js";
+import type { trimStringBounds } from "./string-whitespace.js";
 
-/** Trim a primitive AnyString and return a view into its flattened UTF-16 data. */
+/** Trim a primitive AnyString at the ends `narrow` moves; the answer is a view into its flattened UTF-16 data. */
 export function buildStringTrimDefinition(
   layout: NativeStringLayout,
   flatten: FuncHandle,
+  narrow: typeof trimStringBounds,
 ): { locals: LocalDef[]; body: Instr[] } {
   const flat = layout.nativeStrTypeIdx,
     dataType = layout.nativeStrDataTypeIdx;
@@ -37,7 +38,7 @@ export function buildStringTrimDefinition(
       { op: "struct.get", typeIdx: flat, fieldIdx: 0 },
       { op: "i32.add" },
       { op: "local.set", index: end },
-      ...trimStringBounds(dataType, data, start, end, code),
+      ...narrow(dataType, data, start, end, code),
       { op: "local.get", index: end },
       { op: "local.get", index: start },
       { op: "i32.sub" },
