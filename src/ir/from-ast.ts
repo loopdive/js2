@@ -1177,6 +1177,8 @@ export interface IrFromAstResolver
   preparedRealmLiteral?(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression): boolean;
   /** (#8382) The array surely has the element when `access` is evaluated. */
   elementExists?(access: ts.ElementAccessExpression): boolean;
+  /** (#8655) `name` holds a proven number vector (#8369): no code sets its `length`, so its elements are all in memory. */
+  isNumberVector?(name: ts.Identifier): boolean;
   /**
    * #3787 checker identity for the global String constructor. JavaScript
    * inputs compiled without lib declarations may leave the identifier

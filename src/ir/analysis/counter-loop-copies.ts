@@ -9,7 +9,8 @@
  *
  * The check compares Numbers, and the `length` of the arrays that bound the loop itself, as long as nothing stores into
  * their names while the loop runs. An array's `length` counts only where the loop cannot raise it. A string's is always
- * small enough: a loop that only strings bound keeps one copy, with int32 counters.
+ * small enough, and so is that of an array whose `length` no code sets (#8655): a loop that only such names bound keeps
+ * one copy, with int32 counters.
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
@@ -24,9 +25,10 @@ const MAX_COPIED_NODES = 200;
 
 /**
  * What a lowering knows of the value a name has at the loop: a `number` the check can read, any other `scalar`, an array
- * of `numbers`, or a `string`.
+ * of `numbers`, or a `short` value: a string, or an array whose elements are all in memory. Its `length` always passes (no
+ * engine has memory for 2^30 elements).
  */
-export type NameKind = "number" | "scalar" | "numbers" | "string" | undefined;
+export type NameKind = "number" | "scalar" | "numbers" | "short" | undefined;
 type KindOf = (name: ts.Identifier) => NameKind;
 
 /** A name that bounds a loop, by its Number or by its `length`. */
@@ -52,7 +54,7 @@ export function counterCheckOf(stmt: ts.ForStatement, kindOf: KindOf): CounterCh
     bounds = boundsOfNest(stmt, (name) => (isArray(name) ? undefined : kindOf(name)));
   const checked = checkOf(stmt, bounds);
   if (!gainsCounters(stmt, checked)) return undefined;
-  // No string is longer than the check allows.
+  // The `length` of a `short` value is always within the limit, so there is nothing to compare.
   return { checked, bounds: bounds.filter(({ name, length }) => !length || isArray(name)) };
 }
 
@@ -188,7 +190,7 @@ function boundsOfNest(stmt: ts.ForStatement, kindOf?: KindOf): readonly CheckedN
   const isChecked = (name: ts.Identifier, ofLength: boolean): boolean => {
     if (!kindOf) return true;
     const kind = kindOf(name);
-    return ofLength ? kind === "numbers" || kind === "string" : kind === "number";
+    return ofLength ? kind === "numbers" || kind === "short" : kind === "number";
   };
   for (const loop of loopsIn(stmt)) {
     if (!loop.condition || detectI32LoopVar(loop)) continue;
@@ -267,7 +269,7 @@ function keepsLengths(stmt: ts.ForStatement, checked: CheckedBounds, kindOf: Kin
     ts.isIdentifier(node) && !isDeclaredInside(node, stmt) ? kindOf(node) : undefined;
   const hasElements = (receiver: ts.Expression): boolean => {
     const kind = kindOutside(receiver);
-    return kind === "numbers" || kind === "string";
+    return kind === "numbers" || kind === "short";
   };
   const isStoreByCounter = (index: ts.Expression): boolean => {
     const greatest = ts.isIdentifier(index) ? greatestInBody(index, checked) : undefined;

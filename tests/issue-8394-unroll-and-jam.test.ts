@@ -137,9 +137,6 @@ const LEFT_ALONE: Record<string, string> = {
   "fewer than four iterations": sum("s += a[i + k];", "c[i] = s;", "let i = 0; i < 3; i++"),
 };
 
-/** #3760 emits these nests twice behind a check of `d.length`: two loops more, and it jams or leaves both copies. */
-const IN_TWO_COPIES = new Set(["a length as the bound", "steps so wide that a group passes the greatest int32"]);
-
 describe("#8394 unroll-and-jam", () => {
   it.each(Array.from({ length: 11 }, (_, n) => n + 1))("multiplies matrices of size %i as JS does", async (n) => {
     const { value, jammed } = await build(program(product(n)));
@@ -151,16 +148,16 @@ describe("#8394 unroll-and-jam", () => {
     expect((await build(program(product(0)))).value).toBe(new Function(program(product(0)))());
   });
 
-  it.each(Object.entries(JAMMED))("jams %s", async (name, nest) => {
+  it.each(Object.entries(JAMMED))("jams %s", async (_, nest) => {
     const { value, jammed } = await build(program(nest));
     expect(value).toBe(new Function(program(nest))());
-    expect(jammed).toBe(IN_TWO_COPIES.has(name) ? 3 : 1);
+    expect(jammed).toBe(1);
   });
 
-  it.each(Object.entries(LEFT_ALONE))("leaves %s alone", async (name, nest) => {
+  it.each(Object.entries(LEFT_ALONE))("leaves %s alone", async (_, nest) => {
     const { value, jammed } = await build(program(nest));
     expect(value).toBe(new Function(program(nest))());
-    expect(jammed).toBe(IN_TWO_COPIES.has(name) ? 1 : 0);
+    expect(jammed).toBe(0);
   });
 });
 
