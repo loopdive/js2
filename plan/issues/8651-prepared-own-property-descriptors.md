@@ -34,7 +34,8 @@ loc-budget-allow:
   `elementAt` and `indexLoop`; no new realm contract. JSON.stringify's own copy of the loop is folded into it. PRs 8429
   and 8514 write the same loop for `Object.assign`, `values` and `entries` and can take it from here.
 - `ordinaryObjectStatic`: a `case` beside `getOwnPropertyDescriptor`, with ToObject as `getOwnPropertyNames` has it.
-- `source-plain-objects.ts`: the static makes a realm array (its key list) and reads descriptors.
+- `source-plain-objects.ts`: the static makes a realm array (its key list), reads descriptors and lists every own key
+  (`listsOwnKeys`, #8547).
 - Stacked on #8644, which makes the list of a typed array's keys stop by name instead of answering an empty one.
 
 ### Acceptance criteria
@@ -60,4 +61,14 @@ realm hold all of `Object.prototype`. `"toString" in {}` stops on main without i
 
 Open: a Proxy as the argument, whose traps no key list runs yet: it stops by name. A string that is not a literal, or a
 literal in a program with computed reads, stops as it does in `getOwnPropertyNames` (#8399). Also open: objects whose key list the realm does not hold (typed
-arrays, `Array.prototype`) stop, as in `Reflect.ownKeys`.
+arrays) stop, as in `Reflect.ownKeys`.
+
+### After the merge with main (2026-12-23)
+
+Main completes the built-ins' rows for a program that lists own keys (#8547). The static's own-key list reaches that
+too, so `Array.prototype` answers. `Object.prototype`, `Function.prototype` and `"caller" in descriptors` still stopped,
+because only a read of `Reflect.ownKeys` set `listsOwnKeys`. The static sets it now, called or read by name; the answers
+agree with node. It costs about 11 kB in a small program (86.7 to 98.0 kB for an arrow function's descriptors).
+The 18 files of `built-ins/Object/getOwnPropertyDescriptors`: 13 pass with and without the flag.
+Reached only through an escaping `Object` (`var O = Object`), the static leaves the flag off, so that programs in which
+`Object` merely escapes do not change; `Object.prototype` and `Function.prototype` stop by name there.

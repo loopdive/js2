@@ -468,6 +468,7 @@ export function programObjects(
     const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
     present ||= ts.isObjectLiteralExpression(node) || mayOwnPrototype(node) || objectStatic !== undefined;
     if (listsOwnProperties(objectStatic)) realmFamilies.add("array");
+    listsOwnKeys ||= objectStatic === DESCRIPTORS_READ;
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
@@ -513,6 +514,7 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
+  listsOwnKeys ||= staticValues.has(DESCRIPTORS_READ);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
