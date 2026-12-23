@@ -6,13 +6,7 @@
 // Each compile takes seconds, so the sub-checks are batched into few programs. The members' names stay ordinary
 // property names: `"get" in o` and `delete o.get` on a plain object or a descriptor answer as before.
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  preparedOptions,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -65,10 +59,9 @@ out += "|" + t(function () { Map(); }) + t(function () { Set(); }) + t(function 
 );
 
 it(
-  "an iterable that is no realm array stops at the run-time abort instead of a wrong answer",
-  async () => {
-    expect(await abortsAtRunTime(`var s = new Set("ab");`, runnerOptions())).toBeDefined();
-  },
+  "iterates a string's characters",
+  () =>
+    agreesWithNode(`var s = new Set("ab"); var out = "" + s.size + s.has("a") + s.has("ab");`, true, runnerOptions()),
   SLOW,
 );
 
