@@ -8,7 +8,7 @@ import { entryLexicals } from "../src/ir/functions/entry-lexicals.js";
 import { requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -161,6 +161,19 @@ it(
     expect(awaiting.success).toBe(false);
   },
   SLOW,
+);
+
+// Printing goes through closures, and test262's harness holds some: these programs hold none.
+it.each([
+  ["a declaration that reads itself", "function never(n) { let x = x + 1; return x; } var out = 'ok';"],
+  ["a pattern", "function never() { const { a = b, b = 2 } = {}; return a; } var out = 'ok';"],
+  [
+    "a clause",
+    "function f(v) { switch (v) { case 0: let z = 1; return z; case 1: z = 2; return z; } } var out = 'z' + f(0);",
+  ],
+  ["a throw", "function f() { let x = x + 1; return x; } var out = ''; try { f(); } catch (e) { out += e.name; }"],
+])("a checked binding in a program without a closure: %s", (_, program) =>
+  agreesWithNode(program, true, runnerOptions()),
 );
 
 it("the calls before a declaration are found in one pass over the body", () => {

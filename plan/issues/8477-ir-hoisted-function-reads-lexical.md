@@ -94,6 +94,11 @@ After the review of 2026-12-22, on main 7220feebbe merged in:
 - A `switch` on a value that is not a number or string and whose clauses hold a function
   (`switch (typeof 1) { case "number": function q() {} }`) has other bytes: the block is entered after the discriminant.
 
+After the review of 2026-12-23: a program that creates no closure (`function f() { let x = x + 1; return x; }`) was
+refused, because the physical plan asked for a closure root beside each cell. A cell's type does not depend on that
+root, so the check is gone; test262 programs did not show it, their harness holds closures. Left: where a cell's only
+closure is dead code and the program has no realm either, the presentation refuses the program (it was refused before).
+
 Still refused by name, each also without a hoisted function: a class in a function or block (#7842), a write to a
 `const`, `{ let k; }` below a `k` of the same function, and a
 generator whose frame would hold a cell.
