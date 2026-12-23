@@ -519,7 +519,7 @@ describe("#3526 F2-S3 string.eq has ONE emit authority", () => {
   it("refuses to lower an unattached string.eq instead of re-deciding the lane", () => {
     // Honest scope: this pin holds on BOTH trees and is deliberately NOT the
     // non-vacuity signal for the retirement. A hand-built resolver carries no
-    // string runtime, so `WasmGcEmitter` refuses one frame earlier with its own
+    // string runtime, so `NeutralEmitter` refuses one frame earlier with its own
     // "runtime is unavailable" message and the retired fallback is never
     // reached — the alternation below says so rather than hiding it. What this
     // asserts is the weaker but still load-bearing fact that an unattached

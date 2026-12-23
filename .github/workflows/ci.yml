@@ -49,13 +49,19 @@ jobs:
     outputs:
       code: ${{ steps.detect.outputs.code }}
       npm_compat_only: ${{ steps.npm_compat.outputs.only }}
+      root_suite_seeded: ${{ steps.root_suite.outputs.seeded }}
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          # Only HEAD's tree and its first parent feed the artifact classifier.
+          # Equivalence and the issue suites all wait for this job.
+          fetch-depth: 2
       - name: Classify and validate an npm-compat artifact-only change
         id: npm_compat
         run: node scripts/check-npm-compat-promotion.mjs --base HEAD^ --github-output "$GITHUB_OUTPUT"
+      - name: Is the root suite's known-failures baseline seeded? (#8546)
+        id: root_suite
+        run: if [ -f scripts/issue-tests-baseline.json ]; then echo "seeded=true" >> "$GITHUB_OUTPUT"; fi
       - id: detect
         env:
           NPM_COMPAT_ONLY: ${{ steps.npm_compat.outputs.only }}
@@ -870,7 +876,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          # --pinned reads a fixed list from the checked-out tree, without Git.
+          fetch-depth: 1
       - name: Setup Node and pnpm (cached)
         uses: ./.github/actions/setup-node-pnpm
       - run: pnpm install --frozen-lockfile
@@ -903,7 +910,22 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          # On push and dispatch the selector may need origin/main history.
+          # A queue entry normally compares directly with its first parent.
+          fetch-depth: ${{ github.event_name == 'merge_group' && 2 || 0 }}
+      - name: Verify the queue base for issue selection
+        if: github.event_name == 'merge_group'
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          : "${MERGE_GROUP_BASE_SHA:?missing queue base}"
+          if [ "$(git rev-parse --verify HEAD^1)" != "$MERGE_GROUP_BASE_SHA" ]; then
+            # A wider group needs the original three-dot diff. Restore history
+            # rather than changing the comparison or accepting an empty list.
+            git fetch --no-tags --unshallow origin "$GITHUB_SHA"
+            git merge-base "$MERGE_GROUP_BASE_SHA" HEAD >/dev/null
+          fi
       - name: Verify issue-test scheduling controls
         run: node --test scripts/select-changed-issue-tests.test.mjs
       - name: Verify Test262 compiler-path and website IR controls
@@ -912,6 +934,7 @@ jobs:
           scripts/test262-compiler-path.test.mjs
           scripts/website-ir-view-state.test.mjs
           scripts/test262-ir-pages-artifacts.test.mjs
+          scripts/queue-test262-batch.test.mjs
           scripts/test262-ir-site-refresh.test.mjs
           scripts/test262-prepared-frontend-report.test.mjs
           scripts/test262-prepared-trap-verdict.test.mjs
@@ -1050,180 +1073,23 @@ jobs:
           console.log(`Pinned issue tests completed; ${files.length} changed file job(s) completed with advisory assertion policy.`);
           NODE
 
-  # #6783 — the WHOLE root suite as a known-failures ratchet: every
-  # tests/*.test.ts (minus linear/c-abi/simd, which `linear-tests` runs, and
-  # the test262 chunk/shard runners) plus tests/ir/*.test.ts — ~4,400 files
-  # that no required check ran. `scripts/known-failures-gate.mjs` scores each
-  # FILE red or green against scripts/issue-tests-baseline.json (the files
-  # red on main): green → red fails, a baseline file gone green is reported
-  # "newly fixed" and banked post-merge (test262-sharded.yml promote-baseline).
-  #
-  # Sharded exactly like equivalence-shard / equivalence-gate (#6785): each
-  # shard gates its own files and uploads a partial; `issue-tests-gate`
-  # merges the twelve, and a missing, duplicated, cross-commit or incomplete
-  # partial — or a file on disk that reached no report — fails it (#7860). Each shard runs vitest's
-  # default fork count (3 on a 4-vCPU runner) with a crash-safe reporter: a
-  # worker that dies of OOM no longer erases the shard (it did on 4 of 12
-  # shards of issue-tests.yml run 36962288398); the files it was running are
-  # re-run alone and are red only if they die alone too. A status change
-  # against the baseline is confirmed by a serial re-run before it counts.
-  #
-  # TWO-PHASE ROLLOUT. Until the post-merge bank seeds the baseline from a
-  # complete run on main, the gate is in SEED mode: it prints the proposed
-  # red list and exits 0, and the shard step is continue-on-error. The merged
-  # gate fails only a run that cannot be scored, and only on a push to main
-  # (#7860); the jobs are skipped on pull requests and advisory in the queue,
-  # so a not-yet-required job can never make a PR UNSTABLE (which
-  # `auto-enqueue` skips, #3878/#3904) or park it. From the first seeded commit
-  # on, both steps are fatal, and `issue-tests-gate` is ready to be added to the main ruleset
-  # (scripts/enable-branch-protection.sh REQUIRED_AFTER_SEEDING,
-  # docs/ci-policy.md §7). A PR excuses a file it must leave red with
-  # `known-failures-allow:` in its own issue frontmatter — never by editing
-  # the baseline, which main's bank alone writes.
-  issue-tests-shard:
-    # Preserve main's full baseline run even if a quality check fails.
-    # In the queue avoid starting twelve long jobs for an invalid candidate.
+  # #6783 — the whole root suite as a known-failures ratchet, ~8 runner hours a
+  # run (root-suite.yml says what it scores). When it runs (#8546):
+  #   push         one run at a time. A merge that lands meanwhile waits, and the
+  #                newest one replaces it: a later run covers the earlier merges.
+  #   merge_group  only once scripts/issue-tests-baseline.json is seeded. Until
+  #                then the gate is advisory, every group landed before it
+  #                finished, and its twelve jobs only delayed the required ones.
+  root-suite:
     needs: [changes, quality-lane]
     if: |
       !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.code == 'true' &&
-      (github.event_name != 'merge_group' || needs.quality-lane.result == 'success')
-    runs-on: ubuntu-latest
-    # Must exceed KNOWN_FAILURES_STEP_TIMEOUT_MIN plus setup; a job-level timeout cannot read `env`.
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        # (#7860) 12, not 8: the 8 shards' step medians summed to 602+ minutes, so even a perfect split ran each
-        # near the 100-minute step limit and 14 of 15 main runs lost a shard to it.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-    env:
-      # Same toolchain-light engine as the changed-root gate in `quality`.
-      JS2WASM_EVAL_ENGINE: interpreter
-      # (#7860) The shard step's timeout, and the one input of the gate's own deadline (15 minutes earlier).
-      KNOWN_FAILURES_STEP_TIMEOUT_MIN: "100"
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          # HEAD^1 is the change-set's base: allowances are read from the
-          # issue files this change-set touches (scripts/lib/change-scope.mjs).
-          fetch-depth: 2
-      - name: Setup Node and pnpm (cached)
-        uses: ./.github/actions/setup-node-pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Prepare the Test262 harness inputs and bundles root tests read
-        run: |
-          # Same preparation as the changed-root gate in `quality`: some root
-          # files execute pinned test262 inputs, the compiler/runtime bundles,
-          # or the runtime-eval refusal provider (#4234).
-          git submodule update --init --checkout test262
-          git submodule update --init --checkout test262-fyi/data
-          pnpm run build:compiler-bundle
-          pnpm exec esbuild scripts/runtime-bundle-entry.ts --bundle --platform=node --format=esm --outfile=scripts/runtime-bundle.mjs --external:typescript --external:binaryen
-          node scripts/build-runtime-eval-provider.mjs --refusal-only
-      - name: Seed mode or enforce mode
-        id: mode
-        run: |
-          if [ -f scripts/issue-tests-baseline.json ]; then
-            echo "seeded=true" >> "$GITHUB_OUTPUT"
-            echo "Baseline present — enforcing."
-          else
-            echo "seeded=false" >> "$GITHUB_OUTPUT"
-            echo "No scripts/issue-tests-baseline.json yet — seed mode (advisory, #6783)."
-          fi
-      - name: Run and gate root-suite shard ${{ matrix.shard }}/12
-        continue-on-error: ${{ steps.mode.outputs.seeded != 'true' }}
-        # Below the job budget, so a stuck shard fails THIS step — which seed
-        # mode tolerates — instead of timing out the whole job. (#7860) The gate
-        # stops starting vitest at its own deadline, 15 minutes earlier, and
-        # rewrites its partial after every batch, so even a killed step uploads
-        # what ran and the merged gate names what did not.
-        timeout-minutes: ${{ fromJSON(env.KNOWN_FAILURES_STEP_TIMEOUT_MIN) }}
-        env:
-          SHARD: ${{ matrix.shard }}/12
-          PARTIAL_OUT: issue-tests-partial-${{ matrix.shard }}.json
-          KNOWN_FAILURES_FETCH_BASE: "1"
-        run: node scripts/known-failures-gate.mjs --suite issue-tests
-      - name: Upload shard partial for the merged gate (#6783)
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: issue-tests-partial-${{ matrix.shard }}
-          path: issue-tests-partial-${{ matrix.shard }}.json
-          if-no-files-found: ignore
-          overwrite: true
-          retention-days: 1
-
-  issue-tests-gate:
-    needs: [changes, issue-tests-shard]
-    # (#7860) Not in a queue run whose shards were cancelled (its group merged
-    # first): there is nothing to score, and a failure there would park the
-    # PR. On main a cancelled shard (job timeout) still reaches the gate, which
-    # fails on the missing partial.
-    if: always() && needs.changes.outputs.code == 'true' && !(github.event_name == 'merge_group' && (needs.issue-tests-shard.result == 'cancelled' || needs.issue-tests-shard.result == 'skipped'))
-    runs-on: ubuntu-latest
-    steps:
-      # The gate needs only node builtins: its own scripts, the baseline, the
-      # test-file population (to name a file that reached no shard's report)
-      # and the issue files (allowances).
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 2
-          sparse-checkout: |
-            scripts/known-failures-gate.mjs
-            scripts/equivalence-gate.mjs
-            scripts/lib/change-scope.mjs
-            scripts/lib/known-failures-reporter.mjs
-            scripts/issue-tests-baseline.json
-            tests/*.test.ts
-            tests/ir/*.test.ts
-            plan/issues/
-          sparse-checkout-cone-mode: false
-      - name: Seed mode or enforce mode
-        id: mode
-        run: |
-          if [ -f scripts/issue-tests-baseline.json ]; then
-            echo "seeded=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "seeded=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Verify every issue-tests shard passed its baseline gate
-        if: steps.mode.outputs.seeded == 'true'
-        env:
-          SHARD_RESULT: ${{ needs.issue-tests-shard.result }}
-        run: |
-          if [ "$SHARD_RESULT" != "success" ]; then
-            echo "::error::one or more issue-tests shards failed their local baseline gate (matrix result: $SHARD_RESULT)"
-            exit 1
-          fi
-          echo "All issue-tests shards passed their local baseline gates."
-      - uses: actions/download-artifact@v7
-        continue-on-error: true
-        with:
-          pattern: issue-tests-partial-*
-          path: issue-tests-partials
-          merge-multiple: true
-      # (#7860) Seed mode already exits 0 for any red set and fails only a run
-      # that cannot be scored (a lost or incomplete shard partial, a file no
-      # report carries). On a push to main that fails the job, loudly. In the
-      # merge queue the failure would auto-park the PR for a CI coverage gap
-      # that is not the PR's verdict, so there it stays advisory.
-      - name: Gate the merged root suite (#6783)
-        continue-on-error: ${{ github.event_name == 'merge_group' }}
-        env:
-          MERGE_PARTIALS_DIR: issue-tests-partials
-          KNOWN_FAILURES_FETCH_BASE: "1"
-        run: node scripts/known-failures-gate.mjs --suite issue-tests
-      # The post-merge bank (test262-sharded.yml promote-baseline) downloads
-      # this by name for the SHA that landed on main — the merge_group run's
-      # or the push run's, whichever finished.
-      - name: Keep the merged partials for the post-merge bank (#6783)
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: issue-tests-partials-${{ github.sha }}
-          path: issue-tests-partials/
-          if-no-files-found: ignore
-          retention-days: 3
+      (github.event_name != 'merge_group' ||
+      (needs.changes.outputs.root_suite_seeded == 'true' && needs.quality-lane.result == 'success'))
+    concurrency:
+      group: root-suite-${{ github.event_name == 'push' && 'main' || github.run_id }}
+      cancel-in-progress: false
+    uses: ./.github/workflows/root-suite.yml
 
   # #2139 — Execute the linear-backend (linear-memory lowering), C-ABI, and
   # SIMD test suites in CI. These 20 files (tests/linear-*.test.ts,

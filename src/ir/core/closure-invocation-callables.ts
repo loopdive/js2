@@ -24,6 +24,15 @@ export const IR_CLOSURE_EXTRAS_VECTOR = "js.closure.extras-vector";
  */
 export const IR_CLOSURE_PUBLISH_CONSTRUCT = "js.closure.publish-construct";
 export const IR_CLOSURE_TAKE_NEW_TARGET = "js.closure.take-new-target";
+/** (#8731) Whether `symbol` reads state the dispatcher left for the entry of the function it called. */
+export const readsCallFrame = (symbol: string): boolean => CALL_FRAME_READS.has(symbol);
+const CALL_FRAME_READS: ReadonlySet<string> = new Set([
+  IR_CLOSURE_RECEIVER,
+  IR_CLOSURE_ARGUMENTS_LENGTH,
+  IR_CLOSURE_ARGUMENT_EXTRA,
+  IR_CLOSURE_EXTRAS_VECTOR,
+  IR_CLOSURE_TAKE_NEW_TARGET,
+]);
 const PUBLISH_EXTRAS_PREFIX = "js.closure.publish-extras:";
 /**
  * (#7927) A new argument vector of the first `length` of N carriers (`js.closure.vector:N(length, …)`, all N where
@@ -111,7 +120,7 @@ export function closureVectorArity(symbol: string): number | undefined {
   return arity === 0 ? undefined : arity;
 }
 
-function taggedArity(symbol: string, prefix: string): number | undefined {
+export function taggedArity(symbol: string, prefix: string): number | undefined {
   if (!symbol.startsWith(prefix)) return undefined;
   const suffix = symbol.slice(prefix.length);
   const value = Number(suffix);

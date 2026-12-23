@@ -156,7 +156,6 @@ var r = g(1).next();`;
 });
 
 describe("#8038 generator objects on the Prepared path", () => {
-  // A generator body here holds no string: a frame value of type string is the next slice (the issue's gaps).
   it(
     "next, return and throw resume the frame and answer iterator results; the call stays lazy",
     async () =>

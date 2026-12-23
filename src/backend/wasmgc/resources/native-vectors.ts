@@ -105,13 +105,12 @@ export function reserveNativeVectorTypes(
   transaction: PhysicalModuleReservations,
   plan: NativeVectorResourcePlan,
 ): NativeVectorTypeReservations {
-  if (!plan.anchor) fail("missing entry-source anchor");
   equal(
     plan.layouts,
     (["f64", "externref"] as const).filter((element) => plan.layouts.includes(element)),
     "noncanonical vector layout order/population",
   );
-  const key = (role: string): string => `physical:vector:${JSON.stringify(plan.anchor)}:${role}`;
+  const key = (role: string): string => `physical:vector:${role}`;
   const base = plan.layouts.length ? transaction.reserveType(key("base"), createVectorBaseType()) : undefined;
   const layouts = plan.layouts.map((element): NativeVectorReservedLayout => {
     const array = transaction.reserveType(

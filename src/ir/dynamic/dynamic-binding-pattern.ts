@@ -14,26 +14,33 @@ import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
+import type { ScopeBinding } from "../from-ast.js";
+import { emitCopyDataProperties } from "../objects/copy-data-properties.js";
+import { createLiteralObject } from "../objects/literal-descriptors.js";
 import {
   type AssignmentPattern,
   assignmentPatternShape,
   bindingPatternShape,
   type PatternElement,
   type PatternShape,
+  type PatternTarget,
 } from "../bindings/destructuring-pattern-shape.js";
 import { iterateDynamic } from "./dynamic-iteration.js";
 import { dynamicIndexRead } from "./dynamic-member-keys.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
+import { declareDynamicSlot, type SlotContext } from "../functions/closure-captures.js";
 import { lowerDynamicDefault } from "../functions/parameter-entry-bindings.js";
-import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
+import { EVALUATED_KEY_HELPER, PROPERTY_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIfNullish } from "../realm/throw-type-error.js";
 
 const F64 = irVal({ kind: "f64" });
 
-export interface DynamicPatternHost<Leaf> {
-  readonly builder: IrFunctionBuilder;
+export interface DynamicPatternHost<Leaf> extends SlotContext {
+  /** The names in scope, and the kind of the function whose body the pattern runs in ({@link boundPastIteration}). */
+  readonly scope: Map<string, ScopeBinding>;
+  readonly funcKind: "regular" | "generator" | "async";
   /** A default or a computed key, as a dynamic value. */
   lowerDynamic(expression: ts.Expression): IrValueId;
   /**
@@ -41,7 +48,6 @@ export interface DynamicPatternHost<Leaf> {
    * key; a binding's is empty); the answer stores the value there, as its declaration binds or as PutValue writes.
    */
   reference(leaf: Leaf): (value: IrValueId) => void;
-  readonly funcName: string;
   /** (#8109) An array pattern iterates by the protocol (`iteratesByProtocol`), else as a realm array. */
   readonly iteratesByProtocol: boolean;
 }
@@ -83,17 +89,20 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
   const { builder } = walk.host;
   const shape = walk.shape(pattern);
   if (shape.kind === "object") {
-    if (shape.rest) refuseObjectRest(walk.host);
     // §14.3.3.1: RequireObjectCoercible before the first property is read, also for an empty pattern.
     emitThrowTypeErrorIfNullish(builder, source, "Cannot destructure 'null' or 'undefined'", REALM_TYPE_ERROR);
-    for (const property of shape.properties) {
+    const keys = shape.properties.map((property) => {
       const key = propertyKey(property.key, walk.host);
       lowerTarget(property, () => builder.emitDynMemberGet(source, key), walk);
-    }
+      return key;
+    });
+    lowerRest(shape.rest, () => objectRest(source, keys, walk.host), walk);
     return;
   }
   if (walk.host.iteratesByProtocol) {
-    iterateDynamic(builder, source, (iteration) => lowerArrayElements(shape, iteration, walk));
+    boundPastIteration(walk.host, (bindsNames) =>
+      iterateDynamic(builder, source, (iteration) => bindsNames(() => lowerArrayElements(shape, iteration, walk))),
+    );
     return;
   }
   const array = builder.emitCall(irRuntimeFuncRef(IR_DYN_FOR_OF_ARRAY), [source], irDynamic())!;
@@ -107,6 +116,36 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
     },
     walk,
   );
+}
+
+/**
+ * (#8671) Run `iterate`, whose `bindsNames` step binds names, so that in a generator body their values dominate what
+ * follows. They bind inside the iteration's `try`, whose `finally` joins the ways out of it, in the body's state graph
+ * also those that never bound them. A slot crosses that join, and after it the name is a local again, the slot's read.
+ * A name with a slot of its own (a reassigned `let`) needs none.
+ */
+function boundPastIteration(
+  host: DynamicPatternHost<unknown>,
+  iterate: (bindsNames: (bind: () => void) => void) => void,
+): void {
+  if (host.funcKind !== "generator") {
+    iterate((bind) => bind());
+    return;
+  }
+  const { builder, scope } = host;
+  const crossing: { name: string; binding: Extract<ScopeBinding, { kind: "local" }>; slotIndex: number }[] = [];
+  iterate((bind) => {
+    const outer = new Map(scope);
+    bind();
+    for (const [name, binding] of scope) {
+      if (binding === outer.get(name) || binding.kind !== "local") continue;
+      const { slotIndex } = declareDynamicSlot(name, undefined, host);
+      builder.emitSlotWrite(slotIndex, binding.value);
+      crossing.push({ name, binding, slotIndex });
+    }
+  });
+  for (const { name, binding, slotIndex } of crossing)
+    scope.set(name, { ...binding, value: builder.emitSlotReadAs(slotIndex, binding.type) });
 }
 
 /** Store the elements of an array pattern from `steps`, in pattern order: an elision steps, a rest takes the rest. */
@@ -135,9 +174,7 @@ function lowerArrayElements<Pattern, Leaf>(
       walk,
     );
   });
-  const { rest } = shape;
-  if (rest)
-    lowerTarget({ target: rest, initializer: undefined }, () => arrayRest(steps, shape.elements.length, builder), walk);
+  lowerRest(shape.rest, () => arrayRest(steps, shape.elements.length, builder), walk);
 }
 
 /**
@@ -169,6 +206,15 @@ function arrayRest(steps: IterationSteps, from: number, builder: IrFunctionBuild
   return rest.array;
 }
 
+/** A pattern's rest element, where it has one: its target stores what `read` collects. */
+function lowerRest<Pattern, Leaf>(
+  rest: PatternTarget<Pattern, Leaf> | undefined,
+  read: () => IrValueId,
+  walk: PatternWalk<Pattern, Leaf>,
+): void {
+  if (rest) lowerTarget({ target: rest, initializer: undefined }, read, walk);
+}
+
 /**
  * One element, in the order §13.15.5.5 runs an AssignmentElement and §14.3.3.3 a BindingElement: the leaf's reference,
  * then the value `read` yields, its default where it is undefined, then the store or the nested pattern.
@@ -187,9 +233,22 @@ function lowerTarget<Pattern, Leaf>(
   store(initializer ? lowerDynamicDefault(walk.host.builder, raw, () => walk.host.lowerDynamic(initializer)) : raw);
 }
 
-/** The property an object-pattern element reads: its literal name, or its computed key's value. */
+/**
+ * The key an object-pattern element reads: its literal name, or its computed key as evaluated (§13.2.5.5
+ * ComputedPropertyName runs ToPropertyKey there, before the element's target: `EVALUATED_KEY_HELPER`).
+ */
 function propertyKey(name: ts.PropertyName, host: DynamicPatternHost<unknown>): IrValueId {
-  if (ts.isComputedPropertyName(name)) return host.lowerDynamic(name.expression);
+  if (ts.isComputedPropertyName(name)) {
+    const value = host.lowerDynamic(name.expression);
+    const type = host.builder.typeOf(value);
+    // A value its type proves a primitive (a literal) has no conversion to run, and stays a constant to its reader.
+    const primitive =
+      type.kind === "dynamic" &&
+      type.tag !== undefined &&
+      type.tag !== JS_TAG_IDS.Object &&
+      type.tag !== JS_TAG_IDS.Function;
+    return primitive ? value : host.builder.emitCall(irRuntimeFuncRef(EVALUATED_KEY_HELPER), [value], irDynamic())!;
+  }
   if (!ts.isIdentifier(name) && !ts.isStringLiteral(name) && !ts.isNumericLiteral(name))
     demoteToLegacy(
       "destructuring-param-complex",
@@ -199,10 +258,18 @@ function propertyKey(name: ts.PropertyName, host: DynamicPatternHost<unknown>): 
   return host.builder.emitBox(host.builder.emitStringConst(text), irDynamic(JS_TAG_IDS.String));
 }
 
-/** An object rest element (ES2018 CopyDataProperties without the keys read before it): not lowered yet. */
-function refuseObjectRest(host: DynamicPatternHost<unknown>): never {
-  return demoteToLegacy(
-    "destructuring-param-complex",
-    `ir/from-ast: object rest element in a dynamic destructuring pattern (${host.funcName})`,
-  );
+/**
+ * A rest element (§14.3.3.2 RestBindingInitialization, §13.15.5.4): a new ordinary object of the source's own
+ * enumerable properties, without those the pattern read before it (`keys`).
+ */
+function objectRest(
+  source: IrValueId,
+  keys: readonly IrValueId[],
+  { builder }: DynamicPatternHost<unknown>,
+): IrValueId {
+  const rest = createLiteralObject(builder);
+  // The source's own keys are strings and Symbols, so each key read is compared as its property key.
+  const excluded = keys.map((key) => builder.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [key], irDynamic())!);
+  emitCopyDataProperties(builder, rest, source, excluded);
+  return builder.emitBox(rest, irDynamic());
 }

@@ -3,7 +3,7 @@
 // #7688 — `new` on a callee that is not a name, and a script `var` named like a lib global, through the strict
 // Prepared entry. Each accepted program runs twice against node: its answer returns, a wrong one throws.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortBodies, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -51,14 +51,15 @@ describe("#7688 — a script var named like a lib global (`Node`)", () => {
     SLOW,
   );
 
-  // Left by name: a declaration's home is a function value, and the checker reports the name as a duplicate.
+  // (#8467) The checker sees no DOM library, so the name is the program's declaration alone.
   it(
-    "still aborts a closure that constructs a function declaration of that name",
-    async () => {
-      expect(
-        await abortBodies("function Node(){ this.a = 1; } var f = function(){ return new Node(); }; var o = f();"),
-      ).toEqual(['<module-init>__closure_0: ir/from-ast: unknown class "Node" in <module-init>__closure_0']);
-    },
+    "constructs a function declaration of that name from a closure",
+    () =>
+      agreesWithNode(
+        "function Node(){ this.a = 1; } var f = function(){ return new Node(); }; var o = f(); var out = String(o.a) + (o instanceof Node);",
+        true,
+        runnerOptions(),
+      ),
     SLOW,
   );
 });

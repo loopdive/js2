@@ -76,20 +76,14 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
           `ir/lower: fnctor.get backend ${emitter.backend} has no representation contract (${func.name})`,
         );
       }
-      // struct.get follows the validated nominal layout/field handle and
-      // WasmGC backend checks above.
-      // pushraw-ok(#3521): validated fnctor struct field read
       const field = lowering.field(instr.fieldName);
-      emitter.pushRaw(out, {
-        op: "struct.get",
-        typeIdx: lowering.structTypeIdx,
-        fieldIdx: field.fieldIdx,
-      });
+      // pushraw-ok(#3521): validated fnctor struct field read
+      emitter.pushRaw(out, { op: "record.get", type: lowering.structTypeIdx, field: field.fieldIdx });
       if (field.refinement === "nullable-native-string") {
         if (field.logicalType.kind !== "string" || field.physicalType.kind !== "ref_null") {
           throw new Error(`ir/lower: fnctor.get ${instr.fieldName} has an invalid field refinement (${func.name})`);
         }
-        emitter.pushRaw(out, { op: "ref.as_non_null" }); // pushraw-ok(#3521): exact nullable native-string field refinement
+        emitter.pushRaw(out, { op: "object.non_null" }); // pushraw-ok(#3521): exact nullable native-string field refinement
       }
       return;
     }
@@ -162,11 +156,7 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
         throw new Error(`ir/lower: resolver cannot lower class ${recvT.shape.className} (${func.name})`);
       }
       emitValue(instr.value, out);
-      emitter.pushRaw(out, {
-        op: "struct.get",
-        typeIdx: cl.structTypeIdx,
-        fieldIdx: cl.fieldIdx(instr.fieldName),
-      });
+      emitter.emitFieldGet(cl, instr.fieldName, out);
       return;
     }
     case "class.set": {
@@ -180,11 +170,7 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
       }
       emitValue(instr.value, out);
       emitValue(instr.newValue, out);
-      emitter.pushRaw(out, {
-        op: "struct.set",
-        typeIdx: cl.structTypeIdx,
-        fieldIdx: cl.fieldIdx(instr.fieldName),
-      });
+      emitter.emitFieldSet(cl, instr.fieldName, out);
       return;
     }
     case "class.call": {
@@ -267,11 +253,7 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
         emitter.pushRaw(out, { op: "i32.const", value: 0 });
         return;
       }
-      emitter.pushRaw(out, {
-        op: "struct.get",
-        typeIdx: recvCl.structTypeIdx,
-        fieldIdx: recvCl.fieldIdx("__tag"),
-      });
+      emitter.emitFieldGet(recvCl, "__tag", out);
       if (tags.length === 1) {
         emitter.pushRaw(out, { op: "i32.const", value: tags[0]! });
         emitter.pushRaw(out, { op: "i32.eq" });

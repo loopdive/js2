@@ -35,7 +35,7 @@ const metadata = (
 function requirements(
   requests: NativeClosureRequirements["requests"] = [signature("settle"), metadata("settle-meta", "settle")],
 ): NativeClosureRequirements {
-  return { key: "module:closures", startingClosureCounter: 7, requests, referenceTypes: [] };
+  return { startingClosureCounter: 7, requests, referenceTypes: [] };
 }
 function reserve(input = requirements()) {
   const module = createEmptyModule(),
@@ -67,8 +67,8 @@ describe("fresh closure coordinate batch authentication", () => {
         ...pack.metadata.map((row) => row.binding.type),
       ]),
     ];
-    expect(expected).toHaveLength(4);
-    expect(pack.signatures[0]!.binding.type).toBe(pack.root);
+    expect(expected).toHaveLength(5);
+    expect(pack.signatures[0]!.binding.type.object).toMatchObject({ superTypeIdx: pack.root.typeIndex });
     expect(pack.signatures[0]!.binding.type).toBe(pack.signatures[1]!.binding.type);
     tx.freezeReservations();
     const batch = tx.physicalIndices.bind(tx);
@@ -100,7 +100,7 @@ describe("fresh closure coordinate batch authentication", () => {
   });
 
   it.each(["body", "locals", "type", "population"] as const)(
-    "reaudits unrelated %s mutation after a successful closure batch",
+    "refuses an unrelated %s mutation after a successful closure batch when the phase closes",
     (change) => {
       const r = reserve();
       const type = r.tx.reserveType("unrelated-type", { kind: "struct", name: "unrelated", fields: [] });
@@ -112,7 +112,8 @@ describe("fresh closure coordinate batch authentication", () => {
       else if (change === "locals") fn.object.locals = [];
       else if (change === "type") Object.assign(type.object, { name: "changed" });
       else r.module.functions.push({ ...fn.object });
-      expect(() => requireNativeClosureReservations(r.tx, r.pack)).toThrow(/altered|population/);
+      // The layout audit runs at phase boundaries, not per query (#7354 Perf4).
+      expect(() => r.tx.seal()).toThrow(/altered|population/);
       expect(r.tx.state).toBe("failed");
     },
   );
@@ -139,7 +140,8 @@ describe("reentrant closure coordinate audit", () => {
         return "reentrant";
       },
     });
-    expect(() => requireNativeClosureReservations(r.tx, r.pack)).toThrow(/failed|phase/);
+    // The layout audit, which reads the descriptor, runs at phase boundaries, not per query (#7354 Perf4).
+    expect(() => r.tx.seal()).toThrow(/failed|phase/);
     expect(calls).toBeGreaterThan(0);
     expect(r.tx.state).toBe("failed");
   });

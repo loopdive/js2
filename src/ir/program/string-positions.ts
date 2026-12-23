@@ -38,7 +38,9 @@ export function positions(fresh: () => IrValueId, body: IrInstr[]) {
     emit((result) => ({ kind: "select", condition, whenTrue, whenFalse, result, resultType: I32 }));
   const constant = (value: number) =>
     emit((result) => ({ kind: "const", value: { kind: "i32", value }, result, resultType: I32 }));
-  const [add, sub] = [binary("i32.add", I32), binary("i32.sub", I32)];
+  const [add, sub, times] = [binary("i32.add", I32), binary("i32.sub", I32), binary("i32.mul", I32)];
+  /** Whether both conditions hold. */
+  const both = binary("i32.and", BOOLEAN);
   const below = binary("i32.lt_s", BOOLEAN);
   /** ToIntegerOrInfinity of the Number `number`. */
   const integer = unary("i32.trunc_sat_f64_s", I32);
@@ -53,6 +55,8 @@ export function positions(fresh: () => IrValueId, body: IrInstr[]) {
     select,
     add,
     sub,
+    times,
+    both,
     below,
     min,
     max,
@@ -62,10 +66,7 @@ export function positions(fresh: () => IrValueId, body: IrInstr[]) {
     isNaN: (number: IrValueId) => binary("f64.ne", BOOLEAN)(number, number),
     /** Whether the Number `number`, whose ToIntegerOrInfinity is `at`, is an index below `length` (−0 is 0). */
     isIndex: (number: IrValueId, at: IrValueId, length: IrValueId) =>
-      binary("i32.and", BOOLEAN)(
-        binary("f64.eq", BOOLEAN)(asNumber(at), number),
-        binary("i32.lt_u", BOOLEAN)(at, length),
-      ),
+      both(binary("f64.eq", BOOLEAN)(asNumber(at), number), binary("i32.lt_u", BOOLEAN)(at, length)),
     /** §22.1.3.22 step 4: `n` from the end where it is negative, clamped to `[0, length]`. */
     relative: (n: IrValueId, length: IrValueId) =>
       select(below(n, constant(0)), max(add(length, n), constant(0)), min(n, length)),
