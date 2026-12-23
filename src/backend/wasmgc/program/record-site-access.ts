@@ -5,7 +5,8 @@
  * Every other receiver takes the original call, with the original operands.
  */
 import { ifEmpty, localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -27,9 +28,9 @@ import {
   type SiteTypes,
 } from "./record-site-cache.js";
 
-type Children = (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr;
-type Local = Extract<Instr, { op: "local.get" }>;
-type Global = Extract<Instr, { op: "global.get" }>;
+type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
+type Local = Extract<NeutralInstr, { op: "local.get" }>;
+type Global = Extract<NeutralInstr, { op: "global.get" }>;
 
 interface Accessors {
   readonly get: number;
@@ -59,7 +60,10 @@ function predictSlots(layouts: readonly (readonly number[])[]) {
       .map(([slot]) => slot);
 }
 
-function installCache(d: RecordLayout, module: Pick<PhysicalModuleStorage, "types" | "functions">): SiteTypes {
+function installCache(
+  d: RecordLayout,
+  module: Pick<PhysicalModuleStorage<NeutralInstr>, "types" | "functions">,
+): SiteTypes {
   const first = indexPhysicalTypes(module.types).entries.length;
   const fill = module.functions.length;
   const types: SiteTypes = { site: first, fill, fillOwner: fill + 1, chain: fill + 2, slot: fill + 3, value: fill + 4 };
@@ -80,7 +84,7 @@ function installCache(d: RecordLayout, module: Pick<PhysicalModuleStorage, "type
   return types;
 }
 
-export function specializeRecordSites<M extends PhysicalModuleStorage>(
+export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   d: RecordLayout,
   targets: Accessors,
@@ -90,34 +94,34 @@ export function specializeRecordSites<M extends PhysicalModuleStorage>(
   const signatures = indexPhysicalTypes(mod.types).entries;
   const functions = [...mod.functions],
     types = [...mod.types],
-    globals: GlobalDef[] = [...mod.globals];
+    globals: GlobalDef<NeutralInstr>[] = [...mod.globals];
   const cache = installCache(d, { types, functions });
   const slotsOf = predictSlots(layouts);
 
   const isRead = (index: number) => index === targets.get || index === targets.fused;
 
-  function shapeOf(base: Local, other: number, at: SiteLocals): Instr[] {
+  function shapeOf(base: Local, other: number, at: SiteLocals): NeutralInstr[] {
     return [
       base,
-      { op: "ref.test", typeIdx: d.record },
+      { op: "object.is", type: d.record },
       { op: "i32.eqz" },
       { op: "br_if", depth: other },
       base,
-      { op: "ref.cast", typeIdx: d.record },
+      { op: "object.as", type: d.record },
       tee(at.owner),
       field(d.record, d.offset),
       { op: "local.set", index: at.shape },
     ];
   }
-  const literal = (key: Global): Instr[] => [key, { op: "ref.cast", typeIdx: d.hashedString }];
-  const holds = (key: Global, slot: number, at: SiteLocals): Instr[] => [
+  const literal = (key: Global): NeutralInstr[] => [key, { op: "object.as", type: d.hashedString }];
+  const holds = (key: Global, slot: number, at: SiteLocals): NeutralInstr[] => [
     get(at.shape),
     shapeKey(d, slot),
     ...literal(key),
-    { op: "ref.eq" },
+    { op: "object.same" },
   ];
 
-  function read(base: Local, key: Global, original: Instr[], owned: boolean, at: SiteLocals): Instr {
+  function read(base: Local, key: Global, original: NeutralInstr[], owned: boolean, at: SiteLocals): NeutralInstr {
     const index = globals.length;
     globals.push({
       name: "propertySite" + index,
@@ -125,20 +129,20 @@ export function specializeRecordSites<M extends PhysicalModuleStorage>(
       mutable: false,
       init: emptySite(d, cache.site),
     });
-    const fill = (funcIdx: number, found: number): Instr[] => [
+    const fill = (funcIdx: number, found: number): NeutralInstr[] => [
       base,
       ...literal(key),
       { op: "global.get", index },
       { op: "call", funcIdx },
       ifEmpty([base, { op: "global.get", index }, { op: "call", funcIdx: cache.value }, { op: "br", depth: found }]),
     ];
-    const hit: Instr = {
+    const hit: NeutralInstr = {
       op: "block",
       blockType: empty,
       body: [
         ...(owned ? readOwnerSite(d, cache, index, base.index, at) : []),
         ...shapeOf(base, 1, at),
-        ...slotsOf(key.index).flatMap((slot): Instr[] => [
+        ...slotsOf(key.index).flatMap((slot): NeutralInstr[] => [
           ...holds(key, slot, at),
           ifEmpty([...loadValue(d, at.owner, slot), { op: "br", depth: 3 }]),
         ]),
@@ -158,7 +162,7 @@ export function specializeRecordSites<M extends PhysicalModuleStorage>(
   }
 
   // A key of the shape is a writable data property: every other attribute turns the record into an ordinary object.
-  function write(base: Local, key: Global, value: Local, original: Instr[], at: SiteLocals): Instr {
+  function write(base: Local, key: Global, value: Local, original: NeutralInstr[], at: SiteLocals): NeutralInstr {
     return {
       op: "block",
       blockType: { kind: "val", type: i32 },
@@ -168,7 +172,7 @@ export function specializeRecordSites<M extends PhysicalModuleStorage>(
           blockType: empty,
           body: [
             ...shapeOf(base, 0, at),
-            ...slotsOf(key.index).flatMap((slot): Instr[] => [
+            ...slotsOf(key.index).flatMap((slot): NeutralInstr[] => [
               ...holds(key, slot, at),
               ifEmpty([
                 ...storeValue(d, at.owner, slot, value.index, "replace"),
@@ -183,7 +187,7 @@ export function specializeRecordSites<M extends PhysicalModuleStorage>(
     };
   }
 
-  function specialize(fn: WasmFunction, params: number): WasmFunction {
+  function specialize(fn: WasmFunction<NeutralInstr>, params: number): WasmFunction<NeutralInstr> {
     const locals = [...fn.locals];
     let at: SiteLocals | undefined;
     const allocate = () => {
@@ -200,7 +204,7 @@ export function specializeRecordSites<M extends PhysicalModuleStorage>(
     let held: ReturnType<typeof globalLocals> | undefined;
     const globalsOf = () => (held ??= globalLocals(fn, (call) => isRead(physicalFunctionIndex(mod, call.funcIdx))));
     // The operands of a site are the last instructions emitted, each a plain push. The first may also save its value.
-    function access(out: Instr[], op: Instr, ops: Instr[], i: number): Instr | undefined {
+    function access(out: NeutralInstr[], op: NeutralInstr, ops: NeutralInstr[], i: number): NeutralInstr | undefined {
       if (op.op !== "call") return;
       const target = physicalFunctionIndex(mod, op.funcIdx);
       const count = target === targets.set ? 4 : isRead(target) ? 3 : 0;
@@ -220,7 +224,7 @@ export function specializeRecordSites<M extends PhysicalModuleStorage>(
       )
         return;
       const original = [base, ...operands.slice(1), op];
-      const save: Instr[] = first.op === "local.tee" ? [{ op: "local.set", index: first.index }] : [];
+      const save: NeutralInstr[] = first.op === "local.tee" ? [{ op: "local.set", index: first.index }] : [];
       if (count === 4) {
         if (value?.op !== "local.get" || !slotsOf(key.index).length) return;
         out.length -= count;
@@ -231,11 +235,11 @@ export function specializeRecordSites<M extends PhysicalModuleStorage>(
       out.push(...save);
       return read(base, key, original, globalsOf().variable(base.index), (at ??= allocate()));
     }
-    const memo = new WeakMap<Instr[], Instr[]>();
-    function rewrite(ops: Instr[]): Instr[] {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
       const known = memo.get(ops);
       if (known) return known;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       memo.set(ops, out);
       for (const [i, op] of ops.entries()) out.push(access(out, op, ops, i) ?? children(op, rewrite));
       return out;

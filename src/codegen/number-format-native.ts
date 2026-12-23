@@ -59,6 +59,7 @@ import {
   numberToStringIntegerBeforeScratch,
 } from "../runtime/wasmgc/values/number-format-bodies.js";
 import type { NumberFormatStringTypes } from "../runtime/wasmgc/values/number-format-radix-bodies.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 function numberFormatTypes(ctx: CodegenContext): NumberFormatStringTypes {
   return {
@@ -103,7 +104,7 @@ function emitFinalize(ctx: CodegenContext): number {
     name: "__num_fmt_finalize",
     typeIdx,
     locals: built.locals,
-    body: built.body,
+    body: neutralToGc(built.body),
     exported: false,
   };
   pushDefinedFunc(ctx, funcIdx, fn);
@@ -196,9 +197,9 @@ export function ensureIrNativeNumberToString(ctx: CodegenContext, fuseCarrier = 
     name: IR_NATIVE_NUMBER_TO_STRING_FN,
     typeIdx: sigIdx,
     locals: [],
-    body,
+    body: neutralToGc(body),
     exported: false,
-  } as WasmFunction);
+  });
   ctx.funcMap.set(IR_NATIVE_NUMBER_TO_STRING_FN, funcIdx);
   return funcIdx;
 }
@@ -357,7 +358,7 @@ function emitToString(
     name: "number_toString",
     typeIdx,
     locals: built.locals,
-    body: built.body,
+    body: neutralToGc(built.body),
     exported: false,
   });
 }
@@ -396,7 +397,7 @@ function emitToFixed(
     name: "number_toFixed",
     typeIdx,
     locals: built.locals,
-    body: built.body,
+    body: neutralToGc(built.body),
     exported: false,
   });
 }
@@ -432,7 +433,7 @@ function emitToExponential(
     name: "number_toExponential",
     typeIdx,
     locals: built.locals,
-    body: built.body,
+    body: neutralToGc(built.body),
     exported: false,
   });
 }
@@ -474,7 +475,7 @@ function emitToPrecision(
     name: "number_toPrecision",
     typeIdx,
     locals: built.locals,
-    body: built.body,
+    body: neutralToGc(built.body),
     exported: false,
   });
 }

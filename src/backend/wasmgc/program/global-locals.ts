@@ -1,18 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 
 interface Place {
-  readonly ops: Instr[];
+  readonly ops: NeutralInstr[];
   readonly i: number;
 }
 
 /** What the locals of a function hold of the module's globals. `isRead` names the calls that read a property. */
-export function globalLocals(fn: WasmFunction, isRead: (call: Extract<Instr, { op: "call" }>) => boolean) {
+export function globalLocals(
+  fn: WasmFunction<NeutralInstr>,
+  isRead: (call: Extract<NeutralInstr, { op: "call" }>) => boolean,
+) {
   const writes = new Map<number, Place[]>();
-  const parents = new Map<Instr[], Place[]>();
-  function scan(ops: Instr[]): void {
+  const parents = new Map<NeutralInstr[], Place[]>();
+  function scan(ops: NeutralInstr[]): void {
     for (const [i, op] of ops.entries()) {
       if (op.op === "local.set" || op.op === "local.tee") {
         const places = writes.get(op.index);
@@ -50,7 +53,7 @@ export function globalLocals(fn: WasmFunction, isRead: (call: Extract<Instr, { o
     }
     return answer;
   }
-  function holdsVariable(ops: Instr[], i: number, reads: number): boolean {
+  function holdsVariable(ops: NeutralInstr[], i: number, reads: number): boolean {
     const op = ops[i];
     if (op?.op === "global.get") return true;
     if (op?.op === "local.get") return isVariable(op.index, reads);
@@ -68,7 +71,7 @@ export function globalLocals(fn: WasmFunction, isRead: (call: Extract<Instr, { o
 
   return {
     /** The one global whose value `local` holds at this place. */
-    constant(ops: Instr[], i: number, local: number): Extract<Instr, { op: "global.get" }> | undefined {
+    constant(ops: NeutralInstr[], i: number, local: number): Extract<NeutralInstr, { op: "global.get" }> | undefined {
       const [write, second] = writes.get(local) ?? [];
       if (!write || second || !follows(write, { ops, i })) return;
       const value = write.ops[write.i - 1];

@@ -9,7 +9,7 @@
  */
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -26,12 +26,17 @@ interface ReadSlots {
   readonly receiverLayout?: { readonly receiver: number; readonly recordsOnly?: boolean };
 }
 
-const isGet = (op: Instr | undefined, index: number) => op?.op === "local.get" && op.index === index;
+const isGet = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
 const PROLOGUE = 6;
 
 /** The shared function that converts every receiver but an ordinary object, if `fn` opens with both steps. */
-function converter(mod: PhysicalModuleStorage, slots: ReceiverFunctions, fn: WasmFunction): number | undefined {
-  const target = (op: Instr | undefined) => (op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined);
+function converter(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: ReceiverFunctions,
+  fn: WasmFunction<NeutralInstr>,
+): number | undefined {
+  const target = (op: NeutralInstr | undefined) =>
+    op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
   const [arg, normalize, raw, tested, test, branch] = fn.body;
   if (
     arg?.op !== "local.get" ||
@@ -57,7 +62,7 @@ function converter(mod: PhysicalModuleStorage, slots: ReceiverFunctions, fn: Was
   return uses === (temporary === undefined ? 4 : 6) ? helper : undefined;
 }
 
-export function foldSloppyReceivers<M extends PhysicalModuleStorage>(
+export function foldSloppyReceivers<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   reads: ReadSlots | undefined,
 ): { module: M; sloppyReceiver?: number } {
@@ -69,7 +74,7 @@ export function foldSloppyReceivers<M extends PhysicalModuleStorage>(
     const helper = converter(mod, slots, fn);
     if (helper === undefined || (shared !== undefined && helper !== shared)) return fn;
     shared = helper;
-    const bind: Instr = { op: "call", funcIdx: sloppyReceiver };
+    const bind: NeutralInstr = { op: "call", funcIdx: sloppyReceiver };
     return { ...fn, body: [fn.body[0]!, bind, ...fn.body.slice(PROLOGUE)] };
   });
   if (shared === undefined) return { module: mod };

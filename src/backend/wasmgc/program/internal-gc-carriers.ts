@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -14,10 +15,10 @@ import { replaceTailFrames } from "./tail-frames.js";
 import { outlineFailureArms } from "./cold-branches.js";
 
 /** `WasmModule.javaScriptExports`, for the storage the projection works on. */
-type JavaScriptReadModule = PhysicalModuleStorage & { readonly javaScriptExports?: ReadonlySet<string> };
+type JavaScriptReadModule = PhysicalModuleStorage<NeutralInstr> & { readonly javaScriptExports?: ReadonlySet<string> };
 
 /**
- * Complete the backend-only projection before the compiler encodes its standalone module. (#8731) It is the one switch
+ * The passes over a whole program, before its backend decides how objects are stored. (#8731) It is the one switch
  * of proper tail calls: the WASI target does not come here, until its engines are tested with them.
  */
 export function finalizeInternalGcProgram<
@@ -89,14 +90,14 @@ export function internalGcCarriers<M extends JavaScriptReadModule>(mod: M): M {
   };
   const types = mod.types.map(definition);
   if (!eligible) return mod;
-  const memo = new WeakMap<Instr[], Instr[]>();
-  function body(ops: Instr[]): Instr[] {
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  function body(ops: NeutralInstr[]): NeutralInstr[] {
     const cached = memo.get(ops);
     if (cached) return cached;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     memo.set(ops, out);
     for (let op of ops) {
-      if (op.op === "extern.convert_any" || op.op === "any.convert_extern") {
+      if (op.op === "value.from_object" || op.op === "value.to_object") {
         conversions++;
         continue;
       }
@@ -111,31 +112,12 @@ export function internalGcCarriers<M extends JavaScriptReadModule>(mod: M): M {
         case "if":
           op = { ...op, then: body(op.then), ...(op.else && { else: body(op.else) }) };
           break;
-        case "try":
-          op = {
-            ...op,
-            body: body(op.body),
-            catches: op.catches.map((c) => ({ ...c, body: body(c.body) })),
-            ...(op.catchAll && { catchAll: body(op.catchAll) }),
-          };
+        case "function.value":
+          addr(op.function);
           break;
-        case "ref.func":
-          addr(op.funcIdx);
-          break;
-        case "ref.null.extern":
-          // eqref is a subtype of anyref and has the same null value; the model has a
-          // dedicated ref.null.eq instruction with both binary and text encodings.
-          op = { op: "ref.null.eq", sourcePos: op.sourcePos };
-          break;
-        case "ref.null":
-          if (op.typeIdx === -17) op = { op: "ref.null.eq", sourcePos: op.sourcePos };
-          else if (op.typeIdx === -14) op = { ...op, typeIdx: -15 };
-          break;
-        case "ref.cast":
-        case "ref.cast_null":
-        case "ref.test":
-          // Signed Wasm abstract heap codes: extern -> any, noextern -> none.
-          if (op.typeIdx === -17 || op.typeIdx === -14) op = { ...op, typeIdx: op.typeIdx - 1 };
+        case "value.null":
+          // eqref is a subtype of anyref and has the same null value.
+          op = { op: "object.null", type: COMPARABLE_OBJECT };
           break;
       }
       out.push(op);

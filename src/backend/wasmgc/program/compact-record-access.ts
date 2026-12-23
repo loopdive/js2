@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   i32Const as n,
@@ -14,7 +15,7 @@ import { guardRecordPrototypes } from "../../../runtime/wasmgc/values/fresh-ordi
 import { proveHashedOwnAbsence } from "../../../runtime/wasmgc/values/hashed-own-absence.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { FRESH_RECORD_VALUES, type FreshRecordInitializer } from "../../../shared/contracts/ordinary-record-layout.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { LOOKUP_ONLY_ORDINAL } from "./compact-record-shapes.js";
 import {
@@ -30,9 +31,9 @@ import {
   storeValue,
 } from "./compact-record-storage.js";
 
-const test = (typeIdx: number): Instr => ({ op: "ref.test", typeIdx });
-const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
-const brIf = (depth: number): Instr => ({ op: "br_if", depth });
+const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
+const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
+const brIf = (depth: number): PlainInstr => ({ op: "br_if", depth });
 const miss = brIf(0),
   eqz = { op: "i32.eqz" } as const,
   ret = { op: "return" } as const;
@@ -64,10 +65,10 @@ function parentGuard(
   keys: readonly RecordKey[],
   object: number,
   at: ReturnType<typeof parentLocals>["at"],
-): Instr[] {
+): NeutralInstr[] {
   const types = { entryTypeIdx: d.propEntry, mapTypeIdx: d.propMap, hashedStringType: d.hashedString };
-  const block = (body: Instr[]): Instr => ({ op: "block", blockType: { kind: "empty" }, body });
-  const checkAt = (index: number, fullLookup: Instr[]): Instr[] => {
+  const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
+  const checkAt = (index: number, fullLookup: NeutralInstr[]): NeutralInstr[] => {
     const hash = keys[index]!.keyHash;
     return [
       get(hash),
@@ -85,7 +86,7 @@ function parentGuard(
 
 /** Recheck the live chain before each append or negative read. The grouped initializer
  * shares the same walk and checks all its keys before the first store. */
-export function absentOnParents(d: RecordLayout, typeIdx: number): WasmFunction {
+export function absentOnParents(d: RecordLayout, typeIdx: number): WasmFunction<NeutralInstr> {
   const { at, locals } = parentLocals(d, 3);
   return {
     name: "__record_absent_on_parents",
@@ -96,7 +97,7 @@ export function absentOnParents(d: RecordLayout, typeIdx: number): WasmFunction 
   };
 }
 
-function publish(d: RecordLayout, owner: number, length: number): Instr[] {
+function publish(d: RecordLayout, owner: number, length: number): NeutralInstr[] {
   return [
     get(owner),
     n(length),
@@ -113,12 +114,12 @@ function publish(d: RecordLayout, owner: number, length: number): Instr[] {
 // initializer resumes with its already evaluated operands.
 function advance(
   d: RecordLayout,
-  parent: Instr[],
+  parent: NeutralInstr[],
   { key, keyHash }: RecordKey,
-  ordinal: Instr,
+  ordinal: NeutralInstr,
   pending: number,
   depth: number,
-): Instr[] {
+): NeutralInstr[] {
   return [
     ...parent,
     get(key),
@@ -127,16 +128,16 @@ function advance(
     get(keyHash),
     { op: "call", funcIdx: d.transition },
     tee(pending),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     brIf(depth),
   ];
 }
 
-function install(d: RecordLayout, owner: number, pending: number): Instr[] {
-  return [get(owner), get(pending), { op: "ref.as_non_null" }, store(d.record, d.offset)];
+function install(d: RecordLayout, owner: number, pending: number): NeutralInstr[] {
+  return [get(owner), get(pending), { op: "object.non_null" }, store(d.record, d.offset)];
 }
 
-function initialRow(d: RecordLayout, keys: readonly RecordKey[], pending: number, last: number): Instr {
+function initialRow(d: RecordLayout, keys: readonly RecordKey[], pending: number, last: number): NeutralInstr {
   // The initializer fixes the width. A cached row covers the entire group only
   // if all keys match in order. Parent descriptors are checked on either path.
   return {
@@ -145,19 +146,19 @@ function initialRow(d: RecordLayout, keys: readonly RecordKey[], pending: number
     body: [
       { op: "global.get", index: last },
       set(pending),
-      ...keys.flatMap(({ key }, i): Instr[] => [
+      ...keys.flatMap(({ key }, i): NeutralInstr[] => [
         get(pending),
         shapeKey(d, i),
         get(key),
         cast(d.hashedString),
-        { op: "ref.eq" },
+        { op: "object.same" },
         ...(i ? [{ op: "i32.and" } as const] : []),
       ]),
       brIf(0),
       ...keys.flatMap((key, i) =>
         advance(
           d,
-          i ? [get(pending), { op: "ref.as_non_null" }] : [{ op: "global.get", index: d.emptyShape }],
+          i ? [get(pending), { op: "object.non_null" }] : [{ op: "global.get", index: d.emptyShape }],
           key,
           n(i),
           pending,
@@ -165,7 +166,7 @@ function initialRow(d: RecordLayout, keys: readonly RecordKey[], pending: number
         ),
       ),
       get(pending),
-      { op: "ref.as_non_null" },
+      { op: "object.non_null" },
       { op: "global.set", index: last },
     ],
   };
@@ -180,7 +181,7 @@ function fresh(
   parents: ReturnType<typeof parentLocals>["at"],
   last: number,
   local: (type: ValType) => number,
-): Instr[] {
+): NeutralInstr[] {
   const pending = local(nullable(d.shape));
   const values = FRESH_RECORD_VALUES[initializer];
   const keys = values.map((_, i) => ({ key: i + 1, keyHash: local({ kind: "i32" }) }));
@@ -188,7 +189,7 @@ function fresh(
     get(owner),
     field(d.object, O.count),
     miss,
-    ...keys.flatMap(({ key, keyHash }): Instr[] => [
+    ...keys.flatMap(({ key, keyHash }): NeutralInstr[] => [
       get(key),
       test(d.hashedString),
       eqz,
@@ -216,26 +217,26 @@ interface RecordAccess extends RecordKey {
   readonly undefinedGlobal: number;
 }
 
-function readOrSet(d: RecordLayout, a: RecordAccess): Instr[] {
+function readOrSet(d: RecordLayout, a: RecordAccess): NeutralInstr[] {
   const { owner, key, keyHash, length, pending, absent, undefinedGlobal } = a;
   const write = pending !== undefined;
   const count = [get(owner), field(d.object, O.count), set(length)];
   const scanDepth = write ? 1 : 0;
   // ref.eq is sufficient for a hit. Equal strings may have different identities. On a
   // miss require a distinct computed hash for every occupied slot or use full lookup.
-  const scan: Instr[] = [
-    ...slots.flatMap((i): Instr[] => [
+  const scan: NeutralInstr[] = [
+    ...slots.flatMap((i): NeutralInstr[] => [
       get(key),
       get(owner),
       ...readKey(d, i),
-      { op: "ref.eq" },
+      { op: "object.same" },
       ifEmpty(write ? [...storeValue(d, owner, i, 2, "replace"), n(1), ret] : [...loadValue(d, owner, i), ret]),
     ]),
     ...(write ? [get(length), n(RECORD_WIDTH), { op: "i32.ge_u" } as const, brIf(scanDepth)] : count),
     ...(write ? [get(keyHash)] : [get(key), hash(d), tee(keyHash)]),
     eqz,
     brIf(scanDepth),
-    ...slots.flatMap((i): Instr[] => [
+    ...slots.flatMap((i): NeutralInstr[] => [
       get(length),
       n(i),
       { op: "i32.gt_u" },
@@ -244,7 +245,18 @@ function readOrSet(d: RecordLayout, a: RecordAccess): Instr[] {
   ];
   return [
     ...(write
-      ? [get(3), test(d.record), eqz, miss, get(owner), get(3), cast(d.record), { op: "ref.eq" } as const, eqz, miss]
+      ? [
+          get(3),
+          test(d.record),
+          eqz,
+          miss,
+          get(owner),
+          get(3),
+          cast(d.record),
+          { op: "object.same" } as const,
+          eqz,
+          miss,
+        ]
       : []),
     get(1),
     test(d.hashedString),
@@ -266,7 +278,7 @@ function readOrSet(d: RecordLayout, a: RecordAccess): Instr[] {
           tee(keyHash),
           { op: "call", funcIdx: d.transition } as const,
           tee(pending),
-          { op: "ref.is_null" } as const,
+          { op: "object.is_null" } as const,
           ifEmpty(scan),
         ]
       : scan),
@@ -281,10 +293,10 @@ function readOrSet(d: RecordLayout, a: RecordAccess): Instr[] {
     ...(write
       ? [
           get(pending),
-          { op: "ref.is_null" } as const,
+          { op: "object.is_null" } as const,
           ifEmpty(advance(d, [get(owner), field(d.record, d.offset)], a, get(length), pending, 1)),
           ...install(d, owner, pending),
-          ...slots.flatMap((i): Instr[] => [
+          ...slots.flatMap((i): NeutralInstr[] => [
             get(length),
             n(i),
             { op: "i32.eq" },
@@ -297,18 +309,18 @@ function readOrSet(d: RecordLayout, a: RecordAccess): Instr[] {
 
 // Find both current own fields before committing either store. A miss returns the
 // existing null sentinel, preserving the inline representation for ordered fallback.
-function replacePair(d: RecordLayout, owner: number, position: number, previous: number): Instr[] {
-  const decline: Instr[] = [{ op: "ref.null", typeIdx: flags.noneHeap }, ret];
-  const match = (key: number, hit: (i: number) => Instr[]): Instr => ({
+function replacePair(d: RecordLayout, owner: number, position: number, previous: number): NeutralInstr[] {
+  const decline: NeutralInstr[] = [{ op: "object.null", type: flags.noneHeap }, ret];
+  const match = (key: number, hit: (i: number) => NeutralInstr[]): NeutralInstr => ({
     op: "block",
     blockType: { kind: "empty" },
     body: [
-      ...slots.flatMap((i): Instr[] => [
+      ...slots.flatMap((i): NeutralInstr[] => [
         get(key),
         cast(d.hashedString),
         get(owner),
         ...readKey(d, i),
-        { op: "ref.eq" },
+        { op: "object.same" },
         ifEmpty([...hit(i), { op: "br", depth: 1 }]),
       ]),
       ...decline,
@@ -327,11 +339,11 @@ function replacePair(d: RecordLayout, owner: number, position: number, previous:
     match(1, (i) => [
       ...loadValue(d, owner, i),
       tee(previous),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       ifEmpty(decline),
       ...storeValue(d, owner, i, 3, "replace"),
     ]),
-    ...slots.flatMap((i): Instr[] => [
+    ...slots.flatMap((i): NeutralInstr[] => [
       get(position),
       n(i),
       { op: "i32.eq" },
@@ -342,7 +354,7 @@ function replacePair(d: RecordLayout, owner: number, position: number, previous:
 }
 
 /** A miss exits the innermost block before publishing a value or invoking user code. */
-export function guardLiveRecord(d: RecordLayout, receiver: number, owner: number): Instr[] {
+export function guardLiveRecord(d: RecordLayout, receiver: number, owner: number): NeutralInstr[] {
   return [
     get(receiver),
     test(d.record),
@@ -352,7 +364,7 @@ export function guardLiveRecord(d: RecordLayout, receiver: number, owner: number
     cast(d.record),
     tee(owner),
     field(d.object, O.props),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     eqz,
     miss,
     get(owner),
@@ -366,21 +378,21 @@ export function guardLiveRecord(d: RecordLayout, receiver: number, owner: number
 }
 
 export function recordAccess(
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   arity: number,
   d: RecordLayout,
   absent: number,
   undefinedGlobal: number,
   kind: "get" | "set" | "replace" | FreshRecordInitializer,
   initialShape: () => number,
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   const locals = [...fn.locals];
   const local = (type: ValType) => arity + locals.push({ type, name: "rc" + locals.length }) - 1;
   const owner = local({ kind: "ref_null", typeIdx: d.record });
   const initializer = kind !== "get" && kind !== "set" && kind !== "replace";
   const parents = parentLocals(d, owner + 1);
   if (initializer) locals.push(...parents.locals);
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     ...guardLiveRecord(d, 0, owner),
     ...(initializer
       ? fresh(d, owner, kind, parents.at, initialShape(), local)

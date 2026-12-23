@@ -7,7 +7,7 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD as O, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { field, nullable, type RecordLayout } from "./compact-record-storage.js";
 
@@ -18,27 +18,27 @@ const LEVELS = 4;
  * Whether the nearest prototype that has the key (parameter 1) holds it as a writable data property: then an assignment
  * creates an own property (§10.1.9.2), as it does for an absent key. The caller has proved that the record lacks it.
  */
-export function shadowsData(d: RecordLayout, typeIdx: number): WasmFunction {
+export function shadowsData(d: RecordLayout, typeIdx: number): WasmFunction<NeutralInstr> {
   const [cursor, cell] = [3, 4];
   const no = ifEmpty([n(0), { op: "return" }]);
-  const level: Instr[] = [
+  const level: NeutralInstr[] = [
     get(cursor),
     field(d.object, O.proto),
     tee(cursor),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     no,
-    ...(d.stringWrapper === undefined ? [] : [get(cursor), { op: "ref.test", typeIdx: d.stringWrapper } as const, no]),
+    ...(d.stringWrapper === undefined ? [] : [get(cursor), { op: "object.is", type: d.stringWrapper } as const, no]),
     get(cursor),
     field(d.object, O.flags),
     n(~flags.nullPrototype),
     { op: "i32.and" },
     no,
     get(cursor),
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     get(1),
     { op: "call", funcIdx: d.findOwn },
     tee(cell),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.eqz" },
     ifEmpty([
       get(cell),

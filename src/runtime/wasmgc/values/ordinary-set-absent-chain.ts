@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED, type BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
@@ -8,9 +9,9 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 
 const empty = { kind: "empty" } as const;
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
 
 /** After an own miss, authenticate the same ordinary target and prove every live parent lacks the key.
  * Reaching a null link covers both accepted miss statuses of OrdinarySet. The descriptor definition still
@@ -24,18 +25,22 @@ export function inheritedSetCheck(
   storage: number,
   entry: number,
   firstLocal: number,
-  fullLookup: Instr[],
+  fullLookup: NeutralInstr[],
 ): BuiltinFunctionDefinition {
   const [cursor, hash, map, occupiedKey, occupiedHash, probe] = Array.from(
     { length: 6 },
     (_, index) => firstLocal + index,
   );
-  const objectField = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx });
-  const uncertain = (depth: number): Instr => ({ op: "br_if", depth });
-  const excludeString = (depth: number): Instr[] =>
+  const objectField = (fieldIdx: number): NeutralInstr => ({
+    op: "record.get",
+    type: d.objectTypeIdx,
+    field: fieldIdx,
+  });
+  const uncertain = (depth: number): PlainInstr => ({ op: "br_if", depth });
+  const excludeString = (depth: number): NeutralInstr[] =>
     stringWrapperType === undefined
       ? []
-      : [get(cursor), { op: "ref.test", typeIdx: stringWrapperType }, uncertain(depth)];
+      : [get(cursor), { op: "object.is", type: stringWrapperType }, uncertain(depth)];
   return {
     locals: [
       { name: "setCursor", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
@@ -59,18 +64,18 @@ export function inheritedSetCheck(
               { op: "i32.ne" },
               uncertain(0),
               get(0),
-              { op: "any.convert_extern" },
-              { op: "ref.test", typeIdx: d.objectTypeIdx },
+              { op: "value.to_object" },
+              { op: "object.is", type: d.objectTypeIdx },
               { op: "i32.eqz" },
               uncertain(0),
               get(0),
-              { op: "any.convert_extern" },
-              { op: "ref.cast", typeIdx: d.objectTypeIdx },
+              { op: "value.to_object" },
+              { op: "object.as", type: d.objectTypeIdx },
               { op: "local.tee", index: cursor },
               get(storage),
-              { op: "any.convert_extern" },
-              { op: "ref.cast", typeIdx: d.objectTypeIdx },
-              { op: "ref.eq" },
+              { op: "value.to_object" },
+              { op: "object.as", type: d.objectTypeIdx },
+              { op: "object.same" },
               { op: "i32.eqz" },
               uncertain(0),
               get(cursor),
@@ -78,21 +83,21 @@ export function inheritedSetCheck(
               uncertain(0),
               ...excludeString(0),
               get(1),
-              { op: "any.convert_extern" },
-              { op: "ref.test", typeIdx: d.hashedStringType },
+              { op: "value.to_object" },
+              { op: "object.is", type: d.hashedStringType },
               { op: "i32.eqz" },
               uncertain(0),
               get(1),
-              { op: "any.convert_extern" },
-              { op: "ref.cast", typeIdx: d.hashedStringType },
-              { op: "struct.get", typeIdx: d.hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
+              { op: "value.to_object" },
+              { op: "object.as", type: d.hashedStringType },
+              { op: "record.get", type: d.hashedStringType, field: HASHED_STRING_HASH_FIELD },
               { op: "local.tee", index: hash },
               { op: "i32.eqz" },
               uncertain(0),
               get(cursor),
               objectField(OBJECT_FIELD.proto),
               { op: "local.tee", index: cursor },
-              { op: "ref.is_null" },
+              { op: "object.is_null" },
               uncertain(0),
               {
                 op: "loop",
@@ -113,7 +118,7 @@ export function inheritedSetCheck(
                   get(cursor),
                   objectField(OBJECT_FIELD.proto),
                   { op: "local.tee", index: cursor },
-                  { op: "ref.is_null" },
+                  { op: "object.is_null" },
                   { op: "br_if", depth: 2 },
                   { op: "br", depth: 0 },
                 ],

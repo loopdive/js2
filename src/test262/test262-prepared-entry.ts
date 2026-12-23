@@ -519,6 +519,7 @@ function present(
       "strict compilation does not rewrite source with define substitutions",
       "strict compilation preserves exact source text",
     );
+  const standalone = preparedBackendTarget(profile.target) === "standalone";
   let libraries: readonly RealmLibrarySupply[] = [];
   const analyze = (graph: Record<string, string>) => {
     const ast = analyzeMultiSource(
@@ -529,10 +530,10 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
-        jsDocIsComment: profile.target === "standalone",
-        requireIsOrdinary: profile.target === "standalone",
+        jsDocIsComment: standalone,
+        requireIsOrdinary: standalone,
         // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
-        platform: options.platform ?? (profile.target === "standalone" ? "none" : undefined),
+        platform: options.platform ?? (standalone ? "none" : undefined),
       },
       options.projectResolutions,
     );
@@ -543,8 +544,7 @@ function present(
   const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
   const maskComments =
     singleSource &&
-    profile.backend === "wasmgc" &&
-    profile.target === "standalone" &&
+    standalone &&
     scriptGoal &&
     !options.sourceMap &&
     multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
@@ -562,8 +562,7 @@ function present(
   )!;
   // Module code is strict, so no direct eval in it runs as a sloppy Script, and a Script source beside a Module entry
   // is a program shape this path does not take; a text is a JavaScript root, which only an allowJs program holds.
-  const isolatedEval = singleSource && scriptGoal && profile.backend === "wasmgc" &&
-    profile.target === "standalone" && !options.standaloneScriptVarBindings;
+  const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
   const codeTexts =
     options.inferModuleStrictArguments === true || options.allowJs !== true
       ? []
