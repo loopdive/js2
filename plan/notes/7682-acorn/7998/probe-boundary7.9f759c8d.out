@@ -1,0 +1,3 @@
+exports: __module_init:function,twice:function,read:function
+read() before init -> 0
+read() after init -> 42 twice(4) -> 8 (node: 42, 8)

@@ -435,6 +435,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%IteratorPrototype.reduce%",
       "%IteratorPrototype.some%",
       "%IteratorPrototype.toArray%",
+      // (#8361) Iterator.concat
+      "%Iterator.concat%",
       "%get IteratorPrototype.constructor%",
       "%get IteratorPrototype.Symbol.toStringTag%",
       // (#8138) %GeneratorFunction%, held as an identity whose call refuses
@@ -452,8 +454,13 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8129) %StringIteratorPrototype%.next
       "%StringIteratorPrototype.next%",
       "%RegExpStringIteratorPrototype.next%",
-      // (#8039) the Proxy constructor (`revocable` is a function object without an algorithm yet)
+      // (#8361) the methods of the iterator helper objects
+      "%IteratorHelperPrototype.next%",
+      "%IteratorHelperPrototype.return%",
+      // (#8039) the Proxy constructor, (#8254) `revocable` and the revokers' algorithm
       "%Proxy%",
+      "%Proxy.revocable%",
+      "%Proxy.revoker%",
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",

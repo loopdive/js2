@@ -154,6 +154,14 @@ export function runsAtStartup(plan: IrModuleInitPlan): boolean {
 }
 
 /**
+ * (#8016) The host calls start-up as an export and nothing of ours stands between, so the module must keep "start-up
+ * once, then exports" itself. WASI start-up is such an export whatever the deferral.
+ */
+export function moduleEnforcesStartup(policy: IrModuleInitInvocationPolicy): boolean {
+  return policy.target !== "host" && (policy.kind === "deferred-export" || policy.kind === "wasi-start-export");
+}
+
+/**
  * GlobalDeclarationInstantiation can throw even when there are no initializers, and (#8862) a dynamic binding without
  * one is `undefined` only once the init has stored that.
  */

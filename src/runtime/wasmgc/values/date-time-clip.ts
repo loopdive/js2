@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 
-const TIME_CLIP_LIMIT = 8.64e15;
+/** The last time value of a Date, in milliseconds (§21.4.1.1). */
+export const TIME_CLIP_LIMIT = 8.64e15;
 export const INVALID_DATE_TIME = -(1n << 63n);
 
 const get = (index: number): PlainInstr => ({ op: "local.get", index });
