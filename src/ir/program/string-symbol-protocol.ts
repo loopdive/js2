@@ -1,0 +1,73 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8234, #8395) The first step of a String method that defers to its argument's @@method, in a program that names
+ * Symbol, where any object may hold one: GetMethod(`operand`, @@`name`) and its Call (e.g. §22.1.3.19 step 2).
+ */
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
+import { unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
+import { requireCallable } from "./dynamic-builtin-methods.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { callbackCall, operand as argument } from "./dynamic-realm-calls.js";
+import { wellKnownSymbol } from "./dynamic-symbol.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { CARRIER } from "./dynamic-value-types.js";
+
+/**
+ * Call(`operand`[@@`name`], `operand`, `args`) into `result` where that method is neither `undefined` nor `null`, else
+ * `ordinary`. A primitive operand has no lookup: its prototype holds none of these methods.
+ */
+export function bySymbolMethod(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  name: RegExpSymbolMethod["name"],
+  operand: IrValueId,
+  args: readonly (IrValueId | undefined)[],
+  ordinary: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
+  const lookup: Arm = (r) => {
+    const path = unmodelledKeyPath(b, instr, operand, key, false);
+    return [
+      ...wellKnownSymbol(b, name, key),
+      ...path.instrs,
+      b.branch(
+        path.unmodelled,
+        (s) => b.abort(instr, `String.prototype.${name}: unknown @@${name} lookup`, s),
+        (s) => wellKnownSymbolGet(b.memberAccess, instr, operand, name, key, s),
+        r,
+        CARRIER,
+      ),
+    ];
+  };
+  const invoke: Arm = (r) => {
+    const passed = args.map((value) => argument(b, instr, value));
+    return [
+      ...passed.flatMap(({ instrs }) => instrs),
+      ...callbackCall(
+        b,
+        instr,
+        `String.prototype.${name}`,
+        method,
+        operand,
+        passed.map(({ value }) => value),
+        r,
+      ),
+    ];
+  };
+  const present: Arm = (r) => requireCallable(b, instr, method, `Symbol.${name} is not callable`, invoke, r);
+  return [
+    ...b.splitKinds(
+      instr,
+      operand,
+      (k) => k === "object" || k === "function",
+      lookup,
+      () => (s) => [b.intrinsic(instr, "js.value.undefined", [], s)],
+      method,
+      CARRIER,
+    ),
+    ...b.anyKind(instr, ["undefined", "null"], method, absent),
+    b.branch(absent, ordinary, present, result, CARRIER),
+  ];
+}

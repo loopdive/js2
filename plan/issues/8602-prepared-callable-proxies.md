@@ -4,7 +4,7 @@ title: "IR path: a proxy of a function is callable wherever a built-in takes or 
 status: done
 sprint: current
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 completed: 2026-12-22
 priority: high
 horizon: m
@@ -16,7 +16,7 @@ goal: ir-full-coverage
 parent: 7354
 assignee: ttraenkler/session-f
 depends_on: [8541]
-related: [7557, 8039, 8158, 8254, 8578]
+related: [7557, 8039, 8158, 8254, 8398, 8578]
 # 2026-12-22 (#8602): +2 lines. The one fill of ToPropertyDescriptor names the realm's callable test for proxies.
 loc-budget-allow:
   - src/backend/wasmgc/resources/native-source-objects.ts
@@ -97,7 +97,7 @@ Every row of the table agrees with node, and so do a setter, `Function.prototype
 
 | Check | Before | After |
 | --- | --- | --- |
-| 831 test262 files: all 494 that create a Proxy, 337 of the built-ins touched | 506 pass | RESULT |
+| 831 test262 files: all 494 that create a Proxy, 337 of the built-ins touched | 506 pass | 506 pass, none lost |
 | Bytes of 34 programs without Proxy and `JSON.parse` | | 32 the same; `bind` 104 bytes smaller; one that uses the object `JSON` as a value 21 larger |
 
 test262 passes no callable proxy as a callback in a file that nothing else blocks, so the gain is in programs, not in the
@@ -107,3 +107,12 @@ count.
 catch (now the named abort again); the `length` conversion still decided for functions alone (fixed); a second callable test
 in `dynamic-prototype-methods.ts` (now `callable`); `proxyConstruct` too long (split). Kept: `typeof` walks to the
 innermost target itself, because it needs that target's kind and not only whether it is callable.
+
+**Second review (Session O, 2026-12-22, 244 programs against node).** One new wrong answer, fixed: `bind` did not ask its
+target's [[GetPrototypeOf]] (§10.4.1.3 step 1), so a proxy's trap never ran and the bound function of a derived class had
+the wrong [[Prototype]]. `bind` now asks first and links a function. A trap that answers `null` or an object that is no
+function is a named abort: the realm links a function to a function only. The bound function of a generator function still
+has %Function.prototype%, as before. In a program with `Proxy` or a derived class `bind` grows by 1,769 bytes; without
+either it is the same. A proxy as the newTarget of an ordinary constructor (`Reflect.construct` in a `construct` trap) is
+a TypeError on the base too: issue 8645. The 116 test262 files of the function, proxy, Reflect and class directories that use `bind` have the same
+verdicts before and after (64 pass).

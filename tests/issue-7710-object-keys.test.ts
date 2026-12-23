@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 
@@ -39,6 +39,7 @@ function read() {
 var out = read();`);
 }, 180_000);
 
+// (#8399) A string's keys are its String object's: tests/issue-8399-string-object-own-keys.test.ts.
 it("throws for null and answers an empty array for a number", async () => {
   await agrees(`function read() {
   var numberKeys = Object.keys(5);
@@ -48,12 +49,4 @@ it("throws for null and answers an empty array for a number", async () => {
   return "unexpected";
 }
 var out = read();`);
-}, 180_000);
-
-it("aborts for a string, whose index keys need the String object", async () => {
-  await abortsAtRunTime(
-    `function read() { return Object.keys("ab").length; }
-var out = read();`,
-    runnerOptions(),
-  );
 }, 180_000);

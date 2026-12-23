@@ -2,8 +2,8 @@
 /**
  * (#8039) The Prepared realm's proxy carrier (§10.5): a struct of its own, no ordinary object, holding
  * [[ProxyTarget]] and [[ProxyHandler]]. The IR dispatches the internal methods it answers before any realm operation
- * (`dynamic-proxy.ts`). A realm body that casts to an ordinary object traps on a proxy, but one that first tests "is an
- * object" (an ordinary object or a closure) reads it as a non-object, a wrong answer (#8064).
+ * (`dynamic-proxy.ts`). A realm body that casts to an ordinary object traps on a proxy; one that first tests "is an
+ * object" (an ordinary object or a closure) asks {@link abortOnProxy} before.
  */
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
@@ -26,11 +26,30 @@ const proxy = (proxyTypeIdx: number): Instr[] => [
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: proxyTypeIdx },
 ];
+const isProxy = (proxyTypeIdx: number, value: number): Instr[] => [
+  { op: "local.get", index: value },
+  { op: "any.convert_extern" },
+  { op: "ref.test", typeIdx: proxyTypeIdx },
+];
+
+/** The operand {@link abortOnProxy} takes: the proxy carrier, where the realm holds proxies. */
+export interface ProxyOperand {
+  readonly proxyTypeIdx?: number;
+}
+
+/**
+ * (#8064) The run-time abort where the local `value` is a proxy, before a test that knows an ordinary object and a closure alone
+ * and would take it for no object. Nothing in a realm that holds no proxies.
+ */
+export const abortOnProxy = ({ proxyTypeIdx }: ProxyOperand, value: number): Instr[] =>
+  proxyTypeIdx === undefined
+    ? []
+    : [...isProxy(proxyTypeIdx, value), { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] }];
 
 /** `(externref) -> i32`: whether param 0 is a proxy. */
 export const buildIsProxyDefinition = (proxyTypeIdx: number): Definition => ({
   locals: [],
-  body: [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.test", typeIdx: proxyTypeIdx }],
+  body: isProxy(proxyTypeIdx, 0),
 });
 
 /**
@@ -66,7 +85,8 @@ export const buildProxySlotDefinition = (proxyTypeIdx: number, field: keyof type
 
 /**
  * (#8602) `(externref) -> i32`: IsCallable(param 0). `isFunction` answers for a value that is no proxy; a proxy has
- * [[Call]] where its target has it (§10.5.14 step 7), so param 0 walks to the innermost target first.
+ * [[Call]] where its target has it (§10.5.14 step 7), so param 0 walks to the innermost target first. The realm's own
+ * functions (ToPropertyDescriptor) ask it, which cannot call the program's walk (`proxyBase`).
  */
 export const buildProxyCallableDefinition = (proxyTypeIdx: number, isFunction: readonly Instr[]): Definition => ({
   locals: [],

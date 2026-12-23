@@ -4,6 +4,7 @@ import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { FieldDef, ArrayTypeDef } from "../../../wasm/model/module-records.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { RecordRoles } from "../../../wasm/model/record-roles.js";
 import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 
 type StringScalar = Exclude<ValType, { kind: "ref" | "ref_null" }>;
@@ -26,6 +27,16 @@ export interface NativeStringLayout {
   readonly hashedStrTypeIdx: number;
   readonly utf8StrDataTypeIdx: number;
   readonly utf8StrTypeIdx: number;
+}
+
+/** What the string types are for, to a backend that lays them out itself. */
+export function stringRecordRoles(layout: NativeStringLayout): RecordRoles {
+  return new Map([
+    [layout.anyStrTypeIdx, "string"],
+    [layout.nativeStrTypeIdx, "flat-string"],
+    [layout.consStrTypeIdx, "string-rope"],
+    [layout.nativeStrDataTypeIdx, "string-data"],
+  ]);
 }
 
 export function createErrorStructType(): TypeDef {

@@ -69,7 +69,7 @@ passes three arguments, so it takes the format whatever the source wrote.
 ## Result (2026-12-22, base 3ab68d34, standalone, `TEST262_COMPILER_PATH=ir`)
 
 87 test262 files that mention `stringify` ran (159 do; the runner leaves out the `intl402` and `staging` ones):
-TOTALS. All 27 are `replacer-*` and `space-*` files. Three of that group still fail:
+16 passed before, 43 after, none lost. All 27 are `replacer-*` and `space-*` files. Three of that group still fail:
 
 | File | Reason |
 | --- | --- |
@@ -85,8 +85,16 @@ TOTALS. All 27 are `replacer-*` and `space-*` files. Three of that group still f
 
 **Not from this change:** a space between 0 and 1 gives no gap (§25.5.2 step 6), while V8 writes line breaks; the test leaves
 it out. `JSON.stringify(v)` of an operand the checker can type is still refused by from-ast (about 15 `value-*` files);
-that is the next issue.
+that is issue 8632.
 
 **Review.** A reviewer without the author's conclusion compared about 80 programs with node and found no wrong answer. Fixed: a
 proxy as the space or in a list was an abort and is now ignored; a comment that denied the cost of a call through a value;
 this plan, which named other modules; three copies of small helpers; a parameter that one of the two functions did not use.
+
+**Second review (Session O, 2026-12-22, 84 programs against node).** One defect, fixed: a name of a replacer's list that only
+a member the realm does not hold would answer (`__proto__` of a plain object, an error's `stack`) was left out silently. The
+read of a listed name now ends at the abort of `o[k]` with that key. A name the realm knows to be absent is left out as
+before; `toString` or `constructor` in a list aborts too, though node leaves these functions out. The check brings the
+realm's table of such names: `JSON.stringify(o, null, 2)` grows from 57,703 to 60,522 bytes, `JSON.stringify(o)` keeps its
+55,818. `JSON.stringify(e, Object.getOwnPropertyNames(e))` of an error still has no `stack`: the realm's list of an error's
+own names has none, which is no part of this issue.

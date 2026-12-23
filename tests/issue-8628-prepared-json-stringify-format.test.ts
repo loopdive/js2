@@ -3,7 +3,7 @@
 // (#8628) JSON.stringify with a replacer and a space on the Prepared path, each against node. Not compared: a space
 // between 0 and 1, which gives no gap (§25.5.2 step 6) but line breaks in V8.
 import { afterEach, describe, it } from "vitest";
-import { agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 afterEach(yieldToRpc);
 
@@ -67,4 +67,21 @@ note("space", function () { return JSON.stringify([1], null, new Proxy(new Numbe
 note("element", function () { return JSON.stringify({ a: 1 }, [new Proxy({}, {}), new Proxy([], {}), new Proxy(function () {}, {}), "a"]); });
 note("trap", function () { var seen = []; JSON.stringify({}, new Proxy(["b"], { get: function (t, k) { seen.push(String(k)); return t[k]; } })); return seen; });
 `));
+
+  it("reads a listed name as a computed member: an inherited one, or the abort where the realm does not hold it", async () => {
+    await agrees(`
+note("inherited", function () { return JSON.stringify(new TypeError("m"), ["name", "message", "zz"]); });
+note("null", function () { var o = Object.create(null); o.a = 1; return JSON.stringify(o, ["a", "__proto__", "toString"]); });
+note("own", function () { return JSON.stringify(JSON.parse('{"__proto__":3}'), ["__proto__"]); });
+`);
+    for (const call of [
+      'JSON.stringify({ a: 1 }, ["__proto__", "a"]);',
+      'JSON.stringify(new Error("b"), ["st" + "ack"]);',
+    ])
+      await abortsAtRunTime(
+        call,
+        runnerOptions(),
+        "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold",
+      );
+  });
 });

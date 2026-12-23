@@ -9,6 +9,9 @@ import { CARRIER } from "./dynamic-value-types.js";
 export const propertyReadError = (kind: CarrierKind, name: string) =>
   `Cannot read properties of ${kind} (reading '${name}')`;
 
+/** (#8577) An access of `kind` whose key is an object or a function: V8 names it by a rendering the realm lacks. */
+export const unnamedAccessError = (verb: "read" | "set", kind: CarrierKind) => `Cannot ${verb} properties of ${kind}`;
+
 /** One function's use of the program's selector: its call target, and the record that the function called it. */
 export function propertyReadBaseDemand(shared: LegalizationProgram["propertyReadBase"]) {
   let used = false;
