@@ -290,8 +290,8 @@ function initialTag(
 }
 
 /**
- * A Number, String or Boolean object's kind by its primitive data (`undefined` for no wrapper), else each realm brand a value of the program may
- * carry in turn, (#7352) "Array" and "Error", else "Object".
+ * A Number, String or Boolean object's kind by its primitive data (`undefined` for no wrapper), else each realm brand a
+ * value of the program may carry in turn, (#7352) "Array" and "Error", else "Object".
  */
 function builtinTag(
   b: ChainBuilders,

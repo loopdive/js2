@@ -82,6 +82,8 @@ Measured 2026-12-23, standalone, IR path, this change against its base main 8311
 | binary size, every third of the 208 files (57 programs) | 15,404,181 bytes | +0.54 % |
 | compile time of the 136 | 558.2 s | 556.5 s |
 
+With main f0aaa67440 merged in, against that main: 53 -> 72 of the 208, none lost, the 805 programs byte-identical.
+
 - Two lists became one: `ProgramObjects.familyPrototypes` is gone, `wrappers` holds all five constructors.
 - thisSymbolValue and thisBigIntValue are one function, `thisFamilyValue`.
 - The live @@toStringTag of `Object.prototype.toString` came from #8376, which reached main first; this change's own
