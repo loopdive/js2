@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+export { reserveExceptionReader } from "./native-exception-kind.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
   SHARED_RECORD_INITIALIZER,
@@ -172,6 +173,7 @@ import {
   nativeSymbolCarrierReservationInventory,
 } from "../resources/native-symbol-carrier.js";
 import { reserveNativeRealmSymbols } from "../resources/native-realm-symbols.js";
+import { reserveNativeRealmIteratorAccessors } from "../resources/native-realm-iterator-accessors.js";
 import { reserveNativeRealmSpecies } from "../resources/native-realm-species.js";
 import { reserveNativeRealmSumPrecise } from "../resources/native-realm-sum-precise.js";
 import {
@@ -650,6 +652,7 @@ function reserveKernelResources(
   const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
+  const iteratorAccessors = reserveNativeRealmIteratorAccessors(tx, key, intrinsics);
   const sumPrecise = reserveNativeRealmSumPrecise(tx, key + ":sum-precise", features);
   const asciiMethodBag = holdsAsciiMethodBag
     ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "ascii-method-bag")
@@ -735,6 +738,7 @@ function reserveKernelResources(
       ...buffers?.algorithms,
       ...realmSymbols.algorithms,
       ...species?.algorithms,
+      ...iteratorAccessors?.algorithms,
     },
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
@@ -798,6 +802,7 @@ function reserveKernelResources(
     promises,
     realmSymbols,
     species,
+    iteratorAccessors,
     sumPrecise,
     asciiMethodBag,
     derivedConstructorBag,
@@ -891,6 +896,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(buffers?.functions ?? []),
     ...k.realmSymbols.functions,
     ...(k.species?.functions ?? []),
+    ...(k.iteratorAccessors?.functions ?? []),
     ...(k.sumPrecise?.functions ?? []),
   ];
   const types: TypeReservation[] = [
@@ -1040,6 +1046,7 @@ export function fillNativeRealmResources(
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
     });
     k.species?.fill();
+    k.iteratorAccessors?.fill(k.kernel);
     k.sumPrecise?.fill();
     const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
@@ -1092,6 +1099,7 @@ const cursorFeatures = new Set<NativeSourceObjectFeature>([
 
 /** (#7354 O1) The completed slots of the realm's resources, as the presentation's census joins them. */
 export interface EmittedNativeRealmSlots {
+  readonly inspection?: readonly { readonly name: string; readonly index: number }[];
   readonly numericCarriers?: NativeNumberSlots;
   readonly receiverLayout?: NativeReceiverSlots;
   /** Each realm function's slot index and reservation key: the support receipt it must have. */
