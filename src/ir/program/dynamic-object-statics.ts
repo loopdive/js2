@@ -715,6 +715,7 @@ function ordinaryObjectStatic(
         result,
       );
     case "getOwnPropertyNames":
+    case "getOwnPropertySymbols":
     case "keys":
       return byConverted(
         first,
