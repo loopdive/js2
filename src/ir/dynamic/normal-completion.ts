@@ -9,9 +9,10 @@
  * holds no value yet.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isConstantDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
+import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import {
   isEqualityOperator,
   isNumberCompoundAssignOperator,
@@ -28,9 +29,12 @@ export interface ProvenValues {
   readonly isVector: (expression: ts.Expression) => boolean;
   /** The value is a number, whatever its static type claims. */
   readonly isNumber: (value: ts.Expression) => boolean;
+  /** The fixpoint that answers both. */
+  readonly solved: FixpointQuestions;
 }
 
-export function completesNormally({ oracle, isVector, isNumber }: ProvenValues, code: ts.Node): boolean {
+/** The rule, which reads each statement of a block or of the module once, however many vectors and names ask for it. */
+export function normalCompletion({ oracle, isVector, isNumber, solved }: ProvenValues): (code: ts.Node) => boolean {
   const completes = (node: ts.Node): boolean => {
     if (ts.isExpression(node)) return evaluates(skipOuterExpressions(node));
     if (ts.isVariableStatement(node)) return completes(node.declarationList);
@@ -52,7 +56,8 @@ export function completesNormally({ oracle, isVector, isNumber }: ProvenValues, 
     if (ts.isConditionalExpression(node)) return [node.condition, node.whenTrue, node.whenFalse].every(completes);
     if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken)
       return completes(node.operand);
-    if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return isOperand(node.operand);
+    if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+      return isOperand(node.operand) && (!isStoreTarget(node.operand) || isWritable(node.operand));
     if (ts.isBinaryExpression(node)) return combines(node);
     const called = vectorMethodCall(node);
     return (
@@ -60,8 +65,8 @@ export function completesNormally({ oracle, isVector, isNumber }: ProvenValues, 
     );
   };
   const combines = ({ left, operatorToken: { kind: operator }, right }: ts.BinaryExpression): boolean => {
-    const isPattern = operator === ts.SyntaxKind.EqualsToken && ts.isArrayLiteralExpression(left);
-    if (TAKES_ANY_VALUE.has(operator)) return !isPattern && completes(left) && completes(right);
+    if (isStoreTarget(left) && !isWritable(left)) return false;
+    if (TAKES_ANY_VALUE.has(operator)) return completes(left) && completes(right);
     const takesNumbers =
       operator === ts.SyntaxKind.PlusToken ||
       isEqualityOperator(operator) ||
@@ -71,6 +76,16 @@ export function completesNormally({ oracle, isVector, isNumber }: ProvenValues, 
   };
   /** The vector is there, and not made by a callback that may throw (`b.map(f)`). */
   const isSureVector = (receiver: ts.Expression): boolean => isVector(receiver) && completes(receiver);
+  /** A store into it is allowed: an element of a vector, a parameter or a variable that is no `const`. */
+  const isWritable = (target: ts.Expression): boolean => {
+    const node = skipOuterExpressions(target);
+    if (ts.isElementAccessExpression(node)) return true;
+    const declaration = ts.isIdentifier(node) ? oracle.valueDeclarationOf(node) : undefined;
+    if (declaration === undefined) return false;
+    if (ts.isParameter(declaration)) return true;
+    const list = declaration.parent;
+    return ts.isVariableDeclarationList(list) && !isConstantDeclarationList(list);
+  };
   /** An operator converts it to a number without asking it. */
   const isOperand = (value: ts.Expression): boolean => isNumber(value) && completes(value);
   /**
@@ -84,10 +99,16 @@ export function completesNormally({ oracle, isVector, isNumber }: ProvenValues, 
     if (declaration?.getSourceFile() !== source || ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient)
       return false;
     if (enclosingFunction(declaration) || !enclosingFunction(name) || isVarName(declaration)) return true;
-    const declared = source.statements.findIndex((statement) => statement.end >= declaration.end);
-    return source.statements.slice(0, declared + 1).every(completes);
+    return !mayEndBehind(ts.findAncestor(declaration, (node) => node.parent === source) as ts.Statement);
   };
-  return completes(code);
+  const mayNotComplete = solved((code: ts.Node): boolean => !completes(code));
+  /** The module may end before the code behind its `statement` runs. */
+  const mayEndBehind = solved((statement: ts.Statement): boolean => {
+    const { statements } = statement.getSourceFile();
+    const before = statements[statements.indexOf(statement) - 1];
+    return mayNotComplete(statement) || (before !== undefined && mayEndBehind(before));
+  });
+  return (code) => !mayNotComplete(code);
 }
 
 const RUNS_NOTHING: ReadonlySet<ts.SyntaxKind> = new Set([

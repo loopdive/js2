@@ -45,7 +45,7 @@ import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-patter
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import { inPlaceCall } from "../functions/in-place-callback.js";
 import { arrayPrototypesArePristine } from "../realm/pristine-prototypes.js";
-import { completesNormally } from "./normal-completion.js";
+import { normalCompletion } from "./normal-completion.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
 import {
   type InitializedLocal,
@@ -267,7 +267,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     const called = vectorMethodCall(node);
     return called !== undefined && isVector(called.receiver);
   };
-  const completes = (code: ts.Node): boolean => completesNormally({ oracle, isVector, isNumber }, code);
+  const completesNormally = normalCompletion({ oracle, isVector, isNumber, solved });
   /** `node` reads a number out of an array `isArray` accepts: `answers` says it of the call of a method. */
   const reads =
     (isArray: (receiver: ts.Expression) => boolean, answers: (call: ts.CallExpression) => boolean) =>
@@ -295,7 +295,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     isNumber,
     onlyHoldsNumbers: (local) => isInitializedLocal(local) && onlyHoldsNumbers(local),
     hasElement: (access) => isVector(access.expression) && hasElement(access),
-    roomOf: (literal) => (isVector(literal) ? roomOf(literal, completes) : undefined),
+    roomOf: (literal) => (isVector(literal) ? roomOf(literal, completesNormally) : undefined),
   };
 }
 

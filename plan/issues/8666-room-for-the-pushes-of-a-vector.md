@@ -252,6 +252,21 @@ Two faults the review and its repair met, both older than this issue and not clo
   c1d659c167 answered 600, at the price of fault 3 for every such `K`.
 - A module cycle in which a function is called before the module's `let K` ran answers 0 on both backends. JavaScript throws.
 
+### Fourth review (state 90bb8e6ef4, 2026-12-24)
+
+About 2,470 random functions and 62 programs by hand: no wrong value, no store without room. Three findings, closed with a test
+that failed before:
+
+1. **A store into a `const` counted as harmless.** It throws. `const a = []; K = 2; for (…) a.push(i);`, 1,500 calls that throw:
+   `unreachable` on linear memory. The rule now asks whether the target of `=`, of a compound assignment and of `++` may be stored
+   into. The canonical plan had the same gap for `for (const i = 0; …; i++)`, older than this issue, and refuses it now.
+2. **Compile time grew with the square of the program.** For each name of the module the rule read all statements in front of its
+   declaration again, for each vector. 2,000 constants and 80 vectors: 695 ms before this issue, 22,215 ms with it, 709 ms now. Each
+   statement is a question of the shared fixpoint, settled once. A test counts how often a name is looked up.
+3. **The memory tests had gone blind.** Since #8513 and #8531 a call gives its memory back when nothing it made outlives it, so
+   the tests passed with any rule. The failing calls now store an object that outlives them, 1,500 times. With a rule that always
+   says "yes" all seven trap on linear memory.
+
 ### Simpler than before
 
 `push` on a number vector is one entry in the table of its methods, no longer a special case of the lowering all vectors share, and
@@ -259,7 +274,7 @@ the store behind the last element is written once (`emitPushInRoom`) for both pi
 
 ### Checks
 
-- `tests/issue-8666-vector-room.test.ts`, 157 tests: 24 programs against the JS engine on both backends; the module without the helper
+- `tests/issue-8666-vector-room.test.ts`, 157 tests (176 since the fourth review): 24 programs against the JS engine on both backends; the module without the helper
   that grows (its body replaced by `unreachable`) still answers right for each program whose pushes are all counted; the count and its
   limit; 13 pieces of code that surely complete normally and 59 that may not, one for each kind of thrower. All 59 fail when the
   rule answers "yes" to everything.
