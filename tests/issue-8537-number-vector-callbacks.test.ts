@@ -6,6 +6,7 @@ const VECTORS: Record<string, string> = {
   "forEach that adds up": `${filled(20)} let s = 0; a.forEach((x, i) => { s = s + x * i; }); return s;`,
   "a chain of methods": `${filled(30)} return a.filter((x) => x % 2 === 0).map((x) => x + 1).reverse().slice(1, 4).reduce((s, x) => s * 100 + x, 0);`,
   "some and every": `${filled(9)} return (a.some((x) => x > 7) ? 1 : 0) + (a.some((x) => x > 8) ? 10 : 0) + (a.every((x, i) => x === i) ? 100 : 0) + (a.every((x) => x) ? 1000 : 0);`,
+  "some and every as values": `${filled(9)} let n = 0; const r = a.length > 99 && a.every((x) => { n++; return true; }); const q = a.some((x) => x > 7); let t = 0; try { throw a.every((x) => x > 7); } catch (e) { t = e === false ? 5 : 6; } return n * 1000 + (r === false ? 100 : 0) + (typeof q === "boolean" ? 10 : 20) + t;`,
   "what find answers": `${filled(9)} const x = a.find((x) => x > 7); const y = a.find((x) => x > 8); return (x === undefined ? 50 : x) + (y === undefined ? 100 : y);`,
   "what find answers as a number": `${filled(9)} return a.find((x) => x > 7) * 2 + (a.find((x) => x > 70) * 2 > 0 ? 1 : 0);`,
   "two missing answers of find": `${filled(4)} return a.find((x) => x > 9) === a.find((x) => x > 8) ? 1 : 0;`,
@@ -34,6 +35,9 @@ const VECTORS: Record<string, string> = {
 };
 
 const REALM_ARRAYS: Record<string, string> = {
+  "a callback that takes from another array": `${filled(6)} const b = [1, 2]; let s = 0; for (let i = 0; i < a.length; i++) { b.forEach((x) => { a.pop(); }); const y = a[i]; s = s * 10 + (y === undefined ? 7 : y); } return s;`,
+  "a callback that moves an index out of the array": `${filled(6)} const b = [1]; let k = 2; b.forEach((x) => { k = 50; }); return a[k] === undefined ? 7 : 8;`,
+  "a callback that makes an index a fraction": `${filled(6)} const b = [1]; let k = 2; b.forEach((x) => { k = 1.5; }); a[k] = 5; return a.length * 10 + a.indexOf(5);`,
   "a callback that adds to its array": `${filled(5)} a.forEach((x) => { if (x < 3) a.push(x); }); return a.length;`,
   "a callback that adds through another name": `${filled(5)} const b = a; a.forEach((x) => { if (x < 3) b.push(x); }); return a.length;`,
   "a callback that takes from its array": `${filled(5)} let s = 0; a.forEach((x) => { a.pop(); s += x; }); return s * 10 + a.length;`,

@@ -173,6 +173,20 @@ describe("#7354 X — throw and catch with the Prepared dynamic value", () => {
     await twice((answer) => template.replace("@A", answer), right, wrong);
   });
 
+  // (#8537) A Boolean carrier is thrown in its boundary box, as a number is.
+  it.each([
+    ["a literal", "try { throw true; } catch (e) { if (e !== @A) throw 1; }", "true", "false"],
+    ["a comparison", "var k = 1; try { throw k > 1; } catch (e) { if (e !== @A) throw 1; }", "false", "true"],
+    [
+      "its type",
+      "var k = 1; try { throw k > 1; } catch (e) { if (typeof e !== @A) throw 1; }",
+      "'boolean'",
+      "'number'",
+    ],
+  ])("catches a thrown Boolean: %s", async (_label, template, right, wrong) => {
+    await twice((answer) => template.replace("@A", answer), right, wrong);
+  });
+
   // The catch binding is the dynamic value, which is exact only for numbers, booleans, `undefined`, `null`,
   // native strings and (#7354 Fa, tests/issue-7354-fa-function-values.test.ts) function values (and for Error
   // objects, under every operation the carrier has). Each other payload that could
@@ -180,7 +194,6 @@ describe("#7354 X — throw and catch with the Prepared dynamic value", () => {
   // arm and update this list. (#7354 Ty) The catch binding enters the carrier without the box arm's `carrierKindOf`, so
   // this list is also what keeps `TYPEOF_KIND` (the `typeof` answers of the admitted kinds) complete.
   it.each([
-    ["a typed Boolean throw", "try { throw true; } catch (e) { if (!e) throw 1; }", "throw val not in slice 9"],
     // (#7579) "a vector store" left this table: an array literal is the realm's array, whose store throws no null.
     [
       "a call through a dynamic value in a program without a function value (always a TypeError)",

@@ -20,6 +20,7 @@ import {
   lowerProvenNumber,
 } from "../lowering/in-place-callback-lowering.js";
 import { type IrLabelId, irDynamic, irVal, irVec, type IrType, type IrValueId } from "../nodes.js";
+import { irBool } from "../numeric/boolean-brand.js";
 import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIf } from "../realm/throw-type-error.js";
 import { IR_NUMBER_TO_STRING_FN } from "../string-runtime.js";
@@ -131,7 +132,7 @@ const lowerFind: Lowering = (call) => {
   return elementUnless(atEnd, call, () => call.b.emitVecGet(call.vector, place, F64));
 };
 
-const lowerSome: Lowering = (call) => call.b.emitUnary("i32.eqz", search(call, (truth) => truth).atEnd, I32);
+const lowerSome: Lowering = (call) => call.b.emitUnary("i32.eqz", search(call, (truth) => truth).atEnd, irBool());
 
 const lowerEvery: Lowering = (call) => search(call, (truth) => call.b.emitUnary("i32.eqz", truth, I32)).atEnd;
 
@@ -212,7 +213,7 @@ function search(
     when(b, stops(call.answer(element, index)), () => b.emitBrLabel(loop, "break")),
   );
   const place = b.emitSlotRead(slot);
-  return { place, atEnd: b.emitBinary("i32.eq", place, length, I32) };
+  return { place, atEnd: b.emitBinary("i32.eq", place, length, irBool()) };
 }
 
 /** The element `present` gives unless it is `missing`: a number, or a dynamic value where `undefined` differs from NaN. */
