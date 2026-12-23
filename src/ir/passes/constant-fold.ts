@@ -306,6 +306,7 @@ const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
   "i32.add": (l, r) => i32Arith(l, r, (a, b) => a + b),
   "i32.sub": (l, r) => i32Arith(l, r, (a, b) => a - b),
   "i32.mul": (l, r) => i32Arith(l, r, (a, b) => a * b),
+  "i32.div_s": (l, r) => ((toI32(r) ?? 0) >= 2 ? i32Arith(l, r, (a, b) => a / b) : null),
   "i64.rem_s": (l, r) => {
     if (l.kind !== "i64" || r.kind !== "i64" || r.value === 0n) return null;
     if (l.value === -(1n << 63n) && r.value === -1n) return null;

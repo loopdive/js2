@@ -1,0 +1,11 @@
+             all  proven  TypeScript  annotation  known, unused  partly known  open  any in source
+parameters     8       0           0           2              5             0     0              1
+results        5       0           1           0              2             1     1              0
+variables      8       1           2           0              3             1     1              0
+expressions   50      20           4           2             15             2     7              0
+
+2 of the types from TypeScript also follow from the file, without TypeScript.
+
+why open                 names and results  expressions
+value of a property                      2            6
+global or imported name                  0            1
