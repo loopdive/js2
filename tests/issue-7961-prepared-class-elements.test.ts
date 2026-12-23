@@ -23,6 +23,33 @@ it.each([
  var out=log+"|"+c.m(null,2)+"|"+C.s(0)+"|"+count;`,
   ],
   [
+    "base and derived constructors each retain their own actual argument list",
+    `var out = "";
+class Base { constructor(x) { out += [arguments.length,x,arguments[1]].join(","); } }
+class Child extends Base { constructor() {
+  out += [arguments.length,arguments[0],arguments[1]].join(",") + "|";
+  super(1,2);
+  out += "|" + arguments[1];
+} }
+new Child(3,4);`,
+  ],
+  [
+    "ordinary methods see omitted and surplus arguments before defaults",
+    `class C {
+  m(a = 1) { return arguments.length + ":" + a; }
+  static read(x = arguments[2], y = arguments[3], z) { return [x,y,z,arguments.length].join(","); }
+}
+var c = new C();
+var out = c.m() + "|" + c.m(undefined, 2) + "|" + C.read(undefined,undefined,"third","fourth");`,
+  ],
+  [
+    "method arguments do not alias strict parameters",
+    `var C = class {
+  m(x = 3) { arguments[0] = 8; x = 4; return [arguments[0],x,arguments.length].join(","); }
+};
+var out = new C().m() + "|" + new C().m(1);`,
+  ],
+  [
     "static methods are non-enumerable own properties of the constructor, called with it as `this`",
     `class C { static m(a) { return this === C ? a + 1 : -1; } static twice(a) { return this.m(a) * 2; } n() { return 2; } }
 var d = Object.getOwnPropertyDescriptor(C, "m");
@@ -155,7 +182,11 @@ it.each([
     "class C { m(a = 1) { function a() {} return typeof a; } }\nnew C().m();",
     "has a function declaration named as a parameter of a list that is not simple",
   ],
-  ["`arguments.length`", "class C { m(a = 1) { return arguments.length; } }\nnew C().m();", "has an `arguments` use"],
+  [
+    "a generator returning its arguments object",
+    "class C { *m(a = 1) { return arguments; } }\nnew C().m();",
+    "has an `arguments` use",
+  ],
   ["`static constructor`", "class C { static constructor() {} }\nnew C();", "has a static method named `constructor`"],
 ])(
   "refuses %s at select",

@@ -16,11 +16,10 @@ import {
   PROVIDED_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
   isProvidedGlobalName,
-  type GlobalObjectEnumeration,
 } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { EAGER_ITERATOR_HELPERS } from "../../shared/contracts/iterator-members.js";
-import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
+import { DATE_FIELD_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
 import {
   KEYED_COLLECTIONS,
   SIZED_COLLECTIONS,
@@ -58,7 +57,6 @@ import {
   SYMBOL_PROTOTYPE_METHODS,
   BIGINT_STATICS,
   SYMBOL_STATICS,
-  DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
@@ -642,7 +640,7 @@ export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
  * (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`) or a host's name (`HOST_ONLY_GLOBAL_NAMES`, `STANDALONE_ABSENT_GLOBAL_NAMES`). Its global object has no such
  * property, whatever the lib declares.
  */
-export const isUnheldGlobalName = (name: string): boolean =>
+const isUnheldGlobalName = (name: string): boolean =>
   UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) ||
   HOST_ONLY_GLOBAL_NAMES.has(name) ||
   STANDALONE_ABSENT_GLOBAL_NAMES.has(name);
@@ -670,21 +668,13 @@ const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([
   "Atomics",
   ...WEAK_HOLDER_NAMES,
 ]);
-const STANDALONE_GLOBAL_NAMES = [
+export const STANDALONE_GLOBAL_NAMES: readonly string[] = [
   ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => !PROVIDED_BEFORE_HELD.has(name)), ...PROVIDED_GLOBAL_NAMES]),
 ].filter((name) => !isUnheldGlobalName(name));
 const standaloneGlobalNames: ReadonlySet<string> = new Set(STANDALONE_GLOBAL_NAMES);
 
 /** (#7672) Whether a standalone realm's global object has its own property `name` before any code runs. */
 export const realmOwnsGlobal = (name: string): boolean => standaloneGlobalNames.has(name);
-
-/**
- * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one
- * of its globals, whose existing property the declaration binds without making it enumerable.
- */
-export function globalObjectEnumeration(declared: readonly string[]): GlobalObjectEnumeration | undefined {
-  return declared.some(realmOwnsGlobal) ? undefined : { declared, hidden: STANDALONE_GLOBAL_NAMES };
-}
 
 /**
  * (#7586) Whether the realm's global object holds `name` only through its [[Prototype]]: a key of `Object.prototype`
@@ -735,6 +725,7 @@ export const PROTOTYPE_METHOD_IDS: ReadonlyMap<string, string> = new Map(
   ),
 );
 export const PROTOTYPE_METHOD_NAMES: ReadonlySet<string> = new Set(PROTOTYPE_METHOD_IDS.keys());
+type DateTimeValueMethod = Exclude<(typeof DATE_TIME_METHODS)[number], "valueOf">;
 /**
  * (#7557) The member names of the built-in functions a call through a value may answer, by the group of
  * `heldBuiltinRungs` that names its rungs from it, and (#7709) the realm plain objects' methods
@@ -748,7 +739,9 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   number: NUMBER_DECIMAL_FORMAT_METHODS,
   conversions: ["toString", "valueOf"],
   localeString: "toLocaleString",
-  dateTime: DATE_TIME_METHODS,
+  // (#8297) `valueOf` is answered with `toString` by the conversion methods (`conversionMethods`), which
+  // OrdinaryToPrimitive and a call share: a rung here would be a second answer.
+  dateTime: DATE_TIME_METHODS.filter((name): name is DateTimeValueMethod => name !== "valueOf"),
   dataView: DATA_VIEW_METHODS,
   arrayBufferIsView: ARRAY_BUFFER_IS_VIEW,
   errorIsError: ERROR_IS_ERROR,

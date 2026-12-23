@@ -56,7 +56,7 @@ import { findConstructorImplementation, isClassDefinition, type ClassPlacement }
 import { functionInstanceName } from "../../shared/named-evaluation.js";
 import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIf } from "../realm/throw-type-error.js";
-import { opensVarScope } from "../../shared/var-scopes.js";
+import { opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 
@@ -69,9 +69,12 @@ export function isFunctionLocalDeclaration(node: ts.Node): node is ts.FunctionDe
   return ts.isFunctionDeclaration(node) && node.body !== undefined && !ts.isSourceFile(node.parent);
 }
 
-/** The body of the function `node` is declared in, if any. */
+/** The function or static block `node` is declared in, if any. */
+export const enclosingFunction = (node: ts.Node): VarScope | undefined => ts.findAncestor(node.parent, opensVarScope);
+
+/** The body of the function or static block `node` is declared in, if any. */
 export function enclosingFunctionBody(node: ts.Node): ts.Node | undefined {
-  return ts.findAncestor(node.parent, opensVarScope)?.body;
+  return enclosingFunction(node)?.body;
 }
 
 /** (#7829) A program's carrier-export projection (`exportCarrierProjection`), of the exports of its entry. */
