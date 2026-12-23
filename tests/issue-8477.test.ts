@@ -5,6 +5,7 @@
 // as node does.
 import { afterEach, expect, it, vi } from "vitest";
 import { entryLexicals } from "../src/ir/functions/entry-lexicals.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { ts } from "../src/ts-api.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -178,6 +179,78 @@ it(
         "function* d() { const fs = []; for (let i = 0; i < 4; i++) { fs.push(() => i); yield i; i++; } yield fs.map((f) => f()).join(); } for (const x of d()) print(x);",
       ].join("\n"),
     ),
+  SLOW,
+);
+
+const early = (makes: string, uses = "g().next().value", declares = "let k = 3;") =>
+  `${makes} let r = "none"; try { r = ${uses}; } catch (e) { r = e.name; } ${declares} return r + k;`;
+agrees(
+  "a generator that uses a captured binding before its declaration",
+  early("function* g() { yield k; }"),
+  early("const g = function* () { yield k; };"),
+  early("function* g() { yield typeof k; }"),
+  early("function* g() { k = 5; yield 1; }", undefined, "let k;"),
+  early("function* g() { k++; yield 1; }"),
+  early("function* g() { yield (() => k)(); }"),
+  early("function* g(a = k) { yield a; }"),
+  early("function* g() { function* h() { yield k; } yield* h(); }"),
+  early("const o = { *g() { yield k; } };", "o.g().next().value"),
+  "function* g() { yield 1; k += 2; yield k; } const it = g(); let r = '' + it.next().value; try { it.next(); } catch (e) { r += e.name; } let k = 3; return r + k;",
+  "function* g() { yield 1; k += 2; yield k; } const it = g(); let r = '' + it.next().value; let k = 3; return r + it.next().value + k;",
+  byCase("case 0: let k = 1; case 1: return (function* () { yield k; })().next().value;"),
+);
+
+it(
+  "an async function rejects for such a use",
+  () =>
+    printsAsNode(`
+    const say = (v) => print("ok " + v), fail = (e) => print("rejected " + e.name);
+    function a() { const g = async () => k; g().then(say, fail); let k = 3; g().then(say, fail); } a();
+    function b() { async function g() { await 0; return k; } g().then(say, fail); let k = 4; } b();
+    function c() { const o = { async m() { return typeof k; } }; o.m().then(say, fail); let k = 5; } c();
+    function d() { async function* g() { yield k; } g().next().then(say, fail); let k = 6; } d();
+    function e(n) { switch (n) { case 0: let k = 1; case 1: (async () => k)().then(say, fail); } } e(0); e(1);
+  `),
+  SLOW,
+);
+
+const runs = (what: string, ...sources: readonly string[]) =>
+  it.each(sources)(
+    what,
+    async (source) => {
+      const result = await compileAfterRpc(source, { ...runnerOptions(), fileName: "test.ts" });
+      expect(result.success, result.errors.map(({ message }) => message).join()).toBe(true);
+      expect(() => instantiatePreparedArtifact(result).instance.exports.__module_init()).not.toThrow();
+    },
+    SLOW,
+  );
+
+runs(
+  "an annotated function keeps the typed value of a declaration before it: %s",
+  "function f(x: number): number { let self: number = x; function g(): number { return self; } return g(); } if (f(4) !== 4) throw 1;",
+  "function f(x: string): number { const s: string = x; function g(): number { return s.length; } return g(); } if (f('abc') !== 3) throw 1;",
+  "function f(x: number): boolean { const s: number = x; function g(): boolean { return s > 3; } return g(); } if (!f(5)) throw 1;",
+);
+
+runs(
+  "a call passes the captured binding, not one of the same name at the call: %s",
+  "function f(x: number): number { const a: number = x; function g(): number { return a; } { const a: number = 50; if (a > 3) return g() + a; } return 0; } if (f(1) !== 51) throw 1;",
+);
+
+runs(
+  "a program without a closure can have such a binding: %s",
+  "function f(n) { switch (n) { case 1: let b = 2; b++; return b; default: b = 4; return b; } } if (f(1) !== 3) throw 1;",
+  "function f(n) { switch (n) { case 1: let b = 2; b++; return b; default: b = 4; return b; } } if (1 + 1 !== 2) throw 1;",
+  "function f(n) { if (n) { k; } let k = 1; return k; } if (f(0) !== 1) throw 1;",
+);
+
+it(
+  "an annotated function that writes a captured binding is refused, and does not throw out of the compile",
+  async () => {
+    const source =
+      "function f(): number { let k: number = 1; function inc(): number { k++; return k; } inc(); return k; } f();";
+    expect((await compileAfterRpc(source, { ...runnerOptions(), fileName: "test.ts" })).success).toBe(false);
+  },
   SLOW,
 );
 

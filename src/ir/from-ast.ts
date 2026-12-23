@@ -314,7 +314,9 @@ import {
   bindSharedParameters,
   declareDynamicSlot,
   heldType,
-  mutableCaptureCell,
+  bindCapture,
+  captureArgument,
+  captureParameterType,
   isCapturedByOrdinaryDescriptor,
   lowerClosureCaptureBindings,
   sharedStorageOf,
@@ -3176,13 +3178,6 @@ export type ScopeBinding =
       bodyVar?: ts.Block;
     };
 
-/**
- * Slice 3 (#1169c): one entry in a closure / nested-function's capture
- * set. `outerValue` is the SSA value the call-site uses to materialize
- * the capture argument; for mutable captures, the call-site wraps it
- * in a refcell on first use (rebinding `cx.scope` in-place so
- * subsequent outer reads/writes go through the cell).
- */
 interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLoweringPlans {
   readonly evalValues?: { slot: number; values: ReadonlySet<ts.ExpressionStatement> };
   readonly builder: IrFunctionBuilder;
@@ -8011,11 +8006,6 @@ function lowerOwnPropertyMethodCall(expr: ts.CallExpression, method: OwnProperty
  * Prepends capture args to the user args and emits a direct `call`
  * (no struct, no funcref) — matches the legacy
  * `compileNestedFunctionDeclaration` pattern.
- *
- * Mutable captures: if the outer hasn't already wrapped the variable
- * in a refcell (because no closure-VALUE has been built that captured
- * it as mutable), wrap it here and rebind `cx.scope[name]` so subsequent
- * outer reads/writes go through the cell.
  */
 function lowerNestedFuncCall(
   binding: {
@@ -8033,28 +8023,7 @@ function lowerNestedFuncCall(
   if (argExprs.length !== binding.signature.params.length) {
     demoteToLegacy("call-arity-unsupported", `ir/from-ast: nested func call arity mismatch in ${cx.funcName}`);
   }
-  const args: IrValueId[] = [];
-  for (const cap of binding.captures) {
-    const live = cx.scope.get(cap.name);
-    if (cap.mutable) {
-      args.push(mutableCaptureCell(cap.name, "call-resolution-unsupported", cx).value);
-    } else {
-      // Read-only capture — read the CURRENT value from outer scope. If
-      // an earlier sibling's mutable capture upgraded the binding to a
-      // refcell, deref through it.
-      if (live?.kind === "local" && live.type.kind === "boxed") {
-        const v = cx.builder.emitRefCellGet(live.value, live.type.inner);
-        args.push(v);
-      } else if (live?.kind === "local") {
-        args.push(live.value);
-      } else {
-        demoteToLegacy(
-          "call-resolution-unsupported",
-          `ir/from-ast: nested capture "${cap.name}" not in scope (${cx.funcName})`,
-        );
-      }
-    }
-  }
+  const args = binding.captures.map((cap) => captureArgument(cap, "call-resolution-unsupported", cx).value);
   for (let i = 0; i < argExprs.length; i++) {
     const expected = binding.signature.params[i]!;
     const argVal = lowerExpr(argExprs[i]!, cx, expected);
@@ -16268,42 +16237,9 @@ function lowerClosureExpressionWithSignature(
     );
   }
 
-  // Materialize capture args. Mutable captures need a refcell; if the
-  // outer doesn't already have one (a sibling closure may have built
-  // one earlier), create it now and rebind the outer scope.
-  const captureArgs: IrValueId[] = [];
-  const captureFieldTypes: IrType[] = [];
-  for (const cap of captures) {
-    if (cap.withField || cap.mappedParameter || cap.initialized) {
-      captureFieldTypes.push(cap.type);
-      captureArgs.push(cap.outerValue);
-      continue;
-    }
-    if (cap.mutable) {
-      const cell = mutableCaptureCell(cap.name, "body-shape-rejected", cx);
-      captureFieldTypes.push(cell.type);
-      captureArgs.push(cell.value);
-    } else {
-      // Read-only — pass the current scalar value. If a sibling closure
-      // already upgraded the binding to a refcell, deref now so the
-      // captured value is the unboxed scalar (the lifted body sees it
-      // as the scalar IrType, which matches our `cap.type`).
-      const live = cx.scope.get(cap.name);
-      let v: IrValueId;
-      if (live?.kind === "local" && live.type.kind === "boxed") {
-        v = cx.builder.emitRefCellGet(live.value, live.type.inner);
-      } else if (live?.kind === "local") {
-        v = live.value;
-      } else {
-        demoteToLegacy(
-          "body-shape-rejected",
-          `ir/from-ast: closure capture "${cap.name}" not in scope (${cx.funcName})`,
-        );
-      }
-      captureFieldTypes.push(cap.type);
-      captureArgs.push(v);
-    }
-  }
+  const captured = captures.map((cap) => captureArgument(cap, "body-shape-rejected", cx));
+  const captureArgs = captured.map(({ value }) => value);
+  const captureFieldTypes = captured.map(({ type }) => type);
 
   // Lift body: the lifted function takes (__self: IrType.closure, ...sig.params) and reads captures via `closure.cap`.
   const lifted = owningRefusals(expr, () =>
@@ -16405,11 +16341,8 @@ function liftNestedFunction(
 
   // Prepend capture params before the user's params.
   for (const cap of captures) {
-    const innerVal = asVal(cap.type);
-    // #1926 — boxed.inner is an IrType; wrap the scalar ValType with irVal.
-    const paramType: IrType = cap.mutable && innerVal ? { kind: "boxed", inner: irVal(innerVal) } : cap.type;
-    const v = builder.addParam(cap.name, paramType);
-    scope.set(cap.name, { kind: "local", value: v, type: paramType });
+    const type = captureParameterType(cap, cx);
+    bindCapture(cap, builder.addParam(cap.name, type), type, scope);
   }
   for (let i = 0; i < fn.parameters.length; i++) {
     const p = fn.parameters[i]!;
