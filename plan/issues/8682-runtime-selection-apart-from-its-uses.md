@@ -1,9 +1,10 @@
 ---
 id: 8682
 title: "What a program selects from the native runtime is one record, apart from where it uses it"
-status: in-progress
+status: done
 created: 2026-12-23
 updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: m
 feasibility: medium
@@ -82,8 +83,12 @@ merges.
 
 ## Result
 
-2026-12-23, compared with PR 8627 at ca5eb4a980. 119 test262 files (step 30)
-have the same verdict and the same bytes at f7f5b7a7c4. The changes after the review are not compared yet.
+2026-12-23, compared with PR 8627 at ca5eb4a980, Prepared path, standalone. The bytes and the verdicts are the same in every
+case: 430 files (every 75th of `language`, `annexB` and `built-ins` without Temporal) before the review, 78 files (every 45th
+of nine directories) and the Temporal library with one of its tests on the final code.
+
+Review by a fresh agent, 212 pairs of own programs: no difference in output. Its findings, all repaired: this file claimed
+that the invocation side is complete, the record had no Booleans, and most wrong changes of the selection passed the tests.
 
 Tests: `tests/issue-3518-native-string-value-planning.test.ts`. Each of ten single changes of the selection, such as a
 forgotten projection filter, fails it.
