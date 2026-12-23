@@ -29,6 +29,7 @@ import {
 import { throwRealmError } from "../functions/function-object-lowering.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { evaluatesFieldKeys } from "../../shared/class-syntax.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
 import { runInitializer } from "./class-initializer-units.js";
@@ -49,9 +50,10 @@ const THIS_RECORD = "super.this";
 const THIS_SLOT = "this";
 const CLASS_RECORD_SLOT = "class";
 
-/** The expression of a class's `extends` clause, `null` included; none for a base class. */
+/** The expression of a class's `extends` clause without its parentheses, `null` included; none for a base class. */
 export function classHeritage(node: ts.ClassLikeDeclaration): ts.Expression | undefined {
-  return node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+  const heritage = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+  return heritage && skipOuterExpressions(heritage.expression);
 }
 
 /** A derived class's explicit `constructor`, whose unit leads with the derived frame. */

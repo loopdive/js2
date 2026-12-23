@@ -72,6 +72,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.get": declaration("js.object.get", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
+  "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-index-read": declaration("js.object.try-array-index-read", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.try-element-field-read": declaration("js.object.try-element-field-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
@@ -154,6 +155,16 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.typed-array-byte-offset": declaration("js.object.typed-array-byte-offset", [EXTERNAL, FLAGS], [FLAGS]),
   // (#8168) IsTypedArrayOutOfBounds: its buffer is detached.
   "js.object.typed-array-out-of-bounds": declaration("js.object.typed-array-out-of-bounds", [EXTERNAL], [BOOLEAN]),
+  // (#8332) A Uint8Array's text forms (`UINT8_ARRAY_TEXT_ALPHABETS`, `LAST_CHUNK_HANDLINGS`): the decoding of a String
+  // under an alphabet and a last-chunk mode, as the count of its bytes below a maximum (-1 for a SyntaxError) and as
+  // their write into a Uint8Array, answering the code units read; the encoding, with `omitPadding`.
+  "js.object.uint8-array-decoded-length": declaration(
+    "js.object.uint8-array-decoded-length",
+    [EXTERNAL, I32, I32, FLAGS],
+    [FLAGS],
+  ),
+  "js.object.uint8-array-decode": declaration("js.object.uint8-array-decode", [EXTERNAL, I32, I32, EXTERNAL], [FLAGS]),
+  "js.object.uint8-array-encode": declaration("js.object.uint8-array-encode", [EXTERNAL, I32, BOOLEAN], [EXTERNAL]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
   // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and
@@ -358,6 +369,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-to-lower": declaration("js.object.string-to-lower", [EXTERNAL], [EXTERNAL]),
   "js.object.string-to-upper": declaration("js.object.string-to-upper", [EXTERNAL], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),
+  // (#8588) CreateHTML's attribute value with every `"` replaced by `&quot;`.
+  "js.object.string-escape-quote": declaration("js.object.string-escape-quote", [EXTERNAL], [EXTERNAL]),
   "js.object.has-source-closure-layout": declaration("js.object.has-source-closure-layout", [EXTERNAL], [BOOLEAN]),
   // (#7354 O2) IsConstructor (§7.2.4) of a function object: false for one `init-function` made without [[Construct]]
   // (an accessor).
@@ -393,7 +406,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7697) parseInt (§19.2.5) of a string and a radix already ToInt32-converted (0: none), and parseFloat (§19.2.4).
   "js.object.parse-int": declaration("js.object.parse-int", [EXTERNAL, FLAGS], [FLAGS]),
   "js.object.json-parse": declaration("js.object.json-parse", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#8363) QuoteJSONString (§25.5.2.3) of a native string.
+  "js.object.json-quote": declaration("js.object.json-quote", [EXTERNAL], [EXTERNAL]),
   "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),
+  // (#8400) Annex B escape (§B.2.1.1) / unescape (§B.2.1.2) of a string the caller has ToString-converted.
+  "js.object.escape": declaration("js.object.escape", [EXTERNAL], [EXTERNAL]),
+  "js.object.unescape": declaration("js.object.unescape", [EXTERNAL], [EXTERNAL]),
   // (#7732) The realm's exact BigInt carrier of a native string (StringToBigInt; null where it is no
   // StringIntegerLiteral) and of an integral f64 within the narrow carrier; a carrier's format in an f64 radix 2–36.
   "js.object.bigint-from-string": declaration("js.object.bigint-from-string", [EXTERNAL], [EXTERNAL]),
@@ -406,6 +424,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.symbol-create": declaration("js.object.symbol-create", [EXTERNAL], [EXTERNAL]),
   "js.object.symbol-for": declaration("js.object.symbol-for", [EXTERNAL], [EXTERNAL]),
   "js.object.symbol-key-for": declaration("js.object.symbol-key-for", [EXTERNAL], [EXTERNAL]),
+  // (#8359) Math.sumPrecise's exact sum: a new state, a Number added to it, its rounded sum.
+  "js.object.sum-precise-new": declaration("js.object.sum-precise-new", [], [EXTERNAL]),
+  "js.object.sum-precise-add": declaration("js.object.sum-precise-add", [EXTERNAL, FLAGS], []),
+  "js.object.sum-precise-result": declaration("js.object.sum-precise-result", [EXTERNAL], [FLAGS]),
   "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
   "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });

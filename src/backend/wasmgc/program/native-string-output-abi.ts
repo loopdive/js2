@@ -4,7 +4,7 @@ import { irCallableBindingKey, irIntrinsicFuncRef } from "../../../ir/core/calla
 import { IR_STRING_CONCAT_FN, irStringConcatManySymbol } from "../../../ir/core/string-callables.js";
 import { IR_ASYNC_STRING_CONCAT_5_FN } from "../../../ir/core/async-callables.js";
 import type { IrType } from "../../../ir/core/types.js";
-import { nativeAsyncCallableValueTypes } from "../../../ir/runtime/native-async-callables.js";
+import { preparedValueTypes } from "../../../ir/program/prepared-value-types.js";
 import { preparedIrCallableSignature } from "../../../ir/program/abi-signatures.js";
 import {
   preparedIrRuntimeAbiAnchor,
@@ -142,6 +142,7 @@ export function nativeStringOutputAbiBindings(
   const anchor = preparedIrRuntimeAbiAnchor(program.inventory);
   const keys = nativeStringTypeKeys(plan.stringKey);
   const bindings = new Map<string, NativeStringOutputAbiBinding>();
+  const ownerTypes = new Map(projection.prepared.functions.map((fn) => [fn.unitId, preparedValueTypes(fn)]));
   for (const use of requirements.uses) {
     const occurrence = requirements.demands.occurrences[use.occurrence]!;
     const buffer = requirements.demands.buffers[occurrence.bufferIndex]!;
@@ -165,9 +166,8 @@ export function nativeStringOutputAbiBindings(
       fail("missing unique output callable declaration");
     const declaration = declarations[0]!;
     if (declaration.space !== "function") fail("output callable is not a function");
-    const fn = projection.prepared.functions.find((row) => row.unitId === buffer.ownerUnitId);
-    if (!fn) fail("output occurrence has no physical owner");
-    const types = nativeAsyncCallableValueTypes(fn);
+    const types = ownerTypes.get(buffer.ownerUnitId);
+    if (!types) fail("output occurrence has no physical owner");
     const args =
       instruction.kind === "string.concat"
         ? [instruction.lhs, instruction.rhs]
