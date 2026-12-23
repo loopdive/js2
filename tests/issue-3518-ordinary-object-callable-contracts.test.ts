@@ -25,6 +25,7 @@ const CONTRACTS = [
   ["js.object.create-range-error", [REF], [REF]],
   // (#7354 O3) OrdinarySet, its original receiver beside the object, as Get's
   ["js.object.set", [REF, REF, REF, REF], [BOOL]],
+  ["js.object.set-primitive", [REF, REF, REF, REF], [BOOL]],
   // (#7354 G1, #7352) a realm brand of an object ([[ErrorData]], an array), an error's creation (message, constructor selector), and
   // Error.prototype.toString; a built-in function object by its selector
   ["js.object.has-brand", [REF, { kind: "val", val: { kind: "i32" } }], [BOOL]],

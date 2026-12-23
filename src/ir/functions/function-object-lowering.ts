@@ -98,6 +98,8 @@ export interface FunctionObjectLoweringHost {
   readonly requireOwner: (ownerUnitId: IrUnitId) => void;
   readonly lowerExpression: (source: ts.Expression) => IrValueId;
   readonly boxConcrete: (value: IrValueId, type: IrType, source: ts.Expression) => IrValueId | null;
+  /** `String(v)`'s conversion of the evaluated `source`. */
+  readonly toStringOf: (value: IrValueId, source: ts.Expression) => IrValueId;
 }
 
 /**
