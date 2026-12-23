@@ -17,6 +17,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import type { LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders } from "./native-descriptor-readers.js";
 import { fillMathRandom, reserveMathRandom, type MathRandomReservations } from "./native-math-random.js";
@@ -306,6 +307,7 @@ type Body = (
   tx: PhysicalModuleReservations,
   helpers: RecordHelpers | undefined,
   own: readonly FuncHandle[],
+  lowerLibrary: LowerLibraryFunction,
 ) => PhysicalFunctionDefinition & Readonly<{ intrinsicValues?: readonly IntrinsicValue[]; ordinaryHits?: number }>;
 /**
  * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
@@ -322,6 +324,7 @@ interface OwnHelper {
     dependencies: NativeSourceObjectDependencies,
     tx: PhysicalModuleReservations,
     needs: readonly FuncHandle[],
+    lowerLibrary: LowerLibraryFunction,
   ) => PhysicalFunctionDefinition;
   readonly servedAs?: string;
 }
@@ -1524,6 +1527,7 @@ export function nativeSourceObjectReservationInventory(
 export function fillNativeSourceObjectResources(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
+  lowerLibrary: LowerLibraryFunction,
 ): ReadonlyMap<number, readonly Instr[]> {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
@@ -1543,14 +1547,14 @@ export function fillNativeSourceObjectResources(
   if (owner.random) fillMathRandom(tx, owner.random);
   for (const [helper, token] of owner.helpers) {
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);
-    tx.fillFunction(token, helper.body(owner.dependencies, tx, needs));
+    tx.fillFunction(token, helper.body(owner.dependencies, tx, needs, lowerLibrary));
   }
   const realmValues = new Map<number, readonly Instr[]>();
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
     if (!adapter) continue;
     const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
-    const { body, intrinsicValues, ...rest } = adapter.body(owner.dependencies, tx, handles, own);
+    const { body, intrinsicValues, ...rest } = adapter.body(owner.dependencies, tx, handles, own, lowerLibrary);
     tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { ...rest, body: neutralToGc(body) }));
     for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
   }
