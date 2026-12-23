@@ -29,9 +29,10 @@
 //   node scripts/auto-park-merge-group-failure.mjs <run-id>
 //     Reads the run, maps gh-readonly-queue/main/pr-<N>-<sha> -> PR N, checks
 //     for a genuinely-failed job, and parks PR N. Requires `gh` authenticated
-//     with pull-requests:write, issues:write, actions:read (GITHUB_TOKEN is
-//     sufficient; queue enforcement is called directly and never depends on a
-//     downstream labeled-event workflow).
+//     with pull-requests:write, issues:write, actions:read. GITHUB_TOKEN may
+//     not remove a queue entry (#8798), so QUEUE_TOKEN carries the App token
+//     for that; it is called directly and never depends on a downstream
+//     labeled-event workflow.
 //   node scripts/auto-park-merge-group-failure.mjs --self-check
 //     Runs the pure-logic unit checks (branch parse + real-vs-cancellation
 //     classification) with no network access and exits non-zero on failure.
@@ -48,8 +49,12 @@ const MARKER = "<!-- auto-park-bot:merge-group-failure -->";
 
 // IMPORTANT: invoke gh via execFileSync with an ARG ARRAY (never a shell
 // string) — args bypass the shell so refs/SHAs with special chars are safe.
-function gh(args) {
-  return execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+function gh(args, token = process.env.GH_TOKEN) {
+  return execFileSync("gh", args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, ...(token && { GH_TOKEN: token }) },
+  });
 }
 function ghMaybe(args) {
   try {
@@ -418,7 +423,9 @@ async function enforceParkedPullRequest(prNumber) {
   if (identity.number !== prNumber || typeof identity.node_id !== "string" || identity.node_id.length === 0)
     throw new Error("unknown parked pull-request identity");
   const graphql = async (query, variables) => {
-    const response = JSON.parse(gh(["api", "graphql", "-f", "query=" + query, "-f", "id=" + variables.id]));
+    const response = JSON.parse(
+      gh(["api", "graphql", "-f", "query=" + query, "-f", "id=" + variables.id], process.env.QUEUE_TOKEN),
+    );
     if (
       !response ||
       typeof response !== "object" ||
@@ -458,7 +465,6 @@ async function park(prNumber, failedDetails, runUrl, groupPrs = [prNumber]) {
     `labels[]=${HOLD_LABEL}`,
   ]);
   if (!label.ok) throw new Error(`hold label failed: ${(label.stderr || "").slice(0, 160)}`);
-  await enforceParkedPullRequest(prNumber);
   // #3914 — when the group held more than one PR, the failure is attributable
   // to the GROUP, not to this PR specifically. Say so, and name the co-members
   // so whoever triages knows to look across them rather than assuming this PR
@@ -482,6 +488,8 @@ Run: ${runUrl}
     `auto-park: parked #${prNumber} (label=${label.ok} comment=${comment.ok}) — failed: ${failedJobs.join(", ")}`,
   );
   if (!comment.ok) console.error(`  comment error: ${(comment.stderr || "").split("\n")[0].slice(0, 160)}`);
+  // Last: if it throws, the PR already says why it is held.
+  await enforceParkedPullRequest(prNumber);
 }
 
 // --- self-check (no network) ------------------------------------------------

@@ -69,3 +69,15 @@ it(
 })();`),
   SLOW,
 );
+
+it(
+  "reads what a `with` body or a getter on Object.prototype left in a property",
+  async () =>
+    agrees(`function inWith() { const o = { x: 1 }; with ({}) { o.x = "s"; } return o.x; }
+function deleted() { const o = { x: 1 }; with ({}) { delete o.x; } return o.x; }
+// A key the literal lacks: the getter it finds gets the literal as \`this\`.
+function inherited() { Object.defineProperty(Object.prototype, "q", { get() { this.x = "s"; return 1; }, configurable: true });
+  const o = { x: 1 }, g = { get z() { return this.q; }, x: 1 }; o.q; g.z; delete Object.prototype.q; return o.x + g.x; }
+var out = [inWith(), deleted(), inherited()].map(String).join();`),
+  SLOW,
+);
