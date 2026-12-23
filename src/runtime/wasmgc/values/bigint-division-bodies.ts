@@ -21,15 +21,13 @@ import {
   storeAndCarry,
   subtractInto,
   trimLength,
+  MAX_BIT_COUNT,
+  NO_ANSWER,
   type BigIntKernelDefinition,
   type Magnitude,
 } from "./bigint-arithmetic-bodies.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { counterLoopInstrs, i32Const, i64Const, ifEmpty, localGet, localSet, whileLoopInstrs } from "./emit-idioms.js";
-
-const NO_ANSWER: Instr[] = [{ op: "ref.null.extern" }, { op: "return" }];
-/** The exponent past which a base other than 0, 1 and -1 has no result this runtime can hold. */
-const MAX_EXPONENT = 1n << 24n;
 
 const quotientSlots = (types: BigIntCarrierTypes) => {
   const limbs: ValType = { kind: "ref_null", typeIdx: types.limbs };
@@ -153,8 +151,8 @@ export function buildBigIntQuotientDefinition(types: BigIntCarrierTypes): BigInt
 
 /**
  * `a ** b` by squaring: the result takes the base's current power for each set bit of the exponent. A base of 0, 1
- * or -1 has a result at any exponent, which then counts only by its parity; any other base past
- * {@link MAX_EXPONENT} traps, as no memory holds the result.
+ * or -1 has a result at any exponent, which then counts only by its parity; any other base has none past
+ * {@link MAX_BIT_COUNT}.
  */
 export function buildBigIntPowerDefinition(types: BigIntCarrierTypes): BigIntKernelDefinition {
   const limbs: ValType = { kind: "ref_null", typeIdx: types.limbs };
@@ -195,7 +193,7 @@ export function buildBigIntPowerDefinition(types: BigIntCarrierTypes): BigIntKer
     i32Const(2),
     { op: "i32.gt_u" },
     localGet(at.EXPONENT),
-    i64Const(MAX_EXPONENT),
+    i64Const(MAX_BIT_COUNT),
     { op: "i64.gt_u" },
     { op: "i32.or" },
   ];
@@ -222,7 +220,7 @@ export function buildBigIntPowerDefinition(types: BigIntCarrierTypes): BigIntKer
         ifEmpty(
           // Only the exponent's parity counts for a unit base, and that it is not zero.
           [localGet(at.ODD), { op: "i64.extend_i32_u" }, i64Const(2n), { op: "i64.or" }, localSet(at.EXPONENT)],
-          [{ op: "unreachable" }],
+          NO_ANSWER,
         ),
       ]),
       ...allocate(types, at, [i32Const(1)]),

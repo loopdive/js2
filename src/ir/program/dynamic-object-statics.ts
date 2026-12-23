@@ -359,7 +359,8 @@ function ordinaryHasProperty(
     ];
   };
   const miss: Arm = (s) => {
-    if (known !== undefined) return refuse(s);
+    // (#8547) A program that copies built-ins asks `"get" in descriptor`: the walk tells there, as for a computed key.
+    if (known !== undefined) return b.program.objects.listsOwnKeys ? named(s) : refuse(s);
     if (!b.admitted.includes("symbol")) return named(s);
     // ToPropertyKey has run exactly once. A symbol miss can still hide a well-known protocol property.
     const string = b.fresh();
@@ -722,6 +723,7 @@ function ordinaryObjectStatic(
         result,
       );
     case "getOwnPropertyNames":
+    case "getOwnPropertySymbols":
     case "keys":
       return byConverted(
         first,

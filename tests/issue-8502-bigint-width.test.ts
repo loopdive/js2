@@ -47,7 +47,9 @@ for (var i = 0; i < bits.length; i++) answer(function () { return BigInt.asIntN(
       `${ANSWER}var values = [${values.join(", ")}];
 for (var i = 0; i < values.length; i++) answer(function () { return BigInt.asUintN(3, values[i]); });
 answer(function () { return BigInt.asIntN(); });
-answer(function () { return BigInt.asIntN(3); });`,
+answer(function () { return BigInt.asIntN(3); });
+answer(function () { return BigInt.asUintN(2 ** 40, -1n); });
+answer(function () { return BigInt.asIntN(2 ** 40, -1n); });`,
     );
   });
 

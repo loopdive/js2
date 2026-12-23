@@ -24,9 +24,10 @@ import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import { rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { SYMBOL_CONVERSION } from "./dynamic-symbol.js";
 import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
-import type { Arm, ChainBuilders, conversionBuilders, OperatorExpansion } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders, conversionBuilders } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
+import type { OperatorExpansion } from "./shared-operator-site.js";
 
 /** V8's message for a numeric operator of a BigInt and a value of another type (§13.15.3 step 6). */
 const MIXED_TYPES = "Cannot mix BigInt and other types, use explicit conversions";
@@ -52,6 +53,29 @@ const numberOf = (
     b.kinds.kindsOf(value).filter((kind) => !besides.includes(kind)),
   );
 
+/** The RangeError `operation` throws where its row has no answer for the right operand `right`. */
+function noAnswer(b: ChainBuilders, instr: IrInstr, operation: BigIntArithmetic, right: IrValueId): Arm | undefined {
+  const error = BIGINT_ARITHMETIC_RANGE_ERRORS[operation];
+  if (error === undefined) return undefined;
+  const { message, ofNegative } = error;
+  if (ofNegative === undefined) return (r) => rangeErrorAnswer(b, instr, message, r);
+  const bySign: Arm = (text) => {
+    const [zero, order, negative] = [b.fresh(), b.fresh(), b.fresh()];
+    return [
+      numberConst(0, zero),
+      realmCall("js.object.bigint-compare-number", [right, zero], order),
+      booleanOf("f64.lt", order, zero, negative),
+      b.branch(
+        negative,
+        (r) => [b.text(ofNegative, r)],
+        (r) => [b.text(message, r)],
+        text,
+      ),
+    ];
+  };
+  return (r) => rangeErrorAnswer(b, instr, bySign, r);
+}
+
 /**
  * `left <operation> right` of two BigInts into `result`, or the operation's RangeError where the row has no answer;
  * the TypeError where BigInts have no such operation.
@@ -69,19 +93,13 @@ export function bigintArithmetic(
     numberConst(BIGINT_ARITHMETIC[operation], code),
     realmCall("js.object.bigint-arithmetic", [left, right, code], answer),
   ];
-  const rangeError = BIGINT_ARITHMETIC_RANGE_ERRORS[operation];
+  const rangeError = noAnswer(b, instr, operation, right);
   if (rangeError === undefined) return call(result);
   const [answer, none] = [b.fresh(), b.fresh()];
   return [
     ...call(answer),
     { kind: "unary", op: "ref.is_null", rand: answer, result: none, resultType: BOOLEAN },
-    b.branch(
-      none,
-      (r) => rangeErrorAnswer(b, instr, rangeError, r),
-      (r) => [carried(answer, r)],
-      result,
-      CARRIER,
-    ),
+    b.branch(none, rangeError, (r) => [carried(answer, r)], result, CARRIER),
   ];
 }
 

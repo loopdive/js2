@@ -300,18 +300,22 @@ export function storeAndCarry(
   ];
 }
 
+/** One limb more than the longer of `x` and `y`. */
+export const beyondLonger = (x: Magnitude, y: Magnitude): Instr[] => [
+  localGet(x.length),
+  localGet(y.length),
+  localGet(x.length),
+  localGet(y.length),
+  { op: "i32.gt_u" },
+  { op: "select" },
+  i32Const(1),
+  { op: "i32.add" },
+];
+
 /** `OUT = x + y`, one limb longer than the longer operand. */
 function addMagnitudes(types: BigIntCarrierTypes, at: MagnitudeLoopSlots, x: Magnitude, y: Magnitude): Instr[] {
-  const longer: Instr[] = [
-    localGet(x.length),
-    localGet(y.length),
-    localGet(x.length),
-    localGet(y.length),
-    { op: "i32.gt_u" },
-    { op: "select" },
-  ];
   return [
-    ...allocate(types, at, [...longer, i32Const(1), { op: "i32.add" }]),
+    ...allocate(types, at, beyondLonger(x, y)),
     i64Const(0n),
     localSet(at.CARRY),
     i32Const(0),
@@ -497,6 +501,13 @@ export function canonicalCarrier(types: BigIntCarrierTypes, at: OperandSlots): I
 export type BigIntKernelDefinition = { readonly locals: LocalDef[]; readonly body: Instr[] };
 /** The kernel's `flag` parameter, which picks one of its operations. */
 export const KERNEL_FLAG = 2;
+/** The kernel's answer where the operation throws a RangeError, which its caller raises: null. */
+export const NO_ANSWER: Instr[] = [{ op: "ref.null.extern" }, { op: "return" }];
+/**
+ * The shift count and the exponent past which a result that grows with them counts as too large: this runtime's own
+ * limit. V8's is a result of 2^30 bits.
+ */
+export const MAX_BIT_COUNT = 1n << 24n;
 
 /** An operation the arithmetic function hands to a kernel. */
 export interface BigIntArithmeticDelegate {

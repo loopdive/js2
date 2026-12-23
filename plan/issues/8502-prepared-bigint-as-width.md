@@ -63,8 +63,8 @@ Prepared path (`TEST262_COMPILER_PATH=ir`), target standalone, both lists before
 ## Not done
 
 - `BigInt.asIntN(1n, v)`: ToNumber of a BigInt is a named run-time abort until #8378 makes it the TypeError.
-- `BigInt.asUintN(bits, v)` of a negative `v` with a width no memory holds is a RangeError in node and a trap here, as
-  `-1n << 2n ** 40n` already is.
+- `BigInt.asUintN(bits, v)` of a negative `v` and a width past 2^24 throws V8's RangeError; V8 computes widths up to
+  2^30. The limit is the left shift's (#8377).
 - `BigInt({ valueOf: function () { … } })` with the literal written in the call stays a named run-time abort of the
   front end (the literal takes the library signature's type); through a variable it converts.
 - `BigInt[k]` with a computed key aborts at run time, as `Symbol[k]` and `Math[k]` do.
