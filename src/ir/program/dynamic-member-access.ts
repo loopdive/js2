@@ -8,7 +8,7 @@
  *
  * (#7561) Where the program can obtain a wrapper prototype (`ProgramObjects.wrappers`) it can change it, so a
  * primitive of that kind reads through the realm's prototype (§7.3.2 GetV: [[Get]] with the primitive as receiver),
- * and a write meeting a key on it is the run-time abort (§10.1.9.2 step 2.b, a setter's call, is #7350 B3b-2). A
+ * and a write calls a setter on it, or fails (§10.1.9.2 step 2.b). A
  * String object's index keys are virtual: the realm's own-property lookup answers them (#7350 B3c).
  */
 import type { IntrinsicId } from "../core/intrinsics.js";
@@ -67,6 +67,7 @@ import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
 import {
   isStringOwnKey,
+  stringIndexWrite,
   STRING_OWN_KEYS,
   stringConstantRead,
   stringKeyRead,
@@ -585,20 +586,23 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
         (s) =>
           instr.sloppy === true ? [unread(s)] : throwTypeError(error, s);
       const absent = refused({ access: "create", kind, name });
-      // (#7693) Every string owns a read-only `length`, which shadows String.prototype's. An index key it may not own
-      // (past its length) goes on to the chain.
-      if (kind === "string" && name === "length") return refused(readOnly(kind))(r);
+      // (#7693) A string's own keys are read only and shadow String.prototype's: its `length`, and an index below it.
+      const readOnlyOfString = refused(readOnly("string"));
+      if (kind === "string" && name === "length") return readOnlyOfString(r);
       const prototype = primitiveBase(b, kind);
       if (prototype === undefined) return absent(r);
-      // (#7561) A key on the held prototype's chain may be a setter or read only (#7350 B3b-2): the run-time abort.
-      const [base, found] = [b.fresh(), b.fresh()];
-      const held = (s: IrValueId) =>
-        b.abort(instr, `${access.operation} of ${article(kind)} whose prototype chain holds the key`, s);
-      return [
-        ...b.realmIntrinsic(prototype, base),
-        realmCall("js.object.has", [base, instr.key], found),
-        b.branch(found, held, absent, r, b.carrier),
-      ];
+      const { recv, key } = instr;
+      const inherited: Arm = (s) => {
+        const [base, called] = [b.fresh(), b.fresh()];
+        return [
+          ...b.realmIntrinsic(prototype, base),
+          realmCall("js.object.set-primitive", [base, key, site.mode.value, recv], called),
+          b.branch(called, (t) => [unread(t)], absent, s, b.carrier),
+        ];
+      };
+      return isStringOwnKey(kind, name)
+        ? stringIndexWrite(b, instr, recv, key, readOnlyOfString, inherited, r)
+        : inherited(r);
     },
   };
   const result = b.fresh();

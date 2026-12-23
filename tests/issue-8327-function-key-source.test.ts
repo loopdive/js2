@@ -30,20 +30,17 @@ it("refuses a computed function key without a startup unit", async () => {
 });
 it("does not assume the standard conversion survives a reflective deletion", async () => {
   const source = `var f=function(){}; Function.prototype.toString=function(){return 'own';}; Reflect.deleteProperty(Function.prototype,'toString'); if(String(f)!=='[object Function]')throw 1;`;
-  await abortsAtRunTime(
-    source,
-    runnerOptions(),
-    "ToPrimitive of a function whose chain lost Function.prototype's toString: Object.prototype's, which the realm lacks",
-    (text) => runInNewContext(text, constants.DONT_CONTEXTIFY),
+  await abortsAtRunTime(source, runnerOptions(), "call through a value of a built-in the realm cannot call", (text) =>
+    runInNewContext(text, constants.DONT_CONTEXTIFY),
   );
 }, 180000);
 
-it("stops a read of the root's toString it lacks after a reflective deletion", async () => {
-  await abortsAtRunTime(
-    "function f(){} Reflect.deleteProperty(Function.prototype,'toString'); var out = typeof f.toString;",
+it("reads the root's toString after a reflective deletion", async () => {
+  await agreesWithNode(
+    "function f(){} Reflect.deleteProperty(Function.prototype,'toString'); var out = typeof f.toString + (f.toString === Object.prototype.toString);",
+    true,
     runnerOptions(),
-    "member read 'toString' of a function without it: Object.prototype's own, which the realm lacks",
-    (text) => runInNewContext(text, constants.DONT_CONTEXTIFY),
+    freshRealmOut,
   );
 }, 180000);
 
