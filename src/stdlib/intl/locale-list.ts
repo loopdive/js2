@@ -15,13 +15,16 @@ function toLength(value: unknown): number {
   return length >= 1 ? truncate(min(length, 9007199254740991)) : 0;
 }
 
-/** The canonical tag of one element of the argument: a tag, an Intl.Locale or an object that converts to a tag. */
-function toCanonicalTag(element: unknown): string {
-  if (isObject(element)) {
-    const slots = getSlots(localeSlots, element);
-    if (slots !== undefined) return slots.tag;
-  } else if (typeof element !== "string") throw typeError("a locale must be a string or an object");
-  return localeIdToString(parseLocaleId(`${element}`));
+/** The tag that `value` stands for: a string, an Intl.Locale or an object that converts to a string. */
+export function toTag(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (!isObject(value)) throw typeError("a locale must be a string or an object");
+  const slots = getSlots(localeSlots, value);
+  return slots === undefined ? `${value}` : slots.tag;
+}
+
+function toCanonicalTag(value: unknown): string {
+  return localeIdToString(parseLocaleId(toTag(value)));
 }
 
 /** CanonicalizeLocaleList. */

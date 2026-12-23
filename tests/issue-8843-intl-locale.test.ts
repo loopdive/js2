@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createContext, runInContext, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { builtInUses } from "./helpers/built-in-trace.js";
-import { ANSWERS_SCRIPT, EXPECTED, namedAnswers } from "./helpers/intl-answer-table.js";
+import { ANSWERS_SCRIPT, CANONICAL, EXPECTED, namedAnswers } from "./helpers/intl-answer-table.js";
 import { INTL_MODULES, linkedIntlLibrary } from "./helpers/intl-library.js";
 import { printedWithoutAborts, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { builtInPlaces, ruledFiles } from "./helpers/temporal-built-in-scan.js";
@@ -23,12 +23,28 @@ const NODE_ANSWERS: Record<string, RegExp> = {
   // It has no `variants`, neither the property nor the option.
   '["SR-ME-fonipa-u-attr-kn-t-it-x-y"]': / ME - - /,
   '["de-Latn-DE-1996", { language: "iw", script: "hebr", region: "il", variants: "FONIPA-1994" }]': /^he-Hebr-IL-1996 /,
+  '["en", { language: "cmn", variants: "xiang" }]': /^zh /,
   '["en", { variants: "" }]': /^en /,
   '["en", { variants: "fonipa-" }]': /^en /,
   '["en", { variants: "fonipa-fonipa" }]': /^en /,
   // A keyword without a value: ECMA-402 gives the empty text (MakeLocaleRecord).
   '["en-u-ca-kf-kn"]': / en en - - - true - - - {2}true -$/,
 };
+
+/** The keys of the table `name` of the data. */
+function keysOf(name: string): string[] {
+  const data = readFileSync(new URL("../src/stdlib/intl/locale-data.ts", import.meta.url), "utf8");
+  const [, table] = new RegExp(`${name} =\\s*"(.*)"`).exec(data)!;
+  return table!
+    .replace(/=[^;]*;/g, "")
+    .split(",")
+    .filter(Boolean);
+}
+
+/** The canonical form of each tag, from the `Intl` that `program` leaves. */
+function canonicalForms(program: string, tags: readonly string[]): string[] {
+  return runInNewContext(`${program}\n(tags) => tags.map((tag) => Intl.getCanonicalLocales(tag)[0])`)(tags);
+}
 
 /** The answers of `program`, which leaves the namespace object in the global `Intl`. */
 function answersOf(program: string): Record<string, string | undefined> {
@@ -60,19 +76,12 @@ describe("the data", () => {
 
   // Not the shortest tag of one without a language: node leaves some of them as they are (und-CW), against test262 (pap).
   it.runIf(isCldr48)("gives the tags of node for every alias and every likely subtag", () => {
-    const data = readFileSync(new URL("../src/stdlib/intl/locale-data.ts", import.meta.url), "utf8");
-    const keys = (table: string) =>
-      new RegExp(`${table} =\\s*"(.*)"`)
-        .exec(data)![1]!
-        .replace(/=[^;]*;/g, "")
-        .split(",")
-        .filter(Boolean);
     const tags = [
-      ...keys("LANGUAGE_ALIASES"),
-      ...keys("SUBTAG_ALIASES").map((subtag) => `und-${subtag}`),
-      ...keys("SUBTAG_ALIASES").map((subtag) => `sr-${subtag}`),
-      ...keys("FIELD_ALIASES").map((field) => (/^[a-z]\d/.test(field) ? `en-t-${field}` : `en-u-${field}`)),
-      ...keys("LIKELY_SUBTAGS"),
+      ...keysOf("LANGUAGE_ALIASES"),
+      ...keysOf("SUBTAG_ALIASES").map((subtag) => `und-${subtag}`),
+      ...keysOf("SUBTAG_ALIASES").map((subtag) => `sr-${subtag}`),
+      ...keysOf("FIELD_ALIASES").map((field) => (/^[a-z]\d/.test(field) ? `en-t-${field}` : `en-u-${field}`)),
+      ...keysOf("LIKELY_SUBTAGS"),
     ];
     const describeTags = `(tags) => tags.map((tag) => {
       const locale = new Intl.Locale(tag);
@@ -84,6 +93,29 @@ describe("the data", () => {
     expect(tags.length).toBeGreaterThan(2500);
     // CLDR 48.2 has another language for this alias than the ICU of node.
     expect(own.filter((line, index) => line !== node[index]).map((line) => line.split(" ")[0])).toEqual(["sgn-NO"]);
+  });
+});
+
+describe("a tag with several aliases", () => {
+  const languages = new Set(["en", "und", "sgn", ...keysOf("LANGUAGE_ALIASES").map((key) => key.split("-")[0]!)]);
+  const endings = keysOf("LANGUAGE_ALIASES").flatMap((key) => key.split("-").slice(1));
+  const tags = [...languages].flatMap((language) =>
+    [...new Set(endings)].flatMap((ending) => [`${language}-${ending}`, `${language}-t-${language}-${ending}`]),
+  );
+  tags.push(...endings.filter((ending) => ending.length > 2).map((variant) => `sgn-US-${variant}`));
+  const forms = canonicalForms(LIBRARY, tags);
+
+  it("has a canonical form that is its own canonical form", () => {
+    expect(tags.length).toBeGreaterThan(20_000);
+    expect(canonicalForms(LIBRARY, forms)).toEqual(forms);
+    const answers = CANONICAL.map(([, answer]) => answer).filter((answer) => answer !== "RangeError");
+    expect(canonicalForms(LIBRARY, answers)).toEqual(answers);
+  });
+
+  it.runIf(isCldr48)("has the canonical form of node", () => {
+    const node = canonicalForms("", tags);
+    // The alias `sgn-NO` again.
+    expect(tags.filter((tag, index) => forms[index] !== node[index])).toEqual(["sgn-NO", "sgn-t-sgn-NO"]);
   });
 });
 

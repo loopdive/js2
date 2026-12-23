@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8375 — src/stdlib/temporal, with src/stdlib/shared in front, as one JavaScript text, the form in which a program will hold it (#8341, "Several
-// modules, one program"): the modules in dependency order, without types, imports and exports. #8373 brings the link step
-// of the compiler; then this file goes away.
+// #8375 — src/stdlib/temporal as one JavaScript text, the form in which a program will hold it (#8341, "Several
+// modules, one program"): the modules in dependency order, those of src/stdlib/shared first, without types, imports and
+// exports.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-/** The modules that every library uses. As in the lists of the libraries, a module stands after every module whose values it uses. */
+/** The modules that every library uses. Here and in the lists below, a module stands after those whose values it uses. */
 export const SHARED_MODULES = [
   "shared/intrinsics",
   "shared/define-member",

@@ -2,7 +2,6 @@
 //
 // #8843 — a whole tag: `unicode_bcp47_locale_id` of UTS 35, read and brought into its canonical form at once.
 import { isDigit, isLetter, toLowercase } from "../shared/ascii.js";
-import { sliceText } from "../shared/intrinsics.js";
 import { positionOf } from "./intrinsics.js";
 import { type LanguageId, isLanguage, languageIdToString, takeLanguageId } from "./language-id.js";
 import { FIELD_ALIASES } from "./locale-data.js";
@@ -18,6 +17,7 @@ import {
   takeRun,
   takeSubtag,
   withFields,
+  withoutHyphen,
 } from "./subtags.js";
 import { lookup } from "./table.js";
 
@@ -68,10 +68,6 @@ function takeKeywords(cursor: SubtagCursor): Field[] {
     if (fieldValue(keywords, key) === undefined) insertField(keywords, key, value);
   }
   return keywords;
-}
-
-function withoutHyphen(content: string): string {
-  return sliceText(content, 1, content.length);
 }
 
 /** The content of the extension `t` in canonical form: a language, fields, or both. */

@@ -2,16 +2,8 @@
 //
 // #8843 — Intl.Locale.
 import { toLowercase } from "../shared/ascii.js";
-import { type PropertyBag, getOption, getStringOption, isObject } from "../shared/get-option.js";
-import {
-  createObject,
-  getSlots,
-  rangeError,
-  requireSlots,
-  setSlots,
-  sliceText,
-  typeError,
-} from "../shared/intrinsics.js";
+import { type PropertyBag, getOption, getStringOption } from "../shared/get-option.js";
+import { createObject, rangeError, requireSlots, setSlots } from "../shared/intrinsics.js";
 import { indexOf } from "../shared/lists.js";
 import { toObject } from "./intrinsics.js";
 import {
@@ -25,9 +17,19 @@ import {
   takeVariants,
 } from "./language-id.js";
 import { likelySubtags, minimalSubtags } from "./likely-subtags.js";
+import { toTag } from "./locale-list.js";
 import { type LocaleId, canonicalKeywordValue, localeIdToString, parseLocaleId } from "./locale-id.js";
 import { type LocaleSlots, localeSlots } from "./slots.js";
-import { type Field, fieldValue, insertField, isAtEnd, subtagCursor, takeRun, withFields } from "./subtags.js";
+import {
+  type Field,
+  fieldValue,
+  insertField,
+  isAtEnd,
+  subtagCursor,
+  takeRun,
+  withFields,
+  withoutHyphen,
+} from "./subtags.js";
 
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
@@ -119,16 +121,6 @@ function updateKeywords(keywords: readonly Field[], options: PropertyBag): reado
   return updated;
 }
 
-/** The first argument of the constructor as a tag. */
-function toLocaleId(tag: unknown): LocaleId {
-  if (!isObject(tag)) {
-    if (typeof tag !== "string") throw typeError("the tag must be a string or an object");
-    return parseLocaleId(tag);
-  }
-  const slots = getSlots(localeSlots, tag);
-  return slots === undefined ? parseLocaleId(`${tag}`) : slots.id;
-}
-
 /** The tag of `id` with `subtags` in front, or with its own where there are none. */
 function tagWithSubtags(id: LocaleId, subtags: BaseSubtags | undefined): string {
   if (subtags === undefined) return localeIdToString(id);
@@ -147,15 +139,21 @@ function keywordOf(value: object, key: string): string | undefined {
   return fieldValue(requireLocale(value).id.keywords, key);
 }
 
-/** An absent subtag is the empty text here and undefined for the program. */
+/** An absent subtag or list of variants is the empty text here and undefined for the program. */
 function toSubtag(subtag: string): string | undefined {
   return subtag === "" ? undefined : subtag;
 }
 
+/**
+ * A class of the language: where `new.target` has no object as `prototype`, a new locale gets `Object.prototype` and not
+ * `Intl.Locale.prototype`, as with the types of Temporal.
+ */
 export class Locale {
   constructor(tag: unknown, options: unknown = undefined) {
-    const { languageId, attributes, keywords, extensions, privateUse } = toLocaleId(tag);
+    // Before the syntax of the tag is checked, both arguments are converted.
+    const text = toTag(tag);
     const resolved = toOptions(options);
+    const { languageId, attributes, keywords, extensions, privateUse } = parseLocaleId(text);
     const id = {
       languageId: updateLanguageId(languageId, resolved),
       attributes,
@@ -225,7 +223,6 @@ export class Locale {
   }
 
   get variants(): string | undefined {
-    const variants = withFields("", requireLocale(this).id.languageId.variants);
-    return variants === "" ? undefined : sliceText(variants, 1, variants.length);
+    return toSubtag(withoutHyphen(withFields("", requireLocale(this).id.languageId.variants)));
   }
 }

@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const path = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
 const OUTPUT = path("src/stdlib/intl/locale-data.ts");
-const { availableLocales, localeAliases, likelySubtags, unicodeExtension, source } = JSON.parse(
+const { availableLocales, localeAliases, likelySubtags, transformedExtension, unicodeExtension, source } = JSON.parse(
   readFileSync(path("assets/intl/generated/locale-data.json"), "utf8"),
 );
 
@@ -21,14 +21,6 @@ const FIELD_VALUE = /^[0-9a-z]{3,8}(-[0-9a-z]{3,8})*$/;
  * A language with at most one more subtag, a variant or a region. The others hold an extended language, which no tag has.
  */
 const LANGUAGE_KEY = /^([a-z]{2,3}|[a-z]{5,8})(-([A-Z]{2}|[0-9a-z]{5,8}))?$/;
-
-/** The aliases of the fields of the `t` extension, from cldr-bcp47/bcp47/transform*.json of the same release. */
-const TRANSFORM_ALIASES = [
-  ["d0-name", "charname"],
-  ["m0-beta-metsehaf", "betamets"],
-  ["m0-ies-jes", "iesjes"],
-  ["m0-names", "prprname"],
-];
 
 /** The aliases of `table` as pairs whose value has no alias itself. */
 function aliases(table) {
@@ -54,7 +46,7 @@ const subdivisionAliases = () =>
     return [`sd-${key}`, first.length === 2 ? `${first}zzzz` : first];
   });
 
-/** The aliases of the values of the field `key` of the extension `u`. */
+/** The aliases of the values of the field `key` of the extension `u` or `t`. */
 function valueAliases([key, { typeAliases, types }]) {
   const preferred = Object.entries(types).flatMap(([name, { preferred }]) =>
     preferred === null ? [] : [[name, preferred]],
@@ -68,6 +60,8 @@ function valueAliases([key, { typeAliases, types }]) {
     .filter((alias) => FIELD_VALUE.test(alias) && final(alias) !== alias)
     .map((alias) => [`${key}-${alias}`, final(alias)]);
 }
+
+const fieldAliases = ({ keys }) => Object.entries(keys).flatMap(valueAliases);
 
 /**
  * The languages with likely subtags in the library: those with two letters, with a locale in CLDR, with several entries,
@@ -124,7 +118,7 @@ ${[
   table(
     "FIELD_ALIASES",
     "The value of a field of the extensions `u` and `t`, behind its key, and the one that replaces it.",
-    [...Object.entries(unicodeExtension.keys).flatMap(valueAliases), ...subdivisionAliases(), ...TRANSFORM_ALIASES],
+    [...fieldAliases(unicodeExtension), ...subdivisionAliases(), ...fieldAliases(transformedExtension)],
   ),
   table(
     "LIKELY_SUBTAGS",

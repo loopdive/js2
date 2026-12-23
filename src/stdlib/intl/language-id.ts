@@ -17,6 +17,7 @@ import {
   isNumeric,
   takeSubtag,
   withFields,
+  withoutField,
 } from "./subtags.js";
 import { lookup } from "./table.js";
 
@@ -77,10 +78,10 @@ function toTitleCase(text: string): string {
 }
 
 /**
- * `id` with the subtags of `replacement`, as in `sr-Latn`. The language `und` stands for any language, and a script or
- * region counts only where `id` has none.
+ * `id` with the subtags of `replacement`, as in `sr-Latn`, and without `variant`, which the replacement stands for. The
+ * language `und` stands for any language, and a script or region counts only where `id` has none.
  */
-function replaceLanguage(id: BaseSubtags, replacement: string): BaseSubtags {
+function replaceLanguage(id: LanguageId, replacement: string, variant: string): LanguageId {
   const hyphen = positionOf(replacement, "-", 0);
   const language = hyphen < 0 ? replacement : sliceText(replacement, 0, hyphen);
   const added = hyphen < 0 ? "" : sliceText(replacement, hyphen + 1, replacement.length);
@@ -88,7 +89,35 @@ function replaceLanguage(id: BaseSubtags, replacement: string): BaseSubtags {
     language: language === "und" ? id.language : language,
     script: id.script === "" && added.length === 4 ? added : id.script,
     region: id.region === "" && added.length !== 4 ? added : id.region,
+    variants: withoutField(id.variants, variant),
   };
+}
+
+/** `id` after the first alias of `language` with one of its variants, or undefined where there is none. */
+function replaceWithVariant(id: LanguageId, language: string): LanguageId | undefined {
+  for (let index = 0; index < id.variants.length; index++) {
+    const variant = id.variants[index]!.key;
+    const replacement = lookup(LANGUAGE_ALIASES, `${language}-${variant}`);
+    if (replacement !== "") return replaceLanguage(id, replacement, variant);
+  }
+  return undefined;
+}
+
+/**
+ * `id` after the aliases of its language, until none is left: `cmn-xiang` is `zh-xiang`, and that is `hsn`. An alias with a
+ * variant goes before the one of the language alone.
+ */
+function replaceLanguageAliases(id: LanguageId): LanguageId {
+  const withVariant = replaceWithVariant(id, id.language);
+  if (withVariant !== undefined) return replaceLanguageAliases(withVariant);
+  const replacement = lookup(LANGUAGE_ALIASES, id.language);
+  return replacement === "" ? id : replaceLanguageAliases(replaceLanguage(id, replacement, ""));
+}
+
+/** `id` after the aliases that a variant has with any language: `und-aaland` is `und-AX`. */
+function replaceVariantAliases(id: LanguageId): LanguageId {
+  const replaced = replaceWithVariant(id, "und");
+  return replaced === undefined ? id : replaceVariantAliases(replaced);
 }
 
 /** The region that replaces `region`. Of several, the likely one of the language and script, or else the first. */
@@ -101,40 +130,51 @@ function replaceRegion({ language, script, region }: BaseSubtags): string {
   return sliceText(regions, 0, space);
 }
 
-/** The canonical form of a unicode_language_id whose subtags are in lower case (UTS 35, "Canonical Unicode Locale Identifiers"). */
+/** `id` after the aliases of its script and region. The sign language of a region has a name of its own: `sgn-US` is `ase`. */
+function replaceScriptAndRegion({ language, script, region, variants }: LanguageId): LanguageId {
+  const canonicalScript = lookup(SUBTAG_ALIASES, script) || script;
+  const canonicalRegion = replaceRegion({ language, script: canonicalScript, region });
+  const signLanguage = language === "sgn" ? lookup(LANGUAGE_ALIASES, `sgn-${canonicalRegion}`) : "";
+  return {
+    language: signLanguage || language,
+    script: canonicalScript,
+    region: signLanguage === "" ? canonicalRegion : "",
+    variants,
+  };
+}
+
+/** The variants after the aliases of a variant alone. */
+function canonicalVariants(variants: readonly Field[]): Field[] {
+  const canonical: Field[] = [];
+  for (let index = 0; index < variants.length; index++) {
+    const { key } = variants[index]!;
+    // The alias of `hepburn-heploc` is the only one with two variants: the second stands for both.
+    if (key === "hepburn" && fieldValue(variants, "heploc") !== undefined) continue;
+    const variant = lookup(SUBTAG_ALIASES, key) || key;
+    if (fieldValue(canonical, variant) === undefined) insertField(canonical, variant, "");
+  }
+  return canonical;
+}
+
+/**
+ * The canonical form of a unicode_language_id whose subtags are in lower case (UTS 35, "Processing LanguageIds"). That
+ * algorithm applies the first alias that matches until none does. With the aliases of CLDR, one round in the order below
+ * has the same result: no later step gives a language, a region or a variant that an earlier step has an alias for.
+ */
 export function canonicalLanguageId(
   language: string,
   script: string,
   region: string,
   variants: readonly Field[],
 ): LanguageId {
-  let id: BaseSubtags = { language, script: toTitleCase(script), region: toUppercase(region) };
-  const canonicalVariants: Field[] = [];
-  for (let index = 0; index < variants.length; index++) {
-    const variant = variants[index]!.key;
-    const replacement =
-      lookup(LANGUAGE_ALIASES, `${id.language}-${variant}`) || lookup(LANGUAGE_ALIASES, `und-${variant}`);
-    if (replacement !== "") id = replaceLanguage(id, replacement);
-    // The rule for `hepburn-heploc` is the only one with two variants: the second stands for both.
-    else if (variant !== "hepburn" || fieldValue(variants, "heploc") === undefined)
-      insertVariant(canonicalVariants, lookup(SUBTAG_ALIASES, variant) || variant);
-  }
-  const replacement = lookup(LANGUAGE_ALIASES, id.language);
-  if (replacement !== "") id = replaceLanguage(id, replacement);
-  id = { language: id.language, script: lookup(SUBTAG_ALIASES, id.script) || id.script, region: id.region };
-  const canonicalRegion = replaceRegion(id);
-  // The sign language of a region has a name of its own: `sgn-US` is `ase`.
-  const signLanguage = id.language === "sgn" ? lookup(LANGUAGE_ALIASES, `sgn-${canonicalRegion}`) : "";
+  const id = { language, script: toTitleCase(script), region: toUppercase(region), variants };
+  const replaced = replaceVariantAliases(replaceScriptAndRegion(replaceLanguageAliases(id)));
   return {
-    language: signLanguage || id.language,
-    script: id.script,
-    region: signLanguage === "" ? canonicalRegion : "",
-    variants: canonicalVariants,
+    language: replaced.language,
+    script: replaced.script,
+    region: replaced.region,
+    variants: canonicalVariants(replaced.variants),
   };
-}
-
-function insertVariant(variants: Field[], variant: string): void {
-  if (fieldValue(variants, variant) === undefined) insertField(variants, variant, "");
 }
 
 /** `id` as a tag. */

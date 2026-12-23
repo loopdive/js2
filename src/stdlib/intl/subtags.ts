@@ -106,6 +106,15 @@ export function insertField(fields: Field[], key: string, value: string): void {
   fields[index] = field;
 }
 
+/** `fields` without the field `key`. */
+export function withoutField(fields: readonly Field[], key: string): Field[] {
+  const rest: Field[] = [];
+  for (let index = 0; index < fields.length; index++) {
+    if (fields[index]!.key !== key) append(rest, fields[index]!);
+  }
+  return rest;
+}
+
 /** `text` with the fields behind it. */
 export function withFields(text: string, fields: readonly Field[]): string {
   let result = text;
@@ -114,4 +123,9 @@ export function withFields(text: string, fields: readonly Field[]): string {
     result += value === "" ? `-${key}` : `-${key}-${value}`;
   }
   return result;
+}
+
+/** `content` without the hyphen that {@link withFields} puts in front of the first field. */
+export function withoutHyphen(content: string): string {
+  return sliceText(content, 1, content.length);
 }

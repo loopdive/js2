@@ -54,6 +54,14 @@ export const CANONICAL: readonly (readonly [tag: string, answer: string])[] = [
   ["hy-arevela", "hy"],
   ["hy-arevmda-SU", "RangeError"],
   ["und-aaland", "und-AX"],
+  // one alias after the other
+  ["cmn-xiang", "hsn"],
+  ["cmn-guoyu", "zh"],
+  ["zho-hakka", "hak"],
+  ["zh-guoyu-hakka", "hak"],
+  ["aar-saaho-fonipa", "ssy-fonipa"],
+  ["sgn-US-aaland", "ase-AX"],
+  ["tnf-aaland", "fa-AF"],
   // of scripts, regions and variants
   ["en-Qaai", "en-Zinh"],
   ["en-UK", "en-GB"],
@@ -81,6 +89,8 @@ export const CANONICAL: readonly (readonly [tag: string, answer: string])[] = [
   // the extension t
   ["DE-T-M0-DIN-K0-QWERTZ", "de-t-k0-qwertz-m0-din"],
   ["en-t-iw-Latn-UK-1996-m0-names-m0-true", "en-t-he-latn-gb-1996-m0-prprname-m0-true"],
+  ["en-t-m0-tekie-alibekit", "en-t-m0-tekieali"],
+  ["en-t-cmn-xiang", "en-t-hsn"],
   ["en-t-k0-abc", "en-t-k0-abc"],
 ];
 
@@ -138,11 +148,13 @@ export const LOCALES: readonly (readonly [argumentsList: string, answer: string]
     "he-Hebr-IL-1994-fonipa he-Hebr-IL-1994-fonipa he-1994-fonipa he-Hebr-IL-1994-fonipa he Hebr IL 1994-fonipa - - - - - false -",
   ],
   ['["en", { language: "sgn", region: "us" }]', "ase ase-Sgnw-US ase ase ase - - - - - - - - false -"],
+  ['["en", { language: "cmn", variants: "xiang" }]', "hsn hsn-Hans-CN hsn hsn hsn - - - - - - - - false -"],
   ['[{ toString: function () { return "mo-md"; } }, 5]', "ro-MD ro-Latn-MD ro-MD ro-MD ro - MD - - - - - - false -"],
   ["[]", "TypeError"],
   ["[null]", "TypeError"],
   ["[7]", "TypeError"],
   ['["en", null]', "TypeError"],
+  ['["x", null]', "TypeError"],
   ['["en", { language: "" }]', "RangeError"],
   ['["en", { language: "abcd" }]', "RangeError"],
   ['["en", { script: "lat" }]', "RangeError"],
