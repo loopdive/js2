@@ -517,19 +517,9 @@ function jsConcreteReturnEvidence(
   return returnType?.kind === "val" && returnType.val.kind === "f64" ? "f64" : undefined;
 }
 
-/**
- * Whether a nested class's constructor and methods are units of their own. (#8329) Where functions are objects they
- * are not: a member is a closure of the code that evaluates its class (`class-values.ts`), which captures that code's
- * bindings as a unit cannot.
- */
-export function liftClassMethods(
-  node: ts.ClassLikeDeclaration,
-  direct: boolean,
-  memberClosures: boolean | undefined,
-  fieldCall: boolean,
-): boolean {
-  return direct && (fieldCall || (!memberClosures && isBoundedPreparedNestedOrdinaryClass(node)));
-}
+/** Whether the constructor and methods of a nested class that may have units of its own (`direct`) are such units. */
+export const liftClassMethods = (node: ts.ClassLikeDeclaration, direct: boolean, fieldCall: boolean): boolean =>
+  direct && (fieldCall || isBoundedPreparedNestedOrdinaryClass(node));
 
 export function promoteClassMember(member: ts.ClassElement, liftAccessors: boolean, liftMethods: boolean): boolean {
   return (

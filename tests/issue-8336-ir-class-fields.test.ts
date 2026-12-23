@@ -155,6 +155,8 @@ r.push(loop());
 class O { m(y) { class I { p = y; q = class { r = y + 1; }; } var i = new I(); return i.p + new i.q().r; } f = class In { s = In; }; }
 var o = new O(), F = o.f;
 r.push(o.m(2), new F().s === F, new O().f === F);
+class M { p = "p"; go() { var self = this; class I { q = self.p + "q"; r() { return self.p + this.q; } } return new I().r(); } }
+r.push(new M().go());
 function abrupt() { try { class A { static x = (() => { throw new TypeError("t"); })(); } } catch (e) { return e.message; } }
 r.push(abrupt());
 var out = r.join();`,
