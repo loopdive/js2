@@ -95,6 +95,7 @@ import {
   type ObjectAccessorMethod,
   type NativeRealmProperty,
   type NativeWrapperConstructor,
+  NATIVE_STRING_STATICS,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ITERATOR_OBJECT_KINDS,
@@ -353,7 +354,6 @@ export {
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   STRING_ITERATOR_ID,
-  REGEXP_SPLIT_ID,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
@@ -364,6 +364,11 @@ export const FUNCTION_PROTOTYPE_METHODS = NATIVE_PROTOTYPE_METHODS["Function.pro
 export type FunctionPrototypeMethod = (typeof FUNCTION_PROTOTYPE_METHODS)[number];
 export const functionPrototypeMethodId = (name: FunctionPrototypeMethod): string =>
   realmMethodId("Function.prototype", name);
+/** (#8328) String's statics the realm calls natively, and one's catalog id. */
+export type NativeStringStatic = (typeof NATIVE_STRING_STATICS)[number];
+export const isNativeStringStatic = (name: string): name is NativeStringStatic =>
+  NATIVE_STRING_STATICS.some((held) => held === name);
+export const stringStaticId = (name: NativeStringStatic): string => realmMethodId("String", name);
 
 /**
  * (#7352) Whether a realm that holds the family of `path`'s constructor holds the static `path` (`"Array.isArray"`) as

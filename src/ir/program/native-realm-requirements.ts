@@ -8,6 +8,7 @@ import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { AWAIT_FUNCTIONS, PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
+import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
 import { startupScripts } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
@@ -29,7 +30,6 @@ import {
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
-  REGEXP_SPLIT_ID,
   REGEXP_GETTER_IDS,
   REGEXP_LEGACY_STATIC_IDS,
   SYMBOL_DESCRIPTION_GETTER_ID,
@@ -753,7 +753,7 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
  * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`).
  */
 const SYMBOL_KEYED_VALUES: readonly (readonly [symbol: number, owner: string, value: string])[] = [
-  [WELL_KNOWN_SYMBOL_IDS.split, REGEXP_PROTOTYPE_ID, REGEXP_SPLIT_ID],
+  ...REGEXP_SYMBOL_METHODS.map(({ symbol, id }) => [symbol, REGEXP_PROTOTYPE_ID, id] as const),
   ...SPECIES_CONSTRUCTORS.map((name) => [WELL_KNOWN_SYMBOL_IDS.species, `%${name}%`, speciesGetterId(name)] as const),
   ...[...DEFAULT_ITERATORS].map(([owner, value]) => [WELL_KNOWN_SYMBOL_IDS.iterator, owner, value] as const),
 ];
