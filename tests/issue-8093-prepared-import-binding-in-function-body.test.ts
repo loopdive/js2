@@ -167,6 +167,16 @@ log = log * 10 + 3;
     });
   });
 
+  it("throws a TypeError at a write of a default import, and leaves one that does not run alone", async () => {
+    for (const [name, body] of [
+      ["write-default", "try { d = 5; } catch (e) { return -1; } return d + n;"],
+      ["unrun-write-default", "if (n > 100) d++; return d + n;"],
+    ] as const)
+      await expectNodeResult(name, `import d from "./m.mjs";\nexport function run(n) { ${body} }`, {
+        "m.mjs": `export default 6 * 7;`,
+      });
+  });
+
   describe("refuses at planning what it cannot answer as Node does (never an abort body)", () => {
     async function expectRefusal(driver: string, files: Files, reason: RegExp) {
       const program = typedEntryProgram(driver, [{ name: "run", arity: 1 }]);
@@ -270,15 +280,6 @@ log = log * 10 + 3;
       const yEntry = y.replace("./x.mjs", "./bench.mjs");
       const r = `import d from "./l.mjs";\nexport function g() { return d; }\n`;
       await expectRefusal(onCycle, { "y.mjs": yEntry, "r.mjs": r, "l.mjs": `export default 40;` }, EARLY_READ);
-    });
-
-    it("a write of a default import (an immutable binding: a TypeError)", async () => {
-      for (const body of ["try { d = 5; } catch (e) { return -1; } return d + n;", "if (n > 100) d++; return d + n;"])
-        await expectRefusal(
-          `import d from "./m.mjs";\nexport function run(n) { ${body} }`,
-          { "m.mjs": `export default 6 * 7;` },
-          /d writes an import binding, which is not writable/,
-        );
     });
 
     it("a default import of `export default <identifier>` whose binding is written (Node reads the snapshot)", async () => {

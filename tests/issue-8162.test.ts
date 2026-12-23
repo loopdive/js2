@@ -3,7 +3,7 @@
 // #8162 — the module namespace object (§10.4.6) on the Prepared whole-program path: a namespace import read as a value.
 import { describe, expect, it } from "vitest";
 import { staticRelativeModuleSpecifiers } from "../scripts/test262-fixture-graph.mjs";
-import { modulesAgreeWithNode, modulesRefusal } from "./helpers/prepared-module-agreement.js";
+import { modulesAgreeWithNode, modulesRefusal, typedModulesAnswer } from "./helpers/prepared-module-agreement.js";
 
 const LEAF = `export let z = 1; export var v = "s"; export const c = true; var hidden = 1; export { z as renamed };
   export function f(a) { return a + 1; } export function bump() { z = z + 1; } export default 7 * 6;`;
@@ -92,5 +92,15 @@ describe("#8162 module namespace objects", { timeout: 240_000 }, () => {
       "./b.js",
     ]);
     expect(staticRelativeModuleSpecifiers(`import("./a.js");\nimport.meta;`)).toEqual([]);
+  });
+
+  it("lists the values of a module that exports types too", async () => {
+    await typedModulesAnswer(
+      {
+        "t.ts": `export interface T { a: number } export type U = T; export const v = 1; export function f() { return 2; }`,
+        "entry.ts": `import * as ns from "./t.ts"; var out = Object.keys(ns).join();`,
+      },
+      "f,v",
+    );
   });
 });

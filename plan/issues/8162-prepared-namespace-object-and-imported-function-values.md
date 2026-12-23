@@ -1,9 +1,10 @@
 ---
 id: 8162
 title: "Prepared path: a namespace import read as a value (the module namespace object)"
-status: ready
+status: done
 created: 2026-12-19
-updated: 2026-12-19
+updated: 2026-12-23
+completed: 2026-12-23
 priority: medium
 horizon: l
 feasibility: medium
@@ -81,3 +82,19 @@ Each row above equals Node or refuses by name; no test262 pass → not-pass in `
 - Modules on an import cycle keep #8569's refusal.
 - The namespace of a module that exports an array index beside another name refuses: the ordinary object would list the
   index first, not in code unit order.
+
+## Result
+
+Census of 2026-12-23, Prepared path, standalone, compiled as the CI worker does (a `flags: [module]` test is compiled
+with `inferModuleStrictArguments: true`, which the census script did not pass before), on main `4d55a254a3` + #8569:
+
+| files | before | after |
+|---|---|---|
+| 151 positive files of `language/{module-code,import,export}` that failed on 2026-12-22 | 7 pass | 41 pass |
+
+Of the 41, 29 are in `module-code/namespace/`. No file lost its pass, there or among 254 module controls (33 passing,
+221 negative). Four files now compile and stop at run time, at a realm part that is not modelled yet: the `__proto__`
+accessor, and `Reflect.setPrototypeOf` as a value (two files), and a presence test of an unpopulated realm property.
+
+The literal `Function("return this;")` of `harness/fnGlobalObject.js` is refused in a module (10 of the files): the
+literal dynamic-code lane takes a Script only. That gap was hidden by the census option.
