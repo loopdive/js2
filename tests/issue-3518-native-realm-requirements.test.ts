@@ -293,6 +293,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Promise.race%",
       "%Promise.reject%",
       "%Promise.resolve%",
+      // (#8420) Promise.try
+      "%Promise.try%",
       // (#8071) then, catch and the resolving functions' built-ins
       "%Promise.prototype.catch%",
       "%Promise.prototype.finally%",
@@ -349,6 +351,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Set.prototype.forEach%",
       "%Set.prototype.values%",
       "%Set.prototype.add%",
+      // (#8407) the Set methods
+      "%Set.prototype.difference%",
+      "%Set.prototype.intersection%",
+      "%Set.prototype.isDisjointFrom%",
+      "%Set.prototype.isSubsetOf%",
+      "%Set.prototype.isSupersetOf%",
+      "%Set.prototype.symmetricDifference%",
+      "%Set.prototype.union%",
       "%get Set.prototype.size%",
       "%WeakMap%",
       "%WeakMap.prototype.delete%",
