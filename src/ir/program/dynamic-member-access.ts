@@ -63,6 +63,7 @@ import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
 import {
   isStringOwnKey,
+  stringIndexWrite,
   STRING_OWN_KEYS,
   stringConstantRead,
   stringKeyRead,
@@ -571,18 +572,23 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
         (s) =>
           instr.sloppy === true ? [unread(s)] : throwTypeError(message, s);
       const absent = refused(`Cannot create property '${name}' on ${kind}`);
-      // (#7693) Every string owns a read-only `length`, which shadows String.prototype's. An index key it may not own
-      // (past its length) goes on to the chain.
-      if (kind === "string" && name === "length")
-        return refused(`Cannot assign to read only property 'length' of string`)(r);
+      // (#7693) A string's own keys are read only and shadow String.prototype's: its `length`, and an index below it.
+      const readOnlyOfString = refused(`Cannot assign to read only property '${name}' of string`);
+      if (kind === "string" && name === "length") return readOnlyOfString(r);
       const prototype = primitiveBase(b, kind);
       if (prototype === undefined) return absent(r);
-      const [base, called] = [b.fresh(), b.fresh()];
-      return [
-        ...b.realmIntrinsic(prototype, base),
-        realmCall("js.object.set-primitive", [base, instr.key, site.mode.value, instr.recv], called),
-        b.branch(called, (s) => [unread(s)], absent, r, b.carrier),
-      ];
+      const { recv, key } = instr;
+      const inherited: Arm = (s) => {
+        const [base, called] = [b.fresh(), b.fresh()];
+        return [
+          ...b.realmIntrinsic(prototype, base),
+          sharedObjectOperation("set", [base, key, site.mode.value, recv], called),
+          b.branch(called, (t) => [unread(t)], absent, s, b.carrier),
+        ];
+      };
+      return isStringOwnKey(kind, name)
+        ? stringIndexWrite(b, instr, recv, key, readOnlyOfString, inherited, r)
+        : inherited(r);
     },
   };
   const result = b.fresh();

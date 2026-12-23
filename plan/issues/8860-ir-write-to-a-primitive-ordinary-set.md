@@ -14,10 +14,8 @@ language_feature: primitive-wrappers
 goal: ir-full-coverage
 sprint: current
 parent: 7354
-related: [7350, 7561, 7693, 8752]
-loc-budget-allow:
-  # 2026-12-23: +5, the row of js.object.set-primitive in the one table of the realm's contracts, beside js.object.set.
-  - src/backend/wasmgc/resources/native-source-objects.ts
+related: [7350, 7561, 7693, 8559, 8752]
+depends_on: [8559]
 ---
 
 # A write to a primitive
@@ -40,26 +38,24 @@ and a Boolean had it before.
 
 ## Implementation Plan
 
-OrdinarySet (§10.1.9.2) with a receiver that is no object calls a setter on the chain with the primitive and answers
-false for every other property (step 2.b). #7350 planned this for B3b-2 as an operand of `js.object.set`. It becomes a
-contract of its own, `js.object.set-primitive`, against that plan's "no second kernel set entry": as an operand, the
-test of the receiver would run on every write to an object in each program that holds a wrapper family, and grow
-`js.object.set` there. The write's site already knows that its receiver is a primitive. The rule for a found property
-stays in one place, a helper both bodies use.
+A write to a primitive is OrdinarySet (§10.1.9.2) that starts at the wrapper prototype and has the primitive as its
+receiver: a setter on the chain is called with the primitive, everything else answers false (step 2.b). #8559 brings
+OrdinarySet with any receiver (`dynamic-ordinary-set.ts`), so the write calls that.
 
 | Module | Change |
 |---|---|
-| `src/runtime/wasmgc/values/source-object-bodies.ts` | `buildPrimitiveSetDefinition`; the test of a found property (setter, read-only) leaves `buildSourceObjectSetDefinition` for a helper both use |
-| `src/backend/wasmgc/resources/native-source-objects.ts`, `src/ir/runtime/` | the contract's row and declaration |
-| `src/ir/program/native-realm-requirements.ts` | its key can name a restricted accessor of a function, as `js.object.set`'s |
-| `src/ir/program/dynamic-member-access.ts` | the primitive arm of a constant write calls it; the probe with `js.object.has` and the stop go |
+| `src/ir/program/dynamic-member-access.ts` | the primitive arm of a constant write calls the shared `set` operation; the probe with `js.object.has` and the stop go |
+| `src/ir/program/string-own-properties.ts` | `stringIndexWrite`: an index the string owns is read only and shadows the chain |
 
-Not part of this: a write with a computed key to a Symbol (`s[k] = 0`), which stops on 0b914bfe8a too, and
-`Reflect.set` with a receiver of its own.
+A first version (fcb2201c6b) had a contract of the realm for it, `js.object.set-primitive`, as #7350 B3b-2 planned an
+operand of `js.object.set`. Both would be a second OrdinarySet beside #8559's, so neither is built.
+
+Not part of this: a write with a computed key to a Symbol (`s[k] = 0`), which stops on 0b914bfe8a too.
 
 ## Acceptance criteria
 
 - The lost file passes, and no file that passes on 0b914bfe8a stops because of #8752.
 - A setter on each of the five wrapper prototypes and on `Object.prototype` gets the primitive; a data property, a
   read-only one and a setter-less accessor are ignored in sloppy code and a TypeError in strict code.
-- Quality: one test of a found property for both contracts, no stop left in the primitive arm.
+- An index a string owns never reaches a setter.
+- Quality: no second OrdinarySet, no stop left in the primitive arm.

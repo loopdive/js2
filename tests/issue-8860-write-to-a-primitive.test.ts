@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8860 — on the Prepared path a write to a primitive whose prototype the program holds is OrdinarySet with a receiver
-// that is no object. Each program computes `out`; node evaluates the same source for the answer.
+// that is no object. Each program computes `out`; a fresh realm of node evaluates the same source for the answer, as the
+// programs change Object.prototype.
 import { afterEach, it, vi } from "vitest";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -53,4 +54,15 @@ var out = [thrown(function () { "use strict"; s.toString = 0; }), thrown(functio
   thrown(function () { "use strict"; b.absent = 0; }), thrown(function () { "use strict"; n.g = 1; }),
   thrown(function () { n.g = 1; }), thrown(function () { "use strict"; n.ro = 1; }), s.description, s.k, n.g].join();`,
   ],
-])("%s", async (_, source) => agreesWithNode(THROWN + source, true, runnerOptions()), SLOW);
+  [
+    "an index the string owns shadows a setter on the chain; one past its end does not",
+    `var log = [];
+Object.defineProperty(String.prototype, "0", { set: function () { log.push("own"); } });
+Object.defineProperty(Object.prototype, "1", { set: function () { log.push("own"); }, configurable: true });
+Object.defineProperty(Object.prototype, "3", { set: function () { log.push("past"); }, configurable: true });
+function put(target) { target[0] = "z"; }
+var s = "abc"; s[0] = "z"; s["1"] = "y"; s[3] = "w"; put(s);
+var out = [s, thrown(function () { "use strict"; s[0] = "z"; }), thrown(function () { "use strict"; s[4] = "z"; }),
+  log.join()].join();`,
+  ],
+])("%s", async (_, source) => agreesWithNode(THROWN + source, true, runnerOptions(), freshRealmOut), SLOW);

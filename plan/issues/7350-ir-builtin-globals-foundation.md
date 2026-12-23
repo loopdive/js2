@@ -1110,6 +1110,8 @@ kernel set entry, or a selector-side copy of a rule.
 
 **1. Step 2.b bytes** (B3b-2).
 
+Replaced by #8860: a write to a primitive calls #8559's OrdinarySet with any receiver, so no operand is built.
+
 - *How 2.b enters.* `buildSourceObjectSetDefinition` takes an optional `primitiveReceivers` operand, the same pattern as
   its optional `accessorCalls`. With it, the body tests the receiver before it reads the receiver's own storage:
   - if the receiver is no `$Object` and no function, the walk starts at `object` (the held `%X.prototype%`);
