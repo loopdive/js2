@@ -495,10 +495,11 @@ export function conversionBuilders(
               holdsFamily(program, "weakHolder") ||
               holdsFamily(program, "buffer") ||
               holdsFamily(program, "generator") ||
-              holdsFamily(program, "promise")
+              holdsFamily(program, "promise") ||
+              holdsFamily(program, "disposableStack")
             ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7933, #7932,
-              // #8040) a keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator
-              // object's.
+              // #8040) a keyed collection's, a buffer's, a Promise's or a DisposableStack's tag is its prototype's,
+              // (#8038) and a generator object's.
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
                   tagAnswer(builders, program, instr, object, ["object"])(r),

@@ -20616,6 +20616,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/disposable-stacks.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/weak-holders.ts",
       "state": "clean",
       "layer": "foundation"
@@ -20814,7 +20819,17 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-disposable-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-realm-iterators.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-disposables.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -20825,6 +20840,16 @@
     },
     {
       "path": "src/ir/program/dynamic-iterator-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-dispose.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-disposable-stacks.ts",
       "state": "clean",
       "layer": "ir-program"
     },

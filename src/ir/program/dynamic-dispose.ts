@@ -1,0 +1,180 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8565) The operations explicit resource management runs on its resources, whoever holds them. The resources of a
+ * DisposeCapability are a list linked from the last one added, `null` when empty: a resource is an argument vector
+ * `[method, this, previous, ...arguments]`, `previous` the resources before it. {@link addDisposableResource} adds a
+ * value's own `@@dispose`, {@link resource} any other call; {@link disposeResources} calls each alike.
+ */
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { suppressedError } from "./dynamic-error-constructors.js";
+import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { computedMemberAccess } from "./dynamic-member-access.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { argumentOf, attempt, callSpliced, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
+import { wellKnownSymbol } from "./dynamic-symbol.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { objectKinds } from "./dynamic-value-kinds.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, statementIf } from "./dynamic-value-types.js";
+
+/** Where a resource holds what: its arguments follow. */
+const RESOURCE = { method: 0, self: 1, previous: 2, arguments: 3 } as const;
+
+/** The resources of a new DisposeCapability. */
+export const noResources = (result: IrValueId): IrInstr => ({
+  kind: "const",
+  value: { kind: "null", ty: CARRIER },
+  result,
+  resultType: CARRIER,
+});
+
+/** `previous` with the resource on top whose disposal calls `method` on `self` with `args`. */
+export const resource = (
+  b: ObjectStaticBuilders,
+  previous: IrValueId,
+  method: IrValueId,
+  self: IrValueId,
+  args: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] => vectorOf(b, [method, self, previous, ...args], result);
+
+/**
+ * The method of CreateDisposableResource(`value`, sync-dispose) for a `value` that is neither `undefined` nor `null`:
+ * its `@@dispose` (GetDisposeMethod), read once, into `result`; a TypeError where `value` is no Object, or the method
+ * is missing or not callable.
+ */
+function disposeMethodOf(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+  const invalid =
+    (message: string): Arm =>
+    (r) =>
+      typeErrorAnswer(b, instr, message, r);
+  const objects = objectKinds(b.kinds.kindsOf(value));
+  const lookup: Arm = (r) => {
+    const [object, key, method] = [b.fresh(), b.fresh(), b.fresh()];
+    b.kinds.learn(object, objects);
+    b.kinds.learn(key, ["symbol"]);
+    const site = { instr, recv: object, key, wellKnown: "dispose", mode: { kind: "read" } } as const;
+    const read = computedMemberAccess(b.memberAccess, site, method);
+    const callable = b.holds(instr, method, ["function"]);
+    return [
+      carried(value, object),
+      ...wellKnownSymbol(b, "dispose", key),
+      ...read,
+      ...callable.instrs,
+      b.branch(
+        callable.cond,
+        (s) => [carried(method, s)],
+        invalid("Property [Symbol.dispose] of the resource is not a function"),
+        r,
+        CARRIER,
+      ),
+    ];
+  };
+  const object = b.holds(instr, value, objects);
+  return [
+    ...object.instrs,
+    b.branch(
+      object.cond,
+      lookup,
+      invalid("A disposable resource must be an object, null or undefined"),
+      result,
+      CARRIER,
+    ),
+  ];
+}
+
+/**
+ * AddDisposableResource(`value`, sync-dispose): `add` puts the resource of `value` and its method on the capability;
+ * `undefined` and `null` add nothing. The method is read first, and its getter may add resources too, so `add` reads
+ * those of the capability after it.
+ */
+export function addDisposableResource(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  add: (method: IrValueId) => IrInstr[],
+): IrInstr[] {
+  const absent = b.holds(instr, value, ["undefined", "null"]);
+  const method = b.fresh();
+  return [
+    ...absent.instrs,
+    statementIf(absent.cond, [], [...disposeMethodOf(b, instr, value, method), ...add(method)]),
+  ];
+}
+
+/** The completion DisposeResources carries from one disposal to the next: whether it is a throw, and what it throws. */
+interface PendingThrow {
+  /** The completion as normal: before the first disposal. */
+  readonly open: IrInstr[];
+  /**
+   * `step`, one Dispose. What it throws becomes the completion's value, or, where a throw is already pending, a
+   * SuppressedError of both (DisposeResources step 1.b).
+   */
+  readonly run: (step: IrInstr[]) => IrInstr;
+  /** The throw, where the completion is one; else what follows runs. */
+  readonly close: () => IrInstr[];
+}
+
+function pendingThrow(b: ObjectStaticBuilders): PendingThrow {
+  const thrown = b.slot("disposal has thrown", { kind: "i32" });
+  const value = b.slot("disposal error", VALUE);
+  const writeThrown = (state: boolean): IrInstr[] => {
+    const constant = b.fresh();
+    return [booleanConst(state, constant), writeSlot(thrown, constant)];
+  };
+  const whereThrown = (then: (pending: IrValueId) => IrInstr[], otherwise: IrInstr[] = []): IrInstr[] => {
+    const [cond, pending] = [b.fresh(), b.fresh()];
+    return [
+      readSlot(thrown, cond, BOOLEAN),
+      statementIf(cond, [readSlot(value, pending, CARRIER), ...then(pending)], otherwise),
+    ];
+  };
+  return {
+    open: writeThrown(false),
+    run: (step) =>
+      attempt(b, "disposal", step, (error) =>
+        whereThrown(
+          (pending) => {
+            const both = b.fresh();
+            return [...suppressedError(b, error, pending, both), writeSlot(value, both)];
+          },
+          [...writeThrown(true), writeSlot(value, error)],
+        ),
+      ),
+    close: () => whereThrown((pending) => [{ kind: "throw", value: pending, result: null, resultType: null }]),
+  };
+}
+
+/** DisposeResources of `resources`, whose completion is normal before the first one is disposed. */
+export function disposeResources(b: ObjectStaticBuilders, resources: IrValueId): IrInstr[] {
+  const next = b.slot("resource to dispose", VALUE);
+  const completion = pendingThrow(b);
+  const [current, last, more, disposed, tail] = Array.from({ length: 5 }, b.fresh);
+  const [method, self, previous] = [RESOURCE.method, RESOURCE.self, RESOURCE.previous].map((index) =>
+    argumentOf(b, disposed, index),
+  ) as [ReturnType<typeof argumentOf>, ReturnType<typeof argumentOf>, ReturnType<typeof argumentOf>];
+  return [
+    ...completion.open,
+    writeSlot(next, resources),
+    {
+      kind: "while.loop",
+      cond: [
+        readSlot(next, current, CARRIER),
+        { kind: "unary", op: "ref.is_null", rand: current, result: last, resultType: BOOLEAN },
+        { kind: "unary", op: "i32.eqz", rand: last, result: more, resultType: BOOLEAN },
+      ],
+      condValue: more,
+      body: [
+        readSlot(next, disposed, CARRIER),
+        ...method.instrs,
+        ...self.instrs,
+        ...previous.instrs,
+        writeSlot(next, previous.value),
+        noResources(tail),
+        completion.run(callSpliced(b, method.value, self.value, disposed, RESOURCE.arguments, tail, b.fresh())),
+      ],
+      result: null,
+      resultType: null,
+    },
+    ...completion.close(),
+  ];
+}

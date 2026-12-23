@@ -45,8 +45,8 @@ or stops at a named abort.
   run in the specification's order, before the bounds check.
 - No second byte loop, no second ToBigInt, no arm per element type.
 - A program that names none of the four keeps its size. Only a program that lists the keys of `DataView.prototype`
-  grows, by the four names (52 bytes). The bytes are not all the same: the four rows stand beside their family in the
-  catalog, so the selectors after them move by four (15 of the review's 24 programs).
+  grows, by the four names (52 bytes). The four selectors stand with the later buffer functions, past the second
+  `%Object%`, so no selector up to there moves; only programs that name a later one change bytes.
 
 ## Results
 

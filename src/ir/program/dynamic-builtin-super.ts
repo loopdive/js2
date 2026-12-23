@@ -114,6 +114,8 @@ function constructed(b: ObjectStaticBuilders, operands: SuperOperands, ctor: Her
     case "symbol":
     case "bigint":
       return withArguments(0);
+    case "disposableStack":
+      return linked(withArguments(0));
     case "error":
     case "regexp":
     case "buffer":
