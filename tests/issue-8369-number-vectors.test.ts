@@ -30,6 +30,8 @@ async function expected(source: string): Promise<number> {
 }
 
 const VECTORS: Record<string, string> = {
+  "an element computed with, in a local without a type of its own": `const a = []; a.push(1); for (let i = 0; i < 3; i++) { const s = a[i] + 1; a.push(s | 0); } return a[3] + 0;`,
+  "two elements added in such a local": `const a = []; a.push(1); a.push(1); for (let i = 2; i < 10; i++) { const x = a[i - 1] + a[i - 2]; a.push(x % 1000); } return a[9] + 0;`,
   "fill and sum": `const a = []; for (let i = 0; i < 100; i++) a.push(i * 2); let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s;`,
   "a store that reads the vector itself": `const a = []; a.push(1); for (let i = 1; i < 20; i++) a.push(0); for (let i = 1; i < 20; i++) a[i] = a[i - 1] + i; return a[19] + 0;`,
   "a store past the end leaves missing elements": `const a = []; a.push(1); a[5] = 7; let n = 0; for (let i = 0; i < a.length; i++) if (a[i]) n++; return n * 100 + a.length;`,
@@ -150,7 +152,7 @@ const REALM_ARRAYS: Record<string, string> = {
   "a replaced push": `Array.prototype.push = function (v) { this[this.length] = v + 1; }; const a = []; a.push(1); return a[0] + 0;`,
   "an inherited element": `Array.prototype[1] = 9; const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
   "an inherited element of Object.prototype": `const p = Object.getPrototypeOf({}); p[1] = 9; const a = []; a.push(1); return a[1] + 0;`,
-  "a prototype reached by a computed key": `const k = ["proto", "type"].join(""); Array[k][1] = 9; const a = []; a.push(1); return a[1] + 0;`,
+  "a prototype reached by a computed key": `const k = ["proto", "type"].join(""); [].constructor[k][1] = 9; const a = []; a.push(1); return a[1] + 0;`,
   "a vector that leaves the function": `const a = []; a.push(3); const f = (x) => x.length; return f(a);`,
   "a vector a closure captures": `const a = []; a.push(3); const f = () => a.push(4); f(); return a.length;`,
   "an element read in an optional chain": `const a = []; a.push(5); const x = a?.[0]; return x + 1;`,
@@ -253,6 +255,30 @@ describe("#8369 number vectors", () => {
       const steps = counted(), method = new C().m();
       steps.next(); method.next();
       if (over().next().value !== 8 || steps.next().value !== 1 || method.next().value !== 10) throw 1;`;
+    expect(await runPreparedScript(script, "test.js", TEST262_SCRIPT)).toBe("returned");
+  });
+
+  it("takes a class member's parameter for the dynamic value, whatever its default is", async () => {
+    const script = `
+      class C {
+        constructor(x = 1) { const a = []; a.push(x); this.first = a[0]; }
+        same(x = 1) { const a = []; a.push(7); return a[3] == x; }
+        kept(x = 1) { const a = []; a.push(x); let t = 0; t += x; return typeof a[0] + t; }
+        static differs(x = 1) { const a = []; a.push(7); return x != a[3]; }
+      }
+      const c = new C("s");
+      if (c.first !== "s" || !c.same(null) || c.same() || C.differs(null) || !C.differs()) throw 1;
+      if (c.kept() !== "number1" || c.kept("k") !== "string0k") throw 2;`;
+    expect(await runPreparedScript(script, "test.js", TEST262_SCRIPT)).toBe("returned");
+  });
+
+  it("keeps the arrays of an async function out of its frame's way", async () => {
+    const script = `
+      let r = 0;
+      const f = async () => { const a = []; a.push(1); r = a[0] + 1; };
+      const g = async () => { const a = []; a.push(3); r = a[0] + a.length; await null; a.push(r); };
+      f(); if (r !== 2) throw 1;
+      g(); if (r !== 4) throw 2;`;
     expect(await runPreparedScript(script, "test.js", TEST262_SCRIPT)).toBe("returned");
   });
 

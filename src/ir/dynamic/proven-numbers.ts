@@ -44,8 +44,10 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
   const { oracle, carries, otherWrites, isInitializedLocal, holdsNumbers, solved } = sources;
   const isTypedNumber = (value: ts.Expression): boolean =>
     oracle.typeFactOf(value).kind === "number" && !carries(value);
-  const isNumber = (value: ts.Expression): boolean => {
-    const node = skipOuterExpressions(value);
+  // Settled per node: a value in a long sum is asked about once for every operand around it.
+  const isNoNumber = solved((node: ts.Expression): boolean => !computesNumber(node));
+  const isNumber = (value: ts.Expression): boolean => !isNoNumber(skipOuterExpressions(value));
+  const computesNumber = (node: ts.Expression): boolean => {
     if (oracle.typeFactOf(node).kind !== "number") return false;
     if (isMemberRead(node)) return holdsNumbers(node.expression);
     if (ts.isConditionalExpression(node)) return isNumber(node.whenTrue) && isNumber(node.whenFalse);
@@ -56,9 +58,12 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
   };
   const storesNumber = (store: IdentifierWrite): boolean =>
     store.kind === "numeric" || (store.kind === "value" && isNumber(store.expr));
+  // The local's own type counts too: from-ast gives one the checker types `any` the dynamic value, whatever it holds.
   const holdsOther = solved(
     (local: InitializedLocal): boolean =>
-      !isNumber(local.initializer) || otherWrites(local.name)?.every(storesNumber) !== true,
+      oracle.typeFactOf(local.name).kind !== "number" ||
+      !isNumber(local.initializer) ||
+      otherWrites(local.name)?.every(storesNumber) !== true,
   );
   const onlyHoldsNumbers = (local: InitializedLocal): boolean => !holdsOther(local);
   return { isTypedNumber, isNumber, onlyHoldsNumbers };

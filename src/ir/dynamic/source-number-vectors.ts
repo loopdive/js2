@@ -27,13 +27,13 @@ import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes
 import { forEachChild, ts } from "../../ts-api.js";
 import { isCondition, isDiscardedValue } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
+import { suspends } from "../analysis/loop-counter.js";
 import {
   isEqualityOperator,
   isNumberCompoundAssignOperator,
   isNumericReaderOperator,
 } from "../analysis/operand-admissibility.js";
 import { type EmptyArrayElementInference, inferEmptyArrayElementTypes } from "../arrays/array-element-inference.js";
-import { isSyncGeneratorFunction } from "../async/generator-selection.js";
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
@@ -92,8 +92,8 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     const node = skipOuterExpressions(expression);
     if (!ts.isIdentifier(node) && !ts.isArrayLiteralExpression(node)) return undefined;
     const fn = enclosingFunction(node) as VectorFunction | undefined;
-    // A generator's frame, which keeps its locals over a `yield`, has no slot for a vector.
-    if (!fn?.body || isSyncGeneratorFunction(fn)) return undefined;
+    // A frame that keeps its locals over a `yield` or an `await` has no slot for a vector.
+    if (!fn?.body || suspends(fn)) return undefined;
     const group = inferenceOf(fn).resultForExpression(node);
     if (group?.kind !== "resolved" || group.elementKind !== "number") return undefined;
     owners.set(group, fn);
@@ -220,13 +220,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
         return ts.isPropertyAccessExpression(node.expression) && isArray(node.expression.expression);
       return isMemberRead(node) && isArray(node.expression);
     };
-  // Settled per node: a value in a long sum is asked about once for every operand.
-  const isNoNumber = solved((value: ts.Expression): boolean => !isNumber(value));
   return {
     isVector,
     readsNumber: reads(isVector),
     mayReadNumber: reads((receiver) => groupOf(receiver) !== undefined),
-    isNumber: (value) => !isNoNumber(value),
+    isNumber,
     onlyHoldsNumbers: (local) => isInitializedLocal(local) && onlyHoldsNumbers(local),
     hasElement: (access) => isVector(access.expression) && hasElement(access),
   };

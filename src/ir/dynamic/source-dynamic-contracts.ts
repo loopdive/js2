@@ -723,11 +723,14 @@ export function programDynamicContracts(
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
-    // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature.
+    // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature, and (#8369) so does a class
+    // member's, whatever its default or annotation says (`classMemberContract`).
     (declaration, parameter) =>
       ts.isFunctionDeclaration(declaration)
         ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
-        : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
+        : isClassMemberDeclaration(declaration)
+          ? nativeDynamicLane(policy)
+          : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
   );
   // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters itself for a nested container, cycles only

@@ -4,7 +4,7 @@ title: "Prepared path: lay a local array that provably only holds numbers out as
 status: done
 sprint: current
 created: 2026-12-21
-updated: 2026-12-22
+updated: 2026-12-23
 completed: 2026-12-22
 priority: high
 horizon: m
@@ -48,11 +48,13 @@ leave their function, and shares no file with this one.
 A program may lay an empty array literal out as a vector when nothing in it could tell the difference:
 
 1. **Every use is visible.** `EmptyArrayElementInference` (reused, unchanged) closes aliases and escapes. Each name is
-   initialized once and read only afterwards.
+   initialized once and read only afterwards. The function is no generator and not async: the frame such a function
+   keeps its locals in has no slot for a vector.
 2. **Every stored value is a number**, for the checker (from-ast types by it) and for the provenance of the dynamic value.
    Vectors that read each other, and the locals, function results and globals between them, are proven together, in one
    fixpoint with what carries the dynamic value (#8633): each question asks for what is no number.
-   A local a pattern assigns is not one: it lives in the dynamic carrier.
+   A local a pattern assigns is not one: it lives in the dynamic carrier. Neither is a local the checker types `any`,
+   nor a class member's parameter, whatever its default: both are the dynamic value (`classMemberContract`).
 3. **Every index is a number, and every stored one names an element** (`countedLoopProvesElementRead`,
    `staticIntegerRange`), at most 2^20: a store past the end fills the gap, which the realm's hash table does not.
 4. **Every read is consumed as a number, or finds an element.** A missing element is `undefined`, the vector reads
@@ -165,14 +167,12 @@ Thread CPU per call against the same function in V8 (Node 24.24.0, shared machin
 - Acorn: 23 of 23 exact ASTs and 2 of 2 API cases. The module is byte-identical to main's: no array of it is proven.
 - Correctness: every program of the test file agrees with the JS engine. 4,088 small programs that mix a vector's numbers
   with strings, `null`, booleans and objects in locals, results and globals were compared with the JS engine and with main
-  23f541439f. 3,014 are right, 110 more than on main, and none that main gets right is lost. 14 that main compiles and gets
-  wrong are refused now; 30 are wrong on both. An earlier rule, which typed every place a vector feeds, did refuse some;
-  reviews found them.
-- Compile time: 600 reads in one loop body take 2.2 s of CPU time, 22 s on main; a sum of 200 elements 2.5 s, 4.8 s on main.
-  400 reads in one expression take 7.5 s, 3.4 s on main: the time goes into the general lowering of nested checks.
-- Generated code reaches the depth of the compiler's stack earlier in two shapes. A chain of functions that each prove a
-  vector from the next one's result compiles up to about 200 functions, 400 on main. One sum of elements compiles up to
-  about 280 terms, 600 on main: its terms are typed now, and a sum of 600 number locals is refused on main too.
+  23f541439f. 3,014 are right, 110 more than on main, and none of them that main gets right is lost. 14 that main compiles
+  and gets wrong are refused now; 30 are wrong on both. An earlier rule, which typed every place a vector feeds, did refuse
+  some; reviews found them.
+- Compile time: 600 reads in one loop body take 2.2 s of CPU time, 22 s on main. For long sums see below.
+- One sum of elements reaches the depth of the compiler's stack earlier: 600 terms compile and 800 do not, 1,000 compile on
+  main (2026-12-23).
 - Test262: the 220 sampled files on the IR path have the same verdicts as on main.
 - Two expectations changed. `tests/issue-8049-…` compared slot types of a function that main replaces by an abort body
   (`d -= arr[0]` with a dynamic element); it now compiles, and the test asserts that too.
@@ -180,3 +180,27 @@ Thread CPU per call against the same function in V8 (Node 24.24.0, shared machin
   pins that declaration and its provider.
 - Two more test files of #3518 use the renamed helper. Five of their tests failed on main already: the first located gap
   had changed (#7554), and the canonical async plan had four exports more (#7886, #8137). They state today's values now.
+
+## Second review (2026-12-23)
+
+The programs of the first one held no class and no async function. A review of the state merged with main 4abe773296 found
+five defects that the earlier rounds had missed:
+
+| Finding | Cause | Now |
+| --- | --- | --- |
+| `class C { m(x = 1) { const a = []; a.push(7); return a[3] == x; } }` answers false for `null` | the provenance took a class member's parameter with a default for a number | the parameter contract knows class members |
+| `a.push(x)`, `t += x` there are refused | the same | right |
+| a vector in an async function is refused (JavaScript modules) | only generators were left out | `suspends` leaves out both |
+| `const s = a[i] + 1` is refused where the checker types `s` `any` | the proof did not ask for the local's own type | the local holds the dynamic value, the array stays a vector |
+| long sums compile slowly | the proof asked anew for each operand; the emission schedule walked the operand tree before it asked for a conflict | both ask once |
+
+CPU time to compile one sum of elements that a local takes (perf script of the review, shared machine):
+
+| Terms | Main 4abe773296 | Before | Now |
+| --- | --- | --- | --- |
+| 200 | 1.0 to 1.2 s | 1.8 s | 0.9 s |
+| 400 | 2.3 to 2.7 s | 8.9 s | 2.5 s |
+| 600 | 5.6 s | 28 s | 6.3 s |
+
+The order of the two questions in the emission schedule (`lower-generic.ts`) changes no output: both must hold for a value to
+be anchored.
