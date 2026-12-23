@@ -204,10 +204,10 @@ export const ARRAY_TO_STRING_ID = realmMethodId("Array.prototype", "toString");
 export const REGEXP_TO_STRING_ID = realmMethodId("RegExp.prototype", "toString");
 /**
  * (#7354 G1) The keys V8 gives the Error constructor that the specification does not: `captureStackTrace`,
- * `stackTraceLimit`, `prepareStackTrace`. Where a value may be an error an access of one refuses by name or (#7692)
- * aborts at run time: the realm answers the specification (absent), the engine the test runs beside answers V8's, and
- * neither answer may pass for the other. (#8804) A realm with the complete %Error% row holds the first two as V8 does,
- * so there a computed read answers.
+ * `stackTraceLimit`, `prepareStackTrace`. An access that reaches them there refuses by name or (#7692) aborts at run
+ * time: the realm answers the specification (absent), the engine the test runs beside answers V8's, and neither answer
+ * may pass for the other. (#8804) A realm with the complete %Error% row holds the first two as V8 does, so there a read
+ * through a value answers. (#8827) Any other object lacks them in both.
  */
 export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
   "captureStackTrace",
