@@ -250,19 +250,19 @@ export function buildOrdinaryObjectInsertBody(
   ];
 }
 
-/** The grow layout reserves old table (1), index (3), length (4) and current entry (5). */
+/** Visit each occupied, non-deleted slot once, in map order. */
 export function scanLivePropertyEntries(
   {
     propMapTypeIdx,
     propEntryTypeIdx,
     tombstoneFlag: FLAG_TOMBSTONE,
   }: Pick<OrdinaryObjectGrowResources, "propMapTypeIdx" | "propEntryTypeIdx" | "tombstoneFlag">,
+  { map, cursor, capacity, entry }: { map: number; cursor: number; capacity: number; entry: number },
   liveEntry: Instr[],
 ): Instr[] {
   return [
-    // for i in 0..oldLen: replay live entries
     { op: "i32.const", value: 0 },
-    { op: "local.set", index: 3 },
+    { op: "local.set", index: cursor },
     {
       op: "block",
       blockType: { kind: "empty" },
@@ -271,23 +271,23 @@ export function scanLivePropertyEntries(
           op: "loop",
           blockType: { kind: "empty" },
           body: [
-            { op: "local.get", index: 3 },
-            { op: "local.get", index: 4 },
+            { op: "local.get", index: cursor },
+            { op: "local.get", index: capacity },
             { op: "i32.ge_u" },
             { op: "br_if", depth: 1 },
-            // e = old[i]
-            { op: "local.get", index: 1 },
-            { op: "local.get", index: 3 },
+
+            { op: "local.get", index: map },
+            { op: "local.get", index: cursor },
             { op: "array.get", typeIdx: propMapTypeIdx },
-            { op: "local.tee", index: 5 },
-            // if e != null && !(e.flags & TOMBSTONE): re-insert
+            { op: "local.tee", index: entry },
+
             { op: "ref.is_null" },
             { op: "i32.eqz" },
             {
               op: "if",
               blockType: { kind: "empty" },
               then: [
-                { op: "local.get", index: 5 },
+                { op: "local.get", index: entry },
                 { op: "ref.as_non_null" },
                 { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
                 { op: "i32.const", value: FLAG_TOMBSTONE },
@@ -300,11 +300,11 @@ export function scanLivePropertyEntries(
                 },
               ],
             },
-            // i++
-            { op: "local.get", index: 3 },
+
+            { op: "local.get", index: cursor },
             { op: "i32.const", value: 1 },
             { op: "i32.add" },
-            { op: "local.set", index: 3 },
+            { op: "local.set", index: cursor },
             { op: "br", depth: 0 },
           ],
         },
