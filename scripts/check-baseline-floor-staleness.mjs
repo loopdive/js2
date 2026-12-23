@@ -217,6 +217,7 @@ export function countRelevantDrift(floorSha, ref, maxBehind, target = "any") {
 // set through BOTH implementations for every target).
 const EXACT_TEST262_PATHS = new Set([
   ".github/actions/setup-node-pnpm/action.yml",
+  ".github/workflows/test262-legacy-shards.yml",
   ".github/workflows/test262-sharded.yml",
   "package.json",
   "pnpm-lock.yaml",

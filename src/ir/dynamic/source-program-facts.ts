@@ -9,6 +9,7 @@ import { NATIVE_WRAPPER_CONSTRUCTORS } from "../../runtime/contracts/native-real
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { isNonReferenceName } from "../../shared/binding-writes.js";
+import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import {
   isReceiverBindingFunction,
   ownThisEscapes,
@@ -17,7 +18,6 @@ import {
   readsAmbientThisGlobal,
 } from "../../shared/body-references-own-this.js";
 import { sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.js";
-import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { materializesStableArguments, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
