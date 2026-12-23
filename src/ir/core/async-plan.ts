@@ -15,6 +15,7 @@
  * consume an IrAsyncPlan.
  */
 
+import type { SuspensionMark } from "../../shared/contracts/frame-auxiliaries.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { AsyncRuntimeFeature } from "./async-intents.js";
 import type { IrInstr, IrValueId, IrSiteId } from "./nodes.js";
@@ -135,8 +136,11 @@ export interface IrAwaitSuspend extends IrSuspendBase {
 export interface IrYieldSuspend extends IrSuspendBase {
   readonly cause: "yield";
   readonly yielded: IrValueId;
-  /** (#8139) A `yield*`'s: `yielded` is the inner iterator's result object, which `next` answers as it is. */
-  readonly delegated?: true;
+  /**
+   * What the step stopped at, where that is no plain `yield`: (#8139) `delegated`, a `yield*`'s, whose `yielded` is the
+   * inner iterator's result object, which `next` answers as it is; (#8386) `awaited`, an async generator's `await`.
+   */
+  readonly mark?: SuspensionMark;
 }
 
 /**

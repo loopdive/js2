@@ -102,7 +102,7 @@ export interface ObjectCreateResolver {
 export function prepareObjectCreateProof(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-): { readonly resolver: (declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[]) => ObjectCreateResolver } {
+): { readonly resolver: (declaration: ts.FunctionLikeDeclaration | readonly ts.Node[]) => ObjectCreateResolver } {
   const source = snapshotSource(sourceFiles);
   const calls = new WeakSet<ts.CallExpression>();
   const ambient = checker.resolveName("Object", undefined, ts.SymbolFlags.Value, false);
@@ -201,7 +201,7 @@ export function prepareObjectCreateProof(
   };
   if (canonical() && noEscapes()) source.files.forEach(collect);
   return Object.freeze({
-    resolver(declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[]): ObjectCreateResolver {
+    resolver(declaration: ts.FunctionLikeDeclaration | readonly ts.Node[]): ObjectCreateResolver {
       source.settleTypeCached();
       const roots = new Set<ts.Node>("kind" in declaration ? [declaration] : declaration);
       const ownedRoots = () => [...roots].every(source.owns);

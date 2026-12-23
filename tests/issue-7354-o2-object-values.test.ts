@@ -204,11 +204,13 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       mayHoldStringObjects: false,
       mathOwnProperties: false,
       mutableObjectStatics: false,
+      setsPrototypeOf: false,
     };
     expect(objects("export const n = 1;")).toEqual(empty);
     expect(objects("export const o = { a: 1, toString: 1 }; export const v = o.a;")).toEqual({
       ...empty,
       present: true,
+      prototypeMethodNames: new Set(["toString"]),
     });
   });
 

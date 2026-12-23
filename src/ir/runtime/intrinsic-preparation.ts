@@ -47,6 +47,7 @@ import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import type { IntrinsicSignature, IntrinsicSourceLocation } from "../core/intrinsic-contracts.js";
 import {
   forEachInstrDeep,
+  mapArray,
   mapNestedBuffers,
   type IrInstr,
   type IrInstrIntrinsic,
@@ -106,16 +107,6 @@ function projectStandaloneAsyncStateInstr(instr: IrInstr): IrInstr {
     resultType: nested.resultType,
     ...(Object.hasOwn(nested, "site") ? { site: nested.site } : {}),
   };
-}
-
-function mapArray<T>(values: readonly T[], map: (value: T) => T): readonly T[] {
-  let changed = false;
-  const mapped = values.map((value) => {
-    const next = map(value);
-    changed ||= next !== value;
-    return next;
-  });
-  return changed ? mapped : values;
 }
 
 function valueTypesOf(fn: IrFunction): ReadonlyMap<IrValueId, IrType> {

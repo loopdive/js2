@@ -75,13 +75,12 @@ Still stops (each ends the program or refuses it, none answers wrong):
 | Program | Stop |
 |---|---|
 | a key the program never names on the constructor, known only at run time (`o[k] = 1` with `o` = `Array`) | run time |
-| a key written through another name of the constructor (`var O = Object; O.k = 1`, `O.toString = f`) | run time; the kernel would need the list of the keys it does not hold |
+| a key written through another name of the constructor (`var O = Object; O.k = 1`) | run time; the kernel would need the list of the keys it does not hold |
 | a member the catalog knows and the realm lacks (`Number.parseFloat`, `Array.fromAsync = 1`) | refused by name |
 | any own static of `SharedArrayBuffer`, `WeakRef` or `FinalizationRegistry`, whose complete key lists the catalog lacks | refused by name |
-| `Array.toString`, `.constructor` or `.valueOf` where the constructor does not own one (never written, deleted again, or inherited: `Error.toString = f; TypeError.toString()`) | run time, by name: Function.prototype's own member is missing |
+| `Array.constructor` or `.valueOf` where the constructor does not own one (never written, deleted again, or inherited: `Error.valueOf = f; TypeError.valueOf()`) | run time, by name: Function.prototype's own member is missing |
 | `"" + Array` after `Array.toString = f` (`String(Array)` works): the default conversion asks for `valueOf` first | run time |
-| `"toString" in Array` | run time, by name |
-| a source function's or class's own `toString` or `constructor` (`function F() {} F.toString = f; F.toString()`) | run time, by name; not part of this issue, unchanged |
+| a source function's or class's own `constructor` (`function F() {} F.constructor = f; F.constructor()`) | run time, by name; not part of this issue, unchanged |
 
 A call of a missing member throws Node's TypeError with the text "Value is not callable", as every dynamic call does.
 
@@ -91,6 +90,9 @@ A call of a missing member throws Node's TypeError with the text "Value is not c
 |---|---|
 | S1 dead conditions and `IDENTITY_ONLY_KEYS` | removed. `constructorOwnMisses` alone gives the same refusal for all 40 realm constructors and every string key of the catalog (enumerated before the removal, no difference) |
 | S2 the same fact proven twice | `provesConstructorOwnMiss` left the catalog. `lacksOwnKey` in `realm-own-misses.ts` is the one proof, for the front end and for the backend's list of inherited methods |
-| S3 an own `toString` could be written, not read | a read of a named constructor asks for its own property first; only past it does the program stop. The arm is shared with the one for Object.prototype's accessor (`ownFirst`) |
+| S3 an own `toString` could be written, not read | a read of a named constructor asks for its own property first; only past it does the program stop. The arm is shared with the one for Object.prototype's accessor (`ownFirst`, `readOwnBeforeInherited`) |
 | S4 further stops | the table above |
 | S5 parenthesized write target | `isWrittenObject` answers for `Object` and for `Math` (`(Math).pow = f`) |
+
+Merged with main 645a718e00 (2026-12-23): main's `Function.prototype.toString` (#8338) answers `Array.toString` and
+`String(Array)` where the constructor owns none, so the rows that expected a stop there now ask for `constructor`.

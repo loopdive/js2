@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 import { NUMBER_FORMAT_MODE } from "../../contracts/native-realm-catalog.js";
 
@@ -17,21 +18,21 @@ const I64 = { kind: "i64" } as const;
 const EMPTY = { kind: "empty" } as const;
 const I32_RESULT = { kind: "val", type: I32 } as const;
 
-const local = (index: number): Instr => ({ op: "local.get", index });
-const i32 = (value: number): Instr => ({ op: "i32.const", value });
-const i64 = (value: bigint): Instr => ({ op: "i64.const", value });
-const set = (index: number, ...value: Instr[]): Instr[] => [...value, { op: "local.set", index }];
-const ifTrue = (test: Instr[], then: Instr[], otherwise?: Instr[]): Instr[] => [
+const local = (index: number): PlainInstr => ({ op: "local.get", index });
+const i32 = (value: number): PlainInstr => ({ op: "i32.const", value });
+const i64 = (value: bigint): PlainInstr => ({ op: "i64.const", value });
+const set = (index: number, ...value: NeutralInstr[]): NeutralInstr[] => [...value, { op: "local.set", index }];
+const ifTrue = (test: NeutralInstr[], then: NeutralInstr[], otherwise?: NeutralInstr[]): NeutralInstr[] => [
   ...test,
   { op: "if", blockType: EMPTY, then, ...(otherwise ? { else: otherwise } : {}) },
 ];
-const select = (whenTrue: Instr[], whenFalse: Instr[], test: Instr[]): Instr[] => [
+const select = (whenTrue: NeutralInstr[], whenFalse: NeutralInstr[], test: NeutralInstr[]): NeutralInstr[] => [
   ...whenTrue,
   ...whenFalse,
   ...test,
   { op: "select" },
 ];
-const whileTrue = (test: Instr[], body: Instr[]): Instr => ({
+const whileTrue = (test: NeutralInstr[], body: NeutralInstr[]): NeutralInstr => ({
   op: "block",
   blockType: EMPTY,
   body: [
@@ -108,25 +109,25 @@ const {
   decimalExponent,
 } = LOCAL;
 
-const inc = (i: number, amount = 1): Instr[] => set(i, local(i), i32(amount), { op: "i32.add" });
+const inc = (i: number, amount = 1): NeutralInstr[] => set(i, local(i), i32(amount), { op: "i32.add" });
 
 function arrayAccess(data: number) {
-  const getAt = (array: number, ...indexCode: Instr[]): Instr[] => [
+  const getAt = (array: number, ...indexCode: NeutralInstr[]): NeutralInstr[] => [
     local(array),
     ...indexCode,
-    { op: "array.get_u", typeIdx: data },
+    { op: "sequence.get_unsigned", type: data },
   ];
-  const storeAt = (array: number, offsetCode: Instr[], code: Instr[]): Instr[] => [
+  const storeAt = (array: number, offsetCode: NeutralInstr[], code: NeutralInstr[]): NeutralInstr[] => [
     local(array),
     ...offsetCode,
     ...code,
-    { op: "array.set", typeIdx: data },
+    { op: "sequence.set", type: data },
   ];
   return { getAt, storeAt };
 }
 
-function expandExactDigits(data: number, { getAt, storeAt }: ReturnType<typeof arrayAccess>): Instr[] {
-  const finiteParts: Instr[] = [
+function expandExactDigits(data: number, { getAt, storeAt }: ReturnType<typeof arrayAccess>): NeutralInstr[] {
+  const finiteParts: NeutralInstr[] = [
     ...set(bits, local(value), { op: "f64.abs" }, { op: "i64.reinterpret_f64" }),
     ...set(exponent, local(bits), i64(52n), { op: "i64.shr_u" }, { op: "i32.wrap_i64" }),
     ...set(mantissa, local(bits), i64((1n << 52n) - 1n), { op: "i64.and" }),
@@ -159,9 +160,12 @@ function expandExactDigits(data: number, { getAt, storeAt }: ReturnType<typeof a
     ...set(scale, ...select([local(remaining)], [i32(0)], [local(exponent), i32(0), { op: "i32.lt_s" }])),
   ];
 
-  const pushChunk = (number: Instr[]): Instr[] => [...storeAt(scratch, [local(count)], number), ...inc(count)];
-  const exactChunks: Instr[] = [
-    ...set(scratch, i32(CHUNK_CAP + PREFIX_CAP), { op: "array.new_default", typeIdx: data }),
+  const pushChunk = (number: NeutralInstr[]): NeutralInstr[] => [
+    ...storeAt(scratch, [local(count)], number),
+    ...inc(count),
+  ];
+  const exactChunks: NeutralInstr[] = [
+    ...set(scratch, i32(CHUNK_CAP + PREFIX_CAP), { op: "sequence.new_default", type: data }),
     // Seed at least one decimal limb, including for zero.
     ...pushChunk([local(mantissa), i64(BigInt(CHUNK_BASE)), { op: "i64.rem_u" }, { op: "i32.wrap_i64" }]),
     ...set(mantissa, local(mantissa), i64(BigInt(CHUNK_BASE)), { op: "i64.div_u" }),
@@ -247,15 +251,18 @@ function expandExactDigits(data: number, { getAt, storeAt }: ReturnType<typeof a
 export function buildNumberExactDecimalBody({
   nativeStrTypeIdx,
   nativeStrDataTypeIdx: data,
-}: Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">): { locals: LocalDef[]; body: Instr[] } {
+}: Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   const buffer = { kind: "ref", typeIdx: data } as const satisfies ValType;
   const access = arrayAccess(data);
   const { getAt, storeAt } = access;
-  const prefixIndex = (i: number): Instr[] => [i32(CHUNK_CAP), local(i), { op: "i32.add" }];
-  const put = (...code: Instr[]): Instr[] => [...storeAt(out, [local(written)], code), ...inc(written)];
-  const putDigit = (...code: Instr[]): Instr[] => put(...code, i32(48), { op: "i32.add" });
+  const prefixIndex = (i: number): NeutralInstr[] => [i32(CHUNK_CAP), local(i), { op: "i32.add" }];
+  const put = (...code: NeutralInstr[]): NeutralInstr[] => [...storeAt(out, [local(written)], code), ...inc(written)];
+  const putDigit = (...code: NeutralInstr[]): NeutralInstr[] => put(...code, i32(48), { op: "i32.add" });
 
-  const readDigit = (i: number): Instr[] => [
+  const readDigit = (i: number): NeutralInstr[] => [
     local(i),
     local(length),
     { op: "i32.lt_u" },
@@ -279,7 +286,7 @@ export function buildNumberExactDecimalBody({
       else: [i32(0)],
     },
   ];
-  const round: Instr[] = [
+  const round: NeutralInstr[] = [
     ...set(keep, ...select([local(digits)], [local(point), local(digits), { op: "i32.add" }], [local(mode)])),
     ...set(take, ...select([local(keep)], [i32(0)], [local(keep), i32(0), { op: "i32.ge_s" }])),
     ...set(index, i32(0)),
@@ -308,11 +315,11 @@ export function buildNumberExactDecimalBody({
     ...ifTrue([local(prefixStart), { op: "i32.eqz" }], [...ifTrue([local(mode)], inc(point), inc(take))]),
   ];
 
-  const writePrefixDigit = (i: number): Instr[] => [
+  const writePrefixDigit = (i: number): NeutralInstr[] => [
     ...set(position, local(prefixStart), local(i), { op: "i32.add" }),
     ...putDigit(...getAt(scratch, ...prefixIndex(position))),
   ];
-  const writeScientific: Instr[] = [
+  const writeScientific: NeutralInstr[] = [
     ...set(index, i32(0)),
     ...writePrefixDigit(index),
     ...inc(index),
@@ -334,7 +341,7 @@ export function buildNumberExactDecimalBody({
     ),
     ...putDigit(local(decimalExponent), i32(10), { op: "i32.rem_u" }),
   ];
-  const writeFixed: Instr[] = [
+  const writeFixed: NeutralInstr[] = [
     ...set(fraction, ...select([local(digits), local(point), { op: "i32.sub" }], [local(digits)], [local(mode)])),
     // The string has at least one digit before the point.
     ...set(pad, local(take), local(fraction), { op: "i32.sub" }, i32(1), { op: "i32.sub" }),
@@ -359,7 +366,7 @@ export function buildNumberExactDecimalBody({
     body: [
       ...expandExactDigits(data, access),
       ...round,
-      ...set(out, i32(OUTPUT_CAP), { op: "array.new_default", typeIdx: data }),
+      ...set(out, i32(OUTPUT_CAP), { op: "sequence.new_default", type: data }),
       ...ifTrue([local(value), { op: "f64.const", value: 0 }, { op: "f64.lt" }], put(i32(45))),
       ...set(decimalExponent, local(point), i32(1), { op: "i32.sub" }),
       ...set(
@@ -384,8 +391,8 @@ export function buildNumberExactDecimalBody({
       local(written),
       i32(0),
       local(out),
-      { op: "struct.new", typeIdx: nativeStrTypeIdx },
-      { op: "extern.convert_any" },
+      { op: "record.new", type: nativeStrTypeIdx },
+      { op: "value.from_object" },
     ],
   };
 }

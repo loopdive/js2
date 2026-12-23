@@ -113,6 +113,17 @@ describe("#8812: a program's own static on a built-in constructor", () => {
   );
 
   it(
+    "named toString gives way to Function.prototype's or a parent constructor's where it is absent",
+    () =>
+      agrees(`
+      var out = typeof Array.toString + ("toString" in Array);
+      Array.toString = 1; out += Array.toString; delete Array.toString; out += typeof Array.toString;
+      Error.toString = function () { return "parent"; }; out += TypeError.toString();
+    `),
+    SLOW,
+  );
+
+  it(
     "is written through a parenthesized constructor or Math",
     () =>
       agrees(`
@@ -148,12 +159,15 @@ describe("#8812: what the realm still cannot answer is named", () => {
 });
 
 describe("#8812: a read past the program's own member stops by name", () => {
-  const LACKS = "member read 'toString' of a function needs Function.prototype's properties";
+  const LACKS = "member read 'constructor' of a function needs Function.prototype's properties";
   it.each([
-    ["never written", "var out = typeof Array.toString;"],
-    ["never written, beside a held Object.prototype", "var root = Object.prototype; var out = typeof Array.toString;"],
-    ["deleted again", "Array.toString = 1; delete Array.toString; var out = typeof Array.toString;"],
-    ["inherited from a constructor", "Error.toString = 1; var out = TypeError.toString;"],
+    ["never written", "var out = typeof Array.constructor;"],
+    [
+      "never written, beside a held Object.prototype",
+      "var root = Object.prototype; var out = typeof Array.constructor;",
+    ],
+    ["deleted again", "Array.constructor = 1; delete Array.constructor; var out = typeof Array.constructor;"],
+    ["inherited from a constructor", "Error.constructor = 1; var out = TypeError.constructor;"],
   ])(
     "%s",
     async (_label, source) => {

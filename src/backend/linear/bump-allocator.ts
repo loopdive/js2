@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8381, ADR-0017) The linear backend's allocator: one pointer that only moves up. Nothing is freed; the memory goes
-// with the instance. Every block starts with QuickJS's eight-byte header, which the caller fills in.
+// (#8381, ADR-0017) The linear backend's allocator: one pointer that moves up. No single block is freed, only everything
+// from an address on (#8513). Every block starts with QuickJS's eight-byte header, which the caller fills in.
 
 import type { Instr } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
@@ -12,16 +12,30 @@ const PAGE_BITS = 16;
 /** Memory grows by this many pages more than it must, so that growth stays rare. */
 const SPARE_PAGES = 256;
 
-/** `__alloc: [payload bytes] -> [payload address]`, aligned to eight. The memory is zero. Static data ends at `firstFree`. */
-export function addBumpAllocator(sink: ModuleSink, firstFree: number): number {
-  const top = sink.addGlobal({ name: "__heap_top", type: I32, mutable: true, init: [i32(firstFree)] });
-  return sink.addFunction("__alloc", { kind: "func", params: [I32], results: [I32] }, [I32], body(top));
+export interface BumpAllocator {
+  /** `__alloc: [payload bytes] -> [payload address]`, aligned to eight. The memory is zero. */
+  readonly allocate: number;
+  /** `[] -> [address]`: the header of the next block goes there. */
+  readonly top: Instr;
+  /** `[] -> []`: free every block from the address `from` pushes on. */
+  release(from: Instr): Instr[];
+}
+
+/** Static data ends at `firstFree`. */
+export function addBumpAllocator(sink: ModuleSink, firstFree: number): BumpAllocator {
+  const index = sink.addGlobal({ name: "__heap_top", type: I32, mutable: true, init: [i32(firstFree)] });
+  const top: Instr = { op: "global.get", index };
+  const setTop: Instr = { op: "global.set", index };
+  return {
+    allocate: sink.helper("__alloc", [I32], [I32], [I32], () => body(top, setTop)),
+    top,
+    release: (from) => [from, i32(0), top, from, op("i32.sub"), op("memory.fill"), from, setTop],
+  };
 }
 
 /** A payload must stay below 2 GiB, so that rounding its size up cannot overflow. */
-function body(top: number): Instr[] {
+function body(top: Instr, setTop: Instr): Instr[] {
   const [size, start] = [0, 1];
-  const readTop: Instr = { op: "global.get", index: top };
   return [
     get(size),
     i32(BLOCK_HEADER.size + 7),
@@ -33,7 +47,7 @@ function body(top: number): Instr[] {
     op("memory.size"),
     i32(PAGE_BITS),
     op("i32.shl"),
-    readTop,
+    top,
     op("i32.sub"),
     get(size),
     op("i32.lt_u"),
@@ -48,11 +62,11 @@ function body(top: number): Instr[] {
       op("i32.eq"),
       trapIf(),
     ]),
-    readTop,
+    top,
     tee(start),
     get(size),
     op("i32.add"),
-    { op: "global.set", index: top },
+    setTop,
     get(start),
     i32(BLOCK_HEADER.size),
     op("i32.add"),
