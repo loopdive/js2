@@ -24,6 +24,7 @@
 
 import { asAllocSiteId, type AllocKind, type AllocSiteId, type IrSiteId } from "../core/nodes.js";
 import { IR_CLASS_SHAPE_CELL, type IrType } from "../core/types.js";
+import { hasCollectionSlot, hasDateSlot } from "../../shared/contracts/native-slots.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import type {
   AllocSite,
@@ -38,34 +39,16 @@ export type {
   AllocRegistrySnapshot,
 } from "./contracts/allocations.js";
 
-// With the Prepared self-checks off (#7380) the prototype chain answers. The thrown probes below also find the slot
-// when the prototype was replaced or erased, which only a forged input does.
+// With the Prepared self-checks off (#7380) the prototype chain answers. The slot also shows when the prototype was
+// replaced or erased, which only a forged input does.
 
-function hasDateSlot(value: object): boolean {
-  if (!preparedValidationEnabled()) return value instanceof Date;
-  // The intrinsic tests the Date slot without coercion or toStringTag access. NaN still proves an invalid Date.
-  try {
-    Reflect.apply(Date.prototype.getTime, value, []);
-    return true;
-  } catch (error) {
-    // Only the intrinsic's incompatible-receiver error means "not a Date".
-    if (!(error instanceof TypeError)) throw error;
-    return false;
-  }
+function isDate(value: object): boolean {
+  return preparedValidationEnabled() ? hasDateSlot(value) : value instanceof Date;
 }
 
-function hasCollectionSlot(value: object): boolean {
-  if (!preparedValidationEnabled())
-    return value instanceof Map || value instanceof Set || value instanceof WeakMap || value instanceof WeakSet;
-  for (const has of [Map.prototype.has, Set.prototype.has, WeakMap.prototype.has, WeakSet.prototype.has]) {
-    try {
-      Reflect.apply(has, value, [value]);
-      return true;
-    } catch {
-      /* Not this native collection. */
-    }
-  }
-  return false;
+function isCollection(value: object): boolean {
+  if (preparedValidationEnabled()) return hasCollectionSlot(value);
+  return value instanceof Map || value instanceof Set || value instanceof WeakMap || value instanceof WeakSet;
 }
 
 /**
@@ -81,7 +64,7 @@ export function copyIrPreparationData<T>(value: T): T {
     if (typeof value === "function" || typeof value === "symbol") invalid("executable/symbol value");
     if (value === null || typeof value !== "object") return value;
     if (copies.has(value)) return copies.get(value);
-    if (hasDateSlot(value)) invalid("unsupported Date instance");
+    if (isDate(value)) invalid("unsupported Date instance");
     const prototype = Object.getPrototypeOf(value);
     if (prototype === Map.prototype || prototype === Set.prototype) {
       if (Reflect.ownKeys(value).length) invalid("collection has extra properties");
@@ -98,7 +81,7 @@ export function copyIrPreparationData<T>(value: T): T {
       if (!Object.isExtensible(value)) Object.preventExtensions(copy);
       return copy;
     }
-    if (hasCollectionSlot(value)) invalid("unsupported collection prototype");
+    if (isCollection(value)) invalid("unsupported collection prototype");
     const array = Array.isArray(value);
     if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null)
       invalid("unsupported object instance");
