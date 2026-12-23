@@ -43,8 +43,9 @@ function still ended at the run-time abort. A top-level `const n = o.a` refused 
   (#8413) too, has the dynamic home. `holdsUntypedValue`, a second classifier of the first value with a special case for
   method calls, goes. A write to a `const` throws (#8466), so its first value is its only store.
 - `src/ir/modules/module-bindings.ts`: the refusal of a store of another type and the string storage ask the same home.
-- In a function (`src/ir/dynamic/source-dynamic-locals.ts`): `storeRetypes` (#8391) asks its question for a first value of
-  any JavaScript type, no longer only a primitive.
+- In a function (`src/ir/dynamic/source-dynamic-locals.ts`): `storeRetypes` (#8391, in
+  `src/ir/modules/heterogeneous-module-bindings.ts`) asks its question for a first value of any JavaScript type, no
+  longer only a primitive.
 
 ### Acceptance criteria
 

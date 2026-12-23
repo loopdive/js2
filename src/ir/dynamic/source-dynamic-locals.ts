@@ -17,7 +17,6 @@
  * The locals whose stores pass values among themselves are answered together (`leastFixpoint`): a typed copy cycle
  * (`t = a + b; a = b; b = t`) stays typed, and one dynamic value anywhere in it widens all of it.
  */
-import { identifierWriteFact, identifierWriteTag, jsTagsOfFact, type TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import { leastFixpoint } from "../analysis/least-fixpoint.js";
@@ -33,13 +32,13 @@ export interface SourceDynamicLocals {
   readonly widened: (declaration: ts.VariableDeclaration) => boolean;
 }
 
-/** The locals of a program. `initialCarries` answers an initializer, `storeCarries` a store. */
+/** The locals of a program. `initialCarries` answers an initializer, `storeCarries` and `storeRetypes` a store. */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,
-  oracle: TypeOracle,
   dynamicCarrier: boolean,
   initialCarries: (initializer: ts.Expression) => boolean,
   storeCarries: (write: IdentifierWrite) => boolean,
+  storeRetypes: (initializer: ts.Expression, write: IdentifierWrite) => boolean,
 ): SourceDynamicLocals {
   // The stores other than the declaration's own. A `const` has none that land (each throws).
   const laterStores = (declaration: ts.VariableDeclaration): readonly IdentifierWrite[] | undefined =>
@@ -57,7 +56,7 @@ export function sourceDynamicLocals(
         // (#8135) A declaration in a `with` body initializes through the object environment, on the carrier.
         isInWithBody(declaration) ||
         // Created with a value of one known type, and a store may be of another.
-        (initializer !== undefined && stores?.some((write) => storeRetypes(oracle, initializer, write)) === true) ||
+        (initializer !== undefined && stores?.some((write) => storeRetypes(initializer, write)) === true) ||
         (stores ?? []).some(storeCarries))
     );
   };
@@ -81,19 +80,6 @@ export function sourceDynamicLocals(
 function isLoopHead(declaration: ts.VariableDeclaration): boolean {
   const loop = declaration.parent.parent;
   return ts.isForInStatement(loop) || ts.isForOfStatement(loop);
-}
-
-/**
- * (#8391) `initializer` is of one JavaScript type, and `write` stores a value known to be of another, on some path at
- * least. A value of unknown type is no evidence: whether it is the dynamic value is `storeCarries`' question.
- */
-function storeRetypes(oracle: TypeOracle, initializer: ts.Expression, write: IdentifierWrite): boolean {
-  const [initialTag, ...otherTags] = jsTagsOfFact(oracle.typeFactOf(initializer));
-  if (initialTag === undefined || otherTags.length > 0) return false;
-  const stored = identifierWriteFact(oracle, write);
-  const storedTags =
-    stored === undefined ? [identifierWriteTag(oracle, write, initialTag, false)] : [...jsTagsOfFact(stored)];
-  return storedTags.some((tag) => tag !== "mixed" && tag !== initialTag);
 }
 
 /**
