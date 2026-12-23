@@ -61,15 +61,13 @@ refused by name.
 
 ## Result
 
-62 of the 80 files of `language/statements/using` pass on 2026-12-23 with main `4d55a254a3`, 30 in the full run on main
+62 of the 80 files of `language/statements/using` pass on 2026-12-23 with main `066892b20c`, 30 in the full run on main
 `e5731fa4c2`. 27 of them are negative syntax tests, which the change does not touch; of the 53 others 35 pass, 3 before.
 
 Defects of shared code that came up and are fixed here:
 
-- **A generator lost a value it had read inside a `try`.** `var t = a; a = null; use(t)` in a `try` with a `yield` used
-  the new value of `a`, since a variable the region writes lives in one phi that each write updates in place and a read
-  was only an alias of it. A read that is used after such a write now takes a copy (`suspending-state-graph.ts`,
-  `suspending-state-joins.ts`). Without it a generator's resources were lost when `throw()` ended it.
+- **A generator lost a value it had read inside a `try`**: its own issue, #8714. Without it a generator's resources were lost
+  when `throw()` ended it.
 - The check of literal `eval` texts knows now that a `using` at the top of a Script is a SyntaxError (§14.3.1.1).
 - **A program without a function value could not call through the dispatcher.** Its closure setup was planned only for
   a program with closures, so a disposal had nothing to call. The setup now follows the calls themselves
