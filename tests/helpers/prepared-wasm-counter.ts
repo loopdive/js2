@@ -58,22 +58,23 @@ function methodSubtypeProbe(
     hit.depth !== 1
   )
     return;
+  // Method tags use explicit subtypes, but the arity wrapper between the
+  // tag and the closure root can declare its parent directly on the struct.
+  const parentOf = (index: number) => {
+    const d = entries[index]?.definition;
+    const parent = d?.kind === "sub" ? d.superType : d?.kind === "struct" ? d.superTypeIdx : undefined;
+    return typeof parent === "number" && parent >= 0 ? parent : undefined;
+  };
   let type = test.typeIdx;
   for (let depth = 0; depth < 8; depth++) {
-    const child = entries[type]?.definition;
-    if (child?.kind !== "sub" || typeof child.superType !== "number") return;
-    type = child.superType;
+    const next = parentOf(type);
+    if (next === undefined) return;
+    type = next;
     if (canonical[type] !== canonical[cast.typeIdx]) continue;
     const [bagTest, bagCast, source, expected, fallback, negate, failed] = [op.body[9], ...op.body.slice(13)];
     if (bagTest?.op !== "ref.test") return;
-    const methodBag = entries[bagTest.typeIdx]?.definition;
-    const parentIndex =
-      methodBag?.kind === "sub"
-        ? methodBag.superType
-        : methodBag?.kind === "struct"
-          ? methodBag.superTypeIdx
-          : undefined;
-    if (typeof parentIndex !== "number") return;
+    const parentIndex = parentOf(bagTest.typeIdx);
+    if (parentIndex === undefined) return;
     const base = entries[parentIndex]?.definition;
     const parent = base?.kind === "sub" ? base.type : base;
     if (
