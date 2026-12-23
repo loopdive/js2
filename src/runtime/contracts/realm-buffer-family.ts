@@ -31,8 +31,9 @@ export const ARRAY_BUFFER_IS_VIEW = "isView";
 
 /**
  * Each element type's size in bytes (§23.2, Table 70): a TypedArray's `BYTES_PER_ELEMENT`, and the bytes a DataView
- * accessor and an element read and write. An element type's position is the selector the realm's bodies read:
- * DataView's eight first, then `Uint8Clamped`, which only a TypedArray has.
+ * accessor and an element read and write. `Uint8Clamped` is a TypedArray's only, and (#8419) `Float16` a DataView's
+ * only (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`). The selector the realm's bodies read is a type's position in the list of
+ * its kind of view.
  */
 export const ELEMENT_SIZE = Object.freeze({
   Int8: 1,
@@ -44,14 +45,18 @@ export const ELEMENT_SIZE = Object.freeze({
   Float32: 4,
   Float64: 8,
   Uint8Clamped: 1,
+  Float16: 2,
 } as const);
-export type TypedArrayElement = keyof typeof ELEMENT_SIZE;
-export const TYPED_ARRAY_ELEMENTS = Object.freeze(Object.keys(ELEMENT_SIZE) as TypedArrayElement[]);
-export const DATA_VIEW_ELEMENTS = Object.freeze(
-  TYPED_ARRAY_ELEMENTS.filter(
-    (element): element is Exclude<TypedArrayElement, "Uint8Clamped"> => element !== "Uint8Clamped",
-  ),
-);
+export type ViewElement = keyof typeof ELEMENT_SIZE;
+const elementsBut = <T extends ViewElement>(other: T) =>
+  Object.freeze(
+    (Object.keys(ELEMENT_SIZE) as ViewElement[]).filter(
+      (element): element is Exclude<ViewElement, T> => element !== other,
+    ),
+  );
+export const TYPED_ARRAY_ELEMENTS = elementsBut("Float16");
+export type TypedArrayElement = (typeof TYPED_ARRAY_ELEMENTS)[number];
+export const DATA_VIEW_ELEMENTS = elementsBut("Uint8Clamped");
 export type DataViewElement = (typeof DATA_VIEW_ELEMENTS)[number];
 
 /** A DataView accessor is `get` or `set` of one element type. */
@@ -201,7 +206,7 @@ export const bufferGetterId = (owner: BufferAccessorOwner, name: string) => `%ge
 export const BUFFER_UNMODELLED: Readonly<Record<BufferAccessorOwner, readonly string[]>> = {
   SharedArrayBuffer: ["growable", "maxByteLength"],
   ArrayBuffer: [],
-  DataView: ["getBigInt64", "getBigUint64", "getFloat16", "setBigInt64", "setBigUint64", "setFloat16"],
+  DataView: ["getBigInt64", "getBigUint64", "setBigInt64", "setBigUint64"],
   TypedArray: [],
 };
 /**

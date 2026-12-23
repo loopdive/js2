@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { proxiesOf } from "./dynamic-proxy.js";
-import { proxyInvoke, throughProxies } from "./dynamic-proxy-invocation.js";
+import { throughProxies } from "./dynamic-proxy-invocation.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
@@ -27,6 +27,22 @@ import { OBJECT_OPERATION_ALGORITHMS } from "./dynamic-proxy.js";
  */
 import { irValueTypes } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import {
+  dynamicAsyncIteration,
+  dynamicAsyncIteratorAnswer,
+  dynamicAsyncIteratorCall,
+  dynamicAsyncIteratorOpen,
+  dynamicIteratorLacksMethod,
+  dynamicSyncIteratorCall,
+} from "./dynamic-async-iterator-record.js";
+import {
+  IR_DYN_ASYNC_ITERATION,
+  IR_DYN_ASYNC_ITERATOR_ANSWER,
+  IR_DYN_ASYNC_ITERATOR_CALL,
+  IR_DYN_ASYNC_ITERATOR_OPEN,
+  IR_DYN_ITERATOR_LACKS_METHOD,
+  IR_DYN_SYNC_ITERATOR_CALL,
+} from "../../shared/contracts/dynamic-async-iteration-helper.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import {
   collectTerminatorUses,
@@ -67,10 +83,9 @@ import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import { argumentsCount, dynamicCurrentThis, dynamicInstanceOf } from "./dynamic-function-operations.js";
 import {
-  dynamicCopySource,
   dynamicEvaluatedKey,
-  dynamicCopySourceKeys,
   dynamicHasProperty,
+  dynamicIsObject,
   dynamicWithBinding,
   dynamicObjectStatic,
   dynamicPropertyKey,
@@ -109,6 +124,7 @@ import {
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
+import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
 import { sharedArrayFrom } from "./dynamic-array-from.js";
 import { sharedTypedArrayFrom } from "./dynamic-typed-array-from.js";
@@ -129,12 +145,12 @@ import {
   CONSTRUCT_SPREAD_HELPER,
   LITERAL_PROTOTYPE_HELPER,
   DERIVED_RESULT_HELPER,
+  IS_OBJECT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
+  COPY_DATA_PROPERTIES_HELPER,
   REFERENCE_KEY_HELPER,
-  COPY_SOURCE_HELPER,
   EVALUATED_KEY_HELPER,
-  COPY_SOURCE_KEYS_HELPER,
   SUPER_CONSTRUCT_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
@@ -144,6 +160,7 @@ import {
   isArrayLiteralCall,
   realmConstructorOf,
   sourceRealmSelector,
+  vectorOf,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
@@ -151,7 +168,12 @@ import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { drainJobs } from "./dynamic-promise-jobs.js";
 import { asyncFunctionStart } from "./dynamic-async-functions.js";
-import { IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
+import { asyncGeneratorFunction, asyncGeneratorStart } from "./dynamic-async-generator-objects.js";
+import {
+  IR_DYN_ASYNC_GENERATOR_FUNCTION,
+  IR_DYN_ASYNC_GENERATOR_START,
+  IR_DYN_ASYNC_START,
+} from "../../shared/contracts/async-function-helper.js";
 import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
 import {
   CARRIER,
@@ -160,6 +182,7 @@ import {
   conversionBuilders,
   knownKinds,
   type AbortSite,
+  type Arm,
 } from "./dynamic-value-chains.js";
 import {
   NO_OBJECTS,
@@ -253,21 +276,29 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ITERATOR_CLOSE, dynamicIteratorClose],
   [IR_DYN_ITERATOR_CLOSE_THROW, dynamicIteratorCloseThrow],
   [IR_DYN_ITERATOR_DELEGATE, dynamicIteratorDelegate],
+  [IR_DYN_ASYNC_ITERATOR_OPEN, dynamicAsyncIteratorOpen],
+  [IR_DYN_ASYNC_ITERATION, dynamicAsyncIteration],
+  [IR_DYN_ASYNC_ITERATOR_CALL, dynamicAsyncIteratorCall],
+  [IR_DYN_ASYNC_ITERATOR_ANSWER, dynamicAsyncIteratorAnswer],
+  [IR_DYN_SYNC_ITERATOR_CALL, dynamicSyncIteratorCall],
+  [IR_DYN_ITERATOR_LACKS_METHOD, dynamicIteratorLacksMethod],
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
+  [IR_DYN_ASYNC_GENERATOR_START, asyncGeneratorStart],
+  [IR_DYN_ASYNC_GENERATOR_FUNCTION, asyncGeneratorFunction],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
+  [COPY_DATA_PROPERTIES_HELPER, dynamicCopyDataProperties],
   [REFERENCE_KEY_HELPER, dynamicReferenceKey],
-  [COPY_SOURCE_HELPER, dynamicCopySource],
   [EVALUATED_KEY_HELPER, dynamicEvaluatedKey],
-  [COPY_SOURCE_KEYS_HELPER, dynamicCopySourceKeys],
   [BIGINT_LITERAL_HELPER, bigintLiteral],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
   [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
   [DERIVED_RESULT_HELPER, derivedResult],
+  [IS_OBJECT_HELPER, dynamicIsObject],
   [CONSTRUCT_SPREAD_HELPER, constructSpread],
   [ARGUMENT_ARRAY_HELPER, argumentArrayCall],
   [ARRAY_TO_STRING_HELPER, sharedArrayToString],
@@ -293,31 +324,6 @@ const withSense = (
     { kind: "unary", op: "i32.eqz", rand: value, result: instr.result, resultType: instr.resultType },
   ];
 };
-
-// Wrap only calls whose saved callee can be a proxy (`new` has its own: `dynamic-construct.ts`). Nested ordinary arms
-// need the same carrier conversion as a top-level expansion.
-function expandInvocation(
-  objectStatics: ObjectStaticBuilders,
-  instr: IrInstr,
-  expand: (instr: IrInstr) => readonly IrInstr[],
-): readonly IrInstr[] {
-  const { admitted, kinds, answeringProxies } = objectStatics;
-  if (!admitted.includes("proxy")) return expand(instr);
-  if (instr.kind === "call" && closureMethodArity(instr.target.name) !== undefined) {
-    const callee = instr.args[1]!;
-    if (instr.result !== null && kinds.kindsOf(callee).includes("proxy"))
-      return answeringProxies.splitKinds(
-        instr,
-        callee,
-        (kind) => kind === "proxy",
-        proxyInvoke(objectStatics, instr, callee, instr.args.slice(2), instr.args[0]!),
-        () => (r) => expand({ ...instr, result: r }).map(inCarrierForm),
-        instr.result,
-        CARRIER,
-      );
-  }
-  return expand(instr);
-}
 
 /**
  * The carrier value of `kind` an entry (a box to the dynamic value, (#7354 Fa) the function-value projection) builds
@@ -383,7 +389,7 @@ export function legalizeDynamicValues(
   const errors = holdsFamily(program, "error");
   // The conversions' built-in methods are written with the whole function's builders (`objectStatics`, below).
   const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
-  const { stringOf, keyTextOf, toNumber } = conversions;
+  const { stringOf, keyTextOf, toNumber, primitiveOf } = conversions;
   const addition = additionBuilder(builders, conversions, program);
   const boxedNumber = (value: IrValueId): IrValueId | undefined => {
     const box = definitions.get(value);
@@ -443,6 +449,7 @@ export function legalizeDynamicValues(
     keyTextOf,
     primitivesOf: conversions.primitivesOf,
     toNumber,
+    primitiveOf,
     program,
     definitions,
     slot,
@@ -602,8 +609,7 @@ export function legalizeDynamicValues(
         return instr.kind.startsWith("dyn.") ? gap(instr.kind) : [instr];
     }
   };
-  const lower = (instr: IrInstr): IrInstr[] =>
-    expandInvocation(objectStatics, mapNestedBuffers(instr, mapBuffer), expand).map(inCarrierForm);
+  const lower = (instr: IrInstr): IrInstr[] => expand(mapNestedBuffers(instr, mapBuffer)).map(inCarrierForm);
   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>

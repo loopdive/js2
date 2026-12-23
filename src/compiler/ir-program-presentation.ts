@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isAsyncFunction } from "../ir/async/generator-selection.js";
 import {
   createsFunctionObjects,
   exportCarrierProjection,
@@ -11,6 +12,7 @@ import {
   valueBindingName,
 } from "../ir/functions/function-declaration-values.js";
 import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
+import { runsInitializer } from "../shared/class-syntax.js";
 import { newTargetParameter } from "../ir/functions/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
@@ -390,8 +392,12 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       }
     }
     const visit = (node: ts.Node): void => {
-      // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it.
-      if (isClassMemberDeclaration(node))
+      // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it. (#8336) Nor do
+      // the units that define a class's fields, which its own span names.
+      if (
+        isClassMemberDeclaration(node) ||
+        (ts.isClassLike(node) && (runsInitializer(node, "instance") || runsInitializer(node, "static")))
+      )
         declarations.push(
           Object.freeze({ sourceFile: source.fileName, start: node.getStart(source), end: node.end, slots: "none" }),
         );
@@ -401,8 +407,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
         const presented = leadsWithNewTarget ? undefined : primitiveSignature(input.checker, node);
         const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
-        // (#8038) A sync generator is a function value too: its call answers a generator object.
-        const synchronous = !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
+        // (#8038, #8386) A generator is a function value too: its call answers a generator object.
+        const synchronous = !isAsyncFunction(node);
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
         // (#8050) Another source's export is internal linkage: its declaration follows the unexported rule.
         const hostExport = exported && exportLeavesProgram(node, input);

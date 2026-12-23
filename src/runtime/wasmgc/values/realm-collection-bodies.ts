@@ -135,7 +135,7 @@ const newVector = (d: CollectionOperands): Instr[] => [
  */
 export function createRealmCollection(d: CollectionOperands, prototype: readonly Instr[], brand: RealmBrand): Instr[] {
   return [
-    ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype, brand),
+    ...nativeObjectHeader(d, prototype, brand),
     ...newVector(d),
     ...newVector(d),
     i32(0),

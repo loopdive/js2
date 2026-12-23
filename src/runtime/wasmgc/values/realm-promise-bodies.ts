@@ -52,7 +52,7 @@ const definition = (body: Instr[], locals: SourceObjectDefinition["locals"] = []
 /** `() -> promise`: a new pending promise whose [[Prototype]] `prototype` pushes (§27.2.3.1 steps 3-7). */
 export function buildPromiseCreate(d: PromiseOperands, prototype: readonly Instr[]): SourceObjectDefinition {
   return definition([
-    ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype),
+    ...nativeObjectHeader(d, prototype),
     { op: "i32.const", value: PROMISE_STATE.pending },
     { op: "ref.null.extern" },
     { op: "call", funcIdx: d.newVector },

@@ -16,10 +16,10 @@ import {
   PROVIDED_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
   isProvidedGlobalName,
-  type GlobalObjectEnumeration,
 } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
-import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
+import { EAGER_ITERATOR_HELPERS } from "../../shared/contracts/iterator-members.js";
+import { DATE_FIELD_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
 import {
   DISPOSABLE_STACK,
   DISPOSABLE_STACK_METHODS,
@@ -67,7 +67,6 @@ import {
   SYMBOL_PROTOTYPE_METHODS,
   BIGINT_STATICS,
   SYMBOL_STATICS,
-  DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
@@ -78,6 +77,12 @@ import {
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_METHOD,
   FUNCTION_PROTOTYPE_ID,
+  ASYNC_GENERATOR_FUNCTION_ID,
+  ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
+  ASYNC_GENERATOR_PROTOTYPE_ID,
+  ASYNC_ITERATOR_PROTOTYPE_ID,
+  GENERATOR_FUNCTION_ID,
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   ARRAY_ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
@@ -275,7 +280,8 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.
  * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
  * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
- * iterated. (#8333) `asyncFunction`: Await's closures', held where the program has an async function. (#8572)
+ * iterated. (#8333) `asyncFunction`: Await's closures', held where the program has an async function.
+ * (#8386) `asyncGenerator`: %AsyncGeneratorPrototype%'s, held where it has an async generator. (#8572)
  * `globalFunction`: the global functions held as values ({@link heldGlobalFunction}).
  */
 export type RealmFamily =
@@ -283,6 +289,7 @@ export type RealmFamily =
   | RealmObject["family"]
   | "generator"
   | "asyncFunction"
+  | "asyncGenerator"
   | "globalFunction"
   | IteratorObjectFamily;
 /**
@@ -301,13 +308,30 @@ export const NATIVE_GETTER_IDS: readonly (readonly [RealmFamily, readonly string
 /** (#8571) The getters of ArrayBuffer.prototype a realm holds only where the program names them, by name. */
 export const NAMED_BUFFER_GETTERS: readonly (readonly [name: string, id: string])[] =
   NAMED_BUFFER_ACCESSORS.ArrayBuffer.map((name) => [name, bufferGetterId("ArrayBuffer", name)]);
+/** (#8386) The generator families, each with its constructor and the [[Prototype]] of its functions. */
+export const GENERATOR_FUNCTIONS = [
+  {
+    family: "generator",
+    id: GENERATOR_FUNCTION_ID,
+    prototype: GENERATOR_FUNCTION_PROTOTYPE_ID,
+    tag: "GeneratorFunction",
+  },
+  {
+    family: "asyncGenerator",
+    id: ASYNC_GENERATOR_FUNCTION_ID,
+    prototype: ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
+    tag: "AsyncGeneratorFunction",
+  },
+] as const;
+type GeneratorFamily = (typeof GENERATOR_FUNCTIONS)[number]["family"];
 /**
- * (#8138) Whether a realm holds %GeneratorFunction%, by the families it `holds`: both the Function family (its
- * [[Prototype]], %Function%) and the generator family (its `prototype`, %GeneratorFunction.prototype%). The
- * legalization asks it of the program's families, the realm requirements of the families its IR uses.
+ * (#8138) The constructors of generator functions a realm holds (%GeneratorFunction%, (#8386)
+ * %AsyncGeneratorFunction%), by the families it `holds`: both the Function family (their [[Prototype]], %Function%)
+ * and their own (their `prototype`). The legalization asks it of the program's families, the realm requirements of the
+ * families its IR uses.
  */
-export const holdsGeneratorFunction = (holds: (family: "function" | "generator") => boolean): boolean =>
-  holds("function") && holds("generator");
+export const heldGeneratorFunctions = (holds: (family: "function" | GeneratorFamily) => boolean): readonly string[] =>
+  holds("function") ? GENERATOR_FUNCTIONS.filter(({ family }) => holds(family)).map(({ id }) => id) : [];
 /** (#8114, #8126, #8129) The family holding the iterator objects of each kind. */
 export const ITERATOR_OBJECT_FAMILIES = {
   Array: "arrayIterator",
@@ -377,6 +401,8 @@ export {
   ARRAY_ITERATOR_PROTOTYPE_ID,
   iteratorNextId,
   DEFAULT_ITERATORS,
+  ASYNC_GENERATOR_PROTOTYPE_ID,
+  ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   GENERATOR_PROTOTYPE_ID,
@@ -611,6 +637,8 @@ const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
   ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
+  ASYNC_ITERATOR_PROTOTYPE_ID,
+  ASYNC_GENERATOR_PROTOTYPE_ID,
 ]);
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
@@ -635,7 +663,7 @@ export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
  * (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`) or a host's name (`HOST_ONLY_GLOBAL_NAMES`, `STANDALONE_ABSENT_GLOBAL_NAMES`). Its global object has no such
  * property, whatever the lib declares.
  */
-export const isUnheldGlobalName = (name: string): boolean =>
+const isUnheldGlobalName = (name: string): boolean =>
   UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) ||
   HOST_ONLY_GLOBAL_NAMES.has(name) ||
   STANDALONE_ABSENT_GLOBAL_NAMES.has(name);
@@ -663,21 +691,13 @@ const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([
   "Atomics",
   ...WEAK_HOLDER_NAMES,
 ]);
-const STANDALONE_GLOBAL_NAMES = [
+export const STANDALONE_GLOBAL_NAMES: readonly string[] = [
   ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => !PROVIDED_BEFORE_HELD.has(name)), ...PROVIDED_GLOBAL_NAMES]),
 ].filter((name) => !isUnheldGlobalName(name));
 const standaloneGlobalNames: ReadonlySet<string> = new Set(STANDALONE_GLOBAL_NAMES);
 
 /** (#7672) Whether a standalone realm's global object has its own property `name` before any code runs. */
 export const realmOwnsGlobal = (name: string): boolean => standaloneGlobalNames.has(name);
-
-/**
- * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one
- * of its globals, whose existing property the declaration binds without making it enumerable.
- */
-export function globalObjectEnumeration(declared: readonly string[]): GlobalObjectEnumeration | undefined {
-  return declared.some(realmOwnsGlobal) ? undefined : { declared, hidden: STANDALONE_GLOBAL_NAMES };
-}
 
 /**
  * (#7586) Whether the realm's global object holds `name` only through its [[Prototype]]: a key of `Object.prototype`
@@ -728,6 +748,7 @@ export const PROTOTYPE_METHOD_IDS: ReadonlyMap<string, string> = new Map(
   ),
 );
 export const PROTOTYPE_METHOD_NAMES: ReadonlySet<string> = new Set(PROTOTYPE_METHOD_IDS.keys());
+type DateTimeValueMethod = Exclude<(typeof DATE_TIME_METHODS)[number], "valueOf">;
 /**
  * (#7557) The member names of the built-in functions a call through a value may answer, by the group of
  * `heldBuiltinRungs` that names its rungs from it, and (#7709) the realm plain objects' methods
@@ -741,7 +762,9 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   number: NUMBER_DECIMAL_FORMAT_METHODS,
   conversions: ["toString", "valueOf"],
   localeString: "toLocaleString",
-  dateTime: DATE_TIME_METHODS,
+  // (#8297) `valueOf` is answered with `toString` by the conversion methods (`conversionMethods`), which
+  // OrdinaryToPrimitive and a call share: a rung here would be a second answer.
+  dateTime: DATE_TIME_METHODS.filter((name): name is DateTimeValueMethod => name !== "valueOf"),
   dataView: DATA_VIEW_METHODS,
   arrayBufferIsView: ARRAY_BUFFER_IS_VIEW,
   errorIsError: ERROR_IS_ERROR,
@@ -764,12 +787,16 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
   KEYED_COLLECTIONS.filter((collection) => nativeCollectionMembers(collection).some(([member]) => member === name));
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
- * (#8091) with the Promise statics, whose names (`all`, `resolve`) are as common; (#8154) Date.prototype's field methods;
- * (#8571) ArrayBuffer.prototype's members held by name, its getters too, which a descriptor's `get` reads as values.
+ * (#8358) with the iterator helpers every iterator inherits, (#8091) with the Promise statics, whose names (`all`,
+ * `resolve`) are as common; (#8154) Date.prototype's field methods; (#8571) ArrayBuffer.prototype's members held by
+ * name, its getters too, which a descriptor's `get` reads as values.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
-  ["generator", GENERATOR_METHODS],
-  ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map((family) => [family, ITERATOR_OBJECT_METHODS] as const),
+  ["generator", [...GENERATOR_METHODS, ...EAGER_ITERATOR_HELPERS]],
+  ["asyncGenerator", GENERATOR_METHODS],
+  ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map(
+    (family) => [family, [...ITERATOR_OBJECT_METHODS, ...EAGER_ITERATOR_HELPERS]] as const,
+  ),
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
   ["weakHolder", WEAK_HOLDERS.flatMap(({ methods }) => methods.map(([name]) => name))],
   ["symbol", SYMBOL_STATICS],

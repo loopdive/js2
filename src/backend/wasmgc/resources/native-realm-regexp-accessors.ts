@@ -23,7 +23,7 @@ import {
 import type { NativeStringLayout } from "../../../runtime/wasmgc/values/string-layouts.js";
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
-import { proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
+import { proxyOperand, type ProxyCarrier } from "./native-realm-proxies.js";
 import type { reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
 
 const EXT = { kind: "externref" } as const;
@@ -48,7 +48,7 @@ export function reserveNativeRealmRegExpAccessors(
 
   function fill(
     kernel: BuiltinFunctionPropertyOperands,
-    d: ProxyDependencies & {
+    d: ProxyCarrier & {
       /** The kernel's [[Get]]. */
       readonly get: FuncHandle;
       /** The dynamic value owner's ToBoolean, planned where the realm holds `flags` (`nativeRealmNeedsToBoolean`). */

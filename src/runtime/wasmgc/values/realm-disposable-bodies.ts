@@ -46,7 +46,7 @@ export const buildDisposableCreate = (d: DisposableCreateOperands): SourceObject
   locals: [],
   body: [
     { op: "call", funcIdx: d.initializer },
-    ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, [{ op: "global.get", index: d.prototype }], d.brand),
+    ...nativeObjectHeader(d, [{ op: "global.get", index: d.prototype }], d.brand),
     i32(0),
     get(0),
     { op: "ref.is_null" },

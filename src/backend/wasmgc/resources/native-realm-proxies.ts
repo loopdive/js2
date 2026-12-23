@@ -5,12 +5,20 @@
  */
 import {
   buildIsProxyDefinition,
+  buildProxyCallableDefinition,
   buildProxyCreateDefinition,
   buildProxySlotDefinition,
   createProxyCarrierType,
   type ProxyOperand,
 } from "../../../runtime/wasmgc/values/proxy-realm-bodies.js";
-import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type {
+  FunctionReservation,
+  PhysicalModuleReservations,
+  TypeReservation,
+} from "../../../wasm/physical/module-reservations.js";
+import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -19,20 +27,33 @@ const I32 = { kind: "i32" } as const;
 export const usesProxies = (features: readonly string[]): boolean =>
   features.some((feature) => feature === "js.object.is-proxy" || feature.startsWith("js.object.proxy-"));
 
-export const reserveNativeRealmProxies = (tx: PhysicalModuleReservations, key: string): TypeReservation =>
-  tx.reserveType(key, createProxyCarrierType());
+export const reserveNativeRealmProxies = (
+  tx: PhysicalModuleReservations,
+  key: string,
+  { privateElements }: NativeObjectLayoutReservations,
+): TypeReservation => tx.reserveType(key, createProxyCarrierType(privateElements !== undefined));
 
-/** What the proxy rows read of the source objects' dependencies. */
-export interface ProxyDependencies {
-  /** Where the realm holds proxies: their carrier. */
+/** Where the realm holds proxies: their carrier. */
+export interface ProxyCarrier {
   readonly proxies?: TypeReservation;
 }
 
+/** What the proxy rows read of the source objects' dependencies. */
+export interface ProxyDependencies extends ProxyCarrier {
+  readonly layouts: NativeObjectLayoutReservations;
+  readonly storage: NativeObjectStorageReservations;
+}
+
+/** What tells a function value: the kernel's `match`. */
+export interface FunctionTestDependencies {
+  readonly kernel: { readonly functions: { readonly match: FunctionReservation } };
+}
+
 /** The carrier's type index for the bodies that abort on a proxy, where the realm holds proxies. */
-export const proxyOperand = (tx: PhysicalModuleReservations, { proxies }: ProxyDependencies): ProxyOperand =>
+export const proxyOperand = (tx: PhysicalModuleReservations, { proxies }: ProxyCarrier): ProxyOperand =>
   proxies ? { proxyTypeIdx: tx.physicalIndex(proxies) } : {};
 
-function carrier({ proxies }: ProxyDependencies, tx: PhysicalModuleReservations): number {
+function carrier({ proxies }: ProxyCarrier, tx: PhysicalModuleReservations): number {
   if (!proxies) throw new Error("native realm proxies: missing proxy carrier");
   return tx.physicalIndex(proxies);
 }
@@ -45,7 +66,11 @@ export const PROXY_ROWS = {
   },
   "js.object.proxy-create": {
     signature: { params: [EXT, EXT], results: [EXT] },
-    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxyCreateDefinition(carrier(d, tx)),
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) =>
+      buildProxyCreateDefinition(
+        carrier(d, tx),
+        d.layouts.privateElements ? [{ op: "call", funcIdx: d.storage.createNull.handle }] : [],
+      ),
   },
   "js.object.proxy-target": {
     signature: { params: [EXT], results: [EXT] },
@@ -55,4 +80,21 @@ export const PROXY_ROWS = {
     signature: { params: [EXT], results: [EXT] },
     body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "handler"),
   },
+  "js.object.proxy-callable": {
+    signature: { params: [EXT], results: [I32] },
+    // `match` answers a function value's ordinal, 0 for any other value.
+    body: (d: ProxyDependencies & FunctionTestDependencies, tx: PhysicalModuleReservations) =>
+      buildProxyCallableDefinition(carrier(d, tx), [
+        { op: "call", funcIdx: d.kernel.functions.match.handle },
+        { op: "i32.const", value: 0 },
+        { op: "i32.ne" },
+      ]),
+  },
 } as const;
+
+/** IsCallable in the realm: the proxies' contract where the program holds them, else the kernel's function test. */
+export const realmCallableTest = (
+  served: readonly { readonly feature: string; readonly token: FunctionReservation }[],
+  kernel: FunctionTestDependencies["kernel"],
+): FuncHandle =>
+  (served.find(({ feature }) => feature === "js.object.proxy-callable")?.token ?? kernel.functions.match).handle;

@@ -124,7 +124,7 @@ export const GENERATOR_SUSPENSION: SuspensionProfile<"generator"> = {
     instr.kind === "gen.start"
       ? { cause: "start", functionObject: resolve(instr.operand) }
       : instr.kind === "gen.yield"
-        ? { cause: "yield", yielded: resolve(instr.operand), ...(instr.delegation ? { delegated: true as const } : {}) }
+        ? { cause: "yield", yielded: resolve(instr.operand), ...(instr.mark ? { mark: instr.mark } : {}) }
         : null,
   resumeCarrier: (type) => isResumeCarrier(type) || irTypeEquals(type, EXTERNREF),
   nativeFrameShapes: true,

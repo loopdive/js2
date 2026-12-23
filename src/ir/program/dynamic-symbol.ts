@@ -184,8 +184,8 @@ export function unheldSymbolKeyOwners(
   const string =
     program.objects.wrappers.has("String") && !holdsFamily(program, "stringIterator") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
-  // (#8121) %IteratorPrototype%'s @@toStringTag accessor, (#8565) and its @@dispose.
-  const iteratorKeys = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
+  // (#8565) %IteratorPrototype%'s @@dispose.
+  const iteratorDispose = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
   // (#8083) Map.prototype's and Set.prototype's @@iterator, (#8126) held with their iterators.
   const iterableCollections =
     holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
@@ -196,8 +196,7 @@ export function unheldSymbolKeyOwners(
   );
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
-    ["toStringTag", iteratorKeys],
-    ["dispose", iteratorKeys],
+    ["dispose", iteratorDispose],
     ...unread,
     [
       "toPrimitive",
@@ -464,7 +463,7 @@ export function exoticToPrimitive(
 ): IrInstr[] {
   const [method, absent] = [b.fresh(), b.fresh()];
   const convert: Arm = (r) => {
-    const callable = b.fresh();
+    const callable = b.callable(instr, method);
     const invoke: Arm = (dest) => {
       const text = b.fresh(),
         arg = b.fresh(),
@@ -485,8 +484,8 @@ export function exoticToPrimitive(
       ];
     };
     return [
-      b.intrinsic(instr, "js.value.is_function", [method], callable),
-      b.branch(callable, invoke, (v) => typeErrorAnswer(b, instr, "@@toPrimitive is not callable", v), r, CARRIER),
+      ...callable.instrs,
+      b.branch(callable.cond, invoke, (v) => typeErrorAnswer(b, instr, "@@toPrimitive is not callable", v), r, CARRIER),
     ];
   };
   return [

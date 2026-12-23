@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { SuspensionMark } from "../../../shared/contracts/frame-auxiliaries.js";
 import type { IrBindingId, IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { Import, StructTypeDef, TagDef, WasmFunction } from "../../../wasm/model/module-records.js";
@@ -52,8 +53,8 @@ export interface PreparedFrameAwait extends PreparedFrameSuspendEdge {
 /** A generator suspend: a yield's value, or (#8038) the start suspend's function object. */
 export interface PreparedFrameYield extends PreparedFrameSuspendEdge {
   readonly yielded: PreparedFrameOperation;
-  /** (#8139) A `yield*`'s yield of its inner iterator's result object (`STEP_COMPLETION`). */
-  readonly delegated?: true;
+  /** (#8139, #8386) What the step reports where this is no plain yield (`STEP_COMPLETION`). */
+  readonly mark?: SuspensionMark;
 }
 export type PreparedFrameTerminator<S extends PreparedFrameSuspendEdge = PreparedFrameAwait> =
   | S

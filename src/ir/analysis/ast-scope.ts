@@ -46,21 +46,9 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
+import { isFunctionScopeBoundary, opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
-
-/** True for nodes that introduce a new function scope (params + body locals). */
-export function isFunctionScopeBoundary(node: ts.Node): boolean {
-  return (
-    ts.isFunctionDeclaration(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node) ||
-    ts.isSetAccessorDeclaration(node) ||
-    ts.isConstructorDeclaration(node)
-  );
-}
 
 /** Collect every identifier a binding pattern binds, at any depth, into `names`. */
 export function collectBindingPatternNames(pattern: ts.BindingPattern, names: Set<string>): void {
@@ -115,7 +103,7 @@ export function collectFunctionOwnLocals(
   out: Set<string>,
   stopsAt: (node: ts.Node) => boolean = isFunctionScopeBoundary,
 ): void {
-  if (!isFunctionScopeBoundary(funcLike)) return;
+  if (!opensVarScope(funcLike)) return;
   const decl = funcLike as ts.SignatureDeclaration;
   // Params (including destructuring binding identifiers)
   for (const p of decl.parameters ?? []) addBindingNames(p.name, out);
@@ -483,10 +471,12 @@ export function resolvesInFunctionVarEnvironment(identifier: ts.Identifier): boo
   return false;
 }
 
-/** Whether `scope` is a function whose variable environment binds `name` for the code in `child`, which must be its body. */
+/**
+ * Whether `scope` is a function or static block whose variable environment binds `name` for the code in `child`, which
+ * must be its body.
+ */
 export function functionBodyBinds(scope: ts.Node, child: ts.Node, name: string): boolean {
-  const fn = scope as ts.FunctionLikeDeclaration;
-  return isFunctionScopeBoundary(scope) && fn.body === child && functionVarEnvironment(fn).has(name);
+  return opensVarScope(scope) && scope.body === child && functionVarEnvironment(scope).has(name);
 }
 
 /**
@@ -499,14 +489,13 @@ export function resolvesBelowScript(identifier: ts.Identifier): boolean {
   return namesBelowScript(identifier, false).has(identifier.text) || resolvesInFunctionVarEnvironment(identifier);
 }
 
-const functionVarEnvironments = new WeakMap<ts.FunctionLikeDeclaration, ReadonlySet<string>>();
+/** The names the body of `scope` binds itself, by its variable environment or a lexical declaration at its top. */
+export const namesBoundInBody = (scope: VarScope): readonly string[] =>
+  scope.body ? [...functionVarEnvironment(scope), ...scopeNames(scope.body, false)] : [];
 
-/** A class static block owns its `var`s (§15.7.11), which {@link collectFunctionOwnLocals} keeps by default. */
-function opensVarScope(node: ts.Node): boolean {
-  return isFunctionScopeBoundary(node) || ts.isClassStaticBlockDeclaration(node);
-}
+const functionVarEnvironments = new WeakMap<VarScope, ReadonlySet<string>>();
 
-function functionVarEnvironment(fn: ts.FunctionLikeDeclaration): ReadonlySet<string> {
+function functionVarEnvironment(fn: VarScope): ReadonlySet<string> {
   let names = functionVarEnvironments.get(fn);
   if (!names) {
     const own = new Set<string>();
@@ -564,19 +553,15 @@ function collectScopeNames(scope: ts.Node, argumentsObject: boolean): ReadonlySe
   if (argumentsObject && ownsArgumentsObject(scope)) {
     for (const parameter of (scope as ts.SignatureDeclaration).parameters) addBindingNames(parameter.name, names);
   } else {
-    if (isFunctionScopeBoundary(scope)) collectFunctionOwnLocals(scope, names);
+    collectFunctionOwnLocals(scope, names);
     if ((ts.isFunctionExpression(scope) || ts.isClassExpression(scope)) && scope.name) names.add(scope.name.text);
   }
-  if (ts.isSourceFile(scope) || ts.isClassStaticBlockDeclaration(scope))
-    for (const statement of statementsOf(scope)) collectVarAndTopLevelDecls(statement, names, true);
+  if (ts.isSourceFile(scope))
+    for (const statement of scope.statements) collectVarAndTopLevelDecls(statement, names, true);
   for (const declaration of lexicalDeclarations(scope)) addLexicalNames(declaration, names);
-  if (isFunctionScopeBoundary(scope) || ts.isSourceFile(scope))
+  if (opensVarScope(scope) || ts.isSourceFile(scope))
     declaredFunctionNames(scope, names, ts.isSourceFile(scope) ? scope : undefined);
   return names;
-}
-
-function statementsOf(scope: ts.SourceFile | ts.ClassStaticBlockDeclaration): readonly ts.Statement[] {
-  return ts.isSourceFile(scope) ? scope.statements : scope.body.statements;
 }
 
 /** The declarations whose bindings belong to `scope` itself: a block's, a switch's, a loop head's, a catch's. */
@@ -635,20 +620,37 @@ const argumentObjectShapes = new WeakMap<ArgumentsFrameOwner, false | ReadonlySe
 
 /**
  * (#8464) A function whose Prepared entry can take its invocation's arguments: a declaration, an expression, and an
- * object literal's method or accessor, or a synchronous generator method (#8314).
+ * object literal's method or accessor, a synchronous generator method (#8314), or (#8229) a class constructor or
+ * ordinary method.
  */
 export type ArgumentsFrameOwner =
   | ts.FunctionDeclaration
   | ts.FunctionExpression
   | ts.MethodDeclaration
-  | ts.AccessorDeclaration;
+  | ts.AccessorDeclaration
+  | ts.ConstructorDeclaration;
 
 export function hasArgumentsFrame(fn: ts.Node): fn is ArgumentsFrameOwner {
   return (
     ts.isFunctionDeclaration(fn) ||
     ts.isFunctionExpression(fn) ||
     (ts.isMethodDeclaration(fn) && generatorArgumentsMethod(fn)) ||
+    hasClassArgumentsFrame(fn) ||
     ((ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) && ts.isObjectLiteralExpression(fn.parent))
+  );
+}
+
+/**
+ * (#8229) A class constructor or ordinary method, whose entry takes its arguments as a function expression's does.
+ * Class code is strict: no index aliases a parameter.
+ */
+export function hasClassArgumentsFrame(fn: ts.Node): boolean {
+  if (ts.isConstructorDeclaration(fn)) return true;
+  return (
+    ts.isMethodDeclaration(fn) &&
+    ts.isClassLike(fn.parent) &&
+    !fn.asteriskToken &&
+    !(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async)
   );
 }
 
@@ -665,10 +667,14 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
   return ts.isFunctionDeclaration(fn) && ts.findAncestor(fn.parent, isFunctionScopeBoundary) !== undefined;
 }
 
-/** The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage. */
+/**
+ * The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage.
+ * (#8229) A constructor's object maps none; an ordinary class method's entry builds no object.
+ */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (
     !hasArgumentsFrame(fn) ||
+    (ts.isMethodDeclaration(fn) && hasClassArgumentsFrame(fn)) ||
     !fn.body ||
     fn.asteriskToken ||
     fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
@@ -726,8 +732,9 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
     return forEachChild(node, (child) => visit(child, nested));
   };
   const names = [...fn.parameters, fn.body].some((part) => visit(part, false)) ? false : observed;
-  argumentObjectShapes.set(fn, names);
-  return names;
+  const mapped = names && ts.isConstructorDeclaration(fn) ? new Set<string>() : names;
+  argumentObjectShapes.set(fn, mapped);
+  return mapped;
 }
 
 /** (#8269) The entry builds `fn`'s arguments object as the binding its body's `var arguments` or `=` rebinds. */
@@ -803,12 +810,16 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   };
   forEachChild(fn, visit);
   // (#7717) Positions are tracked for literal keys only, and only a declaration maps a written position to its
-  // parameter. A nested declaration is lifted as a closure that builds no arguments frame, so no indexed read in it
-  // is served. Its literal reads stay "indexed" as before #7717 (a caller's over-arity call is planned, the read
-  // aborts its body); a computed read keeps the "other" it had before, the caller-side refusal and abort reason.
-  // Either symmetric rule would change existing Prepared output for a shape this issue does not serve.
+  // parameter; (#8229) a class member's frame maps none and keeps the written position to itself. A nested declaration
+  // is lifted as a closure that builds no arguments frame, so no indexed read in it is served. Its literal reads stay
+  // "indexed" as before #7717 (a caller's over-arity call is planned, the read aborts its body); a computed read keeps
+  // the "other" it had before, the caller-side refusal and abort reason. Either symmetric rule would change existing
+  // Prepared output for a shape this issue does not serve.
   const mutates = writes.size + deletes.size > 0;
-  if ((computedReads && (mutates || isNestedDeclaration(fn))) || (!ts.isFunctionDeclaration(fn) && mutates))
+  if (
+    (computedReads && (mutates || isNestedDeclaration(fn))) ||
+    (!(ts.isFunctionDeclaration(fn) || hasClassArgumentsFrame(fn)) && mutates)
+  )
     use = "other";
   if (generatorArgumentsMethod(fn) && (computedReads || mutates)) use = "other";
   if (initializesArguments && use !== "none") use = "other";
