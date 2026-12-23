@@ -703,16 +703,15 @@ export class IrFunctionBuilder {
 
   /**
    * Emit `dyn.json_stringify{value}` — one-argument `JSON.stringify` over the
-   * boxed-any carrier (#7106 S1b); result is `string`. Routes to the native
-   * codec root via `IrDynamicLowering.emitJsonStringify`.
+   * boxed-any carrier (#7106 S1b); the result is `string`, or (#8632) dynamic
+   * on the Prepared path.
    */
-  emitDynJsonStringify(value: IrValueId): IrValueId {
+  emitDynJsonStringify(value: IrValueId, resultType: IrType): IrValueId {
     if (this.typeOf(value).kind !== "dynamic") {
       throw new Error(
         `IrFunctionBuilder: emitDynJsonStringify operand ${value} is not dynamic (#7106 S1b) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.json_stringify", value, result, resultType });
     return result;
@@ -1659,14 +1658,14 @@ export class IrFunctionBuilder {
   }
 
   /**
-   * (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends. (#8139) With `delegation`, the
-   * yield of a `yield*`, which writes how it was resumed to the delegation's slots instead.
+   * (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends, or (#8139) with `delegation`,
+   * that of a `yield*`, is written to its slots.
    */
-  emitGenYield(operand: IrValueId, delegation?: IrInstrGenYield["delegation"]): IrValueId {
+  emitGenYield(operand: IrValueId, how: Pick<IrInstrGenYield, "delegation" | "mark"> = {}): IrValueId {
     return this.emitGenSuspend((result, resultType) => ({
       kind: "gen.yield",
       operand,
-      ...(delegation ? { delegation } : {}),
+      ...how,
       result,
       resultType,
     }));

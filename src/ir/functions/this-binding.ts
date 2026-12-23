@@ -23,6 +23,7 @@ import {
 } from "../../shared/new-target-reads.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { IR_CLOSURE_TAKE_NEW_TARGET } from "../core/closure-invocation-callables.js";
+import { isInitializerElement } from "../../shared/class-syntax.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
@@ -30,6 +31,8 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
 import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { demoteToLegacy, IrInvariantError } from "../outcomes.js";
+import { classInitializerParameters, type ClassInitializer } from "../classes/class-initializer-units.js";
+import { classRecordParameter, takesClassRecord } from "../classes/class-record.js";
 import { derivedFrameParameters, derivedThisRecord, derivedThisRead } from "../classes/derived-constructors.js";
 
 interface LocalThis {
@@ -79,22 +82,27 @@ export function newTargetContract(fn: ts.Node, lane: boolean): { readonly leadin
 
 /**
  * A unit's leading environment parameters, which come first, before any other: the scope entries that bind them, which
- * a function's scope starts with. (#7844) Its `new.target`, where it has one; (#8167) a derived constructor's frame.
+ * a function's scope starts with. (#7844) Its `new.target`, where it has one; (#8167) a derived constructor's frame;
+ * (#8336) an initializer unit's receiver and its class's record; (#8385) any other unit's class record, where it takes
+ * one.
  */
 export function leadingEnvironment(
   fn: ts.Node,
-  resolver: LaneResolver,
+  { resolver, classInitializer }: { readonly resolver?: LaneResolver; readonly classInitializer?: ClassInitializer },
   builder: IrFunctionBuilder,
   derivedFrame: boolean,
 ): readonly (readonly [string, LocalThis])[] {
+  const lane = onPreparedDynamicLane(resolver);
   const newTarget = (): LocalThis => ({
     kind: "local",
     value: builder.addParam("__new_target", irDynamic()),
     type: irDynamic(),
   });
   return [
-    ...(newTargetParameter(fn, onPreparedDynamicLane(resolver)) ? [[NEW_TARGET, newTarget()] as const] : []),
+    ...(newTargetParameter(fn, lane) ? [[NEW_TARGET, newTarget()] as const] : []),
     ...(derivedFrame ? derivedFrameParameters(builder) : []),
+    ...(classInitializer ? classInitializerParameters(classInitializer, builder) : []),
+    ...(takesClassRecord(fn, lane) ? [classRecordParameter(fn.parent as ts.ClassLikeDeclaration, builder)] : []),
   ];
 }
 
@@ -217,10 +225,7 @@ export function environmentRead(
 function newTargetOwner(expr: ts.Expression): ts.Node | undefined {
   return ts.findAncestor(
     expr.parent,
-    (node) =>
-      (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) ||
-      ts.isPropertyDeclaration(node) ||
-      ts.isClassStaticBlockDeclaration(node),
+    (node) => (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) || isInitializerElement(node),
   );
 }
 

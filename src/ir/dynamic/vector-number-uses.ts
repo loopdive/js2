@@ -165,7 +165,7 @@ function numberUsers({
     );
   };
   const isNumberGoingToNumber = (value: ts.Expression): boolean => goesToNumber(value) && vectors.isNumber(value);
-  const returnsNumbers = (fn: ts.FunctionLikeDeclaration | undefined): boolean =>
+  const returnsNumbers = (fn: ReturnType<typeof enclosingFunction>): boolean =>
     fn !== undefined &&
     ts.isFunctionDeclaration(fn) &&
     ts.isSourceFile(fn.parent) &&
