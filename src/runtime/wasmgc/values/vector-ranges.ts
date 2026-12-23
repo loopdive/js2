@@ -5,7 +5,15 @@
 
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { clampToLength, i32Const, localGet, localSet, localSlotTable, whileLoopInstrs } from "./emit-idioms.js";
+import {
+  clampToLength,
+  i32Const,
+  localGet,
+  localSet,
+  localSlotTable,
+  localTee,
+  whileLoopInstrs,
+} from "./emit-idioms.js";
 
 export interface VectorTypeIndices {
   readonly carrierTypeIndex: number;
@@ -30,6 +38,36 @@ const countInto = (count: number, start: number, end: number): NeutralInstr[] =>
   ...clampToLength(count, end),
   localSet(count),
 ];
+
+/**
+ * (#8666) `(vector, value) -> i32`: `value` behind the last element if the vector has room for it, and whether it had.
+ * Small, so that an engine puts it in place of the call: growing is left to the caller.
+ */
+export function vectorAppendBody(types: VectorTypeIndices): NeutralFunction {
+  const [vector, value] = [0, 1];
+  const { at, locals } = localSlotTable(2, { length: { name: "$length", type: I32 } });
+  return {
+    locals,
+    body: [
+      ...field(types, vector, LENGTH),
+      localTee(at.length),
+      ...field(types, vector, DATA),
+      { op: "sequence.length" },
+      { op: "i32.ge_u" },
+      { op: "if", blockType: { kind: "empty" }, then: [i32Const(0), { op: "return" }] },
+      ...field(types, vector, DATA),
+      localGet(at.length),
+      localGet(value),
+      { op: "sequence.set", type: types.arrayTypeIndex },
+      localGet(vector),
+      localGet(at.length),
+      i32Const(1),
+      { op: "i32.add" },
+      { op: "record.set", type: types.carrierTypeIndex, field: LENGTH },
+      i32Const(1),
+    ],
+  };
+}
 
 /** `(vector, start, end) -> vector`: a new one of the elements in `[start, end)`; both lie in `[0, length]`. */
 export function vectorSliceBody(types: VectorTypeIndices): NeutralFunction {

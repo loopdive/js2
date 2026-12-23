@@ -4,7 +4,7 @@
  * the form is exact whether or not the arithmetic wraps.
  */
 import type { IrValueId } from "../core/nodes.js";
-import type { IrDefinitions } from "./induction.js";
+import type { IrDefinitions } from "./value-ranges.js";
 import type { SlotDef, SlotSsa } from "./slot-ssa.js";
 
 /** What the form does not look into: a value, or the one value every read of a slot sees that a merge reaches. */

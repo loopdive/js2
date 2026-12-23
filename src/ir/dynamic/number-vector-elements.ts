@@ -9,7 +9,7 @@ import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes
 import { forEachChild, ts } from "../../ts-api.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import type { EmptyArrayInferenceResult } from "../arrays/array-element-inference.js";
-import { type LocalArray, leastLengthBefore } from "../arrays/array-length-proof.js";
+import { type LocalArray, leastLengthBefore, surePushes } from "../arrays/array-length-proof.js";
 import { type VectorMethodCall, vectorMethodCall } from "../arrays/vector-methods.js";
 import { countedLoopProvesElementRead } from "../control-flow/fixed-literal-loop-proof.js";
 
@@ -32,26 +32,20 @@ export interface VectorElements {
   readonly findsElement: (element: ts.ElementAccessExpression) => boolean;
   /** (#8537) Every element below the length was stored, and with a number itself. */
   readonly isGapless: (vector: ts.Expression) => boolean;
+  /** (#8666) For how many elements the vector should have room when `literal` allocates it. */
+  readonly roomOf: (literal: ts.ArrayLiteralExpression, completesNormally: (code: ts.Node) => boolean) => number;
 }
 
 /**
- * The largest index a store may have. A store past the end fills the gap before it, which the realm's hash table would
- * not: at most 8 MB, about 2 ms.
+ * For how many elements the program has not stored yet a vector may take memory: at most 8 MB, about 2 ms. A store past
+ * the end fills the gap before it, which the realm's hash table would not, and (#8666) nested loops may push more than
+ * an int32 counts.
  */
-const MAX_STORED_INDEX = 2 ** 20;
+const MAX_ELEMENTS_AHEAD = 2 ** 20;
 
 export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): VectorElements {
   const gapless = new Map<VectorGroup, boolean>();
   const shrinking = new Map<VectorGroup, boolean>();
-  /** (#8537) Whether some call of a method on the group's vectors is `asked`. */
-  const someCall = (group: VectorGroup, asked: (call: VectorMethodCall) => boolean): boolean => {
-    const isAsked = (node: ts.Node): boolean => {
-      const call = vectorMethodCall(node);
-      const ofGroup = call !== undefined && [call.receiver, call.call].some((vector) => groupOf(vector) === group);
-      return (ofGroup && asked(call)) || forEachChild(node, isAsked) === true;
-    };
-    return isAsked(bodyOf(group));
-  };
 
   /** An upper bound of an index that is an integer and not negative. */
   const greatestIndex = (element: ts.ElementAccessExpression): number => {
@@ -95,7 +89,7 @@ export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): Vecto
     if (!shrinking.has(group))
       shrinking.set(
         group,
-        someCall(group, ({ method }) => method.effect === "shrinks"),
+        someVectorUse(groupOf, group, bodyOf(group), { call: ({ method }) => method.effect === "shrinks" }),
       );
     return shrinking.get(group)!;
   };
@@ -109,29 +103,55 @@ export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): Vecto
   const isGapless = (vector: ts.Expression): boolean => {
     const group = groupOf(vector);
     if (group === undefined) return false;
-    const storesGap = (node: ts.Node): boolean =>
-      (ts.isElementAccessExpression(node) &&
-        groupOf(node.expression) === group &&
-        isStoreTarget(node) &&
-        !(isBelowLength(node, 0) && !isElementRead(storedInto(node)))) ||
-      forEachChild(node, storesGap) === true;
+    const storesGap = (element: ts.ElementAccessExpression): boolean =>
+      !isBelowLength(element, 0) || isElementRead(storedInto(element));
     const opensGap = ({ call, receiver, method }: VectorMethodCall): boolean =>
       call.arguments.some((argument, index) => method.arguments[index] === "stored" && isElementRead(argument)) ||
       (method.result === "vector" && groupOf(call) === group && !isGapless(receiver));
     if (!gapless.has(group)) {
       // Two groups may each make vectors of the other, in blocks that share their names: neither is answered then.
       gapless.set(group, false);
-      gapless.set(group, !storesGap(bodyOf(group)) && !someCall(group, opensGap));
+      gapless.set(group, !someVectorUse(groupOf, group, bodyOf(group), { store: storesGap, call: opensGap }));
     }
     return gapless.get(group)!;
   };
 
+  const roomOf: VectorElements["roomOf"] = (literal, completesNormally) => {
+    const { name } = ts.findAncestor(literal, ts.isVariableDeclaration)!;
+    return Math.min(surePushes({ oracle }, arrayOf(name as ts.Identifier)!, completesNormally), MAX_ELEMENTS_AHEAD);
+  };
+
   return {
     hasElement,
-    namesElement: (element) => countedLoopProvesElementRead(element) || greatestIndex(element) <= MAX_STORED_INDEX,
+    namesElement: (element) => countedLoopProvesElementRead(element) || greatestIndex(element) <= MAX_ELEMENTS_AHEAD,
     findsElement: (element) => isGapless(element.expression) && hasElement(element),
     isGapless,
+    roomOf,
   };
+}
+
+/** (#8537) Whether code in `root` stores into an element of the group's vectors, or calls a method on one, as asked. */
+export function someVectorUse(
+  groupOf: VectorGroups["groupOf"],
+  group: VectorGroup,
+  root: ts.Node,
+  asked: {
+    readonly store?: (element: ts.ElementAccessExpression) => boolean;
+    /** Also for a call that makes a vector of the group out of another one. */
+    readonly call: (call: VectorMethodCall) => boolean;
+  },
+): boolean {
+  const isAsked = (node: ts.Node): boolean => {
+    if (ts.isElementAccessExpression(node)) {
+      if (asked.store && groupOf(node.expression) === group && isStoreTarget(node) && asked.store(node)) return true;
+    } else {
+      const called = vectorMethodCall(node);
+      const ofGroup = called && [called.receiver, called.call].some((vector) => groupOf(vector) === group);
+      if (ofGroup && asked.call(called)) return true;
+    }
+    return forEachChild(node, isAsked) === true;
+  };
+  return isAsked(root);
 }
 
 /** The vector itself: a method that answers its receiver (`a.reverse()`) names no other. */

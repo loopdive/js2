@@ -16,8 +16,8 @@ area: ir
 language_feature: arrays
 es_edition: multi
 goal: performance
-# Not on main yet, and needed first: 8369, 8382, 8537 (their PRs). PR 8486 is on main; without it this is unsafe.
-related: [3760, 8369, 8379, 8382, 8537]
+# Not on main yet, and needed first: 8369, 8382, 8537, 8666, 8667 (their PRs). PR 8486 is on main; without it this is unsafe.
+related: [3760, 8369, 8379, 8382, 8537, 8666, 8667]
 assignee: "ttraenkler/claude-linear-neutral"
 origin: "Project lead, 2026-12-22: arrays and number loops on linear memory close to V8 or faster"
 # 2026-12-23: 11 lines for the claim, declared next to the two instructions that carry it, and 2 lines that put it on them.
@@ -70,7 +70,7 @@ says yes, and traps on WasmGC. It must hold there before that pipeline targets l
 | `from-ast.ts` `elementReader` (`const [a, b] = v`) | none, relies on the trap | no |
 | `from-ast.ts` spread of a constant literal | static length; the Prepared path refuses these spreads, so linear cannot show it | no |
 | `async/async-prepare-ir.ts`, state 2 | `i < length` in the state before | no, nothing to gain |
-| `array-element-lowering.ts`, push of a counted loop | the literal has the room of all its pushes | no, #8666 changes this code |
+| `array-element-lowering.ts` `emitPushInRoom` (#8666) | the literal has the room of all pushes of the loop | no, see the follow-up |
 | `from-ast.ts` element write, compound read, both element reads | `isProvenInBoundsIr` (#3760), or `hasElement` of the number vectors | yes |
 | `array-element-lowering.ts`, the three guarded reads | `i32.lt_u index, length` directly around the read, or the proof above | yes |
 | `vector-merge-sort.ts` | loop limits `low`, `middle`, `high`, at most the length; the copies have the same length | yes |
@@ -174,5 +174,5 @@ own (7,500 claims), 190 written against single claims and all 24 benchmark progr
 
 ### Possible follow-up
 
-The push into the room of a vector (`emitPushInRoom`, #8666) stores without a claim, so linear memory still tests it. Its own test
-says that the data has the place, so it can say `IN_BOUNDS`.
+The push of a counted loop (`emitPushInRoom`, #8666) stores without a claim, so linear memory still tests it. The literal has the
+room for every push of the loop, so it can say `IN_BOUNDS`.

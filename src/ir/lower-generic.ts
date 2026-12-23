@@ -82,13 +82,12 @@ import {
   forEachInstrDeep,
   forEachNestedBuffer,
 } from "./nodes.js";
-// #2134 — the unified IR effect model (formerly the private `SchedFx` table
-// here plus `isSideEffecting` in passes/dead-code.ts; moved verbatim), plus
-// the slice-2 independent schedule verifier.
+// #2134 — what an instruction reads and writes, and the independent check of the emission schedule.
 import {
   effectsOf,
   effectsArePure,
   effectsConflict,
+  canRunInside,
   isSideEffecting,
   verifyEmissionSchedule,
   type IrEffects,
@@ -650,10 +649,10 @@ export function lowerIrFunctionBody<S, Slot>(
         const fx = effectsOf(instr, fxCache);
         let anchored = false;
         if (!effectsArePure(fx)) {
-          for (let k = i + 1; k < e && k < n; k++) {
+          for (let k = i + 1; k <= e && k < n; k++) {
             const ek = emissionIdx[k];
             if (ek === NEVER || ek > e) continue; // executes after our tree (or never) — def order preserved
-            if (ek === e && treeConsumes(k, r)) continue; // same tree, operands emit before consumers
+            if (ek === e && treeConsumes(k, r) && canRunInside(fx, instrs[k])) continue; // same tree, operands first
             if (effectsConflict(fx, effectsOf(instrs[k], fxCache))) {
               anchored = true;
               break;

@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8369) How long a local array is at least when a node is evaluated.
+ * (#8369) How long a local array is at least when a node is evaluated, and (#8666) how many elements it will surely get.
  *
- * The caller proves that only `push` and element stores change the array (so it never shrinks) and that no function
- * captures it. What ran before the node is then read off the blocks around it: a statement before it in one of them
- * ended normally, and each of its unconditional pushes added an element.
+ * The caller proves that nothing takes an element away and that no function captures the array. What ran before the node
+ * is then read off the blocks around it: a statement before it in one of them completed normally, and each of its
+ * unconditional pushes added an element.
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { leastIterations, type StaticIntegerRangeContext } from "../analysis/static-numeric-range.js";
+import { vectorMethodCall } from "./vector-methods.js";
 
 export interface LocalArray {
   /** The declaration whose initializer allocates the array, empty. */
@@ -31,7 +32,24 @@ export function leastLengthBefore(ctx: StaticIntegerRangeContext, array: LocalAr
   return 0;
 }
 
-function leastPushes(ctx: StaticIntegerRangeContext, array: LocalArray, statements: readonly ts.Statement[]): number {
+/** (#8666) How many elements the code behind the allocation pushes, up to the first that may not complete normally. */
+export function surePushes(
+  ctx: StaticIntegerRangeContext,
+  array: LocalArray,
+  completesNormally: (code: ts.Node) => boolean,
+): number {
+  const list = array.allocation.parent as ts.VariableDeclarationList;
+  if (!ts.isBlock(list.parent.parent)) return 0;
+  const { statements } = list.parent.parent;
+  const behind = [
+    ...list.declarations.slice(list.declarations.indexOf(array.allocation) + 1),
+    ...statements.slice(statements.indexOf(list.parent as ts.Statement) + 1),
+  ];
+  const end = behind.findIndex((code) => !completesNormally(code));
+  return leastPushes(ctx, array, end < 0 ? behind : behind.slice(0, end));
+}
+
+function leastPushes(ctx: StaticIntegerRangeContext, array: LocalArray, statements: readonly ts.Node[]): number {
   let pushes = 0;
   for (const statement of statements) {
     if (ts.isExpressionStatement(statement) && isPush(array, statement.expression)) pushes++;
@@ -43,12 +61,8 @@ function leastPushes(ctx: StaticIntegerRangeContext, array: LocalArray, statemen
 }
 
 function isPush({ isReceiver }: LocalArray, expression: ts.Expression): boolean {
-  return (
-    ts.isCallExpression(expression) &&
-    ts.isPropertyAccessExpression(expression.expression) &&
-    expression.expression.name.text === "push" &&
-    isReceiver(expression.expression.expression)
-  );
+  const called = vectorMethodCall(expression);
+  return called?.method.effect === "appends" && isReceiver(called.receiver);
 }
 
 /** A `break` or `continue` may skip the rest of an iteration, or the iterations after it. */
