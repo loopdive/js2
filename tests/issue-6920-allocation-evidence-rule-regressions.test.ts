@@ -411,7 +411,7 @@ describe("issue-6920 canonical allocation rule regressions", () => {
     validate(f);
     expect(r.ownership.ownershipOf(v(0))).toBe("escaped");
     expect(r.ownership.accessOf(v(0)).toArray()).toEqual(["escape"]);
-    expect(r.escape.classOf(v(0))).toBe("returned");
+    expect(r.escape.classOf(v(0))).toBe("stored");
     expect(verifyAllocationEvidence({ functions: [fn] }, reg.captureSnapshot()).kind).toBe("not-covered");
     const complete = reg.captureSnapshot(),
       missing = { ...complete, metadata: complete.metadata.filter((row) => row.id !== a(1)) };
