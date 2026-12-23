@@ -385,7 +385,7 @@ function lowerUnitOnce(
           resolver.preparedNumberCall,
           resolver.preparedBooleanCall,
         ].some((plan) => plan?.(call) === true) ||
-          resolver.preparedParseCall?.(call) !== undefined ||
+          resolver.preparedStringFunctionCall?.(call) !== undefined ||
           (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true))),
   );
   return { lowered, functions };

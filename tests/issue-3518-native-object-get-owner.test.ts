@@ -171,7 +171,6 @@ function fixture(program = original, offset = false) {
   const valueDependencies = { strings: { kind: "native-string" as const, stringPack: strings, scanner } };
   const values = reserveNativeValueResources(tx, valuePlan, valueDependencies);
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: valuePlan.anchor,
     functions: input.projection.prepared.functions,
     abiEntries: program.abi.entries,
     policy: input.projection.prepared.manifest.policy,
