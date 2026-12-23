@@ -13092,6 +13092,14 @@
       "nextBoundary": "The protected regions (try/catch/finally handlers and completion records) of a suspending body's state graph (#8137): pure IR over the plan contract; moves with suspending-state-graph.ts."
     },
     {
+      "path": "src/ir/async/suspending-write-order.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8714",
+      "nextBoundary": "The order in which a buffer of a suspending body writes slots and uses values: pure IR; moves with suspending-state-graph.ts."
+    },
+    {
       "path": "src/ir/async/generator-closures.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
