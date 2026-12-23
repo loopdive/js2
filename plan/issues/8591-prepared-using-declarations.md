@@ -89,3 +89,10 @@ The 19 files left:
 | 4 | a module or a top-level `using` in one |
 | 2 | async functions and async generators (#8333, #8459) |
 | 3 | one each: completion value of `eval`, a `Symbol.dispose` key on a generator function, `await` as a name |
+
+## Merge with the queue train, 2026-12-23
+
+`namesSymbol` was set wherever the realm held the Symbol family, also in a program without a `using`: one that lists the
+own keys of `RegExp.prototype` then aborted at `match` and `replace`, because the set of replaceable RegExp methods was
+not planned with it. Now a `using` declaration itself sets it (`tests/issue-8547-prepared-own-keys-of-builtins.test.ts`
+covers the listing). After the merge 62 of 80 `using` files and 83 of 93 `DisposableStack` files pass on the IR path.

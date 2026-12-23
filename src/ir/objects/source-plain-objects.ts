@@ -534,7 +534,11 @@ export function programObjects(
       symbolKeys.add("unscopables");
     }
     iterates ||= iteratesValue(node);
-    if (disposes(node)) realmFamilies.add("symbol");
+    if (disposes(node)) {
+      realmFamilies.add("symbol");
+      functions = true;
+      namesSymbol = true;
+    }
     iteratesString ||= iteratesStringAt(node, lane.stringTyped);
     const presenceKeys = valueOfPresenceTest(node);
     if (presenceKeys !== undefined) {
@@ -597,7 +601,7 @@ export function programObjects(
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
-    functions ||= disposes(node) || makesFunction(node);
+    functions ||= makesFunction(node);
     const symbolKey =
       ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Symbol"
         ? wellKnownSymbolNamed(node.name.text)
