@@ -125,7 +125,7 @@ it("uses the hinted data hit on a partially modelled RegExp prototype", async ()
     build(d, entry, base, () => [
       ...abortIfUnmodelled(d, [
         { op: "local.get", index: base },
-        { op: "ref.cast", typeIdx: d.objectTypeIdx },
+        { op: "object.as", type: d.objectTypeIdx },
       ]),
       ...found(),
     ]),
@@ -137,14 +137,14 @@ it("uses the hinted data hit on a partially modelled RegExp prototype", async ()
   }
 }, 180_000);
 
-it("refuses an omitted RegExp.prototype method before a replacement of the same name on its parent", async () => {
-  const frame = await abortsAtRunTime(
-    `Object.prototype.compile = function () { return 73; }; var out = typeof /a/.compile;`,
+it("reads the held RegExp method before a method of the same name on its parent", async () => {
+  await agreesWithNode(
+    `Object.prototype.compile = function () { return 73; };
+     var out = typeof /a/.compile + ":" + (/a/.compile === Object.prototype.compile);`,
+    true,
     runnerOptions(),
-    undefined,
     freshRealmOut,
   );
-  expect(frame).toMatch(unmodelledRegExp);
 }, 180_000);
 
 it("reads the held Date method before the identically named method on its parent", async () => {
