@@ -53,6 +53,8 @@ import {
   WRAPPER_OF_PRIMITIVE,
   isFamilyPrimitive,
   realmConstructorId,
+  VALUE_CONSTRUCTORS,
+  type RealmConstructor,
   realmObjectOf,
   familiesOfMethodValue,
   type FamilyPrimitive,
@@ -120,28 +122,30 @@ function methodValueSurvey() {
 }
 
 /**
- * How a read of a wrapper constructor obtains a wrapper of it: (#7561) `new X(…)` and `X.prototype` do; (#8142) so
- * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value.
+ * How a read of a realm constructor obtains an object of it: (#7561) `new X(…)` and `X.prototype` do at the read
+ * (`site`); (#8142) `X` read as a value (`[].map(String)`) is called or constructed through that value.
  */
-function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | "wrapper" | undefined {
+function constructorUse(node: ts.Identifier, member: string | undefined): "value" | "site" | undefined {
   if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
   const access = node.parent;
-  return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "wrapper" : undefined;
+  return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "site" : undefined;
 }
 
-/** The family of the realm constructor `callee` names, if it names one. */
-const constructorFamily = (callee: ts.Expression): RealmFamily | undefined =>
-  ts.isIdentifier(callee) ? realmConstructorId(callee.text)?.family : undefined;
+/** The realm constructor `callee` names, if it names one. */
+const namedConstructor = (callee: ts.Expression): RealmConstructor | undefined =>
+  ts.isIdentifier(callee) ? realmConstructorId(callee.text) : undefined;
+
+/** Whether `ctor` runs GetIterator on an argument. */
+const iteratesArgument = (ctor: RealmConstructor | undefined): boolean =>
+  ctor?.family === "collection" || ctor?.family === "typedArray" || ctor?.name === "AggregateError";
 
 /**
  * (#8126) `node` may run GetIterator on a value it does not spell: a for-of, a spread, an array pattern, a `yield*`, or
  * a collection or TypedArray constructed from an argument.
  */
 const iteratesValue = (node: ts.Node): boolean => {
-  if (ts.isNewExpression(node)) {
-    const family = constructorFamily(node.expression);
-    return (family === "collection" || family === "typedArray") && (node.arguments?.length ?? 0) > 0;
-  }
+  if (ts.isNewExpression(node))
+    return iteratesArgument(namedConstructor(node.expression)) && (node.arguments?.length ?? 0) > 0;
   return (
     ts.isForOfStatement(node) ||
     ts.isSpreadElement(node) ||
@@ -161,7 +165,7 @@ const iteratesValue = (node: ts.Node): boolean => {
 function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isForOfStatement(node) || ts.isSpreadElement(node)) return node.expression;
   if (ts.isNewExpression(node))
-    return constructorFamily(node.expression) === "collection" ? node.arguments?.[0] : undefined;
+    return namedConstructor(node.expression)?.family === "collection" ? node.arguments?.[0] : undefined;
   if (ts.isYieldExpression(node)) return node.asteriskToken && node.expression;
   if (ts.isVariableDeclaration(node)) return ts.isArrayBindingPattern(node.name) ? node.initializer : undefined;
   if (ts.isBinaryExpression(node))
@@ -171,7 +175,9 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
     const family =
-      ts.isPropertyAccessExpression(callee) && callee.name.text === "from" && constructorFamily(callee.expression);
+      ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === "from" &&
+      namedConstructor(callee.expression)?.family;
     return family === "array" || family === "typedArray" ? node.arguments[0] : undefined;
   }
   return ts.isElementAccessExpression(node) && iteratorKeyReceiver(node.argumentExpression) !== undefined
@@ -373,10 +379,13 @@ export function programObjects(
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     }
-    if (ctor?.family === "wrapper") {
-      const use = wrapperUse(node as ts.Identifier, read?.member);
-      if (use !== undefined) wrappers.add(ctor.name);
-      if (use === "value") methodValues.add(ctor.name);
+    if (ctor !== undefined && VALUE_CONSTRUCTORS.includes(ctor)) {
+      const use = constructorUse(node as ts.Identifier, read?.member);
+      if (use !== undefined && ctor.family === "wrapper") wrappers.add(ctor.name);
+      if (use === "value") {
+        methodValues.add(ctor.name);
+        iterates ||= iteratesArgument(ctor);
+      }
     }
     if (ctor !== undefined && isFamilyPrimitive(ctor.family) && read?.member === "prototype")
       familyPrototypes.add(ctor.family);
