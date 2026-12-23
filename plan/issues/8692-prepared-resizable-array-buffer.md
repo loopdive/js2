@@ -1,7 +1,8 @@
 ---
 id: 8692
 title: "Prepared: resizable ArrayBuffers and views that follow their length (ES2024)"
-status: in-progress
+status: done
+completed: 2026-12-23
 sprint: current
 created: 2026-12-23
 updated: 2026-12-23
@@ -59,3 +60,37 @@ Without the spelling, an options object keeps today's named abort.
   `built-ins/TypedArray` that passes on the base fails.
 - The proving programs keep their bytes.
 - Quality: no second copy of a view's bounds check, no branch for resizable buffers in a program that cannot make one.
+
+## Result
+
+Measured on 2026-12-23 with `scripts/ir-census/prepared-census.mts` and the real harness. Head: the first 87 files at
+32337ea1d1, the other 26 at cabb558551, which adds the merge of PR 8561 and a test. "Before" is main e5731fa4c2.
+
+| Files | Pass |
+| --- | --- |
+| 43 of `built-ins/ArrayBuffer` and `built-ins/DataView` that use resizable buffers and failed after #8571 | 34 |
+| 40 others that use resizable buffers, picked at random from 265 (Array, TypedArray, Object, `language`), none passed | 9 |
+| 30 that passed before this change, 20 of them with test262's TypedArray harness, which now runs over resizable buffers too | 30 |
+
+An earlier head with #8511 (47f61bc8bf) ran 70 of such passing files, and all pass.
+
+- `scripts/prepared-byte-identity.mts`: the same output for all 805 proving programs, base 7dfc463098 (#8571 with
+  #8511) against 32337ea1d1.
+- A program that uses a buffer and does not name `resize` or `maxByteLength` grows by 65 to 69 bytes: the name `resize`
+  and its comparison in the two functions that look for a property the realm does not hold. Without it a computed read
+  of `resize` would answer `undefined`. The code that reads and writes a view is the same.
+- A program that calls `transfer` grows by 142 bytes. One that names a property `resize` of its own beside a computed
+  read and a buffer grows by 6 kB, as it holds the method.
+
+**What stops the other files**
+
+- 25 of the 40 at `new Function(...)` in test262's `resizableArrayBufferUtils.js`, which 188 files include.
+- 6 at a built-in constructor called for another `new.target` (#8593).
+- 2 at DataView's BigInt methods, the next step.
+- 3 at block functions in a loop, 2 at a captured variable without a cell, 1 at `findLast`, 1 at the own keys of a
+  TypedArray.
+
+**Limits**
+
+- The byte array has the maximum length from the start, so a large `maxByteLength` costs its memory at once.
+- #8741: a length just below 2^30 traps in the engine.
