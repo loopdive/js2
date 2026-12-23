@@ -33,6 +33,10 @@ export type IrUnitKind =
   | "class-instance-field-initializer"
   | "class-static-field-initializer"
   | "class-static-block"
+  /** (#8336) The code that defines a class's instance fields on a new object, on the Prepared lane. */
+  | "class-instance-initializer"
+  /** (#8336) The code that defines a class's static fields on the class, on the Prepared lane. */
+  | "class-static-initializer"
   | "object-method"
   | "object-getter"
   | "object-setter"

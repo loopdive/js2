@@ -12,12 +12,11 @@
  * class refuses (`objectEnvironmentBodyRefusal`).
  */
 import { forEachChild, ts } from "../../ts-api.js";
-import { bindsBelow, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
+import { bindsBelow } from "../analysis/ast-scope.js";
 import { isInWithBody, isVarDeclarationList, preparedWithBindingName } from "../../shared/var-declaration-lists.js";
 import { PREPARED_WITH_BINDING, PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { irBool } from "../numeric/boolean-brand.js";
-import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { globalBindingProperty } from "../eval/literal-dynamic-code-lowering.js";
@@ -25,6 +24,8 @@ import { lowerUnresolvableRead } from "../functions/function-object-lowering.js"
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitPreparedHasProperty } from "../objects/native-in.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
+import { lowerReferenceForm, type CallableReference, type ReferenceFormHost } from "./reference-forms.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /** One active record, the `with` statement's, and the scope its statement was entered with. */
 export interface ObjectEnvironment<Scope> {
@@ -47,37 +48,22 @@ export interface ObjectEnvironmentReference<Scope> {
   readonly past: Scope;
 }
 
-/** A Reference read and written on the carrier: a compound assignment or update reads it once and writes it once. */
-export interface CarrierReference {
-  read(): IrValueId;
-  write(value: IrValueId): void;
-}
-
 /**
  * What a reference past every consulted record lowers to. `lower` lowers an expression of the body (its name, or a
  * `typeof` or `delete` of it) in the `past` scope with no record active, as a dynamic value (every form here answers
  * one); `put` is that binding's PutValue. A name the resolver places on the global object (`globalFallback`) instead
  * resolves there: its property, else a ReferenceError, and a sloppy write creates it.
  *
- * The rest is the ordinary lowering the reference forms share with other references, in the body's own scope:
- * `operand` lowers an assigned value as a dynamic value, `compound` a compound assignment or update through a
- * {@link CarrierReference}, `call` a call of a function value with its `this`, `construct` a `new` whose callee the
- * records resolve as a read, and `deleteHelper` names the runtime [[Delete]] (refusing where there is none).
+ * The rest is ordinary lowering in the body's own scope: beside the shared forms' ({@link ReferenceFormHost}),
+ * `construct` a `new` whose callee the records resolve as a read, and `deleteHelper` names the runtime [[Delete]]
+ * (refusing where there is none).
  */
-export interface ObjectEnvironmentHost<Scope> {
+export interface ObjectEnvironmentHost<Scope> extends ReferenceFormHost {
   readonly strict: boolean;
   readonly builder: IrFunctionBuilder;
   lower(expr: ts.Expression, past: Scope): IrValueId;
   put(name: ts.Identifier, value: IrValueId, past: Scope): void;
   globalFallback(name: ts.Identifier, past: Scope): boolean;
-  operand(expr: ts.Expression): IrValueId;
-  compound(
-    operand: ts.Expression,
-    operator: ts.SyntaxKind,
-    rhs: ts.Expression | null,
-    reference: CarrierReference,
-  ): { readonly old: IrValueId; readonly updated: IrValueId };
-  call(expr: ts.CallExpression, callee: IrValueId, thisValue: IrValueId): IrValueId;
   construct(expr: ts.NewExpression): IrValueId;
   deleteHelper(expr: ts.DeleteExpression): string;
   refuse(reason: string): never;
@@ -361,29 +347,6 @@ export function lowerObjectEnvironmentExpression<Scope>(
   host: ObjectEnvironmentHost<Scope>,
 ): IrValueId | undefined {
   const resolve = (operand: ts.Expression) => resolveReferenceOperand(operand, environment, host.builder);
-  if (ts.isIdentifier(expr)) {
-    const ref = resolve(expr);
-    return ref && getObjectEnvironmentValue(ref, host);
-  }
-  if (ts.isBinaryExpression(expr) && isAssignmentOperatorKind(expr.operatorToken.kind)) {
-    const ref = resolve(expr.left);
-    if (!ref) return undefined;
-    if (expr.operatorToken.kind === ts.SyntaxKind.EqualsToken) return assign(ref, expr.right, host);
-    return host.compound(expr.left, expr.operatorToken.kind, expr.right, carrier(ref, host)).updated;
-  }
-  if (
-    (ts.isPrefixUnaryExpression(expr) || ts.isPostfixUnaryExpression(expr)) &&
-    (expr.operator === ts.SyntaxKind.PlusPlusToken || expr.operator === ts.SyntaxKind.MinusMinusToken)
-  ) {
-    const ref = resolve(expr.operand);
-    if (!ref) return undefined;
-    const values = host.compound(expr.operand, expr.operator, null, carrier(ref, host));
-    return ts.isPrefixUnaryExpression(expr) ? values.updated : values.old;
-  }
-  if (ts.isCallExpression(expr)) {
-    const ref = resolve(expr.expression);
-    return ref && host.call(expr, getObjectEnvironmentValue(ref, host), ref.base);
-  }
   // `new` gets its callee through the identifier read above.
   if (ts.isNewExpression(expr) && referenceRecords(expr.expression, environment).length > 0)
     return host.construct(expr);
@@ -395,21 +358,7 @@ export function lowerObjectEnvironmentExpression<Scope>(
     const ref = resolve(expr.expression);
     return ref && deleteObjectEnvironmentBinding(expr, ref, host.deleteHelper(expr), host);
   }
-  return undefined;
-}
-
-/**
- * A statement whose effect is a reference form the active records resolve (an expression statement), or a `var`
- * declaration under them ({@link lowerObjectEnvironmentVarList}). `false` for any other statement.
- */
-export function lowerObjectEnvironmentStatement<Scope>(
-  stmt: ts.Statement,
-  environment: ObjectEnvironment<Scope>,
-  host: ObjectEnvironmentHost<Scope>,
-): boolean {
-  if (ts.isExpressionStatement(stmt))
-    return lowerObjectEnvironmentExpression(skipOuterExpressions(stmt.expression), environment, host) !== undefined;
-  return ts.isVariableStatement(stmt) && lowerObjectEnvironmentVarList(stmt.declarationList, environment, host);
+  return lowerReferenceForm(expr, (operand) => carrier(resolve(operand), host), host);
 }
 
 /**
@@ -417,7 +366,7 @@ export function lowerObjectEnvironmentStatement<Scope>(
  * records, and each initializer is a PutValue to the name the records resolve. `false` for a lexical list, and for one
  * in a function the body creates, which declares its own `var`s no record answers.
  */
-function lowerObjectEnvironmentVarList<Scope>(
+export function lowerObjectEnvironmentVarList<Scope>(
   list: ts.VariableDeclarationList,
   environment: ObjectEnvironment<Scope>,
   host: ObjectEnvironmentHost<Scope>,
@@ -425,7 +374,9 @@ function lowerObjectEnvironmentVarList<Scope>(
   if (!isVarDeclarationList(list) || !isInWithBody(list)) return false;
   for (const { name, initializer } of list.declarations) {
     if (!ts.isIdentifier(name)) host.refuse("with body declares a var pattern");
-    if (initializer) assign(resolveReferenceOperand(name, environment, host.builder)!, initializer, host);
+    if (!initializer) continue;
+    const ref = resolveReferenceOperand(name, environment, host.builder)!;
+    putObjectEnvironmentValue(ref, host.operand(initializer), host);
   }
   return true;
 }
@@ -443,20 +394,16 @@ export function objectEnvironmentPut<Scope>(
   return ref && ((value) => putObjectEnvironmentValue(ref, value, host));
 }
 
-/** PutValue of `rhs` to a resolved reference: the reference is resolved before `rhs` is evaluated (§13.15.2). */
-function assign<Scope>(
-  ref: ObjectEnvironmentReference<Scope>,
-  rhs: ts.Expression,
+/** A resolved reference as the shared forms take it (`reference-forms.ts`). */
+function carrier<Scope>(
+  ref: ObjectEnvironmentReference<Scope> | undefined,
   host: ObjectEnvironmentHost<Scope>,
-): IrValueId {
-  const value = host.operand(rhs);
-  putObjectEnvironmentValue(ref, value, host);
-  return value;
-}
-
-function carrier<Scope>(ref: ObjectEnvironmentReference<Scope>, host: ObjectEnvironmentHost<Scope>): CarrierReference {
-  return {
-    read: () => getObjectEnvironmentValue(ref, host),
-    write: (value) => putObjectEnvironmentValue(ref, value, host),
-  };
+): CallableReference | undefined {
+  return (
+    ref && {
+      base: ref.base,
+      read: () => getObjectEnvironmentValue(ref, host),
+      write: (value) => putObjectEnvironmentValue(ref, value, host),
+    }
+  );
 }

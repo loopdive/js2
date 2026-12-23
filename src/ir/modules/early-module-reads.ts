@@ -14,7 +14,7 @@ import { ts } from "../../ts-api.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { materializesStableArguments } from "../analysis/ast-scope.js";
-import { isSyncGeneratorDeclaration } from "../async/generator-selection.js";
+import { isGeneratorDeclaration } from "../async/generator-selection.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "../planning-identity.js";
 import { isResolvedBinding } from "./module-export-resolution.js";
@@ -126,5 +126,5 @@ function isDirectCallee(reference: ts.Expression, directCalls: EarlyReadInput["d
 
 /** The entry of `fn` reads its own home: (#8038) a generator's prototype, (#8151) an arguments object's `callee`. */
 function readsOwnFunctionObject(fn: ts.FunctionDeclaration): boolean {
-  return isSyncGeneratorDeclaration(fn) || materializesStableArguments(fn, true);
+  return isGeneratorDeclaration(fn) || materializesStableArguments(fn, true);
 }

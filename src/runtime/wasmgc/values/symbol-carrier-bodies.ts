@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, ArrayTypeDef } from "../../../wasm/model/module-records.js";
 import { createVectorBackingArrayType } from "./vector-grow-store.js";
 
@@ -31,14 +32,14 @@ export interface SymbolBoxLocalSlots {
   readonly grow: number;
 }
 
-function initializeInternTable(d: SymbolBoxResources, slots: SymbolBoxLocalSlots): Instr[] {
+function initializeInternTable(d: SymbolBoxResources, slots: SymbolBoxLocalSlots): NeutralInstr[] {
   const { internGlobalIdx, internArrTypeIdx } = d;
   const { table: TBL } = slots;
   return [
     // tbl = global; allocate (id+1, min 16) slots if null.
     { op: "global.get", index: internGlobalIdx },
     { op: "local.tee", index: TBL },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -47,7 +48,7 @@ function initializeInternTable(d: SymbolBoxResources, slots: SymbolBoxLocalSlots
         { op: "local.get", index: 0 },
         { op: "i32.const", value: 1 },
         { op: "i32.add" },
-        { op: "array.new_default", typeIdx: internArrTypeIdx },
+        { op: "sequence.new_default", type: internArrTypeIdx },
         { op: "local.set", index: TBL },
         { op: "local.get", index: TBL },
         { op: "global.set", index: internGlobalIdx },
@@ -56,7 +57,7 @@ function initializeInternTable(d: SymbolBoxResources, slots: SymbolBoxLocalSlots
   ];
 }
 
-function growInternTable(d: SymbolBoxResources, slots: SymbolBoxLocalSlots): Instr[] {
+function growInternTable(d: SymbolBoxResources, slots: SymbolBoxLocalSlots): NeutralInstr[] {
   const { internGlobalIdx, internArrTypeIdx } = d;
   const { table: TBL, grow: GROW } = slots;
   return [
@@ -71,27 +72,27 @@ function growInternTable(d: SymbolBoxResources, slots: SymbolBoxLocalSlots): Ins
           body: [
             { op: "local.get", index: 0 },
             { op: "local.get", index: TBL },
-            { op: "ref.as_non_null" },
-            { op: "array.len" },
+            { op: "object.non_null" },
+            { op: "sequence.length" },
             { op: "i32.lt_s" },
             { op: "br_if", depth: 1 },
             { op: "local.get", index: TBL },
-            { op: "ref.as_non_null" },
-            { op: "array.len" },
+            { op: "object.non_null" },
+            { op: "sequence.length" },
             { op: "i32.const", value: 2 },
             { op: "i32.mul" },
-            { op: "array.new_default", typeIdx: internArrTypeIdx },
+            { op: "sequence.new_default", type: internArrTypeIdx },
             { op: "local.set", index: GROW },
             { op: "local.get", index: GROW },
-            { op: "ref.as_non_null" },
+            { op: "object.non_null" },
             { op: "i32.const", value: 0 },
             { op: "local.get", index: TBL },
-            { op: "ref.as_non_null" },
+            { op: "object.non_null" },
             { op: "i32.const", value: 0 },
             { op: "local.get", index: TBL },
-            { op: "ref.as_non_null" },
-            { op: "array.len" },
-            { op: "array.copy", dstTypeIdx: internArrTypeIdx, srcTypeIdx: internArrTypeIdx },
+            { op: "object.non_null" },
+            { op: "sequence.length" },
+            { op: "sequence.copy", to: internArrTypeIdx, from: internArrTypeIdx },
             { op: "local.get", index: GROW },
             { op: "local.set", index: TBL },
             { op: "local.get", index: TBL },
@@ -104,44 +105,44 @@ function growInternTable(d: SymbolBoxResources, slots: SymbolBoxLocalSlots): Ins
   ];
 }
 
-function loadOrCreateSymbol(d: SymbolBoxResources, slots: SymbolBoxLocalSlots): Instr[] {
+function loadOrCreateSymbol(d: SymbolBoxResources, slots: SymbolBoxLocalSlots): NeutralInstr[] {
   const { symIdx, anyStrTypeIdx, internArrTypeIdx } = d;
   const { table: TBL, existing: EXISTING } = slots;
   return [
     // existing = tbl[id]; if null create + store; return extern(existing).
     { op: "local.get", index: TBL },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "local.get", index: 0 },
-    { op: "array.get", typeIdx: internArrTypeIdx },
+    { op: "sequence.get", type: internArrTypeIdx },
     { op: "local.tee", index: EXISTING },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
       then: [
         // tbl[id] = new $Symbol{id, null}; tee into `existing`
         { op: "local.get", index: TBL },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "local.get", index: 0 },
         { op: "local.get", index: 0 },
-        { op: "ref.null", typeIdx: anyStrTypeIdx },
-        { op: "struct.new", typeIdx: symIdx },
+        { op: "object.null", type: anyStrTypeIdx },
+        { op: "record.new", type: symIdx },
         { op: "local.tee", index: EXISTING },
-        { op: "array.set", typeIdx: internArrTypeIdx },
+        { op: "sequence.set", type: internArrTypeIdx },
         { op: "local.get", index: EXISTING },
-        { op: "ref.as_non_null" },
-        { op: "extern.convert_any" },
+        { op: "object.non_null" },
+        { op: "value.from_object" },
       ],
-      else: [{ op: "local.get", index: EXISTING }, { op: "ref.as_non_null" }, { op: "extern.convert_any" }],
+      else: [{ op: "local.get", index: EXISTING }, { op: "object.non_null" }, { op: "value.from_object" }],
     },
   ];
 }
 
 /** Exact interned-boxing recipe; allocation and publication stay with the caller. */
-export function buildSymbolBoxBody(d: SymbolBoxResources, slots: SymbolBoxLocalSlots): Instr[] {
+export function buildSymbolBoxBody(d: SymbolBoxResources, slots: SymbolBoxLocalSlots): NeutralInstr[] {
   return [...initializeInternTable(d, slots), ...growInternTable(d, slots), ...loadOrCreateSymbol(d, slots)];
 }
-export function buildSymbolBoxDefinition(d: SymbolBoxResources): { locals: LocalDef[]; body: Instr[] } {
+export function buildSymbolBoxDefinition(d: SymbolBoxResources): { locals: LocalDef[]; body: NeutralInstr[] } {
   return {
     locals: [
       { name: "tbl", type: { kind: "ref_null", typeIdx: d.internArrTypeIdx } },

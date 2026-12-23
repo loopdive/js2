@@ -9,14 +9,18 @@
  *   imports itself or a reader may run before its imports (`ModuleExports.mayRunBeforeItsImports`).
  */
 import { ts } from "../../ts-api.js";
-import { isNonReferenceName, isTypePosition } from "../../shared/binding-writes.js";
-import { isClassDefinition } from "../../shared/class-syntax.js";
+import { identifierValueSymbol, isNonReferenceName, isTypePosition } from "../../shared/binding-writes.js";
+import {
+  classHeritage,
+  evaluatedKey,
+  isClassDefinition,
+  isErasedField,
+  isTopLevelClass,
+} from "../../shared/class-syntax.js";
 import { isMetaPropertyName } from "../../shared/new-target-reads.js";
 import { partOf } from "../realm-library/program-parts.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { localExportSpecifiers } from "../modules/module-init-plan.js";
-import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
-import { evaluatedKey } from "./class-values.js";
 
 /**
  * The reads of `symbol` under `root` but `exclude` (its declaring name). The `target` of a `new.target` is no read of the
@@ -73,6 +77,20 @@ export function readsAfterDefinition(read: ts.Node, definition: ts.ClassLikeDecl
   return hoisted === definition.parent && read.pos >= definition.end;
 }
 
+/**
+ * Whether `read` reads the name of a top-level class from inside the class, once its definition evaluated the heritage
+ * and the keys: the inner binding (§15.7.14 step 27), which static elements read while the module's binding is still in
+ * its TDZ. An import of the class's own module names the module's binding, inside the class too.
+ */
+export function readsInnerClassName(checker: ts.TypeChecker, read: ts.Identifier, declaration: ts.Node): boolean {
+  return (
+    isTopLevelClass(declaration) &&
+    ts.findAncestor(read, (ancestor) => ancestor === declaration) !== undefined &&
+    readsAfterDefinition(read, declaration) &&
+    !((identifierValueSymbol(checker, read)?.flags ?? 0) & ts.SymbolFlags.Alias)
+  );
+}
+
 /** Whether `node`'s module exports it: `export class`, `export { C }` or `export default C`. */
 export function exportsClass(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): boolean {
   if (!ts.isClassDeclaration(node) || !ts.isSourceFile(node.parent)) return false;
@@ -87,9 +105,18 @@ export function exportsClass(checker: ts.TypeChecker, node: ts.ClassLikeDeclarat
   );
 }
 
-/** An expression ClassDefinitionEvaluation runs: not an `implements` type or a literal key. */
-const runsAtDefinition = (entry: ClassDefinitionExpression): boolean =>
-  entry.kind === "computed-key" ? evaluatedKey(entry.name) !== undefined : entry.kind !== "implements";
+/**
+ * Whether ClassDefinitionEvaluation runs a heritage or a key's expression. The inventory gives static elements their
+ * module initializer itself.
+ */
+const evaluatesExpressions = (node: ts.ClassDeclaration): boolean =>
+  classHeritage(node) !== undefined ||
+  node.members.some(
+    (member) =>
+      member.name &&
+      evaluatedKey(member.name) !== undefined &&
+      !(ts.isPropertyDeclaration(member) && isErasedField(member)),
+  );
 
 /**
  * The first class declaration of a source that its module initializer has to evaluate, whatever else the source runs:
@@ -107,7 +134,7 @@ export function classesEvaluatedAlone({
     isClassDefinition(statement) &&
     (partOf(sourceFiles, statement).length > 1 ||
       exportsClass(checker, statement) ||
-      classDefinitionExpressions(statement).some(runsAtDefinition) ||
+      evaluatesExpressions(statement) ||
       declaredClassReads(checker, statement).length > 0);
   return (source) => source.statements.find(evaluated);
 }

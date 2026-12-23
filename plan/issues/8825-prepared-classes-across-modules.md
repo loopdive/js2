@@ -57,6 +57,10 @@ class ("is exported, and the Prepared path has no class value to export").
   library's class is no class of a program with dynamic code or of a Script beside another source.
 - **Order.** #8828 evaluates the modules in the order of their requests, so a class's TDZ slot answers every read on a
   cycle, also of a class whose module imports nothing.
+- **Class elements (after #8760).** Fields, private names, static fields and blocks, computed keys, generator and async
+  methods are the same units in any module. The module's binding ends its TDZ only once the definition is done, static
+  elements included (§15.7.15); a read of the class's name inside the class reads its inner binding (§15.7.14 step 27),
+  so it asks no TDZ slot (`readsInnerClassName`). An import of the class's own module does.
 - **Reuse.** `InitializeBinding` is one helper beside the TDZ check (`throw-reference-error.ts`), and one resolver answer
   (`declarationHome`) gives the home of a class and of an `export default <expression>`.
 
@@ -72,6 +76,11 @@ class ("is exported, and the Prepared path has no class value to export").
   `instn-named-bndng-dflt-cls.js` gave a wrong answer before.
 - About 150 small programs against Node: each agrees, is refused by name, or differs as a program of one source does
   (`Symbol.toStringTag` of an instance, `Function.prototype.toString`, `Object.entries`, texts of messages).
+- About 100 further programs with the class elements of #8760 (fields, private names, static fields and blocks, accessors,
+  computed keys, generators) in an imported, re-exported, default-exported, extended and cyclic class: each agrees with
+  Node, but for texts of messages, or is refused by name. One stops at a named run-time abort (an array in a string
+  concatenation), as in a program of one source.
+- `class C { [function () {}]() {} }` as a program's only statement runs now: its refusal had no case left.
 - Tests: `tests/issue-8825-prepared-classes-across-modules.test.ts`.
 
 ## Not here

@@ -79,6 +79,36 @@ const POINT = `export class Point {
 Point.unit = 7;
 `;
 
+/** Class element kinds: a class `K`'s body, and what `run()` answers of `K`. */
+const ELEMENTS: readonly (readonly [string, string, string])[] = [
+  ["instance fields", `x = 1; y = this.x + 1; z;`, `[k.x, k.y, k.z, Object.keys(k).join("+")]`],
+  [
+    "private names",
+    `#p = 3; #m(a) { return this.#p + a; } get #g() { return this.#p * 2; } set #g(v) { this.#p = v; }
+  call() { this.#g = 5; return this.#m(1) + this.#g; } static has(o) { return #p in o; } read(o) { return o.#p; }`,
+    `[k.call(), K.has(k), K.has({}), attempt(() => k.read({})).slice(0, 9)]`,
+  ],
+  [
+    "static fields and blocks",
+    `static s = 4; static t = this.s + 1; static { this.u = this.t * 2; } static #q = 9; static q() { return Class.#q; }
+  static self = Class;`,
+    `[K.s, K.t, K.u, K.q(), K.self.q === K.q]`,
+  ],
+  [
+    "accessors and computed keys",
+    `[key] = 7; ["m" + key]() { return this[key]; } static [key + "s"] = 8; static get ["g" + key]() { return "g"; }
+  get v() { return this.w ?? "none"; } set v(x) { this.w = x + "!"; }`,
+    `[k.k, k.mk(), K.ks, K.gk, k.v, (k.v = "a", k.v)]`,
+  ],
+  [
+    "generators and async methods",
+    `*g() { yield 1; yield* [2, 3]; } async a() { return 1; } async *ag() { yield 1; }`,
+    `[[...k.g()].join("+"), typeof k.a().then, typeof k.ag().next]`,
+  ],
+];
+const answers = (imports: string, result: string, declarations = "") =>
+  `${imports}\n${declarations}\nexport function run() { const k = new K(); return ${result}.join(); }`;
+
 describe("#8825 classes across modules on the Prepared path", () => {
   it.each<[string, string, Files]>([
     [
@@ -181,6 +211,36 @@ export class B { [(log.push("m"), "m")]() { return 1; } static get [(log.push("s
     ],
   ])("%s", (_label, main, modules) => agreesWithNode(main, modules), SLOW);
 
+  it.each(ELEMENTS)(
+    "%s of an imported, re-exported, default, extended and cyclic class",
+    async (_label, body, result) => {
+      const KEY = `const key = "k";\n`;
+      const named = { "a.mjs": `${KEY}export class Class { ${body} }` };
+      const importsNamed = `import { Class as K } from "./a.mjs";`;
+      await agreesWithNode(answers(importsNamed, result), named);
+      await agreesWithNode(answers(`import { Q as K } from "./b.mjs";`, result), {
+        ...named,
+        "b.mjs": `export { Class as Q } from "./a.mjs";`,
+      });
+      await agreesWithNode(answers(`import K from "./a.mjs";`, result), {
+        "a.mjs": `${KEY}export default class Class { ${body} }`,
+      });
+      await agreesWithNode(
+        answers(
+          `import { Class } from "./a.mjs";`,
+          `${result}.concat(k.own())`,
+          `class K extends Class { o = 1; #p = 2; own() { return this.o + this.#p; } }`,
+        ),
+        named,
+      );
+      await agreesWithNode(answers(`${importsNamed} import { early } from "./b.mjs";`, `${result}.concat(early)`), {
+        "a.mjs": `import { early } from "./b.mjs";\n${named["a.mjs"]}`,
+        "b.mjs": `import { Class } from "./a.mjs"; ${ATTEMPT}export const early = attempt(() => typeof Class);`,
+      });
+    },
+    SLOW,
+  );
+
   it.each<[string, string, Files]>([
     [
       "in its own module, from hoisted functions, typeof and its own heritage and keys",
@@ -259,6 +319,19 @@ export function b() { return seen + "|" + uses(); }`,
         "z.mjs": `import { A } from "./a.mjs"; ${ATTEMPT}export const seen = attempt(() => A.name);`,
       },
     ],
+    [
+      "by a static element, which reads the class's inner name but not its module's binding",
+      `import { A } from "./a.mjs"; export function run() { return [A.name, A.inner, A.outer, A.other, A.self].join(); }`,
+      {
+        "a.mjs": `import { other } from "./b.mjs"; import { A as Self } from "./a.mjs";
+${ATTEMPT}function outer() { return attempt(() => typeof A); }
+export class A {
+  static inner = typeof A; static outer = outer(); static other = other(); static self;
+  static { this.self = attempt(() => typeof Self).slice(0, 14); }
+}`,
+        "b.mjs": `import { A } from "./a.mjs"; ${ATTEMPT}export function other() { return attempt(() => typeof A); }`,
+      },
+    ],
   ])("throws a ReferenceError for an early read %s", (_label, main, modules) => agreesWithNode(main, modules), SLOW);
 
   it.each<[string, string, Files, string]>([
@@ -277,8 +350,8 @@ export function b() { return seen + "|" + uses(); }`,
     [
       "a member the class value does not define",
       `import { A } from "./a.mjs"; export function run() { return new A().x; }`,
-      { "a.mjs": `export class A { x = 1; }` },
-      "class A has a field",
+      { "a.mjs": `export class A { accessor x = 1; }` },
+      "class A has an auto-accessor",
     ],
     [
       "a new.target another module reads",

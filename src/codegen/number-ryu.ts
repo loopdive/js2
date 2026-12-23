@@ -50,6 +50,7 @@ import {
   ryuDigitsSignature,
   ryuToBufferSignature,
 } from "../runtime/wasmgc/values/number-ryu-bodies.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 // ---------------------------------------------------------------------------
 // Compile-time table generation (BigInt). Produces byte-identical tables to
@@ -153,7 +154,7 @@ function emitRyuMulShift(ctx: CodegenContext): number {
     name: "__ryu_mul_shift",
     typeIdx,
     locals: definition.locals,
-    body: definition.body,
+    body: neutralToGc(definition.body),
     exported: false,
   });
   return funcIdx;
@@ -189,7 +190,7 @@ export function emitRyuDigits(ctx: CodegenContext): number {
     name: "__num_ryu_digits",
     typeIdx,
     locals: definition.locals,
-    body: definition.body,
+    body: neutralToGc(definition.body),
     exported: false,
   });
   return funcIdx;
@@ -227,7 +228,7 @@ export function emitRyuToBuf(ctx: CodegenContext, strDataTypeIdx: number): numbe
     name: "__num_ryu_to_buf",
     typeIdx,
     locals: definition.locals,
-    body: definition.body,
+    body: neutralToGc(definition.body),
     exported: false,
   });
   return funcIdx;

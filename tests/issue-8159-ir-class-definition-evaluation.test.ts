@@ -15,6 +15,11 @@ const SLOW = 240_000;
 
 it.each([
   [
+    "a member binds an object rest element in a parameter pattern",
+    `class C { m([{ x, ...a }]) { return x + Object.keys(a).join() + a.z; } }
+var out = new C().m([{ x: 1, y: 2, z: 3 }]);`,
+  ],
+  [
     "computed keys run in element order, each converted once, and name the element's function",
     `var log = "";
 function k(v) { log += v; return v; }
@@ -88,7 +93,6 @@ it.each([
     "is read before its definition may have run",
   ],
   ["a key making a function", "class C { [(() => 'm')()]() {} }\nnew C();", "has a computed key that makes a function"],
-  ["a computed field key", "class C { [Math.random()] = 1; }", "evaluates a computed key"],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),

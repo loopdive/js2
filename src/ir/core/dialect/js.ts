@@ -47,6 +47,7 @@ import type {
   IrTerminatorReturn,
   IrValueId,
 } from "../nodes.js";
+import type { SuspensionMark } from "../../../shared/contracts/frame-auxiliaries.js";
 import type { IrFuncRef } from "../value-references.js";
 import type { IrType, irVal } from "../types.js";
 // `string-types.ts` sits BELOW the IR node layer (it is where the
@@ -179,7 +180,8 @@ export interface IrInstrDynToString extends IrInstrBase {
 /**
  * `dyn.json_stringify{value}` — `JSON.stringify(value)` (§25.5.2, one argument,
  * no replacer, no space) over a boxed-any carrier (#7106 S1b). `value` MUST be
- * `IrType.dynamic`; result (via `IrInstrBase.result`) is `string`. Lowering
+ * `IrType.dynamic`; the result is `string`, or (#8632, the Prepared path) dynamic:
+ * the string, or `undefined` for a value without a JSON text. Legacy's lowering
  * routes to the SAME native codec root legacy's one-argument
  * `JSON.stringify(anyVar)` calls (`__json_stringify_root`), so the two
  * frontends serialise identically, substrate limitations included. Admitted
@@ -722,11 +724,15 @@ export interface IrInstrGenStart extends IrInstrBase {
  * inner iterator's result object `operand` as it is, and the result is not read. How the generator is resumed is
  * written to two slots: the value `next(v)`, `throw(e)` or `return(v)` sends to `receivedSlot`, and its `RESUME_MODE`
  * to `modeSlot` (an `i32`), so that a throw or a return is delivered to the inner iterator instead of the generator.
+ *
+ * `mark` is what the step reports where it stopped at no plain yield: `delegated` for that inner result object, (#8386)
+ * `awaited` for an `await` of an async generator, whose frame also yields.
  */
 export interface IrInstrGenYield extends IrInstrBase {
   readonly kind: "gen.yield";
   readonly operand: IrValueId;
   readonly delegation?: { readonly receivedSlot: number; readonly modeSlot: number };
+  readonly mark?: SuspensionMark;
 }
 
 /**

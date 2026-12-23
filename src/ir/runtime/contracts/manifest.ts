@@ -63,6 +63,9 @@ export type RuntimeFeature =
 
 export type HostCapabilityId = RuntimeHostCapabilityId;
 
+/** (#8427) A native provider serves both: its body is neutral, and the backend is chosen below it. */
+export const RUNTIME_BACKENDS = Object.freeze<readonly RuntimeBackend[]>(["linear", "wasmgc"]);
+
 export const RUNTIME_BACKEND_REQUIREMENTS = Object.freeze([
   "async.native.drive",
   "async.native.number-boundary",
@@ -614,6 +617,9 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.generator-resume",
   "js.object.generator-done",
   "js.object.generator-delegated",
+  "js.object.generator-awaited",
+  "js.object.create-async-generator",
+  "js.object.async-generator-record",
   "js.object.create-array-iterator",
   "js.object.create-map-iterator",
   "js.object.create-set-iterator",
@@ -637,6 +643,12 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.enqueue-job",
   "js.object.take-jobs",
   "js.object.descriptor-fields",
+  "js.object.private-elements-find",
+  "js.object.private-elements-add",
+  "js.object.private-field-find",
+  "js.object.private-field-add",
+  "js.object.private-field-read",
+  "js.object.private-field-write",
   "js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
@@ -841,6 +853,9 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.generator-resume",
   "native.js.object.generator-done",
   "native.js.object.generator-delegated",
+  "native.js.object.generator-awaited",
+  "native.js.object.create-async-generator",
+  "native.js.object.async-generator-record",
   "native.js.object.create-array-iterator",
   "native.js.object.create-map-iterator",
   "native.js.object.create-set-iterator",
@@ -864,6 +879,12 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.enqueue-job",
   "native.js.object.take-jobs",
   "native.js.object.descriptor-fields",
+  "native.js.object.private-elements-find",
+  "native.js.object.private-elements-add",
+  "native.js.object.private-field-find",
+  "native.js.object.private-field-add",
+  "native.js.object.private-field-read",
+  "native.js.object.private-field-write",
   "native.js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];

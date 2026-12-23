@@ -199,8 +199,6 @@ it.each([
     "function f() { class C {} C = 1; }\nf();",
     "has a binding the program writes",
   ],
-  ["a field in a nested class", "function f() { class C { x = 1; } return new C(); }\nf();", "has a field"],
-  ["a field in a nested class nothing reads", "function f() { class C { static x = 1; } }\nf();", "has a field"],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),

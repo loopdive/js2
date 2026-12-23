@@ -4,6 +4,7 @@ import { directlyWrittenIdentifier } from "../../shared/binding-writes.js";
 import { hasStartupWork } from "../program/startup.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { ts } from "../../ts-api.js";
+import { isStaticElement } from "../../shared/class-syntax.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bindings.js";
 import { irUnitCallableBindingId } from "../callable-bindings.js";
 import { createIrBindingId, type BuildIrUnitInventoryOptions, type IrBindingId, type IrSourceId } from "../identity.js";
@@ -458,12 +459,11 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       let nestedOrdinal = 0;
       if (statement === startupClass) pushStatement("statement");
       for (const member of statement.members) {
-        const isStatic =
-          ts.canHaveModifiers(member) &&
-          (ts.getModifiers(member)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false);
         const node = ts.isClassStaticBlockDeclaration(member)
           ? member
-          : isStatic && ts.isPropertyDeclaration(member) && member.initializer
+          : ts.isPropertyDeclaration(member) &&
+              isStaticElement(member) &&
+              identityContext.unitIdByDeclaration.has(member)
             ? member.initializer
             : undefined;
         if (!node) continue;

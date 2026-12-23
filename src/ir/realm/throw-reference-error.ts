@@ -43,13 +43,18 @@ export function emitInitializedCheck(
   builder.emitIfStmt({ cond, then, else: [] });
 }
 
-/** InitializeBinding (§9.1.1.1.4): store the value, then end the binding's TDZ, if it has a slot for one. */
+/** InitializeBinding (§9.1.1.1.4): store the value, then end the binding's TDZ. */
 export function initializeModuleBinding(
   builder: IrFunctionBuilder,
   binding: Pick<ModuleBindingGlobal, "globalRef" | "tdzGlobalRef">,
   value: IrValueId,
 ): void {
   builder.emitGlobalSet(binding.globalRef, value);
+  endTdz(builder, binding);
+}
+
+/** End the binding's TDZ, if it has a slot for one. */
+export function endTdz(builder: IrFunctionBuilder, binding: Pick<ModuleBindingGlobal, "tdzGlobalRef">): void {
   if (!binding.tdzGlobalRef) return;
   builder.emitGlobalSet(binding.tdzGlobalRef, builder.emitConst({ kind: "i32", value: 1 }, irVal({ kind: "i32" })));
 }
