@@ -108,13 +108,18 @@ export interface IrModuleInitPlan {
    * for a declared function's or a realm global's name, answers the presence test.
    */
   readonly readsUnstoredKeys?: true;
+  /**
+   * (#8679) On the program's first source: the built-in globals the global object stores for the keys the source spells
+   * beside it, and those of them a bare reference reads from the object, so code may write them.
+   */
+  readonly globalNames?: { readonly stored: readonly string[]; readonly live: readonly string[] };
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["restrictedGlobalConflict", "createdProperties", "declaredProperties", "readsUnstoredKeys"].filter((field) =>
-    Object.hasOwn(plan, field),
+  ...["restrictedGlobalConflict", "createdProperties", "declaredProperties", "readsUnstoredKeys", "globalNames"].filter(
+    (field) => Object.hasOwn(plan, field),
   ),
 ];
 

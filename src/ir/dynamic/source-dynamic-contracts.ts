@@ -60,6 +60,8 @@ import {
   foldsBuiltinMember,
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
+  programGlobalNames,
+  type GlobalNamesByKey,
   mayWriteGlobalKey,
   scriptVarOfRealmGlobal,
 } from "../realm/builtin-global-binding.js";
@@ -380,6 +382,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly toPrimitiveOwner?: IrUnitId;
   readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
+  /** (#8679) The built-ins the global object stores for the keys the source spells beside it. */
+  readonly globalNames: GlobalNamesByKey;
   /** An implementation is needed only if a retained lowered function actually called it. */
   readonly propertyReadBase?: (functions: readonly IrFunction[]) => IrFunction | undefined;
   /** (#7354 F1b, #7840) The top-level declarations read as values (`function-declaration-values.ts`). */
@@ -524,19 +528,27 @@ export interface DynamicSourceInput {
 }
 
 /**
- * (#8551) Whether a program reads the global object by a key it does not spell (`globalThis[name]`) and every property
- * a Script's declarations give that object is known, so a key no standard or host names is a proven own miss.
+ * The built-ins a read of the global object may answer: (#8551) all where the program reads it by a key it does not
+ * spell (`globalThis[name]`) and every property a Script's declarations give that object is known, so a key no standard
+ * or host names is a proven own miss; (#8679) else those it spells beside the object.
  */
-const readsGlobalNames = (
+const readableGlobalNames = (
   startupSources: readonly ts.SourceFile[],
   sourceFiles: readonly ts.SourceFile[],
   sourceGoal: SourceGoalPlan,
   script: ReturnType<typeof scriptVarProperties> | undefined,
   { isPristineGlobal }: RealmGlobals,
-): boolean =>
+  { stored }: GlobalNamesByKey,
+): "all" | ReadonlySet<string> =>
   sourceFiles.some((file) => sourceComputedGlobalReads(file).some(isPristineGlobal)) &&
-  (startupSources.every((file) => sourceGoal(file) === "module") ||
-    script?.declaredIn(startupSources[0]!)?.declaredProperties !== undefined);
+  (startupSources.every((file) => sourceGoal(file) === "module") || script?.knowsDeclaredKeys === true)
+    ? "all"
+    : stored;
+
+/** Whether literal dynamic code makes a function value: a `Function` site, or an eval publishing a declaration. */
+const makesLiteralCodeFunctions = ({ functionSites, publishingEvalSources }: LiteralDynamicCodeSites): boolean =>
+  functionSites.size > 0 ||
+  [...(publishingEvalSources?.keys() ?? [])].some((file) => file.statements.some(ts.isFunctionDeclaration));
 
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
@@ -608,6 +620,7 @@ export function programDynamicContracts(
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
+  const globalNames = programGlobalNames(checker, sourceFiles);
   const sourceGoal = planSourceGoal(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   let isolated: boolean | undefined;
   const isolatedSymbolBinding = (node: ts.Identifier): boolean =>
@@ -650,11 +663,7 @@ export function programDynamicContracts(
     // (#8093) A `*default*` home holds an expression's value, no function object of the program's.
     declarationValues.some((declaration) => !ts.isExportAssignment(declaration)) ||
       blockFunctions.length > 0 ||
-      (functionObjects &&
-        (literalCode.functionSites.size > 0 ||
-          [...(literalCode.publishingEvalSources?.keys() ?? [])].some((file) =>
-            file.statements.some(ts.isFunctionDeclaration),
-          ))),
+      (functionObjects && makesLiteralCodeFunctions(literalCode)),
     globals,
     topLevelThis,
     isolatedSymbolBinding,
@@ -663,7 +672,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
-      globalNames: readsGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals),
+      globalNames: readableGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals, globalNames),
       declaresMember: declaresMemberOf(checker),
     },
   );
@@ -736,6 +745,7 @@ export function programDynamicContracts(
     toPrimitiveOwner,
     evalGlobalNames,
     scriptVarProperties: propertyVars,
+    globalNames,
     declarationValues,
     blockFunctions,
     codeStrictness,

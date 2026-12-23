@@ -276,6 +276,7 @@ export function scriptVarProperties(
       expected
     );
   };
+  const declaredProperties = scriptGlobalDeclarationKeys(script);
   return {
     source: script,
     names,
@@ -296,20 +297,24 @@ export function scriptVarProperties(
     },
     /** The property exists only once a sloppy write created it: a read before that is a ReferenceError. */
     mayBeAbsent: resolvesImplicit,
-    /** A property read through an alias can reach a sloppy function's global receiver after it escapes. */
-    createdIn: (file: ts.SourceFile, receiverMayEscape: boolean) => {
+    /** (#8045) Whether the keys GlobalDeclarationInstantiation creates on the global object are known. */
+    knowsDeclaredKeys: declaredProperties !== undefined,
+    /**
+     * What the startup plan of `file` holds of the global object's keys: those a sloppy write creates (a property read
+     * through an alias can reach a sloppy function's global receiver after it escapes); (#8045) those
+     * GlobalDeclarationInstantiation creates, in creation order; (#8143) whether code may read a key neither names.
+     */
+    globalKeysIn: (file: ts.SourceFile, receiverMayEscape: boolean) => {
       if (file !== script) return undefined;
       const keys = new Set(implicit);
       for (const [key, observedOnGlobal] of receiverProperties)
         if (observedOnGlobal || receiverMayEscape) keys.add(key);
-      return keys.size ? [...keys].sort() : undefined;
+      return {
+        createdProperties: keys.size ? [...keys].sort() : undefined,
+        declaredProperties,
+        readsUnstoredKeys,
+      };
     },
-    /**
-     * (#8045) The keys GlobalDeclarationInstantiation creates on the global object, in creation order; (#8143) whether
-     * code may read a key of the global object that neither they nor the created keys name.
-     */
-    declaredIn: (file: ts.SourceFile) =>
-      file === script ? { declaredProperties: scriptGlobalDeclarationKeys(script), readsUnstoredKeys } : undefined,
   };
 }
 

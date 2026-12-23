@@ -10,12 +10,12 @@ import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/re
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import {
   GLOBAL_NAME_PROPERTIES,
-  HELD_GLOBAL_NAME_IDS,
+  HELD_GLOBAL_NAMES,
   globalObjectEnumeration,
   realmGlobalMayHold,
   rowsHeldWith,
 } from "./builtin-prototype-keys.js";
-import { bindsRealm } from "./startup.js";
+import { bindsRealm, type IrModuleInitPlan } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
@@ -138,6 +138,8 @@ export interface NativeRealmDescription {
   readonly createdProperties?: readonly string[];
   /** (#8045) Where a for-in can walk the held global object: its keys beyond those stored on it. */
   readonly globalEnumeration?: GlobalObjectEnumeration;
+  /** (#8679) The built-ins stored on the global object, and those a bare reference reads from it (`IrModuleInitPlan`). */
+  readonly globalNames?: IrModuleInitPlan["globalNames"];
   readonly numberUses: readonly {
     readonly occurrence: number;
     readonly semanticOccurrence: number;
@@ -703,7 +705,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
  */
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
-  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const id of HELD_GLOBAL_NAME_IDS) named.add(id);
+  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const id of HELD_GLOBAL_NAMES.values()) named.add(id);
+  for (const name of globalNamesOf(program)?.stored ?? []) named.add(HELD_GLOBAL_NAMES.get(name)!);
   // A named HasProperty use needs the actual root descriptor even if it never reads the method value.
   if (uses.some((use) => use.feature === "js.object.has-resolved")) {
     named.add(OBJECT_PROTOTYPE_ID);
@@ -783,6 +786,9 @@ const holdsValue =
   (ids: ReadonlySet<string>) =>
   (property: NativeRealmProperty): boolean =>
     refersWithin(ids, property);
+/** (#8679) The built-ins the program stores on its global object; its first source's plan holds them. */
+const globalNamesOf = (program: PreparedIrProgram): NativeRealmDescription["globalNames"] =>
+  program.startup.find(({ globalNames }) => globalNames)?.globalNames;
 /**
  * (#7354 G1) The catalog rows of the realm `description` holds: those of every realm and those its held values bring,
  * (#7350 B3b-0) each as far as a realm models it (`modelledRow`); (#7561) a family row without the properties whose
@@ -795,8 +801,8 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
   const mutableObject = usesSelector(description.objectUses, MUTABLE_OBJECT_SELECTOR);
   return heldRows(description).map((row) => {
     const properties = row.properties.filter(holdsValue(values));
-    if (row.id === GLOBAL_OBJECT_ID && description.globalEnumeration?.unmodelled)
-      return { ...row, properties: [...properties, ...GLOBAL_NAME_PROPERTIES.filter(holdsValue(values))] };
+    if (row.id === GLOBAL_OBJECT_ID)
+      return { ...row, properties: [...properties, ...globalNameProperties(description).filter(holdsValue(values))] };
     if (row.id === "%Object%" && mutableObject) {
       const { fixed: _fixed, identityOnly, ...ordinary } = row;
       return { ...ordinary, ...(properties.length === row.properties.length ? {} : { identityOnly }), properties };
@@ -816,6 +822,14 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
 }
+/** (#8551) Every built-in the realm serves where the program reads the object by a computed name, (#8679) else those it spells. */
+const globalNameProperties = ({
+  globalEnumeration,
+  globalNames,
+}: NativeRealmDescription): readonly NativeRealmProperty[] =>
+  globalEnumeration?.unmodelled
+    ? GLOBAL_NAME_PROPERTIES
+    : GLOBAL_NAME_PROPERTIES.filter(({ key }) => globalNames?.stored.includes(key.value));
 /** Whether the program may read any own property of %Math%: it names one, or (#8551) reaches it by a computed name. */
 const holdsMathProperties = (uses: readonly Use[]): boolean =>
   usesSelector(uses, MATH_OWN_PROPERTIES_SELECTOR) || usesSelector(uses, GLOBAL_NAMES_SELECTOR);
@@ -928,13 +942,18 @@ function calculate(
     ...heldSymbolKeyedValues(access.uses, families),
   ]);
   const completeRows = reachCompleteRows(access.uses, held);
+  const globalNames = globalNamesOf(program);
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
     bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
   );
   // (#7363) A global direct eval's `var` name, (#8004) or a name nothing binds, read through the global binding object
   // by its constant key.
   const evalPropertyKeys = access.uses.flatMap(({ feature, constantKey }) =>
-    feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
+    feature === "js.object.global-binding-object" &&
+    constantKey !== undefined &&
+    !globalNames?.live.includes(constantKey)
+      ? [constantKey]
+      : [],
   );
   if (evalPropertyKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
   // (#8042) An eval's `var` that names a Script var is that var's property, allocated with the Script's.
@@ -981,6 +1000,7 @@ function calculate(
     ...(scriptProperties.length ? { scriptProperties } : {}),
     ...(createdProperties.length ? { createdProperties } : {}),
     ...(globalEnumeration ? { globalEnumeration } : {}),
+    ...(globalNames ? { globalNames } : {}),
     numberUses: numbers,
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>

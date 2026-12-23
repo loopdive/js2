@@ -480,6 +480,9 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
       invalid(`startup source ${source.id} has invalid declared Script properties`);
     if (plan.readsUnstoredKeys !== undefined && (plan.readsUnstoredKeys !== true || declared === undefined))
       invalid(`startup source ${source.id} reads undeclared keys of no declared Script`);
+    const { stored = [], live = [] } = plan.globalNames ?? {};
+    if (new Set(stored).size !== stored.length || live.some((name) => !stored.includes(name)))
+      invalid(`startup source ${source.id} stores an invalid global name`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();

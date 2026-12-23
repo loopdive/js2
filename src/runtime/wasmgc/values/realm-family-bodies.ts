@@ -86,6 +86,8 @@ export interface RealmFamilyOperands {
     readonly createdProperties?: readonly string[];
     /** (#8045, #8143) With the global object, where its own keys are known: those beyond the ones stored on it. */
     readonly globalEnumeration?: GlobalObjectEnumeration;
+    /** (#8679) With the global object: the built-ins it stores that a write may replace. */
+    readonly liveNames?: readonly string[];
   }[];
   /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */
   readonly rootProperties: readonly RealmFamilyProperty[];

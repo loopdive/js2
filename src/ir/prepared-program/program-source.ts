@@ -1404,7 +1404,7 @@ export function prepareIrProgramSources(
       },
       identity,
     );
-    const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions } = dynamicContracts;
+    const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions, globalNames } = dynamicContracts;
     const propertyBackedDeclaration = (node: ts.Node) =>
       code.publishingEvalSources.has(node.getSourceFile()) || scriptVarProperties?.owns(node) === true;
     for (const sourceFile of sourceFiles) {
@@ -1423,8 +1423,8 @@ export function prepareIrProgramSources(
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
-          createdProperties: scriptVarProperties?.createdIn(sourceFile, ambientThisMayBeGlobal),
-          ...scriptVarProperties?.declaredIn(sourceFile),
+          ...scriptVarProperties?.globalKeysIn(sourceFile, ambientThisMayBeGlobal),
+          globalNames: sourceFile === sourceFiles[0] ? globalNames : undefined,
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
         }),
       );

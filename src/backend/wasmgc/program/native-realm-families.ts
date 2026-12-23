@@ -120,7 +120,8 @@ export function familyObjects(
     scriptProperties,
     createdProperties,
     globalEnumeration,
-  }: Pick<NativeBuiltinObject, "scriptProperties" | "createdProperties" | "globalEnumeration">,
+    globalNames,
+  }: Pick<NativeRealmDescription, "scriptProperties" | "createdProperties" | "globalEnumeration" | "globalNames">,
 ): Pick<NativeBuiltinFunctionRequirements, "objects" | "root"> {
   const objects = heldRows
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
@@ -134,6 +135,7 @@ export function familyObjects(
       ...(row.id === GLOBAL_OBJECT_ID && scriptProperties?.length ? { scriptProperties } : {}),
       ...(row.id === GLOBAL_OBJECT_ID && createdProperties?.length ? { createdProperties } : {}),
       ...(row.id === GLOBAL_OBJECT_ID && globalEnumeration ? { globalEnumeration } : {}),
+      ...(row.id === GLOBAL_OBJECT_ID && globalNames ? { liveNames: globalNames.live } : {}),
       ...(row.initialStringKeys ? { ordinaryProperties: true as const } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
       ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),

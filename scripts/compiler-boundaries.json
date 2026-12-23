@@ -15118,6 +15118,14 @@
       "nextBoundary": "The top-level variable storage plan split out of prepareIrProgramSources (#7609); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/realm/global-names-by-key.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8679",
+      "nextBoundary": "Source scan of the built-in names spelled beside the global object (#8679); moves with builtin-global-binding.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/global-object-escape.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

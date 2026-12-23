@@ -42,6 +42,7 @@ import {
   isUnheldGlobalName,
   realmGlobalMayHold,
 } from "../program/builtin-prototype-keys.js";
+import { globalNamesByKey } from "./global-names-by-key.js";
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
@@ -308,8 +309,19 @@ interface BuiltinGlobalFacts {
     lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
   ) => (identifier: ts.Identifier) => UnboundGlobalName | undefined;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
+  readonly globalNames: GlobalNamesByKey;
 }
 
+/**
+ * (#8679) The built-in globals stored on the global object for the keys the source spells beside it
+ * (`global-names-by-key.ts`), and those of them a bare reference reads from that object, since code may write the key.
+ */
+export interface GlobalNamesByKey {
+  readonly stored: ReadonlySet<string>;
+  readonly live: ReadonlySet<string>;
+}
+
+const NO_SITES: ReadonlySet<ts.Node> = new Set();
 const programFacts = new WeakMap<readonly ts.SourceFile[], BuiltinGlobalFacts>();
 
 /**
@@ -321,11 +333,16 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   const known = programFacts.get(sourceFiles);
   if (known) return known;
   const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando");
-  const { bindings, stores, declarations, escaped, writes, createCallees } = bindingFacts(sourceFiles);
+  const { bindings, stores, declarations, writes, createCallees, ...found } = bindingFacts(sourceFiles);
+  const stored = globalNamesByKey(sourceFiles);
+  const escaped = new Set([...found.escaped, ...stored]);
   // (#7608) The lib declares no `globalThis`: the checker's own symbol has no declaration, which `no-user` accepts.
   const noUser = makeIrAmbientBindingPredicate(checker, "no-user");
+  const live = new Set<string>();
   const pristine = (identifier: ts.Identifier) =>
-    !bindings.has(identifier.text) && (libOnly(identifier) || (identifier.text === "globalThis" && noUser(identifier)));
+    !live.has(identifier.text) &&
+    !bindings.has(identifier.text) &&
+    (libOnly(identifier) || (identifier.text === "globalThis" && noUser(identifier)));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
   const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
@@ -337,6 +354,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         sourceMayWriteUnspelledMember(file) ||
         sourceMayWriteBindingUnseen(file, name, { memberWritesOnly: true, closedSites }),
     );
+  for (const name of stored) if (mayWriteKey(name, NO_SITES)) live.add(name);
   let globalsMayEscape: boolean | undefined;
   // The TS binder can expose a cancelled block function as a global in another Script.
   // Its declaration still belongs to that other Script's block, never this read's scope.
@@ -372,9 +390,9 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
           !visible.has(name) &&
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
-          (inherited || !realmGlobalMayHold(name)) &&
+          (inherited || live.has(name) || !realmGlobalMayHold(name)) &&
           // (#7978) A provided global the realm does not hold is unbound where only the lib declares it.
-          (!hasBinding(identifier) || (isUnheldGlobalName(name) && libOnly(identifier))) &&
+          (!hasBinding(identifier) || ((isUnheldGlobalName(name) || live.has(name)) && libOnly(identifier))) &&
           sourceFiles.includes(file);
         if (!unbound) return undefined;
         const unwritten =
@@ -398,6 +416,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         pristine(identifier)
       );
     },
+    globalNames: { stored, live },
   };
   programFacts.set(sourceFiles, facts);
   return facts;
@@ -459,6 +478,11 @@ export function pristineBuiltinGlobal(
   sourceFiles: readonly ts.SourceFile[],
 ): (identifier: ts.Identifier) => boolean {
   return builtinGlobalFacts(checker, sourceFiles).pristine;
+}
+
+/** (#8679) The {@link GlobalNamesByKey} of the program of `sourceFiles`. */
+export function programGlobalNames(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]): GlobalNamesByKey {
+  return builtinGlobalFacts(checker, sourceFiles).globalNames;
 }
 
 /**

@@ -85,6 +85,8 @@ export interface NativeBuiltinObject {
   readonly createdProperties?: readonly string[];
   /** (#8045) With the global object, where a for-in can walk it: its own keys beyond those stored on it. */
   readonly globalEnumeration?: GlobalObjectEnumeration;
+  /** (#8679) With the global object: the built-ins a bare reference reads from it, so a write may replace them. */
+  readonly liveNames?: readonly string[];
 }
 export interface NativeBuiltinFunctionRequirement {
   readonly id: string;

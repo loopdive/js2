@@ -2,6 +2,7 @@
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
+import { GLOBAL_OBJECT_ID } from "../../contracts/native-realm-catalog.js";
 import {
   buildBuiltinVectorCall,
   type BuiltinCallArguments,
@@ -129,16 +130,19 @@ const whereObjectIs = (
   { op: "if", blockType: empty, then },
 ];
 /**
- * (#8551) The abort of a write that would replace a built-in the global object holds for a read by a computed name:
- * the front end reads the bare name (`Map`) as the realm's built-in without asking the object.
+ * (#8551) The abort of a write that would replace a built-in the global object holds where the front end reads the bare
+ * name (`Map`) as the realm's without asking the object: (#8679) every one but its `liveNames`.
  */
 const abortOnGlobalNameWrite = (
   d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "unmodelled" | "sameValue" | "text">,
   storage: readonly Instr[],
 ): Instr[] =>
-  d.objects.flatMap(({ global, globalEnumeration, properties }) => {
-    if (!globalEnumeration?.unmodelled) return [];
-    const names = properties.flatMap(({ key, writable }) => (writable && typeof key === "string" ? [d.text(key)] : []));
+  d.objects.flatMap(({ id, global, liveNames = [], properties }) => {
+    if (id !== GLOBAL_OBJECT_ID) return [];
+    const names = properties.flatMap(({ key, writable }) =>
+      writable && typeof key === "string" && !liveNames.includes(key) ? [d.text(key)] : [],
+    );
+    if (!names.length) return [];
     const abort: Instr = { op: "if", blockType: empty, then: abortUnmodelledRow(d, storage) };
     return whereObjectIs(d, storage, global, testEachKey(d.sameValue, 1, names, [abort]));
   });

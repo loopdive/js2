@@ -47,7 +47,7 @@ import {
   BUILTIN_RUNG_NAMES,
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
-  HELD_GLOBAL_NAME_IDS,
+  HELD_GLOBAL_NAMES,
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
@@ -237,9 +237,11 @@ interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
-  readonly globalNames?: boolean;
+  readonly globalNames?: "all" | ReadonlySet<string>;
   readonly declaresMember?: (name: ts.Node) => boolean;
 }
+
+const NO_NAMES: ReadonlySet<string> = new Set();
 
 /** (#8139) A `yield*` of a sync generator. */
 function isSyncDelegation(node: ts.Node): boolean {
@@ -291,8 +293,8 @@ const makesArray = (node: ts.Node): boolean =>
  * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates. `lane.declaresMember`:
  * (#8588) whether the checker resolves a member name to a property only the program declares.
- * `lane.globalNames`: (#8551) the program reads the global object by a key it does not spell (`globalThis[name]`), so
- * it reads each built-in a global names as a value.
+ * `lane.globalNames`: the built-ins a read of the global object may answer as a value: (#8551) `"all"` where the program
+ * reads it by a key it does not spell (`globalThis[name]`), (#8679) otherwise those it spells beside the object.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -301,11 +303,12 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { codeStrictness, generatorObjects = false, stringTyped, globalNames = false, declaresMember }: ProgramLane = {},
+  { codeStrictness, generatorObjects = false, stringTyped, globalNames = NO_NAMES, declaresMember }: ProgramLane = {},
 ): ProgramObjects {
+  const readsGlobal = (name: string): boolean => globalNames === "all" || globalNames.has(name);
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
-  let namesSymbol = globalNames;
+  let namesSymbol = readsGlobal("Symbol");
   let iteratorKey = false;
   let delegatesYield = false;
   let derivedClasses = false;
@@ -323,20 +326,20 @@ export function programObjects(
   let namesRegExpStringMethod = false;
   let needsMatchArray = false;
   const realmObjects = new Set<RealmObject>();
-  let parsesJson = globalNames;
-  let reflectLists = globalNames;
-  let listsOwnKeys = globalNames;
-  let readsDescriptors = globalNames;
-  let mathOwnProperties = globalNames;
+  let parsesJson = readsGlobal("JSON");
+  let reflectLists = readsGlobal("Reflect");
+  let listsOwnKeys = readsGlobal("Reflect");
+  let readsDescriptors = readsGlobal("Object") || readsGlobal("Reflect");
+  let mathOwnProperties = readsGlobal("Math");
   let foldsObjectStatic = false;
-  let readsObjectValue = globalNames;
+  let readsObjectValue = readsGlobal("Object");
   let withEnvironment = false;
   const memberNames = new Set<string>();
   let namesArrayIterationKind = false;
-  let namesIterableCollection = globalNames;
+  let namesIterableCollection = COLLECTION_ITERATOR_KINDS.some(readsGlobal);
   let iterates = false;
   let iteratesString = false;
-  let readsString = globalNames;
+  let readsString = readsGlobal("String");
   let namesFromCharCode = false;
   let valueOfPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
@@ -413,10 +416,9 @@ export function programObjects(
     const spreadCall = ts.isCallExpression(node) && node.arguments.some(ts.isSpreadElement);
     if (spreadCall) realmFamilies.add("array");
     iteratorKey ||= spreadCall;
-    reflectLists ||= spreadCall;
     // (#7979) Reflect.apply and Reflect.construct read their argument list through the built-in caller; a Reflect read
     // as a value may reach either.
-    reflectLists ||= mayReadReflect(read, (member) => member === "apply" || member === "construct");
+    reflectLists ||= spreadCall || mayReadReflect(read, (member) => member === "apply" || member === "construct");
     // (#8005) Reflect.ownKeys answers a realm array, (#8547) which holds a built-in's well-known symbols as values.
     listsOwnKeys ||= mayReadReflect(read, (member) => ownKeyListOf("Reflect", member) !== undefined);
     if (read?.object !== undefined) {
@@ -507,7 +509,7 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  if (globalNames) reserveGlobalNames(realmFamilies, wrappers, realmObjects, methodValues);
+  reserveGlobalNames(readsGlobal, realmFamilies, wrappers, realmObjects, methodValues);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
@@ -579,7 +581,7 @@ export function programObjects(
     prototypeMethodNames,
     methodValues,
     globalObject,
-    ...(globalNames ? { globalNames: true as const } : {}),
+    ...(globalNames === "all" ? { globalNames: true as const } : {}),
     realmFamilies,
     mathOwnProperties,
     mutableObjectStatics: readsObjectValue && !foldsObjectStatic,
@@ -593,19 +595,22 @@ export function programObjects(
   };
 }
 
-/** (#8551) What a program holds that may read every built-in the global object names as a value. */
+/** (#8551) What a program holds that may read each built-in `readsGlobal` answers for from the global object. */
 function reserveGlobalNames(
+  readsGlobal: (name: string) => boolean,
   realmFamilies: Set<RealmFamily>,
   wrappers: Set<NativeWrapperConstructor>,
   realmObjects: Set<RealmObject>,
   methodValues: Set<string>,
 ): void {
-  for (const id of HELD_GLOBAL_NAME_IDS) {
+  for (const [name, id] of HELD_GLOBAL_NAMES) {
+    if (!readsGlobal(name)) continue;
     const family = realmConstructorById(id)?.family;
     if (family) realmFamilies.add(family);
   }
-  for (const object of REALM_OBJECT_ROWS) realmObjects.add(object);
+  for (const object of REALM_OBJECT_ROWS) if (readsGlobal(object.name)) realmObjects.add(object);
   for (const wrapper of Object.values(WRAPPER_OF_PRIMITIVE)) {
+    if (!readsGlobal(wrapper)) continue;
     wrappers.add(wrapper);
     methodValues.add(wrapper);
   }

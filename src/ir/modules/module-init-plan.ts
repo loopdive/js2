@@ -20,6 +20,7 @@ import { isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./
 import { liveFunctionDeclaration, sharesFunctionBinding } from "./script-function-bindings.js";
 import type { ScriptVarModel } from "../../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
+import type { GlobalNamesByKey } from "../realm/builtin-global-binding.js";
 
 import type {
   IrModuleInitTarget,
@@ -93,6 +94,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly declaredProperties?: readonly string[];
   /** (#8143) Code may read a key of the global object that its storage lacks (`IrModuleInitPlan`). */
   readonly readsUnstoredKeys?: boolean;
+  /** (#8679) The built-ins the program's global object stores (`IrModuleInitPlan.globalNames`). */
+  readonly globalNames?: GlobalNamesByKey;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
 }
@@ -554,6 +557,14 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     ...(input.createdProperties?.length ? { createdProperties: Object.freeze([...input.createdProperties]) } : {}),
     ...(input.declaredProperties?.length ? { declaredProperties: Object.freeze([...input.declaredProperties]) } : {}),
     ...(input.readsUnstoredKeys && input.declaredProperties?.length ? { readsUnstoredKeys: true as const } : {}),
+    ...(input.globalNames?.stored.size
+      ? {
+          globalNames: Object.freeze({
+            stored: Object.freeze([...input.globalNames.stored]),
+            live: Object.freeze([...input.globalNames.live]),
+          }),
+        }
+      : {}),
   });
   verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
   return plan;

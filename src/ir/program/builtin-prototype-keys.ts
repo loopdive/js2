@@ -577,13 +577,14 @@ const STANDALONE_GLOBAL_NAMES = [
 ].filter((name) => !isUnheldGlobalName(name));
 
 /**
- * (#8551) The built-ins a read of the global object by a computed name holds. Not a plain object whose members the
+ * (#8551) The built-ins a read of the global object by a computed name holds, by name. Not a plain object whose members the
  * realm holds only where the source names one (`console`).
  */
-export const HELD_GLOBAL_NAME_IDS: readonly string[] = [
-  ...REALM_CONSTRUCTORS.values(),
-  ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined),
-].map(({ id }) => id);
+export const HELD_GLOBAL_NAMES: ReadonlyMap<string, string> = new Map(
+  [...REALM_CONSTRUCTORS.values(), ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined)].map(
+    ({ name, id }) => [name, id],
+  ),
+);
 
 /** (#8551) The global names {@link STANDALONE_GLOBAL_NAMES} leaves out: a later edition's, a host's. */
 const UNMODELLED_GLOBAL_NAMES = [
