@@ -64,7 +64,7 @@ import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { PreparedIrProgramFailure } from "../program/prepared-contracts.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import { postStartupCallableUnits } from "./program-startup-proof.js";
-import { prepareSourceDirectCalls } from "./program-source-direct-calls.js";
+import { prepareSourceDirectCalls, receiverlessFunctions } from "./program-source-direct-calls.js";
 import { prepareSourceFunctionSignatures } from "./program-source-signatures.js";
 import {
   declarationValues,
@@ -1317,11 +1317,41 @@ function sourceInventoryOptions(
   };
 }
 
-/** (#8855) `uninitialized`: the sources without top-level code whose initializer the facts found to have no work. */
+/** The units the program's entry exports, by a re-export's target or by a binding of its own. */
+function entryExportedUnits(
+  { terminalUnits }: IrUnitInventory,
+  callables: readonly IrProgramCallableBindingRecord[],
+  { sourceId, exports }: IrModuleInitPlan,
+): ReadonlySet<IrUnitId> {
+  const bindings = new Set(exports.flatMap(({ targetBindingId }) => targetBindingId ?? []));
+  return new Set([
+    ...callables.flatMap((record) =>
+      record.sourceId === sourceId && record.kind === "export-alias" ? record.targetUnitId : [],
+    ),
+    ...terminalUnits.flatMap(({ id }) => (bindings.has(irUnitCallableBindingId(id)) ? id : [])),
+  ]);
+}
+
+/** (#8855) Prepares the program again without the initializers its facts found to have no work. */
 export function prepareIrProgramSources(
   input: IrProgramSourceInput,
-  uninitialized: ReadonlySet<ts.SourceFile> = new Set(),
 ): IrProgramSourcePreparation | PreparedIrProgramFailure {
+  const uninitialized = new Set<ts.SourceFile>();
+  for (;;) {
+    const result = prepareInitializedSources(input, uninitialized);
+    if (result.kind !== "idle-initializers") return result;
+    for (const source of result.sources) uninitialized.add(source);
+  }
+}
+
+/** The program with an initializer in each source without top-level code but the `uninitialized`, or those idle there. */
+function prepareInitializedSources(
+  input: IrProgramSourceInput,
+  uninitialized: ReadonlySet<ts.SourceFile>,
+):
+  | IrProgramSourcePreparation
+  | PreparedIrProgramFailure
+  | { readonly kind: "idle-initializers"; readonly sources: readonly ts.SourceFile[] } {
   const sourceMapRequest = selectSourceMapCapture(input);
   const nativeDelay = selectNativePromiseDelaySourceProjection(input);
   const nativeAsyncFamily = selectNativeAsyncFamilyProjection(input);
@@ -1388,7 +1418,7 @@ export function prepareIrProgramSources(
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
     const prologues = sourcesWithPrologue(dynamicContracts, startupSources, input.entrySource);
     const idle = [...inventoryOptions.initializedWithoutCode].filter((source) => !prologues.has(source));
-    if (idle.length > 0) return prepareIrProgramSources(input, new Set([...uninitialized, ...idle]));
+    if (idle.length > 0) return { kind: "idle-initializers", sources: idle };
     const moduleInitStatements = preparedModuleInitPopulations(identity, dynamicContracts.declarationValues);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
     const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts, sourceFiles, input.checker);
@@ -1411,6 +1441,15 @@ export function prepareIrProgramSources(
     const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions } = dynamicContracts;
     const propertyBackedDeclaration = (node: ts.Node) =>
       code.publishingEvalSources.has(node.getSourceFile()) || dynamicContracts.declaresGlobalProperty(node);
+    const undefinedStores = prepareSourceGlobals(
+      sourceFiles,
+      identity,
+      moduleResolver,
+      globalById,
+      globalByDeclaration,
+      diagnostic,
+      propertyBackedDeclaration,
+    );
     for (const sourceFile of sourceFiles) {
       diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFile);
       startup.push(
@@ -1428,6 +1467,7 @@ export function prepareIrProgramSources(
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
           repeatsGlobal: dynamicContracts.repeatsGlobal,
+          storesUndefined: undefinedStores.has(sourceFile),
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           prologue: prologues.has(sourceFile),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
@@ -1439,23 +1479,11 @@ export function prepareIrProgramSources(
         ? undefined
         : createSourceMapProjector(inventory, sourceMapCatalog, sourceMapStartupOccurrences(identity, startup));
     const sourceMapSources =
-      sourceMapProjector === undefined
-        ? undefined
-        : new Map(sourceMapProjector.sourceMap.sources.map((row) => [row.sourceId, row]));
+      sourceMapProjector && new Map(sourceMapProjector.sourceMap.sources.map((row) => [row.sourceId, row]));
     diagnostic.active = undefined;
     const postStartupUnits = postStartupCallableUnits(input.checker, identity, moduleInitStatements, startup);
-    const exportedBindings = new Set(
-      startup
-        .find((plan) => plan.sourceId === entryId)!
-        .exports.flatMap((entry) => (entry.targetBindingId ? [entry.targetBindingId] : [])),
-    );
-    const exportedUnits = new Set(
-      callGraph.records
-        .filter((record) => record.sourceId === entryId && record.kind === "export-alias")
-        .map((record) => record.targetUnitId),
-    );
-    for (const unit of inventory.terminalUnits)
-      if (exportedBindings.has(irUnitCallableBindingId(unit.id))) exportedUnits.add(unit.id);
+    const entryPlan = startup.find((plan) => plan.sourceId === entryId)!;
+    const exportedUnits = entryExportedUnits(inventory, callGraph.records, entryPlan);
     if (nativeDelay)
       prepareNativePromiseDelaySourcePlans(input.checker, sourceFiles, inventory, identity, delayPlans, diagnostic);
     const nativeFamily = nativeAsyncFamily
@@ -1472,15 +1500,6 @@ export function prepareIrProgramSources(
       bodyResults,
       dynamicContracts,
       diagnostic,
-    );
-    prepareSourceGlobals(
-      sourceFiles,
-      identity,
-      moduleResolver,
-      globalById,
-      globalByDeclaration,
-      diagnostic,
-      propertyBackedDeclaration,
     );
     const values = declarationValues(
       input.checker,
@@ -1541,6 +1560,7 @@ export function prepareIrProgramSources(
       functionValues,
       blockFunctionHomes,
       directCalls,
+      receiverless: receiverlessFunctions(identity, directCalls, dynamicContracts),
       nativeFamily,
       nativeStringValues,
       nativeStringOutput,

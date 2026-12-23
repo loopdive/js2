@@ -102,17 +102,19 @@ export interface IrModuleInitPlan {
    */
   readonly readsUnstoredGlobalKey?: true;
   /**
-   * (#8855) The initializer runs for its prologue alone, which no statement of the source asks for: it makes the
-   * source's function objects or installs the realm's built-in caller (`startup-prologues.ts`).
+   * (#8855) The initializer has a prologue, which no statement of the source asks for: it makes the source's function
+   * objects or installs the realm's built-in caller (`startup-prologues.ts`).
    */
   readonly prologue?: true;
+  /** (#8862) The source owns a global of the dynamic value, into which its init stores `undefined` first. */
+  readonly storesUndefined?: true;
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey", "prologue"].filter((field) =>
-    Object.hasOwn(plan, field),
+  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey", "storesUndefined", "prologue"].filter(
+    (field) => Object.hasOwn(plan, field),
   ),
 ];
 
@@ -150,14 +152,29 @@ export function runsAtStartup(plan: IrModuleInitPlan): boolean {
   return plan.executable && plan.invocation.kind !== "called";
 }
 
-/** GlobalDeclarationInstantiation can throw even when there are no initializers. */
+/**
+ * (#8016) The host calls start-up as an export and nothing of ours stands between, so the module must keep "start-up
+ * once, then exports" itself. WASI start-up is such an export whatever the deferral.
+ */
+export function moduleEnforcesStartup(policy: IrModuleInitInvocationPolicy): boolean {
+  return policy.target !== "host" && (policy.kind === "deferred-export" || policy.kind === "wasi-start-export");
+}
+
+/**
+ * GlobalDeclarationInstantiation can throw even when there are no initializers, and (#8862) a dynamic binding without
+ * one is `undefined` only once the init has stored that.
+ */
 export function hasStartupWork(
-  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict" | "prologue">,
+  plan: Pick<
+    IrModuleInitPlan,
+    "evaluations" | "liveSeeds" | "restrictedGlobalConflict" | "storesUndefined" | "prologue"
+  >,
 ): boolean {
   return (
     plan.evaluations.length > 0 ||
     plan.liveSeeds.length > 0 ||
     plan.restrictedGlobalConflict === true ||
+    plan.storesUndefined === true ||
     plan.prologue === true
   );
 }

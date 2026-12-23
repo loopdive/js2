@@ -11,11 +11,15 @@ import { preparedOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
-async function compiled(files: Readonly<Record<string, string>>) {
+async function compileFiles(files: Readonly<Record<string, string>>): Promise<CompileResult> {
   const typed = typedEntryProgram(files["m.js"]!, [{ name: "run", arity: 0 }], "m.js");
   const options = { ...preparedOptions(), fileName: typed.entry, skipSemanticDiagnostics: true };
-  return complete(await compileMulti({ ...files, ...typed.files }, typed.entry, options));
+  const result = await compileMulti({ ...files, ...typed.files }, typed.entry, options);
+  expect(result.errors.filter(({ severity }) => severity !== "warning").map(({ message }) => message)).toEqual([]);
+  return result;
 }
+
+const compiled = async (files: Readonly<Record<string, string>>) => complete(await compileFiles(files));
 
 function complete(result: CompileResult): CompileResult {
   expect(result.errors.filter(({ severity }) => severity !== "warning").map(({ message }) => message)).toEqual([]);
@@ -141,6 +145,51 @@ it("a class whose module loses its initializer is still asked for its refusals",
   const options = { ...preparedOptions(), fileName: "m.ts", skipSemanticDiagnostics: true };
   const { errors } = await compile(source, options);
   expect(errors.map(({ message }) => message).join()).toMatch(/class C is read /);
+});
+
+// (#8855) With the caller functions are values, so a plain call would have to install the receiver, which it does not.
+const CALLER = "export function each(s) { return s.map(Math.abs); }";
+
+it.each<[string, Readonly<Record<string, string>>, string]>([
+  [
+    "that reads `this`",
+    {
+      "m.js": `function k() { return this; } export function a() { return k(); } ${CALLER} export function run() { return 2; }`,
+    },
+    "k",
+  ],
+  [
+    "that holds an eval",
+    {
+      "m.js": `function k() { return eval('1+2'); } export function a() { return k(); } ${CALLER} export function run() { return 2; }`,
+    },
+    "k",
+  ],
+  [
+    "of another module, beside top-level code",
+    {
+      "k.js": "export function k() { return this; }",
+      "m.js": `import { k } from './k.js'; var q = [2]; export function a() { return k(); } ${CALLER} export function run() { return q[0]; }`,
+    },
+    "k",
+  ],
+])(
+  "a function %s, called by name, is an abort body in a program that runs",
+  async (_label, files, name) => {
+    const result = await compileFiles(files);
+    expect(requiredPreparedAbortBodies(result)?.map((row) => [row.name, row.detail])).toEqual([
+      [name, `a direct call of ${name} installs no receiver for its 'this'`],
+    ]);
+    expect(answerOf(result)).toBe(2);
+  },
+  SLOW,
+);
+
+it("the call of such a function aborts", async () => {
+  const result = await compileFiles({
+    "m.js": `function k() { return (() => this)(); } ${CALLER} export function run() { return k() === undefined ? 1 : 2; }`,
+  });
+  expect(() => answerOf(result)).toThrow(WebAssembly.RuntimeError);
 });
 
 it("a program that needs neither has no initializer", async () => {

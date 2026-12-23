@@ -168,11 +168,26 @@ export function prepareSourceDirectCalls(
       target.binding.kind === "unit" ? identity.declarationByUnitId.get(target.binding.unitId) : undefined;
     if (!declaration || !ts.isFunctionDeclaration(declaration)) continue;
     diagnostic.active = ownerUnitId;
-    if (codeStrictness(declaration).ambientThisStrict !== undefined)
-      unsupported(`a direct call of ${target.name} installs no receiver for its 'this'`);
     // (#8093) `ns.f()` binds `this` to the namespace object (§13.3.6.1 EvaluateCall), which a direct call has not.
     if (ts.isPropertyAccessExpression(call.expression) && functionLikeReferencesOwnThis(declaration))
       unsupported(`a namespace member call of ${target.name} passes no namespace object as its 'this'`);
   }
   return directCalls;
+}
+
+/**
+ * (#8855) The functions that a direct call reaches and that bind their own `this`: the call installs no receiver, so
+ * their bodies are not lowered. No other call reaches one (`requiresBindingCall`).
+ */
+export function receiverlessFunctions(
+  identity: ReturnType<typeof buildIrPlanningIdentityContext>,
+  directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>,
+  { codeStrictness }: Pick<ProgramDynamicContracts, "codeStrictness">,
+): ReadonlySet<ts.Node> {
+  const targets = [...directCalls.values()].flatMap(({ target: { binding } }) =>
+    binding.kind === "unit" ? (identity.declarationByUnitId.get(binding.unitId) ?? []) : [],
+  );
+  return new Set(
+    targets.filter((node) => ts.isFunctionDeclaration(node) && codeStrictness(node).ambientThisStrict !== undefined),
+  );
 }

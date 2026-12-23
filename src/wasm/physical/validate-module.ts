@@ -37,7 +37,7 @@ function checkIndex(index: number, count: number, kind: string): void {
   if (!Number.isInteger(index) || index < 0 || index >= count) fail(`unresolved ${kind} index ${index}`);
 }
 
-function importCount(module: PhysicalModuleStorage<unknown>, kind: ImportDesc["kind"]): number {
+export function importCount(module: PhysicalModuleStorage<unknown>, kind: ImportDesc["kind"]): number {
   return module.imports.filter((record) => record.desc.kind === kind).length;
 }
 
