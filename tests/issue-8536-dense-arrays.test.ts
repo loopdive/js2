@@ -73,14 +73,14 @@ class Marked extends Base { #x = 1; #y = "y"; static read(o) { return o.#x + o.#
 const a = [1, 2, 3], plain = [4];
 new Marked(a);
 a.push(4); Marked.add(a); a[4] = 5;
-console.log(a.length, a.pop(), a.shift(), a.join(), Marked.read(a), Marked.has(a), Marked.has(plain));
+print(a.length, a.pop(), a.shift(), a.join(), Marked.read(a), Marked.has(a), Marked.has(plain));
 a[9] = 9; delete a[0]; Marked.add(a);
-console.log(a.length, 0 in a, a[1], a[9], Marked.read(a), Object.keys(a).join());
+print(a.length, 0 in a, a[1], a[9], Marked.read(a), Object.keys(a).join());
 const many = [];
 for (let i = 0; i < 40; i++) many.push(new Marked([i]));
 let sum = 0;
 for (const each of many) { Marked.add(each); each.push(1); sum += each[0] + each.length; }
-console.log(sum, Marked.read(many[39]), plain.concat(many[3]).join());`,
+print(sum, Marked.read(many[39]), plain.concat(many[3]).join());`,
       BACKENDS,
     ),
   COMPILE_LIMIT,
