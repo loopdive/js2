@@ -16,7 +16,7 @@ import {
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
-import type { SharedFunction } from "./to-primitive-variants.js";
+import type { SharedFunction, ToPrimitiveHint } from "./to-primitive-variants.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
@@ -354,7 +354,7 @@ export type RealmConstructionBuilders = ChainBuilders & {
   readonly primitivesOf: (
     instr: IrInstr,
     values: readonly IrValueId[],
-    hint?: "number" | "default",
+    hint?: ToPrimitiveHint,
   ) => { readonly instrs: IrInstr[]; readonly values: readonly IrValueId[] };
 };
 

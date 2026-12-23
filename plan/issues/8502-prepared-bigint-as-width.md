@@ -57,15 +57,36 @@ Prepared path (`TEST262_COMPILER_PATH=ir`), target standalone, both lists before
 | the 336 test262 files that use a BigInt | 145 pass | 163 pass, none lost |
 | 640 control files | 402 pass, 238 skipped | the same |
 
-16 of the 18 `asIntN` / `asUintN` files pass, and `BigInt/constructor-coercion.js` and
-`BigInt/call-value-of-when-to-string-present.js` through `BigInt(v)` of an object.
+Review of 2026-12-23, over all 28 files of the two functions (the list above holds 18 of them): 22 pass, before none.
+The six open ones are the `wrapped-values`, `tobigint-errors` and `bits-toindex-errors` files, two each. Eight more
+files pass through `BigInt(v)`.
+
+### Size (standalone, bytes, 2026-12-23, against #8377 at c56f30f538)
+
+| program | before | after |
+|---|---|---|
+| `console.log(BigInt("5"))` | 55,798 | 57,796 |
+| `console.log(1n)` | 50,176 | 49,976 |
+| a BigInt literal beside an own property named `asIntN` | 52,749 | 53,133 |
+
+`BigInt(v)` holds the conversion of an object, which costs the 2 kB. The third program held both functions until the
+review (63,796 bytes): their rungs now follow the source's read of `BigInt`, the only way to reach them.
+
+### Review of 2026-12-23
+
+- A program that names a `Symbol` of its own refuses ToPrimitive (#8037), and with it every program that also named
+  `BigInt`. `bigintOf` now converts its primitives as before, and an object stops at the named abort. The two statics
+  follow JSON.stringify's rule: no rung in such a program.
+- `BigInt(f)` of a function took ToNumber's NaN for its text and threw a RangeError or TypeError. It now asks with the
+  hint `order`, which reads the text itself: a built-in's is the SyntaxError, that of a function of the program, which
+  the closure does not carry, the named abort.
 
 ## Not done
 
 - `BigInt.asIntN(1n, v)`: ToNumber of a BigInt is a named run-time abort until #8378 makes it the TypeError.
-- `BigInt.asUintN(bits, v)` of a negative `v` and a width past 2^24 throws V8's RangeError; V8 computes widths up to
-  2^30. The limit is the left shift's (#8377).
-- `BigInt({ valueOf: function () { … } })` with the literal written in the call stays a named run-time abort of the
-  front end (the literal takes the library signature's type); through a variable it converts.
+- `BigInt.asUintN(bits, v)` of a negative `v` and a width past 2^24 throws V8's RangeError; V8 computes widths up
+  to 2^30. The limit is the left shift's (#8377, #8742).
+- `BigInt(f)` of a function of the program without its own conversion: the named abort, in node a SyntaxError.
+- The two statics in a program that names a `Symbol` of its own: a named abort.
 - `BigInt[k]` with a computed key aborts at run time, as `Symbol[k]` and `Math[k]` do.
 - `bigint-tobigint-wrapped-values.js` (two files) needs BigInt objects: #8451.
