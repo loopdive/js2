@@ -989,10 +989,10 @@ export interface CompileOptions {
    * A standalone module of the Prepared whole-program path keeps it itself: an
    * export called before `__module_init` has finished traps; a second
    * `__module_init` returns without running top-level code again; after one
-   * that threw or trapped, every program export and every further
-   * `__module_init` trap. The runtime's own exports (`__stdout_*` and the
-   * like) stay callable. The JS-host lane and the legacy path do not enforce
-   * it: there a second call runs top-level code again.
+   * that threw or trapped, every exported function of the program and every
+   * further `__module_init` trap. Exported variables stay readable, the
+   * runtime's own exports (`__stdout_*`) callable. The Linear backend and the
+   * legacy path do not enforce it: a second call runs top-level code again.
    */
   deferTopLevelInit?: boolean;
   /**
