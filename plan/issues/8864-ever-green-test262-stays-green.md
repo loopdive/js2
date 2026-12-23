@@ -35,13 +35,13 @@ and of queue run 51389404428. The same estimate gives 644 runner-minutes for the
 | Scope | Runner-minutes of tests | With shard setup |
 |---|---|---|
 | ES5 (the queue before) | 95 (measured) | 2.1 runner-hours, 40 shards (measured) |
-| ES5 and ES2015 (the queue now) | about 255 | about 5 runner-hours, 60 shards |
+| ES5 and ES2015 (the queue now) | about 255 | about 5 runner-hours, 48 shards |
 | every other ever-green test (after the merge) | about 105 | about 1.9 runner-hours, 12 shards |
 
 Decision (project lead, 2026-12-23 17:36 UTC), from three options with these costs: the queue gates everything through
 ES2015, the rest runs on main after the merge.
 
-- `scripts/test262-current-edition.json`: `gatedThrough: ES2015`, 60 shards. `edition` stays ES5, the row the site
+- `scripts/test262-current-edition.json`: `gatedThrough: ES2015`, 48 shards. `edition` stays ES5, the row the site
   shows fresh; the queue's artifact names that edition's files in `edition-paths.txt`.
 - `scripts/test262-edition-scope.ts`: a scope is a predicate over file and edition; `gated` and `protected` split the
   corpus without a gap. The comparison, the timeout watch and the single-worker re-check are reused, and the
