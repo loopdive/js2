@@ -25,9 +25,11 @@ import {
   type RealmConstruction,
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import {
+  MEMBER_ACCESS_ARM,
   holdsFamily,
   holdsIteratorPrototype,
   isSymbolKind,
@@ -68,7 +70,7 @@ export const wellKnownSymbol = (
  * `absentKinds`: the values that leave the operation on its ordinary path.
  */
 export const readSymbolProperty = (
-  b: Pick<ChainBuilders, "anyKind">,
+  b: Pick<ChainBuilders, "anyKind" | "kinds">,
   instr: IrInstr,
   object: IrValueId,
   key: IrValueId,
@@ -76,7 +78,7 @@ export const readSymbolProperty = (
   value: IrValueId,
   absent: IrValueId,
 ): IrInstr[] => [
-  realmCall("js.object.get", [object, key, object], value),
+  objectOperation(b, "get", [object, key, object], value),
   ...b.anyKind(instr, absentKinds, value, absent),
 ];
 
@@ -85,7 +87,7 @@ export const readSymbolProperty = (
  * `undefined` or `null`, which leave the operation on its ordinary path.
  */
 export function getMethod(
-  b: Pick<ChainBuilders, "anyKind" | "fresh" | "selectorCall">,
+  b: Pick<ChainBuilders, "anyKind" | "fresh" | "kinds" | "selectorCall">,
   instr: IrInstr,
   object: IrValueId,
   name: WellKnownSymbolName,
@@ -425,15 +427,26 @@ export function symbolMethodAnswer(
 export const readsSpecies = (b: Pick<ObjectStaticBuilders, "admitted" | "program">): boolean =>
   b.admitted.includes("symbol") || b.program.objects.derivedClasses === true;
 
-/** Get(`ctor`, @@species): `absent` where it is `undefined` or `null`, else `present` of it. */
+/**
+ * Get(`ctor`, @@species): `absent` where it is `undefined` or `null`, else `present` of it. (#8541) A Proxy as the
+ * species is the run-time abort: IsConstructor of the callers' constructions takes none.
+ */
 export const readSpecies =
   (b: ChainBuilders, instr: IrInstr, ctor: IrValueId, absent: Arm, present: (species: IrValueId) => Arm): Arm =>
   (r) => {
-    const [key, species, none] = [b.fresh(), b.fresh(), b.fresh()];
+    const [key, species] = [b.fresh(), b.fresh()];
     return [
       ...wellKnownSymbol(b, "species", key),
-      ...readSymbolProperty(b, instr, ctor, key, ["undefined", "null"], species, none),
-      b.branch(none, absent, present(species), r, CARRIER),
+      objectOperation(b, "get", [ctor, key, ctor], species),
+      ...b.splitKinds(
+        instr,
+        species,
+        (kind) => MEMBER_ACCESS_ARM[kind] === "type-error",
+        absent,
+        () => present(species),
+        r,
+        CARRIER,
+      ),
     ];
   };
 

@@ -472,7 +472,7 @@ function instanceofOperator(
   const byMethod: Arm = (r) => {
     const [method, absent] = [b.fresh(), b.fresh()];
     const absentNotCallable: Arm = (s) => [b.branch(absent, notCallable, notInstance, s, BOOLEAN)];
-    const ordinary = ordinaryHasInstanceTest(b, instr, method, absent);
+    const ordinary = ordinaryHasInstanceTest(b, instr, target, method, absent);
     return [
       ...getMethod(b, instr, target, "hasInstance", method, absent),
       ...ordinary.instrs,
@@ -502,16 +502,19 @@ function instanceofOperator(
 
 /**
  * Whether InstanceofOperator takes OrdinaryHasInstance: `method` is `absent` or the realm's own. (#8589) The realm holds
- * its own where the source reads `Symbol.hasInstance`; elsewhere only a complete Function.prototype row (an own-key
- * list's) does, and a call of it is the run-time abort of a built-in the realm cannot call.
+ * its own where the source reads `Symbol.hasInstance`, and (#8541) may hold it where `target` may be a proxy, whose
+ * shared [[Get]] reads any key; elsewhere only a complete Function.prototype row (an own-key list's) does, and a call of
+ * it is the run-time abort of a built-in the realm cannot call.
  */
 function ordinaryHasInstanceTest(
   b: Builders,
   instr: IrInstr,
+  target: IrValueId,
   method: IrValueId,
   absent: IrValueId,
 ): { readonly instrs: readonly IrInstr[]; readonly cond: IrValueId } {
-  if (!readsSymbolKey(b.program.objects, "hasInstance")) return { instrs: [], cond: absent };
+  if (!readsSymbolKey(b.program.objects, "hasInstance") && !b.kinds.kindsOf(target).includes("proxy"))
+    return { instrs: [], cond: absent };
   const realms = identityTest(b, instr, HAS_INSTANCE_ID, method, notInstance);
   const cond = b.fresh();
   return {

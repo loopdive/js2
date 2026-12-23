@@ -36,6 +36,20 @@ out += h.call(F, 2);`,
   );
 
   it(
+    "(#8541) instanceof beside a proxy and an own-key list takes the realm's own @@hasInstance, which no read names",
+    () =>
+      agreesWithNode(
+        `var out = "" + Object.keys({ a: 1 }).length;
+var proxy = new Proxy({ cause: "p" }, {});
+out += proxy.cause;
+try { throw new EvalError("b"); } catch (x) { out += x.message + (x instanceof EvalError) + (x instanceof TypeError); }`,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it(
     "instanceof calls a program's @@hasInstance and keeps the realm's own as OrdinaryHasInstance",
     () =>
       agreesWithNode(

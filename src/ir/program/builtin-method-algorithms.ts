@@ -29,6 +29,7 @@ import {
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { functionChainAnswer, ordinaryHasInstance } from "./dynamic-function-operations.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
@@ -278,7 +279,7 @@ export function objectToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall,
   return [
     ...arrayLikeObject(b, instr, receiver, kinds, "Object.prototype.toLocaleString receiver", undefined, object),
     ...key.instrs,
-    realmCall("js.object.get", [object, key.key, receiver], method),
+    objectOperation(b, "get", [object, key.key, receiver], method),
     ...invoke(result),
   ];
 }
@@ -291,7 +292,10 @@ const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKin
 export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Arm =>
   brandOfKind(b, value, kind, REALM_BRAND.array);
 
-/** The boxed Boolean of whether the call's first argument is an object with one of the realm's brands `brands`. */
+/**
+ * The boxed Boolean of whether the call's first argument is an object with one of the realm's brands `brands`. (#8541)
+ * A proxy has none: it lacks its target's internal slots.
+ */
 const argumentBranded =
   (brands: RealmBrand) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
@@ -299,11 +303,8 @@ const argumentBranded =
     if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
       boxedBoolean(b, call.instr, brandOfKind(b, argument, kind, brands), r);
-    return b.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
+    return b.answeringProxies.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
   };
-
-/** (#7352) §23.1.2.2 IsArray of the call's first argument: the realm's array brand of an object, else `false`. */
-export const isArray = argumentBranded(REALM_BRAND.array);
 
 /** (#8353) §20.5.2.1 Error.isError: whether the call's first argument has an [[ErrorData]]. */
 export const isError = argumentBranded(REALM_BRAND.error);

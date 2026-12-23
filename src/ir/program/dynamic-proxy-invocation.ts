@@ -88,7 +88,7 @@ export function proxyInvoke(
         newTarget,
         (p) => (r) => {
           const name = namedKey(b, "prototype");
-          return [...name.instrs, ...proxyGet(b, instr, p, name.key, p, r)];
+          return [...name.instrs, ...proxyGet(b, instr, p, name.key, p)(r)];
         },
         (fn) => (r) => getPrototype(b.functionOperations, fn, r),
         CARRIER,
