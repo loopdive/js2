@@ -49,6 +49,7 @@ import {
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { programObjects } from "../objects/source-plain-objects.js";
+import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { realmObjectOf } from "../program/builtin-prototype-keys.js";
@@ -83,7 +84,7 @@ import {
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
-import { isNonReferenceName, stripParens } from "../../shared/binding-writes.js";
+import { isNonReferenceName, storesRightOperand, stripParens } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
@@ -162,16 +163,26 @@ function annotatedAny(checker: ts.TypeChecker, annotation: ts.TypeNode | undefin
   return annotation !== undefined && checker.getTypeFromTypeNode(annotation) === checker.getAnyType();
 }
 
+/** (#8668) Whether `type` is a union no scalar holds (`number | "a"`, `4 | undefined`). */
+const mixesKinds = (type: ts.Type): boolean =>
+  type.isUnion() &&
+  ![ts.TypeFlags.NumberLike, ts.TypeFlags.BooleanLike, ts.TypeFlags.StringLike].some((kind) =>
+    type.types.every((part) => (part.flags & kind) !== 0),
+  );
+
 /**
- * A value an unannotated body returns that the checker cannot vouch for: the checker says `any`, the body can
- * also run off its end, which returns `undefined`, or (#7354 H) a returned value may be the dynamic value
- * whatever the checker infers for it. (#7667) A JSDoc `@returns` is not parsed on this lane, so the result is typed
- * from the body.
+ * A value an unannotated body returns that the checker's `result` cannot vouch for: the checker says `any` or
+ * (#8668) values of several kinds, the body can also run off its end, which returns `undefined`, or (#7354 H) a
+ * returned value may be the dynamic value whatever the checker infers for it. (#7667) A JSDoc `@returns` is not
+ * parsed on this lane, so the result is typed from the body.
  */
-function uncheckedResult(body: ts.Block, checkerSaysAny: boolean, carries: Carries): boolean {
+function uncheckedResult(checker: ts.TypeChecker, body: ts.Block, result: ts.Type, carries: Carries): boolean {
   return (
     irFunctionBodyReturnsValue(body) &&
-    (checkerSaysAny || !functionBodyAlwaysTerminates(body) || someReturnedValue(body, carries))
+    (result === checker.getAnyType() ||
+      mixesKinds(result) ||
+      !functionBodyAlwaysTerminates(body) ||
+      someReturnedValue(body, carries))
   );
 }
 
@@ -246,12 +257,12 @@ function sourceDynamicResult(
   if (!nativeContractLane(policy, declaration)) return undefined;
   const signature = checker.getSignatureFromDeclaration(declaration);
   if (!signature) return undefined;
-  const resultIsAny = checker.getReturnTypeOfSignature(signature) === checker.getAnyType();
+  const result = checker.getReturnTypeOfSignature(signature);
   // The producer refuses a declaration without a body before it asks for a contract.
   const annotation = syntacticAnnotation(declaration);
   const dynamic = annotation
-    ? annotatedAny(checker, annotation) && resultIsAny
-    : uncheckedResult(declaration.body!, resultIsAny, carries);
+    ? annotatedAny(checker, annotation) && result === checker.getAnyType()
+    : uncheckedResult(checker, declaration.body!, result, carries);
   return dynamic ? { kind: "dynamic" } : undefined;
 }
 
@@ -287,9 +298,8 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
     !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
     expression.type === undefined &&
     (expression.asteriskToken === undefined ||
-      !ts.isFunctionDeclaration(expression) ||
-      isFunctionLocalDeclaration(expression)) &&
-    !hasModifier(expression, ts.SyntaxKind.AsyncKeyword) &&
+      ((!ts.isFunctionDeclaration(expression) || isFunctionLocalDeclaration(expression)) &&
+        !hasModifier(expression, ts.SyntaxKind.AsyncKeyword))) &&
     expression.parameters.every((parameter) => parameter.type === undefined && parameter.questionToken === undefined)
   );
 }
@@ -300,9 +310,9 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
  * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). (#8383) A rest
- * parameter has a slot of its own and ends `length` too (`takeEntry`). An async literal and a top-level generator
- * declaration, a unit of its own, have no such contract; (#8123) a sync generator expression, (#8124) generator method
- * and (#8491) nested generator declaration have it (`generator-closures.ts`).
+ * parameter has a slot of its own and ends `length` too (`takeEntry`). An async generator and a top-level generator
+ * declaration, a unit of its own, have no such contract; (#8123) a sync generator expression, (#8124) a generator
+ * method, (#8491) a nested generator declaration and (#8333) an async function have it (`generator-closures.ts`).
  * (#7354 O2) Object methods and accessors use the realm's receiver-aware dispatcher. They and function expressions in
  * descriptor literals follow the lane of their enclosing declaration. In an exported function they keep the checker's
  * signature ({@link ownedByDescriptorLiteral}).
@@ -579,7 +589,6 @@ export function programDynamicContracts(
         checker,
         startupSources,
         sourceFiles,
-        input.inventoryOptions?.resolvedDependencies,
         moduleExports,
         (fn) =>
           identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
@@ -688,10 +697,11 @@ export function programDynamicContracts(
     : { ...source, functions };
   const provenance = sourceDynamicProvenance(
     input,
+    sourceFiles,
     startupSources,
-    globals.isPristineGlobal,
+    globals,
     nativeDynamicLane(policy),
-    input.inventoryOptions?.resolvedDependencies,
+    moduleExports,
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
@@ -797,7 +807,7 @@ export function programDynamicContracts(
         policy,
         roots,
         functions,
-        provenance.carries,
+        provenance,
         sourceFiles,
         globals,
         allocations,
@@ -979,7 +989,7 @@ function refuseImplicitDynamicFlows(
   checker: ts.TypeChecker,
   policy: LanePolicy,
   roots: readonly ts.Node[],
-  carries: Carries,
+  { carries, preparedOrdinaryPropertyRead }: SourceDynamicProvenance,
   aborted: RefusalOwners["aborted"],
   globals: RealmGlobals,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
@@ -997,7 +1007,9 @@ function refuseImplicitDynamicFlows(
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
       realmBuiltinOperand(e, globals) ||
       ts.isSpreadAssignment(parent) ||
-      isAssignmentPatternPart(e);
+      isAssignmentPatternPart(e) ||
+      // (#8668) The plan of the read types the function a getter returns.
+      (ts.isPropertyAccessExpression(e) && preparedOrdinaryPropertyRead(e)?.resultType.kind === "callable");
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
       if (
@@ -1091,9 +1103,9 @@ function destructuredValue(value: ts.Expression): boolean {
 }
 
 /**
- * `value` lands where the dynamic value is held, whatever the checker types that place: stored by a plain `=` into a
- * binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker types an
- * unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
+ * `value` lands where the dynamic value is held, whatever the checker types that place: stored by `=` or a logical
+ * assignment into a binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker
+ * types an unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
  * dynamic value, so the flow into it stays checked; (#7667) an unannotated binding's initializer and an unannotated
  * function's returned value generally have no contextual type, since no JSDoc tag is parsed on this lane.
  * For a return, use its lowered source signature to check where the value lands.
@@ -1107,7 +1119,7 @@ function landsInCarrier(
 ) {
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
-    return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
+    return parent.right === value && storesRightOperand(parent.operatorToken.kind) && carries(parent.left);
   if (destructuredValue(value)) return true;
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
@@ -1144,7 +1156,7 @@ function legalizeSourceDynamicValues(
   policy: LanePolicy,
   declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
   functions: readonly IrFunction[],
-  carries: Carries,
+  provenance: SourceDynamicProvenance,
   sourceFiles: readonly ts.SourceFile[],
   globals: RealmGlobals,
   allocations: AllocSiteRegistry,
@@ -1176,7 +1188,7 @@ function legalizeSourceDynamicValues(
       const owner = owners.declarationOf(fn.unitId);
       if (owner && ts.isFunctionLike(owner) && returnLands(checker, policy, fn, owner)) landingReturns.add(owner);
     }
-    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts, landingReturns);
+    refuseImplicitDynamicFlows(checker, policy, roots, provenance, owners.aborted, globals, converts, landingReturns);
   }
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
@@ -1239,22 +1251,4 @@ function refuseUnframedGenerator(fn: IrFunction, owners: RefusalOwners): void {
       new IrUnsupportedError("body-shape-rejected", "build", `${fn.name}: ${unframed}`),
       owners.declarationOf(fn.unitId),
     );
-}
-
-/**
- * `node` holds a `catch` clause whose binding reads the payload: a destructuring pattern, or the bound name anywhere
- * in the clause's block but as the operand of a rethrow (`throw e;` passes the payload on unread).
- */
-function readsCatchPayload(node: ts.Node): boolean {
-  if (ts.isCatchClause(node) && node.variableDeclaration && readsBinding(node.variableDeclaration.name, node.block))
-    return true;
-  return ts.forEachChild(node, readsCatchPayload) === true;
-}
-
-function readsBinding(name: ts.BindingName, block: ts.Block): boolean {
-  if (!ts.isIdentifier(name)) return true;
-  const named = (node: ts.Node): boolean => ts.isIdentifier(node) && node.text === name.text;
-  const reads = (node: ts.Node): boolean =>
-    !(ts.isThrowStatement(node) && named(node.expression)) && (named(node) || ts.forEachChild(node, reads) === true);
-  return reads(block);
 }

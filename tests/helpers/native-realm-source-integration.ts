@@ -48,7 +48,7 @@ export const REALM_CALL_SOURCE = `export function run(): number {
 export const REALM_NO_SOURCE = `export function run(): number { return Number({}); }`;
 export const REALM_THROW_SOURCE = `export function run(message: string): number {
   const object = { get value(): number { throw message; } };
-  return object.value;
+  return Number(object.value);
 }`;
 /** Constructed typed-IR backend control. This does not attest frontend admission of Object.create. */
 /** A program of `operations` alone: `js.object.create-null`, or a number, the selector of a `js.object.intrinsic`. */
