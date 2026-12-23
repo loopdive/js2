@@ -74,4 +74,12 @@ split(new Proxy({}, {}));
 split(new Proxy(() => 1, {}));
 split({});
 `));
+
+  it("reads the then of a proxy that resolve answers by its trap", () =>
+    printsAsNode(`
+function P(executor) { executor(function () {}, function () {}); }
+P.resolve = function (value) { return value; };
+var get = function (target, key) { print("get " + String(key)); return target[key]; };
+Promise.race.call(P, [new Proxy({ then: function () { print("then called"); } }, { get: get })]);
+`));
 });

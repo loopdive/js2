@@ -472,7 +472,7 @@ function isVarHead({ initializer }: ts.ForStatement): boolean {
   return !!initializer && ts.isVariableDeclarationList(initializer) && isVarDeclarationList(initializer);
 }
 
-function suspends({ asteriskToken, modifiers }: ts.FunctionLikeDeclaration): boolean {
+export function suspends({ asteriskToken, modifiers }: ts.FunctionLikeDeclaration): boolean {
   return !!asteriskToken || !!modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword);
 }
 

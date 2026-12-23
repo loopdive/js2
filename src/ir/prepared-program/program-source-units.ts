@@ -21,8 +21,10 @@ import {
   type RefusalOwners,
 } from "../dynamic/source-dynamic-contracts.js";
 import { generatorLoweringOption } from "../async/generator-selection.js";
+import type { IrVecLowering } from "../backend/handles.js";
 import type { IrDerivedUnitProvenance } from "../identity.js";
 import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
+import type { ValType } from "../../wasm/model/instructions.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
 import { liftSharedFunctions } from "../objects/shared-functions.js";
@@ -56,8 +58,6 @@ import {
   type LiteralDynamicCodeReceipt,
 } from "../eval/literal-dynamic-code.js";
 import type { SourceClosureInvocationPlan } from "../functions/source-closure-invocation.js";
-import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
-import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import type { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import { prepareNativeStringOutputResolver } from "../../frontend/builtins/prepare-string-output.js";
 import type { NativeAsyncSourceFamilies } from "./program-native-async-source.js";
@@ -383,15 +383,7 @@ function lowerUnitOnce(
     refusalOwners(lowering, abortBodies, lowered.liftedUnitProvenance),
     (call) =>
       isLiteralFunctionSite(lowering.literalCode, call) ||
-      (ts.isCallExpression(call) &&
-        ([
-          resolver.preparedIsNaNCall,
-          resolver.preparedIsFiniteCall,
-          resolver.preparedNumberCall,
-          resolver.preparedBooleanCall,
-        ].some((plan) => plan?.(call) === true) ||
-          resolver.preparedStringFunctionCall?.(call) !== undefined ||
-          (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true))),
+      (ts.isCallExpression(call) && dynamicContracts.conversions.preparedConversionCall(call)),
   );
   return { lowered, functions };
 }
@@ -472,23 +464,30 @@ const PREPARED_LANE_CAPABILITIES: ReadonlySet<IrBackendTargetCapability> = new S
   "native-dynamic-to-number",
 ]);
 
+/**
+ * (#8369) from-ast asks for a layout before it types a vector. The physical plan reserves the types after lowering
+ * (`native-vector-resources.ts`), so a vector stays logical here: its indices name no type.
+ */
+function logicalNumberVector(element: ValType): IrVecLowering | null {
+  if (element.kind !== "f64") return null;
+  return { vecStructTypeIdx: -1, arrayTypeIdx: -1, lengthFieldIdx: 0, dataFieldIdx: 1, elementValType: element };
+}
+
 /** Combine source-owned call/read plans; no physical provider is selected here. */
 function prepareSourceBuiltinResolvers(
   { input, dynamicContracts: provenance, objectCreate }: SourceUnitLowering,
   roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
 ) {
   return {
-    ...prepareConversionResolvers(
-      input.checker,
-      input.sourceFiles,
-      roots,
-      pristineBuiltinGlobal(input.checker, input.sourceFiles, provenance.repeatedGlobals),
-    ),
+    ...provenance.conversions,
     preparedOrdinaryPropertyRead: provenance.preparedOrdinaryPropertyRead,
     preparedRealmLiteral: provenance.preparedRealmLiteral,
     ...(objectCreate
       ? {
           ...objectCreate.resolver(roots),
+          resolveVecForElement: logicalNumberVector,
+          elementExists: provenance.numberVectors.hasElement,
+          isNumberVector: provenance.numberVectors.isVector,
           // The lane capabilities this path binds, through the backend legality rule; every other one stays
           // unanswered. (#7354 T) The native number formatter (Str2-c): a `+` of a string and a number converts the
           // number like a template does. (#7375) ToNumber of a boxed boolean / string compound right-hand side.
