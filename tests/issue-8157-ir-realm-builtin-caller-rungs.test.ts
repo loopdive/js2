@@ -7,6 +7,8 @@
 import { describe, expect, it } from "vitest";
 import { NATIVE_GETTER_IDS } from "../src/ir/program/builtin-prototype-keys.js";
 import { NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
+import { ERROR_STACK_GETTER_ID } from "../src/runtime/contracts/realm-error-family.js";
+import { ITERATOR_GETTER_IDS } from "../src/shared/contracts/iterator-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../src/shared/contracts/realm-species.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -14,12 +16,16 @@ const SLOW = 300_000;
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
 
 describe("#8157 — the caller's native getters", () => {
-  it("are every catalog getter with a native algorithm apart from the separately gated species getters", () => {
-    const species = new Set(SPECIES_CONSTRUCTORS.map(speciesGetterId));
+  it("are every catalog getter with a native algorithm apart from the separately gated ones", () => {
+    const gated = new Set<string>([
+      ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
+      ...ITERATOR_GETTER_IDS,
+      ERROR_STACK_GETTER_ID,
+    ]);
     const native = NATIVE_REALM_CATALOG.intrinsics
       .filter(({ callable }) => callable?.implementation === "native" && callable.initialName.startsWith("get "))
       .map(({ id }) => id)
-      .filter((id) => !species.has(id));
+      .filter((id) => !gated.has(id));
     expect(NATIVE_GETTER_IDS.flatMap(([, ids]) => ids).sort()).toEqual(native.sort());
   });
 });

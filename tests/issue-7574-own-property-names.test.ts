@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it("uses own key order for direct and saved Object.getOwnPropertyNames calls", async () => {
   await agreesWithNode(
@@ -41,12 +41,13 @@ var out = read();`,
   );
 }, 180_000);
 
-it("refuses to report a partial copy of the Array prototype's own names", async () => {
-  await abortsAtRunTime(
-    `function read() { return Object.getOwnPropertyNames(Array.prototype).length; }
+// Sorted: the specification gives no order among a built-in's keys.
+it("lists every own name of the Array prototype", async () => {
+  await agreesWithNode(
+    `function read() { return Object.getOwnPropertyNames(Array.prototype).sort().join(); }
 var out = read();`,
+    true,
     runnerOptions(),
-    undefined,
     freshRealmOut,
   );
 }, 180_000);

@@ -19,7 +19,7 @@ import {
 } from "../core/closure-invocation-callables.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { closureCall, realmCall, typeErrorThen, vectorOf } from "./dynamic-realm-calls.js";
+import { callWithList, closureCall, realmCall, typeErrorThen, vectorOf } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
@@ -33,10 +33,10 @@ import {
 import {
   ERROR_ID,
   FUNCTION_PROTOTYPE_ID,
-  GENERATOR_FUNCTION_PROTOTYPE_ID,
+  GENERATOR_FUNCTIONS,
   GLOBAL_OBJECT_ID,
   OBJECT_PROTOTYPE_ID,
-  holdsGeneratorFunction,
+  heldGeneratorFunctions,
   isCatalogConstructor,
 } from "./builtin-prototype-keys.js";
 import {
@@ -47,7 +47,6 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 
-import { callWithList } from "./dynamic-function-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import { unlessSymbolProtocol } from "./dynamic-symbol.js";
 
@@ -134,11 +133,11 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
 }
 
 /**
- * `new C(…args)` (§13.3.5.1.1 EvaluateNew, after its operands): IsConstructor(C), else a TypeError; then [[Construct]]
- * (§10.2.2): OrdinaryCreateFromConstructor reads C's `prototype` once and links the new object to it if it is an
- * ordinary object (`isOrdinaryObject`; another object kind is the run-time abort) or else to the realm's
- * Object.prototype; the body runs with the new object as `this` (the dispatcher); an object result (`IS_OBJECT`)
- * replaces the new object.
+ * `new C(…args)` (§13.3.5.1.1 EvaluateNew, after its operands), and (#8098) Construct(C, args) (§7.3.15):
+ * IsConstructor(C), else a TypeError; then [[Construct]] (§10.2.2): OrdinaryCreateFromConstructor reads C's
+ * `prototype` once and links the new object to it if it is an ordinary object (`isOrdinaryObject`; another object kind
+ * is the run-time abort) or else to the realm's Object.prototype; the body runs with the new object as `this` (the
+ * dispatcher); an object result (`IS_OBJECT`) replaces the new object.
  *
  * (#7844) Where the program observes new.target (`observesNewTarget`), the call is the last step after the callee is
  * recorded (`js.closure.publish-construct`): the callee's entry takes the saved newTarget, and a class's
@@ -148,12 +147,6 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
  * (`js.object.is-constructor`, the bit `init-function` sets from `constructorKindOf`: an accessor has no
  * [[Construct]]), and (#7557) the held built-ins that have none (`Builders.nonConstructors`).
  */
-export function dynamicConstruct(b: Builders, instr: Construct, prototypeMethod?: string): IrInstr[] {
-  b.kinds.learn(instr.result!, b.objects);
-  return constructValue(b, instr, instr.callee, instr.args, prototypeMethod)(instr.result!);
-}
-
-/** (#8098) Construct(`callee`, `args`) (§7.3.15) behind IsConstructor's TypeError: `new`'s steps after operands. */
 export function constructValue(
   b: Builders,
   instr: IrInstr,
@@ -240,7 +233,13 @@ export const whereFunction =
  * has that layout too.
  */
 export const whereSourceClosure =
-  (b: Builders, value: IrValueId, then: Arm, otherwise: Arm, resultType: IrType = CARRIER): Arm =>
+  (
+    b: Pick<Builders, "fresh" | "branch">,
+    value: IrValueId,
+    then: Arm,
+    otherwise: Arm,
+    resultType: IrType = CARRIER,
+  ): Arm =>
   (r) => {
     const layout = b.fresh();
     return [
@@ -514,8 +513,8 @@ function heritageWalkTest(b: ChainBuilders, instr: IrInstr, prototype: IrValueId
  * The answer of a walk over the function `fn`'s [[Prototype]] chain for `prototype` (OrdinaryHasInstance's step 6,
  * isPrototypeOf's step 3): `no` (false), but (#7574) `true` where the program holds the Object family and `prototype`
  * is the realm's root, which ends every function's chain, (#7557) where it holds the Function family and `prototype`
- * is %Function.prototype%, on every function's chain but its own, (#8130) where it holds the generator family and
- * `prototype` is %GeneratorFunction.prototype%, whether that is `fn`'s [[Prototype]] (a generator function's), (#8138)
+ * is %Function.prototype%, on every function's chain but its own, (#8130, #8386) where it holds a generator family and
+ * `prototype` is the [[Prototype]] of its functions, whether that is `fn`'s, (#8138)
  * where it holds both and `prototype` is %Function%, whether that is `fn`'s (%GeneratorFunction%'s), and where
  * the program holds the Error family and `prototype` is `%Error%` the run-time abort, which ends the program before the
  * arm's own (unread) answer (`dynamic-error-constructors.ts`), as (#8167) where `prototype` is a function in a program
@@ -538,7 +537,7 @@ export function functionChainAnswer(
     return [...own.instrs, b.branch(own.cond, own.answer, yes, s, resultType)];
   };
   // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]]: only the immediate one is read. That is
-  // exact while no function's chain reaches %GeneratorFunction.prototype% or %Function% further up: (#8167) a class
+  // exact while no function's chain reaches one of `GENERATOR_FUNCTIONS`' prototypes or %Function% further up: (#8167) a class
   // whose heritage is a generator function throws (no constructor), one whose heritage is %GeneratorFunction% or
   // `Function` is refused at select (its `extends` clause), and Object.setPrototypeOf of a function aborts
   // (tests/issue-8138-ir-generator-function-constructor.test.ts).
@@ -553,8 +552,10 @@ export function functionChainAnswer(
     });
   const tests = [
     ...(holdsFamily(program, "object") ? [() => identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, yes)] : []),
-    ...(holdsFamily(program, "generator") ? [parentTest(GENERATOR_FUNCTION_PROTOTYPE_ID)] : []),
-    ...(holdsGeneratorFunction((family) => holdsFamily(program, family)) ? [parentTest("%Function%")] : []),
+    ...GENERATOR_FUNCTIONS.filter(({ family }) => holdsFamily(program, family)).map(({ prototype: id }) =>
+      parentTest(id),
+    ),
+    ...(heldGeneratorFunctions((family) => holdsFamily(program, family)).length ? [parentTest("%Function%")] : []),
     ...(holdsFamily(program, "function")
       ? [() => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, functionPrototype)]
       : []),

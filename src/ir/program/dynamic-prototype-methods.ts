@@ -3,16 +3,19 @@ import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/re
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
+import { EAGER_ITERATOR_HELPERS, ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
+import { iteratorHelper } from "./dynamic-iterator-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
+import { ASYNC_GENERATOR_ALGORITHMS, asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { KEYED_ELEMENT_ALGORITHMS } from "./dynamic-promise-statics.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
-import { dataViewMethod } from "./dynamic-buffer.js";
+import { dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
 import { UINT8_ARRAY_METHOD_ALGORITHMS, UINT8_ARRAY_STATIC_ALGORITHMS } from "./dynamic-uint8-array-text.js";
@@ -34,6 +37,7 @@ import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
  * is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
+import { numberPredicate } from "./dynamic-number-predicates.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
@@ -47,6 +51,7 @@ import {
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
   NATIVE_GETTER_IDS,
+  ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_METHODS,
   REGEXP_SPLIT_ID,
   REGEXP_EXEC_ID,
@@ -99,6 +104,7 @@ import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
   holdsIteratorPrototype,
+  reachesIteratorPrototype,
   holdsRegExpExec,
   namesUnheldSymbol,
   type LegalizationProgram,
@@ -122,8 +128,15 @@ import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arrayShift, arrayUnshift } from "./dynamic-array-shift.js";
+import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
+import {
+  ERROR_STACK,
+  ERROR_STACK_GETTER_ID,
+  ERROR_STACK_SETTER_ID,
+} from "../../runtime/contracts/realm-error-family.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -139,6 +152,8 @@ export interface BuiltinRung {
   /** (#8142) It has a [[Construct]], which `new` through a value answers (`dynamic-held-constructors.ts`). */
   readonly constructible?: true;
   readonly ids: readonly string[];
+  /** (#8455) The key of its shared function where `ids` varies with the program; else its one id. */
+  readonly key?: string;
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
 /**
@@ -147,7 +162,7 @@ export interface BuiltinRung {
  * methods and (#7979) the native Reflect functions. A method without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
-  ...(["pow", "log", "atan2"] as const).map((name): [string, Algorithm] => [
+  ...(["pow", "log", "atan2", "trunc"] as const).map((name): [string, Algorithm] => [
     realmMethodId("Math", name),
     (b, call, r) => mathFixed(b, call, name, r),
   ]),
@@ -191,7 +206,10 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
 
 /** (#8157) One rung for every native getter of the program's families: one membership test, one call. */
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
-  const ids = NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held);
+  const ids = [
+    ...NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held),
+    ...(reachesIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
+  ];
   // A descriptor can expose any held @@species getter. TypedArray is reached
   // through the concrete constructors, not through a global of its own.
   if (holdsFamily(program, "symbol")) {
@@ -200,8 +218,14 @@ function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
       if (family && holdsFamily(program, family)) ids.push(speciesGetterId(name));
     }
   }
-  return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, {})];
+  return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, { key: "native-getter" })];
 }
+
+/** `slice` of either buffer that owns its bytes. */
+const bufferSliceRung = (name: ByteBuffer): BuiltinRung =>
+  identityRung(realmMethodId(`${name}.prototype`, "slice"), (b, call, r) => bufferSlice(b, call, name, r), {
+    name: "slice",
+  });
 
 /** (#8083) Array's statics: IsArray reads no `this`, `from` and `of` construct theirs. */
 const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf };
@@ -231,6 +255,7 @@ const ARRAY_ALGORITHMS = {
   shift: arrayShift,
   unshift: arrayUnshift,
   slice: arraySlice,
+  splice: arraySplice,
   reverse: arrayReverse,
   sort: arraySort(arrayLikeElements),
   keys: arrayIteratorMethod("keys", arrayLikeElements),
@@ -259,6 +284,14 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           { name },
         ),
       ),
+    ...(holdsFamily(program, "wrapper")
+      ? BUILTIN_RUNG_NAMES.numberPredicates.map((name) =>
+          identityRung(realmMethodId("Number", name), (b, call, r) => numberPredicate(b, call, name, r), {
+            name,
+            thisless: true,
+          }),
+        )
+      : []),
     ...(objects.wrappers.has("String")
       ? BUILTIN_RUNG_NAMES.string.map((name) =>
           identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), { name }),
@@ -281,11 +314,19 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...(holdsFamily(program, "error")
-      ? [identityRung(ERROR_IS_ERROR_ID, isError, { name: BUILTIN_RUNG_NAMES.errorIsError, thisless: true })]
+      ? [
+          identityRung(ERROR_IS_ERROR_ID, isError, { name: BUILTIN_RUNG_NAMES.errorIsError, thisless: true }),
+          ...(objects.methodValues.has(ERROR_STACK)
+            ? [
+                identityRung(ERROR_STACK_GETTER_ID, errorStackGetter, {}),
+                identityRung(ERROR_STACK_SETTER_ID, errorStackSetter, {}),
+              ]
+            : []),
+        ]
       : []),
     ...(holdsFamily(program, "buffer")
       ? [
-          identityRung(realmMethodId("ArrayBuffer.prototype", "slice"), bufferSlice, { name: "slice" }),
+          bufferSliceRung("ArrayBuffer"),
           identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
             name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
             thisless: true,
@@ -297,6 +338,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
         ]
       : []),
+    ...(holdsFamily(program, "sharedBuffer") ? [bufferSliceRung("SharedArrayBuffer")] : []),
     ...(holdsFamily(program, "typedArray")
       ? [
           ...BUILTIN_RUNG_NAMES.typedArrayStatics.map((name) =>
@@ -361,9 +403,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...localeStringRungs(program),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
-        ({ ids, test }): BuiltinRung => ({
+        ({ ids, key, test }): BuiltinRung => ({
           name,
           ids,
+          key,
           test: (b, { instr, callee, receiver, radix, detached }) =>
             test(b, { instr, method: callee, receiver, radix, detached }),
         }),
@@ -407,7 +450,30 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           }),
         )
       : []),
+    // (#8386) %AsyncGeneratorPrototype%'s methods, the @@asyncIterator it inherits, which answers its `this`, and the
+    // drivers of a generator's queue.
+    ...(holdsFamily(program, "asyncGenerator")
+      ? [
+          ...GENERATOR_METHODS.map((name) =>
+            identityRung(
+              realmMethodId("AsyncGeneratorPrototype", name),
+              (b, call, r) => asyncGeneratorMethod(b, name, call, r),
+              { name },
+            ),
+          ),
+          identityRung(ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {}),
+          ...ASYNC_GENERATOR_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {})),
+        ]
+      : []),
     ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
+    // (#8358) %IteratorPrototype%'s helpers.
+    ...(reachesIteratorPrototype(program)
+      ? EAGER_ITERATOR_HELPERS.map((name) =>
+          identityRung(realmMethodId("IteratorPrototype", name), (b, call, r) => iteratorHelper(b, name, call, r), {
+            name,
+          }),
+        )
+      : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]

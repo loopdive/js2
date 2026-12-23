@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isAsyncFunction } from "../ir/async/generator-selection.js";
 import {
   createsFunctionObjects,
   exportCarrierProjection,
@@ -337,6 +338,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   if (
     (options.target === "linear" ? "linear" : "wasmgc") !== backend.backend ||
     (options.moduleName ?? "module") !== backend.moduleName ||
+    (options.exceptionKindExport === true && backend.backend === "wasmgc" && backend.target === "standalone") !==
+      (backend.exceptionKindExport === true) ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||
     (options.deferTopLevelInit === true) !== input.deferTopLevelInit ||
@@ -399,8 +402,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
         const presented = leadsWithNewTarget ? undefined : primitiveSignature(input.checker, node);
         const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
-        // (#8038) A sync generator is a function value too: its call answers a generator object.
-        const synchronous = !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
+        // (#8038, #8386) A generator is a function value too: its call answers a generator object.
+        const synchronous = !isAsyncFunction(node);
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
         // (#8050) Another source's export is internal linkage: its declaration follows the unexported rule.
         const hostExport = exported && exportLeavesProgram(node, input);
@@ -896,6 +899,14 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   const startup = joinStartup(program, emission, capture.input, gap);
   if (!mod.functions.length !== !program.inventory.terminalUnits.length)
     gap("emission", "empty-population", "presentation requires an empty module exactly for an empty script");
+  for (const entry of emittedNativeRealmSlots(emission)?.inspection ?? []) {
+    if (
+      joinedExports.has(entry.name) ||
+      !mod.exports.some((row) => row.name === entry.name && row.desc.kind === "func" && row.desc.index === entry.index)
+    )
+      gap("exports", "unjoined-physical-export", "exception reader export mismatch");
+    else joinedExports.add(entry.name);
+  }
   const physicalExportNames = new Set<string>();
   for (const row of mod.exports) {
     if (row.desc.kind !== "func" && row.desc.kind !== "global") continue;

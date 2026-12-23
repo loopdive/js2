@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7932) The bodies of the realm's buffer family (§25.1, §25.3). An ArrayBuffer, a DataView and (#7978) a TypedArray
- * are one carrier, an ordinary object with five more fields ({@link BUFFER_SLOT}): the bytes, the viewed ArrayBuffer
- * (null for an ArrayBuffer itself), the view's window on the bytes and a TypedArray's element type. No buffer is
- * resized on this path, so a view shares its buffer's byte array for its lifetime; (#8168) DetachArrayBuffer clears
- * the ArrayBuffer's bytes, and a view reads that through its viewed buffer ({@link viewDetached}). The brand in the
- * object's flags tells the three apart. A TypedArray's own bodies are `realm-typed-array-bodies.ts`.
+ * (#7932) The bodies of the realm's buffer family (§25.1, §25.3). An ArrayBuffer, (#8365) a SharedArrayBuffer
+ * (§25.2), a DataView and (#7978) a TypedArray are one carrier, an ordinary object with five more fields
+ * ({@link BUFFER_SLOT}): the bytes, the viewed buffer (null for a buffer itself), the view's window on the bytes and a
+ * TypedArray's element type. No buffer is resized on this path, so a view shares its buffer's byte array for its
+ * lifetime; (#8168) DetachArrayBuffer clears the ArrayBuffer's bytes, and a view reads that through its viewed buffer
+ * ({@link viewDetached}). The brand in the object's flags tells them apart. A TypedArray's own bodies are
+ * `realm-typed-array-bodies.ts`.
  *
  * The caller has run every step that can call the program (ToNumber, ToBoolean, RequireInternalSlot of a method's
  * receiver); these bodies own the steps on the slots, and throw the RangeErrors of ToIndex and of a window past its
@@ -17,7 +18,8 @@ import {
   DATA_VIEW_ELEMENTS,
   DETACHED_BUFFER_MESSAGE,
   ELEMENT_SIZE,
-  type TypedArrayElement,
+  TYPED_ARRAY_ELEMENTS,
+  type ViewElement,
 } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
@@ -66,7 +68,11 @@ export interface RealmBufferOperands {
   readonly bytesTypeIdx: number;
   /** The realm's initializer, and the global holding each constructor's prototype once it has run. */
   readonly initializer: FuncHandle;
-  readonly prototypes: { readonly arrayBuffer: number; readonly dataView: number };
+  readonly prototypes: {
+    readonly arrayBuffer: number;
+    readonly dataView: number;
+    readonly sharedArrayBuffer?: number;
+  };
   readonly boxNumber: FuncHandle;
   readonly throwTypeError: (message: string) => Instr[];
   readonly throwRangeError: (message: string) => Instr[];
@@ -192,9 +198,12 @@ export function buildToIndexDefinition(d: RealmBufferOperands): Definition {
   };
 }
 
-/** A fresh, zero-filled ArrayBuffer of the i32 byte length `byteLength` pushes, which it pushes twice. */
-export const arrayBufferOf = (d: RealmBufferOperands, byteLength: Instr[]): Instr[] =>
-  allocate(d, [{ op: "global.get", index: d.prototypes.arrayBuffer }], REALM_BRAND.arrayBuffer, [
+/** The buffers that own their bytes, by the name of their brand and prototype. */
+export type ByteBufferKind = "arrayBuffer" | "sharedArrayBuffer";
+
+/** A fresh, zero-filled buffer of `kind` of the i32 byte length `byteLength` pushes, which it pushes twice. */
+export const byteBufferOf = (d: RealmBufferOperands, kind: ByteBufferKind, byteLength: Instr[]): Instr[] =>
+  allocate(d, [{ op: "global.get", index: d.prototypes[kind]! }], REALM_BRAND[kind], [
     ...byteLength,
     { op: "array.new_default", typeIdx: d.bytesTypeIdx },
     { op: "ref.null.extern" },
@@ -202,13 +211,16 @@ export const arrayBufferOf = (d: RealmBufferOperands, byteLength: Instr[]): Inst
     ...byteLength,
   ]);
 
-/** `js.object.create-array-buffer(byteLength) -> buffer`: AllocateArrayBuffer of an index (§25.1.3.1), zero-filled. */
-export function buildArrayBufferCreateDefinition(d: RealmBufferOperands): Definition {
+/**
+ * `js.object.create-array-buffer(byteLength) -> buffer`: AllocateArrayBuffer of an index (§25.1.3.1), zero-filled;
+ * (#8365) `js.object.create-shared-array-buffer`: AllocateSharedArrayBuffer (§25.2.2.1) alike.
+ */
+export function buildByteBufferCreateDefinition(d: RealmBufferOperands, kind: ByteBufferKind): Definition {
   return {
     locals: [],
     body: [
       ...rangeErrorAbove(d, 0, [i32(MAX_BYTE_LENGTH)], REALM_BUFFER_LITERALS.allocation),
-      ...arrayBufferOf(d, [get(0), { op: "i32.trunc_sat_f64_s" }]),
+      ...byteBufferOf(d, kind, [get(0), { op: "i32.trunc_sat_f64_s" }]),
     ],
   };
 }
@@ -238,7 +250,7 @@ export function buildArrayBufferDetachDefinition(d: RealmBufferOperands): Defini
 }
 
 /**
- * `js.object.create-data-view(buffer, byteOffset) -> view`: the view of the realm ArrayBuffer `buffer` from the index
+ * `js.object.create-data-view(buffer, byteOffset) -> view`: the view of the realm buffer `buffer` from the index
  * `byteOffset` to its end (§25.3.2.1 steps 4-8), the TypeError where it is detached and the RangeError where the
  * offset is past it.
  */
@@ -290,8 +302,8 @@ export function buildDataViewLengthDefinition(d: RealmBufferOperands): Definitio
 /** How an element type's bytes are a Number: its size, and the conversion between its raw bits and the f64. */
 export interface ElementLayout {
   readonly size: 1 | 2 | 4 | 8;
-  /** The f64 of the zero-extended raw bits (an i64) on the stack. */
-  readonly decode: Instr[];
+  /** The f64 of the zero-extended raw bits (an i64) that `bits` pushes. */
+  readonly decode: (bits: Instr[]) => Instr[];
   /** The raw bits (an i64, any bits above the element's ignored) of the f64 in the local `number`. */
   readonly encode: (number: number) => Instr[];
 }
@@ -345,7 +357,8 @@ function integerLayout(
   const unused = BigInt(64 - 8 * size);
   return {
     size,
-    decode: [
+    decode: (bits) => [
+      ...bits,
       ...(signed
         ? ([
             { op: "i64.const", value: unused },
@@ -374,7 +387,88 @@ const uint8Clamped: ElementLayout = {
   ],
 };
 
-const ELEMENT_LAYOUTS: Readonly<Record<TypedArrayElement, ElementLayout>> = {
+const i64 = (number: bigint): Instr => ({ op: "i64.const", value: number });
+
+/**
+ * (#8419) IEEE 754 binary16 through the f64's own fields: five exponent bits, biased by 15, over ten fraction bits.
+ *
+ * To an f64: the fields moved to the f64's places are the value times 2^-1008 (the difference of the biases), for a
+ * subnormal too. All exponent bits set would then read as a number from 2^16, so the value is divided by
+ * min(1, sqrt(0x7c00 - magnitude)): 1 below that magnitude, 0 at an infinity's, NaN above it.
+ *
+ * From an f64: at the exponent `e` of the magnitude, at least that of the subnormals, the fraction is the magnitude in
+ * units of 2^(e - 10), rounded once with ties to even; added to the exponent field, a rounded-up fraction carries into
+ * it, up to the infinity at 2^16, which stands for every greater magnitude.
+ */
+const FLOAT16: ElementLayout = {
+  size: ELEMENT_SIZE.Float16,
+  decode: (bits) => [
+    ...bits,
+    i64(48n),
+    { op: "i64.shl" },
+    i64(6n),
+    { op: "i64.shr_s" },
+    i64(~(0x3fn << 57n)),
+    { op: "i64.and" },
+    { op: "f64.reinterpret_i64" },
+    f64(2 ** 1008),
+    { op: "f64.mul" },
+    f64(0x7c00),
+    ...bits,
+    i64(0x7fffn),
+    { op: "i64.and" },
+    { op: "f64.convert_i64_s" },
+    { op: "f64.sub" },
+    { op: "f64.sqrt" },
+    f64(1),
+    { op: "f64.min" },
+    { op: "f64.div" },
+  ],
+  encode: (number) => {
+    const magnitude: Instr[] = [get(number), { op: "f64.abs" }, f64(2 ** 16), { op: "f64.min" }];
+    /** The magnitude's biased f64 exponent, at least that of binary16's least normal number, 2^-14. */
+    const exponent: Instr[] = [
+      ...magnitude,
+      f64(2 ** -14),
+      { op: "f64.max" },
+      { op: "i64.reinterpret_f64" },
+      i64(52n),
+      { op: "i64.shr_u" },
+    ];
+    return [
+      ...exponent,
+      i64(1009n),
+      { op: "i64.sub" },
+      i64(10n),
+      { op: "i64.shl" },
+      ...magnitude,
+      i64(2056n),
+      ...exponent,
+      { op: "i64.sub" },
+      i64(52n),
+      { op: "i64.shl" },
+      { op: "f64.reinterpret_i64" },
+      { op: "f64.mul" },
+      { op: "f64.nearest" },
+      { op: "i64.trunc_sat_f64_s" },
+      { op: "i64.add" },
+      i64(0x7e00n),
+      get(number),
+      get(number),
+      { op: "f64.eq" },
+      { op: "select" },
+      get(number),
+      { op: "i64.reinterpret_f64" },
+      i64(48n),
+      { op: "i64.shr_u" },
+      i64(0x8000n),
+      { op: "i64.and" },
+      { op: "i64.or" },
+    ];
+  },
+};
+
+const ELEMENT_LAYOUTS: Readonly<Record<ViewElement, ElementLayout>> = {
   Int8: integerLayout("Int8", true),
   Uint8: integerLayout("Uint8", false),
   Int16: integerLayout("Int16", true),
@@ -383,7 +477,7 @@ const ELEMENT_LAYOUTS: Readonly<Record<TypedArrayElement, ElementLayout>> = {
   Uint32: integerLayout("Uint32", false),
   Float32: {
     size: ELEMENT_SIZE.Float32,
-    decode: [{ op: "i32.wrap_i64" }, { op: "f32.reinterpret_i32" }, { op: "f64.promote_f32" }],
+    decode: (bits) => [...bits, { op: "i32.wrap_i64" }, { op: "f32.reinterpret_i32" }, { op: "f64.promote_f32" }],
     encode: (number) => [
       get(number),
       { op: "f32.demote_f64" },
@@ -393,22 +487,19 @@ const ELEMENT_LAYOUTS: Readonly<Record<TypedArrayElement, ElementLayout>> = {
   },
   Float64: {
     size: ELEMENT_SIZE.Float64,
-    decode: [{ op: "f64.reinterpret_i64" }],
+    decode: (bits) => [...bits, { op: "f64.reinterpret_i64" }],
     encode: (number) => [get(number), { op: "i64.reinterpret_f64" }],
   },
   Uint8Clamped: uint8Clamped,
+  Float16: FLOAT16,
 };
 
 /**
  * One arm per element type of `elements`, chosen by the selector `selector` pushes (its position in the list); the
  * arm is given the type's layout and name.
  */
-export function byElement(
-  selector: Instr[],
-  blockType: BlockType,
-  elements: readonly TypedArrayElement[] = DATA_VIEW_ELEMENTS,
-) {
-  return (arm: (layout: ElementLayout, element: TypedArrayElement) => Instr[]): Instr[] =>
+export function byElement<T extends ViewElement>(selector: Instr[], blockType: BlockType, elements: readonly T[]) {
+  return (arm: (layout: ElementLayout, element: T) => Instr[]): Instr[] =>
     elements.reduceRight(
       (otherwise: Instr[], element, index): Instr[] =>
         index === elements.length - 1
@@ -423,9 +514,9 @@ export function byElement(
     );
 }
 
-/** Each element type's log2 size, two bits per selector. */
-const LOG2_SIZES = Object.values(ELEMENT_SIZE).reduce(
-  (packed, size, selector) => packed | (Math.log2(size) << (2 * selector)),
+/** Each TypedArray element type's log2 size, two bits per selector. */
+const LOG2_SIZES = TYPED_ARRAY_ELEMENTS.reduce(
+  (packed, element, selector) => packed | (Math.log2(ELEMENT_SIZE[element]) << (2 * selector)),
   0,
 );
 /** The element size in bytes (an i32) of the TypedArray element type `selector` pushes: `1 << log2size`. */
@@ -541,10 +632,10 @@ export function buildDataViewGetDefinition(d: RealmBufferOperands): Definition {
     body: byElement(
       [get(selector)],
       value({ kind: "f64" }),
+      DATA_VIEW_ELEMENTS,
     )(({ size, decode }) => [
       ...viewWindow(d, index, size, view, start),
-      ...readBits(d, view, start, size, [get(little)]),
-      ...decode,
+      ...decode(readBits(d, view, start, size, [get(little)])),
     ]),
   };
 }
@@ -560,6 +651,7 @@ export function buildDataViewSetDefinition(d: RealmBufferOperands): Definition {
     body: byElement(
       [get(selector)],
       empty,
+      DATA_VIEW_ELEMENTS,
     )(({ size, encode }) => [
       ...viewWindow(d, index, size, view, start),
       ...encode(number),
@@ -574,10 +666,11 @@ export type BufferSlot = "buffer" | "byteLength" | "byteOffset" | "length";
 
 /**
  * (#8168) What a view's getter of a number answers where its buffer is detached: a DataView's throws the TypeError
- * (§25.3.4.2-3), a TypedArray's answers 0 (§23.2.3.2-3, §23.2.3.21); an ArrayBuffer's own byte length is 0 then.
+ * (§25.3.4.2-3), a TypedArray's answers 0 (§23.2.3.2-3, §23.2.3.21); a buffer's own byte length needs no test.
  */
 function detachedView(d: RealmBufferOperands, brand: number, slot: BufferSlot, carrier: number): Instr[] {
-  if (slot === "buffer" || brand === REALM_BRAND.arrayBuffer) return [];
+  const isView = brand === REALM_BRAND.dataView || brand === REALM_BRAND.typedArray;
+  if (slot === "buffer" || !isView) return [];
   const zero: Instr[] = [f64(0), { op: "call", funcIdx: d.boxNumber }, { op: "return" }];
   const answer = brand === REALM_BRAND.dataView ? d.throwTypeError(REALM_BUFFER_LITERALS.detached) : zero;
   return [...viewDetached(d, [get(carrier)]), { op: "if", blockType: empty, then: answer }];
@@ -604,7 +697,7 @@ export function buildBufferGetterDefinition(d: RealmBufferOperands, brand: numbe
   };
 }
 
-// The caller has checked the ArrayBuffer brand. Read the internal length before either bound is coerced.
+// The caller has checked the buffer's brand. Read the internal length before either bound is coerced.
 export function buildBufferSliceLength(d: RealmBufferOperands): Definition {
   return {
     locals: [],

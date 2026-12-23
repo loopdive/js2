@@ -68,6 +68,9 @@ export function derivedConstructorContract(fn: ts.Node): { readonly leadingDeriv
 export const takesDerivedFrame = (fn: ts.Node, initShape: unknown): boolean =>
   initShape === undefined && isDerivedConstructor(fn);
 
+/** The types of a derived constructor's leading frame parameters ({@link derivedFrameParameters}). */
+export const DERIVED_FRAME: readonly IrType[] = [DYNAMIC, DYNAMIC, DYNAMIC];
+
 /** The scope entries of a derived constructor's leading frame parameters, which its scope starts with. */
 export function derivedFrameParameters(builder: IrFunctionBuilder) {
   const local = (name: string, type: IrType) => ({ kind: "local" as const, value: builder.addParam(name, type), type });

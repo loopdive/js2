@@ -17,7 +17,7 @@ import {
 } from "../program/builtin-prototype-keys.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
-import { isSyncGeneratorFunction } from "../async/generator-selection.js";
+import { isAsyncGeneratorFunction, isGeneratorFunction } from "../async/generator-selection.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
@@ -36,6 +36,7 @@ import {
   FUNCTION_CONSTRUCTOR_KIND,
   type FunctionConstructorKind,
 } from "../../shared/contracts/function-constructor-kind.js";
+import { IR_DYN_ASYNC_GENERATOR_FUNCTION } from "../../shared/contracts/async-function-helper.js";
 import { findConstructorImplementation } from "../../shared/class-syntax.js";
 import {
   IR_DYN_CALL_ARGUMENT_FN,
@@ -170,12 +171,13 @@ export type FunctionObjectSource =
  * (#7354 O2) Whether a source function has [[Construct]], and which: a function declaration or expression
  * (MakeConstructor in §10.2.9's callers) or (#7840) a class (ClassDefinitionEvaluation, §15.7.14); an arrow, a method,
  * an accessor, a generator or an async function has none. `init-function` records the answer, which `new` asks
- * (`dynamicConstruct`). (#8038) A sync generator declaration's, (#8123) expression's or (#8124) method's kind says it
- * is one: it gets its own `prototype`.
+ * (`dynamicConstruct`). (#8038) A generator declaration's, (#8123) expression's or (#8124) method's kind says it
+ * is one: it gets its own `prototype`; (#8386) an async one's then moves to the async family
+ * (`IR_DYN_ASYNC_GENERATOR_FUNCTION`).
  */
 function constructorKindOf(fn: FunctionObjectSource): FunctionConstructorKind {
   if (ts.isClassLike(fn)) return FUNCTION_CONSTRUCTOR_KIND.class;
-  if (isSyncGeneratorFunction(fn)) return FUNCTION_CONSTRUCTOR_KIND.generator;
+  if (isGeneratorFunction(fn)) return FUNCTION_CONSTRUCTOR_KIND.generator;
   return isFunctionConstructor(fn) ? FUNCTION_CONSTRUCTOR_KIND.function : FUNCTION_CONSTRUCTOR_KIND.none;
 }
 
@@ -249,10 +251,11 @@ export function emitFunctionObjectInit(
   if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
   const ownsCaller = isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver);
   const identity = asciiPrefixMethodIdentity(fn);
+  const object = builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature));
   builder.emitCall(
     irIntrinsicFuncRef(identity ? "js.object.init-ascii-method" : "js.object.init-function"),
     [
-      builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature)),
+      object,
       builder.emitCoerceToExternref(emitFunctionName(builder, fn, name)),
       builder.emitConst(
         { kind: "f64", value: expectedArgumentCountOfParams(functionParameters(fn)) },
@@ -264,6 +267,7 @@ export function emitFunctionObjectInit(
     ],
     null,
   );
+  if (isAsyncGeneratorFunction(fn)) builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_GENERATOR_FUNCTION), [object], null);
 }
 
 /**
@@ -368,16 +372,18 @@ export const realmStatics =
 /**
  * (#7354 O2) Whether the closure literal `fn` is created as a function object: where closures are, every one except an
  * accessor that keeps the checker's typed signature (`sourceDynamicClosureSignature`: in an exported, typed #3518
- * function), as before O2.
+ * function), as before O2, and (#8329) a class member's, whose function object is its trampoline's (`class-values.ts`).
  */
-export function isFunctionObject(
+export function isFunctionObject<Fn extends ts.FunctionLikeDeclaration>(
   resolver:
     | { createsFunctionObjects?(): boolean; dynamicClosureSignature?(fn: ts.FunctionLikeDeclaration): unknown }
     | undefined,
-  fn: ts.FunctionLikeDeclaration,
-): boolean {
+  fn: Fn,
+): fn is Fn & FunctionObjectSource {
   return (
-    createsFunctionObjects(resolver) && (!ts.isAccessor(fn) || resolver?.dynamicClosureSignature?.(fn) !== undefined)
+    createsFunctionObjects(resolver) &&
+    !ts.isClassLike(fn.parent) &&
+    (!ts.isAccessor(fn) || resolver?.dynamicClosureSignature?.(fn) !== undefined)
   );
 }
 
