@@ -286,6 +286,10 @@ var out = "[" + tr.call(" b ") + "]" + te(function () { tr.call(undefined); }) +
       `var g = Function("return 1"); var h = new Function("return 2");
 var out = String(g()) + h() + typeof Function + (g instanceof Function) + (h.constructor === Function);`,
     ],
+    [
+      "an Array.prototype method that changes its receiver, and Function.prototype called by name",
+      `var a = Array(1, 2); var out = String(Array.prototype.reverse.call(a) === a) + a.join() + Function.prototype(1);`,
+    ],
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
@@ -301,10 +305,6 @@ describe("#7557 — what ends at the run-time abort", () => {
     ],
     // (#7737) A sloppy callee's undefined or primitive receiver is the global object or ToObject's wrapper now.
     ["a read of Function.prototype.toString", "var t = Function.prototype.toString;"],
-    [
-      "an Array.prototype method's missing body, reached by call",
-      "var a = Array(1, 2); Array.prototype.reverse.call(a);",
-    ],
     [
       "an own-property query of Function.prototype through call (its key unknown to the site)",
       'var f = function () {}; Object.prototype.hasOwnProperty.call(Function.prototype, "call");',
@@ -342,12 +342,3 @@ it(
   },
   SLOW,
 );
-
-describe("#7557 — what refuses", () => {
-  it.each([["a call of Function.prototype by name", "var k = function () {}; k(); Function.prototype(1);"]])(
-    "%s",
-    async (_label, source) => {
-      await refusal(source, runnerOptions());
-    },
-  );
-});

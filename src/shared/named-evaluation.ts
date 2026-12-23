@@ -4,6 +4,7 @@
  * and binding naming (#1049) and the IR's literal destructuring planner, which
  * refuses a default that would be named after its leaf (#7106).
  */
+import { storesRightOperand } from "./binding-writes.js";
 import { ts } from "../ts-api.js";
 
 /**
@@ -171,7 +172,7 @@ export function functionInstanceName(decl: ts.Node): string | undefined {
   if (ts.isPropertyDeclaration(parent) && parent.initializer === node) return propertyKeyFunctionName(parent.name);
   if (
     ts.isBinaryExpression(parent) &&
-    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    storesRightOperand(parent.operatorToken.kind) &&
     parent.right === node &&
     ts.isIdentifier(parent.left)
   ) {

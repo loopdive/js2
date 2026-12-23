@@ -5,7 +5,7 @@ import { applyDefineSubstitutionsWithMap } from "../src/compiler/define-substitu
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
 import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
-import { ownTypedIrProgramInput } from "../src/ir/program/input.js";
+import { admitTypedIrProgramInput } from "../src/ir/program/input.js";
 import * as validation from "../src/ir/program/validation.js";
 import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { copyIrPreparationData } from "../src/ir/analysis/alloc-registry.js";
@@ -305,17 +305,13 @@ describe("requested source-map data/projection/codec contract", () => {
     expect(f.sites.length).toBeGreaterThan(4);
     expect(f.input.ir.functions[0]!.blocks[0]!.instrs.some((i) => i.kind === "if")).toBe(true);
     check(f.input);
-    const owned = ownTypedIrProgramInput(f.input).input;
-    expect(Reflect.get(owned, "sourceMap")).toEqual(f.catalog);
-    expect(owned).not.toBe(f.input);
+    expect(() => admitTypedIrProgramInput(f.input)).not.toThrow();
   });
-  it("copies an explicitly attached data catalog through typed ownership, prepare and codec", () => {
+  it("copies an explicitly attached data catalog through prepare and codec", () => {
     const f = fixture();
-    const owned = ownTypedIrProgramInput(f.input).input;
-    expect(Reflect.get(owned, "sourceMap")).toEqual(f.catalog);
-    expect(Reflect.get(owned, "sourceMap")).not.toBe(f.catalog);
     const program = prepare(f.input);
     expect(Reflect.get(program, "sourceMap")).toEqual(f.catalog);
+    expect(Reflect.get(program, "sourceMap")).not.toBe(f.catalog);
     const encoded = encodePreparedIrProgram(program);
     const decoded = decodePreparedIrProgram(encoded);
     expect(encodePreparedIrProgram(decoded)).toBe(encoded);

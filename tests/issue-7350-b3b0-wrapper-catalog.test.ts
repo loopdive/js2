@@ -117,13 +117,26 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
               "%String.prototype.toLowerCase%",
             ]
           : []),
-        // (#7007) the decimal formats
-        ...(name === "Number" ? ["%Number.prototype.toFixed%", "%Number.prototype.toPrecision%"] : []),
+        ...(name === "Number"
+          ? ["%Number.isFinite%", "%Number.isInteger%", "%Number.isNaN%", "%Number.isSafeInteger%"]
+          : []),
+        // (#7007, #8588) the decimal formats
+        ...(name === "Number"
+          ? ["%Number.prototype.toExponential%", "%Number.prototype.toFixed%", "%Number.prototype.toPrecision%"]
+          : []),
         `%${name}.prototype.toString%`,
         ...(name === "String" ? ["%String.prototype.toUpperCase%", "%String.prototype.trim%"] : []),
         `%${name}.prototype.valueOf%`,
-        // Annex B's members follow the standard ones.
-        ...(name === "String" ? ["%String.prototype.substr%", "%String.prototype[@@iterator]%"] : []),
+        // Annex B's members follow the standard ones: substr, then (#8588) the HTML methods.
+        ...(name === "String"
+          ? [
+              "%String.prototype.substr%",
+              ..."anchor big blink bold fixed fontcolor fontsize italics link small strike sub sup"
+                .split(" ")
+                .map((method) => `%String.prototype.${method}%`),
+              "%String.prototype[@@iterator]%",
+            ]
+          : []),
       ]);
       expect(modelledRow(prototype)).toBe(prototype);
       expect(modelledRow(ctor).properties.map(({ key }) => key.value)).toEqual(ctor.identityOnly);
@@ -163,6 +176,10 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
       "EPSILON",
       "MAX_SAFE_INTEGER",
       "MIN_SAFE_INTEGER",
+      "isFinite",
+      "isInteger",
+      "isNaN",
+      "isSafeInteger",
       "prototype",
     ]);
     expect(row("%String%").identityOnly).toEqual(["length", "name", "fromCharCode", "prototype"]);

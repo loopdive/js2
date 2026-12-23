@@ -109,6 +109,25 @@ note("skipped", function () {
 });
 `));
 
+  // §10.4.1.3 step 1: before the target's `length` and `name`.
+  it("binds a function whose [[Prototype]] is a function, the target's answer first", () =>
+    agrees(`
+class A {} class Q extends A {}
+note("derived", function () { return [Object.getPrototypeOf(Q.bind(null)) === A, Object.getPrototypeOf(A.bind()) === Function.prototype].join(); });
+note("proxied", function () { return Object.getPrototypeOf(Function.prototype.bind.call(new Proxy(Q, {}), null)) === A; });
+note("throws", function () { var h = { getPrototypeOf: function () { throw new RangeError(); }, get: function () { n++; } }; return typeof Function.prototype.bind.call(new Proxy(function () {}, h), null); });
+note("generator", function () { return g.bind(null, 3)().next().value; });
+function* g(a) { yield a; }
+`));
+
+  it("ends at a named abort where the target's [[Prototype]] is no function", () =>
+    abortsAtRunTime(
+      `var h = { getPrototypeOf: function () { return null; } };
+Function.prototype.bind.call(new Proxy(function () {}, h), null);`,
+      { ...runnerOptions(), deferTopLevelInit: true },
+      "bind of a function whose [[Prototype]] is not Function.prototype",
+    ));
+
   // Not a TypeError, which a program could catch and take for an answer.
   it("ends at a named abort where a bound proxy is constructed", () =>
     abortsAtRunTime(

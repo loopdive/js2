@@ -76,7 +76,7 @@ import type { CodegenContext } from "./context/types.js";
 import { definedFuncAt } from "./func-space.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import { ANY_TO_STRING_HELPER, EXTERN_TO_STRING_HELPER } from "./native-strings.js";
-import { NATIVE_FUNCTION_SOURCE } from "./callable-to-string.js";
+import { NATIVE_FUNCTION_SOURCE } from "../shared/contracts/native-function-source.js";
 import { buildOrdinaryToPrimitiveProbe, resolveOrdinaryToPrimitiveProbeDeps } from "./ordinary-to-primitive-probe.js";
 
 /**

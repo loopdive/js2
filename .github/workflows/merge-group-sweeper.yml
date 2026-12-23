@@ -21,8 +21,8 @@ on:
   # A replacement group may start without a push to main. Run the trusted
   # default-branch workflow as soon as its CI is requested.
   workflow_run:
-    workflows: ["CI"]
-    types: [requested]
+    workflows: ["CI", "Test262 Sharded"]
+    types: [requested, completed]
   push:
     # The moment groups rebuild is right after main moves. Note [skip ci]
     # pushes (baseline summaries) do NOT fire this trigger — those churn
@@ -37,6 +37,7 @@ on:
 permissions:
   actions: write
   contents: read
+  pull-requests: read
 
 concurrency:
   # Unrelated CI requests must not displace a pending sweep.
@@ -49,7 +50,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # Only load code from the trusted default branch. The triggering
+      # workflow can be running an arbitrary contributor's merge commit.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/queue-test262-batch.mjs
+          sparse-checkout-cone-mode: false
+      - name: Recover deferred Test262 prefixes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/queue-test262-batch.mjs recover
       - name: Cancel runs for dead queue refs
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

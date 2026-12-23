@@ -228,12 +228,13 @@ type Requests = NativeBuiltinFunctionReservations["requests"];
 const OWN_KEY_LIST_PARTIALS: Readonly<Record<OwnKeyListContract, (requests: Requests) => readonly string[]>> = {
   "js.object.own-names": (requests) => requests.partialOwnNames,
   "js.object.own-enumerable-names": () => [],
+  "js.object.own-symbols": (requests) => requests.partialOwnKeys,
   "js.object.own-keys": (requests) => requests.partialOwnKeys,
 };
 
 /**
- * The body of an own-key list `contract` (`OWN_KEY_LISTS`): every own string key, or (#7710) the enumerable ones
- * alone, or (#8005) every own key. Materialize keys only for receivers with a complete own key table.
+ * The body of an own-key list `contract` (`OWN_KEY_LISTS`), whose keys are of the kind its row names. Materialize keys
+ * only for receivers with a complete own key table.
  */
 export function nativeRealmOwnKeyListDefinition(
   tx: PhysicalModuleReservations,

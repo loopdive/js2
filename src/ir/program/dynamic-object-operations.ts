@@ -3,7 +3,7 @@
  * (#8541) [[Get]], [[HasProperty]], [[Set]] and [[Delete]] of an object that may be a proxy. An ordinary object answers
  * them by its realm body; a proxy by its trap (`dynamic-proxy.ts`), whose steps are too many to write at every site. A
  * site calls the operation's helper symbol, and the program holds one function per operation its sites call, lifted
- * like the shared conversions (`src/ir/objects/to-primitive-helpers.ts`). Where the object is known to be no proxy, as
+ * like the shared conversions (`src/ir/objects/shared-functions.ts`). Where the object is known to be no proxy, as
  * everywhere in a program that holds none, the site calls the realm body itself.
  */
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
@@ -39,7 +39,7 @@ export const OBJECT_OPERATION_FUNCTIONS = (Object.keys(PARAMETERS) as ObjectOper
       {
         name: `__object_${operation}`,
         parameters: PARAMETERS[operation],
-        resultType: objectOperationType(operation),
+        result: objectOperationType(operation),
       },
     ] as const,
 );

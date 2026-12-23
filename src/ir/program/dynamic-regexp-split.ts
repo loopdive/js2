@@ -4,7 +4,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { methodAbort, ownProtocol } from "./dynamic-regexp-test.js";
-import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { REGEXP_ID } from "./builtin-prototype-keys.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
 import { whereConstructor } from "./dynamic-function-operations.js";
 import type { Arm } from "./dynamic-value-chains.js";

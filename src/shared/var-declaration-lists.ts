@@ -30,13 +30,15 @@ export function isLetOrConstDeclarationList(list: ts.VariableDeclarationList): b
  *   ordinary integration);
  * - `"with-for-in-of-heads"`: also a `for (var k in o)` head with one identifier declaration and no initializer, and
  *   (#8115) any `for (var … of o)` head, a pattern's too (the Prepared producer, whose for-in and for-of lowerings
- *   write each step's value into those script vars).
+ *   write each step's value into those script vars), a list in a `with` body, and (#8299) a list in a catch block that
+ *   redeclares the catch's simple parameter (B.3.5) by identifiers or in a for-of head, whose writes of that name the
+ *   Prepared lowering resolves to the parameter (`namesSimpleCatchParameter`).
  *
  * The model also names its pipeline where the two differ in what they own: (#7685) only the Prepared producer's IR
  * owns an ES module's storage, so only under its model do a module's nested lists bind module-init globals
  * (`isModuleInitGlobalDeclaration`).
  *
- * The two answer alike on every list of a script that is not a for-in or for-of head. No caller has a default: each names its model.
+ * No caller has a default: each names its model.
  */
 export type ScriptVarModel = "statement-and-for-heads" | "with-for-in-of-heads";
 
@@ -90,8 +92,8 @@ export function isInWithBody(node: ts.Node): boolean {
 }
 
 /**
- * Whether the selected pipeline can instantiate these script variables. A catch parameter
- * redeclaration, a function-local declaration and an unsupported with body keep their own rules.
+ * Whether the selected pipeline can instantiate these script variables. A function-local declaration, and a `with`
+ * body or a catch parameter redeclaration the model does not resolve (`ScriptVarModel`), keep their own rules.
  */
 export function isModuleInitVarList(node: ts.Node | undefined, model: ScriptVarModel): boolean {
   if (node === undefined || !ts.isVariableDeclarationList(node) || !isVarDeclarationList(node)) return false;
@@ -106,7 +108,12 @@ export function isModuleInitVarList(node: ts.Node | undefined, model: ScriptVarM
     if (ts.isWithStatement(container)) {
       if (model !== "with-for-in-of-heads") return false;
     } else if (!SCRIPT_STATEMENT_CONTAINERS.has(container.kind)) return false;
-    if (ts.isCatchClause(container) && catchParameterIsRedeclared(container, node.declarations)) return false;
+    if (
+      ts.isCatchClause(container) &&
+      catchParameterIsRedeclared(container, node.declarations) &&
+      (model !== "with-for-in-of-heads" || !catchRedeclarationWritesParameter(container, node))
+    )
+      return false;
   }
   return true;
 }
@@ -204,12 +211,53 @@ export function catchParameterIsRedeclared(
 ): boolean {
   const parameter = clause.variableDeclaration?.name;
   if (parameter === undefined) return false;
-  const names = (name: ts.BindingName): string[] =>
-    ts.isIdentifier(name)
-      ? [name.text]
-      : name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : names(element.name)));
-  const parameterNames = new Set(names(parameter));
-  return declarations.some((declaration) => names(declaration.name).some((name) => parameterNames.has(name)));
+  const parameterNames = new Set(bindingNames(parameter));
+  return declarations.some((declaration) => bindingNames(declaration.name).some((name) => parameterNames.has(name)));
+}
+
+function bindingNames(name: ts.BindingName): string[] {
+  return ts.isIdentifier(name)
+    ? [name.text]
+    : name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : bindingNames(element.name)));
+}
+
+/** The parameter of `clause` when it is simple, the only kind a `var` of the catch block may redeclare (B.3.5). */
+function simpleCatchParameter(clause: ts.CatchClause): ts.Identifier | undefined {
+  const name = clause.variableDeclaration?.name;
+  return name !== undefined && ts.isIdentifier(name) ? name : undefined;
+}
+
+/**
+ * (#8299) Whether the Prepared lowering writes `clause`'s parameter wherever `list` redeclares it: the parameter is
+ * simple, and `list` is a for-of head or each declarator naming the parameter is an identifier. Both assign through
+ * the scope (`namesSimpleCatchParameter`); a pattern declarator's leaf would write the script var's global instead.
+ */
+function catchRedeclarationWritesParameter(clause: ts.CatchClause, list: ts.VariableDeclarationList): boolean {
+  const parameter = simpleCatchParameter(clause)?.text;
+  return (
+    parameter !== undefined &&
+    (list.declarations.every(
+      (declaration) => ts.isIdentifier(declaration.name) || !bindingNames(declaration.name).includes(parameter),
+    ) ||
+      isForOfVarHeadList(list))
+  );
+}
+
+/**
+ * (#8299, B.3.5) Whether `name`, bound by a `var` declaration of its function or script, sits in the block of a catch
+ * of that function or script whose simple parameter has the same name. There the name is the parameter's, so the
+ * declaration's write assigns the parameter while the `var` binding belongs to the function or script.
+ */
+export function namesSimpleCatchParameter(name: ts.Identifier): boolean {
+  for (
+    let child: ts.Node = name, parent = name.parent;
+    parent && !ts.isFunctionLike(parent) && !ts.isClassStaticBlockDeclaration(parent);
+    child = parent, parent = child.parent
+  ) {
+    if (ts.isCatchClause(parent) && parent.block === child && simpleCatchParameter(parent)?.text === name.text)
+      return true;
+  }
+  return false;
 }
 
 /** A modelled `var` list (`isModuleInitVarList`) has persistent globals; any other `var` still needs hoisting support. */

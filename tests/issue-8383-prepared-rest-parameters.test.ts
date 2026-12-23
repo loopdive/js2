@@ -5,7 +5,7 @@
 // function's `length` stops at it, and a call reaches it directly, through the dispatcher, through `apply`, `bind`,
 // `new` and a built-in's callback. Each compile takes seconds, so sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { abortBodies, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -93,19 +93,13 @@ var out = [counted(1, 2, 3), declared(1, 2), initialized(1), outer(1, 2, 3)].joi
 );
 
 it(
-  "any other use of `arguments` beside a rest parameter is a run-time abort of that function",
-  async () => {
-    const aborts = await abortBodies(
-      `
-function element(a, ...r) { return arguments[1]; }
-function escapes(...r) { return arguments; }
+  "any other use of `arguments` beside a rest parameter reads the function's unmapped object (#8464)",
+  async () =>
+    agrees(`
+function element(a, ...r) { a = 0; return arguments[0] + ":" + arguments[1]; }
+function escapes(...r) { r[0] = 0; return arguments; }
 function rebound(a, ...r) { arguments = r; return arguments.length; }
-element(1, 2); escapes(1); rebound(1);`,
-      runnerOptions(),
-    );
-    const reason = (name: string) => `${name}: ir/from-ast: arguments object beyond arguments.length (${name})`;
-    expect(aborts).toEqual(["element", "escapes", "rebound"].map(reason));
-  },
+var out = [element(1, 2), escapes(1)[0], rebound(1, 2, 3)].join("|");`),
   SLOW,
 );
 

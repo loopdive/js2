@@ -37,6 +37,7 @@ import {
   type Format,
   type State,
 } from "./dynamic-json-text.js";
+import { forEachKey } from "./own-key-loop.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { JSON_FORMAT_HELPER, JSON_SERIALIZE_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
 
@@ -273,13 +274,13 @@ const element =
   };
 
 /**
- * JO step 8 (§15.12.3) for the key at `index` of `keys`, the names of `object` to serialize, appended to `text`:
- * the quoted key, `:` and Str of the value, or nothing where the value has no representation.
+ * JO step 8 (§15.12.3) for `key`, a name of `object` to serialize, appended to `text`: the quoted key, `:` and Str of
+ * the value, or nothing where the value has no representation.
  */
 const property =
-  (b: ObjectStaticBuilders, instr: IrInstr, text: Accumulator, object: IrValueId, state: State, keys: IrValueId) =>
-  (index: IrValueId): IrInstr[] => {
-    const [key, value, quoted] = Array.from({ length: 3 }, b.fresh);
+  (b: ObjectStaticBuilders, instr: IrInstr, text: Accumulator, object: IrValueId, state: State) =>
+  (key: IrValueId): IrInstr[] => {
+    const [value, quoted] = Array.from({ length: 2 }, b.fresh);
     const read: Arm = (r) => [realmCall("js.object.get", [object, key, object], r)];
     // A replacer's list may name a member that is no own one, also one the realm does not hold.
     const unheld: Arm = (r) => b.abort(instr, UNPINNED_KEY, r);
@@ -291,7 +292,6 @@ const property =
       ...text.piece(str.text),
     ]);
     return [
-      ...getIndex(b, keys, index, key),
       ...(state.format === undefined
         ? read(value)
         : unlessUnpinned(b.memberAccess, object, key, "read", read, unheld, value, CARRIER)),
@@ -334,17 +334,12 @@ function container(
       const absent = b.holds(instr, names, ["undefined"]);
       return [...absent.instrs, b.branch(absent.cond, own, (s) => [carried(names, s)], r, CARRIER)];
     };
-  const properties = (): IrInstr[] => {
-    const [keys, length, zero] = Array.from({ length: 3 }, b.fresh);
-    return [
-      ...text.open("{"),
-      ...(format === undefined ? own(keys) : listed(format.names)(keys)),
-      ...lengthOfArrayLike(b, instr, keys, length).instrs,
-      numberConst(0, zero),
-      ...indexLoop(b, "json key", zero, length, property(b, instr, text, object, inside, keys)),
-      ...text.close("}"),
-    ];
-  };
+  const names = format === undefined ? own : listed(format.names);
+  const properties = (): IrInstr[] => [
+    ...text.open("{"),
+    ...forEachKey(b, instr, "json key", names, property(b, instr, text, object, inside)),
+    ...text.close("}"),
+  ];
   const open = opened(b, instr, object, stack);
   return [
     ...open.instrs,

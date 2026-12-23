@@ -1,21 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7560 — `Function.prototype.bind` on the Prepared path, a rung of the realm's built-in caller (#7557): a bound
-// function is a function object whose calls reach the caller. `new` and `instanceof` of a bound function, the bodies
-// of `Array.prototype` methods the realm lacks (`reverse`) stay the run-time abort. `apply` is
-// tests/issue-7560-apply.test.ts; `call` bound to a function is also tests/issue-7711-function-call-arity.test.ts.
+// function is a function object whose calls reach the caller. `instanceof` and ToString of a bound function and a call of
+// a bound `Function` stay the run-time abort. `apply` is tests/issue-7560-apply.test.ts; `call` bound to a function is
+// also tests/issue-7711-function-call-arity.test.ts.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, it, vi } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -116,6 +110,20 @@ var out = b1("B") + "|" + ab(o, { length: 2, 0: 5, 1: 6 }) + "|" + cc(f, o, 8, 9
 try { g.bind(null, 42)(); } catch (e) { r = e; } var bi = g.bind, ap = g.apply;
 var out = te(f.bind(null)) + r + te(function () { new bi(); }) + te(function () { new ap(); });`,
     ],
+    [
+      "new of a bound function constructs the target with the bound arguments and no bound this",
+      `var F = function (a, b) { this.a = a + b; }; var t = { a: 0 }; var B = F.bind(t, 5); var o = new B(6);
+var out = o.a + String(o instanceof F) + (Object.getPrototypeOf(o) === F.prototype) + t.a;`,
+    ],
+    [
+      "a sloppy target given undefined as its bound this gets the global object",
+      `var f = function () { return this; }; var out = String(f.bind()() === this) + (f.bind(null)() === this);`,
+    ],
+    [
+      "an Array.prototype method that changes its receiver, a function expression and Function itself as targets",
+      `var r = Function.prototype.call.bind(Array.prototype.reverse); var a = Array(1, 2);
+var out = String(r(a) === a) + a.join() + (function () {}).bind()() + typeof Function.bind(null);`,
+    ],
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
@@ -148,22 +156,8 @@ var out = String(Function.prototype.bind === f.bind) + String(f.apply === g.appl
 
 describe("#7560 — what ends at the run-time abort", () => {
   it.each([
-    ["new of a bound function", "var F = function (a) { this.a = a; }; var B = F.bind(null, 5); var o = new B();"],
     ["instanceof a bound function", "var F = function () {}; var B = F.bind(null); var o = new F(); o instanceof B;"],
-    [
-      "a bound Array.prototype method's missing body",
-      "var r = Function.prototype.call.bind(Array.prototype.reverse); var a = Array(1, 2); r(a);",
-    ],
-    ["a sloppy target given undefined as its bound this", "var f = function () { return this; }; f.bind()();"],
     ["ToString of a bound function", "var f = function () {}; var b = f.bind(null); String(b);"],
+    ["a call of a bound Function", "var F = Function.bind(null); F();"],
   ])("%s", async (_label, body) => aborts(body), SLOW);
-});
-
-describe("#7560 — what refuses", () => {
-  it.each([
-    ["bind off a function expression", "var b = (function () {}).bind();"],
-    ["a static of Function the realm lacks", "var k = function () {}; k(); var F = Function.bind(null);"],
-  ])("%s", async (_label, source) => {
-    await refusal(source, runnerOptions());
-  });
 });
