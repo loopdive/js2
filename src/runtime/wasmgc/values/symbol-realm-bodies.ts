@@ -7,6 +7,7 @@
  */
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../contracts/well-known-symbols.js";
 import type { BuiltinFunctionPropertyOperands } from "./builtin-function-property-bodies.js";
+import type { RealmWrapperKind } from "./primitive-wrapper-bodies.js";
 import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 
@@ -101,8 +102,8 @@ export function buildSymbolDescriptionDefinition(
 
 /**
  * `(externref) -> externref`: `get Symbol.prototype.description` (§20.4.3.2) of the receiver param 0: thisSymbolValue
- * (`incompatible` for any other value: no Symbol object exists on this path), then its description, `undefined`
- * where it has none.
+ * (a Symbol object's, of the kind `wrapper` where the realm holds one, else `incompatible` for any other value), then
+ * its description, `undefined` where it has none.
  */
 export function buildSymbolDescriptionGetterDefinition(
   symbol: TypeHandle,
@@ -110,14 +111,34 @@ export function buildSymbolDescriptionGetterDefinition(
   literal: (text: string) => NeutralInstr[],
   undefinedValue: NeutralInstr[],
   incompatible: NeutralInstr[],
+  wrapper: RealmWrapperKind | undefined,
 ): Definition {
   const description = buildSymbolDescriptionDefinition(symbol, anyString, literal, undefinedValue);
+  const isA = (typeIdx: TypeHandle): NeutralInstr[] => [
+    { op: "local.get", index: 0 },
+    { op: "value.to_object" },
+    { op: "object.is", type: typeIdx },
+  ];
+  const unwrap: NeutralInstr[] = wrapper
+    ? [
+        ...isA(wrapper.typeIdx),
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            { op: "local.get", index: 0 },
+            { op: "call", funcIdx: wrapper.read },
+            { op: "value.from_object" },
+            { op: "local.set", index: 0 },
+          ],
+        },
+      ]
+    : [];
   return {
     locals: description.locals,
     body: [
-      { op: "local.get", index: 0 },
-      { op: "value.to_object" },
-      { op: "object.is", type: symbol },
+      ...unwrap,
+      ...isA(symbol),
       { op: "i32.eqz" },
       { op: "if", blockType: { kind: "empty" }, then: incompatible },
       ...description.body,
