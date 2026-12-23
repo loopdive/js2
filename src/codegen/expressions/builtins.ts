@@ -35,6 +35,7 @@ import { emitThrowRangeError, emitThrowTypeError } from "./helpers.js";
 import { isStaticNaN, tryStaticToNumber } from "./misc.js";
 import { sourceOverridesMethodOnReceiver } from "./member-override-scan.js";
 import { objectCoercionPreservesDate } from "../object-ctor-primitive-receiver.js";
+import type { PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 // ── Builtins ─────────────────────────────────────────────────────────
@@ -307,7 +308,7 @@ export function ensureDateIsoStringHelper(ctx: CodegenContext): number {
   );
 
   /** `(local / divisor) % modulo` as an i32. */
-  const field = (local: number, divisor: bigint, modulo = 100n): Instr[] => [
+  const field = (local: number, divisor: bigint, modulo = 100n): PlainInstr[] => [
     { op: "local.get", index: local },
     { op: "i64.const", value: divisor },
     { op: "i64.div_s" },
@@ -316,7 +317,7 @@ export function ensureDateIsoStringHelper(ctx: CodegenContext): number {
     { op: "i32.wrap_i64" },
   ];
   const fields = {
-    year: [{ op: "local.get", index: L_YEAR }, { op: "i32.wrap_i64" }] satisfies Instr[],
+    year: [{ op: "local.get", index: L_YEAR }, { op: "i32.wrap_i64" }] satisfies PlainInstr[],
     month: field(L_PACKED, 100n),
     date: field(L_PACKED, 1n),
     hours: field(L_MSDAY, 3600000n),
@@ -325,7 +326,7 @@ export function ensureDateIsoStringHelper(ctx: CodegenContext): number {
     milliseconds: field(L_MSDAY, 1n, 1000n),
   };
   const text = isoTextLocals(ctx, L_TMP + 1);
-  body.push(...isoDateText(ctx, text.at, (name) => fields[name]));
+  body.push(...neutralToGc(isoDateText(ctx, text.at, (name) => fields[name])));
 
   pushDefinedFunc(ctx, funcIdx, {
     name: "__date_iso_string",
