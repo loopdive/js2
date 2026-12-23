@@ -50,7 +50,7 @@ and no new algorithm:
 - A built-in that lacks one of its own keys in the realm keeps the named abort (`partialOwnKeys`).
 
 In the same table as the typed array guard: `Reflect.ownKeys(new Uint8Array(2))` answered an empty list, silently wrong.
-`js.object.own-keys` gets the row its two string siblings have, the named abort. `own-symbols` needs none: a typed
+`js.object.own-keys` gets the row its two string siblings have, the named abort (PR 8396 landed the same row first). `own-symbols` needs none: a typed
 array's elements are no Symbol keys.
 
 ### Acceptance criteria
