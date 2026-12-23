@@ -63,6 +63,9 @@ export type RuntimeFeature =
 
 export type HostCapabilityId = RuntimeHostCapabilityId;
 
+/** (#8427) A native provider serves both: its body is neutral, and the backend is chosen below it. */
+export const RUNTIME_BACKENDS = Object.freeze<readonly RuntimeBackend[]>(["linear", "wasmgc"]);
+
 export const RUNTIME_BACKEND_REQUIREMENTS = Object.freeze([
   "async.native.drive",
   "async.native.number-boundary",
@@ -99,7 +102,6 @@ export const PURE_MATH_RUNTIME_PROVIDER_IDS = Object.freeze([
   "selfhost.math.log1p",
   "selfhost.math.log2",
   "selfhost.math.pow",
-  "selfhost.math.reduce-trig",
   "selfhost.math.round",
   "selfhost.math.sign",
   "selfhost.math.sin",

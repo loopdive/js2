@@ -9,6 +9,7 @@ import { buildClosureInvocationBoundary } from "../src/runtime/wasmgc/values/clo
 import type { Instr } from "../src/wasm/model/instructions.js";
 import { agreesWithNode, preparedOptions, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 const SLOW = 240_000;
 const options = () => ({ ...preparedOptions(), skipSemanticDiagnostics: true });
@@ -81,7 +82,7 @@ new A();
       construct: { callee: 9, target: 8 },
     };
     const slots = { previousThis: 10, previousArgc: 11, previousExtras: 12, result: 13 };
-    const body = buildClosureInvocationBoundary(state, 0, slots, []);
+    const body = neutralToGc(buildClosureInvocationBoundary(state, 0, slots, []));
     // Every instruction list in the boundary, nested ones included, with whether it is the top level.
     const lists: { readonly top: boolean; readonly instrs: readonly Instr[] }[] = [];
     const walk = (value: unknown, top: boolean): void => {
@@ -106,7 +107,7 @@ new A();
     expect(clearing).toHaveLength(1);
     expect(clearing[0]!.top).toBe(false);
     expect(clearThenThrow(clearing[0]!.instrs)).toBe(true);
-    const without = buildClosureInvocationBoundary({ ...state, construct: undefined }, 0, slots, []);
+    const without = neutralToGc(buildClosureInvocationBoundary({ ...state, construct: undefined }, 0, slots, []));
     expect(JSON.stringify(without).includes("ref.null.eq")).toBe(false);
   });
 

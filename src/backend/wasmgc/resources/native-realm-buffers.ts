@@ -79,7 +79,8 @@ import {
   buildUint8ArrayDecodedLengthDefinition,
 } from "../../../runtime/wasmgc/values/realm-uint8-array-decode.js";
 import { buildUint8ArrayEncodeDefinition } from "../../../runtime/wasmgc/values/realm-uint8-array-encode.js";
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -174,6 +175,7 @@ const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, 
   "js.object.set-integrity": "object-unmodelled",
   "js.object.test-integrity": "object-unmodelled",
   "js.object.create-with-prototype": "object-unmodelled",
+  "js.object.set-prototype-link": "prototype-unmodelled",
   "js.object.delete": "delete",
 };
 
@@ -305,7 +307,7 @@ export function fillNativeRealmBuffers(
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
     throwRangeError: realmErrorThrow("RangeError")(d, kernel),
   };
-  const fill = (handle: FunctionReservation | undefined, definition: { locals: LocalDef[]; body: Instr[] }) =>
+  const fill = (handle: FunctionReservation | undefined, definition: { locals: LocalDef[]; body: NeutralInstr[] }) =>
     tx.fillFunction(handle!, definition);
   for (const name of [...BUFFER_CONTRACTS, ...SHARED_BUFFER_CONTRACTS, ...BUFFER_TRANSFER_CONTRACTS])
     if (buffers.contracts[name]) fill(buffers.contracts[name], BUFFER_BODIES[name](operands));

@@ -10,15 +10,15 @@
  * object for its [[Prototype]]. It dies with the object, and its length is the number of classes the object was
  * initialized by, not of their elements.
  */
-import type { Instr, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import type { NativeDeclaredType } from "./native-resource-declaration-types.js";
 import { OBJECT_FIELD_COUNT, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
-import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import { PROXY_FIELD } from "./proxy-realm-bodies.js";
 
-type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
+type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
 /** The list's field of an ordinary object, after the {@link OBJECT_FIELD_COUNT} fields every program has. */
 const LIST_FIELD = OBJECT_FIELD_COUNT;
@@ -47,8 +47,8 @@ export interface PrivateElementOperands {
   readonly proxyTypeIdx?: number;
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
 
 /** The first params of every body that looks an object up. */
 const [OBJECT, CLASS] = [0, 1] as const;
@@ -60,59 +60,67 @@ const localTypes = (d: PrivateElementOperands): LocalDef[] => [
   { name: "holder", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
   { name: "node", type: { kind: "ref_null", typeIdx: d.nodeTypeIdx } },
 ];
-const classKey = (): Instr[] => [get(CLASS), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: EQ_HEAP_TYPE }];
-const nodeField = (d: PrivateElementOperands, { node }: NodeLocals, field: keyof typeof NODE_FIELD): Instr[] => [
+const classKey = (): NeutralInstr[] => [
+  get(CLASS),
+  { op: "value.to_object" },
+  { op: "object.as", type: COMPARABLE_OBJECT },
+];
+const nodeField = (d: PrivateElementOperands, { node }: NodeLocals, field: keyof typeof NODE_FIELD): NeutralInstr[] => [
   get(node),
-  { op: "struct.get", typeIdx: d.nodeTypeIdx, fieldIdx: NODE_FIELD[field] },
+  { op: "record.get", type: d.nodeTypeIdx, field: NODE_FIELD[field] },
 ];
-const listOfHolder = (d: PrivateElementOperands, { holder }: NodeLocals): Instr[] => [
+const listOfHolder = (d: PrivateElementOperands, { holder }: NodeLocals): NeutralInstr[] => [
   get(holder),
-  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: LIST_FIELD },
+  { op: "record.get", type: d.objectTypeIdx, field: LIST_FIELD },
 ];
-const unlessNull = (value: Instr[], then: Instr[]): Instr[] => [
+const unlessNull = (value: NeutralInstr[], then: NeutralInstr[]): NeutralInstr[] => [
   ...value,
-  { op: "ref.is_null" },
+  { op: "object.is_null" },
   { op: "i32.eqz" },
   { op: "if", blockType: { kind: "empty" }, then },
 ];
-const whereNull = (value: Instr[], then: Instr[]): Instr[] => [
+const whereNull = (value: NeutralInstr[], then: NeutralInstr[]): NeutralInstr[] => [
   ...value,
-  { op: "ref.is_null" },
+  { op: "object.is_null" },
   { op: "if", blockType: { kind: "empty" }, then },
 ];
-const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
+const answer = (value: number): NeutralInstr[] => [{ op: "i32.const", value }, { op: "return" }];
 
 /**
  * The ordinary object that holds the list of `object`, null where that is no object: an ordinary object itself, and
  * for a function or a proxy the ordinary object its carrier holds.
  */
-function holderOfObject(d: PrivateElementOperands, { value }: NodeLocals): Instr[] {
+function holderOfObject(d: PrivateElementOperands, { value }: NodeLocals): NeutralInstr[] {
   const object: ValType = { kind: "ref_null", typeIdx: d.objectTypeIdx };
   /** `then` of the value where it is a `typeIdx`, else `otherwise`. */
-  const where = (typeIdx: TypeHandle, then: Instr[], otherwise: Instr[]): Instr[] => [
+  const where = (typeIdx: TypeHandle, then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr[] => [
     get(value),
-    { op: "ref.test", typeIdx },
+    { op: "object.is", type: typeIdx },
     {
       op: "if",
       blockType: { kind: "val", type: object },
-      then: [get(value), { op: "ref.cast", typeIdx }, ...then],
+      then: [get(value), { op: "object.as", type: typeIdx }, ...then],
       else: otherwise,
     },
   ];
-  const carried = (typeIdx: TypeHandle, fieldIdx: number, otherwise: Instr[]): Instr[] =>
-    where(typeIdx, [{ op: "struct.get", typeIdx, fieldIdx }, ...asOrdinaryObject(d.objectTypeIdx)], otherwise);
-  const none: Instr[] = [{ op: "ref.null", typeIdx: d.objectTypeIdx }];
+  const carried = (typeIdx: TypeHandle, fieldIdx: number, otherwise: NeutralInstr[]): NeutralInstr[] =>
+    where(
+      typeIdx,
+      [{ op: "record.get", type: typeIdx, field: fieldIdx }, ...asOrdinaryObject(d.objectTypeIdx)],
+      otherwise,
+    );
+  const none: NeutralInstr[] = [{ op: "object.null", type: d.objectTypeIdx }];
   const ofProxy = d.proxyTypeIdx === undefined ? none : carried(d.proxyTypeIdx, PROXY_FIELD.elements, none);
   return [
     get(OBJECT),
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     set(value),
     ...where(d.objectTypeIdx, [], carried(d.closureRootTypeIdx, CLOSURE_BAG_FIELD_IDX, ofProxy)),
   ];
 }
 
 /** Sets `holder`, and `node` to the holder's node of the class, null without one. */
-const findNode = (d: PrivateElementOperands, at: NodeLocals): Instr[] => [
+const findNode = (d: PrivateElementOperands, at: NodeLocals): NeutralInstr[] => [
   ...holderOfObject(d, at),
   set(at.holder),
   ...unlessNull(
@@ -128,7 +136,7 @@ const findNode = (d: PrivateElementOperands, at: NodeLocals): Instr[] => [
           [
             ...nodeField(d, at, "key"),
             ...classKey(),
-            { op: "ref.eq" },
+            { op: "object.same" },
             { op: "i32.eqz" },
             {
               op: "if",
@@ -143,20 +151,23 @@ const findNode = (d: PrivateElementOperands, at: NodeLocals): Instr[] => [
 ];
 
 /** Sets `node` to a new node of the class at the head of the holder's list. */
-const addNode = (d: PrivateElementOperands, at: NodeLocals): Instr[] => [
+const addNode = (d: PrivateElementOperands, at: NodeLocals): NeutralInstr[] => [
   get(at.holder),
   ...classKey(),
-  { op: "ref.null", typeIdx: d.propMapTypeIdx },
+  { op: "object.null", type: d.propMapTypeIdx },
   ...listOfHolder(d, at),
-  { op: "struct.new", typeIdx: d.nodeTypeIdx },
+  { op: "record.new", type: d.nodeTypeIdx },
   { op: "local.tee", index: at.node },
-  { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: LIST_FIELD },
+  { op: "record.set", type: d.objectTypeIdx, field: LIST_FIELD },
 ];
 
 /** `(value, class) -> i32`: whether `value` is an object with a node of that class evaluation. */
 export function buildPrivateElementsFindDefinition(d: PrivateElementOperands): Definition {
   const at = nodeLocals(2);
-  return { locals: localTypes(d), body: [...findNode(d, at), get(at.node), { op: "ref.is_null" }, { op: "i32.eqz" }] };
+  return {
+    locals: localTypes(d),
+    body: [...findNode(d, at), get(at.node), { op: "object.is_null" }, { op: "i32.eqz" }],
+  };
 }
 
 /** `(object, class) -> i32`: gives the object a node of that class evaluation; 0 where it has one. */
@@ -174,17 +185,17 @@ export function buildPrivateElementsAddDefinition(d: PrivateElementOperands): De
 }
 
 /** (#8458) The private field at `index` of the node's fields, null while it is not added. */
-const fieldAt = (d: PrivateElementOperands, at: NodeLocals, index: number): Instr[] => [
+const fieldAt = (d: PrivateElementOperands, at: NodeLocals, index: number): NeutralInstr[] => [
   ...nodeField(d, at, "fields"),
   get(index),
-  { op: "array.get", typeIdx: d.propMapTypeIdx },
+  { op: "sequence.get", type: d.propMapTypeIdx },
 ];
 
 /** `(value, class, index) -> externref`: the private field at `index` that `value` has of that class, null without it. */
 export function buildPrivateFieldFindDefinition(d: PrivateElementOperands): Definition {
   const INDEX = 2;
   const at = nodeLocals(3);
-  const none: Instr[] = [{ op: "ref.null.extern" }, { op: "return" }];
+  const none: NeutralInstr[] = [{ op: "value.null" }, { op: "return" }];
   return {
     locals: localTypes(d),
     body: [
@@ -192,7 +203,7 @@ export function buildPrivateFieldFindDefinition(d: PrivateElementOperands): Defi
       ...whereNull([get(at.node)], none),
       ...whereNull(nodeField(d, at, "fields"), none),
       ...fieldAt(d, at, INDEX),
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
     ],
   };
 }
@@ -204,7 +215,7 @@ export function buildPrivateFieldFindDefinition(d: PrivateElementOperands): Defi
 export function buildPrivateFieldAddDefinition(d: PrivateElementOperands): Definition {
   const [INDEX, COUNT, VALUE] = [2, 3, 4] as const;
   const at = nodeLocals(5);
-  const none: Instr = { op: "ref.null.eq" };
+  const none: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
   return {
     locals: localTypes(d),
     body: [
@@ -213,30 +224,30 @@ export function buildPrivateFieldAddDefinition(d: PrivateElementOperands): Defin
       ...whereNull(nodeField(d, at, "fields"), [
         get(at.node),
         get(COUNT),
-        { op: "array.new_default", typeIdx: d.propMapTypeIdx },
-        { op: "struct.set", typeIdx: d.nodeTypeIdx, fieldIdx: NODE_FIELD.fields },
+        { op: "sequence.new_default", type: d.propMapTypeIdx },
+        { op: "record.set", type: d.nodeTypeIdx, field: NODE_FIELD.fields },
       ]),
       ...unlessNull(fieldAt(d, at, INDEX), answer(0)),
       ...nodeField(d, at, "fields"),
       get(INDEX),
       none,
       get(VALUE),
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "i32.const", value: 0 },
       { op: "i32.const", value: 0 },
       none,
       none,
-      { op: "struct.new", typeIdx: d.propEntryTypeIdx },
-      { op: "array.set", typeIdx: d.propMapTypeIdx },
+      { op: "record.new", type: d.propEntryTypeIdx },
+      { op: "sequence.set", type: d.propMapTypeIdx },
       { op: "i32.const", value: 1 },
     ],
   };
 }
 
-const foundField = (d: PrivateElementOperands): Instr[] => [
+const foundField = (d: PrivateElementOperands): NeutralInstr[] => [
   get(0),
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.propEntryTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: d.propEntryTypeIdx },
 ];
 
 /** `(field) -> externref`: the value of a private field that `private-field-find` answered. */
@@ -244,8 +255,8 @@ export const buildPrivateFieldReadDefinition = (d: PrivateElementOperands): Defi
   locals: [],
   body: [
     ...foundField(d),
-    { op: "struct.get", typeIdx: d.propEntryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
-    { op: "extern.convert_any" },
+    { op: "record.get", type: d.propEntryTypeIdx, field: PROP_ENTRY_FIELD.value },
+    { op: "value.from_object" },
   ],
 });
 
@@ -255,7 +266,7 @@ export const buildPrivateFieldWriteDefinition = (d: PrivateElementOperands): Def
   body: [
     ...foundField(d),
     get(1),
-    { op: "any.convert_extern" },
-    { op: "struct.set", typeIdx: d.propEntryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
+    { op: "value.to_object" },
+    { op: "record.set", type: d.propEntryTypeIdx, field: PROP_ENTRY_FIELD.value },
   ],
 });

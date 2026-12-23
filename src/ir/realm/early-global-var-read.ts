@@ -105,7 +105,8 @@ function varsOfRealmGlobals(
  * the built-in; this path gives a script `var` a home of its own, which is `undefined` until then.
  *
  * The answer takes the code to look at: `declaration`, which may be called before any statement runs, or without one the
- * top level of all `sources`, each in the order it is evaluated in. So a unit is asked about before it is lowered. A
+ * top level of all `sources`, each in the order it is evaluated in. (#8373) A function of no source in `sources`, a
+ * realm library's, reads names of its own. So a unit is asked about before it is lowered. A
  * function whose body is the abort (`aborted`) reads nothing.
  */
 export function earlyGlobalVarReads(
@@ -144,7 +145,7 @@ export function earlyGlobalVarReads(
       }
       return undefined;
     };
-    if (declaration) return visit([declaration], new Set());
+    if (declaration) return sources.includes(declaration.getSourceFile()) ? visit([declaration], new Set()) : undefined;
     return sources
       .map(({ statements }) =>
         visit(

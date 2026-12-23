@@ -102,6 +102,7 @@ import { addFuncType } from "./registry/types.js";
 import { ensureExternStrictEqHelper } from "./any-helpers.js"; // (#5268 review R2-1) key de-dup
 import { fnIntrinsicKeyPhases } from "./object-model/object-own-key-order.js"; // (#6770 S3) function key order
 import { CARRIER_BAG_HAS } from "./object-model/native-names.js"; // (#6770) leaf-shared name
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /** #3468 closure-own-property side table (`closure-props.ts`). */
 const IS_CLOSURE_PROP_CARRIER = "__is_closure_prop_carrier";
@@ -307,7 +308,7 @@ export function buildBagMarkerTestInstrs(
 ): Instr[] {
   const propEntryTypeIdx = ctx.objectRuntimeTypes?.propEntryTypeIdx;
   if (propEntryTypeIdx === undefined) return [{ op: "i32.const", value: 0 }];
-  return buildCarrierBagMarkerBody(propEntryTypeIdx, args);
+  return neutralToGc(buildCarrierBagMarkerBody(propEntryTypeIdx, args));
 }
 
 /**
@@ -529,7 +530,7 @@ export function fillCarrierBagVisibility(ctx: CodegenContext): void {
       error: errorArm,
     });
     if (body === undefined) return;
-    setFn(CARRIER_BAG_OF, [{ name: "bag", type: EXT }], body);
+    setFn(CARRIER_BAG_OF, [{ name: "bag", type: EXT }], neutralToGc(body));
   }
 
   /** `bag = __carrier_bag_of(obj); if (bag == null) <miss>;` */
@@ -559,12 +560,14 @@ export function fillCarrierBagVisibility(ctx: CodegenContext): void {
       { name: "e", type: { kind: "ref_null", typeIdx: propEntryTypeIdx } },
       { name: "v", type: { kind: "anyref" } },
     ],
-    buildCarrierBagHasBody({
-      objectTypeIdx,
-      bagOfIdx,
-      objFindIdx,
-      markerPropEntryTypeIdx: ctx.objectRuntimeTypes?.propEntryTypeIdx,
-    }),
+    neutralToGc(
+      buildCarrierBagHasBody({
+        objectTypeIdx,
+        bagOfIdx,
+        objFindIdx,
+        markerPropEntryTypeIdx: ctx.objectRuntimeTypes?.propEntryTypeIdx,
+      }),
+    ),
   );
 
   // ── __carrier_bag_gopd(obj, key) -> externref (null = NOT HANDLED) ──────

@@ -69,7 +69,7 @@ import { vectorCensus } from "./prepared-vector-census.js";
 import { numberToStringIntegerBeforeScratch } from "../runtime/wasmgc/values/number-format-bodies.js";
 
 /**
- * (#7354) The runtime policy a Prepared presentation selects. On wasmgc standalone the number boundary is the
+ * (#7354) The runtime policy a Prepared presentation selects. On standalone the number boundary is the
  * native value runtime (`__box_number` / `__unbox_number`), which the census below authenticates; every other
  * family and target keeps its default (unsupported). Each further native family the presentation admits is
  * chosen here, beside the census that authenticates it: (#7354 D1) the dynamic value also boxes booleans
@@ -80,16 +80,7 @@ export function preparedPresentationPolicy(
   backend: PreparedIrBackendOptions["backend"],
   target: PreparedIrBackendOptions["target"],
 ): RuntimeManifestPolicy {
-  // (#8381) Linear memory has the string operations whose runtime bodies are neutral.
-  if (backend === "linear")
-    return {
-      backend,
-      target,
-      stringConst: { storage: "native" },
-      stringEq: { eq: "native" },
-      stringLen: { len: "native" },
-    };
-  return backend === "wasmgc" && target === "standalone"
+  return target === "standalone"
     ? {
         backend,
         target,
@@ -106,14 +97,13 @@ export function preparedPresentationPolicy(
 
 /**
  * (#7354 Str2) The number formatter's physical policy, which the backend requires once the program formats a
- * number (the support batch exists only on wasmgc standalone): the ordinary pipeline's reading, so both pipelines
+ * number (the support batch exists only on standalone): the ordinary pipeline's reading, so both pipelines
  * fill the same `number_toString` body.
  */
 export function preparedNumberFormatOptions(
-  backend: PreparedIrBackendOptions["backend"],
   target: PreparedIrBackendOptions["target"],
 ): Pick<PreparedIrBackendOptions, "numberFormat"> {
-  return backend === "wasmgc" && target === "standalone"
+  return target === "standalone"
     ? { numberFormat: { integerBeforeScratch: numberToStringIntegerBeforeScratch() } }
     : {};
 }
