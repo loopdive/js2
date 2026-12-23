@@ -55,5 +55,6 @@ generated property classes and most of `String.prototype.split` and of the synta
 - Aborts by name: a Proxy receiver. In a program that uses `Symbol`, the conversion of a RegExp still aborts (#8426).
 - A module that runs no top-level code writes its conversions in place. There the conversion of `source` reached
   RegExp.prototype.toString again without end, and the compiler ran out of stack. Such a module now shares the
-  conversions, as it does with the Array family. The program is still not compiled: it is refused by name
-  (`js.closure.call:0 needs runtime function materialization`), as on main 999d893268.
+  conversions, as it does with the Array family. On main 999d893268 such a program was still
+  refused by name (`js.closure.call:0 needs runtime function materialization`). With main 3d4df07838 merged it compiles
+  and answers as node does (2026-12-23).

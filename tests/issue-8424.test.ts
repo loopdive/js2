@@ -47,9 +47,13 @@ it("uses a replaced RegExp.prototype.toString, and the root's once it is deleted
   `);
 }, 600000);
 
-it("refuses a module that runs no top-level code by name, as without the conversion", async () => {
-  const source = `export function test(): number { return /b/.test("abc") ? 1 : 0; }`;
+it("converts a RegExp in a module that runs no top-level code", async () => {
   // Written in place, the conversion of `source` contained itself, and the compiler threw a RangeError.
+  const source = `export function test(): number {
+    const own: any = /b/;
+    own.toString = function () { return "own"; };
+    return /b/.test("abc") && String(/b/g) === "/b/g" && own + "" === "own" ? 1 : 0;
+  }`;
   const options = {
     wholeProgram: { kind: "prepared-program-required", version: 1 },
     target: "standalone",
@@ -59,7 +63,8 @@ it("refuses a module that runs no top-level code by name, as without the convers
     emitWat: false,
     skipSemanticDiagnostics: true,
   } as const;
-  const { success, errors } = await compile(source, options, undefined, "refuse");
-  expect(success).toBe(false);
-  expect(errors.map(({ message }) => message).join()).toContain("js.closure.call:0 needs runtime function");
+  const { success, errors, binary } = await compile(source, options, undefined, "refuse");
+  expect(success, errors.map(({ message }) => message).join()).toBe(true);
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary), {});
+  expect((exports.test as () => number)()).toBe(1);
 }, 600000);
