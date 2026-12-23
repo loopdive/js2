@@ -7,14 +7,18 @@
  * `Array(…args)` and `new Array(…args)` with the callee the realm's `%Array%` (§23.1.1.1; a call and a construct
  * answer alike, NewTarget being the active function): no argument is an empty array; one number argument is
  * ArrayCreate of it, whose realm body throws the realm's RangeError for a number that is no array length; one argument
- * of any other kind, or several, is an array of them. Any other callee holding the constructor (through a variable)
- * reaches the dispatcher, whose built-in arm is the run-time abort.
+ * of any other kind, or several, is an array of them. A call through a value has them in the caller's vector
+ * ({@link arrayOfArguments}).
  *
  * The values of both are already evaluated (the front end, left to right), and defining them after is the same: a
  * fresh array runs no program code on a define (CreateDataProperty, never [[Set]], so no setter of Array.prototype).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { createDataElement, emptyArray } from "./dynamic-array-like.js";
+import { callArguments } from "./dynamic-index-loop.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
@@ -38,6 +42,17 @@ export function dynamicArrayConstruction(
     return [...b.toNumber(instr, value, length), realmCall("js.object.create-array", [length], r)];
   };
   return b.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
+}
+
+/** (#8663) `Array(…)` of a call's two or more arguments, which the realm's built-in caller may hold in its vector. */
+export function arrayOfArguments(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const count = b.fresh();
+  const list = callArguments(b, "Array argument index", call, count);
+  return [
+    list.count,
+    ...emptyArray(b, result),
+    ...list.each((value, index) => createDataElement(b, result, index, value)),
+  ];
 }
 
 /** (#7579) The front end's array literal call (`ARRAY_LITERAL_HELPER`): its length, then key-value pairs. */
