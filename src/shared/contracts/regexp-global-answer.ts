@@ -5,6 +5,6 @@
  * (#8150) where a write has changed %RegExp.prototype%.
  * Shared by the IR, which branches on them, and the realm body that returns them, so neither imports the other.
  */
-// The shadow check covers own properties only. A prototype swap is impossible today (`Object.setPrototypeOf` is not
-// held and the `__proto__` row is unavailable); a lane that adds either must extend `__realm_regexp_global`.
+// The shadow check covers own properties only: a RegExp with another prototype never reaches it, the IR branches on
+// that first (`unlessSubclassMade`).
 export const REGEXP_GLOBAL_ANSWER = Object.freeze({ shadowed: -1, global: 1 } as const);

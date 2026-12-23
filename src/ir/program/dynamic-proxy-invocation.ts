@@ -1,12 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { argumentArray } from "./dynamic-array-like.js";
-import {
-  whereConstructor,
-  whereSourceClosure,
-  ordinaryConstruct,
-  getPrototype,
-} from "./dynamic-function-operations.js";
+import { whereConstructor, constructList, getPrototype } from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
@@ -79,43 +74,34 @@ export function proxyCall(
   return (r) => [...callable.instrs, b.branch(callable.cond, invoke, notCallable, r, CARRIER)];
 }
 
-/** [[Construct]] of the proxy's `target` with the proxy's `newTarget` (§10.5.13 step 7). */
-function forwardedConstruct(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  target: IrValueId,
-  vector: IrValueId,
-  newTarget: IrValueId,
-): Arm {
-  // The existing invocation record can publish only the actual callee.
-  if (b.program.observesNewTarget) return (r) => b.abort(instr, "new.target in a forwarded proxy constructor", r);
-  const f = b.functionOperations;
-  // §10.1.14 GetPrototypeFromConstructor. The realm of the default prototype is the last target's (GetFunctionRealm).
-  const throughGet =
-    (proxy: IrValueId): Arm =>
-    (r) => {
-      const [name, prototype] = [namedKey(b, "prototype"), b.fresh()];
-      const primitive: Arm = (s) => [...liveProxyBase(b, instr, proxy, "construct").instrs, carried(prototype, s)];
-      return [
-        ...name.instrs,
-        ...proxyGet(b, instr, proxy, name.key, proxy)(prototype),
-        ...b.answeringProxies.splitKinds(
-          instr,
-          prototype,
-          (kind) => IS_OBJECT[kind],
-          (s) => [carried(prototype, s)],
-          () => primitive,
-          r,
-          CARRIER,
-        ),
-      ];
-    };
-  const readPrototype = byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(f, fn, r), CARRIER);
-  const invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => callWithList(fn, object)(vector)(answer);
-  return whereSourceClosure(f, target, ordinaryConstruct(f, instr, target, invoke, newTarget, readPrototype), (r) =>
-    b.abort(instr, "a forwarded proxy with a built-in constructor", r),
-  );
-}
+/**
+ * Get(`newTarget`, "prototype") where `newTarget` may be a proxy (§10.1.14 GetPrototypeFromConstructor). The realm of
+ * the default prototype is the last target's (GetFunctionRealm), so a proxy the read revoked throws.
+ */
+const prototypeReader =
+  (b: ObjectStaticBuilders, instr: IrInstr) =>
+  (newTarget: IrValueId): Arm => {
+    const throughGet =
+      (proxy: IrValueId): Arm =>
+      (r) => {
+        const [name, prototype] = [namedKey(b, "prototype"), b.fresh()];
+        const primitive: Arm = (s) => [...liveProxyBase(b, instr, proxy, "construct").instrs, carried(prototype, s)];
+        return [
+          ...name.instrs,
+          ...proxyGet(b, instr, proxy, name.key, proxy)(prototype),
+          ...b.answeringProxies.splitKinds(
+            instr,
+            prototype,
+            (kind) => IS_OBJECT[kind],
+            (s) => [carried(prototype, s)],
+            () => primitive,
+            r,
+            CARRIER,
+          ),
+        ];
+      };
+    return byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(b.functionOperations, fn, r), CARRIER);
+  };
 
 /** IsConstructor of `value`, a Proxy or a function: `then` where its innermost target is one (§10.5.14 step 7), no trap run. */
 export const whereBaseConstructs =
@@ -154,7 +140,17 @@ export function proxyConstruct(
           r,
           CARRIER,
         ),
-      forward: (target) => forwardedConstruct(b, instr, target, vector, newTarget),
+      // (§10.5.13 step 7) new.target is passed on, not reset to the target.
+      forward: (target) =>
+        constructList(
+          b.functionOperations,
+          instr,
+          target,
+          vector,
+          newTarget,
+          "a forwarded proxy with a built-in constructor",
+          { readPrototype: prototypeReader(b, instr) },
+        ),
     });
   };
   const collected = withList(construct);

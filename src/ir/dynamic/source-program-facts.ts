@@ -39,6 +39,7 @@ import {
   pristineBuiltinGlobal,
 } from "../realm/builtin-global-binding.js";
 import type { RealmGlobals } from "../realm/realm-static-call.js";
+import { isLibrarySource, perPart } from "../realm-library/program-parts.js";
 
 interface ProgramFacts {
   /**
@@ -83,7 +84,7 @@ interface ProgramAbsences {
 
 /**
  * The absences the script variables are planned from, before the rest of the facts. (#7672) A `var` in `repeatedGlobals`
- * leaves its global unchanged.
+ * leaves its global unchanged. (#8373) Each part of the program is asked alone.
  */
 export function programAbsences(
   checker: ts.TypeChecker,
@@ -96,14 +97,14 @@ export function programAbsences(
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
   };
-  let isolated: boolean | undefined;
+  const symbolIsIsolated = perPart(sourceFiles, (part) => {
+    let isolated: boolean | undefined;
+    return () => (isolated ??= programIsolatesSymbol(checker, part, sourceGoal));
+  });
   return {
     globals,
     isolatedSymbolBinding: (node) =>
-      functionObjects &&
-      node.text === "Symbol" &&
-      globals.isPristineGlobal(node) &&
-      (isolated ??= programIsolatesSymbol(checker, sourceFiles, sourceGoal)),
+      functionObjects && node.text === "Symbol" && globals.isPristineGlobal(node) && symbolIsIsolated(node),
   };
 }
 
@@ -277,7 +278,13 @@ function receiverBindings(
   let coercesReceiver = false;
   const visit = (node: ts.Node): void => {
     observesNewTarget ||= isClassDefinition(node) || isNewTargetObserver(node);
-    if (checksEval && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
+    if (
+      checksEval &&
+      !isLibrarySource(node.getSourceFile()) &&
+      ts.isIdentifier(node) &&
+      GLOBAL_ALIASES.has(node.text) &&
+      !isNonReferenceName(node)
+    )
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     // (#8383) A rest parameter's Array is made of the entry's count and extras, an arrow's too.
     closuresReadArgumentsEntry ||= ts.isParameter(node) && node.dotDotDotToken !== undefined;

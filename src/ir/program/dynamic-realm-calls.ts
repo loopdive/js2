@@ -62,6 +62,34 @@ export function realmCall(
   };
 }
 
+/**
+ * (#8211) The realm's Object.prototype into `result`, as a new object's link: naming the intrinsic would have the realm
+ * hold the root's methods, which a program that does not read them has no answers for.
+ */
+export function objectRoot(b: Pick<RealmErrorBuilders, "fresh">, result: IrValueId): IrInstr[] {
+  const plain = b.fresh();
+  return [realmCall("js.object.create-default", [], plain), realmCall("js.object.get-prototype-of", [plain], result)];
+}
+
+/** `heir` where `value`, an object, inherits the object `prototype` puts into a result, else `other`. */
+export const whereInherits =
+  (
+    b: Pick<ChainBuilders, "fresh" | "branch">,
+    value: IrValueId,
+    prototype: Arm,
+    heir: Arm,
+    other: Arm,
+    resultType?: IrType,
+  ): Arm =>
+  (r) => {
+    const [object, inherits] = [b.fresh(), b.fresh()];
+    return [
+      ...prototype(object),
+      realmCall("js.object.inherits", [value, object], inherits),
+      b.branch(inherits, heir, other, r, resultType),
+    ];
+  };
+
 /** The caller-route callable `symbol` on `args`, into `result` (none for a callable without a result). */
 export const closureCall = (
   symbol: string,
