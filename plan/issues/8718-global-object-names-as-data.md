@@ -1,7 +1,7 @@
 ---
 id: 8718
 title: "The names a script puts on the global object are data, not code of the kernel"
-status: ready
+status: in-progress
 created: 2026-12-23
 updated: 2026-12-23
 priority: high
@@ -40,38 +40,49 @@ Measured on 2026-12-23 on the branch of issue 8710: 16 of 110 test262 files, 3 b
 
 ## Implementation Plan
 
-Written on 2026-12-23 from reading the code on main e947ba8356 with the branch of issue 8710. No yield is measured beyond the 16 files.
+Second version, 2026-12-23, after reading the kernel on the branch of issue 8635. The first version held the names in a vector that
+each body walks. That has two faults: the kernel of a program without calls has no vector functions, and a lookup would compare
+about 34 names one by one in a file with `propertyHelper.js`.
 
-**One table.** A mutable global of the kernel, `native-realm:script-keys`, holds a vector of the declared names, in creation order. It is null
-where the program is not one Script, or declares a name of the realm's globals. The bodies walk the vector; no name is in
-them.
+**One table, and it is an object.** The kernel holds `script-keys`, an ordinary object without a prototype. Each name is an own
+property of it, so the existing `findOrdinary` answers a lookup by hash and the existing own-key list gives the order of creation.
+The property's enumerable flag says which kind a name is:
 
-1. **`globalEnumeration` whenever the realm holds the global object**, no longer only where a for-in or an unstored key is read. Then a key
-   that is not declared, not hidden and not stored is an own miss. That already covers every created name, so
-   **`createdProperties` and `createdKeyMiss` go away** in the kernel. Check first: a program where the table is null and a name is
-   created still needs its proof.
-2. **The seed walks the table.** `realmFamilySeed` defines each stored name in a loop instead of a define per name. Names that are declared and
-   not stored need a mark in the table, one flag per entry.
-3. **Who fills it:** the program's start function, before the library's start and before the realm is initialized. The fill is in
-   `program-startup-adapter.ts`, the strings are resources of the program. A library fills nothing: its own names are not on the
-   program's global object (step 3 of issue 8374).
-4. **Every program uses the table**, with or without a library. So there is one mechanism, and module bytes change for programs that hold
-   the global object. The proof is by verdicts, not bytes.
+| Flag | Name | What a miss in the global object's own storage means |
+|---|---|---|
+| enumerable | declared by the script (today `globalEnumeration.declared`) | the property is there and not stored: present for `in` and `hasOwn`, abort for a value |
+| not enumerable | only a write creates it (today `createdProperties`) | an ordinary miss |
+
+A second global, `enumerated-global`, is the global object if all its keys are known, else null. Today that is decided when the
+kernel is built (`globalEnumeration` is there or not), but it depends on the program: a script that declares a name of the realm
+(`var Array`) has no known enumeration.
+
+**The program fills both, not the kernel.** One function of the program, owner `program`, called by the startup adapter after the
+library's initialization and before the first unit: it runs the realm's initializer, defines the stored names (`scriptProperties`)
+on the global object, fills the table and sets `enumerated-global`. The strings are the program's.
+
+- A program whose only content is declarations has no startup unit today and needs the adapter for this call.
+- A library fills nothing special and has no exception: its script names are filled by its own function. Which names a library
+  may have on the global object is step 3 of issue 8374.
+
+**What the kernel still knows** when it is built: whether it needs the table at all, and `hidden`, the realm's own global names, which
+are the same for every program. A program that holds the whole runtime always has both. An ordinary program has them where it
+has them today, so nobody pays for a list they do not read.
 
 | Module | Change |
 |---|---|
-| `src/runtime/wasmgc/values/builtin-function-property-bodies.ts` | `unstoredGlobalKey` walks the vector; `createdKeyMiss` is deleted |
-| `src/runtime/wasmgc/values/own-key-walk-bodies.ts` | `globalLevel` walks the vector |
-| `src/runtime/wasmgc/values/realm-family-bodies.ts` | The loop of the seed |
-| `src/backend/wasmgc/resources/native-builtin-function*.ts` | Reserve the global; the lists leave the requests with their validation |
-| `src/ir/program/native-realm-requirements.ts` | One field instead of three |
+| `src/runtime/wasmgc/values/global-script-keys.ts` (new) | The table: allocation, the program's fill, and the lookup that `createdKeyMiss`, `unstoredGlobalKey` and the for-in share |
+| `src/runtime/wasmgc/values/builtin-function-property-bodies.ts` | `enumeratedGlobal`, `unstoredGlobalKey` and `createdKeyMiss` leave; no name of a program is left |
+| `src/runtime/wasmgc/values/own-key-walk-bodies.ts` | `globalLevel` lists the table's own keys |
+| `src/runtime/wasmgc/values/realm-family-bodies.ts` | The define per script name leaves the seed |
+| `src/backend/wasmgc/resources/native-builtin-function*.ts` | Reserve the two globals; the three lists and their validation leave the requests. `program/validation.ts` checks the lists already. |
+| `src/ir/program/native-realm-requirements.ts` | `scriptKeys` (data of the program) and `globalShape` (what the kernel is built with) instead of three lists |
+| `src/ir/prepared-program/program-startup-adapter.ts` | Calls the fill |
 
-The compiler's direct access to a script variable stays as it is. Reused: the vector and its loop (`argumentVectorEach`), as the for-in
-has it.
+The compiler's direct access to a script variable stays as it is.
 
-**Risk.** A computed access to the global object compares with every declared name in a loop instead of in line. With
-`propertyHelper.js`, `assert.js` and `sta.js` that is about 34 names (top-level `var` and `function` lines, counted). Measure before and after on such a loop; if it is slower, the
-answer is a map, not names in the code.
+**Risk.** Module bytes change for programs that hold the global object, so the proof is by verdicts and by a comparison of results, not
+by bytes. Programs that do not hold it keep their bytes.
 
 ### Acceptance
 
