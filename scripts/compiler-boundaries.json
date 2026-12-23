@@ -20404,7 +20404,17 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-json-format.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-json-stringify.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-json-text.ts",
       "state": "clean",
       "layer": "ir-program"
     },
