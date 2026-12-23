@@ -1,10 +1,11 @@
 ---
 id: 8415
 title: "Prepared IR path: `Array.fromAsync` (§23.1.2.1, ES2026)"
-status: in-progress
+status: done
+completed: 2026-12-23
 assignee: ttraenkler/session-e
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 priority: high
 horizon: l
 feasibility: hard
@@ -35,7 +36,7 @@ The realm has no `Array.fromAsync`. Measured 2026-12-22 on `465d6f18e6` (#8414 w
 | ---: | --- | --- |
 | 48 | `Array.fromAsync` is not reachable | this issue |
 | 13 | an async function's frame holds a captured cell | #8348 (PR 8418) |
-| 8 | a class in a block | #8421 (PR 8472) |
+| 8 | a class in a block | PR 8421 |
 | 7 | a BigInt literal | PR 8397 |
 | 6 | an async generator declaration | #8386 with #8330 |
 | 5 | `coerce.to_externref` of an externref value in an async function | #8492 |
@@ -76,3 +77,41 @@ hand-written state machine.
 
 **Correctness criteria:** the test file prints as node does, job order included; the 95 files gain, no neighbour is
 lost; programs without `Array.fromAsync` are byte-identical.
+
+## Result
+
+`TEST262_COMPILER_PATH=ir`, standalone, honest oracle, the compiler bundle built from each tree:
+
+| Tree | `Array/fromAsync` (95) | `Array/from` (47) | `Array/of` (16) |
+| --- | ---: | ---: | ---: |
+| base `465d6f18e6`, 2026-12-22 | 0 | | |
+| this change alone, `e80128c0c5`, 2026-12-22 | 44 | | |
+| before: PR 8703, `fcdff38dff`, 2026-12-23 | 0 | 45 | 14 |
+| **after: this change merged with it, `d9de93b0cc`, 2026-12-23** | **77** | 45 | 14 |
+
+What stops the other 18 on `d9de93b0cc` (where they stop; the causes were not looked into):
+
+| Files | Stop |
+| ---: | --- |
+| 6 | a nested async function does not find or cannot capture a name of the function around it: `async-iterable-input`, `async-iterable-input-does-not-await-input`, `sync-iterable-with-rejecting-thenable-closes`, `this-constructor`, `this-constructor-operations`, `returns-promise` |
+| 5 | run-time abort in the property read of the items: `asyncitems-bigint`, `-boolean`, `-number`, `-symbol`, `mapfn-result-awaited-once-per-iteration` |
+| 4 | run-time abort on a value kind the program does not hold: `asyncitems-arraybuffer`, `-arraylike-length-accessor-throws`, `-arraylike-promise`, `thisarg-primitive-sloppy` |
+| 2 | an awaited value flows into a variable of type any: `this-constructor-with-readonly-elements`, `this-non-constructor` |
+| 1 | ToPrimitive of an object in a program that names `Symbol`: `asyncitems-uses-intrinsic-iterator-symbols` |
+
+**Neighbouring files:** 372 files (`Array.from` and `Array.of` in full; samples of `Promise`, `for await` and the async
+iterator prototypes), `e80128c0c5` against `1329db0857`, 2026-12-22: 295 pass on both sides, none lost, none gained.
+
+**Review** (session lead, on `e80128c0c5`): 18 further programs compared with node 24.22.3, 15 agree. The three others are not
+caused by this change: a built-in read by a computed name (`Array["from" + "Async"]`, also `Array["fr" + "om"]`) aborts at run
+time; an async arrow whose frame would hold a string is refused (#8595); an async iterable whose `next` returns a promise of
+`{ value: Promise, … }` makes the compiler throw before the IR is built.
+
+**Bytes:** `scripts/prepared-byte-identity.mts`, 805 programs, `e80128c0c5` against `1329db0857`: no difference.
+
+**Node is no reference where an iterator closes.** V8's `Array.fromAsync` calls `return` after a failed step of the
+iterator, which §23.1.2.1 does not, so it settles one job later (node 22.23.5 and 24.22.3), and it does not settle where
+that `return` fails. V8's own `for await` agrees with this implementation. One test pins those lines.
+
+**Found by the merge:** the list of members the realm does not implement (#8547, `realm-unlisted-members.ts`) also named
+`Array.fromAsync`, so the realm would have held two rows for it. The entry is gone; the row test of #3518 notices such a pair.
