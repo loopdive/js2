@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { clampToLength, i32Const, localGet, localSet, localTee, whileLoopInstrs } from "./emit-idioms.js";
+import { equal } from "./sequence-scans.js";
 import { castFlatReads, flatStringParams } from "./string-flat-params.js";
-import type { NativeStringLayout } from "./string-layouts.js";
+import { NATIVE_STR_FIELD_LEN, flatStringField, flatStringStart, type NativeStringLayout } from "./string-layouts.js";
 
 /** Reverse UTF-16 search over two native strings from an integer position (§22.1.3.11 StringLastIndexOf). */
 export function buildStringLastIndexOfDefinition(
@@ -10,161 +12,91 @@ export function buildStringLastIndexOfDefinition(
   flattenHandle: number,
   carrierStringType?: number,
 ): NeutralFunction {
-  const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx } = layout;
-  const strDataRef: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
+  const { nativeStrTypeIdx: flat, nativeStrDataTypeIdx: dataType } = layout;
+  const data: ValType = { kind: "ref", typeIdx: dataType };
   const params = flatStringParams(
-    strTypeIdx,
+    flat,
     flattenHandle,
     ["haystack", "needle"],
     {
       params: ["haystack", "needle", "fromIndex"],
       locals: [
-        { name: "hLen", type: { kind: "i32" } },
         { name: "nLen", type: { kind: "i32" } },
-        { name: "i", type: { kind: "i32" } },
-        { name: "j", type: { kind: "i32" } },
-        { name: "hData", type: strDataRef },
-        { name: "nData", type: strDataRef },
+        { name: "last", type: { kind: "i32" } },
+        { name: "hData", type: data },
+        { name: "nData", type: data },
         { name: "hOff", type: { kind: "i32" } },
         { name: "nOff", type: { kind: "i32" } },
+        { name: "first", type: { kind: "i32" } },
+        { name: "start", type: { kind: "i32" } },
+        { name: "at", type: { kind: "i32" } },
       ],
     },
     carrierStringType,
   );
   const [haystack, needle] = params.sources;
-  const { fromIndex, hLen, nLen, i, j, hData, nData, hOff, nOff } = params.slots;
+  const { fromIndex, nLen, last, hData, nData, hOff, nOff, first, start, at } = params.slots;
   const body: NeutralInstr[] = [
-    { op: "local.get", index: haystack },
-    { op: "record.get", type: strTypeIdx, field: 0 },
-    { op: "local.set", index: hLen },
-    { op: "local.get", index: needle },
-    { op: "record.get", type: strTypeIdx, field: 0 },
-    { op: "local.set", index: nLen },
-    // (#2875) §22.1.3.9 step 8: start candidates are bounded by
-    // min(max(pos, 0), …) — clamp fromIndex to ≥ 0 ONCE here so both the
-    // empty-needle arm (min(fromIndex, hLen)) and the scan init
-    // (min(fromIndex, hLen - nLen)) see the spec's max(pos, 0). Without it,
-    // lastIndexOf('a', -1) started the reverse scan at -1 and returned -1
-    // instead of checking position 0.
-    // fromIndex = max(fromIndex, 0)
-    { op: "local.get", index: fromIndex },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: fromIndex },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    { op: "select" },
-    { op: "local.set", index: fromIndex },
-    // if nLen == 0, return min(fromIndex, hLen)
-    { op: "local.get", index: nLen },
-    { op: "i32.eqz" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: fromIndex },
-        { op: "local.get", index: hLen },
-        { op: "local.get", index: fromIndex },
-        { op: "local.get", index: hLen },
-        { op: "i32.lt_s" },
-        { op: "select" },
-        { op: "return" },
-      ],
-    },
-    // hOff, nOff
-    { op: "local.get", index: haystack },
-    { op: "record.get", type: strTypeIdx, field: 1 },
-    { op: "local.set", index: hOff },
-    { op: "local.get", index: needle },
-    { op: "record.get", type: strTypeIdx, field: 1 },
-    { op: "local.set", index: nOff },
-    // hData, nData
-    { op: "local.get", index: haystack },
-    { op: "record.get", type: strTypeIdx, field: 2 },
-    { op: "local.set", index: hData },
-    { op: "local.get", index: needle },
-    { op: "record.get", type: strTypeIdx, field: 2 },
-    { op: "local.set", index: nData },
-    // i = min(fromIndex, hLen - nLen)
-    { op: "local.get", index: fromIndex },
-    { op: "local.get", index: hLen },
-    { op: "local.get", index: nLen },
+    ...flatStringField(haystack!, flat, NATIVE_STR_FIELD_LEN),
+    ...flatStringField(needle!, flat, NATIVE_STR_FIELD_LEN),
+    localTee(nLen),
     { op: "i32.sub" },
-    { op: "local.tee", index: i },
-    { op: "local.get", index: fromIndex },
-    { op: "local.get", index: i },
-    { op: "i32.lt_s" },
-    { op: "select" },
-    { op: "local.set", index: i },
-    // reverse scan
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            { op: "local.get", index: i },
-            { op: "i32.const", value: 0 },
-            { op: "i32.lt_s" },
-            { op: "br_if", depth: 1 },
-            { op: "i32.const", value: 0 },
-            { op: "local.set", index: j },
-            {
-              op: "block",
-              blockType: { kind: "empty" },
-              body: [
-                {
-                  op: "loop",
-                  blockType: { kind: "empty" },
-                  body: [
-                    { op: "local.get", index: j },
-                    { op: "local.get", index: nLen },
-                    { op: "i32.ge_s" },
-                    {
-                      op: "if",
-                      blockType: { kind: "empty" },
-                      then: [{ op: "local.get", index: i }, { op: "return" }],
-                    },
-                    // hData[hOff + i + j]
-                    { op: "local.get", index: hData },
-                    { op: "local.get", index: hOff },
-                    { op: "local.get", index: i },
-                    { op: "i32.add" },
-                    { op: "local.get", index: j },
-                    { op: "i32.add" },
-                    { op: "sequence.get_unsigned", type: strDataTypeIdx },
-                    // nData[nOff + j]
-                    { op: "local.get", index: nData },
-                    { op: "local.get", index: nOff },
-                    { op: "local.get", index: j },
-                    { op: "i32.add" },
-                    { op: "sequence.get_unsigned", type: strDataTypeIdx },
-                    { op: "i32.ne" },
-                    { op: "br_if", depth: 1 },
-                    { op: "local.get", index: j },
-                    { op: "i32.const", value: 1 },
-                    { op: "i32.add" },
-                    { op: "local.set", index: j },
-                    { op: "br", depth: 0 },
-                  ],
-                },
-              ],
-            },
-            { op: "local.get", index: i },
-            { op: "i32.const", value: 1 },
-            { op: "i32.sub" },
-            { op: "local.set", index: i },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-    // not found
-    { op: "i32.const", value: -1 },
+    localSet(last),
+    // The last place to try. It is negative when the needle is the longer one.
+    ...clampToLength(fromIndex, last),
+    localSet(fromIndex),
+    localGet(nLen),
+    { op: "i32.eqz" },
+    { op: "if", blockType: { kind: "empty" }, then: [localGet(fromIndex), { op: "return" }] },
+    ...flatStringStart(needle!, flat),
+    localSet(nOff),
+    localTee(nData),
+    localGet(nOff),
+    { op: "sequence.get_unsigned", type: dataType },
+    localSet(first),
+    ...flatStringStart(haystack!, flat),
+    localTee(hOff),
+    localGet(fromIndex),
+    { op: "i32.add" },
+    localSet(start),
+    localSet(hData),
+    ...whileLoopInstrs<NeutralInstr>([
+      localGet(start),
+      localGet(hOff),
+      { op: "i32.lt_s" },
+      { op: "br_if", depth: 1 },
+      // Most places fail at the first character.
+      localGet(hData),
+      localGet(start),
+      { op: "sequence.get_unsigned", type: dataType },
+      localGet(first),
+      { op: "i32.eq" },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          localGet(hData),
+          localGet(start),
+          localGet(nData),
+          localGet(nOff),
+          localGet(nLen),
+          equal(dataType, { a: hData, aStart: start, b: nData, bStart: nOff, count: nLen, at }),
+          {
+            op: "if",
+            blockType: { kind: "empty" },
+            then: [localGet(start), localGet(hOff), { op: "i32.sub" }, { op: "return" }],
+          },
+        ],
+      },
+      localGet(start),
+      i32Const(1),
+      { op: "i32.sub" },
+      localSet(start),
+    ]),
+    i32Const(-1),
   ];
   return {
     locals: params.locals,
-    body: [...params.preamble, ...castFlatReads(body, strTypeIdx)],
+    body: [...params.preamble, ...castFlatReads(body, flat)],
   };
 }

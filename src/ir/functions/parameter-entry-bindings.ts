@@ -6,13 +6,14 @@
 import { emitBindingReferenceError } from "../realm/throw-reference-error.js";
 import { ts } from "../../ts-api.js";
 import { identifierWritesOf, isNonReferenceName } from "../../shared/binding-writes.js";
-import { collectReferencedIdentifiers, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
+import { collectReferencedIdentifiers } from "../analysis/ast-scope.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { declaresOverNonSimpleParameters, parameterNames } from "./function-hoisting.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { IrClosureSignature, IrType, IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /** A parameter its function binds in the entry: its raw argument, and the type the entry binds it at. */
 export interface PendingParameterBinding {

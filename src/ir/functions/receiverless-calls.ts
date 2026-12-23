@@ -57,13 +57,12 @@ export function isCalledWithoutReceiver(
 }
 
 /**
- * Whether `this` in the module declaration `fn` is `undefined` whoever calls it: strict code, and no function value
- * (`home`), so only direct calls reach it. A direct eval's text would read a binding of `this`, which it has not.
+ * Whether `this` in the module declaration `fn`, which has no function value, is `undefined` whoever calls it: only
+ * direct calls reach it, and its code is strict. A direct eval's text would read a binding of `this`, which it has not.
  */
-export function hasUndefinedReceiver(fn: ts.Node, strict: boolean, home: boolean): boolean {
+export function hasUndefinedReceiver(fn: ts.Node, strict: boolean): boolean {
   return (
     strict &&
-    !home &&
     ts.isFunctionDeclaration(fn) &&
     ts.isSourceFile(fn.parent) &&
     ts.isExternalModule(fn.parent) &&

@@ -5,7 +5,7 @@
  * own (#8374) cannot read its consumer, so the two must agree on these facts. The group a fact stands in says how.
  */
 import { ts } from "../../ts-api.js";
-import { NATIVE_WRAPPER_CONSTRUCTORS } from "../../runtime/contracts/native-realm-catalog.js";
+import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { isNonReferenceName } from "../../shared/binding-writes.js";
@@ -39,6 +39,7 @@ import {
   pristineBuiltinGlobal,
 } from "../realm/builtin-global-binding.js";
 import type { RealmGlobals } from "../realm/realm-static-call.js";
+import { isLibrarySource, perPart } from "../realm-library/program-parts.js";
 
 interface ProgramFacts {
   /**
@@ -83,7 +84,7 @@ interface ProgramAbsences {
 
 /**
  * The absences the script variables are planned from, before the rest of the facts. (#7672) A `var` in `repeatedGlobals`
- * leaves its global unchanged.
+ * leaves its global unchanged. (#8373) Each part of the program is asked alone.
  */
 export function programAbsences(
   checker: ts.TypeChecker,
@@ -96,14 +97,14 @@ export function programAbsences(
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
   };
-  let isolated: boolean | undefined;
+  const symbolIsIsolated = perPart(sourceFiles, (part) => {
+    let isolated: boolean | undefined;
+    return () => (isolated ??= programIsolatesSymbol(checker, part, sourceGoal));
+  });
   return {
     globals,
     isolatedSymbolBinding: (node) =>
-      functionObjects &&
-      node.text === "Symbol" &&
-      globals.isPristineGlobal(node) &&
-      (isolated ??= programIsolatesSymbol(checker, sourceFiles, sourceGoal)),
+      functionObjects && node.text === "Symbol" && globals.isPristineGlobal(node) && symbolIsIsolated(node),
   };
 }
 
@@ -191,7 +192,7 @@ export function programFacts({
           functions,
           present: true,
           globalObject: true,
-          wrappers: new Set(NATIVE_WRAPPER_CONSTRUCTORS),
+          wrappers: new Set(PRIMITIVE_OBJECT_CONSTRUCTORS),
           mayHoldStringObjects: true,
         }
       : { ...spelled, functions },
@@ -280,7 +281,13 @@ function receiverBindings(
   let coercesReceiver = false;
   const visit = (node: ts.Node): void => {
     observesNewTarget ||= isClassDefinition(node) || isNewTargetObserver(node);
-    if (checksEval && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
+    if (
+      checksEval &&
+      !isLibrarySource(node.getSourceFile()) &&
+      ts.isIdentifier(node) &&
+      GLOBAL_ALIASES.has(node.text) &&
+      !isNonReferenceName(node)
+    )
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     // (#8383) A rest parameter's Array is made of the entry's count and extras, an arrow's too.
     closuresReadArgumentsEntry ||= ts.isParameter(node) && node.dotDotDotToken !== undefined;

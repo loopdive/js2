@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8813 — a call by a bare name passes no receiver: `this` is the global object in sloppy code, `undefined` in strict.
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { captureNativeStdout } from "../scripts/test262-native-drain.mjs";
+import type { RealmLibrarySupply } from "../src/compiler/realm-library-supply.js";
 import { compile, compileMulti, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { agreesWithNode, freshRealmOut, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -62,6 +65,15 @@ describe("#8813: in a Script", () => {
        function present() { return ("held" in this) + "," + ("absent" in this) + "," + Object.hasOwn(this, "held"); }
        out += stored + "" + optional?.() + present();`,
     ],
+    [
+      "the \`this\` a class takes from the code around it, in a computed key and an \`extends\`",
+      `var other = "vv", hidden = 5, held, out = "";
+       function keep(object) { held = object; }
+       function key() { class B { [this.other]() {} } return Object.getOwnPropertyNames(B.prototype)[1]; }
+       function base() { class B extends (keep(this), Object) {} }
+       class Top { [this.other]() { return 1; } }
+       base(); out += key() + held["hid" + "den"] + Object.getOwnPropertyNames(Top.prototype)[1];`,
+    ],
   ])("%s", async (_, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
 
   it(
@@ -73,6 +85,78 @@ describe("#8813: in a Script", () => {
         for (var i = 0; i < 9; i++) { count += run(); total += new Counter().count; }`;
       const { wat } = await compile(source, { ...runnerOptions(), emitWat: true });
       expect(wat).toContain("(global $count ");
+    },
+    SLOW,
+  );
+});
+
+/** What the sloppy module `source` (the runner's added \`export\`) prints, in a program of its own or with `libraries`. */
+async function printsAsSloppyModule(source: string, realmLibraries: readonly RealmLibrarySupply[] = []) {
+  const result = await compile(source, {
+    ...runnerOptions(),
+    scriptGoal: undefined,
+    fileName: "main.ts",
+    realmLibraries,
+  });
+  expect(requiredPreparedEmission(result), result.errors.map(({ message }) => message).join("\n")).toBeDefined();
+  const { exports } = instantiatePreparedArtifact(result).instance;
+  (exports.__module_init as () => void)();
+  const lines: string[] = [];
+  captureNativeStdout(exports, (line) => lines.push(line));
+  return lines;
+}
+
+/** What Node's sloppy code prints for the declarations and statements of `source`. */
+function printsInNode(source: string): string[] {
+  const lines: string[] = [];
+  const print = { log: (line: unknown) => lines.push(String(line)) };
+  runInNewContext(source.replaceAll("export ", ""), { console: print });
+  return lines;
+}
+
+describe("#8813: a sloppy module gives a home to each function whose \`this\` a call by name binds, or to none", () => {
+  it.each([
+    [
+      "beside a strict function with a direct eval, whose \`this\` its text could read",
+      `export function a() { return 1; } function p() { return typeof this; }
+       function q() { "use strict"; eval("1"); return this; } if (a() > 2) { p(); q(); } console.log("k" + p());`,
+    ],
+    [
+      "beside a generator, which always has one",
+      `export function a() { return 1; } function p() { return typeof this; }
+       function* g() { yield typeof this; } console.log(p() + g().next().value + a());`,
+    ],
+    [
+      "beside a strict generator and a strict function",
+      `export function a() { return 1; } function p() { return typeof this; }
+       function* g() { "use strict"; yield typeof this; } function s() { "use strict"; return typeof this; }
+       console.log(p() + g().next().value + s() + a());`,
+    ],
+  ])("%s", async (_, source) => expect(await printsAsSloppyModule(source)).toEqual(printsInNode(source)), SLOW);
+
+  it(
+    "none beside one that can have none, and the program compiles as before",
+    async () => {
+      const source = `export function a() { return 1; } function p() { return typeof this; }
+        function q(x: number) { "use strict"; eval("1"); return this; } if (a() > 2) { p(); q(1); } console.log("k");`;
+      expect(await printsAsSloppyModule(source)).toEqual(["k"]);
+    },
+    SLOW,
+  );
+
+  // (#8373) A realm library is a part of its own: its calls by name say nothing about the program's functions.
+  it(
+    "apart from the functions of a realm library",
+    async () => {
+      const text = `function* each() { yield typeof this; } function plain() { return typeof this; }
+        function unsure() { eval("1"); return this; }
+        Array.prototype.toolbox = function (asks) { if (asks) unsure(); return plain() + each().next().value; };
+        export {};`;
+      const library = { name: "toolbox", globals: [], members: ["toolbox"] };
+      const source = `export function a() { return 1; } function p() { return typeof this; } console.log(p() + [].toolbox() + a());`;
+      expect(await printsAsSloppyModule(source, [{ library, kind: "source", text }])).toEqual([
+        "objectundefinedundefined1",
+      ]);
     },
     SLOW,
   );
@@ -149,6 +233,14 @@ describe("#8813: in a Module", () => {
       {},
       `function w() { this.x = 1; } var n = ""; try { w(); } catch (e) { n = e.name; }`,
       `n === "TypeError"`,
+    ],
+    [
+      "in a class's computed key and \`extends\`, at top level and in a function",
+      {},
+      `class A { [String(this)]() { return 1; } static [typeof this] = 2; }
+       function key() { class B { [String(this)]() { return 3; } } return new B().undefined(); }
+       function base() { try { class B extends this {} } catch (error) { return error.name; } }`,
+      `new A().undefined() === 1 && A.undefined === 2 && key() === 3 && base() === "TypeError"`,
     ],
     [
       "in an imported function",

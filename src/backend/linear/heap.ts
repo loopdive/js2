@@ -5,16 +5,18 @@
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
-import { addBumpAllocator } from "./bump-allocator.js";
+import { addBumpAllocator, type BumpAllocator } from "./bump-allocator.js";
+import type { CallMemory } from "./call-memory.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, i64, loop, op, set, tee, trapIf } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 import {
+  checkRange,
+  elementAddress,
   type FieldLayout,
   HEADER_COUNT,
   HEADER_TYPE,
   type Layouts,
-  load,
   type SequenceLayout,
   store,
 } from "./record-layout.js";
@@ -26,37 +28,37 @@ export class Heap {
   readonly #sink: ModuleSink;
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
+  readonly #calls: CallMemory;
   readonly #firstFree: number;
-  readonly #helpers = new Map<string, number>();
-  #allocate: number | undefined;
+  #allocator: BumpAllocator | undefined;
 
-  constructor(sink: ModuleSink, types: DeclaredTypes, layouts: Layouts, firstFree: number) {
+  constructor(sink: ModuleSink, types: DeclaredTypes, layouts: Layouts, calls: CallMemory, firstFree: number) {
     this.#sink = sink;
     this.#types = types;
     this.#layouts = layouts;
+    this.#calls = calls;
     this.#firstFree = firstFree;
   }
 
-  #helper(name: string, params: ValType[], results: ValType[], locals: ValType[], body: () => Instr[]): number {
-    let index = this.#helpers.get(name);
-    if (index === undefined) {
-      index = this.#sink.addFunction(name, { kind: "func", params, results }, locals, body());
-      this.#helpers.set(name, index);
-    }
-    return index;
+  /** Undefined as long as nothing allocates. */
+  get allocator(): BumpAllocator | undefined {
+    return this.#allocator;
   }
-
   /** `[payload bytes] -> []`: a new block of `type` in `address`, its header written but for the length of a sequence. */
   #block(type: number, address: number): Instr[] {
-    this.#allocate ??= addBumpAllocator(this.#sink, this.#firstFree);
-    return [call(this.#allocate), set(address), ...header(address, HEADER_TYPE, [i32(this.#types.range(type).first)])];
+    this.#allocator ??= addBumpAllocator(this.#sink, this.#firstFree);
+    return [
+      call(this.#allocator.allocate),
+      set(address),
+      ...header(address, HEADER_TYPE, [i32(this.#types.range(type).first)]),
+    ];
   }
 
   /** `[fields…] -> [address]`. */
   record(type: number): number {
     const params = this.#types.record(type).fields.map((field) => this.#types.carrier(field.type));
     const address = params.length;
-    return this.#helper(`__new_${type}`, params, [I32], [I32], () => {
+    return this.#sink.helper(`__new_${type}`, params, [I32], [I32], () => {
       const { size, words, fields } = this.#layouts.record(type);
       return [
         i32(size),
@@ -77,14 +79,18 @@ export class Heap {
 
   /** `[length] -> [address]`: every element is its type's default. */
   sequence(type: number): number {
-    if (!this.#types.isValue(this.#types.sequence(type).element)) return this.zeroed(type);
-    return this.#helper(`__new_nulls_${type}`, [I32], [I32], [], () => [i64(JS_NULL), get(0), call(this.filled(type))]);
+    if (!this.#types.isValue(this.#types.defaultElement(type))) return this.zeroed(type);
+    return this.#sink.helper(`__new_nulls_${type}`, [I32], [I32], [], () => [
+      i64(JS_NULL),
+      get(0),
+      call(this.filled(type)),
+    ]);
   }
 
   /** `[value, length] -> [address]`. */
   filled(type: number): number {
     const [value, length, address] = [0, 1, 2];
-    return this.#helper(`__new_filled_${type}`, [this.#element(type), I32], [I32], [I32], () => [
+    return this.#sink.helper(`__new_filled_${type}`, [this.#element(type), I32], [I32], [I32], () => [
       get(length),
       call(this.zeroed(type)),
       tee(address),
@@ -99,7 +105,7 @@ export class Heap {
   /** `[length] -> [address]`: every element is zero, which a `JSValue` never is. */
   zeroed(type: number): number {
     const [length, address] = [0, 1];
-    return this.#helper(`__new_${type}`, [I32], [I32], [I32], () => {
+    return this.#sink.helper(`__new_${type}`, [I32], [I32], [I32], () => {
       const { elements, elementSize, length: lengthField } = this.#layouts.sequence(type);
       const inHeader = lengthField === HEADER_COUNT;
       return [
@@ -124,8 +130,9 @@ export class Heap {
   fill(type: number): number {
     const layout = this.#layouts.sequence(type);
     const [sequence, start, value, count, at, end] = [0, 1, 2, 3, 4, 5];
-    return this.#helper(`__fill_${type}`, [I32, I32, this.#element(type), I32], [], [I32, I32], () => [
-      ...checkRange(sequence, start, count, layout),
+    return this.#sink.helper(`__fill_${type}`, [I32, I32, this.#element(type), I32], [], [I32, I32], () => [
+      ...checkNonNullRange(sequence, start, count, layout),
+      ...this.#calls.written(sequence, value, this.#types.sequence(type).element),
       ...elementAddress(sequence, start, layout),
       tee(at),
       get(count),
@@ -155,9 +162,11 @@ export class Heap {
     if (layouts.to.elements.storage !== layouts.from.elements.storage)
       throw new Error("linear backend: a copy from addresses to values is not supported");
     const [target, targetStart, source, sourceStart, count] = [0, 1, 2, 3, 4];
-    return this.#helper(`__copy_${to}_${from}`, [I32, I32, I32, I32, I32], [], [], () => [
-      ...checkRange(target, targetStart, count, layouts.to),
-      ...checkRange(source, sourceStart, count, layouts.from),
+    return this.#sink.helper(`__copy_${to}_${from}`, [I32, I32, I32, I32, I32], [], [], () => [
+      ...checkNonNullRange(target, targetStart, count, layouts.to),
+      ...checkNonNullRange(source, sourceStart, count, layouts.from),
+      // What an older source refers to is older, too, or has been noticed when it was written there.
+      ...(this.#calls.holdsReferences(from) ? this.#calls.written(target, source, { kind: "ref", typeIdx: from }) : []),
       ...elementAddress(target, targetStart, layouts.to),
       ...elementAddress(source, sourceStart, layouts.from),
       get(count),
@@ -173,33 +182,10 @@ function header(address: number, { offset, storage }: FieldLayout, value: Instr[
   return [get(address), i32(-offset), op("i32.sub"), ...value, ...store({ offset: 0, storage })];
 }
 
-/** Traps for null, and unless `[start, start + count)` lies in the sequence. */
-function checkRange(sequence: number, start: number, count: number, layout: SequenceLayout): Instr[] {
-  const wide = op("i64.extend_i32_u");
-  return [
-    get(sequence),
-    op("i32.eqz"),
-    trapIf(),
-    get(start),
-    wide,
-    get(count),
-    wide,
-    op("i64.add"),
-    get(sequence),
-    ...load(layout.length),
-    wide,
-    op("i64.gt_u"),
-    trapIf(),
-  ];
-}
-function elementAddress(sequence: number, index: number, { elements, elementSize }: SequenceLayout): Instr[] {
-  return [
-    get(sequence),
-    i32(elements.offset),
-    op("i32.add"),
-    get(index),
-    i32(elementSize),
-    op("i32.mul"),
-    op("i32.add"),
-  ];
-}
+/** Null traps for an empty range, too. */
+const checkNonNullRange = (sequence: number, start: number, count: number, layout: SequenceLayout): Instr[] => [
+  get(sequence),
+  op("i32.eqz"),
+  trapIf(),
+  ...checkRange(sequence, start, count, layout),
+];

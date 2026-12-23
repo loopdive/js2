@@ -91,9 +91,23 @@ that reads `this`.
 | T4: uncovered cases | assignment, `f?.()`, `in` and `Object.hasOwn` fixed; the rest listed above |
 | T5: second ancestor walk, repeated key logic | `globalFunctionThisBinder` answers both questions with one walk; `spell` adds a key |
 
+## Second review (2026-12-23)
+
+| Finding | Change |
+|---|---|
+| C1: a program main compiles is refused (a strict function with a direct eval beside a sloppy one) | fixed: a declaration needs its receiver bound exactly when it is called by name, reads `this` and `hasUndefinedReceiver` does not cover it. A nested function declaration, which always has a value, no longer counts |
+| C2: the census is program-wide, main analyses each part apart (#8373) | one `declarationsCalledByName` per `programParts`; the test with a realm library fails with a program-wide set |
+| C3: `this` in a nested class's computed key or `extends` | fixed: `ownThisBinder`, the inverse of the walk that finds a function's own `this`, answers `planTopLevelThis` and `globalFunctionThisBinder`, whose two own walks are gone. Such a key and `extends` at a Script's or a Module's top level, which main refuses, now equal Node too. `tests/issue-7713-prepared-script-symbol.test.ts` pinned that refusal for an escaping `this`; its five programs now behave as `var g = this` does: they equal Node, and a write of the global `Symbol` through the alias stops |
+| C4: one generator turns the function objects off for all | fixed: `hasOwnHome` names the declarations that have a home whatever their receiver, and those do not count against the others |
+| C5: 9 and 7 positional parameters | `ScriptVarPropertyInput` and `DeclarationValueFacts` |
+
+Still as on main: in a graph of several modules a generator has no function object (`supportsModuleHome`), so its call stops
+there, and a sloppy function beside a called generator that reads `this` is refused. An async function that reads `this` and
+is called by name also has none. `q` of the C1 program itself stops when it is called: its eval has no lowering in a module.
+
 ## Result
 
-2026-12-23, on main 2cd4ebd567.
+2026-12-23, on main 645a718e00.
 
 - `scripts/prepared-byte-identity.mts`: 805 of 805 proving programs byte-identical to main.
 - navier-stokes compiles, initializes, runs a frame and tears down.

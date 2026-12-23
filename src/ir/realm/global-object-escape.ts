@@ -12,6 +12,7 @@
  * comparison, `instanceof` (it reads the prototype chain only) and `typeof` read no key the source does not name next
  * to it; the caller observes those keys itself.
  */
+import { ownThisBinder } from "../../shared/body-references-own-this.js";
 import { isStrictFunction } from "../../shared/is-strict-function.js";
 import { outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
@@ -24,17 +25,14 @@ import { OBJECT_PROTOTYPE_KEYS } from "../program/builtin-prototype-keys.js";
  */
 export function globalFunctionThisBinder(node: ts.Node): ts.FunctionLikeDeclaration | undefined {
   if (node.kind !== ts.SyntaxKind.ThisKeyword) return undefined;
-  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
-    if (ts.isClassLike(parent)) return undefined;
-    if (ts.isFunctionLike(parent) && !ts.isArrowFunction(parent))
-      return (ts.isFunctionDeclaration(parent) ||
-        ts.isFunctionExpression(parent) ||
-        ts.isObjectLiteralExpression(parent.parent)) &&
-        !isStrictFunction(parent as ts.FunctionLikeDeclaration, false)
-        ? (parent as ts.FunctionLikeDeclaration)
-        : undefined;
-  }
-  return undefined;
+  const binder = ownThisBinder(node);
+  return binder !== undefined &&
+    (ts.isFunctionDeclaration(binder) ||
+      ts.isFunctionExpression(binder) ||
+      ((ts.isMethodDeclaration(binder) || ts.isAccessor(binder)) && ts.isObjectLiteralExpression(binder.parent))) &&
+    !isStrictFunction(binder, false)
+    ? binder
+    : undefined;
 }
 
 /** The `Object` statics that read only the key their second argument spells (`script-var-properties.ts` observes it). */

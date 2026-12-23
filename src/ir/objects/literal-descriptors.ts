@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
-import { stripParens } from "../../shared/binding-writes.js";
 import { emitCopyDataProperties } from "./copy-data-properties.js";
 import { ordinaryElementKey, setLiteralPrototype } from "./element-key.js";
 import { usesLiteralHome } from "./literal-super.js";
@@ -73,8 +72,8 @@ interface LiteralHost {
   builder: IrFunctionBuilder;
   prepared: boolean;
   lowerDynamic(e: ts.Expression): IrValueId;
-  lower(e: ts.Expression): IrValueId;
-  lowerClass(e: ts.ClassExpression, name: IrValueId): IrValueId;
+  /** The value of `e`; an anonymous class or function takes the `name` its computed key gave. */
+  lowerNamed(e: ts.Expression, name?: IrValueId): IrValueId;
   lowerClosure(e: OrdinaryObjectClosureDeclaration, name?: IrValueId, home?: IrValueId): IrValueId;
   box(value: IrValueId): IrValueId | null;
 }
@@ -98,13 +97,8 @@ export function emitOrdinaryLiteral(expr: ts.ObjectLiteralExpression, cx: Litera
     }
     let value: IrValueId;
     if (ts.isMethodDeclaration(property)) value = cx.lowerClosure(property, runtimeName, home);
-    else if (ts.isPropertyAssignment(property)) {
-      const rhs = stripParens(property.initializer);
-      if (runtimeName !== undefined && ts.isClassExpression(rhs)) value = cx.lowerClass(rhs, runtimeName);
-      else if (runtimeName !== undefined && (ts.isArrowFunction(rhs) || ts.isFunctionExpression(rhs)))
-        value = cx.lowerClosure(rhs, runtimeName);
-      else value = cx.lower(property.initializer);
-    } else if (ts.isShorthandPropertyAssignment(property)) value = cx.lower(property.name);
+    else if (ts.isPropertyAssignment(property)) value = cx.lowerNamed(property.initializer, runtimeName);
+    else if (ts.isShorthandPropertyAssignment(property)) value = cx.lowerNamed(property.name);
     else demoteToLegacy("body-shape-rejected", "unsupported ordinary descriptor member");
     defineLiteralData(cx.builder, object, key, value, cx.box(value));
   }
