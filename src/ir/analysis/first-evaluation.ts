@@ -73,7 +73,7 @@ function runsNothing(statement: ts.Statement): boolean {
 /** In a fresh Script, an ordinary hoisted function and its original prototype
  * have no user setters. No calls, computed writes or replacement of these
  * bindings or prototype links may precede the reference. */
-function inertSetup(script: ts.SourceFile, prefix: readonly ts.Statement[]): boolean {
+export function inertSetup(script: ts.SourceFile, prefix: readonly ts.Statement[]): boolean {
   const functions = new Set<string>();
   for (const statement of script.statements) {
     if (ts.isFunctionDeclaration(statement) && statement.name) {
