@@ -8,6 +8,7 @@ import { ts } from "../../ts-api.js";
 import { HOLE_F64_BITS, UNDEF_F64_BITS } from "../../shared/contracts/f64-value-markers.js";
 import { MAX_ARRAY_INDEX_EXCLUSIVE } from "../../shared/array-index-key.js";
 import { incrementedByOne } from "../../shared/binding-writes.js";
+import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 
 import { isCanonI32Lowerable, makePlannedI32Probe, planI32Slots, type IsPromotedI32 } from "../analysis/i32-slots.js";
 import {
@@ -175,6 +176,8 @@ function countedPushPlan(
 
   const initializer = loop.initializer;
   if (!initializer || !ts.isVariableDeclarationList(initializer) || initializer.declarations.length !== 1) return null;
+  // The first step of such a loop throws.
+  if (isConstantDeclarationList(initializer)) return null;
   const indexDeclaration = initializer.declarations[0]!;
   if (
     !ts.isIdentifier(indexDeclaration.name) ||
