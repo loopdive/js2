@@ -346,7 +346,7 @@ describe("source invocation owns or borrows exactly one substrate", () => {
   it("restores shared invocation state after an actual source getter throws its captured native string", () => {
     const program = prepareGetterProgram(`export function run(message: string): number {
       const object = { get value(): number { throw message; } };
-      return object.value;
+      return +object.value;
     }`);
     const f = sourceSubstrateFixture(program),
       runtime = throwingGetterSubstrateRuntime(f);
