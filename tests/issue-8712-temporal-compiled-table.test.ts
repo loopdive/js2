@@ -3,8 +3,8 @@
 // #8712 — the one compiled program of the Temporal library: every public function and getter, once with the built-ins as they
 // are and once after the program replaced them. The tests of the types run in node only.
 import { createContext, runInContext, runInNewContext } from "node:vm";
-import { beforeAll, describe, expect, it } from "vitest";
-import { requireCurrentBundle, runBundled } from "./helpers/bundled-compiler.js";
+import { describe, expect, it } from "vitest";
+import { printedWithoutAborts, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { ANSWERS_SCRIPT, SUBJECTS } from "./helpers/temporal-answer-table.js";
 import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
 import { REPLACEMENT } from "./helpers/temporal-replaced-built-ins.js";
@@ -76,13 +76,10 @@ describe("the table", () => {
 });
 
 describe("on the standalone Prepared path", () => {
-  beforeAll(requireCurrentBundle, 60_000);
-
   it(
     "compiles every body and has the same answers",
-    async ({ signal }) => {
-      const { errors, abortBodies, lines } = await runBundled(PROGRAM, signal);
-      expect({ errors, abortBodies }).toEqual({ errors: [], abortBodies: [] });
+    async () => {
+      const lines = await printedWithoutAborts(PROGRAM, runnerOptions());
       expect(bothAnswers(lines)).toEqual({ before: EXPECTED, after: EXPECTED });
     },
     SLOW,

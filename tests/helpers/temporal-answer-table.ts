@@ -147,6 +147,7 @@ export const SUBJECTS: readonly Subject[] = [
       ["compare", '"P1M", "P31D", { relativeTo: "2019-01-31[UTC]" }', "-1"],
       ["compare", '"P1D", "PT24H", { relativeTo: 5 }', "TypeError"],
       ["compare", '"P1M", "P30D", { relativeTo: { year: 2019, month: 2, day: 31 } }', "-1"],
+      ["compare", '"P1D", "PT23H", { relativeTo: gregorian }', "1"],
     ],
   },
   // Instant

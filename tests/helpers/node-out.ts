@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// The `out` of a program in node. Without an import of the compiler, which takes half a minute to load (#8712).
+// The `out` of a program in node, for tests that do not need the compiler (#8712).
 import { execFileSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
 

@@ -16,13 +16,36 @@ import {
   type Test262CompileOptions,
 } from "../../src/test262/test262-prepared-entry.js";
 import { abortSiteOf, wasmErrorSite } from "../../scripts/lib/wasm-exn-render.mjs";
+import { captureNativeStdout } from "../../scripts/test262-native-drain.mjs";
 import { nodeOut } from "./node-out.js";
 import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
-import { preparedOptions } from "./prepared-options.js";
 
 export { freshRealmOut, nodeOut, scriptRealmOut } from "./node-out.js";
 export { yieldToRpc } from "./prepared-compile-after-rpc.js";
-export { preparedOptions, runnerOptions } from "./prepared-options.js";
+
+export const preparedOptions = (): Test262CompileOptions =>
+  ({
+    wholeProgram: Object.freeze({ kind: "prepared-program-required" as const, version: 1 as const }),
+    backend: "wasmgc",
+    target: "standalone",
+    sourceMap: false,
+    optimize: false,
+    emitWat: false,
+    fileName: "test.js",
+    allowJs: true,
+  }) as Test262CompileOptions;
+
+/**
+ * (#7354 O1) The options `scripts/test262-worker.mjs` compiles an original-harness script row with: no semantic
+ * diagnostics (a test262 script passes values the lib's signatures do not admit, e.g. `{get: 1}`), a script goal.
+ */
+export const runnerOptions = (): Test262CompileOptions => ({
+  ...preparedOptions(),
+  skipSemanticDiagnostics: true,
+  deferTopLevelInit: true,
+  scriptGoal: true,
+  inferModuleStrictArguments: false,
+});
 
 /** Error diagnostics only: a catch binding read is a harmless warning (`'e' is of type 'unknown'`). */
 const errors = (result: { errors: readonly { message: string; severity?: string }[] }) =>
@@ -118,6 +141,17 @@ export async function throwsAsNode(source: string): Promise<void> {
 
 const abortBodyRows = (result: CompileResult): string[] =>
   requiredPreparedAbortBodies(result)!.map((row) => `${row.name}: ${row.detail}`);
+
+/** (#8712) The lines that `source` prints. None of its functions is the run-time abort. */
+export async function printedWithoutAborts(source: string, options: Test262CompileOptions): Promise<string[]> {
+  const result = await compilePrepared(source, options);
+  expect(abortBodyRows(result)).toEqual([]);
+  const { exports } = instantiatePreparedArtifact(result).instance;
+  (exports.__module_init as () => void)();
+  const lines: string[] = [];
+  captureNativeStdout(exports, (line) => lines.push(line));
+  return lines;
+}
 
 /** (#7354 U) The functions of `source`, which must compile, whose body is the run-time abort: `name: refusal`. */
 export async function abortBodies(
