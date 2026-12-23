@@ -15,14 +15,8 @@
 
 import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrAsyncPlan } from "./async-plan.js";
-import {
-  bufferFields,
-  isBufferList,
-  mapFields,
-  operandFields,
-  type BufferValue,
-  type OperandValue,
-} from "./instruction-fields.js";
+import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
+import type { BufferValue, OperandValue } from "./instruction-fields.js";
 // #3954 phase 2 — the ECMAScript-specific instruction kinds. This is the ONE
 // sanctioned core->dialect import; `scripts/check-ir-dialect.mjs` fails the
 // build on any other. Type-only, so the core<->dialect cycle has no runtime edge.
