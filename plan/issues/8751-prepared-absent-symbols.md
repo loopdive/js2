@@ -57,7 +57,7 @@ What `typeof object[key]` does before and after this change, 2026-12-23:
 | `%Date.prototype%` | `@@toPrimitive` | `realm-unlisted-members.ts` | aborts by name; so does `new Date(0) + ""` where the program holds a Symbol |
 | `%RegExp.prototype%` | `@@match`, `@@matchAll`, `@@replace`, `@@search` | the same | aborts by name |
 | `%GlobalObject%` | `@@toStringTag`, the host's | `absent-symbols.ts` | aborts by name |
-| `%IteratorPrototype%` | `@@dispose` (ES2026) | `absent-symbols.ts` | answers `undefined`, on main too; node 24 and 25 have a function there (#8791) |
+| `%IteratorPrototype%` | `@@dispose` (ES2026) | `realm-unlisted-members.ts` since #8804 | answers `undefined`, on main too; node 24 and 25 have a function there (#8791) |
 
 ## Acceptance criteria
 

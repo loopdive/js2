@@ -1,20 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { irRuntimeFuncRef, sameIrCallableBinding } from "../core/callable-bindings.js";
-import { forEachInstrDeep, mapNestedBuffers, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { forEachInstrDeep, mapArray, mapNestedBuffers, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { asVal, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
-
-function mapArray<T>(values: readonly T[], map: (value: T) => T): readonly T[] {
-  let changed = false;
-  const mapped = values.map((value) => {
-    const next = map(value);
-    changed ||= next !== value;
-    return next;
-  });
-  return changed ? mapped : values;
-}
 
 function valueTypesOf(fn: IrFunction): ReadonlyMap<IrValueId, IrType> {
   const result = new Map<IrValueId, IrType>();

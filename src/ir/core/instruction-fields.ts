@@ -10,7 +10,7 @@ type IrInstrKind = IrInstr["kind"];
 type IrInstrOf<K extends IrInstrKind> = Extract<IrInstr, { readonly kind: K }>;
 
 /** A field whose value is an operand or a list of operands. */
-type OperandValue = IrValueId | null | undefined | readonly IrValueId[];
+export type OperandValue = IrValueId | null | undefined | readonly IrValueId[];
 type OwnField<K extends IrInstrKind> = Exclude<keyof IrInstrOf<K>, keyof IrInstrBase | "kind">;
 type OperandField<K extends IrInstrKind> = {
   [F in OwnField<K>]-?: IrInstrOf<K>[F] extends OperandValue ? F : never;
@@ -161,9 +161,48 @@ export type BufferListsAreComplete = AssertNever<Exclude<BufferListField, typeof
 /** Whether a field holds one buffer per clause. The name decides: an empty list looks like an empty buffer. */
 export const isBufferList = (name: string, _value: BufferValue): _value is BufferList => name === BUFFER_LIST;
 
-const NO_FIELDS: readonly string[] = [];
-const layoutOf = (kind: IrInstrKind): { readonly operands?: readonly string[]; readonly buffers?: readonly string[] } =>
-  IR_INSTR_FIELDS[kind];
+interface FieldNames {
+  readonly operands: readonly string[];
+  readonly buffers: readonly string[];
+}
+/** The rows as a map: every walk over the IR looks a kind up here, and a keyed read of the large literal is slow. */
+const LAYOUTS: ReadonlyMap<string, FieldNames> = new Map(
+  Object.entries<Partial<FieldNames>>(IR_INSTR_FIELDS).map(([kind, { operands = [], buffers = [] }]) => [
+    kind,
+    { operands, buffers },
+  ]),
+);
+function layoutOf(kind: IrInstrKind): FieldNames {
+  const layout = LAYOUTS.get(kind);
+  // A walk that skipped an unknown kind would miss its uses, or leave them unrenamed (#4070).
+  if (layout === undefined) throw new Error(`ir/instruction-fields: no row for IR instruction kind ${kind}`);
+  return layout;
+}
 
-export const operandFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).operands ?? NO_FIELDS;
-export const bufferFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).buffers ?? NO_FIELDS;
+export const operandFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).operands;
+export const bufferFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).buffers;
+
+/** Rebuild `instr` with `mapField` applied to the fields `names`; the original `instr` when none changed. */
+export function mapFields<T>(
+  instr: IrInstr,
+  names: readonly string[],
+  mapField: (field: T, name: string) => T,
+): IrInstr {
+  let changed: Record<string, T> | undefined;
+  for (const name of names) {
+    const field = (instr as unknown as Record<string, T>)[name] as T;
+    const mapped = mapField(field, name);
+    if (mapped !== field) (changed ??= {})[name] = mapped;
+  }
+  return changed ? ({ ...instr, ...changed } as IrInstr) : instr;
+}
+
+/** Rebuild `instr` with each operand replaced by `mapUse(operand)`; the original `instr` when none changed. */
+export function mapDirectUses(instr: IrInstr, mapUse: (use: IrValueId) => IrValueId): IrInstr {
+  return mapFields<OperandValue>(instr, operandFields(instr.kind), (operand) => {
+    if (typeof operand === "number") return mapUse(operand);
+    if (!operand) return operand;
+    const uses = operand.map((use) => mapUse(use));
+    return uses.every((use, index) => use === operand[index]) ? operand : uses;
+  });
+}
