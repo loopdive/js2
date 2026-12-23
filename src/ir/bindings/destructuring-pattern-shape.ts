@@ -113,18 +113,6 @@ function assignmentTarget(target: ts.Expression): PatternTarget<AssignmentPatter
 }
 
 /**
- * Whether TypeScript types `node` by an assignment pattern rather than by where its value lands: the pattern, a
- * pattern nested in it or a target (written, never read), the value the assignment reads and the elements and
- * property values of a literal there (contextually typed by the pattern, but stored into its targets), and the name
- * of such a property (the checker links it to the pattern's property). Each target's store checks the value it gets.
- */
-export function isTypedByAssignmentPattern(node: ts.Node): boolean {
-  const { parent } = node;
-  if (ts.isPropertyAssignment(parent) && parent.name === node) return isTypedByAssignmentPattern(parent.initializer);
-  return isAssignmentPatternPart(node) || isAssignmentPatternSource(node);
-}
-
-/**
  * Whether the name `id` is written as an assignment pattern's target or by a for-of head: `for (id of v)`, and
  * (#8115) a name a `for (var … of v)` head declares, which each step assigns.
  */
@@ -144,7 +132,11 @@ function isForOfVarHeadName(id: ts.Identifier): boolean {
   return isForOfVarHeadList(bindingDeclarationList(declaration));
 }
 
-function isAssignmentPatternPart(node: ts.Node): boolean {
+/**
+ * Whether `node` is an assignment pattern, a pattern nested in one or a target of one: written, never read, so
+ * TypeScript types it by the pattern. Each target's store checks the value it gets.
+ */
+export function isAssignmentPatternPart(node: ts.Node): boolean {
   const parent = node.parent;
   if (isAssignmentPattern(node) && isPatternRootPosition(node, parent)) return true;
   if (ts.isArrayLiteralExpression(parent) || ts.isSpreadElement(parent) || ts.isParenthesizedExpression(parent))
@@ -157,14 +149,6 @@ function isAssignmentPatternPart(node: ts.Node): boolean {
   )
     return isAssignmentPatternPart(parent.parent);
   return false;
-}
-
-function isAssignmentPatternSource(node: ts.Node): boolean {
-  const parent = node.parent;
-  if (isPlainAssignment(parent) && parent.right === node) return isAssignmentPattern(parent.left);
-  if (ts.isArrayLiteralExpression(parent) || ts.isParenthesizedExpression(parent))
-    return isAssignmentPatternSource(parent);
-  return ts.isPropertyAssignment(parent) && parent.initializer === node && isAssignmentPatternSource(parent.parent);
 }
 
 function isPatternRootPosition(pattern: AssignmentPattern, parent: ts.Node): boolean {
