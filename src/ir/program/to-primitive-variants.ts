@@ -13,11 +13,14 @@ import type { CarrierKind } from "./dynamic-value-kinds.js";
 /**
  * A receiver of OrdinaryToPrimitive with a hint (§7.1.1: `string` for ToString, `number` for ToNumber, `default` for
  * `+`). Without a symbol protocol, an ordinary object shares the numeric method order for default.
- * A custom method observes the exact hint. A function can also expose its source text.
+ * A custom method observes the exact hint. A function can also expose its source text, which ToNumber reads as NaN; the
+ * relational operators ask with hint `number` too, but compare the text itself, so `order` is their function's variant.
  */
+export type ToPrimitiveHint = "string" | "number" | "default" | "order";
+
 export interface ToPrimitiveVariant {
   readonly receiver: "object" | "function";
-  readonly hint: "string" | "number" | "default";
+  readonly hint: ToPrimitiveHint;
 }
 
 const VARIANTS: readonly ToPrimitiveVariant[] = [
@@ -27,16 +30,14 @@ const VARIANTS: readonly ToPrimitiveVariant[] = [
   { receiver: "function", hint: "string" },
   { receiver: "function", hint: "number" },
   { receiver: "function", hint: "default" },
+  { receiver: "function", hint: "order" },
 ];
 
 /** The variant that converts a value of the object kind `kind` under `hint`. */
-export function toPrimitiveVariant(
-  kind: CarrierKind,
-  hint: "string" | "number" | "default",
-  exotic = false,
-): ToPrimitiveVariant {
+export function toPrimitiveVariant(kind: CarrierKind, hint: ToPrimitiveHint, exotic = false): ToPrimitiveVariant {
   if (kind === "function") return { receiver: "function", hint };
-  return { receiver: "object", hint: !exotic && hint === "default" ? "number" : hint };
+  const numeric = hint === "order" || (!exotic && hint === "default");
+  return { receiver: "object", hint: numeric ? "number" : hint };
 }
 
 /** The name of a variant's function. */
