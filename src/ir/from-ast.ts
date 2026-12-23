@@ -4375,6 +4375,15 @@ function lowerResourceBinding(d: ts.VariableDeclaration, value: IrValueId, cx: L
   bindLocalName(d, (d.name as ts.Identifier).text, value, true, cx);
 }
 
+/**
+ * Refuse a declaration of a name the scope already binds: the scope would answer a read before the declaration, or by a
+ * closure made before it, with the outer binding.
+ */
+function refuseRedeclaration(d: ts.VariableDeclaration, name: string, cx: LowerCtx): void {
+  if (cx.scope.has(name) || (!cx.moduleBindings?.has(name) && isRepeatedVarBinding(d, name)))
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${name}' in ${cx.funcName}`);
+}
+
 /** Lower one variable declaration: a pattern, a module slot, a closure or a typed local. */
 function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, cx: LowerCtx): void {
   if (isPatternDeclaration(d)) {
@@ -4389,6 +4398,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   }
   const name = d.name.text;
   if (disposal.declaresResources(d.parent as ts.VariableDeclarationList, cx)) {
+    refuseRedeclaration(d, name, cx);
     lowerResourceBinding(d, lowerDynamicStoreOperand(d.initializer!, cx), cx);
     return;
   }
@@ -4411,8 +4421,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   const redeclaredModuleVar = isRedeclaredModuleVar(d, name, cx);
   if (redeclaredModuleVar && !d.initializer) return;
   if (!d.initializer && !redeclaredModuleVar && bindUninitializedModuleVar(d, name, cx)) return;
-  if ((cx.scope.has(name) || (!cx.moduleBindings?.has(name) && isRepeatedVarBinding(d, name))) && !redeclaredModuleVar)
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${name}' in ${cx.funcName}`);
+  if (!redeclaredModuleVar) refuseRedeclaration(d, name, cx);
   if (!d.initializer) {
     lowerUninitializedVar(d, name, isConst, cx);
     return;

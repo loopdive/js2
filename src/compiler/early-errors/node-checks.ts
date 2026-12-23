@@ -6,7 +6,7 @@
 // Extracted verbatim — the only changes are threading an EarlyErrorContext and
 // importing the shared predicate / rule helpers, so behaviour is identical.
 import { ts, forEachChild } from "../../ts-api.js";
-import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
 import { registerRequiredSyntaxChecks } from "./required-syntax.js";
 import {
@@ -2229,16 +2229,21 @@ on([ts.SyntaxKind.VariableStatement], (ctx, node) => {
           : "'using' declarations are not allowed at the top level of scripts",
       );
     }
-    // ── 'using' binding restrictions ──────────────────────────────
-    // ES spec: UsingDeclaration only allows BindingIdentifier, not patterns.
-    // `using {} = x` and `using [] = x` are SyntaxErrors.
-    // Each binding must also have an initializer (using is always IsConstantDeclaration).
-    for (const decl of node.declarationList.declarations) {
-      if (!ts.isIdentifier(decl.name)) {
-        ctx.addError(decl.name, "Using declarations require a binding identifier, not a destructuring pattern");
-      } else if (!decl.initializer) {
-        ctx.addError(decl, "Using declarations require an initializer");
-      }
+  }
+});
+
+// ── 'using' binding restrictions, of a statement and of a loop head ──
+// ES spec: UsingDeclaration only allows BindingIdentifier, not patterns.
+// `using {} = x` and `using [] = x` are SyntaxErrors.
+// Each binding must also have an initializer (using is always IsConstantDeclaration), which a for-of head has none of.
+on([ts.SyntaxKind.VariableDeclarationList], (ctx, node) => {
+  if (!ts.isVariableDeclarationList(node) || !isResourceDeclarationList(node)) return;
+  const bindsElements = ts.isForOfStatement(node.parent) || ts.isForInStatement(node.parent);
+  for (const decl of node.declarations) {
+    if (!ts.isIdentifier(decl.name)) {
+      ctx.addError(decl.name, "Using declarations require a binding identifier, not a destructuring pattern");
+    } else if (!decl.initializer && !bindsElements) {
+      ctx.addError(decl, "Using declarations require an initializer");
     }
   }
 });

@@ -3,7 +3,13 @@
 // #8591 — `using` declarations on the Prepared path. The expected answers are written out from the specification, since
 // node 22 does not parse the declaration; node 25 gives the same ones.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, preparedOptions, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
+import {
+  agreesWithNode,
+  preparedOptions,
+  refusal,
+  runnerOptions,
+  runPrepared,
+} from "./helpers/prepared-node-agreement.js";
 import { preparedScriptRefusal, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -84,10 +90,10 @@ it(
     answers(
       `${RESOURCE}var stack, read;
 { using s = new DisposableStack(); stack = s; s.defer(function () { log.push("deferred"); }); read = function () { return s === stack; }; }
-var f = (function () { using g = undefined; { using g = res("shadow"); log.push(g.name); } return g; })();
+var f = (function () { using g = undefined; { using inner = res("inner"); log.push(inner.name); } return g; })();
 { using h = { [Symbol.dispose]: function () {}, a: 1 }; var kept = h.a; }
 var out = [read(), stack.disposed, f, kept].concat(log).join();`,
-      "true,true,,1,deferred,shadow,shadowtrue",
+      "true,true,,1,deferred,inner,innertrue",
     ),
   SLOW,
 );
@@ -139,6 +145,10 @@ it(
       "var f = (a) => { using a = null; };": "Duplicate identifier 'a'",
       "for (using x = null;;) { var x = 1; break; }": "Cannot redeclare block-scoped variable 'x'",
       "for (using x of []) { var x = 1; }": "Cannot redeclare block-scoped variable 'x'",
+      "for (using x;;) break;": "Using declarations require an initializer",
+      "for (using x = null, y;;) break;": "Using declarations require an initializer",
+      "for (using {a} = { a: 2 };;) break;": "Using declarations require a binding identifier",
+      "for (using {a} of []) ;": "Using declarations require a binding identifier",
     };
     for (const [source, message] of Object.entries(refused))
       expect(await preparedScriptRefusal(source, "test.js", TEST262_SCRIPT)).toContain(message);
@@ -146,17 +156,24 @@ it(
   SLOW,
 );
 
-it(
-  "may shadow a name of the scopes around it",
-  async () =>
-    expect(
-      await runPrepared(
-        `for (const x of [1]) { using x = null; }
-function f(a) { { using a = null; } return a; }
-try { throw 1; } catch (e) { { using e = null; } }
-if (f(1) !== 1) throw 1;`,
-        runnerOptions(),
-      ),
-    ).toBe("returned"),
-  SLOW,
-);
+// The scope would answer a read before the declaration, or a closure's, with the outer variable; node reads the inner one.
+const SHADOWING = {
+  "read by a hoisted function": `function f(x) { { using x = null; return String(h()); function h() { return x; } } } f(5);`,
+  "read by a closure made before it": `function f(x) { { var g = function () { return x; }; using x = null; return String(g()); } } f(5);`,
+  "read by its own initializer": `function f(x) { { using x = x; return "no"; } } f(null);`,
+  "read by a declarator before it": `function f(x) { { using y = x, x = null; return "no"; } } f(null);`,
+  "of the script, read before it": `let x = 5; { String(x); using x = null; }`,
+  "of the script's var": `var x = null; { using x = x; }`,
+  "of a catch parameter": `try { throw null; } catch (e) { { using e = e; } }`,
+  "in a loop head": `function f() { let x = null; for (using x = x;;) { return "no"; } } f();`,
+  "inside a loop with a head of that name": `function f() { for (using x = null;;) { using x = x; return "no"; } } f();`,
+};
+for (const [place, source] of Object.entries(SHADOWING))
+  it(
+    `refuses a name that shadows another, ${place}, as it does for const`,
+    async () => {
+      for (const program of [source, source.replaceAll("using", "const")])
+        expect(await refusal(program, runnerOptions())).toMatch(/redeclaration of '[xe]'/);
+    },
+    SLOW,
+  );
