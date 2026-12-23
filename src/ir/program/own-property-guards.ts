@@ -86,7 +86,8 @@ const PARTIAL_PROTOTYPES = [
  * An own-property operation on `object` that the realm could answer "absent" for a property it lacks is the run-time
  * abort; `then` otherwise: where `object` is one of {@link PARTIAL_PROTOTYPES} and lacks the property `property`
  * (`js.object.unheld`, the realm's own answer), or where the operation lists every key (no `property`). A constant key
- * the realm holds needs no test.
+ * the realm holds needs no test. (#8547) A program that lists own keys may hold a well-known symbol's property too: there
+ * only one `object` does not store aborts.
  */
 export function unlessUnheldOwnKey(
   b: ChainBuilders,
@@ -106,7 +107,35 @@ export function unlessUnheldOwnKey(
   });
   const symbols =
     property !== undefined && known === undefined ? unheldSymbolKeyTests(b, instr, program, object, property.key) : [];
-  return builtinMethodChain(b, [...partial, ...symbols], then, CARRIER);
+  const supported =
+    property === undefined || symbols.length === 0 || !program.objects.listsOwnKeys
+      ? builtinMethodChain(b, symbols, then, CARRIER)
+      : unlessStored(b, object, property.key, symbols, then);
+  return builtinMethodChain(b, partial, supported, CARRIER);
+}
+
+/** (#8547) The chain of `tests` before `then`, each holding only where `object` does not store `key`. */
+function unlessStored(
+  b: ChainBuilders,
+  object: IrValueId,
+  key: IrValueId,
+  tests: readonly (() => BuiltinMethodTest)[],
+  then: Arm,
+): Arm {
+  return (r) => {
+    const [stored, missing] = [b.fresh(), b.fresh()];
+    const whereMissing = tests.map((test) => (): BuiltinMethodTest => {
+      const { instrs, cond, answer } = test();
+      const both = b.fresh();
+      instrs.push({ kind: "binary", op: "i32.and", lhs: cond, rhs: missing, result: both, resultType: BOOLEAN });
+      return { instrs, cond: both, answer };
+    });
+    return [
+      ...b.selectorCall("js.object.has-own", [object, key], 0, stored),
+      { kind: "unary", op: "i32.eqz", rand: stored, result: missing, resultType: BOOLEAN },
+      ...builtinMethodChain(b, whereMissing, then, CARRIER)(r),
+    ];
+  };
 }
 
 /**
@@ -187,7 +216,8 @@ export function unlessStringObject(
  * (#7574, #7710, #8005) The own-key list `contract` of `object`, behind {@link unlessUnheldOwnKey}, the abort where
  * the realm may not hold every key it lists; an enumerable list needs no guard (every key a partial intrinsic lacks is
  * a non-enumerable built-in). (#8399) None guards against a String object: the realm that lists keys formats its
- * virtual indices and reads their attribute.
+ * virtual indices and reads their attribute. (#8547) In a program that spells `Reflect.ownKeys` the kernel's own refusal
+ * guards that list (`partialOwnKeys`, the root and Function.prototype included).
  */
 export function ownKeyList(
   b: ChainBuilders,
@@ -197,7 +227,8 @@ export function ownKeyList(
   contract: OwnKeyListContract,
 ): Arm {
   const list: Arm = (r) => [realmCall(contract, [object], r)];
-  return OWN_KEY_LISTS[contract].keys === "enumerable-strings"
+  const { keys } = OWN_KEY_LISTS[contract];
+  return keys === "enumerable-strings" || (keys === "all" && program.objects.listsOwnKeys)
     ? list
     : unlessUnheldOwnKey(b, instr, program, object, undefined, list);
 }

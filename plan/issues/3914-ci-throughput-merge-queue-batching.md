@@ -554,3 +554,36 @@ Consequences:
   `plan/ci-acceleration-review.md`) remain the largest theoretical win and remain
   out of scope: L3 is an oracle-policy change (v9 + rebase), L4 needs the
   #1046/#33/#34 linker.
+
+## 2026-12-22 — Two-entry Test262 batches on HEADGREEN
+
+Merge limits still do not combine GitHub builds. Share the expensive edition
+measurement when the first two live builds form exactly main → A → A+B.
+Require two build slots, a merge cap of at least two, a queue timeout of at
+least 90 minutes, the recovery helper already on main and an active Test262
+workflow on the exact child. Uncertain discovery runs both matrices.
+
+On the first attempt only, A reports a distinct informational job named
+`merge shard reports deferred to <child SHA>`. The required `merge shard reports`
+context remains outstanding on A. A skipped job with the required name would
+satisfy protection, so never use one for deferral. No combined verdict is
+copied back. A+B performs the existing whole-stack selection (#6762) and
+measures the current edition against the nearest measured ancestor. All
+other gates retain their own coverage. A green combined tip can land both
+entries under HEADGREEN. Improvements and regressions that cancel each other
+within the pair are invisible to this combined measurement.
+
+A failed or disappeared child releases A for its own full run. Auto-park
+recognises the original pairing so a combined failure alone does not blame B.
+Normal queue ejection and re-enqueue still apply to B. The default-branch
+sweeper runs on workflow requests and completions, pushes and its existing
+schedule. On its first pass after 30 minutes it also retries a still-waiting
+prefix if GitHub has not merged the pair. Only a successful, marked first
+attempt of the current prefix is eligible. Attempt two cannot defer. A
+missing fallback can delay a merge but cannot manufacture a green prefix.
+
+Set the repository Actions variable `TEST262_BATCH_DISABLED=true` to stop
+new deferrals. Leave recovery enabled for outstanding prefixes. Verify the
+first live pair by its two distinct check names, one complete edition artifact
+on the tip and the actual commit on main. If a green tip waits for the
+prefix, disable new deferrals and inspect the fallback before widening.
