@@ -20232,6 +20232,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-this-binding.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-function-operations.ts",
       "state": "clean",
       "layer": "ir-program"
