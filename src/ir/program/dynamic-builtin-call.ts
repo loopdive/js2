@@ -7,7 +7,13 @@
  * algorithms a method call writes at its site); any other built-in is the run-time abort, as it was before the caller
  * existed. None of them has a [[Construct]] ({@link heldNonConstructors}).
  */
-import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { stringRaw } from "./dynamic-string-raw.js";
+import {
+  STRING_RAW,
+  STRING_RAW_ID,
+  STRING_FROM_CHAR_CODE,
+  STRING_FROM_CHAR_CODE_ID,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
@@ -25,8 +31,15 @@ const BUILTIN_ARGUMENTS = 3;
 const valueRungs = (program: LegalizationProgram): BuiltinRung[] =>
   heldBuiltinRungs(program).filter((rung) => heldAsValue(program, rung));
 
-const holdsFromCharCode = (program: LegalizationProgram): boolean =>
-  program.objects.realmFamilies.has("wrapper") && program.objects.methodValues.has(STRING_FROM_CHAR_CODE);
+// Variadic String statics consume the original argument vector.
+const stringStatics = [
+  { name: STRING_FROM_CHAR_CODE, id: STRING_FROM_CHAR_CODE_ID, emit: fromCharCode },
+  { name: STRING_RAW, id: STRING_RAW_ID, emit: stringRaw },
+];
+const heldStringStatics = (program: LegalizationProgram) =>
+  program.objects.realmFamilies.has("wrapper")
+    ? stringStatics.filter(({ name }) => program.objects.methodValues.has(name))
+    : [];
 
 /**
  * The built-in functions a value of `program` may be that the caller answers: Function.prototype's methods the source
@@ -38,7 +51,7 @@ export const heldNonConstructors = (program: LegalizationProgram): readonly stri
     ...functionMethodRungs(program).filter((rung) => heldAsValue(program, rung)),
     ...valueRungs(program).filter((rung) => rung.constructible !== true),
   ].flatMap((rung) => rung.ids),
-  ...(holdsFromCharCode(program) ? [STRING_FROM_CHAR_CODE_ID] : []),
+  ...heldStringStatics(program).map(({ id }) => id),
 ];
 
 /** The legalized body `__ir_realm_builtin_call(callee, this, args)`, into the call's result. */
@@ -65,10 +78,14 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
       CARRIER,
     )(r),
   ];
-  if (!holdsFromCharCode(b.program)) return fixed(instr.result!);
+  const statics = heldStringStatics(b.program);
   return builtinMethodChain(
     b,
-    [() => identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) => fromCharCode(b, instr, vector, r))],
+    statics.map(
+      ({ id, emit }) =>
+        () =>
+          identityTest(b, instr, id, callee, (r) => emit(b, instr, vector, r)),
+    ),
     fixed,
     CARRIER,
   )(instr.result!);

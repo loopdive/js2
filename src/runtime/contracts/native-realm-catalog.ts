@@ -268,6 +268,7 @@ export const REALM_BRAND = {
   /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
   stringIterator: 0x8000000,
 } as const;
+export const STRING_RAW = "raw" as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
@@ -468,7 +469,7 @@ const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
  */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
-  String: [STRING_FROM_CHAR_CODE],
+  String: [STRING_FROM_CHAR_CODE, STRING_RAW],
   "Function.prototype": NATIVE_PROTOTYPE_METHODS["Function.prototype"],
   "Object.prototype": [...NATIVE_OBJECT_PROTOTYPE_METHODS, ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS],
   "Error.prototype": ["toString"],
@@ -538,6 +539,7 @@ const regexpMethods: readonly Method[] = [
   ["toString", 0, ["ToString"]],
 ];
 
+export const STRING_RAW_ID = realmMethodId("String", STRING_RAW);
 export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
 export const intrinsicId = (name: string) => `%${name}%`;
@@ -797,7 +799,7 @@ const WRAPPER_MEMBERS: Readonly<
     statics: [
       [STRING_FROM_CHAR_CODE, 1, ["ToUint16"]],
       ["fromCodePoint", 1, ["ToNumber", "IsIntegralNumber", "UTF16EncodeCodePoint"]],
-      ["raw", 1, ["ToObject", "LengthOfArrayLike", "ToString"]],
+      [STRING_RAW, 1, ["ToObject", "LengthOfArrayLike", "ToString"]],
     ],
     methods: [
       ["at", 1, ["RequireObjectCoercible", "ToString", "ToIntegerOrInfinity"]],
@@ -1046,7 +1048,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     "length",
     "name",
     ...modelled.map((property) => property.key.value),
-    ...(name === "String" ? [STRING_FROM_CHAR_CODE] : []),
+    ...(name === "String" ? [STRING_FROM_CHAR_CODE, STRING_RAW] : []),
     "prototype",
   ];
   return [
@@ -1913,6 +1915,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   REGEXP_SPLIT_ID,
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
+  STRING_RAW_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
