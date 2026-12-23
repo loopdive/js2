@@ -90,9 +90,9 @@ with `inferModuleStrictArguments: true`, which the census script did not pass be
 
 | files | before | after |
 |---|---|---|
-| 151 positive files of `language/{module-code,import,export}` that failed on 2026-12-22 | 7 pass | 41 pass |
+| 151 positive files of `language/{module-code,import,export}` that failed on 2026-12-22 | 7 pass | 45 pass |
 
-Of the 41, 29 are in `module-code/namespace/`. No file lost its pass, there or among 254 module controls (33 passing,
+Of the 45, 29 are in `module-code/namespace/` and 4 write to an import. No file lost its pass, there or among 254 module controls (33 passing,
 221 negative). Four files now compile and stop at run time, at a realm part that is not modelled yet: the `__proto__`
 accessor, and `Reflect.setPrototypeOf` as a value (two files), and a presence test of an unpopulated realm property.
 
