@@ -213,11 +213,12 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       break;
     }
     case "call_indirect":
+    case "return_call_indirect":
       if (valCtx) {
         vSignature(instr.typeIdx);
         vIdx("table", instr.tableIdx, valCtx.numTables);
       }
-      enc.byte(OP.call_indirect);
+      enc.byte(OP[instr.op]);
       indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       enc.u32(instr.tableIdx);
       break;

@@ -25,7 +25,11 @@ import {
 import { RUNTIME_PROVIDERS } from "../runtime/manifest.js";
 import { lowerLibraryFunction, mathLibrarySource } from "../self-hosted-ir.js";
 import type { ValType } from "../types.js";
-import type { FunctionReservation, PhysicalModuleReservations } from "../../wasm/physical/module-reservations.js";
+import type {
+  FunctionReservation,
+  PhysicalFunctionDefinition,
+  PhysicalModuleReservations,
+} from "../../wasm/physical/module-reservations.js";
 import {
   fillTrigStorage,
   reserveTrigStorage,
@@ -120,7 +124,7 @@ function f64LeafBody(
   { body }: F64LeafCallable,
   calleeHandle: (name: string) => number,
   storage: TrigStorage | undefined,
-): ReturnType<typeof lowerLibraryFunction> {
+): PhysicalFunctionDefinition {
   if (typeof body === "function") return body();
   if ("build" in body) return body.build();
   if ("buildOver" in body) return body.buildOver(storage!);

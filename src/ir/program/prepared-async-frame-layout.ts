@@ -88,7 +88,7 @@ export function authenticatedRuntime(
   kind: IrAsyncPlan["kind"],
 ): CurrentPreparedIrAsyncRuntime {
   const { fn } = input;
-  if (input.backend !== "wasmgc" || input.target !== (mode === "host" ? "host" : "standalone"))
+  if (mode === "host" ? input.backend !== "wasmgc" || input.target !== "host" : input.target !== "standalone")
     gap(`async frames do not support ${input.backend}:${input.target}`);
   const runtime = assertPreparedIrAsyncRuntimeCurrent(fn.unitId, fn.name, fn.asyncPlan, fn.asyncRuntime);
   assertIrAsyncPlan(runtime.plan);

@@ -2,6 +2,7 @@
 
 import { librariesFirst, ownSources } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
+import { isStaticElement } from "../../shared/class-syntax.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
 import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import {
@@ -45,6 +46,8 @@ import { buildIrUnitTypeMap } from "../propagate.js";
 import { buildIrModuleInitPlan } from "../modules/module-init-plan.js";
 import { preparedModuleInitPopulations } from "../modules/module-init.js";
 import { createModuleExports } from "../modules/module-export-resolution.js";
+import { moduleRequests } from "../modules/module-requests.js";
+import { refuseEarlyModuleReads } from "../modules/early-module-reads.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
@@ -322,12 +325,9 @@ function sourceMapStartupOccurrences(
           : [];
       if (ts.isClassDeclaration(statement)) {
         const nodes = statement.members.flatMap((member) => {
-          const isStatic =
-            ts.canHaveModifiers(member) &&
-            (ts.getModifiers(member)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false);
           if (ts.isClassStaticBlockDeclaration(member))
             return [{ node: member as ts.Node, kind: "class-static-block" }];
-          return isStatic && ts.isPropertyDeclaration(member) && member.initializer
+          return ts.isPropertyDeclaration(member) && isStaticElement(member) && identity.unitIdByDeclaration.has(member)
             ? [{ node: member.initializer as ts.Node, kind: "class-static-field" }]
             : [];
         });
@@ -607,16 +607,14 @@ function sourceMapDeclarationKindMatches(kind: IrUnitInventory["allUnits"][numbe
     case "class-constructor":
       return ts.isConstructorDeclaration(node);
     case "class-implicit-constructor":
+    case "class-instance-initializer":
+    case "class-static-initializer":
       return ts.isClassDeclaration(node) || ts.isClassExpression(node);
     case "class-instance-method":
     case "object-method":
       return ts.isMethodDeclaration(node);
     case "class-static-method":
-      return (
-        ts.isMethodDeclaration(node) ||
-        (ts.isConstructorDeclaration(node) &&
-          !!node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword))
-      );
+      return ts.isMethodDeclaration(node) || (ts.isConstructorDeclaration(node) && isStaticElement(node));
     case "class-instance-getter":
     case "class-static-getter":
     case "object-getter":
@@ -687,8 +685,7 @@ function sourceMapVerifyLexicalOwners(identity: ReturnType<typeof buildIrPlannin
   for (const [unitId, declaration] of identity.declarationByUnitId) {
     const unit = identity.unitByUnitId.get(unitId)!;
     let actual: typeof unit.lexicalOwnerId = null;
-    if (unit.kind === "class-implicit-constructor")
-      actual = identity.classIdByDeclaration.get(declaration as ts.ClassDeclaration | ts.ClassExpression) ?? null;
+    if (ts.isClassLike(declaration)) actual = identity.classIdByDeclaration.get(declaration) ?? null;
     else
       for (let parent = declaration.parent; parent; parent = parent.parent) {
         const classId = identity.classIdByDeclaration.get(parent as ts.ClassDeclaration | ts.ClassExpression);
@@ -753,8 +750,9 @@ function createSourceMapProjector(
           seenClasses.add(node);
         }
       }
-      const indexed = identity.unitIdByDeclaration.get(node);
-      if (indexed !== undefined) {
+      const { instance, static: ofClass } = identity.classInitializersByDeclaration.get(node) ?? {};
+      for (const indexed of [identity.unitIdByDeclaration.get(node), instance, ofClass]) {
+        if (indexed === undefined) continue;
         const unit = identity.unitByUnitId.get(indexed);
         if (
           !unit ||
@@ -970,11 +968,11 @@ function selectNativePromiseDelaySourceProjection(
   const nativeDelay = projection === "standalone-native";
   if (
     (projection !== undefined && projection !== "disabled" && !nativeDelay) ||
-    (nativeDelay && (input.policy.backend !== "wasmgc" || input.policy.target !== "standalone"))
+    (nativeDelay && input.policy.target !== "standalone")
   )
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "Promise-delay source projection requires an explicit standalone-native request with wasmgc:standalone policy",
+      "Promise-delay source projection requires an explicit standalone-native request with a standalone policy",
     );
   return nativeDelay;
 }
@@ -986,12 +984,11 @@ function selectNativeAsyncFamilyProjection(input: IrProgramSourceInput): boolean
   if (
     projection !== "standalone-native" ||
     input.promiseDelayProjection !== "standalone-native" ||
-    input.policy.backend !== "wasmgc" ||
     input.policy.target !== "standalone"
   )
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "native async family source projection requires explicit native delay and wasmgc:standalone policy",
+      "native async family source projection requires explicit native delay and a standalone policy",
     );
   return true;
 }
@@ -1002,10 +999,10 @@ function selectNativeStringValueProjection(
 ): boolean {
   const projection = input.nativeStringValueProjection;
   if (projection === undefined) return false;
-  if (projection !== "standalone-native" || input.policy.backend !== "wasmgc" || input.policy.target !== "standalone")
+  if (projection !== "standalone-native" || input.policy.target !== "standalone")
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "native string-value source projection requires an explicit standalone-native request with wasmgc:standalone policy",
+      "native string-value source projection requires an explicit standalone-native request with a standalone policy",
     );
   return true;
 }
@@ -1017,14 +1014,13 @@ function selectNativeStringOutputProjection(
   if (
     nativeStringOutput &&
     (input.nativeStringOutputProjection !== "standalone-native" ||
-      input.policy.backend !== "wasmgc" ||
       input.policy.target !== "standalone" ||
       input.policy.stringConst?.storage !== "native" ||
       input.policy.stringConcat?.concat !== "native")
   )
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "native string output projection requires explicit standalone WasmGC native string policies",
+      "native string output projection requires explicit standalone native string policies",
     );
   return nativeStringOutput;
 }
@@ -1304,9 +1300,10 @@ function sourceInventoryOptions(
 ): BuildIrUnitInventoryOptions {
   return {
     ...input.inventoryOptions,
+    requestsModule: moduleRequests(input.checker),
     entrySource: input.entrySource,
     checker: input.checker,
-    nestedClassMemberClosures: createsFunctionObjects(input.policy),
+    classValues: createsFunctionObjects(input.policy),
     resolvedDependencies: librariesFirst(input.sourceFiles, [
       ...(input.inventoryOptions?.resolvedDependencies ?? []),
       ...siteDependencies,
@@ -1335,9 +1332,7 @@ export function prepareIrProgramSources(
   });
   if (refused) return refused;
   const sourceMapCatalog =
-    sourceMapRequest === undefined
-      ? undefined
-      : buildPreparedSourceMapCatalog(sourceFiles, inventory, sourceMapRequest, identity);
+    sourceMapRequest && buildPreparedSourceMapCatalog(sourceFiles, inventory, sourceMapRequest, identity);
   const derivedSourceRows = sourceMapRequest === undefined ? undefined : new Map<IrUnitId, IrSourceMapDerivedSource>();
   const startup: IrModuleInitPlan[] = [];
   const allocations = new AllocSiteRegistry();
@@ -1401,6 +1396,15 @@ export function prepareIrProgramSources(
     const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions } = dynamicContracts;
     const propertyBackedDeclaration = (node: ts.Node) =>
       code.publishingEvalSources.has(node.getSourceFile()) || dynamicContracts.declaresGlobalProperty(node);
+    const undefinedStores = prepareSourceGlobals(
+      sourceFiles,
+      identity,
+      moduleResolver,
+      globalById,
+      globalByDeclaration,
+      diagnostic,
+      propertyBackedDeclaration,
+    );
     for (const sourceFile of sourceFiles) {
       diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFile);
       startup.push(
@@ -1418,19 +1422,17 @@ export function prepareIrProgramSources(
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
           repeatsGlobal: dynamicContracts.repeatsGlobal,
+          storesUndefined: undefinedStores.has(sourceFile),
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
         }),
       );
     }
     const sourceMapProjector =
-      sourceMapCatalog === undefined
-        ? undefined
-        : createSourceMapProjector(inventory, sourceMapCatalog, sourceMapStartupOccurrences(identity, startup));
+      sourceMapCatalog &&
+      createSourceMapProjector(inventory, sourceMapCatalog, sourceMapStartupOccurrences(identity, startup));
     const sourceMapSources =
-      sourceMapProjector === undefined
-        ? undefined
-        : new Map(sourceMapProjector.sourceMap.sources.map((row) => [row.sourceId, row]));
+      sourceMapProjector && new Map(sourceMapProjector.sourceMap.sources.map((row) => [row.sourceId, row]));
     diagnostic.active = undefined;
     const postStartupUnits = postStartupCallableUnits(input.checker, identity, moduleInitStatements, startup);
     const exportedBindings = new Set(
@@ -1461,15 +1463,6 @@ export function prepareIrProgramSources(
       bodyResults,
       dynamicContracts,
       diagnostic,
-    );
-    prepareSourceGlobals(
-      sourceFiles,
-      identity,
-      moduleResolver,
-      globalById,
-      globalByDeclaration,
-      diagnostic,
-      propertyBackedDeclaration,
     );
     const values = declarationValues(
       input.checker,
@@ -1536,18 +1529,18 @@ export function prepareIrProgramSources(
       promiseDelaysBySource: nativeDelay ? promiseDelaysBySource : undefined,
       certifiedDelays,
       sourceMap:
-        sourceMapProjector === undefined
-          ? undefined
-          : (unit) =>
-              Object.freeze<IrFunctionSourceMapContext>({
-                source: sourceMapSources!.get(unit.sourceId)!,
-                donorUnitId: unit.id,
-                project: sourceMapProjector.project,
-              }),
+        sourceMapProjector &&
+        ((unit) =>
+          Object.freeze<IrFunctionSourceMapContext>({
+            source: sourceMapSources!.get(unit.sourceId)!,
+            donorUnitId: unit.id,
+            project: sourceMapProjector.project,
+          })),
       abortBodies: input.unlowerableBodies,
       literalCode: code,
     };
     refuseUnloweredImports(units, diagnostic);
+    refuseEarlyModuleReads(units, diagnostic);
     for (const unit of inventory.terminalUnits) {
       diagnostic.active = unit.id;
       if (functions.some((fn) => fn.unitId === unit.id)) continue;
@@ -1586,9 +1579,7 @@ export function prepareIrProgramSources(
         diagnostic,
       );
     const sourceMap =
-      sourceMapProjector === undefined
-        ? undefined
-        : finishSourceMapCatalog(sourceMapProjector, derivedSourceRows!, derivedUnits);
+      sourceMapProjector && finishSourceMapCatalog(sourceMapProjector, derivedSourceRows!, derivedUnits);
     const dynamic = legalizeDynamicGlobals(functions, globals);
     const prepared: IrProgramSourcePreparation = {
       kind: "prepared",

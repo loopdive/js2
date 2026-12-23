@@ -22,7 +22,12 @@ import {
 import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
-import { isAsyncFunction, isSyncGeneratorFunction } from "../async/generator-selection.js";
+import {
+  delegatingFunction,
+  isAsyncFunction,
+  isAsyncGeneratorFunction,
+  isSyncGeneratorFunction,
+} from "../async/generator-selection.js";
 import {
   isNonReferenceName,
   isPlainAssignmentTarget,
@@ -35,6 +40,7 @@ import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import {
+  holdsIteratorFamily,
   holdsRegExpExec,
   namesUnheldSymbol,
   type ProgramObjects,
@@ -53,6 +59,7 @@ import {
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
   HELD_OBJECT_STATICS,
+  isLazyIteratorName,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
@@ -71,6 +78,7 @@ import {
   type RealmFamily,
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
+import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
@@ -86,9 +94,8 @@ import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
-import { isClassDefinition } from "../../shared/class-syntax.js";
+import { classHeritage, isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
-import { classHeritage } from "../classes/derived-constructors.js";
 import { exactKey, keyValues } from "./key-values.js";
 import { hasSpread } from "../functions/spread-arguments.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
@@ -244,11 +251,30 @@ function readsGlobalFunction(node: ts.Node, isPristine: (identifier: ts.Identifi
   return !planned && isPristine(node);
 }
 
-/** The constructor whose object `node` may make from an argument: a `new`'s, (#8441) or a class heritage's by `super`. */
-function argumentConstructor(node: ts.Node): ts.Expression | undefined {
-  if (ts.isNewExpression(node)) return node.arguments?.length ? node.expression : undefined;
-  return ts.isClassLike(node) ? classHeritage(node) : undefined;
+/** (#8593) The target `node` names, where it is spelled `Reflect.construct(target, …)`. */
+function reflectConstructTarget(node: ts.Node): ts.Expression | undefined {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
+  const { expression, name } = node.expression;
+  return ts.isIdentifier(expression) && expression.text === "Reflect" && name.text === "construct"
+    ? node.arguments[0]
+    : undefined;
 }
+
+/** The constructor `node` runs with a newTarget of its own: (#8441) a class heritage, by `super`, or (#8593) that target. */
+const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
+  ts.isClassLike(node) ? classHeritage(node) : reflectConstructTarget(node);
+
+/** (#8167) Whether the class has a heritage other than `null`. */
+const derives = (node: ts.ClassLikeDeclaration): boolean =>
+  (classHeritage(node)?.kind ?? ts.SyntaxKind.NullKeyword) !== ts.SyntaxKind.NullKeyword;
+
+/** Whether `node` makes `builtin`'s objects with another prototype: `Reflect.construct(RegExp, …)` is not served. */
+const takesNewTarget = (node: ts.Node, builtin: RealmConstructor): builtin is HeritageConstructor =>
+  isHeritageConstructor(builtin) && (builtin.family !== "regexp" || !ts.isCallExpression(node));
+
+/** The constructor whose object `node` may make from an argument: a `new`'s, or a {@link newTargetCallee}. */
+const argumentConstructor = (node: ts.Node): ts.Expression | undefined =>
+  ts.isNewExpression(node) ? (node.arguments?.length ? node.expression : undefined) : newTargetCallee(node);
 
 /**
  * (#8126) `node` may run GetIterator on a value it does not spell: a for-of, a spread, an array pattern, a `yield*`, or
@@ -346,12 +372,12 @@ export interface ProgramLane {
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
   readonly declaresMember?: (name: ts.Node) => boolean;
+  readonly mayReadIteratorMember?: (name: ts.Node) => boolean;
 }
 
 /** (#8139) A `yield*` of a sync generator. */
 function isSyncDelegation(node: ts.Node): boolean {
-  if (!ts.isYieldExpression(node) || node.asteriskToken === undefined) return false;
-  const fn = ts.findAncestor(node.parent, ts.isFunctionLike);
+  const fn = delegatingFunction(node);
   return fn !== undefined && isSyncGeneratorFunction(fn);
 }
 
@@ -463,10 +489,10 @@ function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined
 }
 
 /** The well-known symbol `node` reads off the name `Symbol`. */
-const wellKnownSymbolRead = (node: ts.Node): WellKnownSymbolName | undefined =>
-  ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Symbol"
-    ? wellKnownSymbolNamed(node.name.text)
-    : undefined;
+const wellKnownSymbolRead = (node: ts.Node): WellKnownSymbolName | undefined => {
+  const member = symbolMember(node);
+  return member === undefined ? undefined : wellKnownSymbolNamed(member);
+};
 
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
@@ -479,6 +505,7 @@ const wellKnownSymbolRead = (node: ts.Node): WellKnownSymbolName | undefined =>
  * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates. `lane.declaresMember`:
  * (#8588) whether the checker resolves a member name to a property only the program declares.
+ * `lane.mayReadIteratorMember`: (#8361) whether a member name may read one of an iterator's.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -487,7 +514,7 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { codeStrictness, generatorObjects = false, stringTyped = () => false, declaresMember }: ProgramLane = {},
+  { codeStrictness, generatorObjects = false, stringTyped = () => false, declaresMember, ...lane }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -496,7 +523,7 @@ export function programObjects(
   const symbolKeys = new Set<WellKnownSymbolName>();
   let delegatesYield = false;
   let derivedClasses = false;
-  const builtinHeritages = new Set<HeritageConstructor>();
+  const newTargetConstructors = new Set<HeritageConstructor>();
   const methodValues = new Set<string>();
   const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
@@ -517,9 +544,11 @@ export function programObjects(
   let readsObjectValue = false;
   let withEnvironment = false;
   const memberNames = new Set<string>();
+  const lazyIteratorNames = new Set<string>();
   let namesArrayIterationKind = false;
   let namesIterableCollection = false;
   let iterates = false;
+  let syncGenerators = false;
   let iteratesString = false;
   let readsString = false;
   let valueOfPresenceKeys: Set<ts.Node> | undefined;
@@ -597,15 +626,13 @@ export function programObjects(
     const written = writtenFamily(node);
     if (written !== undefined) realmFamilies.add(written);
     if (readsGlobalFunction(node, globals.isPristineGlobal)) realmFamilies.add("globalFunction");
-    if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
-    // (#8333) An async function's body is a coroutine, a generator frame, and its call answers a promise.
-    if (generatorObjects && isAsyncFunction(node))
-      realmFamilies.add("generator").add("function").add("promise").add("asyncFunction");
+    if (generatorObjects) coroutineFamilies(node).forEach((family) => realmFamilies.add(family));
+    syncGenerators ||= generatorObjects && isSyncGeneratorFunction(node);
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
-    const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
-    derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;
-    const builtinHeritage = heritage && ts.isIdentifier(heritage) ? realmRead(heritage)?.ctor : undefined;
-    if (builtinHeritage && isHeritageConstructor(builtinHeritage)) builtinHeritages.add(builtinHeritage);
+    derivedClasses ||= ts.isClassLike(node) && derives(node);
+    const callee = newTargetCallee(node);
+    const builtin = callee && ts.isIdentifier(callee) ? realmRead(callee)?.ctor : undefined;
+    if (builtin && takesNewTarget(node, builtin)) newTargetConstructors.add(builtin);
     if (ts.isRegularExpressionLiteral(node))
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
@@ -651,6 +678,8 @@ export function programObjects(
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);
+      if (isLazyIteratorName(member) && lane.mayReadIteratorMember?.(memberKey) !== false)
+        lazyIteratorNames.add(member);
       replacesWithFunction ||= member === "replace" && mayReplaceWithFunction(memberRead);
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, declaresMember);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
@@ -683,18 +712,9 @@ export function programObjects(
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   for (const [family, ...implied] of IMPLIED_FAMILIES)
     if (realmFamilies.has(family)) implied.forEach((name) => realmFamilies.add(name));
-  // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
-  // @@iterator, which is their `values` read as a value.
-  if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
-    realmFamilies.add("arrayIterator");
-    if (iteratorKey) methodValues.add("values");
-  }
-  // (#8126) A Map or a Set iterator is created by `entries`, `keys` or `values`, by @@iterator (`entries` or `values`
-  // read as a value), and by an iteration that may reach a Map or a Set (Array.from included).
-  if (namesIterableCollection && (iterates || namesArrayIterationKind || iteratorKey || memberNames.has("from"))) {
-    realmFamilies.add("collectionIterator");
-    if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
-  }
+  if (namesArrayIterationKind || iteratorKey) reserveArrayIterators(realmFamilies, methodValues, iteratorKey);
+  if (namesIterableCollection && (iterates || namesArrayIterationKind || iteratorKey || memberNames.has("from")))
+    reserveCollectionIterators(realmFamilies, methodValues, iteratorKey);
   // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though
   // the source has no literal or constructor of that family. Its reviver is a function value, called with three
   // arguments through the built-in caller's dispatcher, which `parse` held as a value brings (`reviverCall`).
@@ -728,16 +748,14 @@ export function programObjects(
   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
   // read its @@iterator), needs String.prototype held, but makes no String object.
   if (iteratesString) realmFamilies.add("stringIterator");
+  const holdsIterators = iteratorKey || namesArrayIterationKind || holdsNamedIterators(syncGenerators, methodValues);
   const mayHoldStringObjects = wrappers.has("String");
-  if (callsStringMethods || iteratesString) {
-    wrappers.add("String");
-    realmFamilies.add("wrapper");
-  }
+  const readsConstructor = memberNames.has("constructor") || computedRead || readsDescriptors;
+  if (holdsIterators && readsConstructor) holdLazyIterators(realmFamilies, lazyIteratorNames, mayHoldStringObjects);
+  if (callsStringMethods || iteratesString) holdWrapper(realmFamilies, wrappers, "String");
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
-  if (readsNumberFormat) {
-    wrappers.add("Number");
-    realmFamilies.add("wrapper");
-  }
+  if (readsNumberFormat) holdWrapper(realmFamilies, wrappers, "Number");
+  if (namesIterableCollection) holdSetProtocol(realmFamilies, methodValues, memberNames);
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists ? { argumentLists: true as const } : {}),
@@ -749,16 +767,18 @@ export function programObjects(
       : {}),
     ...(namesSymbol ? { regexpSymbolMethods: regexpSymbolMethods(sourceFiles) } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
+    ...(holdsIterators ? { holdsIterators: true as const } : {}),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
     ...(methodNames.rawJson() ? { rawJson: true as const } : {}),
-    ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
+    ...(newTargetConstructors.size > 0 ? { newTargetConstructors } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,
     prototypeMethodNames: methodNames.ofPrototypes,
     methodValues,
+    lazyIteratorNames,
     globalObject,
     realmFamilies,
     mathOwnProperties,
@@ -772,6 +792,58 @@ export function programObjects(
     setsPrototypeOf: setsPrototypeOf || (computedRead && (escapes || realmFamilies.has("reflect"))),
     regexpUnbuiltMatchParts,
   };
+}
+
+/**
+ * (#8361) Iterator.concat makes an iterator over objects, which an array answers with an array iterator and a String
+ * object with a string iterator. The one way to it is %IteratorPrototype%'s `constructor`.
+ */
+function holdLazyIterators(realmFamilies: Set<RealmFamily>, names: ReadonlySet<string>, stringObjects: boolean): void {
+  if (names.size === 0 || !holdsIteratorFamily(realmFamilies)) return;
+  realmFamilies.add("lazyIterator").add("array").add("arrayIterator");
+  if (stringObjects) realmFamilies.add("stringIterator");
+}
+
+/** Holds the constructor `kind` and its prototype. */
+function holdWrapper(
+  realmFamilies: Set<RealmFamily>,
+  wrappers: Set<PrimitiveObjectConstructor>,
+  kind: PrimitiveObjectConstructor,
+): void {
+  wrappers.add(kind);
+  realmFamilies.add("wrapper");
+}
+
+/**
+ * What `node`'s call reaches where it is a coroutine, a generator frame: (#8333) an async function's answers a promise,
+ * and (#8386) an async generator's methods answer promises.
+ */
+function coroutineFamilies(node: ts.Node): readonly RealmFamily[] {
+  if (isSyncGeneratorFunction(node)) return ["generator", "function"];
+  if (isAsyncFunction(node)) return ["generator", "function", "promise", "asyncFunction"];
+  return isAsyncGeneratorFunction(node) ? ["generator", "function", "promise", "asyncGenerator"] : [];
+}
+
+/**
+ * (#8358) Whether a sync generator, or `keys`, `values` or `entries` read as a value, may answer the source an iterator.
+ * (#8361) An async function's frame, of the generator family too, is none the source can reach.
+ */
+const holdsNamedIterators = (syncGenerators: boolean, methodValues: ReadonlySet<string>): boolean =>
+  syncGenerators || ITERATION_KINDS.some((kind) => methodValues.has(kind));
+
+/**
+ * (#8407) A Set method that takes another set calls that set's `has` and `keys` as values, and a Map's or a Set's
+ * `keys` answers a collection iterator.
+ */
+function holdSetProtocol(
+  realmFamilies: Set<RealmFamily>,
+  methodValues: Set<string>,
+  memberNames: ReadonlySet<string>,
+): void {
+  if (!SET_ALGEBRA_METHODS.some((name) => memberNames.has(name) || methodValues.has(name))) return;
+  realmFamilies.add("collectionIterator");
+  // `Set.prototype.keys` is `values`.
+  for (const name of ["has", "keys", "values"]) methodValues.add(name);
 }
 
 /** The statics that answer an object's symbol keys, so that no program need spell one. */
@@ -818,6 +890,29 @@ function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet
   return handedOn ? names : spelled;
 }
 
+/**
+ * (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
+ * @@iterator, which is their `values` read as a value.
+ */
+function reserveArrayIterators(realmFamilies: Set<RealmFamily>, methodValues: Set<string>, iteratorKey: boolean): void {
+  if (!realmFamilies.has("array") && !realmFamilies.has("typedArray")) return;
+  realmFamilies.add("arrayIterator");
+  if (iteratorKey) methodValues.add("values");
+}
+
+/**
+ * (#8126) A Map or a Set iterator is created by `entries`, `keys` or `values`, by @@iterator (`entries` or `values`
+ * read as a value), and by an iteration that may reach a Map or a Set (Array.from included).
+ */
+function reserveCollectionIterators(
+  realmFamilies: Set<RealmFamily>,
+  methodValues: Set<string>,
+  iteratorKey: boolean,
+): void {
+  realmFamilies.add("collectionIterator");
+  if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
+}
+
 function reserveArrayWrappers(
   realmFamilies: Set<RealmFamily>,
   wrappers: Set<PrimitiveObjectConstructor>,
@@ -832,10 +927,8 @@ function reserveArrayWrappers(
     PRIMITIVE_OBJECT_CONSTRUCTORS.forEach((kind) => wrappers.add(kind));
   }
   // (#8590) %TypedArray%.prototype.toLocaleString performs GetV on each Number element.
-  if (realmFamilies.has("typedArray") && memberNames.has(BUILTIN_RUNG_NAMES.localeString)) {
-    realmFamilies.add("wrapper");
-    wrappers.add(OBJECT_OF_PRIMITIVE.number);
-  }
+  if (realmFamilies.has("typedArray") && memberNames.has(BUILTIN_RUNG_NAMES.localeString))
+    holdWrapper(realmFamilies, wrappers, OBJECT_OF_PRIMITIVE.number);
   // A borrowed array method boxes every primitive receiver but a String, which can escape through an inherited length
   // accessor. (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value,
   // though no call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan

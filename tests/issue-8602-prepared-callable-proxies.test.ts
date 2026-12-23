@@ -43,6 +43,19 @@ note("not", function () { return [1].map(new Proxy({}, {})); });
 note("not2", function () { return new Map([[1, 1]]).forEach(new Proxy({}, {})); });
 `));
 
+  it("runs its trap from an iterator helper and a set method, and binds an async generator function", () =>
+    agrees(`
+var inc = P(function (x) { return x + 1; }), odd = PP(function (x) { return x % 2 === 1; });
+note("reduce", function () { return [1, 2].values().reduce(P(function (a, b) { return a + b; })); });
+note("some", function () { return [1, 2].values().some(odd) + "" + [1, 3].values().every(odd); });
+note("find", function () { return [2, 3].values().find(odd); });
+note("not", function () { return [1].values().some(new Proxy({}, {})); });
+note("union", function () { return Array.from(new Set([1]).union({ size: 1, has: P(function () { return true; }), keys: P(function () { return [2].values(); }) })).join(); });
+note("notkeys", function () { return new Set([1]).union({ size: 1, has: P(function () { return true; }), keys: new Proxy({}, {}) }); });
+note("bindasync", function () { var g = async function* named(a, b) {}.bind(null, 1); return g.name + g.length; });
+note("field", function () { class C { #f = inc; run(x) { return this.#f(x); } } return new C().run(1); });
+`));
+
   it("is a conversion method, an accessor half, a reviver and an executor", () =>
     agrees(`
 note("reviver", function () { return JSON.parse("[1,2]", P(function (k, v) { return typeof v === "number" ? v + 1 : v; })); });

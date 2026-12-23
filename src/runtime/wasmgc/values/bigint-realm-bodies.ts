@@ -5,14 +5,15 @@
  * narrow carrier, and the format of a carrier in a radix. Each composes the shared exact builders; none parses or
  * formats a second time.
  */
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { boxBigIntInstrs } from "./bigint-primitive-bodies.js";
 import { buildExactBigIntFromStringBody, buildExactBigIntFromStringLocals } from "./bigint-wide-parse-body.js";
 import { buildStringToBigIntBody, buildStringToBigIntLocals } from "./string-to-bigint-body.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
-type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
+type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
 // Locals of `bigint-from-string` (param 0 is the native string): the operand, the validated low 64 bits, the
 // validator's slots (its flat string first, which the exact scan reads), then the exact scan's.
@@ -27,7 +28,7 @@ export function buildBigIntFromStringDefinition(
   carriers: BigIntCarrierTypes,
 ): Definition {
   const validator = buildStringToBigIntLocals(layout);
-  const invalid: Instr[] = [{ op: "ref.null.extern" }, { op: "return" }];
+  const invalid: NeutralInstr[] = [{ op: "value.null" }, { op: "return" }];
   return {
     locals: [
       { name: "operand", type: { kind: "anyref" } },
@@ -37,7 +38,7 @@ export function buildBigIntFromStringDefinition(
     ],
     body: [
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "local.set", index: OPERAND },
       ...buildStringToBigIntBody(layout, flatten, OPERAND, VALIDATOR, invalid),
       { op: "local.set", index: LOW64 },
@@ -67,22 +68,22 @@ export function buildBigIntToStringDefinition(
   carriers: BigIntCarrierTypes,
   formatters: { readonly narrow: FuncHandle; readonly wide: FuncHandle },
 ): Definition {
-  const radix: Instr[] = [{ op: "local.get", index: 1 }, { op: "i32.trunc_sat_f64_s" }];
+  const radix: NeutralInstr[] = [{ op: "local.get", index: 1 }, { op: "i32.trunc_sat_f64_s" }];
   return {
     locals: [{ name: "carrier", type: { kind: "anyref" } }],
     body: [
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "local.tee", index: 2 },
-      { op: "ref.test", typeIdx: carriers.wide },
+      { op: "object.is", type: carriers.wide },
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "externref" } },
         then: [{ op: "local.get", index: 2 }, ...radix, { op: "call", funcIdx: formatters.wide }],
         else: [
           { op: "local.get", index: 2 },
-          { op: "ref.cast", typeIdx: carriers.narrow },
-          { op: "struct.get", typeIdx: carriers.narrow, fieldIdx: 0 },
+          { op: "object.as", type: carriers.narrow },
+          { op: "record.get", type: carriers.narrow, field: 0 },
           ...radix,
           { op: "call", funcIdx: formatters.narrow },
         ],
