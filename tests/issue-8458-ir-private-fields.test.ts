@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { IrInstr, IrValueId } from "../src/ir/nodes.js";
 import { legalizeFreshOrdinaryRecordWrites } from "../src/ir/program/dynamic-fresh-ordinary-record.js";
 import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -171,6 +172,36 @@ var out = [a.get(), b.get(), a.set(7), a.f(), A.s(), B.s(), A.has(a), A.has(b), 
   derived(P), new O().go(), unread()].join();`,
   ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
+
+it(
+  "private names in async functions: before and after an await, in a class made there, a wrong receiver rejects",
+  async () =>
+    printsAsNode(`class C {
+  #x = 1; #late = async (a) => (await a) + this.#x;
+  #add(a, b) { return this.#x + a + b; }
+  static use = async function (o) {
+    o.#x += await 10; o.#x++;
+    var r = o.#add(await 1, await 2);
+    (await o).#x = await 7;
+    return [r, o.#x, await o.#late(1)].join();
+  };
+  static call = async function (o) { await 0; return o.#add(); };
+  static write = async function (o) { await 0; o.#add = 1; };
+}
+var f = async function (k) {
+  let n = await k;
+  class D { #x = n; #m() { return this.#x + k; } set #g(v) { this.#x = v; } static #s() { return "s" + n; }
+    run() { this.#g = this.#x + 1; return [this.#m(), D.#s(), #x in this].join(); } }
+  const d = new D(); const r = d.run();
+  await 0;
+  return r + "|" + d.run();
+};
+C.use(new C()).then((v) => print(v));
+C.call({}).catch((e) => print(e.name)); C.write(new C()).catch((e) => print(e.name));
+f(3).then((v) => print(v));
+print("sync");`),
+  600_000,
+);
 
 it("refuses a private name in a field's computed key at select", async () => {
   const source = "class C { static #m = 1; static [#m in {}] = 1; }";
