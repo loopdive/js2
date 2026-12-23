@@ -97,6 +97,13 @@ const HOST_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 /** Names the language or host can provide even when the checker has no declaration. */
 export const PROVIDED_GLOBAL_NAMES: ReadonlySet<string> = new Set([...GLOBAL_VALUE_NAMES, ...HOST_GLOBAL_NAMES]);
 
+/** (#8551) The standard's globals of the later editions, which {@link PROVIDED_GLOBAL_NAMES} leaves out. */
+export const LATER_EDITION_GLOBAL_NAMES: readonly string[] = [
+  "SuppressedError",
+  "DisposableStack",
+  "AsyncDisposableStack",
+];
+
 export function isProvidedGlobalName(name: string): boolean {
   return PROVIDED_GLOBAL_NAMES.has(name);
 }
@@ -125,4 +132,9 @@ export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 export interface GlobalObjectEnumeration {
   readonly declared: readonly string[];
   readonly hidden: readonly string[];
+  /**
+   * (#8551) Present where code reads the global object by a key the source does not spell, so its storage holds every
+   * built-in the realm models: the other names a standard or a host gives a global, whose own miss aborts.
+   */
+  readonly unmodelled?: readonly string[];
 }

@@ -94,7 +94,7 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
       expect(
         members.filter((member) => member.callable?.implementation === "native").map((member) => member.id),
       ).toEqual([
-        ...(name === "String" ? ["%String.fromCharCode%"] : []),
+        ...(name === "String" ? ["%String.fromCharCode%", "%String.raw%"] : []),
         ...(name === "String"
           ? [
               "%String.prototype.charAt%",
@@ -187,7 +187,7 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
       "isSafeInteger",
       "prototype",
     ]);
-    expect(row("%String%").identityOnly).toEqual(["length", "name", "fromCharCode", "prototype"]);
+    expect(row("%String%").identityOnly).toEqual(["length", "name", "fromCharCode", "raw", "prototype"]);
     expect(row("%Boolean%").identityOnly).toEqual(["length", "name", "prototype"]);
   });
 

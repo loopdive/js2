@@ -11,7 +11,7 @@ import {
 } from "../../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../../shared/always-undefined-binding.js";
 import { isModuleInitVarList, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
-import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
+import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
 import { globalObjectEscapesAt, KEYED_OBJECT_STATICS, mayBeGlobalFunctionThis } from "./global-object-escape.js";
@@ -24,7 +24,10 @@ import { moduleDeclares } from "../modules/module-declares.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
 
-/** Connect var declarations to their property on the one fresh Script realm. */
+/**
+ * Connect var declarations to their property on the one fresh Script realm. (#8551) `script` has the script goal: a
+ * module's bindings are no properties of the global object.
+ */
 export function scriptVarProperties(
   checker: ts.TypeChecker,
   script: ts.SourceFile,
@@ -32,7 +35,6 @@ export function scriptVarProperties(
   isScriptThis: (node: ts.Expression) => boolean,
   globals: RealmGlobals,
   scriptReceiverWrites: boolean,
-  scriptGoal: boolean,
   evalGlobalNames: ReadonlySet<string>,
   repeatedGlobals: RepeatedGlobals,
 ) {
@@ -110,13 +112,16 @@ export function scriptVarProperties(
         }
       } else if (
         (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) ||
-        (ts.isIdentifier(node) && isAssignedByPatternOrForOfHead(node))
+        // (#8403) A `for (p in o)` head's PutValue of each key creates the property as an assignment does.
+        (ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)))
       ) {
         const name = ts.isIdentifier(node) ? node : skipOuterExpressions(node.left);
         if (
           ts.isIdentifier(name) &&
           !excludedGlobalKey(name.text) &&
           name.getSourceFile() === script &&
+          // A block function's var binding exists before the write, though the checker has no symbol for it here.
+          !annexBWritesScriptBinding(script, name.text) &&
           identifierValueSymbol(checker, name) === undefined
         )
           implicit.add(name.text);
@@ -197,13 +202,9 @@ export function scriptVarProperties(
     blockVars = blockVarProperties(
       checker,
       script,
-      (name) => !dynamicScope && (globalEscapes || observed.has(name)) && !excludedGlobalKey(name),
+      (name) => (globalEscapes || observed.has(name)) && !excludedGlobalKey(name),
     );
-    // A write of an Annex B function's name stores its var, which the checker does not bind: it creates no property.
-    for (const name of blockVars.names) {
-      names.add(name);
-      implicit.delete(name);
-    }
+    for (const name of blockVars.names) names.add(name);
     for (const declaration of declarations)
       if (!names.has((declaration.name as ts.Identifier).text)) declarations.delete(declaration);
     // ToPropertyDescriptor consults the live object, including fields absent until a write creates them.
@@ -309,7 +310,7 @@ export function scriptVarProperties(
      * nothing.
      */
     declaredIn: (file: ts.SourceFile) =>
-      file === script && scriptGoal
+      file === script
         ? { declaredProperties: createdDeclarationKeys(script, repeatedGlobals), readsUnstoredKeys, repeatedGlobals }
         : undefined,
   };

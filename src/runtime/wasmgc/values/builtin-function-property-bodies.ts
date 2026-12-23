@@ -36,8 +36,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
    */
   readonly partialObjectShapes: readonly {
     readonly singleton: number;
-    /** A well-known key proven absent initially. Live descriptors take precedence. */
-    readonly absentSymbolId?: number;
+    /** The well-known keys proven absent initially. Live descriptors take precedence. */
+    readonly absentSymbolIds: readonly number[];
     readonly hiddenKeys: readonly Instr[][];
     readonly whole?: true;
   }[];
@@ -98,12 +98,16 @@ export const abortWhereMarked = (
  * bag or (#7826) a plain object. On fixed storage (`BUILTIN_FIXED_FLAG`) it aborts: the Prepared path answers its
  * fixed properties without reading them, so no define, [[Set]] or delete may change one, whatever route reached the
  * object. (#8150) It clears the guard mark (`BUILTIN_GUARDED_FLAG`), so the RegExp VM's gate sees the change. Each
- * emitted only where the realm holds such a row.
+ * emitted only where the realm holds such a row. The written key is local 1 in every caller.
  */
 export const beforeEffectiveWrite = (
-  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects" | "objectTypeIdx" | "unmodelled">,
+  d: Pick<
+    BuiltinFunctionPropertyOperands,
+    "entries" | "objects" | "objectTypeIdx" | "unmodelled" | "sameValue" | "text"
+  >,
   storage: readonly Instr[],
 ): Instr[] => [
+  ...abortOnGlobalNameWrite(d, storage),
   ...(holdsMarked(d, "fixed")
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : []),
@@ -111,6 +115,34 @@ export const beforeEffectiveWrite = (
     ? clearObjectFlag(d.objectTypeIdx, [...storage, { op: "extern.convert_any" }], BUILTIN_GUARDED_FLAG)
     : []),
 ];
+/** `then` where the object `object` pushes (a `$Object`) is the held object in `global`. */
+const whereObjectIs = (
+  { objectTypeIdx }: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx">,
+  object: readonly Instr[],
+  global: number,
+  then: Instr[],
+): Instr[] => [
+  ...object,
+  { op: "global.get", index: global },
+  { op: "any.convert_extern" },
+  { op: "ref.cast", typeIdx: objectTypeIdx },
+  { op: "ref.eq" },
+  { op: "if", blockType: empty, then },
+];
+/**
+ * (#8551) The abort of a write that would replace a built-in the global object holds for a read by a computed name:
+ * the front end reads the bare name (`Map`) as the realm's built-in without asking the object.
+ */
+const abortOnGlobalNameWrite = (
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "unmodelled" | "sameValue" | "text">,
+  storage: readonly Instr[],
+): Instr[] =>
+  d.objects.flatMap(({ global, globalEnumeration, properties }) => {
+    if (!globalEnumeration?.unmodelled) return [];
+    const names = properties.flatMap(({ key, writable }) => (writable && typeof key === "string" ? [d.text(key)] : []));
+    const abort: Instr = { op: "if", blockType: empty, then: abortUnmodelledRow(d, storage) };
+    return whereObjectIs(d, storage, global, testEachKey(d.sameValue, 1, names, [abort]));
+  });
 /**
  * The named abort of the held identity-only object that `object` leaves, if it is one. (#7923) Its identity, not its
  * mark: an identity-only constructor's bag carries the mark too, but its extensibility and link are modelled, and the
@@ -121,16 +153,7 @@ const abortIfIdentityOnlyObject = (
   object: readonly Instr[],
 ): Instr[] =>
   d.objects.flatMap(({ identityOnly, global, unmodelledAbort }): Instr[] =>
-    identityOnly
-      ? [
-          ...object,
-          { op: "global.get", index: global },
-          { op: "any.convert_extern" },
-          { op: "ref.cast", typeIdx: d.objectTypeIdx },
-          { op: "ref.eq" },
-          { op: "if", blockType: empty, then: [call(unmodelledAbort!), { op: "unreachable" }] },
-        ]
-      : [],
+    identityOnly ? whereObjectIs(d, object, global, [call(unmodelledAbort!), { op: "unreachable" }]) : [],
   );
 /**
  * (#7609) The seal of what the realm does not model of the ordinary object `object` leaves, beyond its own

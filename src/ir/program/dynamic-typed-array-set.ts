@@ -13,6 +13,7 @@ import { branded } from "./dynamic-builtin-methods.js";
 import { nonNegative, relativeIndex, relativeRange, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
+import { requireSameContentType } from "./dynamic-typed-array-content.js";
 import { copyElements, copyThroughClone } from "./dynamic-typed-array-elements.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
@@ -53,7 +54,11 @@ export const typedArraySet =
         object,
         REALM_BRAND.typedArray,
         fitting(
-          (length) => [...requireInBounds(b, object), arrayLength(object, length)],
+          (length) => [
+            ...requireInBounds(b, object),
+            ...requireSameContentType(b, receiver, object),
+            arrayLength(object, length),
+          ],
           (count) => copyThroughClone(b, instr, "set index", object, [zero, count], receiver, at),
         ),
         fitting(

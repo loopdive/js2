@@ -29,7 +29,7 @@ import {
   primitivePrototypeName,
 } from "./builtin-prototype-keys.js";
 import type { IrFuncRef } from "../core/value-references.js";
-import { callPropertyReadBase, propertyReadError } from "./dynamic-property-read-base.js";
+import { callPropertyReadBase, propertyReadError, unnamedAccessError } from "./dynamic-property-read-base.js";
 import {
   MEMBER_ACCESS_ARM,
   article,
@@ -125,8 +125,8 @@ export interface MemberAccessBuilders
     resultType: IrType,
   ) => IrInstr[];
   /**
-   * (#7978) Where the program holds TypedArrays: the [[Set]] of a value that may be no Number, which converts it where
-   * the object is a TypedArray and the key names an element (`typedArrayElementWrite`).
+   * (#7978) Where the program holds TypedArrays: the [[Set]], which converts the value where the object is a TypedArray
+   * and the key names an element (`typedArrayElementWrite`).
    */
   readonly typedArrayWrite?: (
     instr: IrInstr,
@@ -352,6 +352,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     ctor?.family === "function" ||
     (ctor !== undefined && isFamilyPrimitive(ctor.family)) ||
     ctor?.family === "collection" ||
+    ctor?.family === "weakHolder" ||
     ctor?.family === "promise" ||
     (ctor?.family === "wrapper" && b.objects.wrappers.has(ctor.name));
   if (name === "prototype" && heldFamilyPrototype) return b.realmIntrinsic(`%${ctor.name}.prototype%`, result);
@@ -506,10 +507,7 @@ function putValue(
   throwTypeError: ThrowTypeError,
 ): IrInstr[] {
   const ordinary: Arm = (r) => [realmCall("js.object.set", [recv, key, value, recv], r)];
-  const set: Arm = (r) =>
-    b.typedArrayWrite && b.kindsOf(value).some((kind) => kind !== "number")
-      ? b.typedArrayWrite(instr, [recv, key, value], ordinary, r)
-      : ordinary(r);
+  const set: Arm = (r) => (b.typedArrayWrite ? b.typedArrayWrite(instr, [recv, key, value], ordinary, r) : ordinary(r));
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
   if (failure === "answer") return set(result);
   const ok = b.fresh();
@@ -681,7 +679,8 @@ function ordinaryMemberDelete(
 /**
  * (#7579) A read, write or delete whose key is computed, over the key's kinds: a string is the key; any other value is the
  * program's ToString of it (ToPropertyKey: `"1"`, `"true"`, `"null"`, an object's ToPrimitive, which runs at the
- * access, so after a write's value and once per access of a compound, as V8 does; an array's aborts). A primitive
+ * access, so after a write's value). (#8577) A compound's accesses take the key its reference
+ * converted once (`dynamicReferenceKey`). A primitive
  * receiver is the run-time abort but for (#7693) a string read by a Number or (#7350 B3c) a string key.
  *
  * The realm holds a built-in object member by member (#7561's pin rule over constant keys), so a string key no use
@@ -813,10 +812,11 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
     resultType,
     missing: () => undefined,
     // V8's message names the key: a primitive's string. An object's or a function's is V8's own rendering of it
-    // (`#<Object>`, a source text, or nothing), which the realm lacks.
+    // (`#<Object>`, a source text, or nothing), which the realm lacks, so (#8577) the message leaves it out. The key
+    // is not converted: the base throws first.
     nullish: (receiver, r, throwTypeError) => {
       if (deleting) return throwTypeError(TO_OBJECT, r);
-      const [verb, naming] = writing ? ["set", "setting"] : ["read", "reading"];
+      const [verb, naming] = writing ? (["set", "setting"] as const) : (["read", "reading"] as const);
       if (wellKnown === "iterator") {
         const description = "Symbol(Symbol.iterator)";
         const message = writing
@@ -826,8 +826,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
       }
       const byKey = (kind: CarrierKind, s: IrValueId): IrInstr[] => {
         const arm = MEMBER_ACCESS_ARM[kind];
-        if (arm === "object" || arm === "function")
-          return b.abort(instr, `${operation} of ${receiver} by ${article(kind)}: its message names the key`, s);
+        if (arm === "object" || arm === "function") return throwTypeError(unnamedAccessError(verb, receiver), s);
         const [narrowed, key] = keyAs(kind);
         const [text, message] = [b.fresh(), b.fresh()];
         return [

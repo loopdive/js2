@@ -16,6 +16,7 @@ import { annexBBlockFunctions, cancelledAnnexBReadHasNoEnclosingBinding } from "
 import { resolvesInFunctionVarEnvironment, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { ts } from "../../ts-api.js";
 import {
+  sourceComputedGlobalReads,
   sourceDirectEvalCallees,
   sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
@@ -40,7 +41,6 @@ import {
 import {
   REALM_GLOBAL_NAMES,
   inheritedGlobalKey,
-  isUnheldGlobalName,
   realmConstructorId,
   realmGlobalMayHold,
   realmObjectOf,
@@ -290,6 +290,8 @@ function bindingFacts(
     declared = new Set<string>();
     declarations.set(file, declared);
     visit(file);
+    // (#8551) A read by a computed name may answer any built-in.
+    if (sourceComputedGlobalReads(file).length) REALM_GLOBAL_NAMES.forEach((name) => escaped.add(name));
   }
   return { bindings, stores, declarations, escaped, writes, createCallees };
 }
@@ -392,8 +394,9 @@ function builtinGlobalFacts(
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
           (inherited || !realmGlobalMayHold(name)) &&
-          // (#7978) A provided global the realm does not hold is unbound where only the lib declares it.
-          (!hasBinding(identifier) || (isUnheldGlobalName(name) && libOnly(identifier))) &&
+          // (#7978, #8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
+          // declares it: a provided global the realm leaves out (`Float16Array`), or a host's (`document`).
+          (!hasBinding(identifier) || libOnly(identifier)) &&
           sourceFiles.includes(file);
         if (!unbound) return undefined;
         const unwritten =

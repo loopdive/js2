@@ -11,6 +11,8 @@
 import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
+  GLOBAL_NAMES_SELECTOR,
+  GLOBAL_OBJECT_ID,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
   MUTABLE_OBJECT_SELECTOR,
@@ -295,6 +297,10 @@ export const realmIntrinsicHelper = (id: string): string => INTRINSIC_HELPER_PRE
 export const realmIntrinsicOfHelper = (symbol: string): string | undefined =>
   symbol.startsWith(INTRINSIC_HELPER_PREFIX) ? symbol.slice(INTRINSIC_HELPER_PREFIX.length) : undefined;
 
+/** (#8551) The global object's selector: the second where the program reads it by a key it does not spell. */
+export const globalObjectSelector = ({ globalNames }: ProgramObjects): number =>
+  globalNames ? GLOBAL_NAMES_SELECTOR : realmIntrinsicSelector(GLOBAL_OBJECT_ID);
+
 /** Select the same singleton with the property access guarantees proved for this source program. */
 export function sourceRealmSelector(symbol: string, objects: ProgramObjects): number | undefined {
   const id = realmIntrinsicOfHelper(symbol);
@@ -339,6 +345,11 @@ export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
  * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
  */
 export const PROPERTY_KEY_HELPER = "__ir_property_key";
+/**
+ * (#8577) The front end's helper symbol for the computed key of a member that is read and then written (`o[k] += v`),
+ * after its base: the property key both accesses use.
+ */
+export const REFERENCE_KEY_HELPER = "__ir_reference_key";
 export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 /** (#8462) The front end's helper symbol of an object literal's `__proto__: value` (`dynamic-literal-prototype.ts`). */
 export const LITERAL_PROTOTYPE_HELPER = "__ir_literal_prototype";

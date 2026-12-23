@@ -280,6 +280,11 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
   if (input.intrinsics[0]?.behavior !== "function-prototype")
     fail("Function.prototype must establish the realm anchor");
 }
+/** Whether `names` is a list of distinct non-empty names, none of `disjointFrom`. */
+const distinctNames = (names: readonly string[], disjointFrom: readonly string[]): boolean =>
+  Array.isArray(names) &&
+  new Set(names).size === names.length &&
+  names.every((name) => typeof name === "string" && name.length > 0 && !disjointFrom.includes(name));
 /**
  * (#7609, #7372 slice 3) A list of the global object's Script keys: absent, or distinct non-empty names on the
  * identity-only global object that none of its catalog properties and none of `disjointFrom` name.
@@ -293,30 +298,24 @@ function validGlobalKeys(
     names === undefined ||
     (object.id === GLOBAL_OBJECT_ID &&
       object.identityOnly === true &&
-      Array.isArray(names) &&
       names.length > 0 &&
-      new Set(names).size === names.length &&
-      names.every(
-        (name) =>
-          typeof name === "string" &&
-          name.length > 0 &&
-          !disjointFrom.includes(name) &&
-          !object.properties.some(({ key }) => name === key),
-      ))
+      distinctNames(names, disjointFrom) &&
+      !object.properties.some(({ key }) => typeof key === "string" && names.includes(key)))
   );
 }
 /**
  * (#8045) The global object's enumeration: valid declared Script keys holding every stored Script key, and distinct
  * hidden names apart from them and the created keys. A hidden name may be a stored catalog key.
  */
-function validGlobalEnumeration(object: NativeBuiltinObject, { declared, hidden }: GlobalObjectEnumeration) {
+function validGlobalEnumeration(
+  object: NativeBuiltinObject,
+  { declared, hidden, unmodelled = [] }: GlobalObjectEnumeration,
+) {
   const { scriptProperties = [], createdProperties = [] } = object;
-  const names = [...declared, ...hidden];
   return (
-    validGlobalKeys(object, declared, []) &&
+    validGlobalKeys(object, declared.length ? declared : undefined, []) &&
     Array.isArray(hidden) &&
-    new Set(names).size === names.length &&
-    hidden.every((name) => typeof name === "string" && name.length > 0 && !createdProperties.includes(name)) &&
+    distinctNames([...hidden, ...unmodelled], [...declared, ...createdProperties]) &&
     scriptProperties.every((name) => declared.includes(name))
   );
 }

@@ -9,11 +9,12 @@
  * program ({@link typedArrayElementWrite}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
+import { REALM_BRAND, type BigIntArrayConstructor, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
 import { indexKey, lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
 import { branded } from "./dynamic-builtin-methods.js";
 import { toIndex, viewedBufferBrands } from "./dynamic-buffer.js";
 import { iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
+import { ELEMENT_CONSTRUCTORS, requireContentType } from "./dynamic-typed-array-content.js";
 import {
   allocated,
   copyElements,
@@ -25,11 +26,9 @@ import {
 import { getPrototype, whereConstructor, type Construct } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentOf, realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { i32Const } from "./dynamic-value-chains.js";
+import { i32Const, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
-
-type Arm = (result: IrValueId) => IrInstr[];
 
 /**
  * InitializeTypedArrayFromList / FromArrayLike (§23.2.5.1.4-5) of `source`: a TypedArray of its length, then each
@@ -99,6 +98,7 @@ function fromObject(
     const [count, zero] = [b.fresh(), b.fresh()];
     return [
       ...requireInBounds(b, source),
+      ...requireContentType(b, source, element),
       realmCall("js.object.typed-array-count", [source], count),
       ...allocated(count)(element)(r),
       numberConst(0, zero),
@@ -109,6 +109,26 @@ function fromObject(
   const viewed: Arm = (r) => fromBuffer(b, instr, element, args, r);
   return branded(b, source, viewedBufferBrands(b.program), viewed, other)(result);
 }
+
+/**
+ * `build`'s new TypedArray, linked to `newTarget`'s prototype: GetPrototypeFromConstructor precedes iteration and
+ * buffer offset coercion, but follows ToIndex for a primitive length. The result cannot escape before its link is
+ * installed. A primitive prototype keeps the intrinsic default.
+ */
+const linkedToNewTarget =
+  (b: ObjectStaticBuilders, instr: IrInstr, newTarget: IrValueId, build: Arm): Arm =>
+  (result) => {
+    const [proto, array] = [b.fresh(), b.fresh()];
+    const link = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+      if (isOrdinaryObject(kind)) return [realmCall("js.object.set-prototype-link", [array, proto]), carried(array, r)];
+      return IS_OBJECT[kind] ? b.abort(instr, "exotic TypedArray prototype", r) : [carried(array, r)];
+    };
+    return [
+      ...getPrototype(b.functionOperations, newTarget, proto),
+      ...build(array),
+      ...b.kindChain(instr, proto, result, link, b.functionOperations.admitted, CARRIER),
+    ];
+  };
 
 /**
  * `new` of the TypedArray constructor whose element type is the i32 `element`: without an argument or with a
@@ -123,32 +143,7 @@ function typedArrayConstruction(
   result: IrValueId,
   newTarget?: IrValueId,
 ): IrInstr[] {
-  // GetPrototypeFromConstructor precedes iteration and buffer offset coercion,
-  // but follows ToIndex for a primitive length. The result cannot escape before
-  // its link is installed. A primitive prototype keeps the intrinsic default.
-  const create = (build: Arm): Arm =>
-    newTarget === undefined
-      ? build
-      : (r) => {
-          const [proto, array] = [b.fresh(), b.fresh()];
-          return [
-            ...getPrototype(b.functionOperations, newTarget, proto),
-            ...build(array),
-            ...b.kindChain(
-              instr,
-              proto,
-              r,
-              (kind, s) => {
-                if (isOrdinaryObject(kind))
-                  return [realmCall("js.object.set-prototype-link", [array, proto]), carried(array, s)];
-                if (IS_OBJECT[kind]) return b.abort(instr, "exotic TypedArray prototype", s);
-                return [carried(array, s)];
-              },
-              b.functionOperations.admitted,
-              CARRIER,
-            ),
-          ];
-        };
+  const create = (build: Arm): Arm => (newTarget === undefined ? build : linkedToNewTarget(b, instr, newTarget, build));
   const first = args[0];
   const ofLength: Arm = (r) => {
     const length = b.fresh();
@@ -172,7 +167,7 @@ function typedArrayConstruction(
 export function dynamicTypedArrayConstruction(
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
-  ctor: TypedArrayConstructor,
+  ctor: TypedArrayConstructor | BigIntArrayConstructor,
   args: readonly IrValueId[],
 ): IrInstr[] {
   const result = instr.result!;
@@ -180,13 +175,13 @@ export function dynamicTypedArrayConstruction(
   if (withoutNew) return withoutNew;
   const element = b.fresh();
   return [
-    i32Const(TYPED_ARRAY_CONSTRUCTORS.indexOf(ctor), element),
+    i32Const(ELEMENT_CONSTRUCTORS.indexOf(ctor), element),
     ...typedArrayConstruction(b, instr, element, args, result),
   ];
 }
 
 /**
- * `new callee(…)` where `callee` may be a TypedArray constructor passed as a value: one construction for the nine,
+ * `new callee(…)` where `callee` may be a TypedArray constructor passed as a value: one construction for them all,
  * with the element type `realmElementOf` finds, and `otherwise` (the ordinary [[Construct]]) for any other
  * callee.
  */
@@ -258,9 +253,9 @@ function reflectTypedArray(
 /**
  * (§10.4.5.5, IntegerIndexedElementSet) The [[Set]] of `value` under `key` on `object` into the Boolean `result`: where
  * `object` is a TypedArray and `key` a canonical numeric string (`js.object.typed-array-key` answers an index, -1 for
- * one past the elements), ToNumber of `value` first, then the element write, which ignores an invalid index; else
- * `ordinary`. The realm's `js.object.set` writes a Number to an element itself, so only a value that may be no Number
- * comes here.
+ * one past the elements), the conversion of `value` first, then the element write, which ignores an invalid index;
+ * else `ordinary`. The realm's `js.object.set` writes a Number to a Number element itself, so where every element is
+ * one a value that is a Number is `ordinary`'s.
  */
 export function typedArrayElementWrite(
   b: ObjectStaticBuilders,
@@ -269,6 +264,8 @@ export function typedArrayElementWrite(
   ordinary: Arm,
   result: IrValueId,
 ): IrInstr[] {
+  if (!holdsFamily(b.program, "bigintArray") && b.kinds.kindsOf(value).every((kind) => kind === "number"))
+    return ordinary(result);
   const [index, ordinaryKey, element] = [b.fresh(), b.fresh(), b.fresh()];
   const write: Arm = (r) => [...setTypedArrayElement(b, instr, object, index, value), booleanConst(true, r)];
   return [

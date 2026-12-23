@@ -1,20 +1,27 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import {
-  KEYED_COLLECTIONS,
-  SIZED_COLLECTIONS,
-  collectionSizeGetterId,
-} from "../../shared/contracts/keyed-collections.js";
+import { SIZED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
+import { COLLECTION_CARRIED } from "../../shared/contracts/weak-holders.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { AWAIT_FUNCTIONS, PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
-import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
+import {
+  GLOBAL_NAME_PROPERTIES,
+  HELD_GLOBALS,
+  globalObjectEnumeration,
+  realmGlobalMayHold,
+  rowsHeldWith,
+} from "./builtin-prototype-keys.js";
 import { startupScripts } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
 import {
   BUFFER_CREATION,
   BUFFER_CONTRACTS,
+  BIGINT_ARRAY_CONTRACTS,
+  BIGINT_ARRAY_IDS,
+  BIGINT_ARRAY_PROTOTYPE_ID,
   SHARED_BUFFER_CREATION,
   SHARED_BUFFER_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
@@ -34,6 +41,7 @@ import {
   SYMBOL_DESCRIPTION_GETTER_ID,
   SYMBOL_ID,
   DATE_TIME_METHODS,
+  GLOBAL_NAMES_SELECTOR,
   GLOBAL_OBJECT_ID,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
@@ -48,7 +56,6 @@ import {
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
-  REALM_MATH_ALGORITHMS,
   GENERATOR_FUNCTION_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHOD_IDS,
@@ -325,7 +332,8 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
   creates: (use) => use.feature === "js.object.create-wrapper" && use.selector === selector,
   always: ["valueOf", "toString"],
 }));
-const COLLECTION_PROTOTYPES: readonly PinnedPrototype[] = KEYED_COLLECTIONS.map(({ name }, selector) => ({
+/** (#7933) The keyed collections' prototypes and (#8570) the weak holders'. */
+const COLLECTION_PROTOTYPES: readonly PinnedPrototype[] = COLLECTION_CARRIED.map((name, selector) => ({
   name,
   creates: (use) => use.feature === "js.object.create-collection" && use.selector === selector,
   always: [],
@@ -491,6 +499,22 @@ const FUNCTION_FAMILY: HeldFamily = {
   // %GeneratorFunction% needs its parent even when reached only through a prototype.
   implied: ownsGenerator,
 };
+// (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
+// their views are on; (#8070) %TypedArray.prototype%'s methods, (#8098) %TypedArray%'s statics and (#8332)
+// Uint8Array's and its prototype's own functions as the program reads them.
+const TYPED_ARRAY_FAMILY: HeldFamily = {
+  members: TYPED_ARRAY_ROW_IDS,
+  contracts: new Set(TYPED_ARRAY_CONTRACTS),
+  base: [...BUFFER_FAMILY.base, ...TYPED_ARRAY_BASE_IDS],
+  // Uint8Array's own six also where a query of all its keys can reach their owner, whose row lists them.
+  pinned: (uses) => {
+    const methods = pinDataMethods(uses);
+    return [
+      ...[TYPED_ARRAY_ID, TYPED_ARRAY_PROTOTYPE_ID].flatMap((id) => methods(id, "computed")),
+      ...["%Uint8Array%", "%Uint8Array.prototype%"].flatMap((id) => methods(id, "static")),
+    ];
+  },
+};
 const HELD_FAMILIES: readonly HeldFamily[] = [
   // The Error family: the realm's own errors (`Error`, `TypeError`) and `Error.prototype.toString` come with any use,
   // and a bound caught value is one (the one way a realm error becomes a program value).
@@ -556,6 +580,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.set-date-time",
       "js.object.date-utc",
       "js.object.date-component",
+      "js.object.date-iso-string",
     ]),
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_NOW_ID, DATE_UTC_ID],
     pinned: pinnedMembers([
@@ -584,7 +609,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
   bufferFamily(SHARED_BUFFER_CREATION, SHARED_BUFFER_CONTRACTS, BUFFER_FAMILY.base),
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
-  // with it (%Intl%'s services with their getters).
+  // with it (%Intl%'s services with their getters). (#8402) Math holds every member the realm calls natively, because a
+  // key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any of them.
   ...REALM_OBJECT_ROWS.map(({ name, id }): HeldFamily => {
     const members = [...new Set([...familyIntrinsics([name]), ...rowsHeldWith(id)])];
     if (name === "Math")
@@ -593,7 +619,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
         contracts: new Set(),
         base: [MATH_ID, ...REALM_MATH_ALGORITHMS.map((method) => realmMethodId(name, method))],
         pinned: (uses) =>
-          usesSelector(uses, MATH_OWN_PROPERTIES_SELECTOR) ? pinDataMethods(uses)(MATH_ID, "static") : [],
+          holdsMathProperties((selector) => usesSelector(uses, selector))
+            ? pinDataMethods(uses)(MATH_ID, "static")
+            : [],
       };
     return { members, contracts: new Set(), base: members };
   }),
@@ -610,27 +638,19 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: familyIntrinsics(["BigInt"]),
     throws: ["%SyntaxError%"],
   },
-  // (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
-  // their views are on; (#8070) %TypedArray.prototype%'s methods, (#8098) %TypedArray%'s statics and (#8332)
-  // Uint8Array's and its prototype's own functions as the program reads them.
+  TYPED_ARRAY_FAMILY,
+  // (#8653) The BigInt arrays: the two constructors and their prototypes come whole, with the TypedArrays and BigInt.
   {
-    members: TYPED_ARRAY_ROW_IDS,
-    contracts: new Set(TYPED_ARRAY_CONTRACTS),
-    base: [...BUFFER_FAMILY.base, ...TYPED_ARRAY_BASE_IDS],
-    // Uint8Array's own six also where a query of all its keys can reach their owner, whose row lists them.
-    pinned: (uses) => {
-      const methods = pinDataMethods(uses);
-      return [
-        ...[TYPED_ARRAY_ID, TYPED_ARRAY_PROTOTYPE_ID].flatMap((id) => methods(id, "computed")),
-        ...["%Uint8Array%", "%Uint8Array.prototype%"].flatMap((id) => methods(id, "static")),
-      ];
-    },
+    ...TYPED_ARRAY_FAMILY,
+    members: BIGINT_ARRAY_IDS,
+    contracts: new Set(BIGINT_ARRAY_CONTRACTS),
+    base: [...TYPED_ARRAY_FAMILY.base, ...BIGINT_ARRAY_IDS, ...familyIntrinsics(["BigInt"])],
   },
-  // (#7933) The keyed collections, as the wrapper families: each constructor the IR reads, alone; its prototype and
-  // methods as pinned, with the prototype's `size` getter.
+  // (#7933) The keyed collections, (#8570) and the weak holders in their carrier, as the wrapper families: each
+  // constructor the IR reads, alone; its prototype and methods as pinned, with a sized prototype's `size` getter.
   {
     members: [
-      ...familyIntrinsics(KEYED_COLLECTIONS.map(({ name }) => name)),
+      ...familyIntrinsics(COLLECTION_CARRIED),
       ...SIZED_COLLECTIONS.map(({ name }) => collectionSizeGetterId(name)),
     ],
     contracts: new Set(["js.object.create-collection"]),
@@ -725,6 +745,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
  */
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
+  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of HELD_GLOBALS) named.add(id);
   // A named HasProperty use needs the actual root descriptor even if it never reads the method value.
   if (uses.some((use) => use.feature === "js.object.has-resolved")) {
     named.add(OBJECT_PROTOTYPE_ID);
@@ -812,10 +833,12 @@ const holdsValue =
  */
 export function heldCatalogRows(description: NativeRealmDescription): readonly NativeRealmIntrinsic[] {
   const values = heldValueIds(description);
-  const mathOwnProperties = description.intrinsicSelectors.includes(MATH_OWN_PROPERTIES_SELECTOR);
+  const mathOwnProperties = holdsMathProperties((selector) => description.intrinsicSelectors.includes(selector));
   const mutableObject = description.intrinsicSelectors.includes(MUTABLE_OBJECT_SELECTOR);
   return heldRows(description).map((row) => {
     const properties = row.properties.filter(holdsValue(values));
+    if (row.id === GLOBAL_OBJECT_ID && description.globalEnumeration?.unmodelled)
+      return { ...row, properties: [...properties, ...GLOBAL_NAME_PROPERTIES.filter(holdsValue(values))] };
     if (row.id === "%Object%" && mutableObject) {
       const { fixed: _fixed, identityOnly, ...ordinary } = row;
       return { ...ordinary, ...(properties.length === row.properties.length ? {} : { identityOnly }), properties };
@@ -835,6 +858,9 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
 }
+/** Whether the program may read any own property of %Math%: it names one, or (#8551) reaches it by a computed name. */
+const holdsMathProperties = (holds: (selector: number) => boolean): boolean =>
+  holds(MATH_OWN_PROPERTIES_SELECTOR) || holds(GLOBAL_NAMES_SELECTOR);
 const usesSelector = (uses: readonly Use[], selector: number): boolean =>
   uses.some((use) => selectorOf(use) === selector);
 /** The catalog rows the realm `description` holds, each as far as a realm models it, or (#8547) complete. */
@@ -962,12 +988,18 @@ function calculate(
   const scripts = startupScripts(program.startup);
   const script = scripts.length === 1 ? scripts[0]! : undefined;
   // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
-  // realm's globals name is an own miss, and (#8414) one they name is an own property.
+  // realm's globals name is an own miss, and (#8414) one they name is an own property. (#8551) A read by a computed name
+  // is emitted only where every declaration is known.
+  const readsNames = usesSelector(access.uses, GLOBAL_NAMES_SELECTOR);
+  const declared = script?.declaredProperties ?? (readsNames ? [] : undefined);
   const globalEnumeration =
-    script?.declaredProperties &&
+    declared &&
     held.has(GLOBAL_OBJECT_ID) &&
-    (script.readsUnstoredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
-      ? globalObjectEnumeration(script.declaredProperties)
+    (readsNames || script?.readsUnstoredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
+      ? globalObjectEnumeration(declared, createdProperties, {
+          names: readsNames,
+          bigintArrays: held.has(BIGINT_ARRAY_PROTOTYPE_ID),
+        })
       : undefined;
   if (
     !selectedSource &&
