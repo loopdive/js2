@@ -361,6 +361,8 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "toLocaleLowerCase",
   "toLocaleUpperCase",
   "trim",
+  "trimStart",
+  "trimEnd",
   "indexOf",
   "lastIndexOf",
   STRING_MATCH_METHOD,

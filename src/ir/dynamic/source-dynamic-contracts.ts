@@ -62,7 +62,9 @@ import {
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
   mayWriteGlobalKey,
+  readsGlobalThisObject,
   scriptVarOfRealmGlobal,
+  unchangedGlobalMember,
 } from "../realm/builtin-global-binding.js";
 import {
   callsBuiltinsThroughValues,
@@ -440,6 +442,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly iteratesByProtocol?: () => boolean;
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
     readonly isPristineBuiltinGlobal?: (identifier: ts.Identifier) => boolean;
+    /** (#8754) `unchangedGlobalMember`: the unchanged built-in a member of the global object reads, by catalog id. */
+    readonly unchangedGlobalMember?: (expr: ts.Expression) => string | undefined;
     /**
      * (#7773, #7713) `identifier` is the primordial `Symbol`, used only as `typeof Symbol` or as the key
      * `Symbol.iterator`, in a program that no source can replace it in (`programIsolatesSymbol`).
@@ -777,6 +781,12 @@ export function programDynamicContracts(
           createsFunctionValues: () => functions,
           iteratesByProtocol: () => iteratesByProtocol(objects),
           isPristineBuiltinGlobal: globals.isPristineGlobal,
+          unchangedGlobalMember: unchangedGlobalMember(
+            checker,
+            sourceFiles,
+            literalDynamicCodeCallees(literalCode),
+            (node) => topLevelThis(node) === "script" || readsGlobalThisObject(node, globals.isPristineGlobal),
+          ),
           isolatedSymbolBinding,
           heldRealmObject: (name) => {
             const object = realmObjectOf(name);

@@ -83,6 +83,8 @@ import {
   ARRAY_TO_LOCALE_STRING_HELPER,
   ARRAY_TO_STRING_HELPER,
   JSON_SERIALIZE_HELPER,
+  ARRAY_FROM_HELPER,
+  TYPED_ARRAY_FROM_HELPER,
 } from "./to-primitive-variants.js";
 import {
   IR_DYN_FOR_OF_ARRAY,
@@ -106,6 +108,8 @@ import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-h
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
+import { sharedArrayFrom } from "./dynamic-array-from.js";
+import { sharedTypedArrayFrom } from "./dynamic-typed-array-from.js";
 import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
@@ -258,6 +262,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ARRAY_TO_STRING_HELPER, sharedArrayToString],
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
   [JSON_SERIALIZE_HELPER, sharedJsonSerialize],
+  [ARRAY_FROM_HELPER, sharedArrayFrom],
+  [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
 ]);
 
