@@ -43,6 +43,8 @@ What the merges themselves changed, beyond a plain union of both sides:
 - **`Object.keys = f`** in every spelling of the member makes the realm hold `Object` (`needsConstructorObject`,
   `src/ir/objects/source-plain-objects.ts`).
 - **A copied `replaceAll`** (#8465 with #8805) takes a function, as a copied `replace` does (`takesReplacement`).
+- **`Object.entries` and `Object.values` of a Proxy** (#8507 with #8676 of main) answer by its traps, as a spread does: one walk
+  (`copyOwnEnumerable`), one key list (`ownPropertyKeys`).
 - **Duplicates folded.** One refusal of `await using` instead of two; a spread argument without top-level code is the
   abort of the legalization (#8720) and no longer a refusal of the whole program besides (#8337), so the spread helpers
   take the builder alone; `valueCallsReachBuiltins` replaces `runsTopLevelCode`; `dynamic-builtin-super.ts` is gone in
