@@ -101,3 +101,7 @@ siblings are still written at every site.
 
 PR 8386 (revocable proxies) has to make `isArrayValue` throw for a revoked proxy: `concatSpreadable` runs it before the
 Get, which is not observable only while no proxy can be revoked.
+
+With #8441 merged (2026-12-22) ArraySpeciesCreate constructs the species, so a proxy as `constructor` answers where its
+`@@species` is a function. A proxy as the species itself is the named run-time abort at every reader of it
+(`readSpecies`), where the constructions' IsConstructor test would have taken it for no constructor.

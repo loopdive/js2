@@ -26,8 +26,10 @@ import {
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
 import { objectOperation } from "./dynamic-object-operations.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import {
+  MEMBER_ACCESS_ARM,
   holdsFamily,
   holdsIteratorPrototype,
   isSymbolKind,
@@ -343,7 +345,7 @@ export function symbolMethodAnswer(
           return [...symbolDescriptiveString(b, instr, receiver, text), carried(text, r)];
         };
   return (result) =>
-    b.kindChain(
+    b.answeringProxies.kindChain(
       instr,
       receiver,
       result,
@@ -357,9 +359,38 @@ export function symbolMethodAnswer(
 }
 
 /**
+ * (#8441) Whether a constructor of the program may have a @@species: the program holds Symbols, so it can define one, or
+ * a class has a heritage, which may be a built-in whose getter it inherits, also one that arrives through a variable.
+ */
+export const readsSpecies = (b: Pick<ObjectStaticBuilders, "admitted" | "program">): boolean =>
+  b.admitted.includes("symbol") || b.program.objects.derivedClasses === true;
+
+/**
+ * Get(`ctor`, @@species): `absent` where it is `undefined` or `null`, else `present` of it. (#8541) A Proxy as the
+ * species is the run-time abort: IsConstructor of the callers' constructions takes none.
+ */
+export const readSpecies =
+  (b: ChainBuilders, instr: IrInstr, ctor: IrValueId, absent: Arm, present: (species: IrValueId) => Arm): Arm =>
+  (r) => {
+    const [key, species] = [b.fresh(), b.fresh()];
+    return [
+      ...wellKnownSymbol(b, "species", key),
+      objectOperation(b, "get", [ctor, key, ctor], species),
+      ...b.splitKinds(
+        instr,
+        species,
+        (kind) => MEMBER_ACCESS_ARM[kind] === "type-error",
+        absent,
+        () => present(species),
+        r,
+        CARRIER,
+      ),
+    ];
+  };
+
+/**
  * (#8108) The run-time abort unless Get(`ctor`, @@species) is `ctor` itself: a species constructor's getter answers it
- * where no program redefined the accessor, and the realm constructs no other species. For a realm constructor whose
- * construction the realm answers without reading its @@species (ArraySpeciesCreate, TypedArraySpeciesCreate), in a
+ * where no program redefined the accessor. For %Array%, whose species ArraySpeciesCreate takes for %Array% itself, in a
  * program that holds Symbols and so can redefine it.
  */
 export function requireOwnSpecies(b: ChainBuilders, instr: IrInstr, ctor: IrValueId): IrInstr[] {
