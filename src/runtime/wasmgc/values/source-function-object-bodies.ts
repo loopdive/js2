@@ -24,6 +24,44 @@ import {
   type SourceObjectDefinition,
 } from "./source-object-bodies.js";
 
+/** Anyref keeps this layout structurally distinct from the externref ASCII authorization slot. */
+export function sourceTextBody(
+  k: BuiltinFunctionPrototypeOperands,
+  bag: number,
+  check: boolean,
+): SourceObjectDefinition {
+  const object: NeutralInstr[] = [
+    get(0),
+    { op: "value.to_object" },
+    { op: "object.as", type: k.rootTypeIdx },
+    { op: "record.get", type: k.rootTypeIdx, field: CLOSURE_BAG_FIELD_IDX },
+    { op: "value.to_object" },
+  ];
+  if (check)
+    return {
+      locals: [],
+      body: [
+        get(0),
+        { op: "value.to_object" },
+        { op: "object.is", type: k.rootTypeIdx },
+        {
+          op: "if",
+          blockType: { kind: "val", type: { kind: "i32" } },
+          then: [...object, { op: "object.is", type: bag }],
+          else: [{ op: "i32.const", value: 0 }],
+        },
+      ],
+    };
+  return {
+    locals: [],
+    body: [
+      ...object,
+      { op: "object.as", type: bag },
+      { op: "record.get", type: bag, field: k.firstSlot },
+      { op: "value.from_object" },
+    ],
+  };
+}
 const get = (index: number): PlainInstr => ({ op: "local.get", index });
 
 /**
@@ -72,6 +110,7 @@ export function buildSourceFunctionInitDefinition(d: {
   readonly prototypeKey: readonly NeutralInstr[];
   readonly constructorKey: readonly NeutralInstr[];
   readonly callerKey: readonly NeutralInstr[];
+  readonly sourceText?: boolean;
   readonly methodBagType?: number;
   /** (#8038) Where the realm holds generator functions: the global of %GeneratorPrototype%. */
   readonly generatorPrototype?: number;
@@ -90,6 +129,7 @@ export function buildSourceFunctionInitDefinition(d: {
             ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype,
           ),
           get(5),
+          ...(d.sourceText ? [{ op: "value.to_object" } as NeutralInstr] : []),
           { op: "record.new", type: methodBagType },
           { op: "value.from_object" },
         ];
