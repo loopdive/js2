@@ -11,7 +11,8 @@
  * that would change a static the realm holds (`NativeRealmIntrinsic.fixed`), whatever route obtained the object.
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
  * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697, #8400) and those of `parseInt` /
- * `parseFloat` / `escape` / `unescape`, (#8572) the URI functions.
+ * `parseFloat` / `escape` / `unescape`, (#8826) which `Number.parseInt` / `Number.parseFloat` are too, (#8572) the URI
+ * functions.
  */
 import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
@@ -35,7 +36,10 @@ import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaOf, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
 import { MATH_RANDOM, mathParameters } from "../../shared/contracts/math-methods.js";
-import type { RealmStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
+import type {
+  NumberStringFunctionName,
+  RealmStringFunctionName,
+} from "../../shared/contracts/realm-string-functions.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { NUMBER_OF_NUMERIC_HELPER } from "../program/dynamic-realm-calls.js";
 import { REALM_STRING_FUNCTIONS } from "../program/realm-string-function-contracts.js";
@@ -109,7 +113,7 @@ export function realmReceiverRead(
     call.expression === callee &&
     (callee === access
       ? nativeObjectStaticCall(call, globals.foldsBuiltinMember) !== undefined ||
-        realmMathPlan(call, globals.foldsBuiltinMember) !== undefined
+        answersRealmNumber(call, globals.foldsBuiltinMember)
       : objectTagCallReceiver(call) === receiver);
   return { ...read, folded };
 }
@@ -182,19 +186,17 @@ export function lowerRealmConversionCall(
 /**
  * (#7697, #8400) A source-bound call of one of {@link REALM_STRING_FUNCTIONS} (`prepare-number-conversion.ts`): every
  * argument evaluated in source order, then ToString of the first (absent, "undefined"), then for `parseInt` ToInt32 of
- * the radix (absent, 0: no radix), then the contract. `toStringOf` is `String(v)`'s conversion of an evaluated operand
- * (from-ast's).
+ * the radix (absent, 0: no radix), then the contract.
  */
 export function lowerRealmStringFunctionCall(
   call: ts.CallExpression,
   host: FunctionObjectLoweringHost,
   name: RealmStringFunctionName,
-  toStringOf: (value: IrValueId, operand: ts.Expression) => IrValueId,
 ): IrValueId {
   const b = host.builder;
   const values = call.arguments.map((argument) => host.lowerExpression(argument));
   const [string, radix] = call.arguments;
-  const text = string ? toStringOf(values[0]!, string) : b.emitStringConst("undefined");
+  const text = string ? host.toStringOf(values[0]!, string) : b.emitStringConst("undefined");
   const f64 = irVal({ kind: "f64" });
   const args = [coerceIrValueToExternref(b, text)];
   if (name === "parseInt" && radix === undefined) args.push(b.emitConst({ kind: "f64", value: 0 }, f64));
@@ -300,6 +302,30 @@ export function realmMathPlan(
     return undefined;
   return callee.method === MATH_RANDOM ? RANDOM_PLAN : IR_MATH_METHOD_TABLE[callee.method];
 }
+
+/**
+ * (#8826) `Number.parseInt(…)` or `Number.parseFloat(…)` off the unchanged global `Number`: the member is the global
+ * function of its name (§21.1.2.12-13), so the call is that function's.
+ */
+function numberStringFunctionCall(
+  call: ts.CallExpression,
+  foldsBuiltinMember: (identifier: ts.Identifier) => boolean,
+): NumberStringFunctionName | undefined {
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
+  if (callee.expression.text !== "Number" || ts.isOptionalChain(call) || call.arguments.some(ts.isSpreadElement))
+    return undefined;
+  const { text } = callee.name;
+  return (text === "parseInt" || text === "parseFloat") && foldsBuiltinMember(callee.expression) ? text : undefined;
+}
+
+/** A fold of a built-in's member that converts its own arguments and answers a number: `Math`'s, and `Number`'s two. */
+export const answersRealmNumber = (
+  call: ts.CallExpression,
+  foldsBuiltinMember: (identifier: ts.Identifier) => boolean,
+): boolean =>
+  realmMathPlan(call, foldsBuiltinMember) !== undefined ||
+  numberStringFunctionCall(call, foldsBuiltinMember) !== undefined;
 
 /** Only primitive, known inputs. Never run user conversion or an approximation at compile time. */
 function knownMathInput(input: ts.Expression | undefined, host: RealmGlobals): number | undefined {
@@ -428,7 +454,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     if (CARRIER_ARGUMENT_FAMILIES.has(family) || (family === "collection" && ts.isNewExpression(call))) return true;
   }
   if (!ts.isCallExpression(call)) return false;
-  if (realmMathPlan(call, globals.foldsBuiltinMember)) return true;
+  if (answersRealmNumber(call, globals.foldsBuiltinMember)) return true;
   const member = ts.isPropertyAccessExpression(call.expression) ? call.expression : undefined;
   if (
     member &&
@@ -491,6 +517,8 @@ function identityOnlyTargetRefusal(
 /** The lowered call, or `null` when `call` is not such a static here. */
 export function tryLowerRealmStaticCall(call: ts.CallExpression, host: FunctionObjectLoweringHost): IrValueId | null {
   if (!createsFunctionObjects(host)) return null;
+  const ofNumber = numberStringFunctionCall(call, host.foldsBuiltinMember);
+  if (ofNumber !== undefined) return lowerRealmStringFunctionCall(call, host, ofNumber);
   const native = nativeObjectStaticCall(call, host.foldsBuiltinMember);
   if (!native) return null;
   const { name, length } = native;

@@ -706,7 +706,7 @@ export function programDynamicContracts(
     input,
     sourceFiles,
     startupSources,
-    globals,
+    { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },
     nativeDynamicLane(policy),
     moduleExports,
     input.entrySource,
