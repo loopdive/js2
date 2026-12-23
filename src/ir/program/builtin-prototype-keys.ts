@@ -32,6 +32,7 @@ import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
   ARRAY_BUFFER_IS_VIEW,
+  ERROR_IS_ERROR,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
   REGEXP_GETTER_IDS,
@@ -161,6 +162,8 @@ export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_ST
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
 export const ERROR_TO_STRING_ID = realmMethodId("Error.prototype", "toString");
+/** (#8353) The catalog id of `Error.isError`. */
+export const ERROR_IS_ERROR_ID = realmMethodId("Error", ERROR_IS_ERROR);
 /** §23.1.3.36 Array.prototype.toString, a conversion method (`dynamic-builtin-methods.ts`). */
 export const ARRAY_TO_STRING_ID = realmMethodId("Array.prototype", "toString");
 /**
@@ -333,6 +336,8 @@ export const functionPrototypeMethodId = (name: FunctionPrototypeMethod): string
   realmMethodId("Function.prototype", name);
 /** (#8328) String's statics the realm calls natively, and one's catalog id. */
 export type NativeStringStatic = (typeof NATIVE_STRING_STATICS)[number];
+export const isNativeStringStatic = (name: string): name is NativeStringStatic =>
+  NATIVE_STRING_STATICS.some((held) => held === name);
 export const stringStaticId = (name: NativeStringStatic): string => realmMethodId("String", name);
 
 /**
@@ -362,6 +367,14 @@ export const WRAPPER_CONVERSIONS = {
  */
 export const realmConstructorId = (name: string): RealmConstructor | undefined => REALM_CONSTRUCTORS.get(name);
 export const REGEXP_ID = realmConstructorId("RegExp")!.id;
+
+/**
+ * (#8441) A realm constructor whose object a class's `super(…)` makes: not `Function`, whose source text is dynamic
+ * code, nor `Proxy`, which has no `prototype` for a class to inherit.
+ */
+export type HeritageConstructor = RealmConstructor<Exclude<keyof RealmFamilyNames, "function" | "proxy">>;
+export const isHeritageConstructor = (ctor: RealmConstructor): ctor is HeritageConstructor =>
+  ctor.family !== "function" && ctor.family !== "proxy";
 
 const REALM_CONSTRUCTORS_BY_ID: ReadonlyMap<string, RealmConstructor> = new Map(
   [...REALM_CONSTRUCTORS.values()].map((ctor) => [ctor.id, ctor]),
@@ -539,11 +552,13 @@ export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
 
 /**
  * (#8004) A provided global the native realm does not hold: a TypedArray constructor of a later edition
- * (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`) or a host's name (`HOST_ONLY_GLOBAL_NAMES`). Its global object has no such
+ * (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`) or a host's name (`HOST_ONLY_GLOBAL_NAMES`, `STANDALONE_ABSENT_GLOBAL_NAMES`). Its global object has no such
  * property, whatever the lib declares.
  */
 export const isUnheldGlobalName = (name: string): boolean =>
-  UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) || HOST_ONLY_GLOBAL_NAMES.has(name);
+  UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) ||
+  HOST_ONLY_GLOBAL_NAMES.has(name) ||
+  STANDALONE_ABSENT_GLOBAL_NAMES.has(name);
 
 /**
  * (#8004) Whether the realm's global environment may hold a binding of `name` before any code runs: a provided or realm
@@ -563,7 +578,7 @@ export const realmGlobalMayHold = (name: string): boolean =>
  */
 const STANDALONE_GLOBAL_NAMES = [
   ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => name !== INTL_NAMESPACE), ...PROVIDED_GLOBAL_NAMES]),
-].filter((name) => !isUnheldGlobalName(name) && !STANDALONE_ABSENT_GLOBAL_NAMES.has(name));
+].filter((name) => !isUnheldGlobalName(name));
 
 /**
  * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one
@@ -640,6 +655,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   dateTime: DATE_TIME_METHODS,
   dataView: DATA_VIEW_METHODS,
   arrayBufferIsView: ARRAY_BUFFER_IS_VIEW,
+  errorIsError: ERROR_IS_ERROR,
   typedArray: TYPED_ARRAY_METHODS,
   typedArrayStatics: TYPED_ARRAY_STATICS,
   uint8Array: UINT8_ARRAY_METHODS,
