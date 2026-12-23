@@ -114,6 +114,82 @@ describe("#3518 lowering relocation keeps the real pushRaw gate connected", () =
     expect(f.run()).toMatchObject({ exit: 1 });
   });
 
+  describe("a call that moves between lower-generic.ts and src/ir/lowering (#8447)", () => {
+    const familyA = "src/ir/lowering/call-instructions.ts";
+    const familyB = "src/ir/lowering/nested/extern-instructions.ts";
+    const backend = "src/ir/backend/wasm-lowering.ts";
+    const call = (operand: string) => `      emitter.pushRaw(out, {\n        op: "${operand}",\n      });\n`;
+    const genericSource = `export function lower(emitter, out) {\n${call("legacy")}${call("other")}}\n`;
+
+    // The relocation has landed: the generic module holds two untagged multi-line calls, the backend wrapper one.
+    function landed() {
+      const f = fixture();
+      f.put(generic, genericSource);
+      f.put(backend, call("backend"));
+      f.git("add", "--", "src", baselinePath);
+      f.git("commit", "-qm", "test(ir): record fixture relocation\n\nCo-authored-by: Codex <codex@openai.com>");
+      const base = f.git("rev-parse", "HEAD");
+      const exit = () =>
+        spawnSync(process.execPath, [checker, "--root", f.root], {
+          encoding: "utf8",
+          env: { ...cleanEnvironment(), LOC_GATE_BASE: base },
+        }).status;
+      return { put: f.put, exit };
+    }
+    const withoutLegacy = genericSource.replace(call("legacy"), "");
+
+    it("accepts the move into a family module, re-indented, and on between family modules", () => {
+      const f = landed();
+      f.put(generic, withoutLegacy);
+      f.put(familyA, call("legacy").replace(/^ {6}/gm, "  "));
+      expect(f.exit()).toBe(0);
+      f.put(familyA, "export {};\n");
+      f.put(familyB, call("legacy"));
+      expect(f.exit()).toBe(0);
+    });
+
+    it("rejects a second copy, and a copy whose original still stands", () => {
+      const f = landed();
+      f.put(generic, withoutLegacy);
+      f.put(familyA, call("legacy") + call("legacy"));
+      expect(f.exit()).toBe(1);
+      f.put(generic, genericSource);
+      f.put(familyA, call("legacy"));
+      expect(f.exit()).toBe(1);
+    });
+
+    it("rejects a different call that only shares its first line with the removed one", () => {
+      const f = landed();
+      f.put(generic, withoutLegacy);
+      f.put(familyA, call("unreachable"));
+      expect(f.exit()).toBe(1);
+    });
+
+    it("gives no credit for a call that stays and gains a tag", () => {
+      const f = landed();
+      f.put(generic, genericSource.replace(call("legacy"), `// pushraw-ok(#8447): fixture\n${call("legacy")}`));
+      f.put(familyA, call("legacy"));
+      expect(f.exit()).toBe(1);
+    });
+
+    it("gives no credit for a call removed outside the group, and none to a module outside it", () => {
+      const f = landed();
+      f.put(backend, "export {};\n");
+      f.put(familyA, call("backend"));
+      expect(f.exit()).toBe(1);
+      f.put(familyA, "export {};\n");
+      f.put(generic, withoutLegacy);
+      f.put(backend, call("backend") + call("legacy"));
+      expect(f.exit()).toBe(1);
+    });
+
+    it("scans a module that is new under the directory, at any depth", () => {
+      const f = landed();
+      f.put("src/ir/lowering/deep/er/new-family.ts", call("fresh"));
+      expect(f.exit()).toBe(1);
+    });
+  });
+
   it("does not grant duplicate legacy site credit to the facade", () => {
     const f = fixture();
     f.put(legacy, oldSource);
