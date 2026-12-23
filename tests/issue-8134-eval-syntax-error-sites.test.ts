@@ -71,6 +71,7 @@ describe("#8134 — a rejected literal eval text throws a SyntaxError at its sit
     ["an expression-position site", "(function () { var r = (eval('a +'), 1); return r; })();"],
     ["an indirect site in global code", "(0, eval)('if (');"],
     ["a folded text", "(function () { eval('var x ' + '= ;'); })();"],
+    ["a character no token holds (#8611)", "(function () { eval('var\\u180Efoo;'); })();"],
   ])("%s", async (_, body) => {
     expect(await runs(expectsSyntaxError(body))).toBe("returned");
   });
@@ -94,6 +95,17 @@ describe("#8134 — a rejected literal eval text throws a SyntaxError at its sit
     ["a sloppy leading-zero decimal", "(function () { eval('08.5'); })();", false],
     ["a private name after an optional chain", "eval('class C { #f = 3; m() { return this?.#f } }');", false],
     ["a destructuring default holding `in`", "eval(\"for ([a = 'x' in {}] of []) ;\");", false],
+    [
+      "U+180E in a string, a template, a regular expression and a comment",
+      "eval('\"\\u180E\" + `\\u180E` + /\\u180E/ //\\u180E');",
+      false,
+    ],
+    ["an emoji", "eval('x = \\u{1F600};');", true],
+    ["an unassigned character", "eval('\\u0378 = 1;');", false],
+    ["a zero-width joiner in an identifier", "eval('a\\u200Db = 1;');", false],
+    ["`async` compared, not a generic arrow function", "eval('(async<a,b>(/ /))/2');", false],
+    ["the same with a character no token holds in the pattern", "eval('(async/**/<a,b>(/\\u20ac/))/2');", false],
+    ["a stray `#`", "eval('a # b');", false],
     ["an escaped `let`", "eval('l\\\\u0065t\\na');", false],
     ["a Script's `await` identifier", "eval('async function await() {}\\nawait instanceof Function;');", false],
   ])("%s: rejected %s", (_, source, rejected) => {
