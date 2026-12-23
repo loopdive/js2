@@ -29,8 +29,8 @@ const test = (index: number, typeIdx: number): Instr[] => [
 function convert(d: RealmArrayOperands, l: Slots): Instr[] {
   const k = d.kernel;
   if (k.boxFamilySymbol === undefined) return [{ op: "unreachable" }];
-  // The status of a read goes to the deletion cursor, which is free until the subsequent shrink algorithm.
-  const lookup = (key: Instr[]) => kernelGetInto(d.read, [get(l.value), ...key, get(l.value)], l.method, l.cursor);
+  const lookup = (key: Instr[], status?: number) =>
+    kernelGetInto(d.read, [get(l.value), ...key, get(l.value)], l.method, status);
   const primitive = (): Instr[] => [
     get(l.answer),
     { op: "ref.is_null" },
@@ -44,8 +44,8 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
     ...test(l.answer, d.anyStringTypeIdx),
     { op: "i32.or" },
   ];
-  const attempt = (name: string): Instr[] => [
-    ...lookup(k.text(name)),
+  const attempt = (name: string, status?: number): Instr[] => [
+    ...lookup(k.text(name), status),
     get(l.method),
     call(k.match),
     {
@@ -66,10 +66,18 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
     },
   ];
   // A `toString` missed at the root can be the root's own or an array's, which the realm holds only where the program
-  // names them, or one the program deleted. Nothing here tells which, so no answer is given.
-  const unheldToString: Instr[] = k.rootProperties.some(({ key }) => key === "toString")
-    ? []
-    : [get(l.cursor), n(ROOT_MISS), { op: "i32.eq" }, { op: "if", blockType: empty, then: [{ op: "unreachable" }] }];
+  // names them, or one the program deleted. Nothing here tells which, so no answer is given. A root that held its
+  // `toString` misses it only after a delete: the TypeError. The deletion cursor is free until the shrink algorithm.
+  const holdsToString = k.rootProperties.some(({ key }) => key === "toString");
+  const viaToString: Instr[] = holdsToString
+    ? attempt("toString")
+    : [
+        ...attempt("toString", l.cursor),
+        get(l.cursor),
+        n(ROOT_MISS),
+        { op: "i32.eq" },
+        { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
+      ];
   return [
     ...lookup([n(WELL_KNOWN_SYMBOL_IDS.toPrimitive), call(k.boxFamilySymbol)]),
     get(l.method),
@@ -97,8 +105,7 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
           blockType: empty,
           body: [
             ...attempt("valueOf"),
-            ...attempt("toString"),
-            ...unheldToString,
+            ...viaToString,
             ...d.throwTypeError("Cannot convert object to primitive value"),
           ],
         },
