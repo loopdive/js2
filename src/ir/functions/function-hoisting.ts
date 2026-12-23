@@ -7,7 +7,12 @@
  */
 import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
-import { updatedIdentifier, identifierValueSymbol, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  assignedIdentifier,
+  updatedIdentifier,
+  identifierValueSymbol,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
 import {
   isForOfVarHeadList,
@@ -509,7 +514,8 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
         op === ts.SyntaxKind.EqualsToken ||
         (op >= ts.SyntaxKind.PlusEqualsToken && op <= ts.SyntaxKind.CaretEqualsToken)
       ) {
-        if (ts.isIdentifier(node.left)) writes.add(node.left.text);
+        const target = assignedIdentifier(node);
+        if (target) writes.add(target.text);
       }
     }
     if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
