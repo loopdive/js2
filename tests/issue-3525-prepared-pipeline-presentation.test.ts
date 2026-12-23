@@ -7,6 +7,8 @@ import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource, type MultiTypedAST } from "../src/checker/index.js";
+import { lowerPreparedProgram } from "../src/compiler/prepared-lowering.js";
+import { resolveCompileTargetProfile } from "../src/target-profile.js";
 import { compileMultiSource, runPreparedIrPipelinePresentation } from "../src/compiler.js";
 import {
   prepareIrProgramPresentation,
@@ -248,11 +250,12 @@ console.log(JSON.stringify(${JSON.stringify(COUNTED_CALLS)}.map(call => accumula
   }
 }
 
-function physicalSnapshot(module: WasmModule) {
+function physicalSnapshot(module: WasmModule, options: CompileOptions) {
   return {
     module,
     state: structuredClone(module),
-    bytes: emitBinary(gcModule(module)),
+    // The program passes run at the lowering, so the expected bytes are the lowered snapshot's.
+    bytes: emitBinary(lowerPreparedProgram(module, resolveCompileTargetProfile(options), undefined)),
     collections: {
       functions: module.functions,
       types: module.types,
@@ -477,7 +480,7 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
         let before: ReturnType<typeof physicalSnapshot> | undefined;
         const emit = vi.spyOn(consumer, "emitAcceptedIrProgram").mockImplementation((accepted) => {
           const emitted = originalEmit(accepted);
-          before = physicalSnapshot(emitted.module);
+          before = physicalSnapshot(emitted.module, current.options);
           return emitted;
         });
         const events: PreparedIrProgramObservation[] = [];
