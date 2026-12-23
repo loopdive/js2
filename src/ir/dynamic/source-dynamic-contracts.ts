@@ -540,11 +540,23 @@ export interface DynamicSourceInput {
   readonly entrySource?: ts.SourceFile;
   /** (#7829) The entry's carrier exports (`exportCarrierProjection`); absent: none. */
   readonly exportCarrierProjection?: "standalone-native";
+  /** (#8853) `Function.prototype.toString` answers the NativeFunction text for every function. */
+  readonly omitsFunctionSource?: boolean;
   /** Explicit goal for the entry only. */
   readonly entrySourceGoal?: "script" | "module";
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly inventoryOptions?: {
     readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+  };
+}
+
+/** {@link exportsAsValue}, answered once per declaration: the lane asks it at each of its contract queries. */
+function valueExportTest(input: DynamicSourceInput): (fn: ts.FunctionDeclaration) => boolean {
+  const answers = new Map<ts.FunctionDeclaration, boolean>();
+  return (fn) => {
+    let answer = answers.get(fn);
+    if (answer === undefined) answers.set(fn, (answer = exportsAsValue(input.checker, fn, input)));
+    return answer;
   };
 }
 
@@ -585,13 +597,7 @@ export function programDynamicContracts(
   },
 ): ProgramDynamicContracts {
   const { checker } = input;
-  // The lane asks this of an exported declaration at each of its contract queries: answer once per declaration.
-  const valueExports = new Map<ts.FunctionDeclaration, boolean>();
-  const exportedAsValue = (fn: ts.FunctionDeclaration): boolean => {
-    let answer = valueExports.get(fn);
-    if (answer === undefined) valueExports.set(fn, (answer = exportsAsValue(checker, fn, input)));
-    return answer;
-  };
+  const exportedAsValue = valueExportTest(input);
   const hostCalled = (fn: ts.FunctionDeclaration): boolean =>
     hasModifier(fn, ts.SyntaxKind.ExportKeyword) && exportLeavesProgram(fn, input) && !exportedAsValue(fn);
   const policy: LanePolicy = { ...input.policy, hostCalled };
@@ -743,6 +749,7 @@ export function programDynamicContracts(
       sharedBuiltinCaller: builtinCaller,
       sharedToPrimitive: sharedFunctionOwner !== undefined,
       observesNewTarget: costs.observesNewTarget,
+      omitsFunctionSource: input.omitsFunctionSource,
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });

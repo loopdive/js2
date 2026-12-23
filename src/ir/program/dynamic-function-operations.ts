@@ -220,19 +220,24 @@ export const whereSourceClosure =
     ];
   };
 
+/** The contract that reads the text a source function keeps. */
+export const SOURCE_TEXT_READ = "js.object.source-text";
+
 /**
  * §20.2.3.5: the text of the function `value`: (#8327) the one a source function keeps, (#8631) a built-in's NativeFunction
- * text, else `unknown` (a bound function, a class, a method, an accessor).
+ * text, else `unknown` (a bound function, a class, a method, an accessor). (#8853) Where the build omits the texts, step
+ * 4 answers the NativeFunction text for every function.
  */
 export const functionSourceText =
-  (b: Pick<Builders, "fresh" | "branch" | "text">, value: IrValueId, unknown: Arm): Arm =>
+  (b: Pick<Builders, "fresh" | "branch" | "text" | "program">, value: IrValueId, unknown: Arm): Arm =>
   (r) => {
-    const hasText = b.fresh();
-    const kept: Arm = (s) => [realmCall("js.object.source-text", [value], s)];
     const native: Arm = (s) => {
       const string = b.fresh();
       return [b.text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
     };
+    if (b.program.omitsFunctionSource) return native(r);
+    const hasText = b.fresh();
+    const kept: Arm = (s) => [realmCall(SOURCE_TEXT_READ, [value], s)];
     return [
       realmCall("js.object.has-source-text", [value], hasText),
       b.branch(hasText, kept, whereSourceClosure(b, value, unknown, native), r, CARRIER),
