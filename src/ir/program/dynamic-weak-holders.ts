@@ -21,7 +21,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { canBeHeldWeakly, findEntry, removeEntry } from "./dynamic-collections.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { throughProxies } from "./dynamic-proxy-invocation.js";
+import { throughProxies } from "./proxy-target-checks.js";
 import { operand, realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";

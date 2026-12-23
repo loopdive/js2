@@ -13,37 +13,11 @@ import {
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
-import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { namedKey, callbackCall, callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { internalMethod, proxyGet } from "./dynamic-proxy.js";
-
-/** What decides `value`'s capabilities: a proxy's innermost target ({@link proxyBase}), any other value itself. */
-export const throughProxies = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) =>
-  b.kinds.kindsOf(value).includes("proxy") ? proxyBase(b, instr, value) : { base: value, instrs: [] };
-
-/** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
-export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
-  const slot = b.slot("proxy base", VALUE);
-  const object = b.fresh(),
-    target = b.fresh(),
-    is = b.fresh(),
-    base = b.fresh();
-  b.kinds.learn(
-    base,
-    b.admitted.filter((kind) => kind !== "proxy"),
-  );
-  const walk: IrInstr = {
-    kind: "while.loop",
-    cond: [readSlot(slot, object, CARRIER), ...b.kindTest(instr, "proxy", object, is, BOOLEAN)],
-    condValue: is,
-    body: [realmCall("js.object.proxy-target", [object], target), writeSlot(slot, target)],
-    result: null,
-    resultType: null,
-  };
-  return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
-}
+import { proxyBase } from "./proxy-target-checks.js";
 
 /** §10.5.12–13. Check the target capabilities before collecting a Reflect list
  * or consulting a handler. Only an actual trap receives a fresh arguments array.

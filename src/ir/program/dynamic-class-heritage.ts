@@ -22,7 +22,7 @@ import {
   type FunctionOperationBuilders,
 } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { proxyBase } from "./dynamic-proxy-invocation.js";
+import { proxyBase } from "./proxy-target-checks.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 

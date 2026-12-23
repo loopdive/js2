@@ -23,7 +23,7 @@ import { functionSourceText } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
-import { proxyBase } from "./dynamic-proxy-invocation.js";
+import { throughProxies } from "./proxy-target-checks.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import {
   argumentCount,
@@ -70,9 +70,7 @@ function whereCallable(b: ObjectStaticBuilders, call: BuiltinCall, then: Arm, re
 /** §20.2.3.5. Use the actual receiver even when the realm method was saved or borrowed. */
 function functionToString(b: FunctionMethodBuilders, site: CallerCall, result: IrValueId): IrInstr[] {
   // A proxy inherits callability from its target, never its source text.
-  const { base, instrs } = b.kinds.kindsOf(site.receiver).includes("proxy")
-    ? proxyBase(b, site.instr, site.receiver)
-    : { base: site.receiver, instrs: [] };
+  const { base, instrs } = throughProxies(b, site.instr, site.receiver);
   return [
     ...instrs,
     ...whereCallable(
