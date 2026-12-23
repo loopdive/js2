@@ -8,7 +8,7 @@
  * at another commit, was modified since or lacks files.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,7 +17,7 @@ export const PIN = JSON.parse(readFileSync(new URL("pin.json", import.meta.url),
 export const CHECKOUT = join(REPO_ROOT, ".node-tests-cache", PIN.commit);
 
 /** What a run reads of Node's repository, as git path specs. */
-const NEEDED = ["test/common", "test/parallel", "test/es-module", "test/fixtures"];
+const NEEDED = ["lib", "test/common", "test/parallel", "test/es-module", "test/fixtures"];
 const NOT_NEEDED = ["test/fixtures/wpt"];
 
 /**
@@ -63,6 +63,8 @@ export function checkoutProblem(dir, commit) {
 /** Fetches `pin.commit` into `dir`; continues whatever an earlier, interrupted or narrower fetch left there. */
 export function fetchPinned(dir, pin) {
   mkdirSync(dir, { recursive: true });
+  // Node's repository has no package.json at its root; without this one, js2's would make every test an ES module.
+  writeFileSync(join(dirname(dir), "package.json"), "{}\n");
   git(dir, "init", "-q");
   git(dir, "config", "remote.origin.url", pin.repo);
   git(dir, "config", "remote.origin.promisor", "true");

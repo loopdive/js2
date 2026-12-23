@@ -228,6 +228,7 @@ import {
   requireCompletedNativeSourceObjects,
   type NativeSourceObjectFeature,
 } from "../resources/native-source-objects.js";
+import type { LowerLibraryFunction } from "../resources/native-library-rows.js";
 
 function fail(detail: string): never {
   throw Error("native realm composition: " + detail);
@@ -1104,6 +1105,7 @@ function fillRealmRegExp(
 export function fillNativeRealmResources(
   tx: PhysicalModuleReservations,
   pack: NativeRealmReservations,
+  lowerLibrary: LowerLibraryFunction,
 ): ReadonlyMap<number, readonly NeutralInstr[]> {
   const owner = current(tx, pack),
     k = owner.kernel;
@@ -1155,7 +1157,7 @@ export function fillNativeRealmResources(
     });
     k.species?.fill();
     k.sumPrecise?.fill();
-    const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects);
+    const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects, lowerLibrary);
     owner.phase = "complete";
     return realmValues;
   } catch (error) {
