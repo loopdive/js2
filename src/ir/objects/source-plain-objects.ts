@@ -312,6 +312,7 @@ export function programObjects(
       (ts.isIdentifier(node) && readsScriptProperty(node));
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
     const memberKey = memberRead && memberKeyOf(memberRead);
+    if (memberRead !== undefined && methods.noteSuperRead(memberRead, memberKey?.text)) realmFamilies.add("object");
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);

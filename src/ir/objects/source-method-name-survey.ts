@@ -10,6 +10,7 @@ import {
 import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import {
+  BUILTIN_RUNG_NAMES,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
   familiesOfMethodValue,
@@ -67,6 +68,7 @@ function valueOfPresenceTest(node: ts.Node): readonly ts.Node[] | undefined {
  */
 export function methodNameSurvey(sourceFiles: readonly ts.SourceFile[]) {
   const prototypeMethodNames = new Set<string>();
+  const superReads = new Set<string>();
   const reads = new Set<string>();
   const bindings = new Set<string>();
   const presenceKeys = new Set<ts.Node>();
@@ -79,6 +81,26 @@ export function methodNameSurvey(sourceFiles: readonly ts.SourceFile[]) {
       const keys = valueOfPresenceTest(node);
       keys?.forEach((key) => presenceKeys.add(key));
       return keys !== undefined;
+    },
+    /**
+     * Whether `access` reads a member of `super` in an object literal's method, off the literal's prototype: unlike a
+     * member call, it passes the value it finds to another receiver. A computed key (`member` undefined) may select any
+     * method of the realm's root.
+     */
+    noteSuperRead(
+      access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+      member: string | undefined,
+    ): boolean {
+      if (access.expression.kind !== ts.SyntaxKind.SuperKeyword) return false;
+      const owner = ts.findAncestor(access, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
+      if (!owner || !ts.isObjectLiteralExpression(owner.parent)) return false;
+      const names =
+        member === undefined ? [...BUILTIN_RUNG_NAMES.methods, ...BUILTIN_RUNG_NAMES.conversions] : [member];
+      for (const name of names) {
+        if (PROTOTYPE_METHOD_NAMES.has(name)) prototypeMethodNames.add(name);
+        if (VALUE_BUILTIN_NAMES.has(name)) superReads.add(name);
+      }
+      return true;
     },
     note(node: ts.Identifier | ts.StringLiteralLike) {
       const { text, parent } = node;
@@ -101,6 +123,7 @@ export function methodNameSurvey(sourceFiles: readonly ts.SourceFile[]) {
         const owners = familiesOfMethodValue(name);
         if (owners.length === 0 || owners.some((family) => families.has(family))) values.add(name);
       }
+      for (const name of superReads) values.add(name);
       if (readsString) for (const name of stringStatics) values.add(name);
     },
   };
