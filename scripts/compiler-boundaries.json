@@ -12596,7 +12596,27 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/emit/index-resolution.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/index-validation.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/instr-encoding.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
       "path": "src/emit/object.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/opcode-tables.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
     },
@@ -12615,6 +12635,11 @@
     },
     {
       "path": "src/emit/sourcemap.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/type-encoding.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
     },
