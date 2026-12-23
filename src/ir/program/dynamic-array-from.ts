@@ -8,7 +8,7 @@
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { getIndex, indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import { arrayLikeItems, getIndex, indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
 import { ARRAY_ID, unlessProxyMade } from "./dynamic-array-species.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { byIterableKind, iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
@@ -112,8 +112,8 @@ const fromArrayLike =
 
 /**
  * GetMethod(`items`, @@iterator) by the kind of `items` (§23.1.2.1 steps 4-5, (#8098) §23.2.2.1 steps 5-6,
- * `byIterableKind`): an object (a function too) or (#8129) a String by its `@@iterator` (`iteratorMethodOf`),
- * `iterated` over its values or `arrayLike` of it.
+ * `byIterableKind`): a value of any kind by its `@@iterator` (`iteratorMethodOf`), `iterated` over its
+ * values or `arrayLike` of its object (`arrayLikeItems`).
  */
 export function iterableOrArrayLike(
   b: ObjectStaticBuilders,
@@ -125,7 +125,10 @@ export function iterableOrArrayLike(
 ): Arm {
   if (items === undefined) return (r) => typeErrorAnswer(b, instr, "undefined is not iterable", r);
   return byIterableKind(b, instr, items, what, (kind) =>
-    iteratorMethodOf(b, instr, items, kind, what, iterated, arrayLike(items)),
+    iteratorMethodOf(b, instr, items, kind, what, iterated, (r) => {
+      const object = b.fresh();
+      return [...arrayLikeItems(b, instr, items, kind, what)(object), ...arrayLike(object)(r)];
+    }),
   );
 }
 
