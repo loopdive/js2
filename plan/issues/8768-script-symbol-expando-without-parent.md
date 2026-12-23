@@ -23,7 +23,7 @@ related: [7806, 7824, 7846, 8526]
 **Repaired on main by #8526** (`src/checker/program-type-checker.ts`), with the cure planned below, before work on this issue
 began. Checked 2026-12-23 on main 295ffe8b08: the program below, the one with the species and their variants compile and answer
 as Node does. The programs of #7824 and #7846 have the same cause but were not run again; both issues are still open and need that
-check. No other work is left here.
+check. No other work is left here. `tests/issue-8526.test.ts` has the program below, in a file and in a function.
 
 ## Problem
 
