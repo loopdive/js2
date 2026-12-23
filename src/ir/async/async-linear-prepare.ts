@@ -17,7 +17,7 @@ import { ASYNC_RUNTIME_FEATURES } from "../async-runtime-providers.js";
 import { asAsyncHandlerId, asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "../analysis/async-plan.js";
 import { asyncPlanLiveIn, suspendLiveValues } from "../analysis/async-plan-graph.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { effectsArePure, effectsOf } from "../analysis/effects.js";
+import { effectsArePure, effectsOf, isSideEffecting } from "../analysis/effects.js";
 import { generatorAbi, generatorRuntimeIntents } from "../analysis/generator-plan-abi.js";
 import { irAsyncPlanAwaitsNumber, type PlanCrossings } from "../analysis/promise-plan-abi.js";
 import { PLAN_FUNC_KIND, type IrAsyncHandler, type IrAsyncPlan } from "../core/async-plan.js";
@@ -500,6 +500,17 @@ function makeHelper(
 }
 
 /**
+ * (#8722) Whether an instruction no other of its buffer reads need not run in place: nothing it does is observable and
+ * it reads no state, so that a reader in another buffer may still run it. `dyn.to_string` and `dyn.json_stringify` are
+ * not: `effectsOf` calls them pure although they call a user's `toString` or `toJSON`.
+ */
+const droppable = (instr: IrInstr): boolean =>
+  instr.kind !== "dyn.to_string" &&
+  instr.kind !== "dyn.json_stringify" &&
+  !isSideEffecting(instr) &&
+  effectsArePure(effectsOf(instr));
+
+/**
  * Add to `fused` the instructions of `instrs` (one buffer the state graph walks, whose tail reads `tailUses`) whose
  * value the native frame cannot hold ({@link SuspensionProfile}) and whose one reader runs it in its own helper
  * ({@link inlinedPrefix}). The plan reads a `slot.write`'s, a suspension's and a `throw`'s operand itself, and (#8128)
@@ -535,13 +546,21 @@ function fuseInstructions(
       effectsArePure(effectsOf(instr))) ||
     instr.kind === "string.const" ||
     instr.kind === "coerce.from_externref";
+  // (#8722) An unread `droppable` value (`typeof await x;`) reaches no helper, as if never computed. It is no reader of
+  // its operands either: fused into it, one with an effect would not run.
+  const dropped = new Set<IrInstr>();
   for (let index = instrs.length - 1; index >= 0; index--) {
-    const { result, resultType } = instrs[index]!;
-    const reading = result === null ? undefined : readers.get(result);
-    if (!resultType || isNativeFrameValue(resultType) || reading?.length !== 1) continue;
+    const instr = instrs[index]!;
+    if (instr.result === null || !instr.resultType || isNativeFrameValue(instr.resultType)) continue;
+    const reading = (readers.get(instr.result) ?? []).filter((at) => !instrs[at] || !dropped.has(instrs[at]!));
+    if (reading.length === 0 && droppable(instr)) {
+      dropped.add(instr);
+      fused.add(instr);
+    }
+    if (reading.length !== 1) continue;
     const reader = instrs[reading[0]!];
     if (!reader || reader.kind === "slot.write" || reader.kind === "throw" || !ordinary(reader)) continue;
-    if (instrs.slice(index + 1, reading[0]).every(deferrable)) fused.add(instrs[index]!);
+    if (instrs.slice(index + 1, reading[0]).every(deferrable)) fused.add(instr);
   }
 }
 

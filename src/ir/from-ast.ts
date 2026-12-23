@@ -2259,7 +2259,7 @@ export function lowerFunctionAstToIr(
     const values = lowerModuleInitBody(
       stmts,
       cx,
-      lowerStmt,
+      MODULE_INIT_LOWERING,
       options.evalCompletion ? lowerDynamicStoreOperand : undefined,
     );
     terminateImplicitSourceReturn(cx, values);
@@ -16719,6 +16719,18 @@ function lowerGeneratorClosureStart(
     generatorBodyLowering(lowerBody, cx, coroutine),
   );
 }
+
+/** (#8722) `ModuleInitLowering.startCoroutine`. */
+function startModuleCoroutine(statements: readonly ts.Statement[], cx: LowerCtx): IrValueId {
+  const lowerBody = (body: LowerCtx) => {
+    for (const statement of statements) lowerStmt(statement, body);
+    terminateImplicitSourceReturn(body, [body.builder.emitDynUndefined(JS_TAG_IDS.Undefined)]);
+  };
+  const fn = cx.builder.emitDynUndefined();
+  return generatorClosures.startGeneratorBody(undefined, fn, cx, generatorBodyLowering(lowerBody, cx, true));
+}
+
+const MODULE_INIT_LOWERING = { lowerStatement: lowerStmt, startCoroutine: startModuleCoroutine };
 
 function generatorBodyLowering(
   lowerBody: (cx: LowerCtx) => void,

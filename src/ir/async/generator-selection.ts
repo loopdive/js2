@@ -79,3 +79,9 @@ export const isSyncGeneratorDeclaration = (node: ts.Node): boolean =>
  */
 export const isAsyncFunction = (node: ts.Node): node is ts.FunctionLikeDeclaration =>
   ts.isFunctionLike(node) && !(node as ts.FunctionLikeDeclaration).asteriskToken && hasAsyncModifier(node);
+
+/** (#8722) Whether `node` suspends the code that evaluates it at an `await` or a `for await` (no nested function's). */
+export const suspendsAtAwait = (node: ts.Node): boolean =>
+  ts.isAwaitExpression(node) ||
+  (ts.isForOfStatement(node) && node.awaitModifier !== undefined) ||
+  (!ts.isFunctionLike(node) && ts.forEachChild(node, (child) => suspendsAtAwait(child) || undefined) === true);

@@ -69,7 +69,8 @@ export interface GeneratorBodyLowering<C extends GeneratorClosureContext> {
  * with `return body(F, ...entry, count?)`: `F` is the function object, `entry` the value of every entry binding and
  * `count` the arguments count the entry took, which is all of a generator's arguments object the body unit reads
  * (`arguments.length`). A binding that holds `self` (a named expression's own name; a declaration or class method has
- * none) is `F` in the body. (#8333) An async function's returns the promise its body unit's coroutine settles.
+ * none) is `F` in the body. (#8722) A module's binding stays in its home, which the body unit reaches too. (#8333) An
+ * async function's returns the promise its body unit's coroutine settles.
  */
 export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   self: IrValueId | undefined,
@@ -92,6 +93,7 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
   const counted = count === undefined ? [] : [count];
   const selfNames: string[] = [];
   const entry: EntryValue[] = [];
+  const homes: [string, ScopeBinding][] = [];
   for (const [name, binding] of cx.scope) {
     if (binding.kind === "local" && binding.value === self) selfNames.push(name);
     else if (binding.kind === "local" && binding.type.kind === "boxed") {
@@ -101,7 +103,8 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
     else if (binding.kind === "slot") {
       const type = heldType(binding)!;
       entry.push({ name, type, value: cx.builder.emitSlotReadAs(binding.slotIndex, type), slot: true });
-    } else
+    } else if (binding.kind === "moduleGlobal") homes.push([name, binding]);
+    else
       demoteToLegacy(
         "body-shape-rejected",
         `ir/from-ast: a generator's frame cannot hold its ${binding.kind} "${name}" (${cx.funcName})`,
@@ -121,9 +124,8 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
     (builder, args) => {
       const [fn, ...values] = args as [IrValueId, ...IrValueId[]];
       builder.setFuncKind("generator");
-      const scope = new Map<string, ScopeBinding>(
-        selfNames.map((own) => [own, { kind: "local", value: fn, type: irDynamic() }]),
-      );
+      const scope = new Map<string, ScopeBinding>(homes);
+      for (const own of selfNames) scope.set(own, { kind: "local", value: fn, type: irDynamic() });
       const frame = count === undefined ? undefined : { count: values[entry.length]! };
       const bodyCx = lowering.bodyContext(builder, scope, name, frame);
       entry.forEach((binding, index) => {

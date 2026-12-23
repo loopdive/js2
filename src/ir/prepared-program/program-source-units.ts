@@ -94,6 +94,8 @@ export interface SourceUnitLowering {
   readonly postStartupUnits: ReadonlySet<IrUnitId>;
   /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
+  /** (#8722) The last source that runs code at startup: the queued jobs run after it (§9.5), not between two modules. */
+  readonly lastStartupSource: ts.SourceFile | undefined;
   /** The program's export resolution (`createModuleExports`). */
   readonly moduleExports: ModuleExports;
   readonly exportedUnits: ReadonlySet<IrUnitId>;
@@ -312,6 +314,7 @@ function lowerUnitOnce(
     },
     ...family?.resolver,
     ...dynamicContracts.resolver,
+    realmJobs: () => source === lowering.lastStartupSource && dynamicContracts.resolver.realmJobs?.() === true,
     ...(abortBodies ? { abortedBody: (fn) => abortBodies.has(fn) } : {}),
   };
   const moduleInit = unit.kind === "module-init";

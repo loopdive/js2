@@ -14,6 +14,8 @@
  * without legacy storage), and a statement's own temporaries stay inside it.
  */
 import { ts } from "../../ts-api.js";
+import { suspendsAtAwait } from "../async/generator-selection.js";
+import { IR_DYN_ASYNC_OUTCOME } from "../../shared/contracts/async-function-helper.js";
 import { completesWithUndefined } from "../../frontend/eval/script.js";
 import { throwRealmError } from "../functions/function-object-lowering.js";
 import { IrFunctionBuilder } from "../builder.js";
@@ -61,15 +63,25 @@ export interface ModuleInitChunkHost extends LiftedFunctionHost {
   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> & ModuleInitResolver;
 }
 
+/** What only from-ast can do for the initializer. */
+export interface ModuleInitLowering<C> {
+  lowerStatement(statement: ts.Statement, cx: C): void;
+  /** (#8722) Start `statements` as a coroutine; its answer is the promise of their evaluation. */
+  startCoroutine(statements: readonly ts.Statement[], cx: C): IrValueId;
+}
+
 /**
  * Lower the initializer's statements with `lowerStatement`: in place when they
  * fit one chunk, else one derived function per planned chunk plus the dispatch
  * calls. (#7354 F1b) The function declarations read as values are made first.
+ * (#8722) The statements from the first one that awaits are a coroutine's body
+ * (`startCoroutine`): no other module waits for it, so its promise is asked only
+ * for a rejection, after the last job.
  */
 export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
   statements: readonly ts.Statement[],
   cx: C,
-  lowerStatement: (statement: ts.Statement, cx: C) => void,
+  { lowerStatement, startCoroutine }: ModuleInitLowering<C>,
   lowerCompletion?: (expression: ts.Expression, cx: C) => IrValueId,
 ): readonly IrValueId[] {
   // Raise before any Script statement or declaration initializer. Still lower the
@@ -78,8 +90,11 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
   if (restricted !== undefined)
     throwRealmError("%SyntaxError%", "Identifier '" + restricted + "' has already been declared", cx.builder);
   if (!lowerCompletion) {
-    lowerModuleInitStatements(statements, cx, lowerStatement);
+    const awaiting = statements.findIndex(suspendsAtAwait);
+    lowerModuleInitStatements(awaiting < 0 ? statements : statements.slice(0, awaiting), cx, lowerStatement);
+    const evaluation = awaiting < 0 ? undefined : startCoroutine(statements.slice(awaiting), cx);
     if (cx.resolver?.realmJobs?.() === true) cx.builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_JOBS_HELPER), [], null);
+    if (evaluation !== undefined) cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_OUTCOME), [evaluation], null);
     return [];
   }
   const tail = statements.at(-1);

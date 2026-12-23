@@ -43,6 +43,7 @@ import {
   moduleBindingDeclarations,
   sourceModuleExportsSymbol,
 } from "./module-bindings.js";
+import { suspendsAtAwait } from "../async/generator-selection.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { moduleDeclares } from "./module-declares.js";
 import type { ModuleExports } from "./module-export-resolution.js";
@@ -155,6 +156,7 @@ function entryExportsOnlyLocalBindings(checker: ts.TypeChecker, entry: ts.Source
 
 /**
  * A dispatched method can override the scalar result inferred from the library.
+ * (#8722) An `await` answers whatever a thenable passes to its resolving function.
  * Otherwise keep number, boolean and string parts in the resolver's typed kinds.
  * Existing any and unknown storage comes from #5289 and needs no new provenance.
  */
@@ -171,6 +173,7 @@ function holdsUntypedValue(checker: ts.TypeChecker, declaration: NamedVariableDe
     primitiveRealmMethodCall(init.expression, checker)
   )
     return true;
+  if (init && suspendsAtAwait(init)) return true;
   const excluded =
     ts.TypeFlags.NumberLike |
     ts.TypeFlags.BooleanLike |

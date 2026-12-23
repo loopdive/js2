@@ -5,3 +5,9 @@
  * promise and runs its body, a suspended generator frame, up to its first `await`.
  */
 export const IR_DYN_ASYNC_START = "__ir_dyn_async_start";
+
+/**
+ * (#8722) `IR_DYN_ASYNC_OUTCOME(promise)` ends a program whose entry module awaits, once no job is left: it throws the
+ * reason of a rejected evaluation promise, which no code of the program can observe any more.
+ */
+export const IR_DYN_ASYNC_OUTCOME = "__ir_dyn_async_outcome";

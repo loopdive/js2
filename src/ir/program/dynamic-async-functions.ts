@@ -8,7 +8,7 @@
  * coroutine that completes resolves the promise with its return value; one that throws rejects it.
  */
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
-import { AWAIT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
+import { AWAIT_FUNCTIONS, PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -17,7 +17,7 @@ import { callWith, createResolvingFunctions, promiseFunction, reactTo } from "./
 import { promiseResolve } from "./dynamic-promise-statics.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
 import { argumentOf, attempt, realmCall, vectorOf } from "./dynamic-realm-calls.js";
-import { carried, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 type AwaitClosure = "awaitFulfilled" | "awaitRejected";
@@ -102,6 +102,21 @@ export function asyncFunctionStart(b: ObjectStaticBuilders, instr: Call): IrInst
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...resume(b, instr, state, RESUME_MODE.next, absent),
     carried(promise, instr.result!),
+  ];
+}
+
+/** `IR_DYN_ASYNC_OUTCOME(promise)`: throw the reason of a rejected promise; nothing for one in another state. */
+export function asyncOutcome(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [promise] = instr.args as [IrValueId];
+  const [state, rejected, isRejected, reason] = Array.from({ length: 4 }, b.fresh);
+  return [
+    realmCall("js.object.promise-state", [promise], state),
+    numberConst(PROMISE_STATE.rejected, rejected),
+    { kind: "binary", op: "f64.eq", lhs: state, rhs: rejected, result: isRejected, resultType: BOOLEAN },
+    statementIf(isRejected, [
+      realmCall("js.object.promise-result", [promise], reason),
+      { kind: "throw", value: reason, result: null, resultType: null },
+    ]),
   ];
 }
 

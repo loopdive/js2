@@ -478,6 +478,13 @@ export interface AnalyzeOptions {
    * Only consumed by `analyzeMultiSource`.
    */
   requireIsOrdinary?: boolean;
+  /**
+   * Every source is a Module (§16.2), even one that imports and exports nothing: its top level is strict, its
+   * bindings are its own, and `await` is a keyword there, so `await /1/` awaits a regular expression.
+   *
+   * Only consumed by `analyzeMultiSource`.
+   */
+  moduleGoal?: boolean;
 }
 
 /**
@@ -1221,6 +1228,7 @@ export function analyzeMultiSource(
     noEmit: true,
     // Enable JSX parsing when any input file is .tsx/.jsx (#1531).
     ...(hasJsxFile ? { jsx: ts.JsxEmit.ReactJSX } : {}),
+    ...(analyzeOptions?.moduleGoal ? { moduleDetection: ts.ModuleDetectionKind.Force } : {}),
   };
   if (analyzeOptions?.allowJs) {
     compilerOptions.allowJs = true;
