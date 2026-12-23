@@ -94,6 +94,8 @@ export interface NativeInvocationDependencies {
   readonly vectorPlan: NativeVectorResourcePlan;
   readonly booleanBoxes?: NativeBooleanBoxReservations;
   readonly substrate?: NativeInvocationSubstrateReservations;
+  /** The realm holds built-in function objects, which a call may reach. */
+  readonly builtinMethods?: boolean;
 }
 export interface NativeInvocationReservations {
   readonly requirements: NativeInvocationRequirements;
@@ -247,13 +249,13 @@ export function reserveNativeInvocationResources(
   tx: PhysicalModuleReservations,
   requirements: NativeInvocationRequirements,
   dependencies: NativeInvocationDependencies,
-  builtinMethods = false,
 ): NativeInvocationReservations {
   if (tx.state !== "reserving") fail("reservation requires the owning ledger's reserving phase");
   authenticate(tx, requirements, dependencies);
   const layout = invocationLayout(dependencies.source);
   const key = (role: string) => `${requirements.key}:${role}`;
-  const abortsBuiltins = (builtinMethods || requirements.realmAccessors !== undefined) && holdsDispatcher(requirements);
+  const abortsBuiltins =
+    (dependencies.builtinMethods || requirements.realmAccessors !== undefined) && holdsDispatcher(requirements);
   const borrowedSubstrate = substrateSelection(dependencies);
   const substrateRequirements = Object.freeze({ key: requirements.key });
   const substratePlan = declareNativeInvocationSubstrateResources(
