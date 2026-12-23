@@ -143,9 +143,20 @@ export function runsAtStartup(plan: IrModuleInitPlan): boolean {
   return plan.executable && plan.invocation.kind !== "called";
 }
 
-/** GlobalDeclarationInstantiation can throw even when there are no initializers. */
-export function hasStartupWork(
-  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict">,
-): boolean {
-  return plan.evaluations.length > 0 || plan.liveSeeds.length > 0 || plan.restrictedGlobalConflict === true;
+/**
+ * GlobalDeclarationInstantiation can throw even when there are no initializers. A binding with a global of its own holds
+ * no value of the language before the init runs: without an initializer it is `undefined` once that is stored.
+ */
+export function hasStartupWork({
+  bindings,
+  evaluations,
+  liveSeeds,
+  restrictedGlobalConflict,
+}: Pick<IrModuleInitPlan, "bindings" | "evaluations" | "liveSeeds" | "restrictedGlobalConflict">): boolean {
+  return (
+    evaluations.length > 0 ||
+    liveSeeds.length > 0 ||
+    restrictedGlobalConflict === true ||
+    bindings.some(({ globalBindingId }) => globalBindingId !== null)
+  );
 }

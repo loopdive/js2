@@ -4815,7 +4815,6 @@ function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst:
     home.type.kind === "dynamic" &&
     ts.isVariableStatement(d.parent.parent) &&
     ts.isSourceFile(d.parent.parent.parent) &&
-    !ts.isExternalModule(d.getSourceFile()) &&
     d.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
     functionObjects.onPreparedDynamicLane(cx.resolver)
   ) {

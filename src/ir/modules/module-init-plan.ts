@@ -533,7 +533,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   collectLiveSeeds(input, liveSeeds);
   // A bare "let undefined;" throws even though it has no initializer to evaluate.
   const restrictedGlobalConflict = input.scriptEntry && restrictedGlobalLexicalName(sourceFile) ? true : undefined;
-  const executable = hasStartupWork({ liveSeeds, evaluations, restrictedGlobalConflict });
+  const executable = hasStartupWork({ bindings, liveSeeds, evaluations, restrictedGlobalConflict });
   const unitId = identityContext.moduleInitUnitIdBySourceFile.get(sourceFile) ?? null;
   if (executable && unitId === null) {
     gaps.push(
