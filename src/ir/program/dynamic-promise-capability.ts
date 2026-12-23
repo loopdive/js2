@@ -202,7 +202,8 @@ export function speciesConstructor(
   const ctor = b.fresh();
   const read = getNamedOf(b, receiver, "constructor", ctor);
   const intrinsic: Arm = (r) => b.realmIntrinsic(defaultId, r);
-  const fromSpecies = readSpecies(b, instr, ctor, intrinsic, (species) => (r) => [carried(species, r)]);
+  const answeringProxies = { ...b, splitKinds: b.answeringProxies.splitKinds };
+  const fromSpecies = readSpecies(answeringProxies, instr, ctor, intrinsic, (species) => (r) => [carried(species, r)]);
   const absent = b.holds(instr, ctor, ["undefined"]);
   const object = holdsObject(b, instr, ctor);
   const defined: Arm = (r) => [
