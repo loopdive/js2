@@ -20,7 +20,6 @@ import {
   ASYNC_GENERATOR_PROTOTYPE_ID,
   ASYNC_ITERATOR_PROTOTYPE_ID,
 } from "../../runtime/contracts/native-realm-catalog.js";
-import { COLLECTION_BRAND } from "../../shared/contracts/keyed-collections.js";
 import {
   ARRAY_ITERATOR_NEXT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
@@ -276,13 +275,7 @@ function iterationByMethod(
             DEFAULT_ITERATORS.get(`%${name}.prototype%`)!,
             method,
             brands
-              ? branded(
-                  b,
-                  object,
-                  COLLECTION_BRAND[name],
-                  created(name, COLLECTION_DEFAULT_ITERATION[name]),
-                  fromMethod,
-                )
+              ? branded(b, object, REALM_BRAND[name], created(name, COLLECTION_DEFAULT_ITERATION[name]), fromMethod)
               : fromMethod,
           ),
       )

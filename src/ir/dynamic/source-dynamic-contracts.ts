@@ -172,15 +172,17 @@ const mixesKinds = (type: ts.Type): boolean =>
   );
 
 /**
- * A value an unannotated body returns that the checker's `result` cannot vouch for: the checker says `any` or
- * (#8668) values of several kinds, the body can also run off its end, which returns `undefined`, or (#7354 H) a
- * returned value may be the dynamic value whatever the checker infers for it. (#7667) A JSDoc `@returns` is not
- * parsed on this lane, so the result is typed from the body.
+ * A value an unannotated body returns that the checker's `result` cannot vouch for: the checker says `any`,
+ * (#8668) values of several kinds, or `never` of a function that only returns its own calls (`function f(n) { if (n > 2)
+ * throw n; return f(n + 1); }`), the body can also run off its end, which returns `undefined`, or (#7354 H) a returned
+ * value may be the dynamic value whatever the checker infers for it. (#7667) A JSDoc `@returns` is not parsed on this
+ * lane, so the result is typed from the body.
  */
 function uncheckedResult(checker: ts.TypeChecker, body: ts.Block, result: ts.Type, carries: Carries): boolean {
   return (
     irFunctionBodyReturnsValue(body) &&
     (result === checker.getAnyType() ||
+      result === checker.getNeverType() ||
       mixesKinds(result) ||
       !functionBodyAlwaysTerminates(body) ||
       someReturnedValue(body, carries))
@@ -590,7 +592,6 @@ export function programDynamicContracts(
         checker,
         startupSources,
         sourceFiles,
-        input.inventoryOptions?.resolvedDependencies,
         moduleExports,
         (fn) =>
           identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
@@ -703,7 +704,7 @@ export function programDynamicContracts(
     startupSources,
     globals,
     nativeDynamicLane(policy),
-    input.inventoryOptions?.resolvedDependencies,
+    moduleExports,
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,

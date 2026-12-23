@@ -8,6 +8,7 @@
  * RangeError's and SyntaxError's siblings), and a realm constructor's call without `new` ({@link requiresNew}), and
  * (#8071) the catch of what a call throws ({@link attempt}).
  */
+import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
   MATH_ID,
@@ -478,6 +479,10 @@ function realmErrorThen(
 export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
   realmError(b, REALM_TYPE_ERROR, message);
 
+/** A RangeError with `message` ({@link realmError}). */
+export const rangeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
+  realmError(b, REALM_RANGE_ERROR, message);
+
 /** {@link typeError}, then `answer`. */
 export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
   realmErrorThen(b, REALM_TYPE_ERROR, message, answer);
@@ -573,6 +578,14 @@ export function accessFunctionArguments(
     b.branch(owns, (r) => abort("a function's own arguments object", r), ordinary, result, resultType),
   ];
 }
+
+/** (#8634) Whether (a boolean) the ordinary object `value` has the realm brand `brand`, into `result`. */
+export const hasBrand = (
+  b: Pick<ChainBuilders, "selectorCall">,
+  value: IrValueId,
+  brand: RealmBrand,
+  result: IrValueId,
+): IrInstr[] => b.selectorCall("js.object.has-brand", [value], brand, result);
 
 type StringObjectBuilders = Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">;
 

@@ -145,6 +145,7 @@
         "src/ir/analysis/promise-plan-abi.ts",
         "src/ir/analysis/generator-plan-abi.ts",
         "src/ir/analysis/lattice.ts",
+        "src/ir/analysis/least-fixpoint.ts",
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
         "src/ir/analysis/escape.ts",
@@ -3469,6 +3470,16 @@
     },
     {
       "path": "src/ir/core/async-plan.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/frame-forms.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/frame-held-values.ts",
       "state": "clean",
       "layer": "ir-core"
     },
@@ -12839,6 +12850,11 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/analysis/least-fixpoint.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/lattice.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -13108,6 +13124,14 @@
       "destination": "ir-core",
       "owner": "8137",
       "nextBoundary": "The protected regions (try/catch/finally handlers and completion records) of a suspending body's state graph (#8137): pure IR over the plan contract; moves with suspending-state-graph.ts."
+    },
+    {
+      "path": "src/ir/async/suspending-write-order.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8714",
+      "nextBoundary": "The order in which a buffer of a suspending body writes slots and uses values: pure IR; moves with suspending-state-graph.ts."
     },
     {
       "path": "src/ir/async/generator-closures.ts",
@@ -20384,6 +20408,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/realm-brands.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/realm-species.ts",
       "state": "clean",
       "layer": "foundation"
@@ -20567,6 +20596,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-proxy-tag.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-iterators.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20588,6 +20622,16 @@
     },
     {
       "path": "src/ir/program/dynamic-iterator-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-collection-entries.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-set-algebra.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20729,6 +20773,16 @@
       "path": "src/wasm/physical/numeric-signatures.ts",
       "state": "clean",
       "layer": "wasm-physical"
+    },
+    {
+      "path": "src/shared/contracts/atomics-methods.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/ir/program/dynamic-atomics.ts",
+      "state": "clean",
+      "layer": "ir-program"
     }
   ]
 }
