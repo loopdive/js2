@@ -6,7 +6,7 @@ import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import {
-  SUBCLASS_MADE,
+  OTHER_PROTOTYPE,
   methodAbort,
   ownProtocol,
   unlessRegExpHeir,
@@ -106,7 +106,7 @@ function regExpSplit(
     b,
     instr,
     separator,
-    unsupported(SUBCLASS_MADE),
+    unsupported(OTHER_PROTOTYPE),
     protocol((_, s) => [realmCall("js.object.regexp-split", [subject, separator, count], s)]),
   );
   // (#8150) %RegExp.prototype% splits on its empty pattern while no write has changed it.
