@@ -32,6 +32,7 @@ import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
  * is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
+import { numberPredicate } from "./dynamic-number-predicates.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
@@ -64,8 +65,8 @@ import {
   isView,
   jsonParse,
   mathFixed,
-  objectToLocaleString,
   mathExtrema,
+  mathSumPrecise,
   ownProperty,
   prototypeOf,
   type BuiltinCall,
@@ -76,7 +77,10 @@ import {
   builtinMethodChain,
   conversionMethods,
   functionMethodTest,
-  identityTest,
+  identityRung,
+  localeStringRungs,
+  numberMethodRung,
+  type Algorithm,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { bigintOf } from "./dynamic-bigint.js";
@@ -85,6 +89,7 @@ import { consoleWrite } from "./dynamic-console.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
+import { MATH_SUM_PRECISE } from "../../shared/contracts/math-methods.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { proxyInvoke } from "./dynamic-proxy-invocation.js";
@@ -117,7 +122,6 @@ import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arrayShift, arrayUnshift } from "./dynamic-array-shift.js";
 import { arraySort } from "./dynamic-array-sort.js";
-import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
 
 /**
@@ -138,14 +142,13 @@ export interface BuiltinRung {
   readonly key?: string;
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max`,
- * (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the console's output methods and (#7979) the
- * native Reflect functions. A method without one has no rung: a call of it is the run-time abort.
+ * (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the console's output
+ * methods and (#7979) the native Reflect functions. A method without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
-  ...(["pow", "log", "atan2"] as const).map((name): [string, Algorithm] => [
+  ...(["pow", "log", "atan2", "trunc"] as const).map((name): [string, Algorithm] => [
     realmMethodId("Math", name),
     (b, call, r) => mathFixed(b, call, name, r),
   ]),
@@ -153,6 +156,7 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
     realmMethodId("Math", name),
     (b, call, r) => mathExtrema(b, call, name, r),
   ]),
+  [realmMethodId("Math", MATH_SUM_PRECISE), mathSumPrecise],
   [realmMethodId("JSON", "parse"), jsonParse],
   ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
   ...Object.entries(REFLECT_ALGORITHMS).map(([name, algorithm]): [string, Algorithm] => [
@@ -160,17 +164,6 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
     algorithm,
   ]),
 ]);
-
-/** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
-const identityRung = (
-  id: string | readonly string[],
-  algorithm: Algorithm,
-  named: Pick<BuiltinRung, "name" | "thisless" | "realmCalls" | "key">,
-): BuiltinRung => ({
-  ...named,
-  ids: typeof id === "string" ? [id] : id,
-  test: (b, call) => identityTest(b, call.instr, id, call.callee, (r) => algorithm(b, call, r)),
-});
 
 /**
  * Whether a value of the program may be `rung`'s built-in: the source reads its name as a value
@@ -267,6 +260,14 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           { name },
         ),
       ),
+    ...(holdsFamily(program, "wrapper")
+      ? BUILTIN_RUNG_NAMES.numberPredicates.map((name) =>
+          identityRung(realmMethodId("Number", name), (b, call, r) => numberPredicate(b, call, name, r), {
+            name,
+            thisless: true,
+          }),
+        )
+      : []),
     ...(objects.wrappers.has("String")
       ? BUILTIN_RUNG_NAMES.string.map((name) =>
           identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), { name }),
@@ -364,21 +365,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...(objects.wrappers.has("Number")
-      ? BUILTIN_RUNG_NAMES.number
-          .filter((name) => objects.prototypeMethodNames.has(name))
-          .map((name) =>
-            identityRung(wrapperMethodId("Number", name), (b, call, r) => numberDecimalFormat(b, call, name, r), {
-              name,
-            }),
-          )
+      ? BUILTIN_RUNG_NAMES.number.filter((name) => objects.prototypeMethodNames.has(name)).map(numberMethodRung)
       : []),
-    ...(holdsFamily(program, "object")
-      ? [
-          identityRung(objectPrototypeMethodId(BUILTIN_RUNG_NAMES.localeString), objectToLocaleString, {
-            name: BUILTIN_RUNG_NAMES.localeString,
-          }),
-        ]
-      : []),
+    ...localeStringRungs(program),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
         ({ ids, key, test }): BuiltinRung => ({

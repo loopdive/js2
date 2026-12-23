@@ -3,7 +3,7 @@ id: 8523
 title: "Prepared path: a call of a built-in with a constant key is written out at its site, and a key known at run time aborts"
 status: done
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 completed: 2026-12-22
 priority: high
 horizon: s
@@ -76,6 +76,7 @@ Each pinned an abort or a refusal. The first is right since this change; the oth
 | `tests/issue-7557-function-call.test.ts` | an own-property query of Function.prototype through `call` | `true`, and `false` for an absent key and for a function's own `call` |
 | `tests/issue-7580-object-statics.test.ts` | `Object.freeze(Object)` | frozen, as in node; the abort stays pinned with Array.prototype |
 | `tests/issue-7580-object-statics.test.ts` | `sort` of a frozen array | the TypeError, and the array is unchanged |
+| `tests/issue-7580-object-statics.test.ts` | ToString and `+` of `Object.create` held as a value, two rows (outdated since #8631) | the NativeFunction text |
 | `tests/issue-7692-computed-key-absent.test.ts` | a read of `map` off an array after a write to Object.prototype | the method, because the source spells `map`; the abort stays pinned with a key built at run time |
 | `tests/issue-7354-m-refusals.test.ts` | `Object.assign(o, {})` | no refusal at compile time: the abort where the call runs |
 
@@ -155,3 +156,23 @@ var out = String(has(Object.prototype, "stack")) + e.message; // node and #8455:
 - Left as they are: `whereUnheld` and `unheldSymbolKeyTests` both add a key test to an owner test, but the first asks a
   function only for the owner, and the second compares in line. One helper for both would change the code of every program
   with symbol keys.
+
+## Merge with main, 2026-12-23
+
+#8547 (PR 8610) changed the same guard: in a program that lists own keys, only a key the object does not store aborts. For a
+string key this change asks the realm that already (`js.object.unheld`), so the rule of #8547 stays only for the well-known
+symbols (`unlessStored`).
+
+Checked on main ad139a145c with #8455, with and without this change, against Node 22.23.5: 216 programs that ask Object.hasOwn,
+Object.getOwnPropertyDescriptor or a call through a value for an own key of the root, Function.prototype and the prototypes of
+Array, String, Date and Symbol, with and without `Reflect.ownKeys` in the program. 138 answer as node on both sides, 57 aborted
+before and answer as node now, 21 abort on both sides. No answer is wrong.
+
+Among the 57 are the root's `__proto__` and the Annex B methods (`__defineGetter__`). Since #8547 the realm stores them wherever
+a program names them or uses a computed key; main still aborts, because a fixed list says the root may lack them, and this change
+asks the realm. A call of the `__proto__` getter or setter still aborts. The row for `__proto__` in this issue's
+test file and three rows of `tests/issue-7574-object-value.test.ts` pinned these aborts; they compare with node now.
+
+**A definition in a loop.** `for (const prop of props) Object.defineProperty(Object.prototype, prop, …)` ends in the same abort on
+main and answers as node here (2026-12-23, 5ee24f66ed against main 6fa09e99ad). The six test262 files
+`Temporal/**/string-shorthand-no-object-prototype-pollution.js` start with it.

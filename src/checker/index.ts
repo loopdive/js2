@@ -13,6 +13,7 @@ import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
+import { bindRequireResultsAsVariables } from "./ordinary-require.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 
@@ -471,6 +472,12 @@ export interface AnalyzeOptions {
    * Only consumed by `analyzeMultiSource`.
    */
   jsDocIsComment?: boolean;
+  /**
+   * (#8573) No CommonJS loader exists: a variable bound to `require("…")` is a variable, not an import alias.
+   *
+   * Only consumed by `analyzeMultiSource`.
+   */
+  requireIsOrdinary?: boolean;
 }
 
 /**
@@ -1223,6 +1230,8 @@ export function analyzeMultiSource(
   const program = ts.createProgram(rootNames, compilerOptions, compilerHost);
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();
+  if (analyzeOptions?.requireIsOrdinary)
+    for (const name of rootNames) bindRequireResultsAsVariables(program.getSourceFile(name)!);
   const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
     ? ([] as ts.Diagnostic[])
     : getUserSemanticDiagnostics(program);

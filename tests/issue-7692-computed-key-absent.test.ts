@@ -139,8 +139,8 @@ describe("#7692 — a run-time key naming a member the realm left out aborts", (
     // The realm left out Array.prototype's `map`, which answers before Object.prototype's property of that name.
     [
       "a read past a left-out member to a property the chain holds further on",
-      `function put(o, k) { o[k] = 77; } function read(o, k) { return o[k]; } ${runTimeKey("k", "map")}
-put(Object.prototype, k); var out = typeof read([], k);`,
+      `function put(o, k) { o[k] = 77; } function read(o, k) { return o[k]; }
+${runTimeKey("k", "map")} put(Object.prototype, k); var out = typeof read([], k);`,
     ],
     ["a __proto__ read (an accessor)", `var d = {}; ${runTimeKey("k", "__proto__")} var out = typeof d[k];`],
     // On the built-in object itself the write would replace the left-out member, keeping its attributes, and the
@@ -199,7 +199,8 @@ function realm(ids: readonly string[], restrictedFunctionAccessors: boolean): Na
     catalog: NATIVE_REALM_CATALOG,
     intrinsics,
     restrictedFunctionAccessors,
-    objectUses: [{ feature: "js.object.unheld" }],
+    features: ["js.object.unheld"],
+    intrinsicSelectors: [],
   } as unknown as NativeRealmDescription;
 }
 

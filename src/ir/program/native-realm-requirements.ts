@@ -58,6 +58,8 @@ import {
   ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   type RaisedErrorName,
   SINGLY_HELD_PROTOTYPE_METHODS,
+  COMPLETE_ROW_VALUES,
+  completeRow,
   modelledRow,
   realmMethodId,
   type NativeRealmIntrinsic,
@@ -82,7 +84,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
-import { OWN_KEY_LIST_CONTRACTS } from "../runtime/contracts/manifest.js";
+import { OWN_KEY_LIST_CONTRACTS, WHOLE_KEY_LIST_CONTRACTS } from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
 import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
@@ -103,9 +105,10 @@ export interface NativeRealmDescription {
   readonly key: string;
   readonly catalog: typeof NATIVE_REALM_CATALOG;
   readonly sourceUnits: readonly IrUnitId[];
-  readonly sourceSignatureIds: readonly string[];
-  readonly sourceAllocationOccurrences: readonly number[];
-  readonly objectUses: NativeObjectAccessRequirements["uses"];
+  /** (#8670) The object operations the realm provides, once each, in the order of their first use. */
+  readonly features: readonly Use["feature"][];
+  /** (#8670) The selectors `js.object.intrinsic` is called with, once each. */
+  readonly intrinsicSelectors: readonly number[];
   /**
    * The values the realm holds beyond its bootstrap pair, in `NATIVE_VALUE_INTRINSICS` order: (#7354 P1) the
    * Object.prototype methods where the program reads one ([[Get]] of its name, or the method itself), none otherwise,
@@ -119,6 +122,8 @@ export interface NativeRealmDescription {
    * them: no Prepared program obtains %Function.prototype% itself.
    */
   readonly restrictedFunctionAccessors: boolean;
+  /** (#8547) The held rows the realm holds with every own property (`completeRow`), where a query lists their keys. */
+  readonly completeRows?: readonly string[];
   readonly scriptProperties?: readonly string[];
   /**
    * (#7372 slice 3, #7363) The global object's keys no realm property answers: a key only a sloppy write creates, or
@@ -127,11 +132,6 @@ export interface NativeRealmDescription {
   readonly createdProperties?: readonly string[];
   /** (#8045) Where a for-in can walk the held global object: its keys beyond those stored on it. */
   readonly globalEnumeration?: GlobalObjectEnumeration;
-  readonly numberUses: readonly {
-    readonly occurrence: number;
-    readonly semanticOccurrence: number;
-    readonly ownerUnitId: IrUnitId;
-  }[];
   readonly unavailable: readonly { readonly id: string; readonly role: string }[];
   readonly completionScope: "native-realm-bootstrap";
 }
@@ -155,29 +155,29 @@ type NumberCall = Extract<
   { kind: "call" }
 >;
 interface NumberCallRow {
-  readonly occurrence: number;
   readonly call: NumberCall;
   readonly declaration: NonNullable<ReturnType<typeof irNumberConversionCallableDeclaration>>;
 }
-function numberUses(access: NativeObjectAccessRequirements): NativeRealmDescription["numberUses"] {
+/** Whether the program calls a Number conversion, each checked against its declaration and across the projection. */
+function convertsNumbers(access: NativeObjectAccessRequirements): boolean {
   const { demands } = access;
   // One pass groups the Number conversion calls by owner and view, so the derivation is linear in the occurrences
   // rather than owners × occurrences.
   const calls = new Map<string, NumberCallRow[]>();
   const callKey = (unitId: IrUnitId, view: string) => JSON.stringify([unitId, view]);
-  demands.occurrences.forEach((row, occurrence) => {
+  demands.occurrences.forEach((row) => {
     const call = row.instruction;
     if (call.kind !== "call") return;
     const declaration = irNumberConversionCallableDeclaration(call.target);
     if (!declaration) return;
     const region = demands.buffers[row.bufferIndex]!;
     const key = callKey(region.ownerUnitId, region.view);
-    const entry = { occurrence, call, declaration };
+    const entry = { call, declaration };
     const rows = calls.get(key);
     if (rows) rows.push(entry);
     else calls.set(key, [entry]);
   });
-  return demands.owners.flatMap((owner) => {
+  for (const owner of demands.owners) {
     const rows = (view: "program" | "projection") => {
       const found = calls.get(callKey(owner.unitId, view)) ?? [];
       if (!found.length) return found;
@@ -191,20 +191,23 @@ function numberUses(access: NativeObjectAccessRequirements): NativeRealmDescript
     const semantic = rows("program"),
       projected = rows("projection");
     if (semantic.length !== projected.length) fail("Number semantic/projection population differs");
-    return projected.map((row, index) => {
+    projected.forEach((row, index) => {
       const original = semantic[index]!;
       same(row.call.target.binding, original.call.target.binding, "Number binding differs across projection");
       same(row.call.site, original.call.site, "Number source site differs across projection");
-      return { occurrence: row.occurrence, semanticOccurrence: original.occurrence, ownerUnitId: owner.unitId };
     });
-  });
+  }
+  return calls.size > 0;
 }
 type Use = NativeObjectAccessRequirements["uses"][number];
+/** The selector of `use`, if it is a call of `js.object.intrinsic`. */
+const selectorOf = ({ feature, selector }: Use): number | undefined =>
+  feature === "js.object.intrinsic" ? selector : undefined;
 /** (#7354 G1) The catalog id `js.object.intrinsic` answers for `use`, if `use` is a call of it. */
-const intrinsicOf = (use: Use): string | undefined =>
-  use.feature === "js.object.intrinsic" && use.selector !== undefined
-    ? NATIVE_INTRINSIC_SELECTORS[use.selector]
-    : undefined;
+const intrinsicOf = (use: Use): string | undefined => {
+  const selector = selectorOf(use);
+  return selector === undefined ? undefined : NATIVE_INTRINSIC_SELECTORS[selector];
+};
 /**
  * (#7354 P1, #7557) The prototype methods held by name (`NATIVE_PROTOTYPE_METHODS`) in the groups a realm holds
  * together, by name and catalog id: a prototype's all, or (#7560) each alone (`SINGLY_HELD_PROTOTYPE_METHODS`).
@@ -234,9 +237,9 @@ const RAISING_FEATURES: Readonly<Record<RaisedErrorName, ReadonlySet<string>>> =
  * The errors the program raises beyond TypeError, in `NATIVE_ERROR_TAGS` order: only these does the realm reserve a
  * constructor for and, where the Error family is held, pin.
  */
-export const raisedErrors = (uses: readonly Use[]): readonly RaisedErrorName[] =>
+export const raisedErrors = (features: readonly Use["feature"][]): readonly RaisedErrorName[] =>
   (Object.keys(RAISING_FEATURES) as RaisedErrorName[]).filter((name) =>
-    uses.some((use) => RAISING_FEATURES[name].has(use.feature)),
+    features.some((feature) => RAISING_FEATURES[name].has(feature)),
   );
 /** (#7489) The keys of %Function.prototype%'s restricted accessors, and the uses whose key can name one. */
 const RESTRICTED_FUNCTION_KEYS: readonly (string | undefined)[] = ["caller", "arguments", undefined];
@@ -342,11 +345,7 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
   always: [],
 };
 /** (#8332) The contracts that walk every own key of an object, a non-enumerable method's too. */
-const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([
-  "js.object.own-names",
-  "js.object.own-keys",
-  "js.object.set-integrity",
-]);
+const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([...WHOLE_KEY_LIST_CONTRACTS, "js.object.set-integrity"]);
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
@@ -408,7 +407,9 @@ const pinnedMembers =
         // (#8150) The constructor's own members its keys name stay reachable either way.
         const statics = methods(ctor, "named");
         if (!addressesPrototype && !queriesPrototype) return statics;
-        if (!readsPrototype) return [prototype, ...statics];
+        // A held wrapper prototype needs its implicit conversion methods
+        // even when a descriptor write, rather than a read, exposes it.
+        if (!readsPrototype) return [prototype, ...statics, ...methods(prototype, "named", always)];
       }
       return [
         ctor,
@@ -474,7 +475,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     // (#8353) `isError` is a member the program reaches by reading it, or by a key that names it (a descriptor query).
     pinned: (uses) => [
       ...(uses.some((u) => u.constantKey === ERROR_IS_ERROR) ? [ERROR_IS_ERROR_ID] : []),
-      ...raisedErrors(uses).map((name) => `%${name}%`),
+      ...raisedErrors(uses.map(({ feature }) => feature)).map((name) => `%${name}%`),
       ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%SyntaxError%"] : []),
       ...uses.flatMap(({ feature, selector }) => {
         const name =
@@ -738,6 +739,35 @@ function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>):
     (fromConstructor || read.has(symbol)) && held.has(owner) ? [value] : [],
   );
 }
+/**
+ * (#8547) The rows of `held` that a query of all own keys can reach, each of which the realm then holds complete
+ * (`completeRow`): of a built-in the source names, that row; of any other value (`Reflect.ownKeys(x)`), every held row
+ * and those its properties lead to. Adds the values of their properties to `held`. `Object.getOwnPropertyNames(x)` of
+ * an unnamed value reaches none: the kernel aborts it on a built-in, as test262's own helpers call it everywhere.
+ */
+function reachCompleteRows(uses: readonly Use[], held: Set<string>): readonly string[] {
+  const queries = uses.filter(({ feature }) => feature === "js.object.own-keys" || feature === "js.object.own-names");
+  const named = new Set(
+    queries.flatMap(({ receiverIntrinsicSelector: selector }) =>
+      selector === undefined ? [] : [NATIVE_INTRINSIC_SELECTORS[selector]!],
+    ),
+  );
+  const reachesAny = queries.some(
+    (use) =>
+      use.feature === "js.object.own-keys" &&
+      use.receiverIntrinsicSelector === undefined &&
+      use.creationOccurrence === undefined,
+  );
+  const complete: string[] = [];
+  // A Set's iteration visits the values added during it.
+  for (const id of held) {
+    const row = reachesAny || named.has(id) ? completeRow(id) : undefined;
+    if (row === undefined) continue;
+    complete.push(id);
+    for (const value of row.properties.flatMap(propertyFunctions)) held.add(value);
+  }
+  return complete;
+}
 /** A property whose value is an intrinsic outside `ids` is no property the realm seeds (`Array.prototype.map`). */
 const holdsValue =
   (ids: ReadonlySet<string>) =>
@@ -751,14 +781,15 @@ const holdsValue =
  */
 export function heldCatalogRows(description: NativeRealmDescription): readonly NativeRealmIntrinsic[] {
   const values = heldValueIds(description);
-  const mathOwnProperties = usesSelector(description.objectUses, MATH_OWN_PROPERTIES_SELECTOR);
-  const mutableObject = usesSelector(description.objectUses, MUTABLE_OBJECT_SELECTOR);
+  const mathOwnProperties = description.intrinsicSelectors.includes(MATH_OWN_PROPERTIES_SELECTOR);
+  const mutableObject = description.intrinsicSelectors.includes(MUTABLE_OBJECT_SELECTOR);
   return heldRows(description).map((row) => {
     const properties = row.properties.filter(holdsValue(values));
     if (row.id === "%Object%" && mutableObject) {
       const { fixed: _fixed, identityOnly, ...ordinary } = row;
       return { ...ordinary, ...(properties.length === row.properties.length ? {} : { identityOnly }), properties };
     }
+    if (description.completeRows?.includes(row.id)) return row;
     if (row.id === MATH_ID && (!mathOwnProperties || properties.length !== row.properties.length)) {
       const { initialStringKeys, ...identity } = row;
       return {
@@ -774,12 +805,13 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
   });
 }
 const usesSelector = (uses: readonly Use[], selector: number): boolean =>
-  uses.some((use) => use.feature === "js.object.intrinsic" && use.selector === selector);
-/** The catalog rows the realm `description` holds, each as far as a realm models it. */
+  uses.some((use) => selectorOf(use) === selector);
+/** The catalog rows the realm `description` holds, each as far as a realm models it, or (#8547) complete. */
 const heldRows = (description: NativeRealmDescription): readonly NativeRealmIntrinsic[] =>
-  description.catalog.intrinsics.flatMap((row) =>
-    row.heldWith === undefined || description.intrinsics.includes(row.heldWith) ? [modelledRow(row)] : [],
-  );
+  description.catalog.intrinsics.flatMap((row) => {
+    if (row.heldWith !== undefined && !description.intrinsics.includes(row.heldWith)) return [];
+    return [description.completeRows?.includes(row.id) ? completeRow(row.id)! : modelledRow(row)];
+  });
 /**
  * (#7692) The ids of the catalog rows whose value the realm `description` holds: a held row's, but a callable's of every
  * realm only where the realm holds it (`intrinsics`, the bootstrap pair). The one answer to whether the realm holds a
@@ -807,7 +839,7 @@ export const refersWithin = (ids: ReadonlySet<string>, property: NativeRealmProp
  * read-only data property's.
  */
 export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | undefined {
-  if (!description.objectUses.some((use) => use.feature === "js.object.unheld")) return undefined;
+  if (!description.features.includes("js.object.unheld")) return undefined;
   const values = heldValueIds(description);
   const blocksWrite = (property: NativeRealmProperty): boolean => property.kind === "accessor" || !property.writable;
   const objects = heldRows(description).flatMap(({ id, identityOnly, properties, callable, heldWith }) => {
@@ -873,13 +905,14 @@ function calculate(
   const selectedSource =
     !!source &&
     !!(source.signatures.length || source.shapes.length || source.units.length || source.allocations.length);
-  const numbers = numberUses(access);
+  const numbers = convertsNumbers(access);
   const families = heldFamilies(access.uses, program);
   const held = new Set([
     ...families,
     ...heldPrototypeMethods(access.uses),
     ...heldSymbolKeyedValues(access.uses, families),
   ]);
+  const completeRows = reachCompleteRows(access.uses, held);
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
     bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
   );
@@ -908,7 +941,7 @@ function calculate(
   if (
     !selectedSource &&
     !access.uses.length &&
-    !numbers.length &&
+    !numbers &&
     !scriptProperties.length &&
     !createdProperties.length &&
     !ownsGenerator(program)
@@ -918,15 +951,17 @@ function calculate(
     key: "native-realm",
     catalog: NATIVE_REALM_CATALOG,
     sourceUnits: source?.units.map((row) => row.unitId) ?? [],
-    sourceSignatureIds: source?.signatures.map((row) => row.id) ?? [],
-    sourceAllocationOccurrences: source?.allocations.map((row) => row.occurrence) ?? [],
-    objectUses: access.uses,
-    intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id)),
-    restrictedFunctionAccessors: access.uses.some(readsRestrictedFunctionKey),
+    features: [...new Set(access.uses.map(({ feature }) => feature))],
+    intrinsicSelectors: [...new Set(access.uses.flatMap((use) => selectorOf(use) ?? []))],
+    intrinsics: [...NATIVE_VALUE_INTRINSICS, ...COMPLETE_ROW_VALUES].filter(
+      (id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id),
+    ),
+    ...(completeRows.length ? { completeRows } : {}),
+    restrictedFunctionAccessors:
+      access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
     ...(scriptProperties.length ? { scriptProperties } : {}),
     ...(createdProperties.length ? { createdProperties } : {}),
     ...(globalEnumeration ? { globalEnumeration } : {}),
-    numberUses: numbers,
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>
         row.callable?.implementation === "unavailable" ? [{ id: row.id, role: row.callable.algorithm }] : [],

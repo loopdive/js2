@@ -75,6 +75,12 @@ describe("#8523 a key known only at run time", () => {
   typeof get(Object.prototype, key("fo", "o")), String(Object.hasOwn(Object.prototype, key("is", "PrototypeOf")))].join();`,
     ],
     [
+      "Object.prototype's `__proto__` and an Annex B method, which its realm stores (#8547)",
+      `var d = get(Object.prototype, key("__pro", "to__"));
+var out = [typeof d.get, d.get.name, typeof d.set, d.set.length, d.enumerable, d.configurable, "value" in d,
+  String(Object.hasOwn(Object.prototype, key("__define", "Getter__")))].join();`,
+    ],
+    [
       "a key no function has, Function.prototype's constructor and its accessors",
       `var out = [typeof get(Function.prototype, key("fo", "o")), typeof get(Function.prototype, key("con", "structor")),
   typeof get(Function.prototype, key("cal", "ler")), String(Object.hasOwn(Function.prototype, key("fo", "o")))].join();`,
@@ -90,6 +96,16 @@ var out = [get(o, "x").value, typeof get(o, "y"), typeof get(s, "foo"), typeof g
       `var calls = 0, name = { toString: function () { calls++; return "added"; } };
 define(Object.prototype, name, { value: 5, configurable: true });
 var out = String(({}).added) + calls;`,
+    ],
+    [
+      "an accessor defined on Object.prototype under the key of a loop, read through an object and deleted",
+      `const props = ["roundingIncrement", "roundingMode"];
+var out = "";
+for (const prop of props)
+  Object.defineProperty(Object.prototype, prop, { get() { out += "read " + prop + ";"; return 1; }, configurable: true });
+var read = { a: 1 }.roundingMode;
+for (const prop of props) delete Object.prototype[prop];
+out += read + typeof {}.roundingMode;`,
     ],
     [
       "a definition on a String object under a key that is no index of it",
@@ -114,7 +130,6 @@ out += String(Object.hasOwn(Function.prototype, "stack")) + get(Function.prototy
   ])("%s", (_name, body) => agreesWithNode(PRELUDE + body, true, runnerOptions(), freshRealmOut), SLOW);
 
   it.each([
-    ["Object.prototype's `__proto__`", 'var out = typeof get(Object.prototype, key("__pro", "to__"));', ROOT_OWN],
     [
       "a Function.prototype method the source does not spell",
       'var out = typeof get(Function.prototype, key("ca", "ll"));',
