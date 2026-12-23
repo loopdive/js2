@@ -74,8 +74,8 @@ Quality criterion: the choice between slot, copy and cell is made in one functio
 - A number that becomes a string (`let k = 1; k = "a"`): refused with and without a closure.
 - An async function whose frame would hold a cell stays a named refusal. A generator's frame holds one since main
   0077f74c1a.
-- Refused with and without this change, so nothing here shows that they would be right: `??=`, `||=` and `&&=`,
-  BigInt values, classes declared in functions.
+- Refused with and without this change, so nothing here shows that they would be right: BigInt values, classes
+  declared in functions. `??=`, `||=` and `&&=` write a shared local since main's #8468.
 - An Annex B function in a block of a `catch` whose parameter has its name and is shared: refused by name.
 
 ## Result
