@@ -88,6 +88,30 @@ describe("#6491 r3 — `await`/`arguments` in a class static block (§15.7.1)", 
     // the static block.
     expect(rejects("class C { static { (function * await (await) {}); } }")).toBe(false);
   });
+
+  // (#8760) §15.3 ConciseBody and FunctionBody are parsed without [Await]; ArrowParameters keep the block's. node
+  // answers each row the same.
+  it.each([
+    ["static { (() => ({ await })); }", false],
+    ["static { (() => { var await; await: ; }); }", false],
+    ["static { ((x = () => await) => 0); }", false],
+    ["static { (function () { (() => await); }); }", false],
+    ["static { (() => { ((x = await) => 0); }); }", false],
+    ["static { (() => { class D { static { (() => await); } } }); }", false],
+    ["static { ((x = await) => { await; }); }", true],
+    ["static { (() => { class D { static { await; } } }); }", true],
+    ["static { (() => arguments); }", true],
+    ["static { await: ; }", true],
+  ])("reads `await` in an arrow of a static block by its [Await] parameter: %s", (element, rejected) => {
+    expect(rejects(`class C { ${element} }`)).toBe(rejected);
+  });
+
+  // (#8760) A static block has the class's home object (§15.7.11 step 4).
+  it("allows a `super` property in a static block, and none in a function of it", () => {
+    expect(rejects("class C { static { super.x; (() => super.x); } }")).toBe(false);
+    expect(rejects("class C { static { (function () { super.x; }); } }")).toBe(true);
+    expect(rejects("class C { static { super(); } }")).toBe(true);
+  });
 });
 
 describe("#6491 r3 — a generator expression may not be named `yield` (§15.5.1)", () => {

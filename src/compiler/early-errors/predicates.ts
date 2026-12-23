@@ -566,12 +566,9 @@ export function isInsideMethod(node: ts.Node): boolean {
     ) {
       return true;
     }
-    // Class property declarations (field initializers) inherit super context
+    // A field initializer and a static block have the class's home object,
     // e.g. class C extends B { func = () => { super.prop; } }
-    if (ts.isPropertyDeclaration(current) && ts.isClassDeclaration(current.parent)) {
-      return true;
-    }
-    if (ts.isPropertyDeclaration(current) && ts.isClassExpression(current.parent)) {
+    if (ts.isPropertyDeclaration(current) || ts.isClassStaticBlockDeclaration(current)) {
       return true;
     }
     // Arrow functions inherit super property context — don't stop

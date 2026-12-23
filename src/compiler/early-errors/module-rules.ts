@@ -248,17 +248,18 @@ export function checkScriptGoalModuleItems(ctx: EarlyErrorContext): void {
  *   static { (class { [arguments]() {} }); } — a computed key, evaluated in the
  *                                             static block's own scope
  *
- * The walk descends through ARROW functions — `Contains` is transparent for
- * them, which is exactly what the second row depends on — and stops at ordinary
- * functions, methods and accessors, which introduce their own `arguments` and
- * their own [Await] parameterisation. A function's own NAME is stepped past
+ * The walk descends through ARROW functions, whose parameters are read as the
+ * block's code (the second row). An arrow's body is parsed without [Await]
+ * (§15.3 ConciseBody), so `await` is a name there, while `arguments` stays an
+ * error (ContainsArguments). It stops at ordinary functions, methods and
+ * accessors, which introduce their own `arguments` and their own [Await]
+ * parameterisation. A function's own NAME is stepped past
  * rather than skipped: `function await() {}` declares `await` IN the static
  * block, which is the first row.
  */
 export function checkClassStaticBlockReservedNames(ctx: EarlyErrorContext): void {
-  const RESERVED = new Set(["await", "arguments"]);
-  const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && RESERVED.has(node.text)) {
+  const visit = (node: ts.Node, awaitIsName: boolean): void => {
+    if (ts.isIdentifier(node) && (node.text === "arguments" || (node.text === "await" && !awaitIsName))) {
       const parent = node.parent;
       // A property/member NAME is not a reference (`o.arguments`, `{arguments: 1}`).
       const isMemberName =
@@ -276,7 +277,7 @@ export function checkClassStaticBlockReservedNames(ctx: EarlyErrorContext): void
       // A DECLARATION's BindingIdentifier is declared in the enclosing scope —
       // the static block — so `static { function await() {} }` is an error even
       // though the body is not inspected.
-      if (node.name) visit(node.name);
+      if (node.name) visit(node.name, awaitIsName);
       return;
     }
     if (
@@ -292,14 +293,15 @@ export function checkClassStaticBlockReservedNames(ctx: EarlyErrorContext): void
       // `expressions/generators/static-init-await-binding.js`, whose whole
       // point is that `static { (function * await (await) {}); }` is LEGAL.
       // A computed method key is still inspected below via its own node.
-      if (node.name && ts.isComputedPropertyName(node.name)) visit(node.name);
+      if (node.name && ts.isComputedPropertyName(node.name)) visit(node.name, awaitIsName);
       return;
     }
-    forEachChild(node, visit);
+    const awaitIsNameInBody = !ts.isClassStaticBlockDeclaration(node) && awaitIsName;
+    forEachChild(node, (child) => visit(child, awaitIsNameInBody || (ts.isArrowFunction(node) && child === node.body)));
   };
   const walk = (node: ts.Node): void => {
     if (ts.isClassStaticBlockDeclaration(node)) {
-      forEachChild(node.body, visit);
+      visit(node.body, false);
       return;
     }
     forEachChild(node, walk);
