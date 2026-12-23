@@ -12,7 +12,7 @@ import {
 } from "./calendar-fields.js";
 import { requireISOCalendar, toConstructorCalendar } from "./calendar-id.js";
 import { constructors, createTemporalDate, createTemporalMonthDay } from "./create.js";
-import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
+import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import { type ISODate, compareISODate, isValidISODate, isoDateWithinLimits } from "./iso-calendar.js";
 import { createMonthCode, temporalMonthDayToString } from "./iso-format.js";
 import { parseTemporalMonthDayString } from "./iso-parse.js";
@@ -23,9 +23,7 @@ import { type PartialDateType, toPartialDate } from "./to-partial-date.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalMonthDay]]). */
 function requirePlainMonthDay(value: object): PlainDateSlots {
-  const slots = getSlots(plainMonthDaySlots, value);
-  if (slots === undefined) throw typeError("receiver is not a Temporal.PlainMonthDay");
-  return slots;
+  return requireSlots(plainMonthDaySlots, value, "PlainMonthDay");
 }
 
 /** The date of the receiver of a getter, whose calendar must have arithmetic. */
