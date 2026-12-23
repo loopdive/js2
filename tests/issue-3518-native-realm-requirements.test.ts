@@ -75,6 +75,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.freeze%",
       "%Object.getOwnPropertyDescriptor%",
       "%Object.getOwnPropertyNames%",
+      "%Object.getOwnPropertySymbols%",
       "%Object.getPrototypeOf%",
       "%Object.hasOwn%",
       "%Object.is%",
@@ -222,6 +223,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMinutes%",
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
+      // (#8297) ToDateString's method, which ToPrimitive of a Date calls
+      "%Date.prototype.toString%",
       "%Date.prototype.getYear%",
       "%Date.prototype.setYear%",
       "%Math.max%",

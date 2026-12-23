@@ -69,16 +69,12 @@ var out = parts.join(",");`,
 );
 
 it(
-  "a call of Date.parse and Date called as a function stay the realm's named aborts",
+  "a call of Date.parse stays an abort",
   async () => {
     // Its call is not modelled, so it traps. Since #8150 pins %Date%'s statics as values, the trap is in the
-    // method-call dispatcher rather than at %Date%'s identity row; either way it never answers.
+    // method-call dispatcher rather than at %Date%'s identity row; either way it never answers. (#8297) Date called
+    // as a function answers its string (`issue-8297-prepared-date-strings.test.ts`).
     await abortsAtRunTime("var t = (function () { return Date.parse('2000'); })();", runnerOptions());
-    await abortsAtRunTime(
-      "var s = Date();",
-      runnerOptions(),
-      "Date called as a function needs Date.prototype.toString",
-    );
   },
   SLOW,
 );

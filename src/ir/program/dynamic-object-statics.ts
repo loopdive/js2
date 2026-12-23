@@ -35,6 +35,7 @@ import {
   type Arm,
   type ChainBuilders,
   type Conversion,
+  type conversionBuilders,
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
@@ -79,6 +80,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   /** The ToString half of ToPropertyKey: an object whose primitive is a Symbol is the run-time abort. */
   readonly keyTextOf: Conversion;
   readonly toNumber: Conversion;
+  /** (#8297) ToPrimitive under a hint (`conversionBuilders`' `primitiveOf`): its steps and the primitive carrier. */
+  readonly primitiveOf: ReturnType<typeof conversionBuilders>["primitiveOf"];
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;

@@ -1,0 +1,547 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#2164, #8297) The Date string parser, `(s: externref) -> f64`: the time value of a native string, NaN where it is
+ * not recognised. The legacy `__date_parse` and the realm's `js.object.date-parse` build this one body.
+ *
+ * Two grammars fill the same field locals, and one tail validates and composes them:
+ *   - the Date Time String Format (§21.4.1.32): `YYYY[-MM[-DD]]` (or a ±YYYYYY expanded year), then optionally
+ *     `THH:mm[:ss[.sss]]` and `Z` or `±HH:mm`;
+ *   - a string that starts with a letter: the RFC 2822 / toString / toDateString forms the formatters write
+ *     (`date-format-body.ts`): an optional weekday, `DD Mon YYYY` or `Mon DD YYYY`, an optional `HH:mm[:ss]`, an
+ *     optional `GMT` / `UTC` / `±HHMM` zone, any trailing text (a `(Coordinated Universal Time)` suffix).
+ * Without a host there is no timezone database, so local time is UTC (offset 0).
+ */
+import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import { DATE_MONTH_ABBR } from "../../../shared/contracts/date-components.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
+import { flattenStringParam } from "./string-flatten-bodies.js";
+import type { NativeStringLayout } from "./string-layouts.js";
+
+const C_PLUS = 43;
+const C_MINUS = 45;
+const C_DOT = 46;
+const C_COLON = 58;
+const C_T = 84; // 'T'
+const C_t = 116; // 't' (lenient; spec is 'T' but some impls accept ' ' / 't')
+const C_Z = 90; // 'Z'
+const C_ZERO = 48;
+const C_NINE = 57;
+const C_SPACE = 32;
+const C_COMMA = 44;
+
+type ParseLayout = Pick<NativeStringLayout, "anyStrTypeIdx" | "nativeStrTypeIdx" | "nativeStrDataTypeIdx">;
+
+// Param 0 is the string; the locals follow (`parseLocals`).
+const L_FLAT = 1;
+const L_DATA = 2;
+const L_LEN = 3;
+const L_I = 4;
+const L_C = 5;
+const L_SIGN = 6;
+const L_YEAR = 7;
+const L_MONTH = 8;
+const L_DAY = 9;
+const L_HOUR = 10;
+const L_MIN = 11;
+const L_SEC = 12;
+const L_MS = 13;
+const L_TZSIGN = 14;
+const L_TZH = 15;
+const L_TZM = 16;
+const L_FAIL = 17;
+const L_ACC = 18;
+const L_DAYS = 19;
+// The lowercased letters of a month name.
+const L_M0 = 20;
+const L_M1 = 21;
+const L_M2 = 22;
+
+const getI = (l: number): Instr => ({ op: "local.get", index: l });
+const setI = (l: number): Instr => ({ op: "local.set", index: l });
+const i32c = (v: number): Instr => ({ op: "i32.const", value: v });
+const i64c = (v: bigint): Instr => ({ op: "i64.const", value: v });
+const fail = (): Instr[] => [i32c(1), setI(L_FAIL)];
+const advance = (n: number): Instr[] => [getI(L_I), i32c(n), { op: "i32.add" }, setI(L_I)];
+// `if (!fail) { … }`: a failure short-circuits the remaining stages and leaves the accumulators well-defined.
+const guarded = (inner: Instr[]): Instr[] => [
+  getI(L_FAIL),
+  { op: "i32.eqz" },
+  { op: "if", blockType: { kind: "empty" }, then: inner },
+];
+// Whether `c` is in [lo, hi], an i32 bool.
+const cInRange = (lo: number, hi: number): Instr[] => [
+  getI(L_C),
+  i32c(lo),
+  { op: "i32.ge_s" },
+  getI(L_C),
+  i32c(hi),
+  { op: "i32.le_s" },
+  { op: "i32.and" },
+];
+const cIsAlpha = (): Instr[] => [...cInRange(65, 90), ...cInRange(97, 122), { op: "i32.or" }];
+// acc-style `target = target*10 + (c - '0')`.
+const accumulate = (target: number): Instr[] => [
+  getI(target),
+  i64c(10n),
+  { op: "i64.mul" },
+  getI(L_C),
+  i32c(C_ZERO),
+  { op: "i32.sub" },
+  { op: "i64.extend_i32_s" },
+  { op: "i64.add" },
+  setI(target),
+];
+
+/** The scanner's reads of the string's code units (`data`, an i16 array). */
+function scanner(dataTypeIdx: number) {
+  // c = data[i]  (no bounds check; callers guard i<len first)
+  const loadC = (): Instr[] => [getI(L_DATA), getI(L_I), { op: "array.get_u", typeIdx: dataTypeIdx }, setI(L_C)];
+  // c = data[i+k]  (no advance; callers guard the bound)
+  const loadAt = (k: number): Instr[] => [
+    getI(L_DATA),
+    getI(L_I),
+    i32c(k),
+    { op: "i32.add" },
+    { op: "array.get_u", typeIdx: dataTypeIdx },
+    setI(L_C),
+  ];
+  // `then` where another code unit follows (i<len), with it in `c`.
+  const ifMore = (then: Instr[], else_?: Instr[], type?: "i32"): Instr[] => [
+    getI(L_I),
+    getI(L_LEN),
+    { op: "i32.lt_s" },
+    {
+      op: "if",
+      blockType: type ? { kind: "val", type: { kind: type } } : { kind: "empty" },
+      then: [...loadC(), ...then],
+      ...(else_ ? { else: else_ } : {}),
+    },
+  ];
+  // Leaves an i32 bool: (i<len) && data[i]==code.
+  const peekIs = (code: number): Instr[] => ifMore([getI(L_C), i32c(code), { op: "i32.eq" }], [i32c(0)], "i32");
+  // Leaves an i32 bool: (i<len) && isAlpha(data[i]).
+  const peekLetter = (): Instr[] => ifMore(cIsAlpha(), [i32c(0)], "i32");
+  // `then` where the next code unit is a digit (not consumed).
+  const ifDigitNext = (then: Instr[]): Instr[] =>
+    ifMore([...cInRange(C_ZERO, C_NINE), { op: "if", blockType: { kind: "empty" }, then }]);
+  // If the next code unit is `code`: consume it, then `then`.
+  const ifNext = (code: number, then: Instr[] = []): Instr[] => [
+    ...peekIs(code),
+    { op: "if", blockType: { kind: "empty" }, then: [...advance(1), ...then] },
+  ];
+  // Leaves an i32 bool: (i<len) && data[i] is '+' or '-'.
+  const peekSign = (): Instr[] => [...peekIs(C_PLUS), ...peekIs(C_MINUS), { op: "i32.or" }];
+  // Consume a run of the code units `peek` accepts: the back-edge (depth 1) leaves the `if` for the loop.
+  const skipWhile = (peek: () => Instr[]): Instr => ({
+    op: "loop",
+    blockType: { kind: "empty" },
+    body: [...peek(), { op: "if", blockType: { kind: "empty" }, then: [...advance(1), { op: "br", depth: 1 }] }],
+  });
+  /** Exactly `n` decimal digits at `i` into `dest` (an i64), advancing `i`; fewer set `fail`. */
+  const readDigits = (n: number, dest: number): Instr[] => [
+    i64c(0n),
+    setI(L_ACC),
+    ...Array.from({ length: n }, (): Instr[] => [
+      getI(L_I),
+      getI(L_LEN),
+      { op: "i32.ge_s" },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: fail(),
+        else: [
+          ...loadC(),
+          // if c < '0' || c > '9' -> fail; else acc = acc*10 + (c-'0'); i++
+          getI(L_C),
+          i32c(C_ZERO),
+          { op: "i32.lt_s" },
+          getI(L_C),
+          i32c(C_NINE),
+          { op: "i32.gt_s" },
+          { op: "i32.or" },
+          { op: "if", blockType: { kind: "empty" }, then: fail(), else: [...accumulate(L_ACC), ...advance(1)] },
+        ],
+      },
+    ]).flat(),
+    getI(L_ACC),
+    setI(dest),
+  ];
+  // if (i<len && data[i]==code) i++; else fail.
+  const expectChar = (code: number): Instr[] =>
+    ifMore(
+      [
+        getI(L_C),
+        i32c(code),
+        { op: "i32.eq" },
+        { op: "if", blockType: { kind: "empty" }, then: advance(1), else: fail() },
+      ],
+      fail(),
+    );
+  return { loadAt, peekIs, peekSign, peekLetter, ifDigitNext, ifNext, skipWhile, readDigits, expectChar };
+}
+type Scanner = ReturnType<typeof scanner>;
+
+/** The flattened string's code units, the scan's bounds and the fields' defaults (month and day 1, UTC). */
+function prelude(layout: ParseLayout, flatten: FuncHandle): Instr[] {
+  const field = (index: number): Instr[] => [
+    getI(L_FLAT),
+    { op: "struct.get", typeIdx: layout.nativeStrTypeIdx, fieldIdx: index },
+  ];
+  const defaults: [number, bigint][] = [
+    [L_SIGN, 1n],
+    [L_MONTH, 1n],
+    [L_DAY, 1n],
+    [L_HOUR, 0n],
+    [L_MIN, 0n],
+    [L_SEC, 0n],
+    [L_MS, 0n],
+    // 0 = no explicit time zone (UTC)
+    [L_TZSIGN, 0n],
+    [L_TZH, 0n],
+    [L_TZM, 0n],
+  ];
+  return [
+    ...neutralToGc(flattenStringParam(layout.anyStrTypeIdx, flatten)),
+    setI(L_FLAT),
+    ...field(2),
+    setI(L_DATA),
+    ...field(1),
+    setI(L_I), // i = off
+    ...field(0),
+    getI(L_I),
+    { op: "i32.add" },
+    setI(L_LEN), // len = off + len
+    ...defaults.flatMap(([local, value]) => [i64c(value), setI(local)]),
+    i32c(0),
+    setI(L_FAIL),
+  ];
+}
+
+/** `tzSign` from the sign at `i`, consumed, then the zone's hours. */
+const zoneHours = (s: Scanner): Instr[] => [
+  ...s.peekIs(C_MINUS),
+  { op: "if", blockType: { kind: "val", type: { kind: "i64" } }, then: [i64c(-1n)], else: [i64c(1n)] },
+  setI(L_TZSIGN),
+  ...advance(1),
+  ...s.readDigits(2, L_TZH),
+];
+
+/** The Date Time String Format's fields (§21.4.1.32). */
+function isoFields(s: Scanner): Instr[] {
+  // An expanded year's six digits, times its sign.
+  const expandedYear = (): Instr[] => [
+    ...s.readDigits(6, L_YEAR),
+    getI(L_YEAR),
+    getI(L_SIGN),
+    { op: "i64.mul" },
+    setI(L_YEAR),
+  ];
+  return [
+    // Year: an optional sign and 6 digits (expanded), or 4 digits.
+    ...s.peekIs(C_PLUS),
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [...advance(1), ...expandedYear()],
+      else: [
+        ...s.peekIs(C_MINUS),
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          // -000000 is not a year (§21.4.1.32.1).
+          then: [
+            ...advance(1),
+            i64c(-1n),
+            setI(L_SIGN),
+            ...expandedYear(),
+            getI(L_YEAR),
+            { op: "i64.eqz" },
+            { op: "if", blockType: { kind: "empty" }, then: fail() },
+          ],
+          else: s.readDigits(4, L_YEAR),
+        },
+      ],
+    },
+    // -MM[-DD]
+    ...guarded(s.ifNext(C_MINUS, [...s.readDigits(2, L_MONTH), ...s.ifNext(C_MINUS, s.readDigits(2, L_DAY))])),
+    // THH:mm[:ss[.sss]] and a zone: Z | ±HH:mm
+    ...guarded([
+      ...s.peekIs(C_T),
+      ...s.peekIs(C_t),
+      { op: "i32.or" },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          ...advance(1),
+          ...s.readDigits(2, L_HOUR),
+          ...s.expectChar(C_COLON),
+          ...s.readDigits(2, L_MIN),
+          ...s.ifNext(C_COLON, [...s.readDigits(2, L_SEC), ...s.ifNext(C_DOT, s.readDigits(3, L_MS))]),
+          ...s.peekIs(C_Z),
+          {
+            op: "if",
+            blockType: { kind: "empty" },
+            then: advance(1),
+            else: [
+              ...s.peekSign(),
+              {
+                op: "if",
+                blockType: { kind: "empty" },
+                then: [...zoneHours(s), ...s.expectChar(C_COLON), ...s.readDigits(2, L_TZM)],
+              },
+            ],
+          },
+        ],
+      },
+    ]),
+  ];
+}
+/** The month named by the three letters at `i` (any case) into `month`, consumed; any other name sets `fail`. */
+function monthName(s: Scanner): Instr[] {
+  // c lowercased into `reg`: select(c+32, c, isUpper), branch-free.
+  const lowercase = (reg: number): Instr[] => [
+    getI(L_C),
+    i32c(32),
+    { op: "i32.add" },
+    getI(L_C),
+    ...cInRange(65, 90),
+    { op: "select" },
+    setI(reg),
+  ];
+  const named = (name: string, month: number, otherwise: Instr[]): Instr[] => [
+    ...[L_M0, L_M1, L_M2].flatMap((reg, index): Instr[] => [
+      getI(reg),
+      i32c(name.charCodeAt(index)),
+      { op: "i32.eq" },
+      ...(index > 0 ? [{ op: "i32.and" } satisfies Instr] : []),
+    ]),
+    { op: "if", blockType: { kind: "empty" }, then: [i64c(BigInt(month)), setI(L_MONTH)], else: otherwise },
+  ];
+  return guarded([
+    // i+3 <= len
+    getI(L_I),
+    i32c(3),
+    { op: "i32.add" },
+    getI(L_LEN),
+    { op: "i32.gt_s" },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: fail(),
+      else: [
+        ...[L_M0, L_M1, L_M2].flatMap((reg, k) => [...s.loadAt(k), ...lowercase(reg)]),
+        ...DATE_MONTH_ABBR.reduceRight(
+          (otherwise: Instr[], name, index) => named(name.toLowerCase(), index + 1, otherwise),
+          fail(),
+        ),
+        ...guarded(advance(3)),
+      ],
+    },
+  ]);
+}
+
+/** The RFC 2822 / toString / toDateString forms' fields. */
+function rfcFields(s: Scanner): Instr[] {
+  // A 1- or 2-digit day of the month.
+  const day = (): Instr[] => [
+    ...s.readDigits(1, L_DAY),
+    ...guarded(s.ifDigitNext([...accumulate(L_DAY), ...advance(1)])),
+  ];
+  const skipSpaces = (): Instr => s.skipWhile(() => s.peekIs(C_SPACE));
+  return [
+    // An optional weekday: three letters followed by ',' (toUTCString) or by ' ' and a letter (toString); a leading
+    // month is followed by ' ' and a digit. The test reads the code units at i+3 and i+4: a string that ends before
+    // them holds no weekday.
+    ...guarded([
+      ...s.peekLetter(),
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          getI(L_I),
+          i32c(5),
+          { op: "i32.add" },
+          getI(L_LEN),
+          { op: "i32.le_s" },
+          {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "i32" } },
+            then: [
+              ...s.loadAt(3),
+              getI(L_C),
+              i32c(C_COMMA),
+              { op: "i32.eq" },
+              getI(L_C),
+              i32c(C_SPACE),
+              { op: "i32.eq" },
+              ...s.loadAt(4),
+              ...cIsAlpha(),
+              { op: "i32.and" },
+              { op: "i32.or" },
+            ],
+            else: [i32c(0)],
+          },
+          {
+            op: "if",
+            blockType: { kind: "empty" },
+            then: [...advance(3), ...guarded(s.ifNext(C_COMMA)), skipSpaces()],
+          },
+        ],
+      },
+    ]),
+    // `Mon DD YYYY` (letter first) or `DD Mon YYYY` (digit first).
+    ...guarded([
+      ...s.peekLetter(),
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [...monthName(s), skipSpaces(), ...day(), skipSpaces(), ...s.readDigits(4, L_YEAR)],
+        else: [...day(), skipSpaces(), ...monthName(s), skipSpaces(), ...s.readDigits(4, L_YEAR)],
+      },
+    ]),
+    // An optional HH:mm[:ss].
+    ...guarded([
+      skipSpaces(),
+      ...s.ifDigitNext([
+        ...s.readDigits(2, L_HOUR),
+        ...s.expectChar(C_COLON),
+        ...s.readDigits(2, L_MIN),
+        ...guarded(s.ifNext(C_COLON, s.readDigits(2, L_SEC))),
+      ]),
+    ]),
+    // An optional zone: letters (GMT / UTC / Z) skipped, then an optional ±HH[:]MM.
+    ...guarded([
+      skipSpaces(),
+      ...guarded([...s.peekLetter(), { op: "if", blockType: { kind: "empty" }, then: [s.skipWhile(s.peekLetter)] }]),
+      ...guarded([
+        ...s.peekSign(),
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [...zoneHours(s), ...guarded(s.ifNext(C_COLON)), ...s.readDigits(2, L_TZM)],
+        },
+      ]),
+    ]),
+    // Any trailing text: advance `i` to `len`.
+    ...guarded([getI(L_LEN), setI(L_I)]),
+  ];
+}
+
+/** The whole string consumed, and every field in range: else `fail`. */
+function validated(): Instr[] {
+  const outside = (l: number, lo: bigint, hi: bigint): Instr[] => [
+    getI(l),
+    i64c(lo),
+    { op: "i64.lt_s" },
+    getI(l),
+    i64c(hi),
+    { op: "i64.gt_s" },
+    { op: "i32.or" },
+    { op: "if", blockType: { kind: "empty" }, then: fail() },
+  ];
+  return [
+    ...guarded([getI(L_I), getI(L_LEN), { op: "i32.ne" }, { op: "if", blockType: { kind: "empty" }, then: fail() }]),
+    ...guarded([
+      ...outside(L_MONTH, 1n, 12n),
+      ...outside(L_DAY, 1n, 31n),
+      ...outside(L_HOUR, 0n, 24n),
+      // 24:00 is the end of a day only with no minutes, seconds or milliseconds (§21.4.1.32).
+      getI(L_HOUR),
+      i64c(24n),
+      { op: "i64.eq" },
+      getI(L_MIN),
+      getI(L_SEC),
+      { op: "i64.or" },
+      getI(L_MS),
+      { op: "i64.or" },
+      { op: "i64.eqz" },
+      { op: "i32.eqz" },
+      { op: "i32.and" },
+      { op: "if", blockType: { kind: "empty" }, then: fail() },
+      ...outside(L_MIN, 0n, 59n),
+      ...outside(L_SEC, 0n, 59n),
+      ...outside(L_TZH, 0n, 23n),
+      ...outside(L_TZM, 0n, 59n),
+    ]),
+  ];
+}
+
+/** NaN on a failure, else days*86400000 + h*3600000 + m*60000 + s*1000 + ms - tzSign*(tzH*3600000 + tzM*60000). */
+function composed(daysFromCivil: FuncHandle): Instr[] {
+  const scaled = (local: number, unit: bigint): Instr[] => [getI(local), i64c(unit), { op: "i64.mul" }];
+  return [
+    getI(L_FAIL),
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "f64" } },
+      then: [{ op: "f64.const", value: NaN }],
+      else: [
+        getI(L_YEAR),
+        getI(L_MONTH),
+        getI(L_DAY),
+        { op: "call", funcIdx: daysFromCivil },
+        setI(L_DAYS),
+        ...scaled(L_DAYS, 86400000n),
+        ...scaled(L_HOUR, 3600000n),
+        { op: "i64.add" },
+        ...scaled(L_MIN, 60000n),
+        { op: "i64.add" },
+        ...scaled(L_SEC, 1000n),
+        { op: "i64.add" },
+        getI(L_MS),
+        { op: "i64.add" },
+        getI(L_TZSIGN),
+        ...scaled(L_TZH, 3600000n),
+        ...scaled(L_TZM, 60000n),
+        { op: "i64.add" },
+        { op: "i64.mul" },
+        { op: "i64.sub" },
+        { op: "f64.convert_i64_s" },
+      ],
+    },
+  ];
+}
+
+/** The parser's locals, in `L_*` order. */
+function parseLocals(layout: ParseLayout): LocalDef[] {
+  const i32 = { kind: "i32" } as const;
+  const i64 = { kind: "i64" } as const;
+  return [
+    { name: "flat", type: { kind: "ref", typeIdx: layout.nativeStrTypeIdx } },
+    { name: "data", type: { kind: "ref", typeIdx: layout.nativeStrDataTypeIdx } },
+    { name: "len", type: i32 },
+    { name: "i", type: i32 },
+    { name: "c", type: i32 },
+    ...["sign", "year", "month", "day", "hour", "min", "sec", "ms", "tzSign", "tzH", "tzM"].map((name) => ({
+      name,
+      type: i64,
+    })),
+    { name: "fail", type: i32 },
+    { name: "acc", type: i64 },
+    { name: "days", type: i64 },
+    { name: "m0", type: i32 },
+    { name: "m1", type: i32 },
+    { name: "m2", type: i32 },
+  ];
+}
+
+/** The parser's locals and body. */
+export function buildDateParse(
+  layout: ParseLayout,
+  flatten: FuncHandle,
+  daysFromCivil: FuncHandle,
+): { locals: LocalDef[]; body: Instr[] } {
+  const s = scanner(layout.nativeStrDataTypeIdx);
+  return {
+    locals: parseLocals(layout),
+    body: [
+      ...prelude(layout, flatten),
+      // A string whose first code unit is a letter is the RFC 2822 / toString family; any other, the ISO format.
+      ...s.peekLetter(),
+      { op: "if", blockType: { kind: "empty" }, then: rfcFields(s), else: isoFields(s) },
+      ...validated(),
+      ...composed(daysFromCivil),
+    ],
+  };
+}
