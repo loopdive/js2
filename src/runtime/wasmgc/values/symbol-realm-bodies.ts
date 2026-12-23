@@ -6,6 +6,7 @@
  * them up from the last well-known id.
  */
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../contracts/well-known-symbols.js";
+import type { BuiltinFunctionPropertyOperands } from "./builtin-function-property-bodies.js";
 import type { FuncHandle, GlobalHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
@@ -121,4 +122,235 @@ export function buildSymbolDescriptionGetterDefinition(
       ...description.body,
     ],
   };
+}
+
+// The registry is a dense prefix of a growable array of Symbol carriers.
+// Each entry owns its original string key in [[Description]]. A fresh Symbol
+// with an equal description never appears in this table.
+interface Registry {
+  readonly symbol: TypeHandle;
+  readonly table: TypeHandle;
+  readonly global: GlobalHandle;
+}
+const TABLE = 1,
+  INDEX = 2,
+  ENTRY = 3,
+  GROWN = 4;
+const get = (index: number): Instr => ({ op: "local.get", index });
+const set = (index: number): Instr => ({ op: "local.set", index });
+const empty = { kind: "empty" } as const;
+
+function registryScan(d: Registry, matches: Instr[], result: Instr[]): Definition {
+  return {
+    locals: [
+      { name: "registry", type: { kind: "ref_null", typeIdx: d.table } },
+      { name: "index", type: { kind: "i32" } },
+      { name: "entry", type: { kind: "ref_null", typeIdx: d.symbol } },
+    ],
+    body: [
+      { op: "global.get", index: d.global },
+      set(TABLE),
+      {
+        op: "block",
+        blockType: empty,
+        body: [
+          get(TABLE),
+          { op: "ref.is_null" },
+          { op: "br_if", depth: 0 },
+          {
+            op: "loop",
+            blockType: empty,
+            body: [
+              get(INDEX),
+              get(TABLE),
+              { op: "array.len" },
+              { op: "i32.eq" },
+              { op: "br_if", depth: 1 },
+              get(TABLE),
+              get(INDEX),
+              { op: "array.get", typeIdx: d.table },
+              { op: "local.tee", index: ENTRY },
+              { op: "ref.is_null" },
+              { op: "br_if", depth: 1 },
+              ...matches,
+              { op: "if", blockType: empty, then: [...result, { op: "return" }] },
+              get(INDEX),
+              { op: "i32.const", value: 1 },
+              { op: "i32.add" },
+              set(INDEX),
+              { op: "br", depth: 0 },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function ensureRegistryCapacity(d: Registry): Instr[] {
+  return [
+    get(TABLE),
+    { op: "ref.is_null" },
+    {
+      op: "if",
+      blockType: empty,
+      then: [
+        { op: "i32.const", value: 8 },
+        { op: "array.new_default", typeIdx: d.table },
+        set(TABLE),
+        get(TABLE),
+        { op: "global.set", index: d.global },
+      ],
+      else: [
+        get(INDEX),
+        get(TABLE),
+        { op: "array.len" },
+        { op: "i32.eq" },
+        {
+          op: "if",
+          blockType: empty,
+          then: [
+            get(INDEX),
+            { op: "i32.const", value: 2 },
+            { op: "i32.mul" },
+            { op: "array.new_default", typeIdx: d.table },
+            set(GROWN),
+            get(GROWN),
+            { op: "i32.const", value: 0 },
+            get(TABLE),
+            { op: "i32.const", value: 0 },
+            get(INDEX),
+            { op: "array.copy", dstTypeIdx: d.table, srcTypeIdx: d.table },
+            get(GROWN),
+            set(TABLE),
+            get(TABLE),
+            { op: "global.set", index: d.global },
+          ],
+        },
+      ],
+    },
+  ];
+}
+
+/** Symbol.for. The caller finished ToString before entering the registry. */
+export function buildSymbolForDefinition(
+  d: Registry,
+  anyString: TypeHandle,
+  equals: FuncHandle,
+  create: FuncHandle,
+): Definition {
+  const scan = registryScan(
+    d,
+    [
+      get(ENTRY),
+      { op: "struct.get", typeIdx: d.symbol, fieldIdx: DESCRIPTION_FIELD },
+      { op: "ref.as_non_null" },
+      get(0),
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: anyString },
+      { op: "call", funcIdx: equals },
+    ],
+    [get(ENTRY), { op: "extern.convert_any" }],
+  );
+  return {
+    locals: [...scan.locals, { name: "grown", type: { kind: "ref_null", typeIdx: d.table } }],
+    body: [
+      ...scan.body,
+      ...ensureRegistryCapacity(d),
+      get(TABLE),
+      get(INDEX),
+      get(0),
+      { op: "call", funcIdx: create },
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: d.symbol },
+      { op: "local.tee", index: ENTRY },
+      { op: "array.set", typeIdx: d.table },
+      get(ENTRY),
+      { op: "extern.convert_any" },
+    ],
+  };
+}
+
+/** Symbol.keyFor. A missing registry key returns the native string absence sentinel. */
+export function buildSymbolKeyForDefinition(d: Registry): Definition {
+  const scan = registryScan(
+    d,
+    [
+      get(ENTRY),
+      { op: "struct.get", typeIdx: d.symbol, fieldIdx: ID_FIELD },
+      get(0),
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: d.symbol },
+      { op: "struct.get", typeIdx: d.symbol, fieldIdx: ID_FIELD },
+      { op: "i32.eq" },
+    ],
+    [get(ENTRY), { op: "struct.get", typeIdx: d.symbol, fieldIdx: DESCRIPTION_FIELD }, { op: "extern.convert_any" }],
+  );
+  return { locals: scan.locals, body: [...scan.body, { op: "ref.null.extern" }] };
+}
+
+/**
+ * `[] -> [i32]`: whether the storage of the identity-only object in local `owner`, which has missed the Symbol key in
+ * local `key`, holds every such key the object owns, so the miss is certain. A program-created Symbol is absent on every
+ * partial prototype, a well-known one only with a proof for that owner and key. (#8350) A constructor's Symbol keys are
+ * listed whole and seeded wherever the program can name them (`heldSymbolKeyedValues`), so it lacks every other.
+ */
+export function symbolStorageIsComplete(
+  d: Pick<
+    BuiltinFunctionPropertyOperands,
+    "propertySymbolType" | "partialObjectShapes" | "sameValue" | "objectTypeIdx"
+  >,
+  owner: number,
+  key: number,
+): Instr[] {
+  const get = (index: number): Instr => ({ op: "local.get", index });
+  const n = (value: number): Instr => ({ op: "i32.const", value });
+  const symbol = d.propertySymbolType;
+  const value: Instr[] = [get(key), { op: "any.convert_extern" }];
+  const symbolId = (): Instr[] => [
+    ...structuredClone(value),
+    { op: "ref.cast", typeIdx: symbol },
+    { op: "struct.get", typeIdx: symbol, fieldIdx: ID_FIELD },
+  ];
+  return [
+    ...value,
+    { op: "ref.test", typeIdx: symbol },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: [
+        ...symbolId(),
+        n(LAST_WELL_KNOWN_SYMBOL_ID),
+        { op: "i32.gt_u" },
+        n(0),
+        ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
+          get(owner),
+          { op: "global.get", index: singleton },
+          { op: "call", funcIdx: d.sameValue },
+          { op: "i32.or" },
+        ]),
+        { op: "i32.and" },
+        get(owner),
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: d.objectTypeIdx },
+        { op: "i32.eqz" },
+        { op: "i32.or" },
+        ...d.partialObjectShapes.flatMap(({ singleton, absentSymbolId }): Instr[] =>
+          absentSymbolId !== undefined
+            ? [
+                get(owner),
+                { op: "global.get", index: singleton },
+                { op: "call", funcIdx: d.sameValue },
+                ...symbolId(),
+                n(absentSymbolId),
+                { op: "i32.eq" },
+                { op: "i32.and" },
+                { op: "i32.or" },
+              ]
+            : [],
+        ),
+      ],
+      else: [n(0)],
+    },
+  ];
 }

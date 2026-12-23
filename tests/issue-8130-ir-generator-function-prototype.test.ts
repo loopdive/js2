@@ -3,9 +3,7 @@
 // #8130 — %GeneratorFunction.prototype% is a held realm object on the Prepared path: every generator function's
 // [[Prototype]], with its own `prototype` and @@toStringTag, linked to Function.prototype (a realm entry), so a walk
 // from a generator function or from %GeneratorFunction.prototype% reaches Function.prototype and Object.prototype.
-// (#8138) Its `constructor`, %GeneratorFunction%, is held only where the program reads `Function`
-// (`tests/issue-8138-ir-generator-function-constructor.test.ts`): elsewhere a read of it, and a walk that must list it,
-// end at the run-time abort.
+// (#8306) A generator also exposes its constructor through this chain without a global Function read.
 import { describe, it } from "vitest";
 
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -86,12 +84,14 @@ var out = [GFP, heir, deep, g].map(function (v) { return Object.prototype.toStri
   );
 
   it(
-    "in a program that names Symbol, tags it GeneratorFunction and ends an heir's tag at the run-time abort",
-    async () => {
-      const symbol = `${generators}var heir = Object.create(GFP), tag = typeof Symbol.toStringTag;\n`;
-      await agreesWithNode(`${symbol}var out = Object.prototype.toString.call(GFP);`, true, runnerOptions());
-      await abortsAtRunTime(`${symbol}var out = Object.prototype.toString.call(heir);`, runnerOptions());
-    },
+    "in a program that names Symbol, tags it and its heirs GeneratorFunction (#8376)",
+    () =>
+      agreesWithNode(
+        `${generators}var heir = Object.create(GFP), tag = typeof Symbol.toStringTag;
+var out = [GFP, heir].map(function (v) { return Object.prototype.toString.call(v); }).join();`,
+        true,
+        runnerOptions(),
+      ),
     SLOW,
   );
 
@@ -123,9 +123,9 @@ var out = [heir.hasOwnProperty("name"), heir.name === Function.prototype.name].j
     ["%GeneratorFunction.prototype%'s own constructor", "GFP.hasOwnProperty('constructor')"],
     ["a for-in over a generator function", "(function () { var k = []; for (var x in g) k.push(x); return k; })()"],
   ])(
-    "ends at the run-time abort for %s where the program does not read `Function`",
+    "matches Node for %s without a global Function read",
     async (_, read) => {
-      await abortsAtRunTime(`${generators}var out = String(${read});`, runnerOptions());
+      await agreesWithNode(`${generators}var out = String(${read});`, true, runnerOptions(), freshRealmOut);
     },
     SLOW,
   );

@@ -6,6 +6,10 @@ import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./help
 
 describe("global EvalDeclarationInstantiation", () => {
   it.each([
+    [
+      "throws SyntaxError on an enclosing Script lexical declaration",
+      "let f=14; try{eval('var f');throw 1}catch(e){if(!(e instanceof SyntaxError))throw 2;}",
+    ],
     ["creates an uninitialized eval var at the call", "eval('var f');f;"],
     ["assigns an ordinary var initializer", "eval('var f=37');if(f!==37)throw 1;"],
     ["joins constant source strings before parsing", "eval('var f=' + ('3' + '7'));if(f!==37)throw 1;"],
@@ -90,11 +94,6 @@ describe("global EvalDeclarationInstantiation", () => {
     [
       "a nonextensible global",
       "Object.preventExtensions(this);try{eval('var f');throw 1}catch(e){if(!(e instanceof TypeError))throw 2;}",
-      "unmodelled binding",
-    ],
-    [
-      "an enclosing lexical declaration",
-      "let f=14; try{eval('var f');throw 1}catch(e){if(!(e instanceof SyntaxError))throw 2;}",
       "unmodelled binding",
     ],
     [

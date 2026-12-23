@@ -30,7 +30,7 @@ export async function nativePromiseCaptureKernel(
     guard = pack.types.resolvingPair.typeIndex;
   const cap = {
     capTypeIdx: pack.types.settleCapture.typeIndex,
-    capMetaTypeIdx: metadataType,
+    capMetadataId: metadataType,
     capPromiseFieldIdx: 5,
     guardTypeIdx: guard,
   };

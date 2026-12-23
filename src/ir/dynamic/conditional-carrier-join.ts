@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7686) The carrier join of a conditional's two lowered arms on the Prepared dynamic lane: when their types differ
- * and one is the dynamic carrier, the join is the carrier, and every arm not already on it boxes into it inside its
- * own branch buffer, so only the selected arm runs its box (#1820).
+ * (#7686) The carrier join of the two lowered arms of a conditional, or (#8434) of `&&`, `||` and `??`, on the
+ * Prepared dynamic lane: every arm not already on the carrier boxes into it inside its own branch buffer, so only the
+ * selected arm runs its box (#1820).
  */
 import type { IrFunctionBuilder } from "../builder.js";
-import { irTypeEquals } from "../core/types.js";
+import { asVal, irTypeEquals } from "../core/types.js";
+import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
 import type { IrInstr, IrType, IrValueId } from "../nodes.js";
 
 /**
@@ -18,9 +19,16 @@ export interface ConditionalArm {
   readonly box: (value: IrValueId) => IrValueId | null;
 }
 
-/** Whether arms of these types join on the carrier. */
-export function joinsOnCarrier(whenTrue: IrType, whenFalse: IrType): boolean {
-  return !irTypeEquals(whenTrue, whenFalse) && (whenTrue.kind === "dynamic" || whenFalse.kind === "dynamic");
+/**
+ * Whether arms of these types join on the carrier, on the Prepared dynamic lane: where no single representation holds
+ * both, and (#8434) where one is a raw `externref`, an object the realm just made (`{ v: 1 }`), since a join of two such
+ * arms has no definition that says what it holds.
+ */
+export function joinsOnCarrier(resolver: LaneResolver, whenTrue: IrType, whenFalse: IrType): boolean {
+  if (!onPreparedDynamicLane(resolver)) return false;
+  const [a, b] = [asVal(whenTrue)?.kind, asVal(whenFalse)?.kind];
+  if (a === "externref" || b === "externref") return true;
+  return !irTypeEquals(whenTrue, whenFalse) && (a === undefined || a !== b);
 }
 
 /** `arm`'s value on the carrier, its box appended to its own buffer; null when a typed arm has no box. */

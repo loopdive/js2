@@ -409,16 +409,22 @@ const asEq = (local: number): Instr[] => [
 /** (#7844) The new.target protocol's globals: the record of [[Construct]]'s callee, and the realm's `undefined`. */
 export interface NewTargetState {
   readonly constructCallee: number;
+  readonly constructTarget: number;
   readonly undefinedGlobal: number;
 }
 
-/** (#7844) [[Construct]]'s half of the new.target protocol: record the callee (parameter 0) it dispatches to. */
+/** (#7844) [[Construct]]'s half of the new.target protocol: record the callee and its effective newTarget. */
 export function buildPublishConstructBody(state: NewTargetState): Instr[] {
-  return [...asEq(0), { op: "global.set", index: state.constructCallee }];
+  return [
+    ...asEq(1),
+    { op: "global.set", index: state.constructTarget },
+    ...asEq(0),
+    { op: "global.set", index: state.constructCallee },
+  ];
 }
 
 /**
- * (#7844) An observer's entry half: the function object it is (parameter 0) where the record is that very object, else
+ * (#7844) An observer's entry half: the saved newTarget where the callee matches parameter 0, else
  * `undefined`; the record is cleared either way, so no other entry and no later [[Call]] can read it. A record and a
  * function object compare by identity (`ref.eq`).
  */
@@ -432,9 +438,11 @@ export function buildTakeNewTargetBody(state: NewTargetState): Instr[] {
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
-      then: [{ op: "local.get", index: 0 }],
+      then: [{ op: "global.get", index: state.constructTarget }, { op: "extern.convert_any" }],
       else: [{ op: "global.get", index: state.undefinedGlobal }, { op: "extern.convert_any" }],
     },
+    { op: "ref.null.eq" },
+    { op: "global.set", index: state.constructTarget },
   ];
 }
 

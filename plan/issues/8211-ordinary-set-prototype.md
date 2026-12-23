@@ -38,3 +38,9 @@ Compare live inheritance, arrays, locked objects, cycles, proxy forwarding,
 trap side effects and invalid arguments against Node. Replay the 71 ES2015
 failures mentioning setPrototypeOf plus the remaining references across
 editions on the standalone IR path.
+
+## Merge with main (2026-12-23)
+
+Merged main 00ae084be9. `checkLockedPrototype` holds the invariant that the
+two prototype traps share. On that merge the 104 recorded files that name
+`setPrototypeOf` go from 10 to 46 passes on the standalone IR path, none lost.

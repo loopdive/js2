@@ -72,6 +72,7 @@ export function buildOrdinaryObjectGrowDefinition(d: RehashResources): {
   const object = 0,
     old = 1,
     mask = 2,
+    cursor = 3,
     oldLen = 4,
     entry = 5,
     table = 6,
@@ -115,7 +116,7 @@ export function buildOrdinaryObjectGrowDefinition(d: RehashResources): {
       { op: "i32.const", value: 1 },
       { op: "i32.sub" },
       set(mask),
-      ...scanLivePropertyEntries(d, relocate),
+      ...scanLivePropertyEntries(d, { map: old, cursor, capacity: oldLen, entry }, relocate),
       // Publish only the complete table. Lookups revalidate the hinted slot against its current live key.
       get(object),
       get(table),

@@ -2,7 +2,7 @@
 /**
  * (#7934) The Symbol family on the dynamic-value legalization: `Symbol(description)` (§20.4.1.1), the well-known
  * symbols read off the realm's `Symbol`, thisSymbolValue's two methods and `description` (§20.4.3), and the guard of
- * an operation whose protocol property (`@@toPrimitive`, `@@hasInstance`, `@@toStringTag`) the realm does not honour.
+ * an operation whose protocol property (`@@hasInstance`, `@@toStringTag`) the realm does not honour.
  * A Symbol's carrier is the realm's
  * (`native-symbol-carrier.ts`): a well-known one is interned by its id, any other is made once with a fresh id, so
  * strict equality and a property key compare them by identity.
@@ -14,8 +14,10 @@ import {
   type WellKnownSymbolName,
 } from "../../runtime/contracts/well-known-symbols.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import {
+  callbackCall,
   realmCall,
   realmConstructorOf,
   typeErrorAnswer,
@@ -23,6 +25,7 @@ import {
   type RealmConstruction,
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import {
   holdsFamily,
@@ -38,7 +41,7 @@ import {
   ITERATOR_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
-import { BOOLEAN, CARRIER, STRING, carried, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
@@ -138,7 +141,7 @@ export function unheldSymbolKeyOwners(
         ...(holdsFamily(program, "symbol") ? [FAMILY_PRIMITIVES.symbol.prototype] : []),
       ],
     ],
-    ...(["match", "matchAll", "replace", "search", "split"] as const).map((name) => [name, regexp] as const),
+    ...(["match", "matchAll", "replace", "search"] as const).map((name) => [name, regexp] as const),
   ]);
 }
 
@@ -171,6 +174,48 @@ export function symbolOf(
         return [...b.stringOf(instr, value, text), carried(text, held), create(held, r)];
       },
     },
+    result,
+    CARRIER,
+  );
+}
+
+/**
+ * (#8205) Symbol.for. ToString runs once before the registry lookup, even when it re-enters Symbol.for.
+ * The absent argument converts to "undefined", whereas Symbol() creates a symbol without a description.
+ */
+export function symbolFor(b: RealmConstructionBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const [text, key] = [b.fresh(), b.fresh()];
+  return [
+    ...(args[0] === undefined ? [b.text("undefined", text)] : b.stringOf(instr, args[0], text)),
+    carried(text, key),
+    realmCall("js.object.symbol-for", [key], result),
+  ];
+}
+
+/** (#8205) Symbol.keyFor checks the primitive brand without conversion, including on a Proxy. */
+export function symbolKeyFor(b: ChainBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const symbol = args[0];
+  const reject: Arm = (r) => typeErrorAnswer(b, instr, "Symbol.keyFor requires a symbol", r);
+  if (symbol === undefined) return reject(result);
+  return b.answeringProxies.splitKinds(
+    instr,
+    symbol,
+    isSymbolKind,
+    (r) => {
+      const [key, missing] = [b.fresh(), b.fresh()];
+      return [
+        realmCall("js.object.symbol-key-for", [symbol], key),
+        { kind: "unary", op: "ref.is_null", rand: key, result: missing, resultType: BOOLEAN },
+        b.branch(
+          missing,
+          (s) => [b.intrinsic(instr, "js.value.undefined", [], s)],
+          (s) => [carried(key, s)],
+          r,
+          CARRIER,
+        ),
+      ];
+    },
+    () => reject,
     result,
     CARRIER,
   );
@@ -298,7 +343,7 @@ export function symbolMethodAnswer(
           return [...symbolDescriptiveString(b, instr, receiver, text), carried(text, r)];
         };
   return (result) =>
-    b.kindChain(
+    b.answeringProxies.kindChain(
       instr,
       receiver,
       result,
@@ -312,26 +357,28 @@ export function symbolMethodAnswer(
 }
 
 /**
- * (#8108) The run-time abort unless Get(`ctor`, @@species) is `ctor` itself: a species constructor's getter answers it
- * where no program redefined the accessor, and the realm constructs no other species. For a realm constructor whose
- * construction the realm answers without reading its @@species (ArraySpeciesCreate, TypedArraySpeciesCreate), in a
- * program that holds Symbols and so can redefine it.
+ * (#8441) Whether a constructor of the program may have a @@species: the program holds Symbols, so it can define one, or
+ * a class has a heritage, which may be a built-in whose getter it inherits, also one that arrives through a variable.
  */
-export function requireOwnSpecies(b: ChainBuilders, instr: IrInstr, ctor: IrValueId): IrInstr[] {
-  const [key, species, same] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    ...wellKnownSymbol(b, "species", key),
-    realmCall("js.object.get", [ctor, key, ctor], species),
-    b.intrinsic(instr, "js.value.strict_eq", [species, ctor], same),
-    statementIf(same, [], b.abort(instr, "a redefined @@species of a realm constructor", b.fresh())),
-  ];
-}
+export const readsSpecies = (b: Pick<ObjectStaticBuilders, "admitted" | "program">): boolean =>
+  b.admitted.includes("symbol") || b.program.objects.derivedClasses === true;
+
+/** Get(`ctor`, @@species): `absent` where it is `undefined` or `null`, else `present` of it. */
+export const readSpecies =
+  (b: ChainBuilders, instr: IrInstr, ctor: IrValueId, absent: Arm, present: (species: IrValueId) => Arm): Arm =>
+  (r) => {
+    const [key, species, none] = [b.fresh(), b.fresh(), b.fresh()];
+    return [
+      ...wellKnownSymbol(b, "species", key),
+      ...readSymbolProperty(b, instr, ctor, key, ["undefined", "null"], species, none),
+      b.branch(none, absent, present(species), r, CARRIER),
+    ];
+  };
 
 /**
  * `ordinary`, unless Get(`object`, `@@name`) is neither `undefined` nor `null`: then the run-time abort, since the
- * realm honours no protocol property of a program's object (it calls no `@@toPrimitive` or `@@hasInstance` method and
- * reads no `@@toStringTag`). The Get is the operation's own first step, so a getter runs where the specification
- * runs it.
+ * realm does not honour this protocol property of a program's object (it calls no `@@hasInstance` method and constructs
+ * by no `@@species`). The Get is the operation's own first step, so a getter runs where the specification runs it.
  */
 export function unlessSymbolProtocol(
   b: ChainBuilders,
@@ -354,5 +401,50 @@ export function unlessSymbolProtocol(
       result,
       resultType,
     ),
+  ];
+}
+
+/** §7.1.1 GetMethod followed by Call. Only a nullish method permits ordinary conversion. */
+export function exoticToPrimitive(
+  b: ChainBuilders,
+  program: LegalizationProgram,
+  instr: IrInstr,
+  object: IrValueId,
+  hint: string,
+  primitives: readonly CarrierKind[],
+  ordinary: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
+  const convert: Arm = (r) => {
+    const callable = b.fresh();
+    const invoke: Arm = (dest) => {
+      const text = b.fresh(),
+        arg = b.fresh(),
+        answer = b.fresh(),
+        primitive = b.fresh();
+      return [
+        b.text(hint, text),
+        carried(text, arg),
+        ...callbackCall({ abort: b.abort, program }, instr, "@@toPrimitive", method, object, [arg], answer),
+        ...b.anyKind(instr, primitives, answer, primitive),
+        b.branch(
+          primitive,
+          (v) => [carried(answer, v)],
+          (v) => typeErrorAnswer(b, instr, "Cannot convert object to primitive value", v),
+          dest,
+          CARRIER,
+        ),
+      ];
+    };
+    return [
+      b.intrinsic(instr, "js.value.is_function", [method], callable),
+      b.branch(callable, invoke, (v) => typeErrorAnswer(b, instr, "@@toPrimitive is not callable", v), r, CARRIER),
+    ];
+  };
+  return [
+    ...wellKnownSymbol(b, "toPrimitive", key),
+    ...readSymbolProperty(b, instr, object, key, ["undefined", "null"], method, absent),
+    b.branch(absent, ordinary, convert, result, CARRIER),
   ];
 }

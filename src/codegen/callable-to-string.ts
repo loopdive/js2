@@ -42,10 +42,8 @@
  * cascade would otherwise have emitted `[object Object]` or routed to
  * `$__any_to_string`, so it cannot displace a working lowering.
  */
+import { NATIVE_FUNCTION_SOURCE } from "../shared/contracts/native-function-source.js";
 import type { ts } from "../ts-api.js";
-
-/** §20.2.3.5 step 3's implementation-defined NativeFunction representation. */
-export const NATIVE_FUNCTION_SOURCE = "function () { [native code] }";
 
 /**
  * True when the checker says this value is callable or constructable — the

@@ -22,7 +22,14 @@ import {
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
-import { IS_OBJECT, OBJECT_TAG, article, type CarrierKind } from "./dynamic-value-kinds.js";
+import {
+  IS_OBJECT,
+  OBJECT_TAG,
+  article,
+  canMakeWrapper,
+  type CarrierKind,
+  type ProgramObjects,
+} from "./dynamic-value-kinds.js";
 
 /**
  * ToObject (§7.1.18) of `value` held as `kind`, into `result`: an object is itself, a string, number or Boolean its
@@ -42,6 +49,21 @@ export function toObjectOf(
         wrapper,
         instrs: b.selectorCall("js.object.create-wrapper", [value], realmConstructorId(wrapper)!.selector, result),
       };
+}
+
+/**
+ * (#8399) {@link toObjectOf} where the program may hold the object ({@link canMakeWrapper}); `undefined` where it holds
+ * no such wrapper, or ToObject has none here: the caller's run-time abort.
+ */
+export function heldObjectOf(
+  b: Pick<RealmConstructionBuilders, "selectorCall">,
+  objects: ProgramObjects,
+  value: IrValueId,
+  kind: CarrierKind,
+  result: IrValueId,
+): IrInstr[] | undefined {
+  const object = toObjectOf(b, value, kind, result);
+  return object && canMakeWrapper(objects, object.wrapper) ? object.instrs : undefined;
 }
 
 /** `Object(…args)` or `new Object(…args)`, into the instruction's result. */
@@ -65,7 +87,8 @@ export function dynamicObjectConstruction(
 /** ToObject of a with receiver. Unlike Object(value), a nullish value throws. */
 export function dynamicWithObject(b: RealmConstructionBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const value = instr.args[0]!;
-  return b.kindChain(
+  // ToObject preserves a Proxy itself. HasBinding and the selected reference perform the traps.
+  return b.answeringProxies.kindChain(
     instr,
     value,
     instr.result!,

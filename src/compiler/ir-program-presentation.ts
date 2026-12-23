@@ -37,7 +37,7 @@ import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
 import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/prepared-program/program-physical-plan.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
-import { runsAtStartup } from "../ir/program/startup.js";
+import { hasStartupWork, runsAtStartup } from "../ir/program/startup.js";
 import type { WasmModule } from "../ir/types.js";
 import type { PreparedIrFunction } from "../ir/runtime/contracts/prepared.js";
 import type { IrType } from "../ir/core/types.js";
@@ -337,6 +337,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   if (
     (options.target === "linear" ? "linear" : "wasmgc") !== backend.backend ||
     (options.moduleName ?? "module") !== backend.moduleName ||
+    (options.exceptionKindExport === true && backend.backend === "wasmgc" && backend.target === "standalone") !==
+      (backend.exceptionKindExport === true) ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||
     (options.deferTopLevelInit === true) !== input.deferTopLevelInit ||
@@ -508,12 +510,18 @@ function checkAbiExports(
       const declaration = unitId && captures.get(unitId);
       const joins = (slot: PresentationSlot, type: IrType | undefined) =>
         sourceSlotMatches(slot, type) || dynamic(type);
+      // (#8300) A void source result may be carried by one dynamic result, for any primitive-slot callable: the
+      // checker types `return g()` by g's first declaration, void where that one returns nothing, while a call that
+      // reads g's binding (`callReadsBinding`) has a dynamic result.
+      const resultsJoin = (results: readonly PresentationSlot[]) =>
+        results.length === contract.results.length
+          ? results.every((slot, index) => joins(slot, contract.results[index]))
+          : results.length === 0 && contract.results.length === 1 && dynamic(contract.results[0]);
       if (
         declaration?.slots === "primitive" &&
         (contract.params.length !== declaration.params.length ||
-          contract.results.length !== declaration.results.length ||
           declaration.params.some((slot, index) => !joins(slot, contract.params[index])) ||
-          declaration.results.some((slot, index) => !joins(slot, contract.results[index])) ||
+          !resultsJoin(declaration.results) ||
           !promiseContractMatches(declaration, contract.promise))
       )
         gap("abi.callable", "signature-join", "source declaration and prepared callable slots disagree", {
@@ -571,7 +579,10 @@ function checkAbiExports(
         physical.length !== 1 ||
         physical[0]!.desc.kind !== "global" ||
         physical[0]!.desc.index !== slot.index ||
-        !physicalSlotMatches(witnesses[0]!.slot!, global.type, type) ||
+        // (#8569) A binding the checker types a number is exported in the dynamic carrier its reads need.
+        !(dynamic(type)
+          ? global.type.kind === "externref"
+          : physicalSlotMatches(witnesses[0]!.slot!, global.type, type)) ||
         global.mutable !== target.contract.mutable
       )
         gap(
@@ -679,8 +690,8 @@ const asyncDemand = (fn: Pick<PreparedIrFunction, "asyncPlan" | "asyncRuntime">)
 /**
  * The numeric presentation contract. (#7354 R) An authenticated native setup (standalone) owns reference values:
  * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens a data copy and
- * authenticates the post-state, so the emission the receipts check stays the completed one. Answers whether it is
- * needed.
+ * authenticates the post-state while the Prepared self-checks are on, so the emission the receipts check stays the
+ * completed one. Answers whether it is needed.
  */
 function checkResourceDemand(
   program: PreparedIrProgram,
@@ -748,7 +759,7 @@ function joinStartup(
         row.sourceId !== program.inventory.sources[index]?.id ||
         row.gaps.length ||
         row.invocation.target !== input.policy.target ||
-        row.executable !== (row.evaluations.length > 0 || row.liveSeeds.length > 0),
+        row.executable !== hasStartupWork(row),
     )
   )
     gap(
@@ -881,9 +892,23 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   // A Promise-returning source callable crosses only into a JS host, whose presentation lane is parked (#8057).
   if (mixed) gap("runtime", "mixed-projection", "a Promise-returning presentation has no projection on this target");
   const detached = checkResourceDemand(program, emission, capture.backend, gap);
+  if (detached && capture.context.options.standaloneAllocationOwnerExport !== undefined)
+    gap(
+      "options.standaloneAllocationOwnerExport",
+      "allocation-owner-demand",
+      "allocation owner stamping rewrites the types a detached finalization has already planned",
+    );
   const startup = joinStartup(program, emission, capture.input, gap);
   if (!mod.functions.length !== !program.inventory.terminalUnits.length)
     gap("emission", "empty-population", "presentation requires an empty module exactly for an empty script");
+  for (const entry of emittedNativeRealmSlots(emission)?.inspection ?? []) {
+    if (
+      joinedExports.has(entry.name) ||
+      !mod.exports.some((row) => row.name === entry.name && row.desc.kind === "func" && row.desc.index === entry.index)
+    )
+      gap("exports", "unjoined-physical-export", "exception reader export mismatch");
+    else joinedExports.add(entry.name);
+  }
   const physicalExportNames = new Set<string>();
   for (const row of mod.exports) {
     if (row.desc.kind !== "func" && row.desc.kind !== "global") continue;
@@ -982,7 +1007,8 @@ export interface PreparedPresentationFinalizationReceipt {
   readonly kind: "prepared-presentation-finalization";
   readonly phase: "after-reference-widening";
   readonly widenedSlots: number;
-  readonly originalEmissionUnchanged: true;
+  /** `"unchecked"` when the Prepared self-checks were off at presentation, so nothing was observed to compare. */
+  readonly originalEmissionUnchanged: true | "unchecked";
 }
 type DetachedPresentation = Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>;
 const detachedPresentations = new WeakMap<
@@ -1044,6 +1070,7 @@ function copyModuleData(module: WasmModule): WasmModule {
 }
 function wideningSlots(mod: WasmModule): ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>> {
   const result = new Map<object, Map<PropertyKey, ValType>>();
+  if (mod.neutral) return result;
   const add = (parent: object, key: PropertyKey, type: ValType): void => {
     if (type.kind !== "ref") return;
     const slots = result.get(parent) ?? new Map<PropertyKey, ValType>();
@@ -1144,7 +1171,7 @@ export function completePreparedPresentationFinalization(
     kind: "prepared-presentation-finalization",
     phase: "after-reference-widening",
     widenedSlots: [...observation.widening.values()].reduce((total, slots) => total + slots.size, 0),
-    originalEmissionUnchanged: true,
+    originalEmissionUnchanged: observation.original.length > 0 ? true : "unchecked",
   });
 }
 

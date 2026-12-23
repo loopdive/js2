@@ -36,11 +36,23 @@ export const NUMERIC_MATH_METHODS = {
   atan2: { arity: 2, intrinsic: "math.atan2" },
 } as const;
 
+/** (#8359) §21.3.2.34: the one Math function whose argument is an iterable, not Numbers. */
+export const MATH_SUM_PRECISE = "sumPrecise";
+
 /** ECMAScript Math function lengths (§21.3.2), including methods without a numeric intrinsic. */
 export const MATH_METHOD_LENGTHS: Readonly<Record<string, number>> = Object.freeze({
   ...Object.fromEntries(Object.entries(NUMERIC_MATH_METHODS).map(([name, plan]) => [name, plan.arity])),
   f16round: 1,
   hypot: 2,
   random: 0,
-  sumPrecise: 1,
+  [MATH_SUM_PRECISE]: 1,
 });
+
+/**
+ * The Math functions whose direct call the Prepared front end does not refuse when the realm's numeric plan gives no
+ * value, each for its own reason: `pow` has a second arm in the front end (the exponentiation operator's, which takes
+ * the operands the plan declines), and (#8359) `sumPrecise` has no numeric plan at all, because its argument is an
+ * iterable: its call goes through the realm's function object. A name joins only with such a reason, not because it
+ * is a Math function.
+ */
+export const realmAnswersMathCall = (method: string): boolean => method === "pow" || method === MATH_SUM_PRECISE;

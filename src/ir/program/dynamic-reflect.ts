@@ -7,13 +7,14 @@
  * HasProperty, Function.prototype.apply's argument list and call, `new`'s [[Construct]], (#8005) the member access of
  * a computed key (`computedMemberAccess`: [[Get]], [[Set]], [[Delete]]) and the realm's own-key list. Where Reflect
  * answers the operation's Boolean and the realm's operation throws instead (`js.object.descriptor-define`), a case
- * that could answer `false` is the run-time abort. The functions that are not native (`REFLECT_METHODS`) have no
+ * that could answer `false` is the run-time abort except for array length. The functions that are not native (`REFLECT_METHODS`) have no
  * algorithm here: a call of one is the realm's named abort.
  */
+import { withTypedArrayTarget } from "./dynamic-typed-array.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   describedBy,
   hasProperty,
@@ -26,15 +27,15 @@ import {
 } from "./dynamic-object-statics.js";
 import { ordinarySetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { reflectConstruct } from "./dynamic-function-operations.js";
-import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
-import { argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { withArgumentList } from "./dynamic-function-methods.js";
+import { argumentCount, callWithList, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
  * A function's steps after its first argument proved an object (`target`): the call's other arguments, padded to the
  * function's `length`.
@@ -95,7 +96,18 @@ const apply: Algorithm = (b, call, result) => {
       : b.program.objects.functions
         ? withArgumentList(b, instr, list, false, callWithList(target, thisArgument))(r)
         : b.abort(instr, "Reflect.apply of a built-in function the realm holds", r);
-  return [...padded.instrs, ...b.kindChain(instr, target, result, arm, b.kinds.kindsOf(target), CARRIER)];
+  return [
+    ...padded.instrs,
+    ...b.answeringProxies.kindChain(
+      instr,
+      target,
+      result,
+      (kind, r) =>
+        kind === "proxy" ? proxyInvoke(b, instr, target, [], thisArgument, { arrayLike: list })(r) : arm(kind, r),
+      b.kinds.kindsOf(target),
+      CARRIER,
+    ),
+  ];
 };
 
 /**
@@ -130,9 +142,19 @@ const construct: Algorithm = (b, call, result) => {
   const constructWith =
     (newTarget: IrValueId | undefined): Arm =>
     (r) =>
-      reflectConstruct(b.functionOperations, instr, target, newTarget, withList, r);
+      b.answeringProxies.splitKinds(
+        instr,
+        target,
+        (kind) => kind === "proxy",
+        (s) => proxyInvoke(b, instr, target, [], undefined, { arrayLike: list, newTarget })(s),
+        () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, s),
+        r,
+        CARRIER,
+      );
   b.kinds.learn(result, b.functionOperations.objects);
-  return [...padded.instrs, ...withOptional(b, call, 2, constructWith, result)];
+  const dispatch = (newTarget: IrValueId | undefined) =>
+    withTypedArrayTarget(b, instr, target, newTarget, withList, constructWith(newTarget));
+  return [...padded.instrs, ...withOptional(b, call, 2, dispatch, result)];
 };
 
 /**
@@ -143,8 +165,35 @@ const defineProperty: Steps = (b, { instr }, target, operands, result) => {
   const [key, attributes] = operands as [IrValueId, IrValueId];
   const property = b.fresh();
   const defined: Arm = (s) => boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s);
-  const ordinary = (object: IrValueId): Arm =>
-    describedBy(b, instr, attributes, ordinaryDefine(b, instr, object, property, attributes, defined, key));
+  const ordinary = (object: IrValueId): Arm => {
+    const arrayResult: Arm = (r) => {
+      const length = namedKey(b, "length"),
+        same = b.fresh();
+      return [
+        ...length.instrs,
+        realmCall("js.object.same-value", [property, length.key], same),
+        b.branch(
+          same,
+          (s) =>
+            boxedBoolean(
+              b,
+              instr,
+              (t) => [realmCall("js.object.reflect-array-length", [object, property, attributes], t)],
+              s,
+            ),
+          (s) => b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s),
+          r,
+          CARRIER,
+        ),
+      ];
+    };
+    return describedBy(
+      b,
+      instr,
+      attributes,
+      ordinaryDefine(b, instr, object, property, attributes, defined, key, arrayResult),
+    );
+  };
   const proxied =
     (proxies: ProxyArms, proxy: IrValueId): Arm =>
     (r) =>

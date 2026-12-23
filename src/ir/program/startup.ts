@@ -85,6 +85,7 @@ export interface IrModuleInitPlan {
   readonly sourceId: IrSourceId;
   readonly unitId: IrUnitId | null;
   readonly executable: boolean;
+  readonly restrictedGlobalConflict?: true;
   readonly bindings: readonly IrModuleInitBindingIntent[];
   readonly liveSeeds: readonly IrModuleInitLiveSeedIntent[];
   readonly evaluations: readonly IrModuleInitEvaluationEntry[];
@@ -102,17 +103,19 @@ export interface IrModuleInitPlan {
    */
   readonly declaredProperties?: readonly string[];
   /**
-   * (#8143) Code may read a key of the startup Script's global object that neither `declaredProperties` nor
-   * `createdProperties` names (the object escapes, or the source spells such a key): the realm describes the object's
-   * enumeration, so such a key is a proven own miss.
+   * (#8143) Code may read a key of the startup Script's global object that its storage lacks (the object escapes, or
+   * the source spells such a key): the realm describes the object's enumeration, which proves an own miss or, (#8414)
+   * for a declared function's or a realm global's name, answers the presence test.
    */
-  readonly readsUndeclaredKeys?: true;
+  readonly readsUnstoredKeys?: true;
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["createdProperties", "declaredProperties", "readsUndeclaredKeys"].filter((field) => Object.hasOwn(plan, field)),
+  ...["restrictedGlobalConflict", "createdProperties", "declaredProperties", "readsUnstoredKeys"].filter((field) =>
+    Object.hasOwn(plan, field),
+  ),
 ];
 
 /** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
@@ -129,7 +132,22 @@ export function bindsRealm(plan: IrModuleInitPlan): boolean {
   );
 }
 
+/**
+ * The Scripts the realm starts with. A called eval binds its names at the call. An empty eval text and a literal
+ * Function body's source, a declaration-only unit (#8143), bind nothing of the realm.
+ */
+export function startupScripts(startup: readonly IrModuleInitPlan[]): readonly IrModuleInitPlan[] {
+  return startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
+}
+
 /** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */
 export function runsAtStartup(plan: IrModuleInitPlan): boolean {
   return plan.executable && plan.invocation.kind !== "called";
+}
+
+/** GlobalDeclarationInstantiation can throw even when there are no initializers. */
+export function hasStartupWork(
+  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict">,
+): boolean {
+  return plan.evaluations.length > 0 || plan.liveSeeds.length > 0 || plan.restrictedGlobalConflict === true;
 }

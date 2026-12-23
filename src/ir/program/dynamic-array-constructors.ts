@@ -48,7 +48,7 @@ export function dynamicArrayLiteral(b: ChainBuilders, instr: Extract<IrInstr, { 
 }
 
 /** An array of `values` under the indices 0, 1, …, each key written where its value is defined. */
-function arrayOfValues(b: ChainBuilders, values: readonly IrValueId[], result: IrValueId): IrInstr[] {
+export function arrayOfValues(b: ChainBuilders, values: readonly IrValueId[], result: IrValueId): IrInstr[] {
   const length = b.fresh();
   const constantKey: KeyOf = (index) => {
     const [text, key] = [b.fresh(), b.fresh()];

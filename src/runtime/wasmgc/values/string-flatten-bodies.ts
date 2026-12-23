@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr, LocalDef, ValType, FuncHandle } from "../../../wasm/model/instructions.js";
+import type { ValType, FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
 function flattenConsBody(
@@ -10,26 +11,26 @@ function flattenConsBody(
   anyStrTypeIdx: number,
   copyTreeIdx: FuncHandle,
   emptyLiteralGlobalIndex: number,
-): Instr[] {
+): NeutralInstr[] {
   const consTypeIdx = layout.consStrTypeIdx;
   // (#3673) Interned "" literal — the memoization writes it into `right`.
-  const emptyInstrs: Instr[] = [{ op: "global.get", index: emptyLiteralGlobalIndex }];
+  const emptyInstrs: NeutralInstr[] = [{ op: "global.get", index: emptyLiteralGlobalIndex }];
   return [
     // (#3673) Memoized-cons fast path: a previously-flattened cons was
     // rewritten in place to (left=flat, right=""). Return the flat left
     // without re-copying. Also catches a natural `x + ""` whose left is
     // already flat.
     { op: "local.get", index: 0 },
-    { op: "ref.test", typeIdx: consTypeIdx },
+    { op: "object.is", type: consTypeIdx },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         // right.len == 0 ?
         { op: "local.get", index: 0 },
-        { op: "ref.cast", typeIdx: consTypeIdx },
-        { op: "struct.get", typeIdx: consTypeIdx, fieldIdx: 2 },
-        { op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 },
+        { op: "object.as", type: consTypeIdx },
+        { op: "record.get", type: consTypeIdx, field: 2 },
+        { op: "record.get", type: anyStrTypeIdx, field: 0 },
         { op: "i32.eqz" },
         {
           op: "if",
@@ -37,17 +38,17 @@ function flattenConsBody(
           then: [
             // left is flat ?
             { op: "local.get", index: 0 },
-            { op: "ref.cast", typeIdx: consTypeIdx },
-            { op: "struct.get", typeIdx: consTypeIdx, fieldIdx: 1 },
-            { op: "ref.test", typeIdx: strTypeIdx },
+            { op: "object.as", type: consTypeIdx },
+            { op: "record.get", type: consTypeIdx, field: 1 },
+            { op: "object.is", type: strTypeIdx },
             {
               op: "if",
               blockType: { kind: "empty" },
               then: [
                 { op: "local.get", index: 0 },
-                { op: "ref.cast", typeIdx: consTypeIdx },
-                { op: "struct.get", typeIdx: consTypeIdx, fieldIdx: 1 },
-                { op: "ref.cast", typeIdx: strTypeIdx },
+                { op: "object.as", type: consTypeIdx },
+                { op: "record.get", type: consTypeIdx, field: 1 },
+                { op: "object.as", type: strTypeIdx },
                 { op: "return" },
               ],
             },
@@ -57,11 +58,11 @@ function flattenConsBody(
     },
     // len = s.len (field 0 of AnyString)
     { op: "local.get", index: 0 },
-    { op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: anyStrTypeIdx, field: 0 },
     { op: "local.set", index: 1 },
-    // buf = array.new_default(len)
+    // buf = sequence.new_default(len)
     { op: "local.get", index: 1 },
-    { op: "array.new_default", typeIdx: strDataTypeIdx },
+    { op: "sequence.new_default", type: strDataTypeIdx },
     { op: "local.set", index: 2 },
     // copy_tree(s, buf, 0)
     { op: "local.get", index: 0 },
@@ -69,11 +70,11 @@ function flattenConsBody(
     { op: "i32.const", value: 0 },
     { op: "call", funcIdx: copyTreeIdx },
     { op: "drop" },
-    // flat = struct.new $HashedString(len, 0, buf, 0) — (#3673 round 9) the
+    // flat = record.new $HashedString(len, 0, buf, 0) — (#3673 round 9) the
     // memoized flat copy carries an uncomputed (0) hash slot so `__obj_hash`
     // can cache into it on first probe; plain $NativeString when the hashed
     // subtype isn't registered. Subtype of $NativeString — every consumer
-    // (incl. the memoized-cons fast path's `ref.test`/`ref.cast`) unchanged.
+    // (incl. the memoized-cons fast path's `object.is`/`object.as`) unchanged.
     { op: "local.get", index: 1 },
     { op: "i32.const", value: 0 },
     { op: "local.get", index: 2 },
@@ -81,43 +82,43 @@ function flattenConsBody(
       ? ([
           { op: "i32.const", value: 0 }, // hash: uncomputed
           { op: "i32.const", value: 0 }, // cacheGen: never populated
-          { op: "ref.null", typeIdx: -18 }, // cacheOwner
-          { op: "ref.null", typeIdx: -18 }, // cacheEntry
-          { op: "ref.null", typeIdx: -18 }, // cacheProps (round 21)
-          { op: "struct.new", typeIdx: layout.hashedStrTypeIdx },
-        ] satisfies Instr[])
-      : ([{ op: "struct.new", typeIdx: strTypeIdx }] satisfies Instr[])),
+          { op: "object.null" }, // cacheOwner
+          { op: "object.null" }, // cacheEntry
+          { op: "object.null" }, // cacheProps (round 21)
+          { op: "record.new", type: layout.hashedStrTypeIdx },
+        ] satisfies NeutralInstr[])
+      : ([{ op: "record.new", type: strTypeIdx }] satisfies NeutralInstr[])),
     { op: "local.set", index: 3 },
     // (#3673) Memoize: rewrite the cons in place to (left=flat, right="") so
     // the next flatten of this rope takes the fast path above. `len` is
     // untouched (flat.len == s.len).
     { op: "local.get", index: 0 },
-    { op: "ref.test", typeIdx: consTypeIdx },
+    { op: "object.is", type: consTypeIdx },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: 0 },
-        { op: "ref.cast", typeIdx: consTypeIdx },
+        { op: "object.as", type: consTypeIdx },
         { op: "local.get", index: 3 },
-        { op: "ref.as_non_null" },
-        { op: "struct.set", typeIdx: consTypeIdx, fieldIdx: 1 },
+        { op: "object.non_null" },
+        { op: "record.set", type: consTypeIdx, field: 1 },
         { op: "local.get", index: 0 },
-        { op: "ref.cast", typeIdx: consTypeIdx },
+        { op: "object.as", type: consTypeIdx },
         ...emptyInstrs,
-        { op: "struct.set", typeIdx: consTypeIdx, fieldIdx: 2 },
+        { op: "record.set", type: consTypeIdx, field: 2 },
       ],
     },
     // return flat
     { op: "local.get", index: 3 },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
   ];
 }
 export function buildStringCopyTreeDefinition(
   layout: NativeStringLayout,
   worklistTypeIndex: number,
   utf8Decoder: StringFlattenResources["utf8Decoder"],
-): { locals: LocalDef[]; body: Instr[] } {
+): NeutralFunction {
   const utf8Indices = utf8Decoder.kind === "present" ? [layout.utf8StrTypeIdx, layout.utf8StrDataTypeIdx] : [];
   for (const index of utf8Indices)
     if (!Number.isSafeInteger(index) || index < 0)
@@ -132,40 +133,40 @@ export function buildStringCopyTreeDefinition(
   const WL = 7;
   const WL_TOP = 8;
   const NEW_WL = 9;
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     // Fast path: if node is already a FlatString, copy directly and return.
     { op: "local.get", index: 0 },
-    { op: "ref.test", typeIdx: strTypeIdx },
+    { op: "object.is", type: strTypeIdx },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: 0 },
-        { op: "ref.cast", typeIdx: strTypeIdx },
+        { op: "object.as", type: strTypeIdx },
         { op: "local.set", index: FLAT },
 
         { op: "local.get", index: FLAT },
-        { op: "ref.as_non_null" },
-        { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 }, // off
+        { op: "object.non_null" },
+        { op: "record.get", type: strTypeIdx, field: 1 }, // off
         { op: "local.set", index: FLAT_OFF },
 
         { op: "local.get", index: FLAT },
-        { op: "ref.as_non_null" },
-        { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 }, // len
+        { op: "object.non_null" },
+        { op: "record.get", type: strTypeIdx, field: 0 }, // len
         { op: "local.set", index: FLAT_LEN },
 
-        // array.copy(buf, pos, flat.data, flatOff, flatLen)
+        // sequence.copy(buf, pos, flat.data, flatOff, flatLen)
         { op: "local.get", index: 1 },
         { op: "local.get", index: 2 },
         { op: "local.get", index: FLAT },
-        { op: "ref.as_non_null" },
-        { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 }, // data
+        { op: "object.non_null" },
+        { op: "record.get", type: strTypeIdx, field: 2 }, // data
         { op: "local.get", index: FLAT_OFF },
         { op: "local.get", index: FLAT_LEN },
         {
-          op: "array.copy",
-          dstTypeIdx: strDataTypeIdx,
-          srcTypeIdx: strDataTypeIdx,
+          op: "sequence.copy",
+          to: strDataTypeIdx,
+          from: strDataTypeIdx,
         },
 
         // return pos + flatLen
@@ -189,7 +190,7 @@ export function buildStringCopyTreeDefinition(
     // Strategy: dynamic growth. Start with a small fixed initial capacity (16
     // slots — enough for any rope of depth ≤ 16, which covers virtually all
     // balanced ropes up to ~1MB). When the worklist would overflow on push,
-    // double its capacity via array.copy. Final capacity is at most the rope
+    // double its capacity via sequence.copy. Final capacity is at most the rope
     // depth; geometric reallocation gives O(depth) total allocation.
     //
     // Worst-case (left-leaning rope of depth N): log2(N/16) reallocations,
@@ -198,9 +199,9 @@ export function buildStringCopyTreeDefinition(
     // allocations. The common case (depth ≤ 16) does ONE 16-slot allocation
     // — orders of magnitude smaller than `node.len`.
     //
-    // worklist = array.new_default<ref_null $AnyString>(16)
+    // worklist = sequence.new_default<ref_null $AnyString>(16)
     { op: "i32.const", value: 16 },
-    { op: "array.new_default", typeIdx: wlArrTypeIdx },
+    { op: "sequence.new_default", type: wlArrTypeIdx },
     { op: "local.set", index: WL },
 
     // wlTop = 0
@@ -234,62 +235,62 @@ export function buildStringCopyTreeDefinition(
                     ...(utf8Decoder.kind === "present"
                       ? ([
                           { op: "local.get", index: CUR },
-                          { op: "ref.as_non_null" },
-                          { op: "ref.test", typeIdx: layout.utf8StrTypeIdx },
+                          { op: "object.non_null" },
+                          { op: "object.is", type: layout.utf8StrTypeIdx },
                           {
                             op: "if",
                             blockType: { kind: "empty" },
                             then: [
                               { op: "local.get", index: CUR },
-                              { op: "ref.as_non_null" },
-                              { op: "ref.cast", typeIdx: layout.utf8StrTypeIdx },
+                              { op: "object.non_null" },
+                              { op: "object.as", type: layout.utf8StrTypeIdx },
                               { op: "call", funcIdx: utf8Decoder.handle },
                               { op: "local.set", index: CUR },
                             ],
                           },
-                        ] satisfies Instr[])
+                        ] satisfies NeutralInstr[])
                       : []),
                     // if cur is FlatString: br to end of inner block (depth 1)
                     { op: "local.get", index: CUR },
-                    { op: "ref.as_non_null" },
-                    { op: "ref.test", typeIdx: strTypeIdx },
+                    { op: "object.non_null" },
+                    { op: "object.is", type: strTypeIdx },
                     { op: "br_if", depth: 1 },
 
                     // #1184: grow worklist if full (wlTop >= worklist.len).
-                    // Doubling-grow: array.new_default(len * 2), array.copy old → new.
+                    // Doubling-grow: sequence.new_default(len * 2), sequence.copy old → new.
                     { op: "local.get", index: WL_TOP },
                     { op: "local.get", index: WL },
-                    { op: "ref.as_non_null" },
-                    { op: "array.len" },
+                    { op: "object.non_null" },
+                    { op: "sequence.length" },
                     { op: "i32.ge_s" },
                     {
                       op: "if",
                       blockType: { kind: "empty" },
                       then: [
-                        // newWl = array.new_default(worklist.len << 1)
+                        // newWl = sequence.new_default(worklist.len << 1)
                         { op: "local.get", index: WL },
-                        { op: "ref.as_non_null" },
-                        { op: "array.len" },
+                        { op: "object.non_null" },
+                        { op: "sequence.length" },
                         { op: "i32.const", value: 1 },
                         { op: "i32.shl" },
                         {
-                          op: "array.new_default",
-                          typeIdx: wlArrTypeIdx,
+                          op: "sequence.new_default",
+                          type: wlArrTypeIdx,
                         },
                         { op: "local.set", index: NEW_WL },
 
-                        // array.copy(newWl, 0, worklist, 0, wlTop)
+                        // sequence.copy(newWl, 0, worklist, 0, wlTop)
                         { op: "local.get", index: NEW_WL },
-                        { op: "ref.as_non_null" },
+                        { op: "object.non_null" },
                         { op: "i32.const", value: 0 },
                         { op: "local.get", index: WL },
-                        { op: "ref.as_non_null" },
+                        { op: "object.non_null" },
                         { op: "i32.const", value: 0 },
                         { op: "local.get", index: WL_TOP },
                         {
-                          op: "array.copy",
-                          dstTypeIdx: wlArrTypeIdx,
-                          srcTypeIdx: wlArrTypeIdx,
+                          op: "sequence.copy",
+                          to: wlArrTypeIdx,
+                          from: wlArrTypeIdx,
                         },
 
                         // worklist = newWl
@@ -300,17 +301,17 @@ export function buildStringCopyTreeDefinition(
 
                     // worklist[wlTop] = (cur as ConsString).right
                     { op: "local.get", index: WL },
-                    { op: "ref.as_non_null" },
+                    { op: "object.non_null" },
                     { op: "local.get", index: WL_TOP },
                     { op: "local.get", index: CUR },
-                    { op: "ref.as_non_null" },
-                    { op: "ref.cast", typeIdx: consStrTypeIdx },
+                    { op: "object.non_null" },
+                    { op: "object.as", type: consStrTypeIdx },
                     {
-                      op: "struct.get",
-                      typeIdx: consStrTypeIdx,
-                      fieldIdx: 2,
+                      op: "record.get",
+                      type: consStrTypeIdx,
+                      field: 2,
                     },
-                    { op: "array.set", typeIdx: wlArrTypeIdx },
+                    { op: "sequence.set", type: wlArrTypeIdx },
 
                     // wlTop++
                     { op: "local.get", index: WL_TOP },
@@ -320,12 +321,12 @@ export function buildStringCopyTreeDefinition(
 
                     // cur = (cur as ConsString).left
                     { op: "local.get", index: CUR },
-                    { op: "ref.as_non_null" },
-                    { op: "ref.cast", typeIdx: consStrTypeIdx },
+                    { op: "object.non_null" },
+                    { op: "object.as", type: consStrTypeIdx },
                     {
-                      op: "struct.get",
-                      typeIdx: consStrTypeIdx,
-                      fieldIdx: 1,
+                      op: "record.get",
+                      type: consStrTypeIdx,
+                      field: 1,
                     },
                     { op: "local.set", index: CUR },
 
@@ -338,32 +339,32 @@ export function buildStringCopyTreeDefinition(
 
             // cur is a FlatString — copy its contents into buf at pos.
             { op: "local.get", index: CUR },
-            { op: "ref.as_non_null" },
-            { op: "ref.cast", typeIdx: strTypeIdx },
+            { op: "object.non_null" },
+            { op: "object.as", type: strTypeIdx },
             { op: "local.set", index: FLAT },
 
             { op: "local.get", index: FLAT },
-            { op: "ref.as_non_null" },
-            { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 }, // off
+            { op: "object.non_null" },
+            { op: "record.get", type: strTypeIdx, field: 1 }, // off
             { op: "local.set", index: FLAT_OFF },
 
             { op: "local.get", index: FLAT },
-            { op: "ref.as_non_null" },
-            { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 }, // len
+            { op: "object.non_null" },
+            { op: "record.get", type: strTypeIdx, field: 0 }, // len
             { op: "local.set", index: FLAT_LEN },
 
-            // array.copy(buf, pos, flat.data, flatOff, flatLen)
+            // sequence.copy(buf, pos, flat.data, flatOff, flatLen)
             { op: "local.get", index: 1 },
             { op: "local.get", index: 2 },
             { op: "local.get", index: FLAT },
-            { op: "ref.as_non_null" },
-            { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 }, // data
+            { op: "object.non_null" },
+            { op: "record.get", type: strTypeIdx, field: 2 }, // data
             { op: "local.get", index: FLAT_OFF },
             { op: "local.get", index: FLAT_LEN },
             {
-              op: "array.copy",
-              dstTypeIdx: strDataTypeIdx,
-              srcTypeIdx: strDataTypeIdx,
+              op: "sequence.copy",
+              to: strDataTypeIdx,
+              from: strDataTypeIdx,
             },
 
             // pos += flatLen
@@ -385,9 +386,9 @@ export function buildStringCopyTreeDefinition(
 
             // cur = worklist[wlTop]
             { op: "local.get", index: WL },
-            { op: "ref.as_non_null" },
+            { op: "object.non_null" },
             { op: "local.get", index: WL_TOP },
-            { op: "array.get", typeIdx: wlArrTypeIdx },
+            { op: "sequence.get", type: wlArrTypeIdx },
             { op: "local.set", index: CUR },
 
             // continue outer loop
@@ -414,11 +415,11 @@ export function buildStringCopyTreeDefinition(
   };
 }
 /** The flat string of param 0, a primitive string carried as `externref`: what a realm string adapter reads. */
-export function flattenStringParam(anyStrTypeIdx: number, flatten: FuncHandle): Instr[] {
+export function flattenStringParam(anyStrTypeIdx: number, flatten: FuncHandle): NeutralInstr[] {
   return [
     { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: anyStrTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: anyStrTypeIdx },
     { op: "call", funcIdx: flatten },
   ];
 }
@@ -427,27 +428,26 @@ export interface StringFlattenResources {
   readonly emptyLiteralGlobalIndex: number;
   readonly utf8Decoder: { readonly kind: "absent" } | { readonly kind: "present"; readonly handle: FuncHandle };
 }
-type FlattenDefinition = { locals: LocalDef[]; body: Instr[] };
 
 /** Preserve flat identity, including hashed strings and slices with a nonzero offset. */
-function flattenEntryBody(layout: NativeStringLayout, nonFlat: Instr[]): Instr[] {
+function flattenEntryBody(layout: NativeStringLayout, nonFlat: NeutralInstr[]): NeutralInstr[] {
   const typeIdx = layout.nativeStrTypeIdx;
   return [
     { op: "local.get", index: 0 },
-    { op: "ref.test", typeIdx },
+    { op: "object.is", type: typeIdx },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "ref", typeIdx } },
       then: [
         { op: "local.get", index: 0 },
-        { op: "ref.cast", typeIdx },
+        { op: "object.as", type: typeIdx },
       ],
       else: nonFlat,
     },
   ];
 }
 
-export function buildStringFlattenEntryDefinition(layout: NativeStringLayout, nonFlat: FuncHandle): FlattenDefinition {
+export function buildStringFlattenEntryDefinition(layout: NativeStringLayout, nonFlat: FuncHandle): NeutralFunction {
   return {
     locals: [],
     body: flattenEntryBody(layout, [
@@ -460,7 +460,7 @@ export function buildStringFlattenEntryDefinition(layout: NativeStringLayout, no
 export function buildStringFlattenNonFlatDefinition(
   layout: NativeStringLayout,
   resources: StringFlattenResources,
-): FlattenDefinition {
+): NeutralFunction {
   const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx, anyStrTypeIdx } = layout;
   const cons = flattenConsBody(
     layout,
@@ -471,17 +471,17 @@ export function buildStringFlattenNonFlatDefinition(
     resources.emptyLiteralGlobalIndex,
   );
   const decoder = resources.utf8Decoder;
-  const body: Instr[] =
+  const body: NeutralInstr[] =
     layout.utf8StrTypeIdx >= 0 && decoder.kind === "present"
       ? [
           { op: "local.get", index: 0 },
-          { op: "ref.test", typeIdx: layout.utf8StrTypeIdx },
+          { op: "object.is", type: layout.utf8StrTypeIdx },
           {
             op: "if",
             blockType: { kind: "val", type: { kind: "ref", typeIdx: strTypeIdx } },
             then: [
               { op: "local.get", index: 0 },
-              { op: "ref.cast", typeIdx: layout.utf8StrTypeIdx },
+              { op: "object.as", type: layout.utf8StrTypeIdx },
               { op: "call", funcIdx: decoder.handle },
             ],
             else: cons,
@@ -502,7 +502,7 @@ export function buildStringFlattenNonFlatDefinition(
 export function buildStringFlattenDefinition(
   layout: NativeStringLayout,
   resources: StringFlattenResources,
-): FlattenDefinition {
+): NeutralFunction {
   const nonFlat = buildStringFlattenNonFlatDefinition(layout, resources);
   return { locals: nonFlat.locals, body: flattenEntryBody(layout, nonFlat.body) };
 }

@@ -173,6 +173,13 @@ function buildOwnerIndex(demands: NativeStringValueDemands): NativeStringValueOw
   return Object.freeze({ owners, occurrences });
 }
 
+/** Whether strings are the program's own data there, not the host's. */
+export const ownsNativeStrings = ({
+  backend,
+  target,
+}: Pick<PreparedIrProgramRuntimeProjection, "backend" | "target">) =>
+  backend === "linear" || (backend === "wasmgc" && target === "standalone");
+
 /** Descriptive census only. The coordinator still authenticates the complete program. */
 function buildInventory(
   program: PreparedIrProgram,
@@ -183,13 +190,9 @@ function buildInventory(
   if (program.sealed !== true) fail("program is not sealed");
   if (program.reconciliation !== "complete") fail("program reconciliation is not complete");
   if (!program.runtime.includes(projection)) fail("foreign selected projection");
-  if (
-    projection.backend !== "wasmgc" ||
-    projection.target !== "standalone" ||
-    projection.prepared.manifest.policy.backend !== "wasmgc" ||
-    projection.prepared.manifest.policy.target !== "standalone"
-  )
-    fail("selected projection is not consistently standalone WasmGC");
+  const { policy } = projection.prepared.manifest;
+  if (!ownsNativeStrings(projection) || policy.backend !== projection.backend || policy.target !== projection.target)
+    fail("selected projection does not consistently own its strings");
   const original = dense(program.ir.functions, "program owners"),
     selected = dense(projection.prepared.functions, "projection owners");
   // An empty population is complete only for a program without executable units (an empty script).

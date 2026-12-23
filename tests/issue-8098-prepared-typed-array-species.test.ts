@@ -67,14 +67,36 @@ var out = "" + a.some(function (v) { return v > 4; }) + a.some(function (v) { re
 );
 
 it(
-  "a species constructor of the program's own is refused by name",
-  async () => {
-    await abortsAtRunTime(
-      `var a = new Int8Array(2); var C = function () {}; C[Symbol.species] = Int8Array; a.constructor = C; a.slice();`,
-      runnerOptions(),
-      "an object's @@species, which the realm does not honour",
-    );
-  },
+  "an own species on a source function selects the result constructor",
+  async () =>
+    agrees(
+      `var a = new Int8Array(2); var C = function () {}; C[Symbol.species] = Uint16Array; a.constructor = C; var out=String(a.slice().constructor === Uint16Array);`,
+    ),
+  SLOW,
+);
+
+it(
+  "custom species receives one length for map and all view arguments for subarray",
+  async () =>
+    agrees(`var a=new Int8Array([3,5]),c=0,other;
+a.constructor={};
+a.constructor[Symbol.species]=function(n){c++;return other=new Uint16Array(n)};
+var r=a.map(function(x){return x+260});
+var out=[c,r===other,r[0],r[1]].join('|');
+var args;
+a.constructor[Symbol.species]=function(b,o,n){c++;args=[b===a.buffer,o,n];return new Uint8Array(b,o,n)};
+var v=a.subarray(1);
+out+="|"+[c,args,v[0],v.length].join('|');`),
+  SLOW,
+);
+
+it(
+  "rejects short and non-TypedArray results and defaults a null species",
+  async () =>
+    agrees(`var a=new Int8Array(2),k=Symbol.species; a.constructor={};var out='';
+a.constructor[k]=function(){return new Int8Array(0)};try{a.slice()}catch(e){out+=e.name}
+a.constructor[k]=function(){return {length:2}};try{a.slice()}catch(e){out+=e.name}
+a.constructor[k]=null;out+=a.slice().length;`),
   SLOW,
 );
 

@@ -30,8 +30,8 @@ export function nonNegative(
 
 /**
  * ToNumber(`value`) truncated toward zero, into `result`. It is not ToIntegerOrInfinity (§7.1.5): NaN stays NaN and
- * -0 stays -0, because every caller clamps the result next ({@link nonNegative}, or {@link relativeIndex}) and that clamp
- * answers both.
+ * -0 stays -0. A caller that clamps the result next ({@link nonNegative}, or {@link relativeIndex}) or compares it with
+ * positive integers needs neither changed; {@link integerOrInfinity} changes both.
  */
 export function truncatedNumber(
   b: Pick<ObjectStaticBuilders, "fresh" | "toNumber">,
@@ -43,6 +43,65 @@ export function truncatedNumber(
   return [
     ...b.toNumber(instr, value, converted),
     { kind: "unary", op: "f64.trunc", rand: converted, result, resultType: F64 },
+  ];
+}
+
+/** ToIntegerOrInfinity(`value`) into `result` (§7.1.5): NaN and -0 are 0. */
+export function integerOrInfinity(
+  b: Pick<ObjectStaticBuilders, "fresh" | "toNumber">,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [whole, isNumber, zero, unsigned] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  return [
+    ...truncatedNumber(b, instr, value, whole),
+    { kind: "binary", op: "f64.eq", lhs: whole, rhs: whole, result: isNumber, resultType: BOOLEAN },
+    numberConst(0, zero),
+    // -0 + 0 is 0.
+    { kind: "binary", op: "f64.add", lhs: whole, rhs: zero, result: unsigned, resultType: F64 },
+    { kind: "select", condition: isNumber, whenTrue: unsigned, whenFalse: zero, result, resultType: F64 },
+  ];
+}
+
+/**
+ * (#8512) The relative position of `value` into `result` (e.g. §23.1.3.1 steps 3-5): ToIntegerOrInfinity of it, counted
+ * from `length` where it is negative, with no clamp; 0 for an absent `value`.
+ */
+export function relativePosition(
+  b: Pick<ObjectStaticBuilders, "fresh" | "branch" | "toNumber" | "intrinsic">,
+  instr: IrInstr,
+  value: IrValueId | undefined,
+  length: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  if (value === undefined) return [numberConst(0, result)];
+  const whole = b.fresh();
+  return [
+    ...truncatedNumber(b, instr, value, whole),
+    ...bySign(
+      b,
+      whole,
+      (r) => [{ kind: "binary", op: "f64.add", lhs: length, rhs: whole, result: r, resultType: F64 }],
+      (r) => nonNegative(b, whole, r),
+      result,
+    ),
+  ];
+}
+
+/** `negative` where the Number `value` is below 0, else `otherwise` (NaN included), into the Number `result`. */
+function bySign(
+  b: Pick<ObjectStaticBuilders, "fresh" | "branch">,
+  value: IrValueId,
+  negative: (result: IrValueId) => IrInstr[],
+  otherwise: (result: IrValueId) => IrInstr[],
+  result: IrValueId,
+): IrInstr[] {
+  const [zero, below] = [b.fresh(), b.fresh()];
+  return [
+    numberConst(0, zero),
+    { kind: "binary", op: "f64.lt", lhs: value, rhs: zero, result: below, resultType: BOOLEAN },
+    b.branch(below, negative, otherwise, result, F64),
   ];
 }
 
@@ -60,7 +119,7 @@ export function relativeIndex(
   result: IrValueId,
 ): IrInstr[] {
   if (value === undefined) return [numberConst(0, result)];
-  const [whole, zero, negative] = [b.fresh(), b.fresh(), b.fresh()];
+  const whole = b.fresh();
   // At least 0 either way (NaN and -0 included); a whole value past `length` is `length`.
   const within = (moved: (into: IrValueId) => IrInstr) => (r: IrValueId) => {
     const at = b.fresh();
@@ -75,12 +134,7 @@ export function relativeIndex(
     resultType: F64,
   }));
   const fromStart = within((at) => b.intrinsic(instr, "math.min", [whole, length], at));
-  return [
-    ...truncatedNumber(b, instr, value, whole),
-    numberConst(0, zero),
-    { kind: "binary", op: "f64.lt", lhs: whole, rhs: zero, result: negative, resultType: BOOLEAN },
-    b.branch(negative, fromEnd, fromStart, result, F64),
-  ];
+  return [...truncatedNumber(b, instr, value, whole), ...bySign(b, whole, fromEnd, fromStart, result)];
 }
 
 /**

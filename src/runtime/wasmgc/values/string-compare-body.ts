@@ -6,7 +6,8 @@
  * (`native-dynamic-values.ts`) are this one definition. Both operands are flattened first (a rope or a UTF-8 string
  * becomes a flat WTF-16 string), so the loop always reads code units.
  */
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 import { castFlatReads, flattenLocals } from "./string-flat-params.js";
 
@@ -21,10 +22,7 @@ const L = {
 } as Readonly<Record<"a" | "b" | (typeof SCRATCH)[number], number>>;
 
 /** `(a, b) -> i32` over two `$AnyString` parameters: each flattened in place, then compared. */
-export function buildStringCompareDefinition(
-  layout: StringCompareLayout,
-  flattenHandle: number,
-): { locals: LocalDef[]; body: Instr[] } {
+export function buildStringCompareDefinition(layout: StringCompareLayout, flattenHandle: number): NeutralFunction {
   const data: ValType = { kind: "ref", typeIdx: layout.nativeStrDataTypeIdx };
   return {
     locals: SCRATCH.map((name) => ({ name, type: name.endsWith("Data") ? data : { kind: "i32" } })),
@@ -36,16 +34,16 @@ export function buildStringCompareDefinition(
 }
 
 /** The compare over two flat strings. */
-function flatCompare(layout: StringCompareLayout): Instr[] {
+function flatCompare(layout: StringCompareLayout): NeutralInstr[] {
   return [
     // lenA = a.len
     { op: "local.get", index: L.a },
-    { op: "struct.get", typeIdx: layout.nativeStrTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: layout.nativeStrTypeIdx, field: 0 },
     { op: "local.set", index: L.lenA },
 
     // lenB = b.len
     { op: "local.get", index: L.b },
-    { op: "struct.get", typeIdx: layout.nativeStrTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: layout.nativeStrTypeIdx, field: 0 },
     { op: "local.set", index: L.lenB },
 
     // minLen = min(lenA, lenB)
@@ -59,22 +57,22 @@ function flatCompare(layout: StringCompareLayout): Instr[] {
 
     // aOff = a.off
     { op: "local.get", index: L.a },
-    { op: "struct.get", typeIdx: layout.nativeStrTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: layout.nativeStrTypeIdx, field: 1 },
     { op: "local.set", index: L.aOff },
 
     // bOff = b.off
     { op: "local.get", index: L.b },
-    { op: "struct.get", typeIdx: layout.nativeStrTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: layout.nativeStrTypeIdx, field: 1 },
     { op: "local.set", index: L.bOff },
 
     // aData = a.data
     { op: "local.get", index: L.a },
-    { op: "struct.get", typeIdx: layout.nativeStrTypeIdx, fieldIdx: 2 },
+    { op: "record.get", type: layout.nativeStrTypeIdx, field: 2 },
     { op: "local.set", index: L.aData },
 
     // bData = b.data
     { op: "local.get", index: L.b },
-    { op: "struct.get", typeIdx: layout.nativeStrTypeIdx, fieldIdx: 2 },
+    { op: "record.get", type: layout.nativeStrTypeIdx, field: 2 },
     { op: "local.set", index: L.bData },
 
     // i = 0
@@ -101,7 +99,7 @@ function flatCompare(layout: StringCompareLayout): Instr[] {
             { op: "local.get", index: L.aOff },
             { op: "local.get", index: L.i },
             { op: "i32.add" },
-            { op: "array.get_u", typeIdx: layout.nativeStrDataTypeIdx },
+            { op: "sequence.get_unsigned", type: layout.nativeStrDataTypeIdx },
             { op: "local.set", index: L.ca },
 
             // cb = bData[bOff + i]
@@ -109,7 +107,7 @@ function flatCompare(layout: StringCompareLayout): Instr[] {
             { op: "local.get", index: L.bOff },
             { op: "local.get", index: L.i },
             { op: "i32.add" },
-            { op: "array.get_u", typeIdx: layout.nativeStrDataTypeIdx },
+            { op: "sequence.get_unsigned", type: layout.nativeStrDataTypeIdx },
             { op: "local.set", index: L.cb },
 
             // if ca < cb return -1

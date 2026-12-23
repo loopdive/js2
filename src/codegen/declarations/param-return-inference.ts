@@ -21,6 +21,7 @@ import { calleeNameIndex, siteOmitsArgument, type CalleeSite } from "../../share
 import { paramReceivesOnlyProvenanceClosedArrayLiterals } from "./provenance-closed-arrays.js";
 import { functionNameIsStringReplacement } from "./string-replacement-callbacks.js"; // (#6988)
 import type { ValType } from "../../ir/types.js";
+import { parameterIsWritten } from "../../ir/numeric/lattice-param-facts.js";
 import type { CodegenContext } from "../context/types.js";
 
 export function resolveGenericCallSiteTypes(
@@ -371,8 +372,7 @@ function forwardedParamAbiType(ctx: CodegenContext, arg: ts.Identifier): ValType
   if (forwardedParamsInProgress.has(decl)) return undefined;
   forwardedParamsInProgress.add(decl);
   try {
-    const index = owner.parameters.indexOf(decl);
-    return inferImplicitAnyParamType(ctx, owner.name.text, index, owner.getSourceFile(), owner);
+    return inferImplicitAnyParamType(ctx, owner.name.text, decl, owner.getSourceFile(), owner);
   } finally {
     forwardedParamsInProgress.delete(decl);
   }
@@ -428,18 +428,20 @@ function isStandaloneCollectionNativeProtoArgument(ctx: CodegenContext, expressi
 /**
  * Infer a concrete type for an untyped function parameter by scanning call sites.
  * When a parameter has no type annotation (TS gives it `any`), we look at every
- * call to that function and collect the argument types at the given index.
+ * call to that function and collect the argument types at `parameter`'s index.
  * If all call sites agree on a single concrete wasm type, we return it as `type`.
- * `type` is null if no call site found or types disagree; `sawCallSite` reports
+ * `type` is null if no call site found, types disagree, or the body writes the
+ * parameter (the sites then describe only its incoming value); `sawCallSite` reports
  * whether the function is called internally at all (see #3471 and
  * {@link inferParamTypeFromBody}).
  */
 export function inferParamTypeFromCallSites(
   ctx: CodegenContext,
   funcName: string,
-  paramIndex: number,
+  parameter: ts.ParameterDeclaration,
   sourceFile: ts.SourceFile,
 ): CallSiteParamInference {
+  const paramIndex = parameter.parent.parameters.indexOf(parameter);
   let agreed: ValType | null = null;
   let conflict = false;
   let sawCallSite = false;
@@ -755,29 +757,12 @@ export function inferParamTypeFromCallSites(
   // a TS type error, not a runtime wildcard — and withdrawing its refined vec
   // rep degraded the WASI byte path to a silent no-op (the node_fs/deno scale
   // variants emitted ZERO output at every size).
-  const paramHasConcreteAnnotation = (): boolean => {
-    let found = false;
-    const scan = (node: ts.Node): void => {
-      if (found) return;
-      if (ts.isFunctionDeclaration(node) && node.name?.text === funcName) {
-        const p = node.parameters[paramIndex];
-        // Syntactic check (no checker query): any explicit annotation other
-        // than the `any`/`unknown` keywords vouches for the param.
-        if (
-          p?.type !== undefined &&
-          p.type.kind !== ts.SyntaxKind.AnyKeyword &&
-          p.type.kind !== ts.SyntaxKind.UnknownKeyword
-        ) {
-          found = true;
-        }
-        return;
-      }
-      ts.forEachChild(node, scan);
-    };
-    scan(sourceFile);
-    return found;
-  };
-  if (sawOpaqueAnyArg && type !== null && type.kind !== "externref" && !paramHasConcreteAnnotation()) {
+  // Syntactic check (no checker query): any explicit annotation other than
+  // the `any`/`unknown` keywords vouches for the param.
+  const annotation = parameter.type?.kind;
+  const paramHasConcreteAnnotation =
+    annotation !== undefined && annotation !== ts.SyntaxKind.AnyKeyword && annotation !== ts.SyntaxKind.UnknownKeyword;
+  if (sawOpaqueAnyArg && type !== null && type.kind !== "externref" && !paramHasConcreteAnnotation) {
     type = null;
   }
   // (#4630) A catch-clause binding withdraws ANY GC-`ref` agreement, not just a
@@ -801,7 +786,7 @@ export function inferParamTypeFromCallSites(
     sawCatchVarArg &&
     type !== null &&
     (type.kind === "ref" || type.kind === "ref_null") &&
-    !paramHasConcreteAnnotation()
+    !paramHasConcreteAnnotation
   ) {
     type = null;
   }
@@ -861,43 +846,27 @@ export function inferParamTypeFromCallSites(
   // trapping case.
   const escapesAsValue = functionNameEscapesAsValue(funcName, sourceFile);
   if (escapesAsValue && type !== null && (type.kind === "ref" || type.kind === "ref_null")) type = null;
-  if (type !== null && userObjectStructDomainUnproven(ctx, type, funcName, paramIndex, sourceFile)) type = null;
+  if (type !== null && (parameterIsWritten(parameter) || userObjectStructDomainUnproven(ctx, type))) type = null;
   return { type, sawCallSite, escapesAsValue, sawUnderApplied };
 }
 
 /**
- * (#6958) Soundness for a parameter narrowed to a USER object struct
- * (`$__fnctor_F` or a class struct) from call-site argument types. The checker
- * type at a call site is a hint about the argument, not a fact about the
- * parameter's runtime domain, and the ABI boundary for a struct narrowing is a
- * GUARDED cast that turns a violating value into a silent `ref.null` — which
- * surfaced as Octane earley-boyer's `sc_display(o, p)` reading
- * `p.appendJSString` of undefined. Two holes, each withdrawing to `externref`
- * (the method call then takes the dynamic dispatch route):
- *
- *  1. the body WRITES the parameter (`if (p === undefined) p = OUT;`): its
- *     domain is then also whatever the body stores, which the call sites say
- *     nothing about (earley-boyer stores an instance of a different fnctor);
- *  2. some `new F()` site of the agreed fnctor is lowered to a native `$Object`
- *     (#2660 S3a), so `F` has two runtime representations and the struct-typed
- *     parameter accepts only one of them (`var OUT = new Port(); f(OUT)`).
- *
- * Scalar and non-user-struct narrowings (strings, vecs) are untouched.
+ * (#6958) Soundness for a parameter narrowed to a USER object struct from
+ * call-site argument types. The ABI boundary for a struct narrowing is a
+ * GUARDED cast that turns a violating value into a silent `ref.null` (Octane
+ * earley-boyer's `sc_display(o, p)` read `p.appendJSString` of undefined).
+ * A written parameter is withdrawn for every narrowing by the caller; the hole
+ * left here is a `new F()` site of the agreed fnctor lowered to a native
+ * `$Object` (#2660 S3a): `F` then has two runtime representations and the
+ * struct-typed parameter accepts only one of them (`var OUT = new Port();
+ * f(OUT)`). The parameter stays `externref` and the method call takes the
+ * dynamic dispatch route.
  */
-function userObjectStructDomainUnproven(
-  ctx: CodegenContext,
-  type: ValType,
-  funcName: string,
-  paramIndex: number,
-  sourceFile: ts.SourceFile,
-): boolean {
+function userObjectStructDomainUnproven(ctx: CodegenContext, type: ValType): boolean {
   if (type.kind !== "ref" && type.kind !== "ref_null") return false;
   const structName = ctx.typeIdxToStructName.get(type.typeIdx);
-  if (structName === undefined) return false;
-  const fnctorName = structName.startsWith("__fnctor_") ? structName.slice("__fnctor_".length) : undefined;
-  if (fnctorName === undefined && !ctx.classSet.has(structName)) return false;
-  if (fnctorName !== undefined && fnctorHasReconstructedObjectSite(ctx, fnctorName)) return true;
-  return paramWrittenInBody(ctx, funcName, paramIndex, sourceFile);
+  if (structName === undefined || !structName.startsWith("__fnctor_")) return false;
+  return fnctorHasReconstructedObjectSite(ctx, structName.slice("__fnctor_".length));
 }
 
 /** (#6958 hole 2) Does any `new <fnctorName>()` site lower to a native `$Object`? */
@@ -906,96 +875,6 @@ function fnctorHasReconstructedObjectSite(ctx: CodegenContext, fnctorName: strin
   if (gate === undefined) return false;
   for (const [site, name] of gate.siteCtorName) {
     if (name === fnctorName && newExpressionReconstructsAsObject(ctx, site)) return true;
-  }
-  return false;
-}
-
-/**
- * (#6958 hole 1) Is parameter `paramIndex` of any function declaration named
- * `funcName` written anywhere in its body (nested closures included)? Fails
- * closed: a non-identifier (destructured) parameter answers false only because
- * it cannot be narrowed to a struct as a whole, and any `arguments[…]` write
- * counts as a write (sloppy mapped arguments alias the parameters).
- */
-function paramWrittenInBody(
-  ctx: CodegenContext,
-  funcName: string,
-  paramIndex: number,
-  sourceFile: ts.SourceFile,
-): boolean {
-  let written = false;
-  const scanBody = (param: ts.ParameterDeclaration, body: ts.Node): void => {
-    const paramName = ts.isIdentifier(param.name) ? param.name.text : undefined;
-    const visit = (node: ts.Node): void => {
-      if (written) return;
-      if (ts.isIdentifier(node) && isIdentifierWritePosition(node)) {
-        if (node.text === "arguments") written = true;
-        else if (node.text === paramName && ctx.oracle.valueDeclarationOf(node) === param) written = true;
-      } else if (
-        ts.isElementAccessExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        node.expression.text === "arguments" &&
-        isIdentifierWritePositionExpr(node)
-      ) {
-        written = true;
-      }
-      forEachChild(node, visit);
-    };
-    visit(body);
-  };
-  const find = (node: ts.Node): void => {
-    if (written) return;
-    if (ts.isFunctionDeclaration(node) && node.name?.text === funcName && node.body) {
-      const param = node.parameters[paramIndex];
-      if (param !== undefined) scanBody(param, node.body);
-    }
-    forEachChild(node, find);
-  };
-  find(sourceFile);
-  return written;
-}
-
-function isIdentifierWritePosition(id: ts.Identifier): boolean {
-  const parent = id.parent;
-  if (parent !== undefined && ts.isVariableDeclaration(parent) && parent.name === id) {
-    return parent.initializer !== undefined;
-  }
-  if (parent !== undefined && ts.isShorthandPropertyAssignment(parent) && parent.name === id) {
-    return isIdentifierWritePositionExpr(parent.parent);
-  }
-  return isIdentifierWritePositionExpr(id);
-}
-
-/** Is `expr` (possibly nested inside a destructuring pattern) an assignment target? */
-function isIdentifierWritePositionExpr(expr: ts.Node): boolean {
-  let node: ts.Node = expr;
-  let direct = true; // only parentheses between `expr` and `node` so far
-  for (let parent = node.parent; parent !== undefined; node = parent, parent = parent.parent) {
-    if (ts.isParenthesizedExpression(parent)) continue;
-    if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) {
-      const op = parent.operator;
-      return direct && (op === ts.SyntaxKind.PlusPlusToken || op === ts.SyntaxKind.MinusMinusToken);
-    }
-    if (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) return parent.initializer === node;
-    if (ts.isBinaryExpression(parent)) {
-      const kind = parent.operatorToken.kind;
-      if (parent.left === node && kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment) {
-        return true;
-      }
-      return false;
-    }
-    direct = false;
-    if (
-      ts.isArrayLiteralExpression(parent) ||
-      ts.isObjectLiteralExpression(parent) ||
-      ts.isSpreadElement(parent) ||
-      ts.isSpreadAssignment(parent) ||
-      ts.isShorthandPropertyAssignment(parent) ||
-      (ts.isPropertyAssignment(parent) && parent.initializer === node)
-    ) {
-      continue;
-    }
-    return false;
   }
   return false;
 }
@@ -1230,15 +1109,14 @@ export function inferParamTypeFromBody(
 export function inferImplicitAnyParamType(
   ctx: CodegenContext,
   funcName: string,
-  paramIndex: number,
+  parameter: ts.ParameterDeclaration,
   sourceFile: ts.SourceFile,
   decl: ts.FunctionLikeDeclaration,
 ): ValType | null {
-  const callSites = inferParamTypeFromCallSites(ctx, funcName, paramIndex, sourceFile);
+  const callSites = inferParamTypeFromCallSites(ctx, funcName, parameter, sourceFile);
   if (callSites.type) return callSites.type;
-  const parameter = decl.parameters[paramIndex];
+  const paramIndex = decl.parameters.indexOf(parameter);
   if (
-    parameter &&
     ts.isIdentifier(parameter.name) &&
     ctx.anyStrTypeIdx >= 0 &&
     // (#2867 S2) The scope-resolved string verdict reasons about the definitions
@@ -1687,7 +1565,8 @@ function parameterMayBeUndefined(ctx: CodegenContext, expr: ts.Identifier): bool
   if (!ts.isFunctionDeclaration(owner) || owner.name === undefined) return false;
   const index = lastIndexOfParameterName(owner, declaration);
   if (index < 0) return false;
-  return inferParamTypeFromCallSites(ctx, owner.name.text, index, owner.getSourceFile()).sawUnderApplied;
+  return inferParamTypeFromCallSites(ctx, owner.name.text, owner.parameters[index]!, owner.getSourceFile())
+    .sawUnderApplied;
 }
 
 /**

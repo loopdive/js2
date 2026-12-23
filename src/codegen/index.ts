@@ -2880,9 +2880,7 @@ function makeIrImplicitParamTypeResolver(
     }
     const parameterFact = ctx.oracle.typeFactOf(parameter);
     if (parameterFact.kind !== "any" && parameterFact.kind !== "unknown") return undefined;
-    const parameterIndex = declaration.parameters.indexOf(parameter);
-    if (parameterIndex < 0) return undefined;
-    const callSites = inferParamTypeFromCallSites(ctx, declaration.name.text, parameterIndex, sourceFile);
+    const callSites = inferParamTypeFromCallSites(ctx, declaration.name.text, parameter, sourceFile);
     // (#7277) Off the candidate set, a slot legacy refined from real call
     // sites is the only evidence; adopting it gives the same ABI by
     // construction. A never-called function keeps legacy's default slot.
@@ -2896,7 +2894,7 @@ function makeIrImplicitParamTypeResolver(
     }
     return projectIrImplicitParamSlot(
       ctx,
-      inferImplicitAnyParamType(ctx, declaration.name.text, parameterIndex, sourceFile, declaration),
+      inferImplicitAnyParamType(ctx, declaration.name.text, parameter, sourceFile, declaration),
     );
   };
 }
@@ -11003,15 +11001,14 @@ export function emitToUint32Helper(ctx: CodegenContext): void {
   const funcIdx = ctx.numImportFuncs + ctx.mod.functions.length;
   ctx.funcMap.set("__toUint32", funcIdx);
   const body: Instr[] = [{ op: "local.get", index: 0 }];
-  emitWasmInt32Coercion(body, { bits: 1, exponent: 2, significand: 3, magnitude: 4 });
+  emitWasmInt32Coercion(body, { bits: 1, exponent: 2, sign: 3 });
   ctx.mod.functions.push({
     name: "__toUint32",
     typeIdx,
     locals: [
       { name: "$to_uint32_bits", type: { kind: "i64" } },
       { name: "$to_uint32_exponent", type: { kind: "i64" } },
-      { name: "$to_uint32_significand", type: { kind: "i64" } },
-      { name: "$to_uint32_magnitude", type: { kind: "i64" } },
+      { name: "$to_uint32_sign", type: { kind: "i64" } },
     ],
     body,
     exported: false,

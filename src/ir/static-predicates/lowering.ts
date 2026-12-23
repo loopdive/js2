@@ -145,10 +145,14 @@ function booleanConst(value: boolean, b: IrFunctionBuilder): IrValueId {
 }
 
 /** `numberIsPredicateOps` (codegen/number-is-predicate-ops.ts) over an f64. */
+export function finiteNumberTest(x: IrValueId, b: IrFunctionBuilder): IrValueId {
+  const zero = b.emitConst({ kind: "f64", value: 0 }, F64);
+  return b.emitBinary("f64.eq", b.emitBinary("f64.sub", x, x, F64), zero, IR_BOOL);
+}
+
 function numberTest(test: IrStaticPredicateTest, x: IrValueId, b: IrFunctionBuilder): IrValueId {
   if (test === "nan") return selfUnequal(x, b);
-  const zero = b.emitConst({ kind: "f64", value: 0 }, F64);
-  const finite = b.emitBinary("f64.eq", b.emitBinary("f64.sub", x, x, F64), zero, IR_BOOL);
+  const finite = finiteNumberTest(x, b);
   if (test === "finite") return finite;
   const integral = b.emitBinary("f64.eq", x, b.emitUnary("f64.trunc", x, F64), IR_BOOL);
   const integer = b.emitBinary("i32.and", integral, finite, IR_BOOL);

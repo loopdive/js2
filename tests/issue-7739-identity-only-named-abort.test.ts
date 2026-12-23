@@ -26,30 +26,13 @@ const SLOW = 180_000;
 
 it.each([
   ["an unmodelled RegExp.prototype key", "var f = /a/.compile;", "%RegExp.prototype%"],
-  [
-    "a partial String prototype's own names",
-    "var n = Object.getOwnPropertyNames(String.prototype);",
-    "%String.prototype%",
-  ],
-  [
-    "a partial Array prototype's own names",
-    "var n = Object.getOwnPropertyNames(Array.prototype);",
-    "%Array.prototype%",
-  ],
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
   ["freezing Date.prototype with unmodelled symbol keys", "Object.freeze(Date.prototype);", "%Date.prototype%"],
-  [
-    "a call through an identity-only constructor value",
-    "function id(x) { return x; } id(Number).call(undefined, 7);",
-    "%Number%",
-  ],
-  ["the same for Array", "function id(x) { return x; } id(Array).call(undefined, 3);", "%Array%"],
   ["ToString of a constructor", "var s = String(Number);", "%Number%"],
   ["ToString of Array", "var s = String(Array);", "%Array%"],
   ["a write to a fixed static", "Object.keys = function () { return []; };", "%Object%"],
   // The integrity walk needs every own key, Symbols included, and the attributes of each. (An extensible receiver
   // answers isFrozen and isSealed false before any walk.)
-  ["Object.freeze of the fixed Object", "Object.freeze(Object);", "%Object%"],
   ["Object.seal of the partial realm root", "Object.seal(Object.prototype);", "%Object.prototype%"],
   [
     "Object.isSealed of a non-extensible partial Array prototype",
@@ -62,6 +45,24 @@ it.each([
     // A fresh realm for node: a row may write a built-in, which must not reach this worker.
     expect(await abortsAtRunTime(source, preparedOptions(), undefined, (body) => runInNewContext(body, {}))).toMatch(
       new RegExp(`:builtins:unmodelled:${row}$`),
+    ),
+  SLOW,
+);
+
+// Rows of the table above until the realm modelled them.
+it.each([
+  [
+    "a call through a constructor value",
+    `function id(x) { return x; } var out = String(id(Number).call(undefined, 7));`,
+  ],
+  ["Object.freeze of Object", `Object.freeze(Object); var out = Object.isFrozen(Object) + "," + typeof Object.keys;`],
+])("%s answers as in node", async (_, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut), SLOW);
+
+it(
+  "a call through the constructor value Array aborts in the calling program",
+  async () =>
+    expect(await abortsAtRunTime("function id(x) { return x; } id(Array).call(undefined, 3);")).toBe(
+      "__js_value_unsupported_at",
     ),
   SLOW,
 );

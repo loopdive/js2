@@ -11,3 +11,6 @@ export const IR_DYNAMIC_IN = "__ir_dynamic_in";
 
 /** ToObject of a with receiver rejects a nullish value before the body runs. */
 export const PREPARED_WITH_OBJECT = "__ir_with_object";
+
+/** Object Environment Record HasBinding, including the live @@unscopables check. */
+export const PREPARED_WITH_BINDING = "__ir_with_binding";
