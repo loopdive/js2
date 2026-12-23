@@ -41,6 +41,20 @@ export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValu
   return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
 }
 
+/** `then` where `proxy` has a [[Construct]], which its innermost target decides, else `notConstructor`. */
+export function whereProxyConstructs(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  proxy: IrValueId,
+  then: Arm,
+  notConstructor: Arm,
+): Arm {
+  return (r) => {
+    const { base, instrs } = proxyBase(b, instr, proxy);
+    return [...instrs, ...whereConstructor(b.functionOperations, instr, base, then, notConstructor)(r)];
+  };
+}
+
 /**
  * §10.5.12 [[Call]] of `proxy` with `self` and the arguments of the caller vector `vector`: the `apply` trap's answer
  * over a fresh array of them; without a trap, Call of the target with the vector itself.
@@ -103,7 +117,6 @@ export function proxyConstruct(
   newTarget: IrValueId = proxy,
   notConstructor: Arm = (r) => typeErrorAnswer(b, instr, "Value is not a constructor", r),
 ): Arm {
-  const f = b.functionOperations;
   const construct = (vector: IrValueId): Arm => {
     const list = b.fresh();
     return internalMethod(b, instr, proxy, {
@@ -124,15 +137,9 @@ export function proxyConstruct(
       forward: (target) => forwardedConstruct(b, instr, target, vector, newTarget),
     });
   };
-  /** `then` where the innermost target of `value` is a constructor. */
-  const whereBaseConstructs =
-    (value: IrValueId, then: Arm): Arm =>
-    (r) => {
-      const { base, instrs } = proxyBase(b, instr, value);
-      return [...instrs, ...whereConstructor(f, instr, base, then, notConstructor)(r)];
-    };
   const collected = withList(construct);
-  return whereBaseConstructs(proxy, newTarget === proxy ? collected : whereBaseConstructs(newTarget, collected));
+  const known = newTarget === proxy ? collected : whereProxyConstructs(b, instr, newTarget, collected, notConstructor);
+  return whereProxyConstructs(b, instr, proxy, known, notConstructor);
 }
 
 /**
