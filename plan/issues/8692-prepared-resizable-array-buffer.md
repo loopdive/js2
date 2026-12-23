@@ -94,7 +94,7 @@ An earlier head with #8511 (47f61bc8bf) ran 70 of such passing files, and all pa
 **Limits**
 
 - The byte array has the maximum length from the start, so a large `maxByteLength` costs its memory at once.
-- #8741: a length just below 2^30 traps in the engine.
+- A length above 2^30 - 2^16 is a RangeError, since an engine allocates no longer byte array (#8741).
 - An options object whose key `maxByteLength` is put together at run time stops at the named abort.
 - `Object.freeze`, `seal`, `isFrozen` and `isSealed` of a TypedArray stop at a named abort, as before.
 - A computed call of a method the realm does not hold (`buffer["res" + "ize"](1)`) is refused by name.
