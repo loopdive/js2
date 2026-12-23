@@ -56,6 +56,39 @@ repeated with issue 8703 in the base.
 What the 24 programs need beyond the library alone, apart from their own units: string constants, types of closure captures and
 cells, and the RegExp literals above. They are appended.
 
+## Second pull request: what changed against the plan below
+
+The rest of this file is the plan as reviewed. In these places the code differs, and the code is right:
+
+| Plan | Built | Why |
+|---|---|---|
+| An image format of its own in `src/wasm/image/` | A library is an ordinary, valid module (`src/compiler/program-library.ts`). One custom section `js2.library` has the format's number, a digest of the module and the ledger's prefix. | Any Wasm tool reads and validates it |
+| A linker that takes encoded sections of both sides | The program is emitted from the end of the prefix on (`ModuleStart` in `src/emit/binary.ts`), and `src/emit/append-module.ts` joins the two section by section. It reads counts and never an entry. | Fewer parts, no table of references |
+| The facts of the image are stored in it | Library and program both state the complete facts (`src/ir/program/whole-runtime-objects.ts`). A new family or fact does not compile before it is there. | Nothing to store, nothing to compare |
+| Only modules as programs | Also scripts. One whose global names a function of the realm would have to know is refused by name until issue 8718. | The ledger finds the case by itself |
+| Arms by a statement of the image | The complete facts reserve all arities and wrapper signatures up to 15 parameters | Same reason |
+| `src/compiler/program-image.ts` | `compilePreparedLibrary` and a third parameter of `runPreparedIrPipelinePresentation` | One path for both |
+
+A program on a library does not install the realm's caller of built-in functions, because the library has done it.
+
+**Not done here:** the program still fills every body of the runtime again, only to compare digests. That is about 5 of the 9 s
+CPU of a small linked compile (step 5 of issue 8374). The real library and the decision "go on or stop" follow after issue
+8718, because nearly every test262 file needs it: `sta.js` alone has a global property that may be created.
+
+### Measured, 2026-12-23
+
+CPU time, one run each, branch before the merge of 917c2d0945, library with a class, a getter, a RegExp and five functions.
+
+| | |
+|---|---|
+| Library compiled | 81 s, 3.2 GB peak, 3.03 MB |
+| Empty program on it | 11.0 s, 0.66 GB peak, reading the library included |
+| 13 cases in one program on it | 21.8 s, 2.1 GB peak with a heap of 1 GB |
+| Same library compiled twice | same bytes |
+| Ordinary test262 files, before and after | 160 files, 0 differences (132 modules, 28 without a module and with the same text) |
+
+The test is `tests/issue-8635-program-on-compiled-library.test.ts`.
+
 ## Implementation Plan
 
 Fourth version, 2026-12-23, after three reviews by fresh agents (not ready, not ready, ready with changes). Their findings are

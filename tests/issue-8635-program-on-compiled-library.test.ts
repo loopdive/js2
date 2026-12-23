@@ -146,6 +146,38 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
       expect(Buffer.compare(entries, linked.get(id)!.subarray(0, entries.length)), `section ${id}`).toBe(0);
   });
 
+  it("keeps the numbers of the library's functions and starts it first, also with the self-checks", async () => {
+    setPreparedValidation(true);
+    try {
+      expect(
+        await outcome("function add(a, b) { return a + b } if (add(1, Math.L.seven) !== 8) throw add;", library),
+      ).toBe("passes");
+    } finally {
+      setPreparedValidation(false);
+    }
+  });
+
+  it("refuses what the library's runtime does not have", async () => {
+    const parameters = Array.from({ length: 17 }, (_, index) => `p${index}`).join();
+    await expect(
+      moduleOf(`var held = [function (${parameters}) { return p16 }]; held[0](1);`, library),
+    ).rejects.toThrow(/image (lacks|holds another body of) native-source-closures:invocation/);
+    // (#8718) The realm's functions hold the names of the script's variables.
+    await expect(moduleOf("var x = 1; for (var k in this) k;", library)).rejects.toThrow(
+      /image holds another body of native-realm:builtins/,
+    );
+  });
+
+  it("refuses a prefix that is no library's, and to defer the start", async () => {
+    const resources = library.prefix.resources.filter(({ key }) => key !== "physical:library-startup");
+    await expect(moduleOf("1;", { ...library, prefix: { ...library.prefix, resources } })).rejects.toThrow(
+      "image lacks physical:library-startup",
+    );
+    await expect(compileOnLibrary("1;", library, { deferTopLevelInit: true })).rejects.toThrow(
+      "cannot defer its start",
+    );
+  });
+
   it("refuses a file that is no library, has another format or is damaged", () => {
     expect(() => decodeLibrary(library.module)).toThrow("not a compiled library");
     const text = new TextDecoder("latin1").decode(stored);

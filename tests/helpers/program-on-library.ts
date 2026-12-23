@@ -16,20 +16,26 @@ const OPTIONS = {
   wholeProgram: { kind: "prepared-program-required", version: 1 },
 } as Test262CompileOptions;
 
-const compileThrough = (source: string, pipeline: typeof runPreparedIrPipelinePresentation) =>
-  compile(source, OPTIONS, undefined, undefined, pipeline);
+type Pipeline = typeof runPreparedIrPipelinePresentation;
 
-export const compileOnLibrary = (source: string, library: CompiledLibrary | undefined) =>
-  compileThrough(source, (input, aborts) => runPreparedIrPipelinePresentation(input, aborts, library));
+export const compileOnLibrary = (
+  source: string,
+  library: CompiledLibrary | undefined,
+  options?: Partial<Test262CompileOptions>,
+) => {
+  const pipeline: Pipeline = (input, aborts) => runPreparedIrPipelinePresentation(input, aborts, library);
+  return compile(source, { ...OPTIONS, ...options }, undefined, undefined, pipeline);
+};
 
 /** The stored form. The test entry only presents programs, so a library leaves it as an exception. */
 export async function compileLibrary(source: string): Promise<Uint8Array> {
   let result: ReturnType<typeof compilePreparedLibrary> | undefined;
   const stop = new Error("the library is compiled");
-  const compiled = await compileThrough(source, (input) => {
+  const pipeline: Pipeline = (input) => {
     result = compilePreparedLibrary(input);
     throw stop;
-  }).catch((error) => {
+  };
+  const compiled = await compile(source, OPTIONS, undefined, undefined, pipeline).catch((error) => {
     if (error !== stop) throw error;
   });
   if (result?.kind !== "library")
