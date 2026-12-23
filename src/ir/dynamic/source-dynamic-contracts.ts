@@ -655,8 +655,12 @@ export function programDynamicContracts(
       declaresMember: declaresMemberOf(checker),
     },
   );
-  // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
-  const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
+  // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is. Module-init
+  // installs it: in a program without one, a call that needs it aborts by name in its own function.
+  const builtinCaller =
+    functionObjects &&
+    startupSources.some((file) => identity.moduleInitUnitIdBySourceFile.has(file)) &&
+    callsBuiltinsThroughValues(source);
   const functions = source.functions || builtinCaller;
   const readBase =
     propertyReadBase && nativeDynamicLane(policy)
