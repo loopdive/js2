@@ -68,7 +68,7 @@ export function relOperandToF64(v: IrValueId, t: IrType, builder: IrFunctionBuil
  * #2949 S5.3 — lower `dyn < x` / `dyn > x` / `dyn <= x` / `dyn >= x`. Two dynamic operands call the operator's helper
  * (IsLessThan with both ToPrimitives, string compare included); a dynamic operand against a number is the ToNumber of
  * the dynamic side and the `f64` compare, which is exact: a number on one side rules out the string×string compare.
- * (#8349) A program that holds BigInts takes the helper there too: the dynamic side may be one.
+ * (#8349) Where an operand may be a BigInt (`mayBeBigInt`), the pair takes the helper there too.
  * (#7354 L0a) On the Prepared lane any other pair boxes its concrete operands into the carrier and calls the helper.
  * Returns `null` (clean demote) for a non-relational operator or an operand without a lowering here.
  */

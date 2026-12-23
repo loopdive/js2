@@ -248,7 +248,9 @@ export function sourceDynamicProvenance(
   // (#8378) Whether an operand of a numeric operator may be a BigInt: the dynamic value may be one, whatever number the
   // checker infers for it (`a * b` of untyped operands is a number to it), unless a library declares it a number.
   const mayBeBigInt = (operand: ts.Expression): boolean =>
-    holdsBigInts && !libraryNumber(checker, globals, skipOuterExpressions(operand)) && walk(operand, "may-carry");
+    holdsBigInts &&
+    !libraryNumber(checker, globals, skipOuterExpressions(operand), carries) &&
+    walk(operand, "may-carry");
   // Whether a numeric operator over these operands may answer a BigInt. Over a BigInt and a Number it throws, which
   // counts where the checker sees the BigInt. from-ast emits the operator by the same answer.
   const mayAnswerBigInt = (left: ts.Expression, right: ts.Expression): boolean =>
@@ -367,15 +369,16 @@ export function sourceFunctionCallee(
 /**
  * (#8378) A member read or a call whose result a library file declares `number` (`s.length`, `Number(v)`). Not a member
  * of `Number` itself: the receiver is one to the checker only, and a BigInt's `valueOf` answers the BigInt. Nor a
- * member of a built-in object that the program may have replaced (`Math.abs = …`).
+ * member of a built-in object that the program may have replaced (`Math.abs = …`), nor one of a receiver that may be the
+ * dynamic value: the checker takes `s` for a string from its default alone (`function f(s = "") { … s.length … }`).
  */
-function libraryNumber(checker: ts.TypeChecker, globals: RealmGlobals, node: ts.Expression): boolean {
+function libraryNumber(checker: ts.TypeChecker, globals: RealmGlobals, node: ts.Expression, carries: Carries): boolean {
   const read = ts.isCallExpression(node) ? skipOuterExpressions(node.expression) : node;
   const receiver = isMember(read) ? skipOuterExpressions(read.expression) : undefined;
-  const replaced =
-    receiver !== undefined && ts.isIdentifier(receiver) && globals.isPristineGlobal(receiver)
-      ? !globals.foldsBuiltinMember(receiver)
-      : ts.isIdentifier(read) && !globals.isPristineGlobal(read);
+  const builtin = receiver !== undefined && ts.isIdentifier(receiver) && globals.isPristineGlobal(receiver);
+  const replaced = builtin
+    ? !globals.foldsBuiltinMember(receiver)
+    : ts.isIdentifier(read) && !globals.isPristineGlobal(read);
   const declaration = ts.isCallExpression(node)
     ? checker.getResolvedSignature(node)?.declaration
     : isMember(node)
@@ -387,7 +390,8 @@ function libraryNumber(checker: ts.TypeChecker, globals: RealmGlobals, node: ts.
     declaration.getSourceFile().isDeclarationFile &&
     !(ts.isInterfaceDeclaration(declaration.parent) && declaration.parent.name.text === "Number") &&
     "type" in declaration &&
-    (declaration.type as ts.TypeNode | undefined)?.kind === ts.SyntaxKind.NumberKeyword
+    (declaration.type as ts.TypeNode | undefined)?.kind === ts.SyntaxKind.NumberKeyword &&
+    (builtin || receiver === undefined || !carries(receiver))
   );
 }
 

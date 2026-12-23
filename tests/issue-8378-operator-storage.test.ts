@@ -130,7 +130,9 @@ it("#8378 — a member the library declares a number is not trusted where it may
   await agreesWithNode(
     `${head(number)}function own(a, b) { const c = a * b; return c.valueOf() - c; } put(own(2n, 3n));
 function negated(a, b) { const c = a * b; return -c.valueOf(); } put(negated(2n, 3n));
-Math.abs = function (x) { return 7n; }; function patched() { return Math.abs(1) * Math.abs(2); } put(patched());`,
+Math.abs = function (x) { return 7n; }; function patched() { return Math.abs(1) * Math.abs(2); } put(patched());
+function defaulted(s = "") { return s.length * s.length; } put(defaulted("abc")); put(defaulted({ length: 2n }));
+function called(s = "") { return -s.indexOf("c"); } put(called("abc")); put(called({ indexOf() { return 2n; } }));`,
     false,
     runnerOptions(),
     freshRealmOut,
