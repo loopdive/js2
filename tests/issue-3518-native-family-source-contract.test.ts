@@ -11,7 +11,7 @@ import {
 } from "../src/ir/prepared-program/program-source.js";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
-import { ownTypedIrProgramInput } from "../src/ir/program/input.js";
+import { admitTypedIrProgramInput } from "../src/ir/program/input.js";
 import { PreparedIrProgramInvariantError } from "../src/ir/program/errors.js";
 import { forEachInstrDeep, type IrInstr } from "../src/ir/core/nodes.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
@@ -215,7 +215,7 @@ describe("complete native family logical source preparation", () => {
       ).toHaveLength(count);
     const packet = captureTypedIrProgramInput(source);
     expect(packet.allocations.entries.length).toBeGreaterThan(0);
-    expect(ownTypedIrProgramInput(packet).input).toEqual(packet);
+    expect(() => admitTypedIrProgramInput(packet)).not.toThrow();
     noFrontendOrPhysicalData(packet);
   });
 
