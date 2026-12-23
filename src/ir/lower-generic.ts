@@ -572,11 +572,11 @@ export function lowerIrFunctionBody<S, Slot>(
           for (let k = i + 1; k < e && k < n; k++) {
             const ek = emissionIdx[k];
             if (ek === NEVER || ek > e) continue; // executes after our tree (or never) — def order preserved
-            if (ek === e && treeConsumes(k, r)) continue; // same tree, operands emit before consumers
-            if (effectsConflict(fx, effectsOf(instrs[k], fxCache))) {
-              anchored = true;
-              break;
-            }
+            if (!effectsConflict(fx, effectsOf(instrs[k], fxCache))) continue;
+            // Same tree: operands emit before consumers. Asked last, since the answer walks the tree.
+            if (ek === e && treeConsumes(k, r)) continue;
+            anchored = true;
+            break;
           }
         }
         if (anchored) {

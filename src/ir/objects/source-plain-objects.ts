@@ -362,9 +362,9 @@ const isDescriptorRead = (name: string | undefined): boolean => name === DESCRIP
 /** (#8725) The Object.prototype methods that answer an accessor's getter or setter itself. */
 const LOOKUP_METHODS = ["__lookupGetter__", "__lookupSetter__"];
 
-/** Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8651) to walk them. */
+/** Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8651, #8370) to walk them. */
 const listsOwnProperties = (name: string | undefined): boolean =>
-  ownKeyListOf("Object", name) !== undefined || name === DESCRIPTORS_READ;
+  ownKeyListOf("Object", name) !== undefined || name === DESCRIPTORS_READ || name === "assign";
 
 /**
  * (#8157) Whether a node reads a property descriptor: a folded `Object.getOwnPropertyDescriptor(s)` call, or Reflect's
@@ -442,6 +442,7 @@ export function programObjects(
   const symbolKeys = new Set<WellKnownSymbolName>();
   let delegatesYield = false;
   let derivedClasses = false;
+  let rawJson = false;
   const builtinHeritages = new Set<HeritageConstructor>();
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
@@ -526,7 +527,7 @@ export function programObjects(
     parsesJson ||=
       ts.isIdentifier(node) &&
       read?.object?.family === "json" &&
-      (read.member === undefined || read.member === "parse") &&
+      (read.member === undefined || read.member === "parse" || read.member === "rawJSON") &&
       !ts.isTypeOfExpression(outermostParenthesized(node).parent);
     // (#8316, #8337) Spread uses the iterator protocol and the caller's list reader on a private array.
     const spreadCall = spreadsArguments(node);
@@ -613,6 +614,7 @@ export function programObjects(
     ) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
+      rawJson ||= node.text === "rawJSON";
       if (isNativeStringStatic(node.text)) namedStringStatics.add(node.text);
       if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
@@ -698,6 +700,7 @@ export function programObjects(
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
+    ...(rawJson ? { rawJson: true as const } : {}),
     ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,

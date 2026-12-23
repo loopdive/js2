@@ -16,7 +16,7 @@ import {
   primitiveObjectSelector,
 } from "../../runtime/contracts/primitive-object-constructors.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { type FamilyPrimitive, OBJECT_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
+import { type FamilyPrimitive, OBJECT_OF_PRIMITIVE, isFamilyPrimitive } from "./builtin-prototype-keys.js";
 import {
   realmCall,
   typeErrorAnswer,
@@ -28,7 +28,7 @@ import {
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
-import { IS_OBJECT, canMakeWrapper, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, article, canMakeWrapper, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
 
 /**
  * ToObject (§7.1.18) of `value` held as `kind`, into `result`: an object is itself, a primitive its
@@ -112,23 +112,36 @@ export function dynamicObjectConstruction(
 }
 
 /** ToObject of a with receiver. Unlike Object(value), a nullish value throws. */
-export function dynamicWithObject(b: RealmConstructionBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
-  const value = instr.args[0]!;
-  // ToObject preserves a Proxy itself. HasBinding and the selected reference perform the traps.
+export const dynamicWithObject = (b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] =>
+  toObjectOrThrow(b, instr, instr.args[0]!, instr.result!);
+
+/**
+ * ToObject (§7.1.18) of `value` into `object`, with its TypeError for `undefined` and `null`: a with receiver, and
+ * `Object.assign`'s target. A Proxy stays itself; the operations that follow perform its traps.
+ */
+export function toObjectOrThrow(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  object: IrValueId,
+): IrInstr[] {
   return b.answeringProxies.kindChain(
     instr,
     value,
-    instr.result!,
+    object,
     (kind, result) => {
-      const object = toObjectOf(b, value, kind, result);
-      if (object) return object.instrs;
+      // No source fact holds a Symbol's or a BigInt's object for these two makers, and its methods ask that fact.
+      const made = isFamilyPrimitive(kind)
+        ? heldObjectOf(b, b.program.objects, value, kind, result)
+        : toObjectOf(b, value, kind, result)?.instrs;
+      if (made) return made;
       return kind === "null" || kind === "undefined"
         ? typeErrorThen(
             { ...b, carrier: CARRIER },
             "Cannot convert undefined or null to object",
             b.intrinsic(instr, "js.value.undefined", [], result),
           )
-        : b.abort(instr, "no ToObject carrier for this with receiver", result);
+        : b.abort(instr, `no ToObject carrier for ${article(kind)}`, result);
     },
     b.kinds.kindsOf(value),
     CARRIER,

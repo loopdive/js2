@@ -71,6 +71,12 @@ var out = [get.call(Object(Symbol("x"))), get.call(Symbol("y")), get.call(Object
   thrown(function () { JSON.stringify(Object(1n)); }).slice(0, 9)].join();`,
   ],
   [
+    "Object.assign onto a Symbol or a BigInt answers its object",
+    `var s = Symbol("q"), a = Object.assign(s, { x: 1 }), b = Object.assign(5n, { x: 2 });
+var out = [typeof a, a.x, a.valueOf() === s, Object.getPrototypeOf(a) === Symbol.prototype, typeof b, b.x, b.valueOf() === 5n,
+  Object.getPrototypeOf(b) === BigInt.prototype].join();`,
+  ],
+  [
     "functions that name neither kind are given one as an unknown value",
     `function box() { return this; }
 function count(v) { return Array.prototype.indexOf.call(v, 1); }
@@ -95,6 +101,21 @@ it.each(["o == s", "({})[o]", "[thrown(function () { String(o); })]", "(o[Symbol
       `${THROWN}var s = Symbol("k"), o = Object(s); var out = String(${use});`,
       runnerOptions(),
       "call through a value of a built-in the realm cannot call",
+    );
+  },
+  SLOW,
+);
+
+it.each([
+  ["a symbol", 'Symbol("q")'],
+  ["a bigint", "5n"],
+])(
+  "Object.assign onto %s in a program that holds no object of it is a run-time abort",
+  async (kind, value) => {
+    await abortsAtRunTime(
+      `${THROWN}var out = thrown(function () { Object.assign(${value}, { x: 1 }).valueOf(); });`,
+      runnerOptions(),
+      `no ToObject carrier for ${kind}`,
     );
   },
   SLOW,
