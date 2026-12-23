@@ -1,6 +1,6 @@
 ---
 id: 8612
-title: "Prepared path: escape and unescape as values and as properties of the global object"
+title: "Prepared path: escape and unescape as values"
 status: done
 sprint: current
 created: 2026-12-22

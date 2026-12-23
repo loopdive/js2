@@ -602,7 +602,7 @@ const MATH: PlainObject = {
   methods: Object.entries(MATH_METHOD_LENGTHS).map(
     ([name, length]): Method => [name, length, mathRequires[name] ?? ["ToNumber"]],
   ),
-  nativeMethods: [...REALM_MATH_ALGORITHMS, "atan2", MATH_SUM_PRECISE],
+  nativeMethods: [...REALM_MATH_ALGORITHMS, "atan2", "trunc", MATH_SUM_PRECISE],
   tagged: true,
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
@@ -733,8 +733,9 @@ const globalObjectRow: NativeRealmIntrinsic = {
   properties: globalValueProperties,
 };
 /**
- * (#8572) §19.2.6, (#8612) Annex B §B.2.1: the global object's functions of a string, each held alone. {@link globalValueProperties} omits
- * them: a bare name reads the intrinsic, so a write of the property has to abort until bare names follow it (#8679).
+ * (#8572) §19.2.6, (#8612) Annex B §B.2.1: the global object's functions of a string, each held alone.
+ * {@link globalValueProperties} omits them: a bare name reads the intrinsic, so a write of the property has to abort
+ * until bare names follow it (#8679).
  */
 const globalFunctionRows = (names: readonly string[], legacy: boolean): NativeRealmIntrinsic[] =>
   names.map((name) => {
@@ -1816,12 +1817,12 @@ function catalog(): readonly NativeRealmIntrinsic[] {
       DATA_VIEW_METHOD_ROWS,
     ),
     ...typedArrayRows(),
-    ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
-    // (#8136) Last, so no earlier row moves.
-    ...intlRows(),
     // (#8572, #8612) The global object's functions.
     ...globalFunctionRows(URI_FUNCTION_NAMES, false),
     ...globalFunctionRows(ANNEX_B_STRING_FUNCTION_NAMES, true),
+    ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
+    // (#8136) Last, so no earlier row moves.
+    ...intlRows(),
     ...UNLISTED_MEMBER_ROWS,
   ]);
   return rows.map((row) => ({
