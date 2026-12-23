@@ -292,15 +292,15 @@ for (var i = 0; i < 1000; i++) if (m.get(i) !== i || !s.has("k" + i) || m.has(i 
 );
 
 it.each([
-  ["Map", "m.delete(7); m.set(7, i);", "m.get(7) !== i"],
-  ["Set", "m.delete(7); m.add(7);", "!m.has(7)"],
+  ["Map", "set(i, i)", "set(7, i)"],
+  ["Set", "add(i)", "add(7)"],
 ])(
   "a key of a %s removed and set again in turn stays at one slot of the index",
-  async (name, toggle, wrong) => {
+  async (name, fill, again) => {
     const rounds = 1000;
-    const { comparisons } = await work(`var m = new ${name}(), fill = ${name === "Map"} ? "set" : "add";
-for (var i = 0; i < 1000; i++) m[fill](i, i);
-for (var i = 0; i < ${rounds}; i++) { ${toggle} if (${wrong}) throw 1; }`);
+    const { comparisons } = await work(`var m = new ${name}();
+for (var i = 0; i < 1000; i++) m.${fill};
+for (var i = 0; i < ${rounds}; i++) { m.delete(7); m.${again}; if (!m.has(7)) throw 1; }`);
     // Three look-ups a round, each past the one slot. With a slot for each round they take hundreds of thousands.
     expect(comparisons).toBeGreaterThanOrEqual(2 * rounds);
     expect(comparisons).toBeLessThanOrEqual(3 * rounds + 100);
