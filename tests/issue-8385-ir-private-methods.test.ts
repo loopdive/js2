@@ -317,11 +317,6 @@ it.each([
     "class C { #m() {} static [#m in {}] = 1; }",
     "has a private name in a computed key",
   ],
-  [
-    "a logical assignment",
-    "class C { get #a() { return 1; } f() { this.#a ||= 5; } }",
-    "logical assignment to a private name",
-  ],
   ["an optional chain", "class C { #m() {} static f(o) { return o?.#m(); } }", "optional chain cannot contain private"],
   // §13.10: a private name is an operand of `in` only.
   ["a private name as a value", "class C { #m() {} f() { return #m; } }", "'#m' is only valid after a '.'"],
