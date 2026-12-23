@@ -123,7 +123,6 @@ var out = new C().m(1) + "|" + C.s({ b: 2 }) + "|" + new C().n(1);`,
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it.each([
-  ["a rest parameter", "class C { static m(...a) { return a; } }\nC.m(1);", "has a rest or optional parameter"],
   [
     "a nested object rest element",
     "class C { set v({ a: { ...b } }) {} }\nnew C().v = { a: {} };",

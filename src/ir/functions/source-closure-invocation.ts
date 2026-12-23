@@ -16,6 +16,8 @@ import {
   type IrPlanningDiagnosticOwner,
   type IrPlanningIdentityContext,
 } from "../planning-identity.js";
+import { isMemberClosure } from "../classes/class-values.js";
+import { endsExpectedArguments } from "./parameter-entry-bindings.js";
 import { assertSourceClosureInvocationEffects } from "./source-closure-invocation-effects.js";
 import {
   sourceClosureLiteralBinding,
@@ -44,18 +46,22 @@ export function fixedClosureParameters(
     | ts.ArrowFunction
     | ts.MethodDeclaration
     | ts.GetAccessorDeclaration
-    | ts.SetAccessorDeclaration,
+    | ts.SetAccessorDeclaration
+    | ts.ConstructorDeclaration,
   signature: IrClosureSignature,
 ): Pick<NonNullable<IrFunction["closureSubtype"]>, "parameters"> {
+  // (#8329) Only its trampoline calls a class member's closure, with every parameter of its contract.
+  if (isMemberClosure(node))
+    return { parameters: { kind: "fixed", count: signature.params.length, publicLength: signature.params.length } };
   if (
     node.parameters.length !== signature.params.length ||
     node.parameters.some(
       // (#7928) A binding pattern is one fixed parameter, destructured in the entry.
-      (p) => p.dotDotDotToken || p.questionToken || (ts.isIdentifier(p.name) && p.name.text === "this"),
+      (p) => p.questionToken || (ts.isIdentifier(p.name) && p.name.text === "this"),
     )
   )
     return {};
-  const firstDefault = node.parameters.findIndex((p) => p.initializer !== undefined);
+  const firstDefault = node.parameters.findIndex(endsExpectedArguments);
   const publicLength = firstDefault < 0 ? node.parameters.length : firstDefault;
   if (publicLength !== (signature.defaultParamStart ?? signature.params.length)) return {};
   return { parameters: { kind: "fixed", count: node.parameters.length, publicLength } };
