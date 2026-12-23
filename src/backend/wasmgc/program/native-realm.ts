@@ -421,7 +421,8 @@ function beginRealm(
   const builtinRows = {
     key: key + ":builtins",
     intrinsics,
-    ...familyObjects(held, entryOf, requirements.description),
+    ...familyObjects(held, entryOf),
+    ...(requirements.description.globalKeys && { globalKeys: requirements.description.globalKeys }),
   };
   const uses = (...features: readonly string[]) =>
     requirements.description.features.some((feature) => features.includes(feature));
@@ -433,7 +434,7 @@ function beginRealm(
       ...(uses("js.object.set-integrity", "js.object.test-integrity", "js.object.own-symbols", "js.object.own-keys")
         ? { completeOwnKeys: true as const }
         : {}),
-      ...(uses("js.object.prevent-extensions", "js.object.set-integrity")
+      ...(uses("js.object.prevent-extensions", "js.object.set-integrity", "js.object.create-raw-json")
         ? { nonExtensibleObjects: true as const }
         : {}),
       ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),

@@ -14,7 +14,7 @@ area: ir
 language_feature: global-object
 goal: ir-full-coverage
 sprint: current
-related: [7609, 8004, 8045, 8143, 8414, 8547]
+related: [7609, 8004, 8045, 8143, 8414, 8547, 8718]
 assignee: "ttraenkler/gdyn"
 # 2026-12-22 (#8551): +3 lines: the second selector of the global object and its name, at the end of the one list that
 # numbers the realm's values. A selector can be appended nowhere else.
@@ -91,11 +91,14 @@ is not done: a composed name (`"Ma" + "p"`) would abort though the realm models 
   as read as a value (`reserveGlobalNames`), so the legalization needs no arm of its own.
 - **The one fact handed to the realm**: a second selector of the global object (`GLOBAL_NAMES_SELECTOR`), as `Math` and
   `Object` have. `native-realm-requirements.ts` derives from it, never from the source: the families
-  (`HELD_GLOBALS`), the stored properties (`GLOBAL_NAME_PROPERTIES`) and the proven misses.
-- **Misses**: `GlobalObjectEnumeration` (#8045) gets `unmodelled`, the names of a later edition or a host. They join its
-  `hidden` names in the existing miss proof (`partialShape`), so that proof has no new case.
+  (`HELD_GLOBALS`), the stored properties (`GLOBAL_NAME_PROPERTIES`) and the names whose miss aborts.
+- **Misses** (on #8718's table since 2026-12-23): `GlobalObjectKeys` gets `unmodelled`, the names of a later edition or a
+  host. They are entries of the one table, with a state of their own, so the miss proof has no new case.
 - **Writes**: the front end reads a bare `Map` as the realm's without asking the global object. `beforeEffectiveWrite`,
-  the one step before every define, [[Set]] and delete, aborts where one would replace a held name.
+  the one step before every define, [[Set]] and delete, asks `globalKeyState` for the key and aborts where the table says
+  that the object holds a built-in under it. No name is in a body.
+- **When**: every startup source is a module, or the program is one Script whose declarations are all known and name none
+  of the realm's globals (`leavesRealmGlobals`). Else the read aborts as before.
 - **Comparison with `undefined`**: `readsGlobalCarrier` in `identifier-read.ts` says the global object is the carrier.
 
 ### Acceptance
@@ -115,45 +118,25 @@ is not done: a composed name (`"Ma" + "p"`) would abort though the realm models 
 - The 13 neighbouring test files (global object, script `var`s, unbound globals) give the base's verdicts; nine tests in
   six of them fail on the base too.
 
-### A wrong answer fixed on the way
+### On #8718's table (2026-12-23)
 
-In an ES module a top-level `var x` was a property of the global object once the object escaped
-(`const g = globalThis; g.x` answered `1`; node: `undefined`). `scriptVarProperties` now runs only for the script goal.
-Such a read aborts, or, beside a computed read of `globalThis`, misses.
+#8718 made the global object's names data and removed the lists this change had extended. What is here is written again on
+its table: two states (`UNMODELLED`, `HELD`), one field, one condition before a write. Against the first version:
 
-### Refactor (2026-12-23)
+- The written names are entries of the table, no longer comparisons written out in the bodies of define, set and delete.
+- `in` and `Object.hasOwn` answer for a held name.
+- The functions the realm holds as values (`encodeURI`, #8572) answer by identity where the program names them as values.
+- A Module's `var` is no property of the global object: main does that itself now.
 
-`programObjects` mixed one walk, 40 flags, sets and surveys and the rules derived from them. Each concern now has a survey
-of its own in `src/ir/objects/`, in the shape `methodValueSurvey` already had: `note` in the one walk, `reserve` after it.
-
-| Module | Holds |
-| --- | --- |
-| `source-iteration-survey.ts` | what the source iterates, and the iterator families |
-| `source-realm-object-survey.ts` | reads of `Math`, `JSON`, `Reflect`, …, and what their members need |
-| `source-method-name-survey.ts` | the method names the source spells, and which it may read as values |
-| `source-regexp-survey.ts` | matches by a RegExp, and the families of their answers |
-| `source-held-wrappers.ts` | the primitive wrappers held |
-
-- `programObjects`: 279 → 204 lines; `source-plain-objects.ts`: 699 → 400 lines (main `f0aaa67440` against this change).
-  With their imports, headers and comments the six files together hold 788 lines.
-- Main's later changes to the unsplit function are in the survey each belongs to: `stack` (#8686) in the method names,
-  `Object.getOwnPropertyDescriptors` (#8651) in the method names and the realm objects.
-- Folded: the two walks over "iterates" and "the iterated operand"; three copies of "names this member of a realm object,
-  or reads it as a value" (`mayReadMember`); a TypedArray case of `reserveArrayWrappers` its Array case covers; the name
-  checks of `validGlobalKeys` and `validGlobalEnumeration` (`distinctNames`); the realm rows looked up again by id.
-- Proof: 805 of 805 rows of `scripts/prepared-byte-identity.mts` equal to main `f0aaa67440`, and, before main's later
-  changes, 53 programs written for the moved flags, each with three preludes.
-- One output changes, found in review: a program that iterates a string and names `next` now holds `next` of the String
-  iterator as a value, because the iteration survey reserves its families before the method names are read. So
-  `var n = "ab"[Symbol.iterator]().next; n.call(it)` answers as in Node, where it aborted by name; other programs that spell
-  `next` beside a string iteration grow by 0.4 to 1.2 kB. `iteration.reserve` must stay before `methods.reserve`.
+Not here: a split of `programObjects` into survey modules, which an earlier state of this PR had. It is kept under the
+local tag `split-survey-248a` for a PR of its own.
 
 ### Still open
 
 - A program that writes a host's or a later edition's name through the global object (`this.setTimeout = f`) aborts at
   the write beside a computed read.
-- Abort by name: `Float16Array`, `Iterator`, `Temporal`, the function globals (`parseInt`, `isNaN`, `decodeURI`,
-  `eval`, …), the hosts' names (`setTimeout`, `process`, …), and `console` unless the source names a member it models.
+- Abort by name: `Float16Array`, `Iterator`, `Temporal`, the function globals (`parseInt`, `isNaN`, `eval`, …; `decodeURI`
+  and its siblings unless the program reads one as a value), the hosts' names (`setTimeout`, `process`, …), and `console` unless the source names a member it models.
 - Other host names (`URL`, `Buffer`, `fetch`) miss, as `typeof URL` answers "undefined": a standalone realm has none.
 - `globalThis.Map` and `globalThis["Map"]` in a program without a computed read, `this[name]`, and an alias
   (`g[name]`) in one still abort.
@@ -164,7 +147,7 @@ of its own in `src/ir/objects/`, in the shape `methodValueSurvey` already had: `
   materialized"), on the base too: only module-init installs the realm's built-in caller.
 - A read that is also a write (`globalThis[k] += 2`) is not detected as a computed read, so it aborts unless the program
   has another one.
-- Beside a computed read these still abort: `name in globalThis`, `Object.keys` and `Object.getOwnPropertyNames` of the
+- Beside a computed read these still abort: `name in globalThis` of a name the realm lacks, `Object.keys` and `Object.getOwnPropertyNames` of the
   global object, `const {[k]: v} = globalThis`, and a Script's own functions and loop or destructured `var`s by name.
 - A built-in reached this way has the gaps it has through any alias (`const C = Symbol`), on main too: a replaced
   `Symbol.prototype.toString`, `valueOf` or `description` and a new member of it are not seen by a later member access on

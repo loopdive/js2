@@ -47,7 +47,7 @@ are one field read, and a BigUint64 element of 2^63 or more reads back as a wide
 | Unsigned box | `bigint-primitive-bodies.ts` | the narrow box |
 | Realm family `bigintArray` | `native-realm-requirements.ts` | the TypedArray family's row, now a constant both use |
 | Element conversion, content-type TypeErrors | new `ir/program/dynamic-typed-array-content.ts` | `toNumber`; one conversion for `a[i] = v`, `fill`, `set`, `map`, the constructors |
-| ToBigInt | `dynamic-bigint.ts` | the arms of `BigInt(v)`; `primitivesOf` with hint number |
+| ToBigInt | none | `bigintOf(…, "reject")` of `BigInt.asIntN` (#8502), since that is on main |
 
 Correctness: every answer as Node's, conversions before the index check, mixed content types the TypeError. What the
 path cannot do is an abort by name. A program that names neither constructor keeps its bytes.
@@ -69,7 +69,6 @@ does not name; the sample was not run again after those landed.
 
 Also changed, beside the arrays:
 
-- `BigInt(Symbol())` is the TypeError Node throws; on main it was the run-time abort for objects.
 - Two cases of the #8004 test are rewritten. One pinned that the realm holds no BigInt TypedArray constructor, which is
   no longer so. The other pinned that a write of the global object under a computed key aborts by name; it fails on main
   itself (ceaea116b2), where the write creates the binding, so the case now compares that answer with Node.
@@ -88,20 +87,20 @@ The code this change touches, in a commit of its own (the same bytes):
 - `dynamic-typed-array.ts`: the link to a `newTarget`'s prototype is a function of its own, `linkedToNewTarget`.
 - `native-realm-literals.ts`: the scans of the held rows for an id are one set of ids. (`native-realm.ts` has main's
   `holds` for the same, #8706.)
-- `dynamic-bigint.ts` and `dynamic-typed-array.ts` import the `Arm` type instead of declaring it again.
+- `dynamic-typed-array.ts` imports the `Arm` type instead of declaring it again.
 
 ## Limits
 
-- `sort()` without a comparator aborts by name: BigInt comparison (`js.object.bigint-compare`) is on open PR 8431.
+- `sort()` without a comparator aborts by name; main's BigInt comparison (`js.object.bigint-compare`) is not used for it yet.
 - Every `Atomics` function (#8540) of a BigInt array but `isLockFree` aborts by name: its steps compute with Numbers.
-- Number arrays: writing a BigInt to one stays main's ToNumber abort (the TypeError is PR 8431's too).
+- Number arrays: writing a BigInt to one stays main's ToNumber abort.
 - DataView's `getBigInt64` family stays unmodelled.
 - A Script that deletes a built-in global and reads its name afterwards (`delete this.Int8Array; typeof Int8Array`) is
   refused by name for every constructor the realm holds (Int8Array, Date and Map alike). `BigInt64Array` joins them:
   on main it was no global of the realm, so the program compiled and answered `"undefined"`. The fix is a read of the
   global object for every deleted built-in, not one for this family.
-- The message of the SyntaxError for a function written to a BigInt element names no source text, which a closure does
-  not carry: `Cannot convert function () { [native code] } to a BigInt`.
+- A function written to a BigInt element is the SyntaxError with its source text, as `BigInt(f)` on main. The text of a class
+  or a bound function, and any function's beside `delete` or `Reflect`, is the run-time abort by name there and here.
 - A realm constructor written to an element (`a[0] = Array`) aborts, as it does for an Int8Array on main.
 - A program that names neither constructor and computes the key (`globalThis["BigInt" + "64Array"]`) still misses it, as
   on main; the name is not in the hidden-globals list there, so those programs keep their bytes.
@@ -116,7 +115,7 @@ An adversarial review of 1283c727d2 (2026-12-23) found:
 
 | Finding | Resolution |
 | --- | --- |
-| A function written to a BigInt element threw `TypeError: Cannot convert NaN to a BigInt` | Fixed at the cause: ToPrimitive(function, number) answered a boxed NaN, which is right for ToNumber only. In a program that holds a BigInt array it answers the NativeFunction text (#8631's constant), a string that is no number, so ToNumber still reads NaN and ToBigInt throws the SyntaxError. A function whose own `valueOf` answers NaN keeps the TypeError |
+| A function written to a BigInt element threw `TypeError: Cannot convert NaN to a BigInt` | Fixed at the cause: ToPrimitive(function, number) answered a boxed NaN, which is right for ToNumber only. ToBigInt takes main's conversion with hint `order` (#8502), which answers the source text, so it throws the SyntaxError. A function whose own `valueOf` answers NaN keeps the TypeError |
 | `delete this.BigInt64Array` then `typeof` is refused | Listed under Limits with its family |
 | The element order was declared twice | `ELEMENT_CONSTRUCTORS` is derived from `realmArrayElements`, the list the runtime's bodies use |
 | The rewritten #8004 cases and `BigInt(Symbol())` were not named | Named under Result |
