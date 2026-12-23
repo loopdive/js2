@@ -135,6 +135,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly iterator?: TypeReservation;
   /** (#8071) Where the realm holds promises: their carrier. */
   readonly promise?: TypeReservation;
+  /** (#8602) Where the realm holds proxies: their carrier, which an accessor half can be. */
+  readonly proxies?: TypeReservation;
   /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
   readonly algorithms?: Readonly<Record<string, FunctionReservation>>;
 }
@@ -249,6 +251,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           ...required,
           "errorCreate",
           "accessorCalls",
+          "proxies",
           "wrappers",
           "date",
           "regexp",
@@ -840,6 +843,7 @@ function operands(
         ),
     }),
     ...(calls && { accessorCalls: [calls.get.handle, calls.set.handle] as const }),
+    ...(owner.dependencies.proxies && { proxyTypeIdx: tx.physicalIndex(owner.dependencies.proxies) }),
     ...(owner.dependencies.derivedConstructor && {
       derivedConstructorBag: tx.physicalIndex(owner.dependencies.derivedConstructor),
     }),

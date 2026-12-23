@@ -18,6 +18,7 @@ import {
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { orProxyTest } from "./proxy-realm-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { isHeldGlobalKey, mayHaveUnstoredKey } from "./global-key-bodies.js";
@@ -438,15 +439,15 @@ export function buildBuiltinFunctionGetOwn(d: BuiltinFunctionPropertyOperands): 
 }
 /**
  * (#7354 O2) Call(`callee`, `receiver`, the locals `args`) of an accessor half, which ToPropertyDescriptor's IsCallable
- * left a built-in or a source closure, leaving the result: a built-in through the kernel's own call
- * (`buildBuiltinVectorCall`); a source closure through the program's dispatcher of that arity, or, without
+ * left a built-in, a source closure or (#8602) a proxy, leaving the result: a built-in through the kernel's own call
+ * (`buildBuiltinVectorCall`); any other through the program's dispatcher of that arity, or, without
  * `accessorCalls` (no source closure can be stored as a half: `realmAccessors`), the trap. `args`: the arguments and a
  * free externref local for their vector. The callee is program code: a caller must not use anything it computed about an
  * object before the call.
  */
 export type AccessorCallOperands = Pick<
   BuiltinFunctionPropertyOperands,
-  "match" | "entries" | "accessorCalls" | "newVector" | "push" | "vectorTypeIdx" | "callVector"
+  "match" | "entries" | "accessorCalls" | "proxyTypeIdx" | "newVector" | "push" | "vectorTypeIdx" | "callVector"
 >;
 export function buildAccessorCall(
   d: AccessorCallOperands,
@@ -459,6 +460,7 @@ export function buildAccessorCall(
   return [
     get(callee),
     ...hasSourceClosureLayout(d),
+    ...orProxyTest(callee, d.proxyTypeIdx),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },

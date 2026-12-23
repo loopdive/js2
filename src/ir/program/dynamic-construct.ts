@@ -13,8 +13,8 @@ import { inCarrierForm } from "./dynamic-carrier-types.js";
 import { constructValue, whereSourceClosure, type Construct } from "./dynamic-function-operations.js";
 import { constructHeldThroughValue, constructsByIdentity } from "./dynamic-held-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { proxyInvoke } from "./dynamic-proxy-invocation.js";
-import { realmConstructorOf } from "./dynamic-realm-calls.js";
+import { proxyConstruct } from "./dynamic-proxy-invocation.js";
+import { realmConstructorOf, vectorOf } from "./dynamic-realm-calls.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
@@ -98,9 +98,22 @@ function generalConstruct(b: ObjectStaticBuilders, instr: Construct, ofSource: A
     instr,
     callee,
     (kind) => kind === "proxy",
-    proxyInvoke(b, instr, callee, args),
+    proxyConstruct(b, instr, callee, vectorOfArguments(b, instr)),
     () => (r) => unproxied(r).map(inCarrierForm),
     instr.result!,
     CARRIER,
   );
 }
+
+/** The caller vector of `instr`'s arguments. The trap's array reads its length, so no arguments make one too. */
+const vectorOfArguments =
+  (b: ObjectStaticBuilders, instr: Construct) =>
+  (then: (list: IrValueId) => Arm): Arm =>
+  (r) => {
+    const [list, absent] = [b.fresh(), b.fresh()];
+    return [
+      b.intrinsic(instr, "js.value.undefined", [], absent),
+      ...vectorOf(b, [...instr.args, absent], list, instr.args.length),
+      ...then(list)(r),
+    ];
+  };

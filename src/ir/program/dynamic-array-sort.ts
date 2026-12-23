@@ -68,7 +68,7 @@ const sortOf =
     const byDefault = order.byDefault(b, instr);
     if (comparefn === undefined) return elements.receive(sorted(byDefault), result, STRING_ELEMENTS);
     const absent = b.holds(instr, comparefn, ["undefined"]);
-    const callable = b.holds(instr, comparefn, ["function"]);
+    const callable = b.callable(instr, comparefn);
     const valid = b.fresh();
     const compared: SortAfter = (x, y, after) => [
       b.branch(

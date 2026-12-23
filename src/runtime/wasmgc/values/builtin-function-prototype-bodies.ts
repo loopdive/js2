@@ -30,6 +30,8 @@ export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropert
   readonly lookup: FuncHandle;
   readonly hashedStringType: number;
   readonly stringWrapperType?: number;
+  /** (#8782) The carrier of the realm's TypedArrays, and `js.object.typed-array-key`: -2 where a key names no element. */
+  readonly elementKey?: { readonly bufferTypeIdx: number; readonly key: FuncHandle };
   readonly isExtensible: FuncHandle;
   /** The program can make an object non-extensible: OrdinarySet checks extensibility before it creates a property. */
   readonly nonExtensibleObjects?: true;
@@ -309,11 +311,12 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
 export function buildBuiltinFunctionGet(
   d: BuiltinFunctionPrototypeOperands,
   result: "status-value" | "value" = "status-value",
-): BuiltinFunctionDefinition {
+): BuiltinFunctionDefinition & { readonly ordinaryHits: number } {
   const [entry, getter, status] = [3, 4, 5];
   const foundStatus = (): Instr[] => (result === "value" ? [] : [n(1)]);
   const fast = buildHintedDataGet(d, entry, status + 1, foundStatus);
   return {
+    ordinaryHits: fast.body.length,
     locals: [
       { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "getter", type: { kind: "externref" } },

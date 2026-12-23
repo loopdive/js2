@@ -29,6 +29,7 @@ import {
   type TypedArrayContract,
 } from "../../../runtime/contracts/realm-buffer-family.js";
 import { builtinTypeError, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   buildBufferSliceLength,
   buildBufferSliceCopy,
@@ -41,6 +42,7 @@ import {
   buildDataViewSetDefinition,
   buildToIndexDefinition,
   packedElementSizes,
+  type Definition,
   type RealmBufferOperands,
 } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
 import {
@@ -390,17 +392,16 @@ const bigIntArrayOperands = (
 export function withTypedArrayAccessOf(
   { buffers, values }: { readonly buffers?: NativeRealmBuffers; readonly values: NativeValueReservations },
   feature: OrdinaryObjectRuntimeFeature,
-  definition: { locals: LocalDef[]; body: Instr[] },
-): { locals: LocalDef[]; body: Instr[] } {
+  definition: Definition & { readonly ordinaryHits?: number },
+): Definition {
   const access = TYPED_ARRAY_ACCESS[feature];
   const typed = buffers?.typedArrays;
   if (!typed || !access) return definition;
   return withTypedArrayAccess(
     {
-      bufferTypeIdx: buffers.carrier.typeIndex,
+      ...elementKeyOf(buffers).elementKey!,
       firstSlot: buffers.firstSlot,
       elementSizes: elementSizesOf(buffers),
-      key: buffers.contracts["js.object.typed-array-key"]!.handle,
       elementGet: typed.elementGet.handle,
       elementSet: buffers.contracts["js.object.typed-array-set"]!.handle,
       isNumber: values.functions.isNumber.handle,
@@ -418,4 +419,11 @@ export function withTypedArrayAccessOf(
     declaration(feature).params.length,
     definition,
   );
+}
+
+/** (#8782) How the fast read tells an element key, where the realm holds the TypedArrays. */
+export function elementKeyOf(buffers?: NativeRealmBuffers): Pick<BuiltinFunctionPrototypeOperands, "elementKey"> {
+  if (!buffers?.typedArrays) return {};
+  const key = buffers.contracts["js.object.typed-array-key"]!.handle;
+  return { elementKey: { bufferTypeIdx: buffers.carrier.typeIndex, key } };
 }
