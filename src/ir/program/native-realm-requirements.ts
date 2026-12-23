@@ -567,6 +567,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.set-date-time",
       "js.object.date-utc",
       "js.object.date-component",
+      "js.object.date-iso-string",
     ]),
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_NOW_ID, DATE_UTC_ID],
     pinned: pinnedMembers([
