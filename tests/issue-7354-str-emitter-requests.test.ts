@@ -74,7 +74,7 @@ describe("#7354 Str — string operations through preparedNativeStringResolver",
   it("realises each operation for its own owner", () => {
     expect(s.resolver(eq.owner).emitStringEquals()).toEqual([{ op: "call", funcIdx: s.pack.equality!.equals.handle }]);
     expect(s.resolver(len.owner).emitStringLen()).toEqual([
-      { op: "struct.get", typeIdx: s.pack.strings.layout.anyStrTypeIdx, fieldIdx: 0 },
+      { op: "record.get", type: s.pack.strings.layout.anyStrTypeIdx, field: 0 },
     ]);
     expect(s.resolver(cat.owner).emitStringConcat!()).toEqual([{ op: "call", funcIdx: s.pack.output!.concat.handle }]);
   });
