@@ -24,7 +24,7 @@ import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import { rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { SYMBOL_CONVERSION } from "./dynamic-symbol.js";
 import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
-import type { Arm, ChainBuilders, conversionBuilders } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders, conversionBuilders, OperatorExpansion } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
@@ -186,8 +186,6 @@ export function bigintOrder(
   );
 }
 
-type Expansion = (instr: IrInstr & { kind: "call" }) => IrInstr[];
-
 export function numericOperatorBuilders(builders: ChainBuilders, conversions: ReturnType<typeof conversionBuilders>) {
   const { fresh, intrinsic, kinds } = builders;
   const { toNumber, primitivesOf } = conversions;
@@ -273,12 +271,12 @@ export function numericOperatorBuilders(builders: ChainBuilders, conversions: Re
     };
     return [...instrs, ...choose(builders, big, ofBigInt, ofNumber, result, CARRIER)];
   };
-  const expansions = new Map<string, Expansion>([
-    ...Object.values(NUMERIC_OPERATORS).map((operator): [string, Expansion] => [
+  const expansions = new Map<string, OperatorExpansion>([
+    ...Object.values(NUMERIC_OPERATORS).map((operator): [string, OperatorExpansion] => [
       operator.helper,
       (instr) => binary(instr, operator, [instr.args[0]!, instr.args[1]!], instr.result!),
     ]),
-    ...Object.values(UNARY_NUMERIC_OPERATORS).map((operator): [string, Expansion] => [
+    ...Object.values(UNARY_NUMERIC_OPERATORS).map((operator): [string, OperatorExpansion] => [
       operator.helper,
       (instr) => unary(instr, operator, instr.args[0]!, instr.result!),
     ]),

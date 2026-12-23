@@ -108,6 +108,9 @@ export type KnownKinds = ReturnType<typeof knownKinds>;
 /** One arm of a chain or a branch: its instructions, answering into `result`. */
 export type Arm = (result: IrValueId) => IrInstr[];
 
+/** What a front-end operator helper's call is expanded to. */
+export type OperatorExpansion = (instr: Extract<IrInstr, { kind: "call" }>) => IrInstr[];
+
 /** (#7486) The program-wide id of a run-time abort site with `reason`, where the build records its sites. */
 export type AbortSite = (reason: string, shared?: boolean) => number | undefined;
 
@@ -505,7 +508,7 @@ export function conversionBuilders(
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
-    return [sharedConversionCall(instr, toPrimitiveHelper(variant), value, result, CARRIER)];
+    return [sharedConversionCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
   };
   const toStringArm = (
     instr: IrInstr,
@@ -630,7 +633,7 @@ export function conversionBuilders(
           return convert(r);
         // Keep the program-wide abort id and diagnostic owner at the first conversion site.
         if (converted.includes("bigint")) builders.abortSite(BIGINT_ABORT.toNumber, true);
-        return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, value, r, F64)];
+        return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
       };
       return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];
     }

@@ -16,13 +16,16 @@ import type { IrType } from "../core/types.js";
 import { RELATIONAL_OPERATORS, type RelationalOperator } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { bigintOrder } from "./dynamic-numeric-operators.js";
 import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
-import { I32, booleanConst, type Arm, type ChainBuilders, type conversionBuilders } from "./dynamic-value-chains.js";
+import {
+  I32,
+  booleanConst,
+  type Arm,
+  type ChainBuilders,
+  type conversionBuilders,
+  type OperatorExpansion,
+} from "./dynamic-value-chains.js";
 import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { numberConst } from "./dynamic-value-types.js";
-
-/** The relational operator the front-end helper `symbol` stands for, if it is one. */
-export const relationalOfHelper = (symbol: string): RelationalOperator | undefined =>
-  Object.values(RELATIONAL_OPERATORS).find((operator) => operator.helper === symbol);
 
 const NULLISH: readonly CarrierKind[] = ["undefined", "null"];
 const STRING: readonly CarrierKind[] = ["string"];
@@ -225,5 +228,12 @@ export function comparisonBuilders(
       type,
     );
   };
-  return { relational, strictEquality, looseEquality };
+  const expansions = new Map(
+    Object.values(RELATIONAL_OPERATORS).map((operator): [string, OperatorExpansion] => [
+      operator.helper,
+      (instr) => relational(instr, operator, [instr.args[0]!, instr.args[1]!], instr.result!),
+    ]),
+  );
+  /** `expansionOf`: the expansion of the front-end helper `symbol`, if it is a relational operator's. */
+  return { expansionOf: (symbol: string) => expansions.get(symbol), strictEquality, looseEquality };
 }

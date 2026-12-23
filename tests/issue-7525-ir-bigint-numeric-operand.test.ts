@@ -133,8 +133,12 @@ describe("#7525 — the Prepared path computes these operators, and refuses unar
 
   // (#8349, #8377) The operators of BigInts are the legalization's exact arithmetic.
   it.each([
+    [
+      "binary ** on narrowed BigInts",
+      'function f(t, u) { if (typeof t === "bigint" && typeof u === "bigint") return typeof (t ** u); return "o"; }',
+    ],
     ["++ on a narrowed BigInt", 'function f(t) { if (typeof t === "bigint") { t++; return typeof t; } return "o"; }'],
-    ...["*=", "+=", "-=", "<<="].map(
+    ...["*=", "**=", "+=", "-=", "<<="].map(
       (op) =>
         [
           `${op} on narrowed BigInts`,

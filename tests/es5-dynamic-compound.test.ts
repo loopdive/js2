@@ -1,7 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import ts from "typescript";
-import { compoundWriteAdmissible } from "../src/ir/analysis/operand-admissibility.js";
 import { compile } from "../src/index.js";
 // IR-overlay runtime controls; not whole-program Test262 qualification.
 for (const strict of [false, true])
@@ -42,11 +40,6 @@ for (const strict of [false, true])
       (instance.exports.__module_init as () => void)();
     });
   }
-
-it("keeps dynamic exponentiation outside this ES5 admission", () => {
-  for (const rhs of ["number", "dynamic", "undefined"] as const)
-    expect(compoundWriteAdmissible(ts.SyntaxKind.AsteriskAsteriskEqualsToken, "dynamic", rhs, true)).toBe(false);
-});
 
 const REFUSAL_PRELUDE = 'function fs() { return "2"; } var n; n = 3; var y; y = 1;';
 

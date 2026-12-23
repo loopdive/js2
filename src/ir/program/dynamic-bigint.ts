@@ -180,7 +180,7 @@ export function bigintMethodAnswer(
   };
   const text = radixToString(b, instr, radix ?? 10, "BigInt.prototype.toString", formatted(10), formatted);
   return (result) =>
-    b.kindChain(
+    b.answeringProxies.kindChain(
       instr,
       receiver,
       result,

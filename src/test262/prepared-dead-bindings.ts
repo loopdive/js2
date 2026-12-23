@@ -2,6 +2,7 @@
 import type { CompileOptions } from "../index.js";
 import type { analyzeMultiSource } from "../checker/index.js";
 import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-file-paths.js";
+import { UNRESOLVED_NAME_DIAG_CODES } from "../compiler/import-manifest.js";
 import { preparedEntrySourceGoal } from "../compiler/prepared-code-strictness.js";
 import { constantStringValue } from "../shared/literal-string-value.js";
 import { literalFunctionSiteTexts, rejectsLiteralEvalText } from "../ir/eval/literal-dynamic-code.js";
@@ -25,8 +26,14 @@ const GOAL_WALKS: readonly Partial<CompileOptions>[] = [
 ];
 
 /**
+ * An unresolved name is a ReferenceError where it is evaluated, which a dead binding never is, so dropping it loses no
+ * early error. 18004 is the same for a shorthand property (`{ x }`).
+ */
+const NO_EARLY_ERROR_CODES: ReadonlySet<number> = new Set([...UNRESOLVED_NAME_DIAG_CODES, 18004]);
+
+/**
  * Where the unelided source carries a frontend error: its TypeScript diagnostics (syntactic and, unless skipped,
- * semantic) and its ES early errors (`GOAL_WALKS`). Pinning more than the gate rejects only keeps a dead binding.
+ * semantic, an unresolved name aside) and its ES early errors (`GOAL_WALKS`). Pinning more than the gate rejects only keeps a dead binding.
  * Undefined when an error in the source has no position, so no statement can be shown free of one.
  */
 function frontendErrorOffsets(
@@ -38,6 +45,7 @@ function frontendErrorOffsets(
   const offsets: number[] = [];
   for (const diagnostic of [...analysis.syntacticDiagnostics, ...analysis.diagnostics]) {
     if (diagnostic.category !== ts.DiagnosticCategory.Error || diagnostic.file !== source) continue;
+    if (NO_EARLY_ERROR_CODES.has(diagnostic.code)) continue;
     if (diagnostic.start === undefined) return undefined;
     offsets.push(diagnostic.start);
   }

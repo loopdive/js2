@@ -38,7 +38,7 @@ interface BigIntRouteContext {
  * Whether the dynamic `operator` over these operands takes the BigInt route: an operand has a BigInt member, and the
  * Prepared lane's legalization implements the operator over it. A BigInt operand without that route is refused.
  */
-export function takesBigIntRoute(
+function takesBigIntRoute(
   cx: BigIntRouteContext,
   operator: ts.SyntaxKind,
   ...operands: readonly ts.Expression[]
