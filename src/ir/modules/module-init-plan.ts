@@ -24,7 +24,7 @@ import {
 } from "./module-init-vars.js";
 import type { DeclaredGlobalKey } from "../../shared/contracts/provided-global-name.js";
 import { liveFunctionDeclaration, sharesFunctionBinding } from "./script-function-bindings.js";
-import type { RepeatedGlobals, ScriptVarModel } from "../../shared/var-declaration-lists.js";
+import type { ScriptVarModel } from "../../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
 import type {
@@ -98,7 +98,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly readsUnstoredGlobalKey?: boolean;
   /** (#8855) The initializer has a prologue (`IrModuleInitPlan.prologue`). */
   readonly prologue?: boolean;
-  readonly repeatedGlobals?: RepeatedGlobals;
+  /** (#7672, #8373) The `var` names a property the global object has before the Script runs, so it binds nothing. */
+  readonly repeatsGlobal?: (declaration: ts.Node) => boolean;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
 }
@@ -307,7 +308,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       const statementBindingIds: IrBindingId[] = [];
       for (const declaration of statement.declarationList.declarations) {
         if (
-          input.repeatedGlobals?.has(declaration) ||
+          input.repeatsGlobal?.(declaration) ||
           (scriptVarModel === "with-for-in-of-heads" &&
             !input.evalVarProperty &&
             (sharesFunctionBinding(declaration) || isGlobalConstantVar(declaration)))
@@ -520,7 +521,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       scriptVarModel,
       declarationOrder,
       declarationOrdinal,
-      (binding) => redeclared.has(binding) || input.repeatedGlobals?.has(binding) === true,
+      (binding) => redeclared.has(binding) || input.repeatsGlobal?.(binding) === true,
       input.evalVarProperty === true,
     ),
   );

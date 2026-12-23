@@ -163,7 +163,7 @@ import {
   buildWrapperCreateDefinition,
   buildWrapperDataDefinition,
 } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
-import { realmWrapperKinds, realmWrapperRepresentation, type NativeRealmWrappers } from "./native-realm-wrappers.js";
+import { converting, realmWrapperOperands, type NativeRealmWrappers } from "./native-realm-wrappers.js";
 import {
   buildErrorToStringDefinition,
   buildHasBrandDefinition,
@@ -188,7 +188,7 @@ import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./n
 import { DATE_ROWS } from "./native-realm-dates.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
-import { PROXY_ROWS, proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
+import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -278,13 +278,12 @@ const WRAPPER_METHODS = ["valueOf", "toString"] as const;
 const wrapperMethodMessage = (kind: string, method: string) =>
   kind + ".prototype." + method + " requires that 'this' be a " + kind;
 /** (#7561) The realm's held wrapper kinds, with their representation (`SLOT`). */
-function wrapperKinds({ values, kernel, wrappers }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
-  const anyStrTypeIdx = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx;
-  return {
-    ...realmWrapperRepresentation(values, anyStrTypeIdx),
-    kinds: wrappers ? realmWrapperKinds(tx, wrappers) : [],
-  };
-}
+const wrapperKinds = (d: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) =>
+  realmWrapperOperands(
+    tx,
+    d,
+    nativeBuiltinFunctionRequestDependencies(tx, d.kernel.requests).strings.layout.anyStrTypeIdx,
+  );
 /** (#7697, #8400) A string body's string: param 0, which the IR has already converted (ToString). */
 function flatStringBindings({ kernel, flatten }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
   const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
@@ -1246,18 +1245,14 @@ const ROWS = {
       const key = literalKey(tx, dependencies);
       const held = wrapperKinds(dependencies, tx);
       const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
-      const method = (kind: string, name: (typeof WRAPPER_METHODS)[number]) => ({
-        value: [
-          {
-            op: "call",
-            funcIdx: binding(realmMethodId(kind + ".prototype", name)).getter.handle,
-          } as Instr,
-        ],
-        throwTypeError: builtinTypeError(d, key(wrapperMethodMessage(kind, name))),
-      });
+      const methods = (kind: string) =>
+        WRAPPER_METHODS.map((name) => ({
+          value: [{ op: "call", funcIdx: binding(realmMethodId(kind + ".prototype", name)).getter.handle } as Instr],
+          throwTypeError: builtinTypeError(d, key(wrapperMethodMessage(kind, name))),
+        }));
       return buildWrapperDataDefinition({
         ...held,
-        kinds: held.kinds.map((row) => ({ ...row, methods: WRAPPER_METHODS.map((name) => method(row.kind, name)) })),
+        methodKinds: converting(held.kinds).map((row) => ({ ...row, methods: methods(row.kind) })),
         undefinedGlobal: d.undefinedGlobal,
         sameValue: d.sameValue,
       });
@@ -1540,6 +1535,7 @@ export function fillNativeSourceObjectResources(
       buildToPropertyDescriptorDefinition(
         objectStaticOperands(owner.dependencies, tx),
         owner.dependencies.toBoolean!.handle,
+        realmCallableTest(pack.served, owner.dependencies.kernel),
       ),
     );
   if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);

@@ -49,9 +49,13 @@ In the last row module-init exists, but the plan calls it only for statements th
 - `buildIrUnitInventory` gives a source on the option `initializedWithoutCode` its module-init unit, the third fallback
   of the existing anchor.
 - `prepareIrProgramSources` reads the facts with a unit in every source without code, then once more without those that
-  have no prologue. So a program that needs none keeps its bytes.
+  have no prologue. So a program that needs none keeps its bytes. The second reading asks the per-source refusals
+  (`preparedSelectRefusal`) only of the sources that lost their unit: nothing changed for the others.
 - `IrModuleInitPlan.prologue` makes `hasStartupWork` true, the one place that decides whether an initializer runs.
-- Removed: the refusal "read as a value is in a module that runs no top-level code", which cannot happen any more.
+- Only where the policy has the native probe for `undefined`, as the compiler's own policy does: the caller's algorithms
+  need it. With a hand-made policy without it a source without code keeps having no initializer, and the refusal "read as
+  a value is in a module that runs no top-level code" stays for it. (Found with the merge: 190 unit tests build such a
+  policy and failed before this condition.)
 
 Acceptance: the table's rows answer as Node does; a program with none of them compiles to the same bytes. Quality: one
 module decides, and no consumer (`replace`, spread, `Reflect`) knows about the missing initializer.
@@ -59,10 +63,31 @@ module decides, and no consumer (`replace`, spread, `Reflect`) knows about the m
 ## Result
 
 - `scripts/prepared-byte-identity.mts`: 798 of 805 outcomes are main's; the other 7 were the removed refusal and now
-  compile (2026-12-23, base fb4884f5f5).
+  compile (2026-12-23, base fb4884f5f5; the same 798 and 7 after the merge, base 4457040f2b).
 - Compile time of 800 numeric functions without top-level code, 5 runs in 2 processes each: median 6.3 s on main, 7.0 s
   here (the facts are read twice; the noise is of that order). A program whose sources all run code is not touched.
-- Left: `runsTopLevelCode` of `programFacts` (#8820) is now always true. Its argument sits in
-  `source-dynamic-contracts.ts`, which takes no new PR at the moment; it goes with the next change there. PR 8663 (#8720)
-  answers the same programs with an abort body and is not needed for them any more.
+- Left: `runsTopLevelCode` of `programFacts` (#8820) decides nothing any more under the compiler's own policy,
+  only under one without the `undefined` probe.
 - Left: a class in a module without top-level code is refused by its TDZ (#7842), as it is with top-level code.
+
+### With the realm libraries (#8373, PR 8725) and Node's modules (#8802, PR 8758)
+
+Merged with main 4457040f2b, 2026-12-23.
+
+- A library always runs code and runs first, so its initializer installs the built-in caller and a module of functions
+  alone behind it needs none for that. It still gets one for its own function values. Three tests.
+- Node's modules reach the compiler as one script that calls itself, which has top-level code: read once.
+- Compile time, median of 3 runs in 2 processes: a library of 100 classes behind a module of one function 6.5 s
+  (main 7.2 and 7.3 s, noise); 20 modules of 12 functions 7.1 and 7.6 s (main 6.7 and 7.0 s).
+
+### PR 8663 (#8720), on hold
+
+It has two parts, against a main without #8820:
+
+- "No built-in caller where nothing runs top-level code" is on main since #8820.
+- A spread call without any function value (`never(a) { return Boolean(...a); }`) becomes the function's named abort
+  instead of refusing the program. Here such a program has the caller and the call is compiled. Its test file passes
+  on this branch (7 tests), and none of its functions has an abort body any more.
+
+What it does and this change does not: an uncalled function costs next to nothing under its rule (measured on main:
+45 bytes for `function never(a) { return a.map(Math.abs); }`), while here it brings the built-ins it could call (43 KB).

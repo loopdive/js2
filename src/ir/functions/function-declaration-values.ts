@@ -398,7 +398,14 @@ export function declarationValues(
     const own = declaration.name;
     const rewritten = own !== undefined && preparedBindingRewritten(checker, own);
     const unit = sourceCallableUnit(identity, signatures, declaration);
-    const global = moduleInitDynamicHome(plan.unitId!, plan.sourceId, binding.globalBindingId!, name, {
+    // A script without top-level code has no module-init to make the value: nothing of it runs.
+    const moduleInit =
+      plan.unitId ??
+      refuse(
+        declaration,
+        `is in a ${ts.isExternalModule(declaration.getSourceFile()) ? "module" : "script"} that runs no top-level code`,
+      );
+    const global = moduleInitDynamicHome(moduleInit, plan.sourceId, binding.globalBindingId!, name, {
       type: irDynamic(rewritten ? undefined : JS_TAG_IDS.Function),
       mutable: rewritten,
     });

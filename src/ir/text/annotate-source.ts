@@ -4,6 +4,8 @@
 // note after the first gets a line of its own. The program may not hold the marker itself, so the first
 // marker of a line is where its notes start, whatever they say.
 
+import { ts } from "../../ts-api.js";
+
 const MARKER = "//|";
 const MAX_CODE_COLUMN = 60;
 
@@ -19,15 +21,37 @@ export function stripAnnotations(text: string): string {
     .join("\n");
 }
 
+/** The 1-based line behind which a note of each line stands: a line that ends inside a template literal has none. */
+function noteLines(source: string): (line: number) => number {
+  const file = ts.createSourceFile("source.ts", source, ts.ScriptTarget.Latest);
+  const lineOf = (position: number): number => file.getLineAndCharacterOfPosition(position).line + 1;
+  const ends = new Map<number, number>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isTemplateExpression(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      const end = lineOf(node.end);
+      for (let line = lineOf(node.getStart(file)); line < end; line++)
+        ends.set(line, Math.max(end, ends.get(line) ?? 0));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  const settle = (line: number): number => (ends.has(line) ? settle(ends.get(line)!) : line);
+  return settle;
+}
+
 /** `notes` by 1-based source line. Line ends become `\n`. */
 export function annotateSource(source: string, notes: ReadonlyMap<number, readonly string[]>): string {
   if (source.includes(MARKER)) throw new Error(`the source holds ${MARKER}, the marker of its annotations`);
   const lines = source.split(/\r?\n/);
-  const annotated = lines.filter((line, index) => notes.has(index + 1) && line.length <= MAX_CODE_COLUMN);
+  const lineFor = noteLines(source);
+  const placed = new Map<number, string[]>();
+  for (const [line, texts] of [...notes].sort(([a], [b]) => a - b))
+    placed.set(lineFor(line), [...(placed.get(lineFor(line)) ?? []), ...texts]);
+  const annotated = lines.filter((line, index) => placed.has(index + 1) && line.length <= MAX_CODE_COLUMN);
   const column = Math.max(0, ...annotated.map((line) => line.length)) + 1;
   return lines
     .flatMap((line, index) => {
-      const [first, ...rest] = (notes.get(index + 1) ?? []).map((note) => note.replaceAll("\n", "\\n"));
+      const [first, ...rest] = (placed.get(index + 1) ?? []).map((note) => note.replaceAll("\n", "\\n"));
       if (first === undefined) return [line];
       return [
         `${line.padEnd(column - 1)} ${MARKER} ${first}`,

@@ -4,7 +4,8 @@
 // built-in caller. Each program is modules of functions alone, behind a typed entry that only calls `run`.
 import { expect, it } from "vitest";
 import { typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
-import { compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
+import type { CompileResult } from "../src/index.js";
+import { compile, compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { preparedOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -13,14 +14,19 @@ const SLOW = 240_000;
 async function compiled(files: Readonly<Record<string, string>>) {
   const typed = typedEntryProgram(files["m.js"]!, [{ name: "run", arity: 0 }], "m.js");
   const options = { ...preparedOptions(), fileName: typed.entry, skipSemanticDiagnostics: true };
-  const result = await compileMulti({ ...files, ...typed.files }, typed.entry, options);
+  return complete(await compileMulti({ ...files, ...typed.files }, typed.entry, options));
+}
+
+function complete(result: CompileResult): CompileResult {
   expect(result.errors.filter(({ severity }) => severity !== "warning").map(({ message }) => message)).toEqual([]);
   expect(requiredPreparedAbortBodies(result)).toEqual([]);
   return result;
 }
 
-const run = async (files: Readonly<Record<string, string>>): Promise<number> =>
-  (instantiatePreparedArtifact(await compiled(files)).instance.exports.run as () => number)();
+const answerOf = (result: CompileResult): number =>
+  (instantiatePreparedArtifact(result).instance.exports.run as () => number)();
+
+const run = async (files: Readonly<Record<string, string>>): Promise<number> => answerOf(await compiled(files));
 
 it.each([
   ["a function replacement", "return 'banana'.replace(/a/g, function (c) { return c + 'xy'; }).length;"],
@@ -103,6 +109,39 @@ it.each<[string, Readonly<Record<string, string>>, number]>([
     11,
   ],
 ])("%s", async (_label, files, answer) => expect(await run(files)).toBe(answer), SLOW);
+
+const LIBRARY = `const realm = globalThis;
+class Box { constructor(n) { this.n = n; } }
+const Tools = { box: (n) => new Box(n), add(a, b) { return a + b; } };
+Object.defineProperty(realm, "Tools", { value: Tools, writable: true, enumerable: false, configurable: true });
+export {};`;
+
+// (#8373) The library runs code before the module of functions alone, and is analysed as a program of its own.
+it.each([
+  ["needs no initializer", "export function run(): number { return Tools.box(4).n; }", 4],
+  ["calls its method with a spread", "export function run(): number { return Tools.add(...[1, 2]); }", 3],
+  [
+    "makes its own function value",
+    "function g() { return 'xy'; } export function run(): number { return Tools.add('banana'.replace(/a/g, g).length, 1); }",
+    10,
+  ],
+])(
+  "a module of functions alone behind a realm library %s",
+  async (_label, source, answer) => {
+    const library = { name: "tools", globals: ["Tools"], members: [] };
+    const realmLibraries = [{ library, kind: "source" as const, text: LIBRARY }];
+    const options = { ...preparedOptions(), fileName: "m.ts", skipSemanticDiagnostics: true, realmLibraries };
+    expect(answerOf(complete(await compile(source, options)))).toBe(answer);
+  },
+  SLOW,
+);
+
+it("a class whose module loses its initializer is still asked for its refusals", async () => {
+  const source = "class C { m() { return 1; } } export function run(): number { return new C().m(); }";
+  const options = { ...preparedOptions(), fileName: "m.ts", skipSemanticDiagnostics: true };
+  const { errors } = await compile(source, options);
+  expect(errors.map(({ message }) => message).join()).toMatch(/class C is read /);
+});
 
 it("a program that needs neither has no initializer", async () => {
   const { binary } = await compiled({ "m.js": "export function run() { return 2; }" });

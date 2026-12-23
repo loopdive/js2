@@ -6,12 +6,23 @@
  * source, because they say which of them has the work; the others then lose theirs.
  */
 import type { ts } from "../../ts-api.js";
-import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
+import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import { createsFunctionObjects, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { sourceOwnsModuleInitUnit } from "../modules/module-init.js";
 
-/** The startup sources without top-level code. */
-export const sourcesWithoutCode = (startupSources: readonly ts.SourceFile[]): ReadonlySet<ts.SourceFile> =>
-  new Set(startupSources.filter((source) => !sourceOwnsModuleInitUnit(source)));
+/**
+ * The startup sources without top-level code, where the target can run a prologue: it has function objects, and the
+ * probe for `undefined` that the built-in caller's algorithms use. Elsewhere such a source has no initializer.
+ */
+export const sourcesWithoutCode = (
+  policy: RuntimeManifestPolicy,
+  startupSources: readonly ts.SourceFile[],
+): ReadonlySet<ts.SourceFile> =>
+  new Set(
+    createsFunctionObjects(policy) && policy.externIsUndefined?.probe === "native"
+      ? startupSources.filter((source) => !sourceOwnsModuleInitUnit(source))
+      : [],
+  );
 
 /**
  * The startup sources, in evaluation order, whose initializer has a prologue. One initializer installs the built-in

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { librariesFirst, ownSources } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
 import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
@@ -1299,29 +1300,33 @@ function finishSourceMapCatalog(
 
 /**
  * The input's inventory options for its own entry and checker; (#7363 A3) each dynamic-code source after its site; (#8855)
- * an initializer in each startup source without code, or in the `initialized` ones.
+ * an initializer in each startup source without code but the `uninitialized` ones.
  */
 function sourceInventoryOptions(
   input: IrProgramSourceInput,
   { sources, dependencies }: ReturnType<typeof programLiteralDynamicCode>,
-  initialized: ReadonlySet<ts.SourceFile> | undefined,
+  uninitialized: ReadonlySet<ts.SourceFile>,
 ): BuildIrUnitInventoryOptions & Required<Pick<BuildIrUnitInventoryOptions, "initializedWithoutCode">> {
-  const functionObjects = createsFunctionObjects(input.policy);
   return {
     ...input.inventoryOptions,
     entrySource: input.entrySource,
     checker: input.checker,
-    nestedClassMemberClosures: functionObjects,
-    initializedWithoutCode:
-      initialized ?? sourcesWithoutCode(functionObjects ? input.sourceFiles.filter((file) => !sources.has(file)) : []),
-    resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...dependencies]),
+    nestedClassMemberClosures: createsFunctionObjects(input.policy),
+    initializedWithoutCode: sourcesWithoutCode(
+      input.policy,
+      input.sourceFiles.filter((file) => !sources.has(file) && !uninitialized.has(file)),
+    ),
+    resolvedDependencies: librariesFirst(input.sourceFiles, [
+      ...(input.inventoryOptions?.resolvedDependencies ?? []),
+      ...dependencies,
+    ]),
   };
 }
 
-/** (#8855) `initialized`: the sources without top-level code that keep an initializer, once the facts have said which. */
+/** (#8855) `uninitialized`: the sources without top-level code whose initializer the facts found to have no work. */
 export function prepareIrProgramSources(
   input: IrProgramSourceInput,
-  initialized?: ReadonlySet<ts.SourceFile>,
+  uninitialized: ReadonlySet<ts.SourceFile> = new Set(),
 ): IrProgramSourcePreparation | PreparedIrProgramFailure {
   const sourceMapRequest = selectSourceMapCapture(input);
   const nativeDelay = selectNativePromiseDelaySourceProjection(input);
@@ -1329,7 +1334,7 @@ export function prepareIrProgramSources(
   const nativeStringValues = selectNativeStringValueProjection(input);
   const nativeStringOutput = selectNativeStringOutputProjection(input);
   const code = programLiteralDynamicCode(input);
-  const inventoryOptions = sourceInventoryOptions(input, code, initialized);
+  const inventoryOptions = sourceInventoryOptions(input, code, uninitialized);
   const inventory = buildIrUnitInventory(input.sourceFiles, inventoryOptions);
   if (sourceMapRequest !== undefined) sourceMapPreflightScannerTree(inventory);
   const identity = buildIrPlanningIdentityContext(inventory);
@@ -1339,6 +1344,7 @@ export function prepareIrProgramSources(
     identity,
     functionObjects: createsFunctionObjects(input.policy),
     scriptEntry: input.entrySourceGoal === "script" ? input.entrySource : undefined,
+    asked: uninitialized.size > 0 ? uninitialized : undefined, // the others were asked with the units they still have
   });
   if (refused) return refused;
   const sourceMapCatalog =
@@ -1387,9 +1393,8 @@ export function prepareIrProgramSources(
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
     const prologues = sourcesWithPrologue(dynamicContracts, startupSources, input.entrySource);
-    const working = [...inventoryOptions.initializedWithoutCode].filter((source) => prologues.has(source));
-    if (working.length < inventoryOptions.initializedWithoutCode.size)
-      return prepareIrProgramSources(input, new Set(working));
+    const idle = [...inventoryOptions.initializedWithoutCode].filter((source) => !prologues.has(source));
+    if (idle.length > 0) return prepareIrProgramSources(input, new Set([...uninitialized, ...idle]));
     const moduleInitStatements = preparedModuleInitPopulations(identity, dynamicContracts.declarationValues);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
     const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts, sourceFiles, input.checker);
@@ -1428,7 +1433,7 @@ export function prepareIrProgramSources(
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
-          repeatedGlobals: dynamicContracts.repeatedGlobals,
+          repeatsGlobal: dynamicContracts.repeatsGlobal,
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           prologue: prologues.has(sourceFile),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
@@ -1493,10 +1498,11 @@ export function prepareIrProgramSources(
     );
     prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
     const functionValues = values.filter(isFunctionDeclarationValue);
-    diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFiles[0]!);
+    const own = ownSources(sourceFiles);
+    diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(own[0]!);
     const blockFunctionHomes = scriptBlockFunctionHomes(
       input.checker,
-      sourceFiles,
+      own,
       identity,
       dynamicContracts,
       globalByDeclaration,
