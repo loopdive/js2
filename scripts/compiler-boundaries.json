@@ -2478,6 +2478,11 @@
       "nextBoundary": "Frontend source-node/callback-driven lowering into symbolic IR; separate source admission from representation-neutral call construction."
     },
     {
+      "path": "src/ir/program/dynamic-iterated-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/function-value-dependency.ts",
       "state": "clean",
       "layer": "ir-program"

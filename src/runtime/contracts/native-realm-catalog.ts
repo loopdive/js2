@@ -271,6 +271,11 @@ const objectStatics: readonly Method[] = [
  * (`object-static-bodies.ts`). With {@link NATIVE_OBJECT_PROTOTYPE_METHODS}, the lists of what is native; every other
  * row is `unavailable`.
  */
+/**
+ * (#8582) The native `Object` statics that keep the selector their catalog row had before they were native: one among
+ * the first selectors would move every later one.
+ */
+const APPENDED_OBJECT_STATICS = ["fromEntries", "groupBy"] as const;
 const NATIVE_OBJECT_STATICS = Object.freeze([
   "create",
   "defineProperties",
@@ -287,6 +292,7 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "keys",
   "preventExtensions",
   "seal",
+  ...APPENDED_OBJECT_STATICS,
 ] as const);
 export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
 export const OBJECT_STATIC_NAMES = Object.freeze(objectStatics.map(([name]) => name));
@@ -1086,7 +1092,9 @@ const originalValueIntrinsics: readonly string[] = [
   "%Object%",
   OBJECT_PROTOTYPE_ID,
   ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS.map((name) => realmMethodId("Object.prototype", name)),
-  ...HELD_OBJECT_STATICS.map((name) => realmMethodId("Object", name)),
+  ...HELD_OBJECT_STATICS.filter((name) => !(APPENDED_OBJECT_STATICS as readonly string[]).includes(name)).map((name) =>
+    realmMethodId("Object", name),
+  ),
   "%Function%",
   functionPrototype,
   ...NATIVE_PROTOTYPE_METHODS["Function.prototype"].map((name) => realmMethodId("Function.prototype", name)),

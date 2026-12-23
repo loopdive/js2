@@ -19,6 +19,7 @@ import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
 import { isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
+import { objectFromEntries, objectGroupBy } from "./dynamic-iterated-objects.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import {
   BOOLEAN,
@@ -612,6 +613,8 @@ function ordinaryObjectStatic(
       );
     case "defineProperties":
       return onObject(unlessUnheldKey(b, instr, first, undefined, (r) => defineAll(first, second, r, "TypeError")));
+    case "fromEntries":
+      return objectFromEntries(b, instr, first)(result);
     case "getOwnPropertyDescriptor":
       return byConverted(
         first,
@@ -643,6 +646,8 @@ function ordinaryObjectStatic(
         },
         result,
       );
+    case "groupBy":
+      return objectGroupBy(b, instr, [first, second!])(result);
     case "getPrototypeOf":
       // §20.1.2.12: ToObject(O).[[GetPrototypeOf]](); a primitive's wrapper links to the realm's wrapper prototype.
       return byKind(

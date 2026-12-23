@@ -287,6 +287,17 @@ export function emptyArray(b: ObjectStaticBuilders, array: IrValueId): IrInstr[]
   return [numberConst(0, length), realmCall("js.object.create-array", [length], array)];
 }
 
+/** CreateDataProperty(`object`, `key`, `value`) on an ordinary object that takes it. */
+export function createDataProperty(
+  b: Pick<ObjectStaticBuilders, "fresh">,
+  object: IrValueId,
+  key: IrValueId,
+  value: IrValueId,
+): IrInstr[] {
+  const word = b.fresh();
+  return [numberConst(FULL_DATA_DESCRIPTOR, word), realmCall("js.object.define-data", [object, key, value, word])];
+}
+
 /**
  * (#8096) {@link defineIndex} with the full data descriptor: CreateDataProperty(`array`, ToString(`index`), `value`).
  */

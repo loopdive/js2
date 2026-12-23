@@ -206,6 +206,12 @@ function isSyncDelegation(node: ts.Node): boolean {
   return fn !== undefined && isSyncGeneratorFunction(fn);
 }
 
+/** (#8582) The statics that make a realm array without answering an own-key list (`ownKeyListOf`): of a group's values. */
+const ARRAY_MAKING_STATICS: ReadonlySet<string | undefined> = new Set(["groupBy"]);
+/** Whether `Object.<name>` makes a realm array. */
+const makesRealmArray = (name: string | undefined): boolean =>
+  ownKeyListOf("Object", name) !== undefined || ARRAY_MAKING_STATICS.has(name);
+
 /** (#8157) The read whose descriptor can hold an accessor's getter, on `Object` and on `Reflect`. */
 const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
 
@@ -392,7 +398,7 @@ export function programObjects(
       isFunctionLocalDeclaration(node) ||
       isClassDefinition(node) ||
       objectStatic !== undefined;
-    if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
+    if (makesRealmArray(objectStatic)) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
@@ -486,7 +492,7 @@ export function programObjects(
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
-  if (escapes || [...staticValues].some((name) => ownKeyListOf("Object", name))) realmFamilies.add("array");
+  if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
   // Both match and search construct a RegExp when the argument has no corresponding symbol method.
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
   // RegExpBuiltinExec creates an Array for a successful exec, match or search.
