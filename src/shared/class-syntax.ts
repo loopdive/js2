@@ -6,6 +6,7 @@
 
 import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "./ambient-declarations.js";
+import { skipOuterExpressions } from "./binding-writes.js";
 import type { IrUnitKind } from "./contracts/ir-unit-inventory.js";
 
 /** (#7840) A class definition with code: a class declaration or expression that is not ambient. */
@@ -17,9 +18,10 @@ export function isClassDefinition(node: ts.Node): node is ts.ClassLikeDeclaratio
 export const isStaticElement = (member: ts.ClassElement): boolean =>
   (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
 
-/** The expression of a class's `extends` clause, `null` included; none for a base class. */
+/** The expression of a class's `extends` clause without its parentheses, `null` included; none for a base class. */
 export function classHeritage(node: ts.ClassLikeDeclaration): ts.Expression | undefined {
-  return node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+  const heritage = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+  return heritage && skipOuterExpressions(heritage.expression);
 }
 
 /** A derived class's explicit `constructor`, whose unit leads with the derived frame. */

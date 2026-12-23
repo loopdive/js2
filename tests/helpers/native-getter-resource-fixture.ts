@@ -53,7 +53,6 @@ export function getterResourceFixture(program: PreparedIrProgram) {
   if (!resources.number) throw new Error("getter missed its actual value owner");
   const { values, flatten, scanner, dependencies: valueDependencies, booleanBoxes } = resources.number;
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: valuePlan.anchor,
     functions: input.projection.prepared.functions,
     abiEntries: program.abi.entries,
     policy: input.projection.prepared.manifest.policy,
