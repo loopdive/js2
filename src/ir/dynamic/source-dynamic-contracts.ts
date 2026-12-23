@@ -84,6 +84,7 @@ import {
   sourceFunctionCallee,
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
+import { remembered } from "./remembered-answers.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
@@ -547,12 +548,7 @@ export function programDynamicContracts(
 ): ProgramDynamicContracts {
   const { checker } = input;
   // The lane asks this of an exported declaration at each of its contract queries: answer once per declaration.
-  const valueExports = new Map<ts.FunctionDeclaration, boolean>();
-  const exportedAsValue = (fn: ts.FunctionDeclaration): boolean => {
-    let answer = valueExports.get(fn);
-    if (answer === undefined) valueExports.set(fn, (answer = exportsAsValue(checker, fn, input)));
-    return answer;
-  };
+  const exportedAsValue = remembered((fn: ts.FunctionDeclaration) => exportsAsValue(checker, fn, input));
   const hostCalled = (fn: ts.FunctionDeclaration): boolean =>
     hasModifier(fn, ts.SyntaxKind.ExportKeyword) && exportLeavesProgram(fn, input) && !exportedAsValue(fn);
   const policy: LanePolicy = { ...input.policy, hostCalled };
@@ -695,6 +691,8 @@ export function programDynamicContracts(
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
       objects,
+      stringMethodsArePristine: provenance.stringMethodsArePristine(),
+      memberIsRealms: provenance.memberIsRealms,
       catches: sourceFiles.some(readsCatchPayload),
       sharedBuiltinCaller: builtinCaller,
       sharedToPrimitive: toPrimitiveOwner !== undefined,

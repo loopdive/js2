@@ -45,6 +45,9 @@ import type {
 } from "../modules/module-bindings.js";
 import { realmConstantRead } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
+import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
+import { typedNumbers } from "./proven-numbers.js";
+import { remembered } from "./remembered-answers.js";
 import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
 import { vectorNumberStaysDynamic } from "./vector-number-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
@@ -74,6 +77,10 @@ export interface SourceDynamicProvenance {
   readonly numberVectors: SourceNumberVectors;
   /** (#8369) The resolver's question about a number out of one (`vector-number-uses.ts`). */
   readonly vectorNumberStaysDynamic: (expression: ts.Expression) => boolean;
+  /** (#8624) No code of the program changes `String.prototype`. */
+  readonly stringMethodsArePristine: () => boolean;
+  /** (#8624) No object of the program has a member of this name but the ones the realm made. */
+  readonly memberIsRealms: (name: string) => boolean;
 }
 
 /**
@@ -289,11 +296,14 @@ export function sourceDynamicProvenance(
       isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && bindingHome(declaration) !== "dynamic",
     isPristineGlobal: pristine,
   });
+  const isTypedNumber = typedNumbers(typeOracle, carries);
   return {
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
     carries,
     numberVectors,
     vectorNumberStaysDynamic: staysDynamic,
+    stringMethodsArePristine: () => dynamicCarrier && prototypesArePristine(["String"], sourceFiles, isTypedNumber),
+    memberIsRealms: remembered((name) => memberIsRealms(name, sourceFiles, isTypedNumber)),
     localNeedsDynamicCarrier: (declaration) =>
       !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && locals.storage(declaration).carrier,
   };

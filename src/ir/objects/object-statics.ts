@@ -35,10 +35,8 @@ import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import {
   sourceCreatePrototypes,
   sourceMayPatchPrototype,
-  sourceMayWriteUnspelledMember,
   sourceNamesReflectiveRoute,
-  sourceSpellsName,
-  sourceWritesMemberNamed,
+  sourceOnlyReadsMember,
 } from "../../shared/intrinsic-prototype-writes.js";
 import { ts } from "../../ts-api.js";
 import type { IrBackendTargetCapability } from "../backend/legality.js";
@@ -235,10 +233,8 @@ function isAdmittedPrototype(proto: ts.Expression): boolean {
  */
 function ownPropertyTestIsPristine(sourceFile: ts.SourceFile, method: OwnPropertyTest): boolean {
   return (
-    !sourceSpellsName(sourceFile, method) &&
+    sourceOnlyReadsMember(sourceFile, method) &&
     sourceCreatePrototypes(sourceFile).every((proto) => proto !== null && isAdmittedPrototype(proto)) &&
-    !sourceMayWriteUnspelledMember(sourceFile) &&
-    !sourceWritesMemberNamed(sourceFile, method) &&
     !sourceMayPatchPrototype(sourceFile, "Object") &&
     !sourceNamesReflectiveRoute(sourceFile)
   );

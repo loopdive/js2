@@ -97,6 +97,7 @@ import {
   dynamicIteratorValue,
 } from "./dynamic-iterator-record.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
+import { directStringCalls } from "./direct-string-calls.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
@@ -287,6 +288,22 @@ function expandInvocation(
   return expand(instr);
 }
 
+/** The `f64` that `value` is the box of, if it is one. */
+function numberInBox(
+  value: IrValueId,
+  types: ReturnType<typeof irValueTypes>,
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+): IrValueId | undefined {
+  const box = definitions.get(value);
+  if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
+  const type = types.get(box.value);
+  return type?.kind === "val" &&
+    type.val.kind === "f64" &&
+    carrierKindOf(box.value, types, definitions, box.toType.tag) === "number"
+    ? box.value
+    : undefined;
+}
+
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
  * registry: (#7354 Str2) ToString's literal arms are string allocation sites. (#7486) `abortSite` mints the id of each
@@ -310,16 +327,7 @@ export function legalizeDynamicValues(
   const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
   const { stringOf, keyTextOf, toNumber } = conversions;
   const addition = additionBuilder(builders, conversions);
-  const boxedNumber = (value: IrValueId): IrValueId | undefined => {
-    const box = definitions.get(value);
-    if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
-    const type = types.get(box.value);
-    return type?.kind === "val" &&
-      type.val.kind === "f64" &&
-      carrierKindOf(box.value, types, definitions, box.toType.tag) === "number"
-      ? box.value
-      : undefined;
-  };
+  const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
   const comparisons = comparisonBuilders(builders, conversions, boxedNumber);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
   const readBase = propertyReadBaseDemand(program.propertyReadBase);
@@ -571,8 +579,10 @@ export function legalizeDynamicValues(
         return instr.kind.startsWith("dyn.") ? gap(instr.kind) : [instr];
     }
   };
+  const expandAny = (instr: IrInstr) => expandInvocation(objectStatics, instr, expand);
+  const strings = directStringCalls(objectStatics, fn, definitions, useCounts, expandAny);
   const lower = (instr: IrInstr): IrInstr[] =>
-    expandInvocation(objectStatics, mapNestedBuffers(instr, mapBuffer), expand).map(inCarrierForm);
+    [...strings.expand(mapNestedBuffers(instr, mapBuffer))].map(inCarrierForm);
   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
@@ -584,7 +594,7 @@ export function legalizeDynamicValues(
   const legalized: IrFunction = {
     ...inCarrierTypes(fn, mapBuffer),
     valueCount: builders.valueCount(),
-    ...(slots.length > 0 ? { slots } : {}),
+    ...(slots.length > 0 ? { slots: strings.slotTypes(slots) } : {}),
   };
   // Any `dynamic` left (inside a composite type, an async frame, a closure
   // signature) has no carrier on this projection.

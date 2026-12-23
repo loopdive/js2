@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8369) Whether `Array.prototype` and `Object.prototype` keep what the realm gave them, for the whole program: no
- * index property a missing array element would read, no accessor an element store would call, no other `push`.
+ * (#8369, #8624) Whether built-in prototypes keep what the realm gave them, for the whole program. With `Array` and
+ * `Object`: no index property a missing array element would read, no accessor an element store would call, no other
+ * `push`. With `String`: a string's method is the realm's, whatever `Object.prototype` holds, since it is found first.
  *
  * A prototype is changed through a value that is it. The sources hand one out only by naming it
  * (`sourceMayPatchPrototype`), through a reflective name (`x.constructor`, `x.__proto__`, `Reflect`), through the
@@ -10,16 +11,19 @@
  */
 import {
   mayReadGlobalBindingWriter,
+  type PatchableIntrinsic,
   sourceMayPatchPrototype,
   sourceMayWriteGlobalObject,
   sourceNamesReflectiveRoute,
+  sourceOnlyReadsMember,
   sourceRunsDynamicCode,
 } from "../../shared/intrinsic-prototype-writes.js";
 import { ts } from "../../ts-api.js";
 import { keyValues } from "../objects/key-values.js";
 import { memberWrites } from "./realm-member-writes.js";
 
-export function arrayPrototypesArePristine(
+export function prototypesArePristine(
+  intrinsics: readonly PatchableIntrinsic[],
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
 ): boolean {
@@ -38,11 +42,20 @@ export function arrayPrototypesArePristine(
   };
   return sourceFiles.every(
     (file) =>
-      !sourceMayPatchPrototype(file, "Array") &&
-      !sourceMayPatchPrototype(file, "Object") &&
+      !intrinsics.some((intrinsic) => sourceMayPatchPrototype(file, intrinsic)) &&
       !sourceNamesReflectiveRoute(file) &&
       !sourceMayWriteGlobalObject(file) &&
       !sourceRunsDynamicCode(file) &&
       !handsOutPrototype(file),
   );
 }
+
+/**
+ * (#8624) Whether no object of the program has a member named `name` but the ones the realm made: whatever `x` is, `x.m`
+ * then is a built-in or absent. It does not matter who holds the prototypes, only that no code writes under that name.
+ */
+export const memberIsRealms = (
+  name: string,
+  sourceFiles: readonly ts.SourceFile[],
+  isNumber: (key: ts.Expression) => boolean,
+): boolean => sourceFiles.every((file) => sourceOnlyReadsMember(file, name, isNumber) && !sourceRunsDynamicCode(file));

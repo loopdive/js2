@@ -198,10 +198,14 @@ function flagsAnswer(b: ObjectStaticBuilders, flags: IrValueId, expected: number
   ];
 }
 
+/** (#8056) Whether an argument, absent where `undefined`, may be a RegExp: only an object can be one. */
+export const mayBeRegExp = (b: ObjectStaticBuilders, value: IrValueId | undefined): value is IrValueId =>
+  value !== undefined && objectKinds(b.kinds.kindsOf(value)).length > 0;
+
 /**
- * (#8056) IsRegExp(`value`) (§7.2.8) is `method`'s TypeError, else `plain`. Only an object can be one. Where the program
- * names Symbol, any object may hold its own @@match, which decides first: the abort. Otherwise {@link isRegExp} decides,
- * and without the RegExp family no object is one.
+ * (#8056) IsRegExp(`value`) (§7.2.8) is `method`'s TypeError, else `plain`. Where the program names Symbol, any object
+ * may hold its own @@match, which decides first: the abort. Otherwise {@link isRegExp} decides, and without the RegExp
+ * family no object is one.
  */
 export function unlessIsRegExp(
   b: ObjectStaticBuilders,
@@ -210,7 +214,7 @@ export function unlessIsRegExp(
   value: IrValueId | undefined,
   plain: Arm,
 ): Arm {
-  if (value === undefined || objectKinds(b.kinds.kindsOf(value)).length === 0) return plain;
+  if (!mayBeRegExp(b, value)) return plain;
   if (b.program.objects.namesSymbol)
     return (r) => {
       const object = holdsObject(b, instr, value);

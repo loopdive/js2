@@ -67,6 +67,8 @@ interface PrototypeUse {
   readonly dynamicCodeReferences: ts.Expression[];
   /** A member may be installed under a name the source does not spell ({@link installsUnspelledMember}). */
   unspelledWrite: boolean;
+  /** The key of each store `x[e] = v` whose `e` is no constant: the other way to install such a member. */
+  readonly computedStoreKeys: ts.Expression[];
   /** Names spelled other than as a member read's name: string literals, bindings, keys, references. */
   readonly spelledNames: Set<string>;
   /** The prototype operand of every mention of `Object.create`; `null` where it is not called directly. */
@@ -177,9 +179,32 @@ export function sourceLetsIntrinsicEscape(sourceFile: ts.SourceFile, intrinsic: 
   return prototypeUse(sourceFile).escapes.has(intrinsic);
 }
 
-/** Whether a member may be installed under a name the source does not spell ({@link installsUnspelledMember}). */
-export function sourceMayWriteUnspelledMember(sourceFile: ts.SourceFile): boolean {
-  return prototypeUse(sourceFile).unspelledWrite;
+/**
+ * Whether a member may be installed under a name the source does not spell ({@link installsUnspelledMember}); a store
+ * whose key `isNumber` installs an element.
+ */
+export function sourceMayWriteUnspelledMember(
+  sourceFile: ts.SourceFile,
+  isNumber: (key: ts.Expression) => boolean = () => false,
+): boolean {
+  const { unspelledWrite, computedStoreKeys } = prototypeUse(sourceFile);
+  return unspelledWrite || !computedStoreKeys.every(isNumber);
+}
+
+/**
+ * (#8624) Whether the source gives no object a member named `name`: it names one only to read it, and installs none
+ * under a name it does not spell ({@link sourceMayWriteUnspelledMember}).
+ */
+export function sourceOnlyReadsMember(
+  sourceFile: ts.SourceFile,
+  name: string,
+  isNumber?: (key: ts.Expression) => boolean,
+): boolean {
+  return (
+    !sourceSpellsName(sourceFile, name) &&
+    !sourceWritesMemberNamed(sourceFile, name) &&
+    !sourceMayWriteUnspelledMember(sourceFile, isNumber)
+  );
 }
 
 /** Whether the source spells `name` other than as a member read's name (`"hasOwnProperty"`, `{ hasOwnProperty: f }`). */
@@ -210,6 +235,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       globalObjectEscapes: false,
       dynamicCodeReferences: [],
       unspelledWrite: false,
+      computedStoreKeys: [],
       spelledNames: new Set(),
       createPrototypes: [],
     };
@@ -242,6 +268,8 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         if (!ts.isIdentifier(node)) found.writtenMemberNames.add(written);
       }
       found.unspelledWrite ||= installsUnspelledMember(node);
+      if (ts.isElementAccessExpression(node) && isStoreTarget(node) && !isConstantKey(node.argumentExpression))
+        found.computedStoreKeys.push(node.argumentExpression);
       if (ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && !isMemberName(node))) {
         found.spelledNames.add(node.text);
       }
@@ -429,14 +457,19 @@ function isMemberName(node: ts.Identifier): boolean {
   return ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
 }
 
-/** The names that define a member by a key operand (`defineProperty`) or by a map's keys (`defineProperties`). */
-const DEFINE_NAMES: ReadonlySet<string> = new Set(["defineProperty", "defineProperties"]);
+/** The names that define a member, by the argument that is its key, or by a map's keys. */
+const DEFINED_KEYS: ReadonlyMap<string, number | "map"> = new Map<string, number | "map">([
+  ["defineProperty", 1],
+  ["defineProperties", "map"],
+  ["__defineGetter__", 0],
+  ["__defineSetter__", 0],
+]);
 
 /**
- * A member may be installed under a name the source does not spell:
- *   - a store `x[e] = v` or a computed literal key `{ [e]: v }` whose `e` is no
- *     constant;
- *   - `defineProperty` or (#8005) `Reflect.set` called directly (by any
+ * A member may be installed under a name the source does not spell, other than by a store `x[e] = v`
+ * ({@link PrototypeUse.computedStoreKeys}):
+ *   - a computed literal key `{ [e]: v }` whose `e` is no constant;
+ *   - `defineProperty`, `__defineGetter__`, `__defineSetter__` or (#8005) `Reflect.set` called directly (by any
  *     spelling the walk reads: `Object.defineProperty`,
  *     `Object["defineProperty"]`) with a key that is no constant, or reached
  *     any other way (an alias, `.call`, `.apply`), and `defineProperties`
@@ -447,16 +480,16 @@ const DEFINE_NAMES: ReadonlySet<string> = new Set(["defineProperty", "defineProp
  *     `JSON.stringify` (assert.js's value formatter).
  */
 function installsUnspelledMember(node: ts.Node): boolean {
-  if (ts.isElementAccessExpression(node) && isStoreTarget(node)) return !isConstantKey(node.argumentExpression);
   if (ts.isComputedPropertyName(node)) return !isConstantKey(node.expression);
   const name = referencedName(node);
   if (name === undefined) return false;
-  if (DEFINE_NAMES.has(name) || reflectKeyedWrite(node) === "installs") {
+  const definedBy = DEFINED_KEYS.get(name) ?? (reflectKeyedWrite(node) === "installs" ? 1 : undefined);
+  if (definedBy !== undefined) {
     const use = outermost(node as ts.Expression);
     const call = use.parent;
     if (!ts.isCallExpression(call) || call.expression !== use) return true;
-    const key = call.arguments[1];
-    return name !== "defineProperties" && key !== undefined && !isConstantKey(key);
+    const key = definedBy === "map" ? undefined : call.arguments[definedBy];
+    return key !== undefined && !isConstantKey(key);
   }
   if (name === "Reflect" && ts.isIdentifier(node)) {
     const member = memberOn(node);

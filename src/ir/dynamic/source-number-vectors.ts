@@ -15,7 +15,7 @@
  * - every element read finds an element (`number-vector-elements.ts`), or is consumed as a number. A missing element is
  *   `undefined`, which the vector reads as NaN: the same value once ToNumber is applied to it, a different one to
  *   `=== undefined`, `typeof` or a copy;
- * - a missing element inherits nothing (`arrayPrototypesArePristine`).
+ * - a missing element inherits nothing (`prototypesArePristine`).
  *
  * Fail-closed: a use this module does not model keeps the realm array.
  */
@@ -37,7 +37,7 @@ import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import { inPlaceCall } from "../functions/in-place-callback.js";
-import { arrayPrototypesArePristine } from "../realm/pristine-prototypes.js";
+import { prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
 import {
   type InitializedLocal,
@@ -137,10 +137,10 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     !isHoisted(declaration);
   // The program's fact, asked by the first proof.
   let pristine: boolean | "asked" | undefined;
-  const prototypesArePristine = (): boolean => {
+  const elementsAreOwn = (): boolean => {
     if (pristine === undefined) {
       pristine = "asked";
-      pristine = arrayPrototypesArePristine(sourceFiles, isTypedNumber);
+      pristine = prototypesArePristine(["Array", "Object"], sourceFiles, isTypedNumber);
     }
     return pristine === true;
   };
@@ -164,7 +164,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   };
   /** Whether `claim` holds with every group it assumes to hold numbers. All of them are then answered. */
   const prove = (claim: () => boolean): boolean => {
-    if (!prototypesArePristine()) return false;
+    if (!elementsAreOwn()) return false;
     const proof: Proof = { groups: new Set(), locals: new Set() };
     // The inference finds the uses in every callback that could be put in place. In one that is not, `groupOf` is
     // another function's answer.
