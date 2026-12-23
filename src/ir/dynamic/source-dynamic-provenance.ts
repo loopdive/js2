@@ -27,7 +27,7 @@ import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isAmbientThis } from "../functions/this-binding.js";
-import { preparedBindingRewritten, scriptVarWrites } from "../modules/module-binding-script-var.js";
+import { callReadsBinding, scriptVarWrites } from "../modules/module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import {
   heterogeneousAssignmentRetypesModuleBinding,
@@ -270,9 +270,8 @@ export function sourceDynamicProvenance(
 }
 
 /**
- * The source function declaration with a body that `call` calls directly, if any. (#7354 H2) A call of a rewritten
- * declaration reads its binding, which may hold any value; (L0c) so does a call of a declaration inside a function,
- * whose binding is the carrier's cell.
+ * The source function declaration with a body that `call` calls directly, if any: not one whose call reads its
+ * binding (`callReadsBinding`), nor (L0c) a declaration inside a function, whose binding is the carrier's cell.
  */
 export function sourceFunctionCallee(
   checker: ts.TypeChecker,
@@ -283,7 +282,7 @@ export function sourceFunctionCallee(
     ts.isFunctionDeclaration(callee) &&
     ts.isSourceFile(callee.parent) &&
     callee.body !== undefined &&
-    !preparedBindingRewritten(checker, callee.name!)
+    !callReadsBinding(checker, callee)
     ? callee
     : undefined;
 }
