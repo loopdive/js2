@@ -210,15 +210,45 @@ With `-O3`, WasmGC and linear: `substring` 0.15 and 0.18, `text-search` 0.57 and
   0.64 and 0.56. The Boolean as a test: `text-search` 0.93 and 0.96, with `-O3` 0.95 and 0.89. For `startsWith-endsWith` it is
   1.07 on WasmGC as compiled, for a reason not looked for, and 1.00 with `-O3`, on linear 0.96 and 0.85.
 
-### Checks
+### On main, 2026-12-24
+
+Merged with be88d49346 (#8665 and all below it, main at ea62ed57ab) and measured against it. Thread CPU time in turns, 21 blocks, load
+5 to 7, milliseconds, the ratio in brackets:
+
+| Benchmark | V8 | WasmGC before → after | Linear before → after | WasmGC `-O3` | Linear `-O3` |
+| --- | ---: | --- | --- | --- | --- |
+| string/substring | 0.043 | 0.444 → 0.046 (0.10) | 0.445 → 0.087 (0.20) | 0.333 → 0.043 (0.13) | 0.400 → 0.072 (0.18) |
+| string/startsWith-endsWith | 0.185 | 0.249 → 0.186 (0.74) | 0.201 → 0.064 (0.32) | 0.251 → 0.162 (0.65) | 0.169 → 0.064 (0.38) |
+| string/indexOf | 0.010 | 0.019 → 0.010 (0.52) | 0.020 → 0.007 (0.36) | 0.017 → 0.008 (0.45) | 0.020 → 0.007 (0.34) |
+| string/includes | 0.010 | 0.017 → 0.010 (0.58) | 0.015 → 0.007 (0.49) | 0.012 → 0.008 (0.65) | 0.014 → 0.008 (0.55) |
+| string/case-convert | 0.027 | 0.102 → 0.058 (0.57) | 0.122 → 0.054 (0.45) | 0.087 → 0.047 (0.54) | 0.083 → 0.052 (0.63) |
+| string/concat-long | 0.002 | 0.008 → 0.004 (0.48) | 0.006 → 0.004 (0.61) | 0.004 → 0.002 (0.54) | 0.006 → 0.004 (0.67) |
+| string/trim | 0.077 | 0.154 → 0.093 (0.60) | 0.150 → 0.095 (0.63) | 0.146 → 0.081 (0.55) | 0.164 → 0.096 (0.58) |
+| string/replace | 0.043 | 0.064 → 0.052 (0.82) | 0.085 → 0.057 (0.67) | 0.069 → 0.054 (0.79) | 0.066 → 0.054 (0.81) |
+| string/split | 0.174 | 0.700 → 0.645 (0.92) | 1.146 → 1.008 (0.88) | 0.801 → 0.768 (0.96) | 1.060 → 1.031 (0.97) |
+| mixed/text-search | 0.157 | 0.648 → 0.408 (0.63) | 0.649 → 0.334 (0.51) | 0.687 → 0.403 (0.59) | 0.502 → 0.233 (0.46) |
+| mixed/csv-parse | 0.198 | 0.744 → 0.661 (0.89) | 1.142 → 1.152 (1.01) | 0.738 → 0.649 (0.88) | 0.965 → 0.915 (0.95) |
+
+All other modules are byte for byte the same (`array/*`, `fibonacci`, `matrix-multiply`, `sieve`, `concat-short`). Their ratios of 0.98 to
+1.03 show the noise.
+
+### Checks on that state
+
+- Type check, all 34 source gates, 2,760 tests in 100 files. 11 fail, the same 11 on be88d49346, 6 of them for missing Test262 files.
+- Acorn 23/23 files and 2/2 API cases on both backends. Parity corpus: 766 programs the same, 39 refused, none different.
+- 1,008 random functions on both backends: 1,872 answers, none wrong. 12 of the 168 programs change the prototype through `"".__proto__` or a
+  computed key and abort at run time. Two of them were run on be88d49346 as well and abort there, too.
+- 18 deliberate mistakes in the new code, one at a time. Two passed at first and have a test now: a number in the variable of a
+  `catch`, and an array or an object that is never a string beside one that is. One more passes because it can only cost speed: a
+  number in a variable that is also used as a value of any type.
+
+### Checks before the merge
 
 On the state merged with 1552222e89:
 
 - `tests/issue-8624-*` (the proof on 59 source texts), `issue-8537-*` and `issue-8369-number-vectors` pass. After the last repair
   (`Object` in the proof) the proof's tests and the ten affected programs ran again, not the rest.
 - Each repair of the review taken out again: a test fails.
-- **Not run yet on this state:** the type check after the last repair (0 errors before it), the source gates, Acorn, 1,000 random
-  programs, the thirteen deliberate mistakes.
 
 On b7ec291c57, before the review:
 
