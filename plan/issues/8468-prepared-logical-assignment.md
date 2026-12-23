@@ -58,7 +58,8 @@ capability-deferred", "unsupported body ExpressionStatement shape").
 
 ## Result
 
-2026-12-22, `prepared-census.mts --harness real`. The 133 files before: main `e5731fa4c2` with PR 8478 (`4573084712`) merged; after: `ab52318b3e`.
+2026-12-22, `prepared-census.mts --harness real`. The 133 files before: main `e5731fa4c2` with PR 8478 (`4573084712`) merged; after:
+main `4d55a254a3` with this change (2026-12-23).
 
 | Files | Before | After |
 |---|---|---|
@@ -74,6 +75,7 @@ First cause of the 45 that remain:
 | 4 | BigInt literals |
 | 3 | `base[prop()]` of `null` or `undefined`: a computed access of a nullish base is the bare run-time abort, for `+=` too |
 | 2 | `[[IsHTMLDDA]]` |
+| 1 | a block-scoped `let f = function () { … f … }` read inside its own initializer |
 | 1 | a class in a block |
 | 1 | an unknown class `PropertyKey` in the shell functions of `staging/sm` |
 
