@@ -91,7 +91,10 @@ const isModuleThis = (node: ts.Node): boolean =>
 export function isEsModule(source: ts.SourceFile): boolean {
   if (ts.isExternalModule(source) || source.fileName.endsWith(".mjs")) return true;
   const manifest = source.fileName.endsWith(".js") && findPackageJSON(pathToFileURL(source.fileName));
-  return manifest ? JSON.parse(readFileSync(manifest, "utf8")).type === "module" : false;
+  // Without a package.json, Node 22 answers undefined and Node 25 the file it was asked about.
+  return manifest && basename(manifest) === "package.json"
+    ? JSON.parse(readFileSync(manifest, "utf8")).type === "module"
+    : false;
 }
 
 /** What `node`, in an ES module or not, makes a program do that the runner cannot see the end of, or undefined. */
