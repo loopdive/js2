@@ -24,6 +24,7 @@ import type {
   PreparedIrSourceLocation,
 } from "../program/prepared-contracts.js";
 export type {
+  IntrinsicGap,
   PreparedIrAbiContract,
   PreparedIrAbiEntry,
   PreparedIrAbiSnapshot,

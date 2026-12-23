@@ -25,13 +25,7 @@ import {
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
 import { IrUnsupportedError } from "../outcomes.js";
-import {
-  type IrMathMethodPlan,
-  IR_MATH_METHOD_TABLE,
-  mathCallee,
-  mathParameters,
-  mathPlanIsVariadic,
-} from "./math-method-table.js";
+import { type IrMathMethodPlan, IR_MATH_METHOD_TABLE, mathCallee } from "./math-method-table.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
@@ -39,7 +33,8 @@ import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-
 import { STRING_FROM_CHAR_CODE, SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
-import { foldMathExtrema, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
+import { foldMathExtrema, mathExtremaOf, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
+import { MATH_RANDOM, mathParameters } from "../../shared/contracts/math-methods.js";
 import type { RealmStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { objectStaticHelper } from "../program/dynamic-object-statics.js";
@@ -274,12 +269,18 @@ export function mayReadDescriptorOperand(value: ts.Expression, globals: RealmGlo
   return !!name && DESCRIPTOR_DEPTH[name]?.[call.arguments.indexOf(argument)] === depth;
 }
 
+/** (#8402) `Math.random` has no numeric intrinsic: the realm's generator answers it, on this lane alone. */
+const RANDOM_PLAN = { contract: "js.object.math-random" } as const;
+
 /**
  * (#7564) `Math.<method>(…)` off the unchanged global `Math`, whose intrinsic converts each argument (ToNumber).
  * `mathCallee` also names a computed `Math["<method>"]`, but `foldsBuiltinMember` folds a dot member only, so on this
  * path the computed form stays refused (#7883's scope note).
  */
-export function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier: ts.Identifier) => boolean) {
+export function realmMathPlan(
+  call: ts.CallExpression,
+  foldsBuiltinMember: (identifier: ts.Identifier) => boolean,
+): IrMathMethodPlan | typeof RANDOM_PLAN | undefined {
   const callee = mathCallee(call.expression);
   if (
     callee === undefined ||
@@ -288,7 +289,7 @@ export function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (iden
     call.arguments.some(ts.isSpreadElement)
   )
     return undefined;
-  return IR_MATH_METHOD_TABLE[callee.method];
+  return callee.method === MATH_RANDOM ? RANDOM_PLAN : IR_MATH_METHOD_TABLE[callee.method];
 }
 
 /** Only primitive, known inputs. Never run user conversion or an approximation at compile time. */
@@ -354,6 +355,7 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
   const plan = realmMathPlan(call, host.foldsBuiltinMember);
   if (!plan) return undefined;
   const values = call.arguments.map((arg) => host.lowerExpression(arg));
+  if ("contract" in plan) return host.builder.emitCall(irIntrinsicFuncRef(plan.contract), [], irVal({ kind: "f64" }));
   const position = call.getSourceFile().getLineAndCharacterOfPosition(call.getStart());
   const emit = (operands: IrValueId[]) =>
     host.builder.emitIntrinsic(plan.intrinsic, operands, { line: position.line + 1, column: position.character });
@@ -364,10 +366,11 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
     const exact = input === undefined ? undefined : exactUnaryBoundary(plan.intrinsic, input);
     if (exact !== undefined) return f64(exact);
   }
-  if (!mathPlanIsVariadic(plan)) {
+  const extrema = mathExtremaOf(plan.intrinsic);
+  if (extrema === undefined) {
     return emit(mathParameters(plan, values.slice(0, plan.arity).map(toNumber), () => f64(NaN)));
   }
-  const { empty } = mathExtremaPlan(plan.intrinsic === "math.min" ? "min" : "max");
+  const { empty } = mathExtremaPlan(extrema);
   return foldMathExtrema(
     values.map(toNumber),
     (a, b) => emit([a, b]),

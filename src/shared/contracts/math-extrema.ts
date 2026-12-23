@@ -8,6 +8,10 @@ export function mathExtremaPlan(name: MathExtrema) {
   return { intrinsic: `math.${name}` as const, empty: name === "min" ? Infinity : -Infinity };
 }
 
+/** The variadic method (`Math.min`, `Math.max`) whose intrinsic this is; `undefined` for a fixed-arity method's. */
+export const mathExtremaOf = (intrinsic: string): MathExtrema | undefined =>
+  MATH_EXTREMA_NAMES.find((name) => mathExtremaPlan(name).intrinsic === intrinsic);
+
 /** Fixed calls fold converted operands without altering the single-operand case. */
 export function foldMathExtrema<T>(operands: readonly T[], step: (left: T, right: T) => T, empty: () => T): T {
   return operands.length === 0 ? empty() : operands.reduce(step);
