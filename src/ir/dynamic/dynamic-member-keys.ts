@@ -6,19 +6,26 @@
 
 import { outermostParenthesized, stripParens } from "../../shared/binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { irIntrinsicFuncRef } from "../callable-bindings.js";
+import type { OperandFamily } from "../analysis/operand-admissibility.js";
+import { irOperandFamily } from "../analysis/ir-operand-family.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { isFunctionObjectValue } from "../functions/prepared-lane.js";
+import type { CarrierReference } from "../lowering/object-environment.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
-import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
+import { WELL_KNOWN_SYMBOL_IDS, wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";
+import { REFERENCE_KEY_HELPER } from "../program/dynamic-realm-calls.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { ts } from "../../ts-api.js";
 
 /** Only a direct property-key use keeps the native Symbol out of the general JS value carrier. */
-export function iteratorKeyReceiver(key: ts.Expression): ts.Identifier | undefined {
+export const iteratorKeyReceiver = (key: ts.Expression): ts.Identifier | undefined =>
+  symbolMemberReceiver(key, (name) => name === "iterator");
+
+/** The `Symbol` of a key `Symbol.<name>` whose name `holds`. */
+function symbolMemberReceiver(key: ts.Expression, holds: (name: string) => boolean): ts.Identifier | undefined {
   const access = stripParens(key);
-  if (!ts.isPropertyAccessExpression(access) || access.questionDotToken || access.name.text !== "iterator")
-    return undefined;
+  if (!ts.isPropertyAccessExpression(access) || access.questionDotToken || !holds(access.name.text)) return undefined;
   const receiver = stripParens(access.expression);
   return ts.isIdentifier(receiver) && receiver.text === "Symbol" ? receiver : undefined;
 }
@@ -54,6 +61,38 @@ export function carrierReceiver(recv: IrValueId, cx: MemberKeyContext): IrValueI
 /** (#7839, #7928) `recv[index]` through the dynamic reader, the f64 index boxed as a Number key. */
 export function dynamicIndexRead(builder: IrFunctionBuilder, recv: IrValueId, index: IrValueId): IrValueId {
   return builder.emitDynMemberGet(recv, builder.emitBox(index, irDynamic(JS_TAG_IDS.NumberF64)));
+}
+
+const PRIMITIVE_KEYS: readonly OperandFamily[] = ["number", "int32", "boolean", "string", "undefined"];
+
+/**
+ * (#8577) Whether ToPropertyKey of an element's `key`, lowered as `type`, may run the program's code: not for a
+ * primitive, nor for a well-known symbol, whose access needs the key's own definition.
+ */
+export const keyMayRunCode = (key: ts.Expression, type: IrType): boolean =>
+  !PRIMITIVE_KEYS.includes(irOperandFamily(type, key)) &&
+  symbolMemberReceiver(key, (name) => wellKnownSymbolId(name) !== undefined) === undefined;
+
+/** The `dyn.member_get` / `dyn.member_set` operands of a member. */
+export interface DynamicMember {
+  readonly target: IrValueId;
+  readonly key: IrValueId;
+  /** A failed `[[Set]]` is ignored rather than a TypeError. */
+  readonly sloppy: boolean;
+  /** (#8577) A reference to the member converts its key, once for the read and the write. */
+  readonly convertsKey?: boolean;
+}
+
+/** A dynamic member as a {@link CarrierReference}: its `[[Get]]` and its `[[Set]]`. */
+export function memberReference(builder: IrFunctionBuilder, member: DynamicMember): CarrierReference {
+  const { target, sloppy } = member;
+  const key = member.convertsKey
+    ? builder.emitCall(irRuntimeFuncRef(REFERENCE_KEY_HELPER), [target, member.key], irDynamic())!
+    : member.key;
+  return {
+    read: () => builder.emitDynMemberGet(target, key),
+    write: (value) => builder.emitDynMemberSet(target, key, value, sloppy),
+  };
 }
 
 /** `recv.<propName>` through the dynamic reader, the name boxed as a string key. */
