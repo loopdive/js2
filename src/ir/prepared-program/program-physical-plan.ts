@@ -1308,9 +1308,8 @@ export function planPhysicalSetup(
         });
         continue;
       }
-      if (vectors.helper?.bindingId === plan.id && vectors.helper.referenceKey === irCallableBindingKey(binding)) {
-        continue;
-      }
+      const vectorKey = irCallableBindingKey(binding);
+      if (vectors.helpers.some((helper) => helper.bindingId === plan.id && helper.referenceKey === vectorKey)) continue;
       gaps.add(`${binding.kind} callable ${contract.ref.name} needs runtime function materialization`);
       continue;
     }
@@ -1358,7 +1357,7 @@ export function planPhysicalSetup(
   const reserved = new Set<string>([
     ...functions.map((slot) => irCallableBindingKey({ kind: "unit", unitId: slot.unitId })),
     ...importedFunctions.map((fn) => fn.referenceKey),
-    ...(vectors.helper ? [vectors.helper.referenceKey] : []),
+    ...vectors.helpers.map((helper) => helper.referenceKey),
     // A body may call only a leaf the program's own ABI declares; a provider reaches the others.
     ...f64Leaves.filter((leaf) => entries.has(leaf.entry.id)).map((leaf) => leaf.entry.structuralReferenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "func").map((row) => nativeReferenceKey(row.reference)),
