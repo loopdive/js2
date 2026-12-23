@@ -23,6 +23,7 @@ import {
 } from "../../shared/new-target-reads.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { IR_CLOSURE_TAKE_NEW_TARGET } from "../core/closure-invocation-callables.js";
+import { isInitializerElement } from "../../shared/class-syntax.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
@@ -224,10 +225,7 @@ export function environmentRead(
 function newTargetOwner(expr: ts.Expression): ts.Node | undefined {
   return ts.findAncestor(
     expr.parent,
-    (node) =>
-      (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) ||
-      ts.isPropertyDeclaration(node) ||
-      ts.isClassStaticBlockDeclaration(node),
+    (node) => (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) || isInitializerElement(node),
   );
 }
 

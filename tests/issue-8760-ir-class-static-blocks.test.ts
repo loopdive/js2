@@ -2,8 +2,8 @@
 //
 // #8760 — on the standalone Prepared path a class's static blocks run in its static initializer, in the source's order
 // with its static fields (§15.7.14 step 31): `this` is the class, and each block has `var` and lexical bindings of its
-// own (§15.7.11). A `super` property and a direct `eval` in one stay refused at select. Each compile takes seconds, so
-// the sub-checks are batched.
+// own (§15.7.11). A `super` property, a direct `eval` and a `using` in one stay refused at select. Each compile takes
+// seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -62,6 +62,43 @@ catch (e) { r.push(e.name + e.message); }
 var out = r.join();`,
   ],
   [
+    "a call by name of a script's function: from a block, an arrow, a nested function, a nested class, a static field",
+    `var r = [];
+function f(a, b = 2) { return a + b; }
+function init(o) { o.k = 1; }
+function assert(x) { if (!x) throw new Error("no"); r.push("yes"); }
+class C {
+  static { assert(this === C); init(this); r.push(f(1)); var g = () => f(3, 4); r.push(g()); { let z = f(5, 6); r.push(z); } }
+  static { function h() { return f(7, 8); } r.push(h()); class D { static { r.push(f(9)); } static m() { return f(0); } } r.push(D.m()); }
+  static x = [1, 2].map((x) => f(x)).join();
+}
+var out = [r, C.k, C.x].join();`,
+  ],
+  [
+    "a name a block binds hides the one another block, a field or a closure reads from outside",
+    `var r = [];
+function f() {
+  let a = 1, i = 9;
+  class C {
+    static x = () => a;
+    static { a++; r.push(a, i, typeof C); }
+    static { var a = "in"; r.push(a); }
+    static { let a = "l"; const C = "c"; r.push(a, C); }
+    static { function a() { return "fn"; } class i { static q = 1; } r.push(a(), i.q); }
+    static { var { a } = { a: 7 }; for (var i = 0; i < 2; i++); r.push(a, i); }
+    static { var a = 1; var g = () => a++; g(); r.push(a); }
+    static { { function a() {} r.push(typeof a); } r.push(a); a = 5; }
+  }
+  return [C.x(), a, i];
+}
+var out = [f(), r].join();`,
+  ],
+  [
+    "a reserved word is a key in a pattern",
+    `var out;
+class C { static { var { await: x, arguments: y, yield: z } = { await: 3, arguments: 4, yield: 5 }; out = [x, y, z].join(); } }`,
+  ],
+  [
     "private elements in a block",
     `class C {
   static #p = 3; #q = 4; static #m() { return this.#p * 2; }
@@ -93,6 +130,7 @@ var out = r.join();`,
 );
 
 it.each([
+  ["a resource", "class C { static { { using d = null; } } }", "has a `using` declaration in a static block"],
   [
     "a super property",
     "class B {} class C extends B { static { super.x = 1; } }",

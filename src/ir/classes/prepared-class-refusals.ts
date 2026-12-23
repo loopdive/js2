@@ -199,7 +199,10 @@ const unitsOnly = (
 function memberRefusal(member: ts.ClassElement): string | undefined {
   if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member)) return undefined;
   if (ts.isPropertyDeclaration(member)) return isErasedField(member) ? undefined : fieldRefusal(member);
-  if (ts.isClassStaticBlockDeclaration(member)) return initializerRefusal(member.body, "a static block");
+  if (ts.isClassStaticBlockDeclaration(member))
+    return anyNode(member.body, declaresResources)
+      ? "a `using` declaration in a static block"
+      : initializerRefusal(member.body, "a static block");
   if (!ts.isMethodDeclaration(member) && !ts.isAccessor(member) && !ts.isConstructorDeclaration(member))
     return `a ${ts.SyntaxKind[member.kind]}`;
   if (!member.body) return undefined;
@@ -222,8 +225,8 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
 
 /**
  * (#8336) A field the value path does not define (`class-initializers.ts`): an auto-accessor (its own step), a
- * computed key that makes a function (as a method's, #8159) or refers to a private name, or what {@link initializerRefusal}
- * names.
+ * computed key that makes a function (as a method's, #8159) or refers to a private name, or what
+ * {@link initializerRefusal} names.
  */
 function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
   if (ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Accessor) return "an auto-accessor";
@@ -231,6 +234,10 @@ function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
   if (evaluatedKey(field.name) && refersToPrivateName(field.name)) return "a private name in a computed key";
   return field.initializer && initializerRefusal(field.initializer, "a field initializer");
 }
+
+/** A `using` or `await using` declaration, which no lowering disposes yet. */
+const declaresResources = (node: ts.Node): boolean =>
+  ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Using) !== 0;
 
 /** What the code of an initializer (`where`) has no lowering for: a `super` property (the home object), a direct `eval`. */
 function initializerRefusal(code: ts.Node, where: string): string | undefined {
@@ -242,8 +249,9 @@ function initializerRefusal(code: ts.Node, where: string): string | undefined {
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
  * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), a `super` reference (its
- * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a sync generator method with a supported entry frame, and a direct `eval` (a program with a literal
- * eval site is refused above, so any other has no eval provider).
+ * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a sync generator method with a
+ * supported entry frame, and a direct `eval` (a program with a literal eval site is refused above, so any other has no
+ * eval provider).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   const parameter = entryBindingRefusal(member.parameters, member.body!);

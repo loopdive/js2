@@ -489,6 +489,10 @@ export function resolvesBelowScript(identifier: ts.Identifier): boolean {
   return namesBelowScript(identifier, false).has(identifier.text) || resolvesInFunctionVarEnvironment(identifier);
 }
 
+/** The names the body of `scope` binds itself, by its variable environment or a lexical declaration at its top. */
+export const namesBoundInBody = (scope: VarScope): readonly string[] =>
+  scope.body ? [...functionVarEnvironment(scope), ...scopeNames(scope.body, false)] : [];
+
 const functionVarEnvironments = new WeakMap<VarScope, ReadonlySet<string>>();
 
 function functionVarEnvironment(fn: VarScope): ReadonlySet<string> {

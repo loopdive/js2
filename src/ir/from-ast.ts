@@ -446,7 +446,12 @@ import {
   type WrapperAmbience,
   type WrapperConstruction,
 } from "./objects/wrapper-construction.js";
-import { collectPatternBindingNames, readsOwnArgumentsEntry, resolvesToSourceBinding } from "./analysis/ast-scope.js";
+import {
+  collectPatternBindingNames,
+  namesBoundInBody,
+  readsOwnArgumentsEntry,
+  resolvesToSourceBinding,
+} from "./analysis/ast-scope.js";
 import * as argumentObject from "./functions/arguments-object.js";
 import * as argumentElement from "./functions/arguments-element-read.js";
 import {
@@ -615,7 +620,7 @@ import {
   type IrGeneratorLoweringOptions,
 } from "./async/generator-selection.js";
 import * as generatorClosures from "./async/generator-closures.js";
-import { parametersOf, type VarScope } from "../shared/var-scopes.js";
+import { opensVarScope, parametersOf, type VarScope } from "../shared/var-scopes.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -3491,7 +3496,7 @@ function collectPotentialStringEncodingWrites(root: ts.Node): readonly Potential
   const writes: PotentialStringEncodingWrite[] = [];
 
   const visit = (node: ts.Node): void => {
-    if (node !== root && (ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node))) return;
+    if (node !== root && opensVarScope(node)) return;
 
     if (
       ts.isBinaryExpression(node) &&
@@ -4220,7 +4225,10 @@ const initializerCode = (cx: LowerCtx): InitializerCode => ({
     boxDynamicStoreOperand(lowerNamedDefinition(initializer, functionName, cx, irDynamic()), initializer, cx),
   block: (body) => {
     const mutatedLets = hoisting.collectMutatedLetNames(body, true);
-    const blockCx = { ...cx, scope: new Map(cx.scope), mutatedLets };
+    // The unit binds what any of its elements reads from outside; a name this block binds is none of those.
+    const scope = new Map(cx.scope);
+    for (const name of namesBoundInBody(body.parent as ts.ClassStaticBlockDeclaration)) scope.delete(name);
+    const blockCx = { ...cx, scope, mutatedLets };
     const hoisted = hoistFunctionBody(body, blockCx);
     lowerBodyStatements(
       body.statements.filter((statement) => !hoisted.has(statement)),

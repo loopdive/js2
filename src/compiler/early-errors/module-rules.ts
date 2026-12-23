@@ -7,7 +7,7 @@
 // threading an EarlyErrorContext and importing the shared predicate helpers.
 import { ts, forEachChild } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
-import { findInnermostNodeAtPosition, isInYieldParamContext, isStrictMode } from "./predicates.js";
+import { findInnermostNodeAtPosition, isInYieldParamContext, isPropertyKeyName, isStrictMode } from "./predicates.js";
 
 /**
  * `export default const/var/let` — always a SyntaxError.
@@ -260,15 +260,7 @@ export function checkScriptGoalModuleItems(ctx: EarlyErrorContext): void {
 export function checkClassStaticBlockReservedNames(ctx: EarlyErrorContext): void {
   const visit = (node: ts.Node, awaitIsName: boolean): void => {
     if (ts.isIdentifier(node) && (node.text === "arguments" || (node.text === "await" && !awaitIsName))) {
-      const parent = node.parent;
-      // A property/member NAME is not a reference (`o.arguments`, `{arguments: 1}`).
-      const isMemberName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node));
-      if (!isMemberName) {
+      if (!isPropertyKeyName(node)) {
         ctx.addError(node, `'${node.text}' is not allowed in a class static initialization block`);
         return;
       }
@@ -508,27 +500,11 @@ export function checkReservedIdentifiers(ctx: EarlyErrorContext): void {
   const sourceFileIsModule = ts.isExternalModule(sourceFile);
   const walk = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && (node.text === "yield" || node.text === "await")) {
-      // Skip cases where the identifier is a member / property name or
-      // import / export name — those are IdentifierName positions and are
-      // always allowed.
-      const parent = node.parent;
-      if (parent) {
-        if (
-          (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isQualifiedName(parent) && parent.right === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isSetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node) ||
-          (ts.isImportSpecifier(parent) && parent.propertyName === node) ||
-          (ts.isExportSpecifier(parent) && parent.propertyName === node) ||
-          (ts.isExportSpecifier(parent) && parent.name === node) ||
-          (ts.isImportSpecifier(parent) && parent.name === node)
-        ) {
-          return; // property / import / export name position — allowed
-        }
-      }
+      // An IdentifierName: a property's, a qualified name's, an import's or an export's.
+      const { parent } = node;
+      if (isPropertyKeyName(node)) return;
+      if (parent && ts.isQualifiedName(parent) && parent.right === node) return;
+      if (parent && (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent))) return;
 
       const name = node.text;
       if (name === "yield") {

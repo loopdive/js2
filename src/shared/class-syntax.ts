@@ -72,6 +72,9 @@ export function classFields(node: ts.ClassLikeDeclaration, placement?: ClassPlac
 /** What an initializer unit runs besides adding private methods: a field, or a static block (§15.7.11). */
 export type InitializerElement = ts.PropertyDeclaration | ts.ClassStaticBlockDeclaration;
 
+export const isInitializerElement = (node: ts.Node): node is InitializerElement =>
+  ts.isPropertyDeclaration(node) || ts.isClassStaticBlockDeclaration(node);
+
 /** The elements the initializer unit of `placement` runs, in the source's order (§15.7.14 step 31). */
 export function initializerElements(node: ts.ClassLikeDeclaration, placement: ClassPlacement): InitializerElement[] {
   const fields: ReadonlySet<ts.ClassElement> = new Set(classFields(node, placement));

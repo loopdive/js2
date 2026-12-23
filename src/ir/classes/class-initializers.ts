@@ -109,19 +109,19 @@ export function emitClassInitializer(
   if (placement === "instance" && privateMethods(node, placement).length > 0) addPrivateMethods(b, home, record!);
   // A derived class's `this` is any object its base constructor returns; a base class's is the one [[Construct]] made.
   const homeKind = placement === "instance" && classHeritage(node) ? "any" : "ordinary";
-  for (const field of initializerElements(node, placement)) {
-    if (ts.isClassStaticBlockDeclaration(field)) {
-      code.block(field.body);
+  for (const element of initializerElements(node, placement)) {
+    if (ts.isClassStaticBlockDeclaration(element)) {
+      code.block(element.body);
       continue;
     }
-    const { name, initializer } = field;
-    const key = evaluatedKey(name) && recordSlot(b, record!, fieldKeySlot(node, field));
+    const { name, initializer } = element;
+    const key = evaluatedKey(name) && recordSlot(b, record!, fieldKeySlot(node, element));
     const names = key !== undefined && initializer && isAnonymousFunctionDefinition(initializer);
     const value = initializer
       ? code.value(initializer, names ? elementKeyFunctionName(b, key) : undefined)
       : b.emitDynUndefined(JS_TAG_IDS.Undefined);
-    if (isPrivateField(field)) {
-      addPrivateField(b, home, record!, field, value);
+    if (isPrivateField(element)) {
+      addPrivateField(b, home, record!, element, value);
       continue;
     }
     const property = key === undefined ? literalNameKey(b, name) : b.emitCoerceToExternref(key);

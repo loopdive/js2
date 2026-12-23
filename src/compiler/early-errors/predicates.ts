@@ -314,6 +314,27 @@ const insideClassStaticBlockCache = new WeakMap<ts.Node, boolean>();
 const insideAsyncFunctionCache = new WeakMap<ts.Node, boolean>();
 const insideGeneratorFunctionCache = new WeakMap<ts.Node, boolean>();
 
+/**
+ * Whether `node` is an IdentifierName that names a property, where a reserved word may stand: a member access, a member of
+ * a class, an object literal or a type, or (`{ await: x }`) the key of a binding pattern's element.
+ */
+export function isPropertyKeyName(node: ts.Identifier): boolean {
+  const { parent } = node;
+  if (!parent) return false;
+  if (ts.isBindingElement(parent)) return parent.propertyName === node;
+  return (
+    (ts.isPropertyAccessExpression(parent) ||
+      ts.isPropertyAssignment(parent) ||
+      ts.isMethodDeclaration(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isAccessor(parent) ||
+      ts.isEnumMember(parent) ||
+      ts.isPropertySignature(parent) ||
+      ts.isMethodSignature(parent)) &&
+    parent.name === node
+  );
+}
+
 /** Check if a node is inside a class static initializer block. */
 export function isInsideClassStaticBlock(node: ts.Node): boolean {
   const chain: ts.Node[] = [];
@@ -485,16 +506,7 @@ export function isInsideNestedFunction(node: ts.Node): boolean {
  */
 export function containsArguments(node: ts.Node): boolean {
   if (ts.isIdentifier(node) && node.text === "arguments") {
-    // Check it's not a property name
-    const parent = node.parent;
-    if (
-      parent &&
-      ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-        (ts.isPropertyAssignment(parent) && parent.name === node))
-    ) {
-      return false;
-    }
-    return true;
+    return !isPropertyKeyName(node);
   }
   // Don't cross function boundaries — arguments IS valid inside nested functions
   if (

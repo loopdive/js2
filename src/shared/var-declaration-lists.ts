@@ -252,7 +252,7 @@ function catchRedeclarationWritesParameter(clause: ts.CatchClause, list: ts.Vari
 export function namesSimpleCatchParameter(name: ts.Identifier): boolean {
   for (
     let child: ts.Node = name, parent = name.parent;
-    parent && !ts.isFunctionLike(parent) && !ts.isClassStaticBlockDeclaration(parent);
+    parent && !opensVarScope(parent);
     child = parent, parent = child.parent
   ) {
     if (ts.isCatchClause(parent) && parent.block === child && simpleCatchParameter(parent)?.text === name.text)

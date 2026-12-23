@@ -34,7 +34,7 @@ import {
 import { isInside, isStoredTo } from "./loop-shape.js";
 import { isBitwiseOperator } from "./operand-admissibility.js";
 import { staticIntegerRange, type StaticIntegerRange, type StaticIntegerRangeContext } from "./static-numeric-range.js";
-import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
+import { isFunctionScopeBoundary, opensVarScope } from "../../shared/var-scopes.js";
 
 /** The greatest bound a check lets through. No JS engine has a longer string, but an array may claim any `length`. */
 export const MAX_CHECKED_BOUND = 2 ** 30;
@@ -400,9 +400,7 @@ function constantStored(node: ts.Node): number | undefined {
 /** The function, class static block or file whose `var`s `stmt` sees first. */
 export function varScopeOf(stmt: ts.ForStatement): ts.Node {
   let scope: ts.Node = stmt.parent;
-  while (!ts.isSourceFile(scope) && !ts.isClassStaticBlockDeclaration(scope) && !isFunctionScopeBoundary(scope)) {
-    scope = scope.parent;
-  }
+  while (!ts.isSourceFile(scope) && !opensVarScope(scope)) scope = scope.parent;
   return scope;
 }
 
