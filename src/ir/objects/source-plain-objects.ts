@@ -294,6 +294,12 @@ function readsDescriptor(
   );
 }
 
+/** Whether `read` names a member of Reflect that `reaches` holds for, or reads Reflect as a value, which may reach any. */
+const mayReadReflect = (
+  read: { readonly object?: RealmObject; readonly member?: string } | undefined,
+  reaches: (member: string) => boolean,
+): boolean => read?.object?.family === "reflect" && (read.member === undefined || reaches(read.member));
+
 /** The families whose objects an operation of another family reads or makes; a row may imply a later one. */
 const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: RealmFamily[]])[] = [
   ["atomics", "typedArray"], // every function validates one
@@ -301,12 +307,6 @@ const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: Rea
   ["typedArray", "buffer", "array"],
   ["proxy", "array"], // [[Call]] and [[Construct]] trap argument lists
 ];
-
-/** Whether `read` names a member of Reflect that `reaches` holds for, or reads Reflect as a value, which may reach any. */
-const mayReadReflect = (
-  read: { readonly object?: RealmObject; readonly member?: string } | undefined,
-  reaches: (member: string) => boolean,
-): boolean => read?.object?.family === "reflect" && (read.member === undefined || reaches(read.member));
 
 /**
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
