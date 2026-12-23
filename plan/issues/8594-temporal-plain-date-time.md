@@ -94,9 +94,7 @@ form would need a function for each of these steps.
 
 ### Landing order on the Prepared path
 
-Measured on 2026-12-23 on one local tree with the pull requests below: 95 of the first 95 sample files pass when compiled
-(103 are drawn, the rest is still running). A Temporal test file that is compiled with the library from source needs, on
-top of main:
+A Temporal test file that is compiled with the library from source needs, on top of main:
 
 | Order | Pull request | Gives |
 | --- | --- | --- |
@@ -109,3 +107,26 @@ top of main:
 
 8502 waits for 8471, and Session C lands it with 8469. Which file needs which row was not measured one by one: the tree
 holds all of them.
+
+### Sample on the Prepared path
+
+103 files drawn at random from the 4,603 of `built-ins/Temporal`, each compiled together with the library and run, on
+2026-12-23. All on one local tree (7e5c6f0b): main aac49bcc57 with 8397, 8408 (ebad860c8a), 8431 (e6f9c89dba), 8469
+(7d3f9bee53), #8656, 8520 (4f97101982), 8525 (6a77766a30), 8513 with 8502 (2e6fe24961), 8518 (c5905b7f2c), 8484
+(622809b89f), the storage rule (e0365962df), 8536 (939db2a168) and 8617 (460d47375d), and the library of
+`claude/ir-8594-temporal-merged` (bb465abf). The tree is not published.
+
+| Type | Passes compiled |
+| --- | --- |
+| Duration | 12 of 12 |
+| Instant | 11 of 11 |
+| Now | 1 of 1 |
+| PlainDate | 15 of 15 |
+| PlainDateTime | 17 of 17 |
+| PlainMonthDay | 4 of 4 |
+| PlainTime | 11 of 11 |
+| PlainYearMonth | 12 of 12 |
+| ZonedDateTime | 20 of 20 |
+
+The strict rerun exists for three of the files; all three pass. The test262 runner was not used: a script puts the library
+in front of each file.
