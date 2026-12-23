@@ -420,7 +420,8 @@ function beginRealm(
   const builtinRows = {
     key: key + ":builtins",
     intrinsics,
-    ...familyObjects(held, entryOf, requirements.description),
+    ...familyObjects(held, entryOf),
+    ...(requirements.description.globalKeys && { globalKeys: requirements.description.globalKeys }),
   };
   const uses = (...features: readonly string[]) =>
     requirements.description.features.some((feature) => features.includes(feature));
