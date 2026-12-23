@@ -75,7 +75,8 @@ They take the index as a number (#8552) and answer for a dense array before the 
 | create (results of `map`, `filter`, `slice`, literals) | into the sequence | append | ArrayDefineOwnProperty |
 | delete | the last one goes, any other: ordinary array | nothing to do | nothing to do |
 
-`push`, `pop` and `length = n` work on the sequence too. "No prototype holds an index" is asked anew each time. The answer is
+`push`, `pop`, `shift` and `length = n` work on the sequence too. `shift` moves the elements down by one with one copy, where
+the array has no hole; otherwise the generic algorithm runs. "No prototype holds an index" is asked anew each time. The answer is
 kept as long as neither `Array.prototype` nor `Object.prototype` got a new key.
 
 ### Modules
@@ -85,7 +86,7 @@ kept as long as neither `Array.prototype` nor `Object.prototype` got a new key.
 | `runtime/wasmgc/values/dense-array-bodies.ts` (new) | the invariant, `expose`, append and the search, in neutral operations: one runtime for both backends |
 | `backend/wasmgc/resources/native-dense-arrays.ts` (new) | the type and the functions as resources of the realm |
 | `index-operation-bodies.ts` | the table above |
-| `one-step-access-bodies.ts` (was `array-tail-read-body.ts`) | `push`, `pop` and the reads at the end use the sequence; their own search for the last entry goes, and so does the older `try-array-index-read`: `get-index` reads every element |
+| `one-step-access-bodies.ts` (was `array-tail-read-body.ts`) | `push`, `pop`, `shift` and the reads at the end use the sequence; their own search for the last entry goes, and so does the older `try-array-index-read`: `get-index` reads every element |
 | `realm-string-split.ts`, `realm-regexp-result.ts`, the key lists, `JSON.parse` | they append to the array they make |
 | `realm-array-bodies.ts` | ArrayCreate makes the subtype, ArrayDefineOwnProperty stores a full data property |
 | `object-key-bodies.ts`, `builtin-function-property-bodies.ts` | the search asks an array on a miss, own keys list the indices of a dense array |
