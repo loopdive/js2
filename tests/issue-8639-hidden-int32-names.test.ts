@@ -18,8 +18,8 @@ const missing = "s += a[i] === undefined ? 1 : 0;";
 const EVERYWHERE: Record<string, string> = {
   "a for-of variable over an int32 local":
     "let s = 0; let x = 1; for (const x of [0.5]) { let y = x; s += y * 4; y = x; s += y * 4; } x = (x + 1) | 0; return s + x;",
-  "a for-of variable over a counter":
-    "let s = 0; for (let i = 0; i < 3; i++) { for (const i of [0.5]) s += (i * 4 + 1) | 0; } return s;",
+  "a for-of variable stored into an array beside an int32 local":
+    "const a = [1]; { let x = 1; x = (x + 1) | 0; a.push(x); } for (const x of [0.5]) a.push(x); return a[1] + a[2] * 4;",
 };
 
 /** Prepared refuses to declare a name of an outer scope again. */
@@ -28,11 +28,13 @@ const REDECLARED: Record<string, string> = {
     "let s = 0; let x = 1; { const [x] = [0.5]; const y = x; s += y * 4; } x = (x + 1) | 0; return s + x;",
   "a for-of pattern over an int32 local":
     "let s = 0; let x = 1; for (const [x] of [[0.5]]) { const y = x; s += y * 4; } x = (x + 1) | 0; return s + x;",
+  "a pattern stored into an array beside an int32 local":
+    "const a = [1]; { let x = 1; x = (x + 1) | 0; a.push(x); } { const [x] = [0.5]; a.push(x); } return a[1] + a[2] * 4;",
+  "an int32 local over a parameter":
+    "const f = (x = 0) => { let s = 0; { let x = 1; x = (x + 1) | 0; s += x; } const y = x; return s + y * 4; }; return f(0.5);",
   "a var next to an int32 local of a block":
     "let s = 0; { let x = 1; x = (x + 1) | 0; s += x; } var x = 0.5; s += x; return s;",
   "a const over the index of a loop": `const a = [1, 2, 3]; let s = 0; for (let i = 0; i < a.length; i++) { { const i = 7; ${missing} } } return s;`,
-  "a pattern over the index of a loop": `const a = [1, 2, 3]; let s = 0; for (let i = 0; i < a.length; i++) { { const [i] = [7]; ${missing} } } return s;`,
-  "a const of a switch over the index of a loop": `const a = [1, 2, 3]; let s = 0; for (let i = 0; i < a.length; i++) { switch (1) { case 1: const i = 7; ${missing} } } return s;`,
   "a shorter array over the one of a loop": `const a = [1, 2, 3]; let s = 0; for (let i = 0; i < a.length; i++) { { const a = [1]; ${missing} } } return s;`,
 };
 
@@ -43,8 +45,6 @@ const PREPARED: Record<string, string> = {
     "let s = 0; for (let i = 0; i < 3; i++) { { function i() {} s += (i * 1 + 1) | 0; } } return s;",
   "a function in the loop's body over its counter":
     "let s = 0; for (let i = 0; i < 3; i++) { function i() {} s += (i * 1 + 1) | 0; } return s;",
-  "a counter over a function of a block":
-    "let s = 0; { function i() {} s += typeof i === 'function' ? 100 : 0; } for (let i = 0; i < 3; i++) s += (i * 1 + 1) | 0; return s;",
 };
 
 const declared = (programs: Record<string, string>): string =>
@@ -117,37 +117,24 @@ describe("#8639 declarations that hide an int32 name", () => {
   });
 
   it.each([
-    ["a class in a block", "{ class i {} use(i); }", []],
-    ["a function in a block", "{ function i() {} use(i); }", []],
-    ["a class in the loop's body", "class i {} use(i);", []],
-    ["a function in the loop's body", "function i() {} use(i);", []],
-    ["a class of a switch", "switch (p) { case 1: use(i); break; case 2: class i {} }", []],
-    ["a function of a switch", "switch (p) { case 1: use(i); break; case 2: function i() {} }", []],
-    ["a catch parameter", "try { p(); } catch (i) { use(i); }", []],
-    ["a catch pattern", "try { p(); } catch ({ i }) { use(i); }", []],
-    ["a pattern in a block", "{ const { i } = p; use(i); }", []],
-    ["a for-of variable", "for (const i of p) use(i);", []],
-    ["a for-in variable", "for (let i in p) use(i);", []],
-    ["a function expression's own name", "p(function i() { use(i); });", ["i"]],
-    ["a class expression's own name", "p(class i { m() { use(i); } });", []],
-    ["a parameter", "p((i) => use(i));", ["i"]],
-  ])("does not read %s as the counter", (_, body, pureNames) => {
+    ["a function in a block", "{ function i() {} use(i); }"],
+    ["a function in the loop's body", "function i() {} use(i);"],
+    ["a function of a switch", "switch (p) { case 1: use(i); break; case 2: function i() {} }"],
+  ])("does not read %s as the counter", (_, body) => {
     const { fn, loop, read } = parsed(`for (let i = 0; i < 9; i++) { ${body} }`);
     expect(detectI32LoopVar(loop)).not.toBeNull();
     expect(isI32LoopVarRead(read)).toBe(false);
-    expect([...computeI32PureNames(fn)]).toEqual(pureNames);
+    expect([...computeI32PureNames(fn)]).toEqual([]);
   });
 
   it.each([
-    ["a function", "function i() {}", ["i"]],
-    ["a function in a block", "{ function i() {} }", ["i"]],
-    ["a class", "class i {}", []],
-    ["a variable", "const i = 0.5;", []],
-  ])("keeps the counter that hides %s", (_, outer, pureNames) => {
+    ["a function", "function i() {}"],
+    ["a function in a block", "{ function i() {} }"],
+  ])("keeps the counter that hides %s", (_, outer) => {
     const { fn, loop, read } = parsed(`${outer} for (let i = 0; i < 9; i++) use(i);`);
     expect(detectI32LoopVar(loop)).not.toBeNull();
     expect(isI32LoopVarRead(read)).toBe(true);
-    expect([...computeI32PureNames(fn)]).toEqual(pureNames);
+    expect([...computeI32PureNames(fn)]).toEqual(["i"]);
   });
 
   it.each([

@@ -77,9 +77,18 @@ export function isStoredTo(node: ts.Expression): boolean {
   );
 }
 
-/** Whether `node` declares a variable, parameter, function or class `first` or `second`: a read below it may mean that. */
+/** Whether `node` or a node in it declares `first` or `second`, so that a name in it may mean that declaration. */
 function declaresEither(node: ts.Node, first: string, second: string): boolean {
-  return ts.isIdentifier(node) && (node.text === first || node.text === second) && isBindingSiteName(node);
+  if (ts.isIdentifier(node)) return (node.text === first || node.text === second) && isBindingSiteName(node);
+  return forEachChild(node, (child) => declaresEither(child, first, second)) ?? false;
+}
+
+/**
+ * Whether `arrayName[indexName]`, which the callers match by name, reads the loop's own array at its own index anywhere
+ * in `body` (#8639), and neither changes ({@link loopBodyMutatesIndexOrArray}).
+ */
+export function loopBodyKeepsElementRead(body: ts.Statement, indexName: string, arrayName: string): boolean {
+  return !declaresEither(body, indexName, arrayName) && !loopBodyMutatesIndexOrArray(body, indexName, arrayName);
 }
 
 /**
@@ -91,8 +100,6 @@ function declaresEither(node: ts.Node, first: string, second: string): boolean {
  * binding:
  *   - Any store into `i` or `arr` ({@link identifierWritesOf}), and a direct
  *     `eval` or `with`, which may hide one (#3760)
- *   - A declaration that hides `i` or `arr` (#8639): the element read is matched
- *     by name
  *   - Method calls on `arr` (`arr.push()`, `arr.length = …`, etc.)
  *   - `arr.length = …` assignment
  *   - Any nested function / arrow / class — closures could capture and mutate
@@ -113,10 +120,7 @@ export function loopBodyMutatesIndexOrArray(body: ts.Statement, indexName: strin
     if (mutates) return;
 
     // Any store into the index / array binding: assignment, update, destructuring target, for-in/of head, `var`.
-    if (
-      declaresEither(node, indexName, arrayName) ||
-      identifierWritesOf(node).some(({ target }) => target.text === indexName || target.text === arrayName)
-    ) {
+    if (identifierWritesOf(node).some(({ target }) => target.text === indexName || target.text === arrayName)) {
       mutates = true;
       return;
     }
@@ -211,7 +215,8 @@ export function isIncreasingStep(incr: ts.Expression | undefined, name: string):
  *     binding via a call we can't statically see — conservative, matches #1196).
  */
 export function loopBodyMutatesStringReadInvariants(body: ts.Statement, indexName: string, recvName: string): boolean {
-  let mutates = false;
+  // Body-local declaration shadowing recv/i — see the doc comment.
+  let mutates = declaresEither(body, indexName, recvName);
   function visit(node: ts.Node): void {
     if (mutates) return;
     if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
@@ -227,11 +232,6 @@ export function loopBodyMutatesStringReadInvariants(body: ts.Statement, indexNam
       ts.isIdentifier(node.operand) &&
       (node.operand.text === indexName || node.operand.text === recvName)
     ) {
-      mutates = true;
-      return;
-    }
-    // Body-local declaration shadowing recv/i — see the doc comment.
-    if (declaresEither(node, indexName, recvName)) {
       mutates = true;
       return;
     }
