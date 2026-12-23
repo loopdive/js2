@@ -8,7 +8,6 @@
  *   could be observed: leaving it out would drop its effects (`export default (c = 5)`) or its throw.
  * - An import or a re-export of a name its module does not export, or that two `export *` provide (§16.2.1.7.3.1
  *   InitializeEnvironment: a SyntaxError at link time).
- * - A write of an import binding (an immutable binding, §9.1.1.5.5 CreateImportBinding: a TypeError).
  * - A read of a default import or of `ns.name` for `ns` a namespace import (§10.4.6.8 [[Get]]) whose binding has no
  *   home.
  * - Such a read, from a module whose code can run before a module it imports has run
@@ -24,7 +23,7 @@
  *   export with none, or whose exports the reader may read before the exporting module has run, as above.
  */
 import { ts } from "../../ts-api.js";
-import { identifierValueSymbol, occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
+import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isResolvedBinding, type ExportResolution, type ModuleExports } from "./module-export-resolution.js";
@@ -202,8 +201,6 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     );
     const resolution = binding && moduleExports.importBinding(binding);
     if (!resolution) return;
-    if (occurrenceIsWriteTarget(node, false))
-      refuse(input, node, `${node.text} writes an import binding, which is not writable`);
     if (!isResolvedBinding(resolution) || !ts.isExportAssignment(resolution)) return;
     if (!ts.isIdentifier(resolution.expression)) return void readsHome(node, resolution);
     const exported = checker.getSymbolAtLocation(resolution.expression);

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7014) Writes to an immutable binding: a `const`, a class's name inside its
- * body, or a named function expression's own name.
+ * (#7014) Writes to an immutable binding: a `const`, an import (§9.1.1.5.5
+ * CreateImportBinding), a class's name inside its body, or a named function
+ * expression's own name.
  *
  * Such a write is a TypeScript error that still emits code. The selector refuses
  * a subject that holds one (`firstConstBindingWrite`), and (#7106) a
@@ -128,7 +129,8 @@ function tablesOf(scope: ts.Node): ScopeTables {
 /**
  * Each name the block-level scope of `statements` declares, mapped to whether
  * its first declaration there is `const`: a `let`/`const`/`var` (pattern leaves
- * included), or a function or class, which is mutable.
+ * included), a function or class, which is mutable, or an import, which is
+ * written as a `const` is.
  */
 function blockDeclarations(
   statements: ts.Block | ts.SourceFile | ts.ModuleBlock | ts.CaseOrDefaultClause,
@@ -137,6 +139,13 @@ function blockDeclarations(
   return (tablesOf(scope).declared ??= collectBlockDeclarations(
     ts.isCaseBlock(scope) ? scope.clauses.flatMap((clause) => clause.statements) : statements.statements,
   ));
+}
+
+/** The local names an import declaration binds. */
+function importedNames({ importClause }: ts.ImportDeclaration): readonly ts.Identifier[] {
+  const bindings = importClause?.namedBindings;
+  const named = !bindings ? [] : ts.isNamespaceImport(bindings) ? [bindings] : bindings.elements;
+  return [...(importClause?.name ? [importClause.name] : []), ...named.map(({ name }) => name)];
 }
 
 function collectBlockDeclarations(statements: readonly ts.Statement[]): ReadonlyMap<string, boolean> {
@@ -152,6 +161,8 @@ function collectBlockDeclarations(statements: readonly ts.Statement[]): Readonly
       }
     } else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name) {
       declare(st.name.text, false);
+    } else if (ts.isImportDeclaration(st)) {
+      for (const name of importedNames(st)) declare(name.text, true);
     }
   }
   return table;

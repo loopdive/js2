@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#8466) The write to an immutable binding: a `const`, a class's name inside its body, a function expression's own name. */
+/** (#8466) The write to an immutable binding: a `const`, an import, a class's name inside its body, a function expression's own name. */
 import type { TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import { immutableBindingOf } from "../bindings/const-binding-writes.js";

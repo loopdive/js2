@@ -62,6 +62,8 @@ and 45 of the 151 have "namespace" in their name.
 - **Reuse / removed:** the value-declaration homes, `liftFunction`, the accessor entries and calls of the realm; the TDZ
   check of a module binding becomes one shared helper (`emitInitializedCheck`). Removes four refusals of
   `prepared-import-refusals.ts`.
+- **Writes.** A write to an import throws the TypeError a write to a `const` does: `immutableBindingOf`
+  (`src/ir/bindings/const-binding-writes.ts`) counts an import as one. Its refusal in `prepared-import-refusals.ts` goes.
 - **Test runner.** The fixture graph missed `import* as ns from "./self.js"` (no space), so four tests were compiled
   without their own module edge.
 - **Code-quality acceptance:** the namespace object is one module with one maker; `ns.x` keeps its direct home read
