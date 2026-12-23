@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: bugfix
 area: codegen
 goal: compilable
-related: [7337, 8391, 8525]
+related: [7337, 8391, 8525, 8823]
 loc-budget-allow:
   # 2026-12-22: each site asks the shared verdict (an import and one call), no logic of its own.
   - src/codegen/typeof-delete.ts
@@ -100,8 +100,9 @@ One verdict stays in `src/codegen/strict-eq-stale-type.ts`; every site asks it.
 ## Result
 
 - `tests/issue-8524-widened-result-slots.test.ts`.
-- 1,006 programs (playground, benchmark suites, examples, equivalence tests)
-  are byte-identical to main 4eaa544bc4.
+- Of 1,008 programs (playground, benchmark suites, examples, equivalence tests),
+  1,005 were compared with main d80713a39e: 916 compile to identical bytes, and 89
+  fail with the same error.
 
 Not covered, unchanged from main: a getter; a function that is a value (in a property, an
 element, a callback, a variable assigned twice); every widened result on WASI; a
@@ -109,4 +110,4 @@ retyped object field, array element or
 default parameter; an async function's retyped result; an object local later
 assigned a primitive, returned from an arrow; `typeof a[0]()`, whose callee no
 declaration names; `console.log(f() === null)`, which
-prints `1`.
+prints `1`. #8823 lists the main ones.
