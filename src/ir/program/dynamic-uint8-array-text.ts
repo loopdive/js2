@@ -35,7 +35,7 @@ import {
   typeErrorAnswer,
   typeErrorThen,
 } from "./dynamic-realm-calls.js";
-import { proxyGet } from "./dynamic-proxy.js";
+import { getOfObject } from "./dynamic-proxy.js";
 import { allocated } from "./dynamic-typed-array-elements.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
@@ -136,19 +136,7 @@ function optionsObject(b: ObjectStaticBuilders, instr: IrInstr, options: IrValue
 function optionOf(b: ObjectStaticBuilders, instr: IrInstr, options: IrValueId, option: OptionValue): Arm {
   const value = b.fresh();
   const { key, instrs } = namedKey(b, option.name);
-  return (r) => [
-    ...instrs,
-    ...b.answeringProxies.splitKinds(
-      instr,
-      options,
-      (kind) => kind === "proxy",
-      (s) => proxyGet(b, instr, options, key, options, s),
-      () => (s) => [realmCall("js.object.get", [options, key, options], s)],
-      value,
-      CARRIER,
-    ),
-    ...option.of(b, instr, value, r),
-  ];
+  return (r) => [...instrs, ...getOfObject(b, instr, options, key, value), ...option.of(b, instr, value, r)];
 }
 
 /**
