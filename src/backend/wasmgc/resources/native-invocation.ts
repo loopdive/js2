@@ -718,6 +718,7 @@ export function fillNativeInvocationResources(
   owner.filled = true;
   return {
     globals: [state.currentThis, state.argc, state.extrasArgv],
+    ...(state.construct && { constructRecord: [state.construct.target, state.construct.callee] as const }),
     sourceMethods: {
       undefinedGlobal: state.undefinedGlobal,
       dispatchers: pack.methods.map((row) => ({ handle: row.function.handle, arity: row.arity })),

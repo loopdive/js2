@@ -3,9 +3,14 @@ import type { Instr } from "../../../wasm/model/instructions.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 
 /** Recover the native owner's protected expression, including its original operands.
+ * `cleared` are the globals its exceptional exit sets to null after the restoration.
  * A branch targeting an enclosing handler would have a different depth after
  * unwrapping. Keep the scope intact unless all branches are internal. */
-export function invocationExpression(body: Instr[], globals: readonly number[]): Instr[] | undefined {
+export function invocationExpression(
+  body: Instr[],
+  globals: readonly number[],
+  cleared: readonly number[] = [],
+): Instr[] | undefined {
   // Match the native owner's save/restore protocol. An unrelated local write
   // before the try can supply an operand inside it, even in a scalar-only module.
   const saved = new Map<number, number>();
@@ -32,6 +37,12 @@ export function invocationExpression(body: Instr[], globals: readonly number[]):
     }
     return true;
   }
+  const clears = (ops: Instr[]): boolean =>
+    ops.length === 2 * cleared.length &&
+    cleared.every((index, i) => {
+      const write = ops[2 * i + 1]!;
+      return ops[2 * i]!.op === "ref.null.eq" && write.op === "global.set" && write.index === index;
+    });
   const returned = body.at(-1);
   if (returned?.op !== "local.get" || !restores(body.slice(cursor, -1))) return;
   if (boundary?.op !== "block") return;
@@ -45,7 +56,8 @@ export function invocationExpression(body: Instr[], globals: readonly number[]):
     rethrow?.op !== "throw" ||
     join?.op !== "br" ||
     join.depth !== 0 ||
-    !restores(boundary.body.slice(1, -2))
+    !restores(boundary.body.slice(1, 1 + 2 * saved.size)) ||
+    !clears(boundary.body.slice(1 + 2 * saved.size, -2))
   )
     return;
   const [guard, skip] = inner.body;
