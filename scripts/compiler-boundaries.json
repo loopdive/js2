@@ -21115,6 +21115,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/function-source-demand.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-property-errors.ts",
       "state": "clean",
       "layer": "ir-program"
