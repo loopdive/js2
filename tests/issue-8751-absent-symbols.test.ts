@@ -83,6 +83,7 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
     const objects: Record<string, object> = {
       "%ArrayBuffer.prototype%": ArrayBuffer.prototype,
       "%ArrayIteratorPrototype%": iteratorPrototype([]),
+      "%Atomics%": Atomics,
       "%DataView.prototype%": DataView.prototype,
       "%Date.prototype%": Date.prototype,
       "%GeneratorFunction.prototype%": Object.getPrototypeOf(function* () {}),

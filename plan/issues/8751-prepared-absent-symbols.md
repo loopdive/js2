@@ -42,7 +42,8 @@ The catalog knows better. It lists the Symbol keys of every such object whole, o
   lacks, one bit of which stands for a program's own Symbols. This replaces two loops over the objects.
 - No "the program holds a Symbol" flag: the realm reads `@@toPrimitive` itself where an array's length is set to an object
   (`realm-array-length.ts`). The first version had the flag, and the review found that it broke this read.
-- PR 8503 (#8426) has a hand-written table for two objects, `ABSENT_SYMBOLS`. It is not needed once both are on main.
+- The hand-written table `ABSENT_SYMBOLS` that came with #8376 (`@@toPrimitive` of `%TypedArray%.prototype`,
+  `@@toStringTag` of the Date and RegExp prototypes) goes: all three follow from the catalog.
 - After #8758: `list.length = value` of an ArrayBuffer or `Math` aborted at the read of `@@toPrimitive`. Now it gets past
   that read, to the wrong TypeError that main had for `{}`. #8758 corrects it and goes to main first.
 - Code quality: no list of absences, one special case and one loop fewer, no second predicate.
