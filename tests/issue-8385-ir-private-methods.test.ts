@@ -327,6 +327,8 @@ it(
   static run() { return C.#sm(Promise.resolve(1)); }
   static gen() { return this.#sg(); }
   names() { return [this.#m.name, this.#m.length, this.#g.name, C.#sm.name, "prototype" in this.#m, "prototype" in this.#g].join(); }
+  async *#d() { yield* [1, 2]; for await (this.#v of this.#g(4)) yield this.#v; }
+  async all() { var r = []; for await (var x of this.#d()) r.push(x); return r.join(); }
   static other(o) { try { return o.#m(); } catch (e) { return e.name; } }
   write() { try { this.#m = 1; } catch (e) { return e.name; } }
 }
@@ -335,6 +337,7 @@ print(new C().names()); print(C.other({})); print(new C().write());
 new C().run().then((v) => print("m " + v)); C.run().then((v) => print("sm " + v));
 var g = new C().gen();
 g.next().then((a) => print("g " + a.value)); g.next().then((a) => print("g " + a.value)); g.next().then((a) => print("g " + a.done));
+new C().all().then((v) => print("d " + v));
 C.gen().next().then((a) => print("sg " + a.value));
 f(3).a().then((v) => print("fm " + v)); f(4).b().then((a) => print("fg " + a.value));
 print("sync");`),
@@ -343,7 +346,6 @@ print("sync");`),
 
 it.each([
   // (#8386) The rules of a public async method hold for a private one.
-  ["a `yield*` of an async private generator", "class C { async *#g() { yield* []; } }\nnew C();", "has a `yield*`"],
   ["an async private method's pattern", "class C { async #m({ a }) {} }\nnew C();", "parameter binding can throw"],
   [
     "a private name in a computed key",

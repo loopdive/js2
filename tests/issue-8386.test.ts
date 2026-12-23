@@ -1,24 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8386 — on the Prepared path an async generator is a coroutine behind an object of its own, with a queue of requests.
-// Each program prints through `print`; node runs the same source and prints once its microtasks have run. `ticks` numbers
-// the microtask each line falls in, so a missing or an extra await changes the output.
+// Each program prints through `print`, most lines with the number of the microtask they fall in (`TICKS`).
 import { afterEach, expect, it, vi } from "vitest";
 import { REALM_BRAND } from "../src/runtime/contracts/native-realm-catalog.js";
-import { refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { preparedLines, printsAsNode } from "./helpers/prepared-print-agreement.js";
+import { TICKS, preparedLines, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 600_000;
-const TICKS = `var tick = 0;
-function ticks(n) { if (n) Promise.resolve().then(function () { tick++; ticks(n - 1); }); }
-function on(name, promise) {
-  promise.then(
-    function (r) { print(tick + " " + name + " " + (typeof r === "object" ? r.value + ":" + r.done : r)); },
-    function (e) { print(tick + " " + name + " threw " + (e && e.name ? e.name : e)); });
-}
-`;
 const agrees = (what: string, program: string) => it(what, async () => printsAsNode(TICKS + program), SLOW);
 
 agrees(
@@ -197,32 +187,6 @@ agrees(
   "a class's async generator method holds a sync generator that delegates",
   `class C { async *m() { yield (function* () { yield* [3, 4]; })().next().value; yield "end"; } }
 var i = new C().m(); on("a", i.next()); on("b", i.next()); ticks(10);`,
-);
-
-it.each([
-  ["yield* in a declaration", "async function* g() { yield* [1]; } g();", "yield* in an async generator"],
-  [
-    "yield* in a class method",
-    "class C { async *m() { yield* [1]; } } new C().m();",
-    "has a `yield*` in an async generator",
-  ],
-  [
-    "yield* in a generator nested in a class method",
-    "class C { m() { return async function* () { yield* [1]; }; } } new C().m();",
-    "has a `yield*` in an async generator",
-  ],
-  [
-    "for await in a class method",
-    "class C { async *m(p) { for await (var x of p) yield x; } } new C().m([]);",
-    "has a `for await`",
-  ],
-  ["for await", "async function* g(p) { for await (var x of p) yield x; } g([]);", "for await"],
-])(
-  "refuses %s by name: the async protocol is not the sync one",
-  async (_what, program, text) => {
-    expect(await refusal(program, runnerOptions())).toContain(text);
-  },
-  SLOW,
 );
 
 it("no two brands of the realm's objects share a bit, so no object passes for another kind", () => {

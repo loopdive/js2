@@ -43,8 +43,16 @@ export const PROMISE_FAMILY = Object.freeze([
  */
 export const NATIVE_PROMISE_METHODS = Object.freeze(["catch", "finally", "then"] as const);
 
-/** (#8091) The statics the Prepared path answers (`dynamic-promise-statics.ts`), (#8096) `any` among them. */
-export const NATIVE_PROMISE_STATICS = Object.freeze(["all", "allSettled", "any", "race", "reject", "resolve"] as const);
+/** (#8091) The statics the Prepared path answers (`dynamic-promise-statics.ts`), (#8096) `any` and (#8420) `try` too. */
+export const NATIVE_PROMISE_STATICS = Object.freeze([
+  "all",
+  "allSettled",
+  "any",
+  "race",
+  "reject",
+  "resolve",
+  "try",
+] as const);
 
 /**
  * (#8071) The anonymous built-ins §27.2 creates, each with its `length`: no property reaches them; each function the
