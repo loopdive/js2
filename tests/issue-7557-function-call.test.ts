@@ -295,6 +295,10 @@ var out = "[" + tr.call(" b ") + "]" + te(function () { tr.call(undefined); }) +
       `var g = Function("return 1"); var h = new Function("return 2");
 var out = String(g()) + h() + typeof Function + (g instanceof Function) + (h.constructor === Function);`,
     ],
+    [
+      "an Array.prototype method that changes its receiver, and Function.prototype called by name",
+      `var a = Array(1, 2); var out = String(Array.prototype.reverse.call(a) === a) + a.join() + Function.prototype(1);`,
+    ],
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
