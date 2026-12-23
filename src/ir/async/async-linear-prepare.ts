@@ -22,10 +22,10 @@ import { generatorAbi, generatorRuntimeIntents } from "../analysis/generator-pla
 import { irAsyncPlanAwaitsNumber, type PlanCrossings } from "../analysis/promise-plan-abi.js";
 import { PLAN_FUNC_KIND, type IrAsyncHandler, type IrAsyncPlan } from "../core/async-plan.js";
 import { frameFieldType, isNativeFrameValue } from "../core/frame-forms.js";
+import { overFrameFields } from "../core/frame-held-values.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import { forkAllocInInstr } from "../passes/alloc-discipline.js";
 import { inCarrierTypes } from "../program/dynamic-carrier-types.js";
-import { overFrameFields } from "../core/frame-held-values.js";
 import {
   buildStateGraph,
   STATE_GRAPH_CONTROL,
@@ -68,6 +68,9 @@ interface DerivedHelper {
 /** The plan header of each kind; the default profile's contract is the union of both headers. */
 type PlanContracts = { [P in IrAsyncPlan as P["kind"]]: Pick<P, "kind" | "abi" | "runtimeIntents"> };
 
+/** (#8595) The type of the frame's field for a value of `type`: `type` itself where the frame holds none such. */
+type FieldType = (type: IrType) => IrType;
+
 /** What distinguishes an async function's plan from a generator's: everything else is shared. */
 export interface SuspensionProfile<K extends IrAsyncPlan["kind"] = IrAsyncPlan["kind"]> {
   readonly kind: K;
@@ -78,19 +81,17 @@ export interface SuspensionProfile<K extends IrAsyncPlan["kind"] = IrAsyncPlan["
   /**
    * Whether the producer takes the shapes only the native generator frame needs: (#8038) an `if` that does not suspend
    * is one ordinary instruction ({@link rewriteSuspendFreeIf}), and (#8125) so is a `throw` inside it, which leaves
-   * through its helper's call; (#8137) any other `throw` ends its state in the reject of its value. As the frame holds
-   * scalars only (`isNativeFrameValue`), a string constant is no plan value but is rematerialized in each helper that
-   * reads it ({@link inlinedPrefix}), and a value of another type whose one reader can run it moves into that reader's
-   * helper ({@link fuseInstructions}); any other one crosses in its {@link fieldType}. (#8128) Every other constant is
-   * rematerialized too and also stays a plan value for the plan's own reads: a helper that reads a constant holds its
-   * definition (a RegExp literal's selector must, `regexp-literal-support.ts`). The body may be a graph of
-   * blocks, and the control instructions the frame cannot take whole are taken apart into states
-   * ({@link buildStateGraph}). An async function's plan takes none: the host lane prepares its plans, whose output
-   * this producer must not change.
+   * through its helper's call; (#8137) any other `throw` ends its state in the reject of its value. A value that is no
+   * frame scalar moves into its one reader's helper where that can run it ({@link fuseInstructions}), and any other
+   * one crosses in the form its field has (`core/frame-forms.ts`). A string constant is rematerialized in each helper
+   * that reads it ({@link inlinedPrefix}), and is a plan value only where the plan reads it. (#8128) Every other
+   * constant is rematerialized too and also stays a plan value for the plan's own reads: a helper that reads a
+   * constant holds its definition (a RegExp literal's selector must, `regexp-literal-support.ts`). The body may be a
+   * graph of blocks, and the control instructions the frame cannot take whole are taken apart into states
+   * ({@link buildStateGraph}). An async function's plan takes none: the host lane prepares its plans, whose output this
+   * producer must not change.
    */
   readonly nativeFrameShapes: boolean;
-  /** (#8595) The type of the frame's field for a value of `type`: `type` itself where the frame holds none such. */
-  readonly fieldType: (type: IrType) => IrType;
   /** `crossings`: the built plan's values and states, which decide its number-bridge intent. */
   contract(completionType: IrType | null, crossings: PlanCrossings): PlanContracts[K];
 }
@@ -100,7 +101,6 @@ export const ASYNC_SUSPENSION: SuspensionProfile<"async-function"> = {
   suspension: (instr, resolve) => (instr.kind === "await" ? { awaited: resolve(instr.operand) } : null),
   resumeCarrier: isResumeCarrier,
   nativeFrameShapes: false,
-  fieldType: (type) => type,
   contract(completionType, crossings) {
     return {
       kind: this.kind,
@@ -128,7 +128,6 @@ export const GENERATOR_SUSPENSION: SuspensionProfile<"generator"> = {
         : null,
   resumeCarrier: (type) => isResumeCarrier(type) || irTypeEquals(type, EXTERNREF),
   nativeFrameShapes: true,
-  fieldType: (type) => frameFieldType(type) ?? type,
   contract(completionType, crossings) {
     return { kind: this.kind, abi: generatorAbi(completionType), runtimeIntents: generatorRuntimeIntents(crossings) };
   },
@@ -455,7 +454,7 @@ function makeHelper(
   prefix: readonly IrInstr[],
   instr: IrInstr,
   valueTypes: ReadonlyMap<IrValueId, IrType>,
-  fieldType: SuspensionProfile["fieldType"],
+  fieldType: FieldType,
 ): DerivedHelper | null {
   const defined = new Set(prefix.map(({ result }) => result));
   const uses = [...new Set([...prefix, instr].flatMap(freeUses))].filter((value) => !defined.has(value));
@@ -508,8 +507,8 @@ function makeHelper(
 
 /**
  * Add to `fused` the instructions of `instrs` (one buffer the state graph walks, whose tail reads `tailUses`) whose
- * value the native frame cannot hold ({@link SuspensionProfile}) and whose one reader runs it in its own helper
- * ({@link inlinedPrefix}). The plan reads a `slot.write`'s, a suspension's and a `throw`'s operand itself, and (#8128)
+ * value the native frame does not hold as it is ({@link SuspensionProfile}) and whose one reader runs it in its own
+ * helper ({@link inlinedPrefix}). The plan reads a `slot.write`'s, a suspension's and a `throw`'s operand itself, and (#8128)
  * the state graph takes a decomposed instruction apart, so none of those is such a reader.
  *
  * Fusing moves an instruction past those between it and its reader, so each of them must be deferrable: it runs in
@@ -561,6 +560,7 @@ function helperEmitter(
   fn: IrFunction,
   profile: SuspensionProfile,
   valueTypes: ReadonlyMap<IrValueId, IrType>,
+  fieldType: FieldType,
   allocations: AllocSiteRegistry | undefined,
 ): StateBodyEmitter & { readonly helpers: readonly DerivedHelper[] } {
   const helpers: DerivedHelper[] = [];
@@ -607,7 +607,7 @@ function helperEmitter(
         return true;
       }
       const prefix = inlinedPrefix(rewritten, inlined).map(place);
-      const helper = makeHelper(fn, helperOrdinal++, prefix, place(rewritten), valueTypes, profile.fieldType);
+      const helper = makeHelper(fn, helperOrdinal++, prefix, place(rewritten), valueTypes, fieldType);
       if (!helper) return false;
       helpers.push(helper);
       body.push(helper.call);
@@ -650,7 +650,8 @@ export function prepareLinearSuspendingIrFunction(
     slotDefs.set(slot.index, slot);
   }
 
-  const emitter = helperEmitter(fn, profile, valueTypes, allocations);
+  const fieldType: FieldType = profile.nativeFrameShapes ? (type) => frameFieldType(type) ?? type : (type) => type;
+  const emitter = helperEmitter(fn, profile, valueTypes, fieldType, allocations);
   const graph = buildStateGraph(fn, emitter, valueTypes, slotDefs);
   if (!graph || !graph.states.some((state) => state.terminator?.kind === "suspend")) return null;
   const { states, phis } = graph;
@@ -685,7 +686,7 @@ export function prepareLinearSuspendingIrFunction(
     if (!type) throw new Error(`IR async function ${fn.name} lost live value ${value}`);
     return {
       value,
-      type: profile.fieldType(type),
+      type: fieldType(type),
       storage: graph.slotValues.has(value) ? ("slot" as const) : ("ssa" as const),
     };
   });
@@ -702,7 +703,7 @@ export function prepareLinearSuspendingIrFunction(
   const parameters = new Set(params.map(({ value }) => value));
   const values = [...valueTypes.entries()]
     .filter(([value]) => defined.has(value))
-    .map(([value, type]) => ({ value, type: parameters.has(value) ? type : profile.fieldType(type) }));
+    .map(([value, type]) => ({ value, type: parameters.has(value) ? type : fieldType(type) }));
   const completionType = fn.resultTypes.length === 0 ? null : fn.resultTypes[0]!;
   const asyncPlan = createIrAsyncPlan({
     schemaVersion: 1,
@@ -733,7 +734,7 @@ export function prepareLinearSuspendingIrFunction(
       asyncPlan,
     },
     stateFunctions: emitter.helpers.map((helper) =>
-      overFrameFields({ ...helper.fn, valueCount: graph.valueCount }, profile.fieldType),
+      overFrameFields({ ...helper.fn, valueCount: graph.valueCount }, fieldType),
     ),
     provenance: emitter.helpers.map((helper) => helper.provenance),
   };

@@ -1,6 +1,6 @@
 ---
 id: 8595
-title: "Prepared IR path: a computed string in the frame of an async function or generator"
+title: "Prepared IR path: a computed string in the frame of a generator"
 status: in-progress
 created: 2026-12-22
 updated: 2026-12-22
@@ -17,22 +17,16 @@ depends_on: [8348]
 related: [8123, 8190, 8318, 8333, 8415]
 ---
 
-# #8595 — a computed string in the frame of an async function or generator
+# #8595 — a computed string in the frame of a generator
 
 ## Problem
 
-An async function or generator that computes a string and reads it in a later step compiles, becomes an abort body with
-the recorded reason `<name>: its frame cannot hold value <n> of type string`, and traps when called. No suspension is
-needed. Probes on `e80128c0c5` (PR 8509's head), 2026-12-22; node prints the third column:
+A generator that computes a string and reads it in a later step compiles, becomes an abort body with the recorded reason
+`<name>: its frame cannot hold value <n> of type string`, and traps when called. No suspension is needed:
+``function* g(q) { yield `${q}-${yield 1}`; }``, resumed with 3, traps; node answers `2-3`.
 
-| Program | Prepared | node |
-| --- | --- | --- |
-| `async function f(a) { print(a.join("-") + 1); } f([1, 2]);` | traps | `1-21` |
-| `var t = 0; async function f(a) { print(t + " " + a.join()); } f([1, 2]);` | traps | `0 1,2` |
-| `async function f(p, q) { return String(q) + (await p); } f(1, 2).then(print);` | traps | `21` |
-| `async function f(p, q) { var s = String(q); await p; return s; } f(1, 2).then(print);` | traps | `2` |
-| `function* g(q) { yield \`${q}-${yield 1}\`; }`, resumed with 3 | traps | `2-3` |
-| `"a" + (await p)`, `"x" + q + (await p)`, `"then " + a.join()` | right | |
+An async function of the open lane (#8415, PR 8509) runs as such a body too and stops at the same place. On main it is
+refused before it has a frame, so this issue neither changes nor tests one.
 
 ## Cause
 
@@ -58,6 +52,9 @@ and gives them the field's type, so slots, joins, suspensions and spills do not 
 **A literal the plan itself reads** (`c ? (yield 1, "a") : String(y)`) needs a definition of its own beside the copies
 in its readers: `tails` in `helperEmitter`.
 
+**Depends on #8671:** an array pattern in a generator body crashed the compiler. With a string in the pattern main refused
+by name first, so this change alone would turn refusals into crashes.
+
 **Refuse at select:** the lowering of a generator closure already asks `unframedGeneratorBody` before it claims the
 body, so what stays refused is an abort body by name. The selector sees syntax only and has no value types; it cannot
 tell these programs apart cheaply.
@@ -65,15 +62,17 @@ tell these programs apart cheaply.
 **Quality criterion:** no second list of frame types, no conversion outside the helper boundary and the entry.
 
 **Correctness criteria:** the test file prints as node does; the generator, async and method-name tests stay green; the
-directories below lose no pass; a program without a generator or async function is byte-identical.
+524 test262 files below lose no pass; a program without a generator or async function is byte-identical.
 
-## To do
+## Result (2026-12-23)
 
-- Census of the recorded reasons, before and after, with date and head.
-- The tests of #8123, #8124, #8125, #8128, #8137, #8139, #8190, #8318 (`issue-8387`), #8348 and
-  `generator-method-names`: not run yet on this branch.
-- Other types the census names: add a row to the table where the same rule covers them.
+- test262: no file changes. 524 files (generator statements, `yield`, `await`, async arrows, `Array/fromAsync`, `AsyncFunction`), main `373a3c8478` against
+  `888790c30b`, same status and refusal in every one. The gain is in ordinary programs.
+- Emitted code: the 805 programs of `scripts/prepared-byte-identity.mts` are identical to main `373a3c8478`.
+- Tests of #7874, #8123, #8124 and #8125 that used a held string as their refused body use `yield "a" === "b"` now, which
+  the producer refuses. No program is known that still reaches "its frame cannot hold value"; the check stays, because a
+  value type added later must be refused by name.
 
 ## Left
 
-- `yield "a" === "b"`: `string.eq` has a plain i32 result, which a yield refuses. On main too.
+- `yield "a" === "b"`: `string.eq` has a plain i32 result, which a yield refuses. On main too; the refusal tests use it.

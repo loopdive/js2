@@ -41,4 +41,14 @@ function* keys(n) { var o = {}; o[\`k\${n}\`] = yield 1; yield Object.keys(o).jo
 print(all(keys("n")));
 function* compared(n) { var a = \`\${n}\`; yield a == (yield 1); yield a < "z" ? a : "b"; } print(all(compared(1)));`,
   );
+
+  agrees(
+    "names an array pattern binds, read after its iteration: across a yield, by a closure, in a loop, with defaults",
+    `function* across(u) { const [x, y] = u; yield x; yield y; } print(all(across([1, 2])));
+function* strings(s) { const u = [s, s + "k"]; const [x, y = \`\${x}y\`, ...z] = u; yield x + y + z.length; } print(all(strings("a")));
+function* nested(u) { const [[a], b = a, { c: [d] }] = u; yield () => a + b + d; }
+print(nested([[1], undefined, { c: [3] }]).next().value());
+function* written(u) { let [x, y] = u; x += 1; yield x + y; } print(all(written([1, 2])));
+function* loop(u) { for (var n = 0; n < 2; n++) { const [x] = u; yield x + n; } } print(all(loop([1])));`,
+  );
 });

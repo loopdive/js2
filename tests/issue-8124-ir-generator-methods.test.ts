@@ -79,17 +79,19 @@ var [x, y] = p.g(); out += x + y;`,
   );
 
   it(
-    "a body with an arguments object refuses by name: an object method's owner aborts, a class method's program refuses",
+    "a body the producer cannot represent refuses by name: an object method's owner aborts, a class method's program refuses",
     async () => {
-      // (#8348) An inner closure is held, (#8595) and a computed string; the arguments object is not built.
-      const body = `*m(a) { yield arguments[0]; }`;
+      // (#8348) An inner closure is held, (#8595) and a computed string; a comparison of strings is a plain i32.
+      const body = `*m() { yield "a" === "b"; }`;
       const program = `function outer() { var o = { ${body} }; return 0; }
 var out = "ok";`;
       await agreesWithNode(program, true, runnerOptions());
       expect(await abortBodies(program, runnerOptions())).toEqual([
-        "outer: ir/from-ast: a generator's arguments object (outer__closure_0)",
+        "outer: ir/from-ast: outer__closure_0__generator: the generator producer cannot represent its body",
       ]);
-      expect(await refusal(`class C { ${body} }`)).toContain("class C has an `arguments` use");
+      expect(await refusal(`class C { ${body} }`)).toContain(
+        "C_m__generator: the generator producer cannot represent its body",
+      );
     },
     SLOW,
   );
