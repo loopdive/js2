@@ -75,7 +75,8 @@ They take the index as a number (#8552) and answer for a dense array before the 
 | create (results of `map`, `filter`, `slice`, literals) | into the sequence | append | ArrayDefineOwnProperty |
 | delete | the last one goes, any other: ordinary array | nothing to do | nothing to do |
 
-`push`, `pop` and `length = n` work on the sequence too. "No prototype holds an index" is asked anew each time. The answer is
+`push`, `pop`, `shift` and `length = n` work on the sequence too. `shift` moves the elements down by one with one copy, where
+the array has no hole; otherwise the generic algorithm runs. "No prototype holds an index" is asked anew each time. The answer is
 kept as long as neither `Array.prototype` nor `Object.prototype` got a new key.
 
 ### Modules
@@ -85,7 +86,7 @@ kept as long as neither `Array.prototype` nor `Object.prototype` got a new key.
 | `runtime/wasmgc/values/dense-array-bodies.ts` (new) | the invariant, `expose`, append and the search, in neutral operations: one runtime for both backends |
 | `backend/wasmgc/resources/native-dense-arrays.ts` (new) | the type and the functions as resources of the realm |
 | `index-operation-bodies.ts` | the table above |
-| `one-step-access-bodies.ts` (was `array-tail-read-body.ts`) | `push`, `pop` and the reads at the end use the sequence; their own search for the last entry goes, and so does the older `try-array-index-read`: `get-index` reads every element |
+| `one-step-access-bodies.ts` (was `array-tail-read-body.ts`) | `push`, `pop`, `shift` and the reads at the end use the sequence; their own search for the last entry goes, and so does the older `try-array-index-read`: `get-index` reads every element |
 | `realm-string-split.ts`, `realm-regexp-result.ts`, the key lists, `JSON.parse` | they append to the array they make |
 | `realm-array-bodies.ts` | ArrayCreate makes the subtype, ArrayDefineOwnProperty stores a full data property |
 | `object-key-bodies.ts`, `builtin-function-property-bodies.ts` | the search asks an array on a miss, own keys list the indices of a dense array |
@@ -156,8 +157,8 @@ Acorn parses itself, two series of 40 rounds: WasmGC 46.6 to 41.7 ms and 45.2 to
 
 **Correct**
 
-- `tests/issue-8536-dense-arrays.test.ts` compares both backends with JavaScript, 358 of 358. `ARRAY_SEED=<n>` makes other
-  random programs: the seeds 1, 7, 4711 and 1591719 agree. Seed 4711 found a program that aborted, `delete a[4294967295]` on an array
+- `tests/issue-8536-dense-arrays.test.ts` compares both backends with JavaScript, 362 of 362. `ARRAY_SEED=<n>` makes other
+  random programs: the seeds 1, 2, 7, 4711 and 1591719 agree. Seed 4711 found a program that aborted, `delete a[4294967295]` on an array
   without elements. It is fixed and has a test of its own.
 - 20 mistakes were put into the dense runtime, one at a time. The tests notice 16. The other four:
   - The [[Prototype]] of Object.prototype was tested. It is null for good, so that test is gone.

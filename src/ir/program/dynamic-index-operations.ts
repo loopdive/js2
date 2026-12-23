@@ -7,53 +7,134 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import type { Arm } from "./dynamic-value-chains.js";
-import { F64, booleanOf, numberConst } from "./dynamic-value-types.js";
+import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, F64, STRING, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
+import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
+
+type OperationBuilders = Pick<ChainBuilders, "branch" | "fresh" | "kinds">;
+
+/** ToString(`index`) of an integral Number as a property key, into `key`. */
+export function indexKey(b: OperationBuilders, index: IrValueId, key: IrValueId): IrInstr[] {
+  const text = b.fresh();
+  return [
+    { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [index], result: text, resultType: STRING },
+    carried(text, key),
+  ];
+}
+
+/**
+ * `ordinary` into `result`, or (#8541) `byKey` for a proxy, whose trap takes the element's key. The object is tested where it
+ * may be one: a key would take the elements of an ordinary array out of their dense storage.
+ */
+function operationAt(
+  b: OperationBuilders,
+  object: IrValueId,
+  index: IrValueId,
+  ordinary: (result: IrValueId) => IrInstr,
+  byKey: (key: IrValueId, result: IrValueId) => IrInstr,
+  result: IrValueId,
+  resultType: IrType,
+): IrInstr[] {
+  if (!b.kinds.kindsOf(object).includes("proxy")) return [ordinary(result)];
+  const key = b.fresh();
+  const isProxy = b.fresh();
+  return [
+    realmCall("js.object.is-proxy", [object], isProxy),
+    b.branch(
+      isProxy,
+      (r) => [...indexKey(b, index, key), byKey(key, r)],
+      (r) => [ordinary(r)],
+      result,
+      resultType,
+    ),
+  ];
+}
 
 /** Get(`object`, `index`) into `value`. */
-export const getIndex = (object: IrValueId, index: IrValueId, value: IrValueId): IrInstr =>
-  realmCall("js.object.get-index", [object, index], value);
+export const getIndex = (b: OperationBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] =>
+  operationAt(
+    b,
+    object,
+    index,
+    (r) => getBy(object, { index }, object, r),
+    (key, r) => objectOperation(b, "get", [object, key, object], r),
+    value,
+    CARRIER,
+  );
 
 /** HasProperty(`object`, `index`) into the Boolean `has`. */
-export const hasIndex = (object: IrValueId, index: IrValueId, has: IrValueId): IrInstr =>
-  realmCall("js.object.has-index", [object, index], has);
+export const hasIndex = (b: OperationBuilders, object: IrValueId, index: IrValueId, has: IrValueId): IrInstr[] =>
+  operationAt(
+    b,
+    object,
+    index,
+    (r) => hasBy(object, { index }, r),
+    (key, r) => objectOperation(b, "has", [object, key], r),
+    has,
+    BOOLEAN,
+  );
 
 /** Set(`object`, `index`, `value`) into the Boolean `ok`. */
-export const setIndex = (object: IrValueId, index: IrValueId, value: IrValueId, ok: IrValueId): IrInstr =>
-  realmCall("js.object.set-index", [object, index, value], ok);
+export const setIndex = (
+  b: OperationBuilders,
+  object: IrValueId,
+  index: IrValueId,
+  value: IrValueId,
+  ok: IrValueId,
+): IrInstr[] =>
+  operationAt(
+    b,
+    object,
+    index,
+    (r) => setBy(object, { index }, value, r),
+    (key, r) => objectOperation(b, "set", [object, key, value, object], r),
+    ok,
+    BOOLEAN,
+  );
 
-/** CreateDataPropertyOrThrow(`object`, `index`, `value`): the realm's define throws its TypeError. */
+/** The [[Delete]] of `object` at `index` into the Boolean `deleted`. */
+export const deleteIndex = (b: OperationBuilders, object: IrValueId, index: IrValueId, deleted: IrValueId): IrInstr[] =>
+  operationAt(
+    b,
+    object,
+    index,
+    (r) => deleteBy(object, { index }, r),
+    (key, r) => objectOperation(b, "delete", [object, key], r),
+    deleted,
+    BOOLEAN,
+  );
+
+/** CreateDataPropertyOrThrow(`object`, `index`, `value`), no proxy's: the realm's define throws its TypeError. */
 export const createIndex = (object: IrValueId, index: IrValueId, value: IrValueId): IrInstr =>
   realmCall("js.object.create-index", [object, index, value]);
 
-/** The [[Delete]] of `object` at `index` into the Boolean `deleted`. */
-export const deleteIndex = (object: IrValueId, index: IrValueId, deleted: IrValueId): IrInstr =>
-  realmCall("js.object.delete-index", [object, index], deleted);
-
-/** What names a property: its key, or the integer index it is an element at. */
+/** What names a property of an object that is no proxy: its key, or the integer index it is an element at. */
 export type PropertyName = { readonly key: IrValueId } | { readonly index: IrValueId };
 
 /** Get(`object`, `name`) with the `this` value `receiver`, which an element's Get takes to be `object`, into `value`. */
 export const getBy = (object: IrValueId, name: PropertyName, receiver: IrValueId, value: IrValueId): IrInstr =>
   "index" in name
-    ? getIndex(object, name.index, value)
+    ? realmCall("js.object.get-index", [object, name.index], value)
     : realmCall("js.object.get", [object, name.key, receiver], value);
 
 /** HasProperty(`object`, `name`) into the Boolean `has`. */
 export const hasBy = (object: IrValueId, name: PropertyName, has: IrValueId): IrInstr =>
-  "index" in name ? hasIndex(object, name.index, has) : realmCall("js.object.has", [object, name.key], has);
+  "index" in name
+    ? realmCall("js.object.has-index", [object, name.index], has)
+    : realmCall("js.object.has", [object, name.key], has);
 
 /** Set(`object`, `name`, `value`) into the Boolean `ok`. */
 export const setBy = (object: IrValueId, name: PropertyName, value: IrValueId, ok: IrValueId): IrInstr =>
   "index" in name
-    ? setIndex(object, name.index, value, ok)
+    ? realmCall("js.object.set-index", [object, name.index, value], ok)
     : realmCall("js.object.set", [object, name.key, value, object], ok);
 
 /** The [[Delete]] of `object` at `name` into the Boolean `deleted`. */
 export const deleteBy = (object: IrValueId, name: PropertyName, deleted: IrValueId): IrInstr =>
   "index" in name
-    ? deleteIndex(object, name.index, deleted)
+    ? realmCall("js.object.delete-index", [object, name.index], deleted)
     : realmCall("js.object.delete", [object, name.key], deleted);
 
 /** The integer index the constant key `name` is the text of, written as a Number, if it is one's. */

@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { directlyWrittenIdentifier } from "../../shared/binding-writes.js";
 import { hasStartupWork } from "../program/startup.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { ts } from "../../ts-api.js";
+import { isStaticElement } from "../../shared/class-syntax.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bindings.js";
 import { irUnitCallableBindingId } from "../callable-bindings.js";
 import { createIrBindingId, type IrBindingId, type IrSourceId } from "../identity.js";
@@ -14,9 +16,16 @@ import {
 } from "../functions/function-declaration-values.js";
 import { blockFunctionBindings, blockFunctionFirstOrdinal } from "../functions/annexb-block-function-values.js";
 import { annexBBlockFunctions, type AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
+import { importsName } from "./module-declares.js";
 import { moduleBindingDeclarations, type IrModuleBindingDeclaration } from "./module-bindings.js";
 import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
-import { isBareFunctionVar, isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
+import {
+  isGlobalConstantVar,
+  isModuleInitGlobalDeclaration,
+  moduleBindingDeclarationOrder,
+} from "./module-init-vars.js";
+import type { DeclaredGlobalKey } from "../../shared/contracts/provided-global-name.js";
+import { liveFunctionDeclaration, sharesFunctionBinding } from "./script-function-bindings.js";
 import type { ScriptVarModel } from "../../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
@@ -86,12 +95,13 @@ export interface BuildIrModuleInitPlanInput {
   readonly evalVarProperty?: boolean;
   /** A `var`'s or (#8143) an Annex B block function's var binding is the global object's property. */
   readonly scriptVarProperty?: (declaration: ts.VariableDeclaration | ts.FunctionDeclaration) => boolean;
-  /** (#7372 slice 3) The global object's properties a sloppy write of an undeclared name creates. */
-  readonly createdProperties?: readonly string[];
-  /** (#8045) The global object's properties the Script's declarations create, in creation order. */
-  readonly declaredProperties?: readonly string[];
-  /** (#8143) Code may read a key of the global object neither property list names (`IrModuleInitPlan`). */
-  readonly readsUndeclaredKeys?: boolean;
+  /** (#8718) `IrModuleInitPlan.globalKeys` and `readsUnstoredGlobalKey`; absent: none. */
+  readonly globalKeys?: readonly DeclaredGlobalKey[];
+  readonly readsUnstoredGlobalKey?: boolean;
+  /** (#8862) `IrModuleInitPlan.storesUndefined`. */
+  readonly storesUndefined?: boolean;
+  /** (#7672, #8373) The `var` names a property the global object has before the Script runs, so it binds nothing. */
+  readonly repeatsGlobal?: (declaration: ts.Node) => boolean;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
 }
@@ -191,15 +201,13 @@ function collectReassignedTopLevelFunctions(
   const reassigned = new Set<ts.FunctionDeclaration>();
   const declarationSet = new Set(declarations);
   const visit = (node: ts.Node): void => {
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-      ts.isIdentifier(node.left)
-    ) {
-      const symbol = checker.getSymbolAtLocation(node.left);
+    const target = ts.isBinaryExpression(node) ? directlyWrittenIdentifier(node) : undefined;
+    if (target) {
+      const symbol = checker.getSymbolAtLocation(target);
       for (const declaration of symbol?.declarations ?? []) {
-        if (ts.isFunctionDeclaration(declaration) && declarationSet.has(declaration)) reassigned.add(declaration);
+        // (#8300) A Script's redeclared name has one binding, its live declaration's.
+        if (ts.isFunctionDeclaration(declaration) && declarationSet.has(declaration))
+          reassigned.add(liveFunctionDeclaration(declaration));
       }
     }
     ts.forEachChild(node, visit);
@@ -250,16 +258,30 @@ export function localExportTargets(
   return targets;
 }
 
-/** The specifiers of a local `export { … }` clause (no module specifier) with their local names; else undefined. */
-export function localExportSpecifiers(
-  statement: ts.Statement,
-): readonly { readonly element: ts.ExportSpecifier; readonly localName: string }[] | undefined {
+/**
+ * The value specifiers of a local `export { … }` clause (no module specifier) with their local names; else undefined. (#8162)
+ * One that names an import is an indirect export (§16.2.1.6.1 step 10.a.ii.4), as `export … from` is: its binding is
+ * another module's, which `indirect` imports it from.
+ */
+export function localExportSpecifiers(statement: ts.Statement):
+  | readonly {
+      readonly element: ts.ExportSpecifier;
+      readonly localName: string;
+      readonly indirect: ts.ImportDeclaration | undefined;
+    }[]
+  | undefined {
   if (!ts.isExportDeclaration(statement) || statement.moduleSpecifier || !statement.exportClause) return undefined;
   if (!ts.isNamedExports(statement.exportClause)) return [];
-  return statement.exportClause.elements.map((element) => ({
-    element,
-    localName: (element.propertyName ?? element.name).text,
-  }));
+  const { statements } = statement.getSourceFile();
+  return statement.exportClause.elements
+    .filter((element) => !ts.isTypeOnlyImportOrExportDeclaration(element))
+    .map((element) => {
+      const localName = (element.propertyName ?? element.name).text;
+      const indirect = statements.find(
+        (other): other is ts.ImportDeclaration => ts.isImportDeclaration(other) && importsName(other, localName),
+      );
+      return { element, localName, indirect };
+    });
 }
 
 /** Build the semantic plan directly from source and structural R1 identities. */
@@ -302,7 +324,12 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       const kind = declarationKind(statement.declarationList);
       const statementBindingIds: IrBindingId[] = [];
       for (const declaration of statement.declarationList.declarations) {
-        if (scriptVarModel === "with-for-in-of-heads" && !input.evalVarProperty && isBareFunctionVar(declaration)) {
+        if (
+          input.repeatsGlobal?.(declaration) ||
+          (scriptVarModel === "with-for-in-of-heads" &&
+            !input.evalVarProperty &&
+            (sharesFunctionBinding(declaration) || isGlobalConstantVar(declaration)))
+        ) {
           declarationOrdinal++;
           continue;
         }
@@ -323,13 +350,11 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
           statementBindingIds.push(globalBindingId);
         } else if (!identifier && scriptVarModel !== "with-for-in-of-heads") {
           // (#7953) The Prepared producer's IR binds each leaf's own global (`nestedVarBindings`).
-          const { start, end } = sourceRange(declaration, sourceFile);
           gaps.push(
             frozen({
               code: "destructuring-binding-abi" as const,
               detail: `top-level binding pattern ${names.join(", ")} has no one-to-one Program ABI slot`,
-              start,
-              end,
+              ...sourceRange(declaration, sourceFile),
             }),
           );
         }
@@ -386,12 +411,11 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       const classId = identityContext.classIdByDeclaration.get(statement) ?? null;
       let nestedOrdinal = 0;
       for (const member of statement.members) {
-        const isStatic =
-          ts.canHaveModifiers(member) &&
-          (ts.getModifiers(member)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false);
         const node = ts.isClassStaticBlockDeclaration(member)
           ? member
-          : isStatic && ts.isPropertyDeclaration(member) && member.initializer
+          : ts.isPropertyDeclaration(member) &&
+              isStaticElement(member) &&
+              identityContext.unitIdByDeclaration.has(member)
             ? member.initializer
             : undefined;
         if (!node) continue;
@@ -439,7 +463,9 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
 
     const specifiers = localExportSpecifiers(statement);
     if (specifiers) {
-      for (const { element, localName } of specifiers) {
+      for (const { element, localName, indirect } of specifiers) {
+        // Like a re-export declaration's below, its target belongs to the referenced module.
+        if (indirect) continue;
         const targetBindingId = targetBindingByName.get(localName) ?? null;
         if (!targetBindingId) {
           const { start, end } = sourceRange(element, sourceFile);
@@ -511,7 +537,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       scriptVarModel,
       declarationOrder,
       declarationOrdinal,
-      redeclared,
+      (binding) => redeclared.has(binding) || input.repeatsGlobal?.(binding) === true,
       input.evalVarProperty === true,
     ),
   );
@@ -524,8 +550,14 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
 
   collectLiveSeeds(input, liveSeeds);
   // A bare "let undefined;" throws even though it has no initializer to evaluate.
-  const restrictedGlobalConflict = input.scriptEntry && restrictedGlobalLexicalName(sourceFile) ? true : undefined;
-  const executable = hasStartupWork({ liveSeeds, evaluations, restrictedGlobalConflict });
+  const restrictedGlobalConflict = input.scriptEntry && restrictedGlobalLexicalName(sourceFile) !== undefined;
+  const work = {
+    liveSeeds: Object.freeze(liveSeeds),
+    evaluations: Object.freeze(evaluations),
+    ...(restrictedGlobalConflict ? { restrictedGlobalConflict: true as const } : {}),
+    ...(input.storesUndefined ? { storesUndefined: true as const } : {}),
+  };
+  const executable = hasStartupWork(work);
   const unitId = identityContext.moduleInitUnitIdBySourceFile.get(sourceFile) ?? null;
   if (executable && unitId === null) {
     gaps.push(
@@ -541,16 +573,13 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     sourceId,
     unitId,
     executable,
-    ...(restrictedGlobalConflict ? { restrictedGlobalConflict: true as const } : {}),
     bindings: Object.freeze(bindings),
-    liveSeeds: Object.freeze(liveSeeds),
-    evaluations: Object.freeze(evaluations),
+    ...work,
     exports: Object.freeze(exports),
     invocation: invocationPolicy(executable, input.target, input.deferTopLevelInit, input.called === true),
     gaps: Object.freeze(gaps),
-    ...(input.createdProperties?.length ? { createdProperties: Object.freeze([...input.createdProperties]) } : {}),
-    ...(input.declaredProperties?.length ? { declaredProperties: Object.freeze([...input.declaredProperties]) } : {}),
-    ...(input.readsUndeclaredKeys && input.declaredProperties?.length ? { readsUndeclaredKeys: true as const } : {}),
+    ...(input.globalKeys?.length ? { globalKeys: Object.freeze(input.globalKeys.map(frozen)) } : {}),
+    ...(input.readsUnstoredGlobalKey ? { readsUnstoredGlobalKey: true as const } : {}),
   });
   verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
   return plan;
@@ -587,11 +616,11 @@ function nestedVarBindings(
   model: ScriptVarModel,
   declarationOrder: readonly IrModuleBindingDeclaration[],
   firstOrdinal: number,
-  redeclared: ReadonlyMap<ts.Node, number>,
+  ownsNoBinding: (declaration: IrModuleBindingDeclaration) => boolean,
   evalProperty: boolean,
 ): IrModuleInitBindingIntent[] {
   return declarationOrder.slice(firstOrdinal).flatMap((binding, index) => {
-    if (redeclared.has(binding) || !isModuleInitGlobalDeclaration(binding, model)) return [];
+    if (ownsNoBinding(binding) || !isModuleInitGlobalDeclaration(binding, model)) return [];
     const declarationOrdinal = firstOrdinal + index;
     const name = binding.name as ts.Identifier;
     // A leaf of a top-level `let`/`const` pattern is lexical; every other binding here is a `var`.

@@ -8,6 +8,7 @@
  * widened and closed-struct object carriers.
  */
 
+import { resultSlotOf } from "./strict-eq-stale-type.js";
 import { restPatternParamSlot } from "./resolved-rest-param.js"; // (#6774 S7)
 import { hoistParameterEvalVars } from "./expressions/eval-param-scope-hoist.js"; // (#6774 S7)
 import ts from "typescript";
@@ -3644,7 +3645,9 @@ export function compileObjectLiteralForStruct(
       let rt = ctx.checker.getReturnTypeOfSignature(methodSig);
       const isAsync = prop.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
       if (isAsync) rt = unwrapPromiseType(rt, ctx.checker);
-      if (rt && !isVoidType(rt)) methodResult = widenAsyncThenableResults(ctx, prop, [resolveWasmType(ctx, rt)]);
+      if (rt && !isVoidType(rt)) {
+        methodResult = widenAsyncThenableResults(ctx, prop, [resultSlotOf(ctx, prop, resolveWasmType(ctx, rt))]);
+      }
     }
     const freshTypeIdx = addFuncType(ctx, newParams, methodResult, `${fullName}__lit_type`);
     const freshFuncIdx = mintDefinedFunc(ctx);
@@ -4284,7 +4287,7 @@ export function compileObjectLiteralForStruct(
           ? [{ kind: "ref", typeIdx: objMethNativeGen.stateTypeIdx }]
           : [{ kind: "externref" }]
         : retType && !isVoidType(retType)
-          ? widenAsyncThenableResults(ctx, prop, [resolveWasmType(ctx, retType)])
+          ? widenAsyncThenableResults(ctx, prop, [resultSlotOf(ctx, prop, resolveWasmType(ctx, retType))])
           : [];
 
       // Track object-literal methods that read `arguments` (#1053) so

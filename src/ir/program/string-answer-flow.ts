@@ -5,12 +5,11 @@
  * hold: it starts from none and only adds, so a local whose store reads it (`sum = sum + …`) is judged by its other
  * stores. What the flow does not model may hold any kind.
  */
-import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
+import { IR_DYN_ADD_FN, RELATIONAL_OPERATORS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { effectsOf, stateSlotsOf } from "../analysis/effects.js";
 import { directUses, forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import type { Call } from "./builtin-method-algorithms.js";
-import { relationalOfHelper } from "./dynamic-comparisons.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import type { KnownKinds } from "./dynamic-value-chains.js";
 import { ADD_ROLE, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -18,6 +17,12 @@ import { ADD_ROLE, type CarrierKind } from "./dynamic-value-kinds.js";
 type Kinds = readonly CarrierKind[];
 /** What a string call answers, given the kinds of its receiver; `undefined`: anything. */
 export type StringCallAnswer = (call: Call, kindsOf: (value: IrValueId) => Kinds) => Kinds | undefined;
+
+/** The front end's helpers over two carriers that can take a number as it is: `+` and the relational operators. */
+const TAKES_NUMBERS: ReadonlySet<string | undefined> = new Set([
+  IR_DYN_ADD_FN,
+  ...Object.values(RELATIONAL_OPERATORS).map((operator) => operator.helper),
+]);
 
 /** The front end's helper `instr` calls, if it calls one. */
 const helperOf = (instr: IrInstr): string | undefined =>
@@ -103,11 +108,7 @@ export function stringAnswerFlow(
   const takesNumber = (instr: IrInstr): boolean => {
     if (instr.kind === "slot.write") return numbers.has(instr.slotIndex);
     if (instr.kind === "unbox") return instr.tagId === JS_TAG_IDS.NumberF64;
-    const helper = helperOf(instr);
-    return (
-      instr.kind === "dyn.to_number" ||
-      (helper !== undefined && (helper === IR_DYN_ADD_FN || relationalOfHelper(helper) !== undefined))
-    );
+    return instr.kind === "dyn.to_number" || TAKES_NUMBERS.has(helperOf(instr));
   };
   // A slot that goes makes its writes a use that takes no number.
   const isRefused = (instr: IrInstr): boolean =>

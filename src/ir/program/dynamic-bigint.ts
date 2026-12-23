@@ -7,24 +7,32 @@
  *
  * `BigInt(v)` takes `v` by its kind: a string is StringToBigInt (a SyntaxError where the realm answers null), a number
  * or a Boolean NumberToBigInt (a RangeError for a non-integral one; a Boolean is 0 or 1), a BigInt itself, `undefined`
- * and `null` the TypeError. An object's ToPrimitive(v, number) is not wired, and an integral number outside the narrow
- * carrier has no exact producer: both are the run-time abort. `new BigInt(v)` is the TypeError (step 1).
+ * and `null` the TypeError, an object its ToPrimitive(v, number), but in a program that refuses that conversion
+ * (`namesUnheldSymbol`) the run-time abort. An integral number outside the narrow carrier has no exact producer: the
+ * run-time abort. `new BigInt(v)` is the TypeError (step 1).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { Call } from "./builtin-method-algorithms.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, realmCall, syntaxErrorAnswer, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
+import { thisFamilyValue } from "./dynamic-object-constructors.js";
+import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
+import { BIGINT, choose } from "./dynamic-operand-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
-import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
+import { ADD_ROLE, namesUnheldSymbol, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 import { radixToString, type RadixArgument } from "./number-to-string-radix.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
+/** V8's message of the TypeError ToNumber of a BigInt throws (§7.1.4 step 3). */
+export const BIGINT_TO_NUMBER = "Cannot convert a BigInt value to a number";
+
 /** (#7486) The reasons of the BigInt run-time aborts. */
 export const BIGINT_ABORT = {
-  sum: "numeric + of a BigInt: BigInt::add and the mixed-type TypeError are not implemented (#7526)",
-  toNumber: "ToNumber or ToNumeric of a BigInt: BigInt arithmetic and comparison are not implemented (#7526)",
-  object: "BigInt(v) of an object: ToPrimitive(v, number) is not implemented",
+  represented: "a BigInt in a parameter or result the compiler represents as a Number",
+  object: "BigInt(v) of an object in a program that names 'Symbol'",
   wide: "BigInt(v) of an integral number outside the narrow carrier [-2^63, 2^63)",
 } as const;
 
@@ -32,33 +40,55 @@ export const BIGINT_ABORT = {
 const format = (value: IrValueId, radix: IrValueId, result: IrValueId): IrInstr =>
   realmCall("js.object.bigint-to-string", [value, radix], result);
 
+/** The exact radix-10 format of the BigInt `value`, a carrier holding a string, into `result`. */
+export function bigintDigits(b: ChainBuilders, value: IrValueId, result: IrValueId): IrInstr[] {
+  const ten = b.fresh();
+  b.kinds.learn(result, ["string"]);
+  return [numberConst(10, ten), format(value, ten, result)];
+}
+
 /** (#7732) ToString of the BigInt `value`: its exact radix-10 format, a native string, into `result`. */
 export function bigintText(b: ChainBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
-  const [ten, text] = [b.fresh(), b.fresh()];
-  return [numberConst(10, ten), format(value, ten, text), b.intrinsic(instr, "js.value.as_string", [text], result)];
+  const digits = b.fresh();
+  return [...bigintDigits(b, value, digits), b.intrinsic(instr, "js.value.as_string", [digits], result)];
 }
+
+/** V8's message where the primitive `value` of `kind` converts to no BigInt. */
+const cannotConvert =
+  (b: RealmConstructionBuilders, instr: IrInstr, value: IrValueId, kind: CarrierKind): Arm =>
+  (message) => {
+    const text = b.fresh();
+    return [...b.stringOf(instr, value, text, [kind]), ...b.framed("Cannot convert ", text, " to a BigInt", message)];
+  };
 
 /** StringToBigInt of the string `value`: the realm's exact carrier, or the SyntaxError V8 throws. */
 function fromString(b: RealmConstructionBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
   const [parsed, invalid] = [b.fresh(), b.fresh()];
-  const syntaxError: Arm = (r) =>
-    syntaxErrorAnswer(
-      b,
-      instr,
-      (message) => {
-        const text = b.fresh();
-        return [
-          b.intrinsic(instr, "js.value.as_string", [value], text),
-          ...b.framed("Cannot convert ", text, " to a BigInt", message),
-        ];
-      },
-      r,
-    );
+  const syntaxError: Arm = (r) => syntaxErrorAnswer(b, instr, cannotConvert(b, instr, value, "string"), r);
   return [
     realmCall("js.object.bigint-from-string", [value], parsed),
     { kind: "unary", op: "ref.is_null", rand: parsed, result: invalid, resultType: BOOLEAN },
     b.branch(invalid, syntaxError, (r) => [carried(parsed, r)], result, CARRIER),
   ];
+}
+
+/**
+ * (#8335) `BIGINT_LITERAL_HELPER`'s expansion (`bigint-literal.ts`). A literal's digits always parse, so the
+ * SyntaxError arm of {@link fromString} has no caller here.
+ */
+export function bigintLiteral(b: ChainBuilders, instr: Call): IrInstr[] {
+  b.kinds.learn(instr.result!, ["bigint"]);
+  return [realmCall("js.object.bigint-from-string", [instr.args[0]!], instr.result!)];
+}
+
+/**
+ * (#8378) `NUMBER_REPRESENTATION_HELPER`'s expansion: the carrier `v` in a place the compiler represents as an f64,
+ * where the source converts nothing. A BigInt there is the run-time abort, never ToNumber's TypeError.
+ */
+export function numberRepresentation(b: FunctionMethodBuilders, instr: Call): IrInstr[] {
+  const [value, result] = [instr.args[0]!, instr.result!];
+  const ofBigInt: Arm = (r) => [...b.abort(instr, BIGINT_ABORT.represented, b.fresh()), numberConst(NaN, r)];
+  return choose(b, b.holds(instr, value, BIGINT), ofBigInt, (r) => b.toNumber(instr, value, r), result, F64);
 }
 
 /** NumberToBigInt (§21.2.1.1.1) of the number or Boolean `value` of `kind`. */
@@ -117,7 +147,7 @@ function fromNumber(
 
 /** `new BigInt(v)` (the TypeError) or `BigInt(v)` of the realm's `BigInt`, into the instruction's result. */
 export function dynamicBigIntConstruction(
-  b: RealmConstructionBuilders,
+  b: ObjectStaticBuilders,
   instr: RealmConstruction,
   args: readonly IrValueId[],
 ): IrInstr[] {
@@ -128,60 +158,59 @@ export function dynamicBigIntConstruction(
 
 /**
  * `BigInt(value)` (absent: `undefined`) into `result`: the site's own call, or (through a value) the built-in
- * caller's (`dynamic-prototype-methods.ts`).
+ * caller's (`dynamic-prototype-methods.ts`). ToBigInt (§7.1.13, `numbers: "reject"`) differs in one kind: a number is
+ * its TypeError.
  */
 export function bigintOf(
-  b: RealmConstructionBuilders,
+  b: ObjectStaticBuilders,
   instr: IrInstr,
   value: IrValueId | undefined,
   result: IrValueId,
+  numbers: "convert" | "reject" = "convert",
 ): IrInstr[] {
   if (value === undefined) return typeErrorAnswer(b, instr, "Cannot convert undefined to a BigInt", result);
   b.kinds.learn(result, ["bigint"]);
+  // Hint `order` is hint `number` with a function's source text, which no BigInt parses from, for ToNumber's NaN.
+  const { instrs, values } = namesUnheldSymbol(b.program.objects)
+    ? { instrs: [], values: [value] }
+    : b.primitivesOf(instr, [value], "order");
+  const primitive = values[0]!;
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind === "string") return fromString(b, instr, value, r);
-    if (kind === "number" || kind === "boolean") return fromNumber(b, instr, value, kind, r);
-    if (kind === "bigint") return [carried(value, r)];
-    if (MEMBER_ACCESS_ARM[kind] === "type-error")
-      return typeErrorAnswer(b, instr, `Cannot convert ${kind} to a BigInt`, r);
-    return b.abort(instr, BIGINT_ABORT.object, r);
+    if (kind === "string") return fromString(b, instr, primitive, r);
+    if (kind === "number" && numbers === "reject")
+      return typeErrorAnswer(b, instr, cannotConvert(b, instr, primitive, kind), r);
+    if (kind === "number" || kind === "boolean") return fromNumber(b, instr, primitive, kind, r);
+    if (kind === "bigint") return [carried(primitive, r)];
+    if (ADD_ROLE[kind] === "to-primitive") return b.abort(instr, BIGINT_ABORT.object, r);
+    return typeErrorAnswer(b, instr, `Cannot convert ${kind} to a BigInt`, r);
   };
-  return b.kindChain(instr, value, result, arm, b.kinds.kindsOf(value), CARRIER);
+  return [...instrs, ...b.kindChain(instr, primitive, result, arm, b.kinds.kindsOf(primitive), CARRIER)];
 }
 
 /**
- * (#7732) BigInt.prototype's `valueOf` / `toString` called on `receiver` (of `kinds`): thisBigIntValue (a BigInt is
- * itself, any other value the TypeError: no BigInt object exists on this path), then the value or its format in the
- * call's radix (absent: 10), classified as Number.prototype.toString classifies its own (`radixToString`).
+ * (#7732) BigInt.prototype's `valueOf` / `toString` called on `receiver` (of `kinds`): thisBigIntValue, then the
+ * value or its format in the call's radix (absent: 10), classified as Number.prototype.toString classifies its own
+ * (`radixToString`).
  */
 export function bigintMethodAnswer(
-  b: ChainBuilders,
+  b: ObjectStaticBuilders,
   instr: IrInstr,
   name: "toString" | "valueOf",
   receiver: IrValueId,
   kinds: readonly CarrierKind[],
   radix: RadixArgument | undefined,
 ): Arm {
+  const bigint = b.fresh();
   const formatted = (formatRadix: RadixArgument): Arm => {
-    if (typeof formatRadix !== "number") return (r) => [format(receiver, formatRadix.value, r)];
+    if (typeof formatRadix !== "number") return (r) => [format(bigint, formatRadix.value, r)];
     return (r) => {
       const held = b.fresh();
-      return [numberConst(formatRadix, held), format(receiver, held, r)];
+      return [numberConst(formatRadix, held), format(bigint, held, r)];
     };
   };
   const text = radixToString(b, instr, radix ?? 10, "BigInt.prototype.toString", formatted(10), formatted);
-  return (result) =>
-    b.kindChain(
-      instr,
-      receiver,
-      result,
-      (kind, r) =>
-        kind !== "bigint"
-          ? typeErrorAnswer(b, instr, `BigInt.prototype.${name} requires that 'this' be a BigInt`, r)
-          : name === "valueOf"
-            ? [carried(receiver, r)]
-            : text(r),
-      kinds,
-      CARRIER,
-    );
+  return (r) => [
+    ...thisFamilyValue(b, instr, "bigint", name, receiver, kinds, bigint),
+    ...(name === "valueOf" ? [carried(bigint, r)] : text(r)),
+  ];
 }

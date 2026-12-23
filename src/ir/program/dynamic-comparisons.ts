@@ -6,28 +6,25 @@
  * (`conversionBuilders`): ToPrimitive is `primitivesOf` and ToNumber `toNumber`, so a comparison runs the one
  * ToPrimitive of the dynamic value (`ordinary-to-primitive.ts`).
  *
- * ToPrimitive's hint is `number` for both: IsLessThan asks for it, and IsLooselyEqual's `default` is answered as
- * `number` by every object kind this lane admits (OrdinaryToPrimitive; Date, the one exception, does not exist here).
+ * ToPrimitive's hint is `number` for IsLessThan and `default` for IsLooselyEqual, which an object's
+ * `[Symbol.toPrimitive]` and (#8297) a Date tell apart.
  * Two strings are ordered by UTF-16 code units (`js.value.string_compare`, the Prepared lane's one string compare) and
  * equal as strict equality has them.
  */
-import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrBinop, IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { RELATIONAL_OPERATORS, type RelationalOperator } from "../../shared/contracts/dynamic-operator-helpers.js";
-import { I32, booleanConst, type ChainBuilders, type conversionBuilders } from "./dynamic-value-chains.js";
-import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-
-/** The relational operator the front-end helper `symbol` stands for, if it is one. */
-export const relationalOfHelper = (symbol: string): RelationalOperator | undefined =>
-  Object.values(RELATIONAL_OPERATORS).find((operator) => operator.helper === symbol);
-
-/** A comparison's two once-evaluated operands, left first. */
-type Pair = readonly [IrValueId, IrValueId];
-const pair = (values: readonly IrValueId[]): Pair => [values[0]!, values[1]!];
+import { bigintOrder } from "./dynamic-numeric-operators.js";
+import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
+import { I32, booleanConst, type Arm, type ChainBuilders, type conversionBuilders } from "./dynamic-value-chains.js";
+import { objectKinds, sharesConverting, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { booleanOf, numberConst } from "./dynamic-value-types.js";
+import { realmCall } from "./dynamic-realm-calls.js";
+import { numbersOrShared, type OperatorCall, type OperatorExpansion } from "./shared-operator-site.js";
+import { SHARED_LOOSE_EQUALITY_HELPER } from "./to-primitive-variants.js";
 
 const NULLISH: readonly CarrierKind[] = ["undefined", "null"];
 const STRING: readonly CarrierKind[] = ["string"];
-const BIGINT: readonly CarrierKind[] = ["bigint"];
 const SYMBOL: readonly CarrierKind[] = ["symbol"];
 const NUMBER: readonly CarrierKind[] = ["number"];
 
@@ -44,55 +41,37 @@ export function comparisonBuilders(
   builders: ChainBuilders,
   { toNumber, primitivesOf }: ReturnType<typeof conversionBuilders>,
   boxedNumber: (value: IrValueId) => IrValueId | undefined,
+  program: LegalizationProgram,
 ) {
-  const { admitted, intrinsic, fresh, holds, branch } = builders;
+  const { admitted, intrinsic, fresh, holds } = builders;
   /**
-   * Whether both operands (`every`, `i32.and`) or either (`some`, `i32.or`) hold one of `of`, into a fresh `cond`, with
-   * `known` where the proven kinds decide it. (The chains' `disjunction` or-s the tests it is handed; this decides from
-   * the operands' kinds first.)
+   * (#8349) A comparison of two primitives of which one may be a BigInt: where one is, `fold` of their ordering
+   * (`bigintOrder`: -1, 0, 1 or NaN) against zero, so a pair without an order answers false; `otherwise` where
+   * neither is.
    */
-  const operandsHold = (
+  const bigintOrElse = (
     instr: IrInstr,
-    quantifier: "every" | "some",
-    [left, right]: Pair,
-    of: readonly CarrierKind[],
-  ) => {
-    const [l, r] = [holds(instr, left, of), holds(instr, right, of)];
-    // One operand that does not hold decides `every` (false); one that holds decides `some` (true).
-    const known =
-      quantifier === "every"
-        ? l.known === false || r.known === false
-          ? false
-          : l.known && r.known
-            ? true
-            : undefined
-        : l.known === true || r.known === true
-          ? true
-          : l.known === false && r.known === false
-            ? false
-            : undefined;
-    const cond = fresh();
-    const op = quantifier === "every" ? "i32.and" : "i32.or";
-    const instrs: IrInstr[] = [
-      ...l.instrs,
-      ...r.instrs,
-      { kind: "binary", op, lhs: l.cond, rhs: r.cond, result: cond, resultType: I32 },
-    ];
-    return { instrs, cond, known };
-  };
-  /** `then` where the test holds, `else_` where not: one arm when the kinds decide it, a branch otherwise. */
-  const choose = (
-    test: ReturnType<ChainBuilders["holds"]>,
-    then: (r: IrValueId) => IrInstr[],
-    else_: (r: IrValueId) => IrInstr[],
+    values: Pair,
+    fold: IrBinop,
+    otherwise: Arm,
     result: IrValueId,
     resultType: IrType,
   ): IrInstr[] =>
-    test.known === true
-      ? then(result)
-      : test.known === false
-        ? else_(result)
-        : [...test.instrs, branch(test.cond, then, else_, result, resultType)];
+    choose(
+      builders,
+      operandsHold(builders, instr, "some", values, BIGINT),
+      (r) => {
+        const [order, zero] = [fresh(), fresh()];
+        return [
+          ...bigintOrder(builders, toNumber, instr, values, order),
+          numberConst(0, zero),
+          { kind: "binary", op: fold, lhs: order, rhs: zero, result: r, resultType },
+        ];
+      },
+      otherwise,
+      result,
+      resultType,
+    );
   /** Two primitives compared as strings when both are (`textual`), else as numbers (`numeric`, over their ToNumbers). */
   const textOrNumber = (
     instr: IrInstr,
@@ -103,7 +82,8 @@ export function comparisonBuilders(
     resultType: IrType,
   ): IrInstr[] =>
     choose(
-      operandsHold(instr, "every", operands, STRING),
+      builders,
+      operandsHold(builders, instr, "every", operands, STRING),
       textual,
       (r) => {
         const numbers = operands.map(() => fresh());
@@ -116,7 +96,7 @@ export function comparisonBuilders(
   /** `l <op> r` of two once-evaluated carrier operands into `result` (IsLessThan with the operator's fold). */
   const generalRelational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId) => {
     const type = instr.resultType!;
-    const { instrs, values: primitives } = primitivesOf(instr, operands);
+    const { instrs, values: primitives } = primitivesOf(instr, operands, "order");
     const values = pair(primitives);
     const compare = (r: IrValueId): IrInstr[] => {
       const [left, right, sign, zero] = [fresh(), fresh(), fresh(), fresh()];
@@ -131,7 +111,8 @@ export function comparisonBuilders(
     const order = (numbers: readonly IrValueId[], r: IrValueId): IrInstr[] => [
       { kind: "binary", op: operator.number, lhs: numbers[0]!, rhs: numbers[1]!, result: r, resultType: type },
     ];
-    return [...instrs, ...textOrNumber(instr, values, compare, order, result, type)];
+    const ordered: Arm = (r) => textOrNumber(instr, values, compare, order, r, type);
+    return [...instrs, ...bigintOrElse(instr, values, operator.number, ordered, result, type)];
   };
 
   /** Preserve an SSA Number operand through IsLessThan when the other operand is also a Number. */
@@ -150,6 +131,7 @@ export function comparisonBuilders(
     if (left !== undefined && right !== undefined) return [order(left, right, result)];
     const carrier = left === undefined ? operands[0] : operands[1];
     return choose(
+      builders,
       holds(instr, carrier, NUMBER),
       (r) => {
         const number = fresh();
@@ -160,23 +142,29 @@ export function comparisonBuilders(
       type,
     );
   };
+  /** Two Numbers compared into `r`: a number box's original value, or the carrier's payload. */
+  const numbersEqual = (instr: IrInstr, operands: Pair, r: IrValueId): IrInstr[] => {
+    const carriers = operands.filter((operand) => boxedNumber(operand) === undefined);
+    const unboxed = carriers.map(() => fresh());
+    const [left, right] = [...operands.flatMap((operand) => boxedNumber(operand) ?? []), ...unboxed];
+    return [
+      ...carriers.map((carrier, at) => intrinsic(instr, "js.number.unbox", [carrier], unboxed[at]!)),
+      numberEqual(left!, right!, r, instr.resultType!),
+    ];
+  };
   /** Compare a number box's original value, guarding any operand still on the carrier. */
   const strictEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
-    const [left, right] = operands.map(boxedNumber);
-    if (left === undefined && right === undefined) return [intrinsic(instr, "js.value.strict_eq", operands, result)];
-    const type = instr.resultType!;
-    if (left !== undefined && right !== undefined) return [numberEqual(left, right, result, type)];
-    const number = left ?? right!;
-    const carrier = left === undefined ? operands[0] : operands[1];
+    const carriers = operands.filter((operand) => boxedNumber(operand) === undefined);
+    if (carriers.length === 2) return [intrinsic(instr, "js.value.strict_eq", operands, result)];
+    const equal = (r: IrValueId) => numbersEqual(instr, operands, r);
+    if (carriers.length === 0) return equal(result);
     return choose(
-      holds(instr, carrier, NUMBER),
-      (r) => {
-        const unboxed = fresh();
-        return [intrinsic(instr, "js.number.unbox", [carrier], unboxed), numberEqual(number, unboxed, r, type)];
-      },
+      builders,
+      holds(instr, carriers[0]!, NUMBER),
+      equal,
       (r) => [booleanConst(false, r)],
       result,
-      type,
+      instr.resultType!,
     );
   };
 
@@ -186,21 +174,21 @@ export function comparisonBuilders(
    * object side (if any) is converted (§7.2.14 steps 11-12) and the primitives compared: a conversion that answers
    * `undefined` or `null` equals nothing here (the other side is neither), two strings compare as strings, and any
    * other pair as numbers (a Boolean's ToNumber first, steps 9-10, and a string's against a number, steps 5-6, are one
-   * rule). (#7732) Two BigInts are equal as strict equality has them (step 1); a BigInt against a number or a string
-   * (steps 6-7, 12-13) reaches ToNumber's run-time abort. (#7934) A Symbol equals only itself (steps 1, 14): no
+   * rule). (#8349) A BigInt against a BigInt, a number, a string or a Boolean (steps 1, 6-7, 9-10, 13) is equal where
+   * their exact ordering is zero. (#7934) A Symbol equals only itself (steps 1, 14): no
    * conversion of it or of the other side runs once the object side is a primitive.
    */
-  const looseEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
+  const generalLooseEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
     const type = instr.resultType!;
     const answer = (value: boolean) => (r: IrValueId) => [booleanConst(value, r)];
     const bothNullish = (r: IrValueId): IrInstr[] =>
-      choose(operandsHold(instr, "every", operands, NULLISH), answer(true), answer(false), r, type);
+      choose(builders, operandsHold(builders, instr, "every", operands, NULLISH), answer(true), answer(false), r, type);
     const objects = objectKinds(admitted);
     const identity = (r: IrValueId): IrInstr[] => [intrinsic(instr, "js.value.strict_eq", operands, r)];
     const converted = (r: IrValueId): IrInstr[] => {
       const { instrs, values: primitives } = primitivesOf(instr, operands);
       const values = pair(primitives);
-      // Two strings, (#7732) two BigInts, or (#7934) a Symbol and any primitive.
+      // Two strings, or (#7934) a Symbol and any primitive.
       const equalStrings = (s: IrValueId): IrInstr[] => [intrinsic(instr, "js.value.strict_eq", values, s)];
       const equalNumbers = (numbers: readonly IrValueId[], s: IrValueId): IrInstr[] => [
         numberEqual(numbers[0]!, numbers[1]!, s, type),
@@ -208,16 +196,19 @@ export function comparisonBuilders(
       return [
         ...instrs,
         ...choose(
-          operandsHold(instr, "some", values, NULLISH),
+          builders,
+          operandsHold(builders, instr, "some", values, NULLISH),
           answer(false),
           (s) =>
             choose(
-              operandsHold(instr, "every", values, BIGINT),
+              builders,
+              operandsHold(builders, instr, "some", values, SYMBOL),
               equalStrings,
               (t) =>
-                choose(
-                  operandsHold(instr, "some", values, SYMBOL),
-                  equalStrings,
+                bigintOrElse(
+                  instr,
+                  values,
+                  "f64.eq",
                   (u) => textOrNumber(instr, values, equalStrings, equalNumbers, u, type),
                   t,
                   type,
@@ -231,12 +222,66 @@ export function comparisonBuilders(
       ];
     };
     return choose(
-      operandsHold(instr, "some", operands, NULLISH),
+      builders,
+      operandsHold(builders, instr, "some", operands, NULLISH),
       bothNullish,
-      (r) => choose(operandsHold(instr, "every", operands, objects), identity, converted, r, type),
+      (r) => choose(builders, operandsHold(builders, instr, "every", operands, objects), identity, converted, r, type),
       result,
       type,
     );
   };
-  return { relational, strictEquality, looseEquality };
+  /** The shared function's `==`: two ordinary objects, which only the identity tells apart, before the algorithm. */
+  const sharedLooseEquality = (instr: OperatorCall): IrInstr[] => {
+    const operands = pair(instr.args);
+    const [lhs, rhs] = operands;
+    // The algorithm names its own operation, not this call, where it aborts (`dyn.eq of a Proxy`).
+    const { site, result, resultType } = instr;
+    const equality: IrInstr = { kind: "dyn.eq", lhs, rhs, loose: true, negate: false, site, result, resultType };
+    const [left, right, both] = [fresh(), fresh(), fresh()];
+    return [
+      realmCall("js.object.is-ordinary-carrier", [lhs], left),
+      realmCall("js.object.is-ordinary-carrier", [rhs], right),
+      booleanOf("i32.and", left, right, both),
+      builders.branch(
+        both,
+        (r) => [intrinsic(instr, "js.value.strict_eq", operands, r)],
+        (r) => generalLooseEquality(equality, operands, r),
+        result!,
+        resultType!,
+      ),
+    ];
+  };
+  /**
+   * (#8835) `l == r` at a site. One that may convert an object leaves everything but two Numbers to the shared function.
+   * Where nothing converts (no side may be an object, a side is `undefined` or `null`, or both can only be objects, which
+   * the identity tells apart) the algorithm is short and stays in place: the shared one brings every conversion along.
+   */
+  const looseEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
+    const held = operands.map((operand) => builders.kinds.kindsOf(operand));
+    const objects = held.map((of) => objectKinds(of).length);
+    const converts =
+      objects.some((count) => count > 0) &&
+      held.some((of, side) => objects[side]! < of.length) &&
+      !held.some((of) => of.every((kind) => NULLISH.includes(kind)));
+    if (!sharesConverting(program) || !converts) return generalLooseEquality(instr, operands, result);
+    const ofNumbers = (r: IrValueId) => numbersEqual(instr, operands, r);
+    return numbersOrShared(
+      builders,
+      instr,
+      operands,
+      SHARED_LOOSE_EQUALITY_HELPER,
+      ofNumbers,
+      result,
+      instr.resultType!,
+    );
+  };
+  const expansions = new Map<string, OperatorExpansion>([
+    ...Object.values(RELATIONAL_OPERATORS).map((operator): [string, OperatorExpansion] => [
+      operator.helper,
+      (instr) => relational(instr, operator, [instr.args[0]!, instr.args[1]!], instr.result!),
+    ]),
+    [SHARED_LOOSE_EQUALITY_HELPER, sharedLooseEquality],
+  ]);
+  /** `expansionOf`: the expansion of the front-end helper `symbol`, if it is a comparison's. */
+  return { expansionOf: (symbol: string) => expansions.get(symbol), strictEquality, looseEquality };
 }

@@ -3,6 +3,7 @@
 import { IR_CLASS_SHAPE_CELL } from "../core/types.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
+import { hasCollectionSlot } from "../../shared/contracts/native-slots.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { firstMutablePart, hasDataPrototype, isFrozenDataNode } from "../../shared/contracts/settled-verdict.js";
 
@@ -304,50 +305,17 @@ export function freezePreparedIrValue(value: unknown): unknown {
   return immutableCopy(value, new Set(), new Map());
 }
 
-// Internal collection slots cannot change on an existing object. Only that
-// brand is cached: prototypes, descriptors, values and entries stay live data.
-const nativeCollectionBrand = Object.freeze({
-  cache: new WeakMap<object, boolean>(),
-  get: WeakMap.prototype.get,
-  set: WeakMap.prototype.set,
-  apply: Reflect.apply,
-  isArray: Array.isArray,
-  probes: Object.freeze([Map.prototype.has, Set.prototype.has, WeakMap.prototype.has, WeakSet.prototype.has]),
-});
-
 /**
  * Whether `value` is refused as prepared data by the comparison and the in-place freezer: an object with a native
  * collection slot, or a non-array whose prototype is neither `Object.prototype` nor null. An array is data whatever its
  * prototype (it is compared and frozen element by element), but only `isFrozenDataNode` arrays are ever vouched for.
  */
 function isNonDataObject(value: object): boolean {
-  return hasNativeCollectionState(value) || (!Array.isArray(value) && !hasDataPrototype(value));
-}
-
-function hasNativeCollectionState(value: object): boolean {
-  // `isNonDataObject` also refuses a non-array whose prototype is neither Object's nor null, which covers every genuine
-  // collection (an array has no collection slot). The thrown probes add only a collection whose prototype was
-  // replaced or erased: a forged input, so they run only with the self-checks on (#7380).
-  if (!preparedValidationEnabled()) return false;
-  const { cache, get, set, apply, isArray, probes } = nativeCollectionBrand;
-  // An Array exotic object (or a proxy for one) is created without collection slots, and slots never appear later;
-  // this answers without a probe that throws on every array.
-  if (isArray(value)) return false;
-  const cached = apply(get, cache, [value]) as boolean | undefined;
-  if (cached !== undefined) return cached;
-  let hasSlots = false;
-  for (let index = 0; index < probes.length; index++) {
-    try {
-      apply(probes[index]!, value, [value]);
-      // Probe success authenticates the slot, even when membership is false.
-      hasSlots = true;
-      break;
-    } catch {
-      // Native methods authenticate internal slots even when the prototype was erased.
-    }
-  }
-  apply(set, cache, [value, hasSlots]);
-  return hasSlots;
+  // The prototype refuses every genuine collection. The slot adds one whose prototype was replaced or erased: a forged
+  // input, so it is asked only with the self-checks on (#7380).
+  return (
+    (preparedValidationEnabled() && hasCollectionSlot(value)) || (!Array.isArray(value) && !hasDataPrototype(value))
+  );
 }
 
 /** Freeze producer-owned attachments without replacing authenticated plan/manifest identities. */

@@ -76,7 +76,6 @@ export function substrateFoundation(program: PreparedIrProgram, displaced = fals
   const projection = program.runtime[0]!;
   const valuePlan = deriveNativeValueResourcePlan(program, projection, "native-string");
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: valuePlan.anchor,
     functions: projection.prepared.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,

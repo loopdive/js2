@@ -2039,10 +2039,12 @@ process.on("message", async (msg) => {
         "requiredPreparedEmission",
         "requiredPreparedFrontendFailure",
         "requiredPreparedAbortBodies",
+        "setPreparedValidation",
       ]) {
         if (typeof compilerBundle[capability] !== "function")
           throw new Error(`PREPARED_TRANSPORT_INVALID: compiler bundle lacks strict capability ${capability}`);
       }
+      compilerBundle.setPreparedValidation(msg.preparedSelfChecks);
     }
   } catch (error) {
     sendResult({ id: msg.id, status: "compile_error", compileMs: 0,
@@ -2164,7 +2166,7 @@ process.on("message", async (msg) => {
       temporal,
       linkedHarness,
       msg.scriptGoal === true,
-      preparedRequest,
+      preparedRequest && { ...preparedRequest, moduleGoal: msg.inferModuleStrictArguments === true },
     );
     preparedResult = result;
     preparedCompilationSucceeded = !compileResultHasErrors(result);

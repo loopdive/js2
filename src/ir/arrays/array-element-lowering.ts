@@ -20,7 +20,17 @@ import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { I32PureNames } from "../numeric/i32-pure-bitwise.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { IrVecLowering } from "../lower.js";
-import { asVal, irDynamic, irTypeEquals, irVal, irVec, type IrConst, type IrType, type IrValueId } from "../nodes.js";
+import {
+  asVal,
+  IN_BOUNDS,
+  irDynamic,
+  irTypeEquals,
+  irVal,
+  irVec,
+  type IrConst,
+  type IrType,
+  type IrValueId,
+} from "../nodes.js";
 import { emitF64IsIntegral } from "../numeric/numeric-slot-coercion.js";
 import { demoteToLegacy, IrInvariantError, IrUnsupportedError } from "../outcomes.js";
 import type { ValType } from "../types.js";
@@ -640,9 +650,9 @@ export function emitUndefinedAwareVecGet(
   const boxNumber = (value: IrValueId): IrValueId => b.emitBox(value, irDynamic(JS_TAG_IDS.NumberF64));
   const element = (): IrValueId => {
     if (slot.narrowedI32) {
-      return boxNumber(b.emitUnary("f64.convert_i32_s", b.emitVecGet(recv, index, IR_I32), IR_F64));
+      return boxNumber(b.emitUnary("f64.convert_i32_s", b.emitVecGet(recv, index, IR_I32, IN_BOUNDS), IR_F64));
     }
-    const value = b.emitVecGet(recv, index, IR_F64);
+    const value = b.emitVecGet(recv, index, IR_F64, IN_BOUNDS);
     return b.emitIfElseValue(isF64Hole(value, b), undefinedValue, () => boxNumber(value), irDynamic());
   };
   if (slot.proven) return element();
@@ -663,7 +673,7 @@ export function emitSafeNarrowedI32VecGet(
   const inRange = b.emitBinary("i32.lt_u", idxI32, b.emitVecLenI32(recv), IR_I32);
   return b.emitIfElseValue(
     inRange,
-    () => b.emitUnary("f64.convert_i32_s", b.emitVecGet(recv, idxI32, IR_I32), IR_F64),
+    () => b.emitUnary("f64.convert_i32_s", b.emitVecGet(recv, idxI32, IR_I32, IN_BOUNDS), IR_F64),
     () => b.emitConst({ kind: "f64", value: NaN }, IR_F64),
     IR_F64,
   );
@@ -718,5 +728,5 @@ export function emitSafeVecGet(
 
   const b = host.builder;
   const inRange = b.emitBinary("i32.lt_u", idxI32, b.emitVecLenI32(recv), IR_I32);
-  return b.emitIfElseValue(inRange, () => b.emitVecGet(recv, idxI32, elemIr), makeOobDefault!, elemIr);
+  return b.emitIfElseValue(inRange, () => b.emitVecGet(recv, idxI32, elemIr, IN_BOUNDS), makeOobDefault!, elemIr);
 }

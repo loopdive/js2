@@ -3,6 +3,7 @@ import type {
   FunctionReservation,
   PhysicalModuleReservations,
   TagReservation,
+  TypeReservation,
   TagImportReservation,
 } from "../../../wasm/physical/module-reservations.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -82,6 +83,8 @@ export const NATIVE_OBJECT_DESCRIPTOR_LITERALS = Object.freeze([
 export interface NativeObjectDescriptorDependencies {
   readonly stringOwn?: NativeStringDescriptorSelection;
   readonly access: NativeObjectAccessRequirements;
+  /** Whether an arguments object of the realm can share its elements with the parameters of a sloppy function. */
+  readonly mappedArguments: boolean;
   readonly storage: NativeObjectStorageReservations;
   readonly storageDependencies: NativeObjectStorageDependencies;
   readonly sameValue: NativeObjectSameValueReservations;
@@ -93,6 +96,8 @@ export interface NativeObjectDescriptorDependencies {
   readonly closures: NativeClosureReservations;
   /** (#7354 A1) Where the realm holds arrays: its ArrayDefineOwnProperty, which an array target defines through. */
   readonly arrayDefine?: FunctionReservation;
+  /** (#8602) Where the realm holds proxies: their carrier. */
+  readonly proxies?: TypeReservation;
 }
 export interface NativeObjectDescriptorReservations {
   readonly defineData: FunctionReservation;
@@ -265,7 +270,7 @@ export function fillNativeObjectDescriptorResources(
     messages: messages.map(literal),
   });
   const common = {
-    mappedArguments: d.access.uses.some((use) => use.feature === "js.object.bind-argument"),
+    mappedArguments: d.mappedArguments,
     objectTypeIdx: lookup.layouts.object.typeIndex,
     propEntryTypeIdx: lookup.layouts.propEntry.typeIndex,
     objFindIdx: d.storageDependencies.lookup.findOwn.handle,
@@ -298,6 +303,7 @@ export function fillNativeObjectDescriptorResources(
     accessorIdx: owner.functions[1]!.handle,
     errors: errors(BOUNDARY_MESSAGES),
     ...(d.arrayDefine ? { arrayDefineIdx: d.arrayDefine.handle } : {}),
+    ...(d.proxies ? { proxyTypeIdx: tx.physicalIndex(d.proxies) } : {}),
   };
   tx.fillFunction(pack.defineData, buildOrdinaryDefineDataDefinition(boundary));
   tx.fillFunction(pack.defineAccessor, buildOrdinaryDefineAccessorDefinition(boundary));

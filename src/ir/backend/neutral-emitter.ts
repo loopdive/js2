@@ -168,12 +168,12 @@ export class NeutralEmitter implements BackendEmitter {
     });
   }
 
-  emitElemGet(layout: IrVecLowering, out: LoweredInstr[]): void {
-    out.push({ op: "sequence.get", type: layout.arrayTypeIdx });
+  emitElemGet(layout: IrVecLowering, out: LoweredInstr[], inBounds?: true): void {
+    out.push({ op: "sequence.get", type: layout.arrayTypeIdx, inBounds });
   }
 
-  emitElemSet(layout: IrVecLowering, _valueScratchLocal: number, out: LoweredInstr[]): void {
-    out.push({ op: "sequence.set", type: layout.arrayTypeIdx });
+  emitElemSet(layout: IrVecLowering, _valueScratchLocal: number, out: LoweredInstr[], inBounds?: true): void {
+    out.push({ op: "sequence.set", type: layout.arrayTypeIdx, inBounds });
   }
 
   emitVecSetLength(layout: IrVecLowering, out: LoweredInstr[]): void {
@@ -279,8 +279,8 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "select" });
   }
 
-  emitReturn(out: LoweredInstr[]): void {
-    out.push({ op: "return" });
+  emitReturn(out: LoweredInstr[], properTail?: true): void {
+    out.push(properTail ? { op: "return", properTail } : { op: "return" });
   }
 
   emitUnreachable(out: LoweredInstr[]): void {
@@ -306,7 +306,7 @@ export class NeutralEmitter implements BackendEmitter {
   }
 
   emitLoop(blockType: BlockType, body: LoweredInstr[], out: LoweredInstr[]): void {
-    out.push({ op: "loop", blockType, body });
+    out.push({ op: "loop", blockType, body, ofProgram: true });
   }
 
   // ---- (a6) union/boxing family (#2953) ----

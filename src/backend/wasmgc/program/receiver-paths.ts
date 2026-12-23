@@ -12,7 +12,6 @@ export function receiverPaths(body: NeutralInstr[], isRead: (op: Extract<Neutral
   // A set/get pair can be erased together only if no read observes
   // a value from a different sequence, including exceptional successors.
   const exposedReads = new Set<number>();
-  let containsGet = false;
   const scan = (ops: NeutralInstr[]): void => {
     if (visited.has(ops)) return;
     visited.add(ops);
@@ -21,7 +20,6 @@ export function receiverPaths(body: NeutralInstr[], isRead: (op: Extract<Neutral
         const previous = ops[i - 1];
         if (previous?.op !== "local.set" || previous.index !== op.index) exposedReads.add(op.index);
       }
-      if (op.op === "call" && isRead(op)) containsGet = true;
       if (op.op === "local.set" || op.op === "local.tee") {
         const defs = writes.get(op.index) ?? [];
         defs.push([ops, i - 1]);
@@ -31,7 +29,6 @@ export function receiverPaths(body: NeutralInstr[], isRead: (op: Extract<Neutral
     }
   };
   scan(body);
-  if (!containsGet) return;
   // A local can have many identical incoming aliases. Reuse its answer only at
   // the same depth so the remaining search limit and cycle cutoff stay exact.
   const answers: Map<number, boolean>[] = [];

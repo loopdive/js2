@@ -3,10 +3,10 @@
  * #1761 / (#7291) The presize analysis of a `let s = ""; for (…) s += …`
  * builder, shared by legacy's #1210 rewrite and the IR builder lowering.
  */
+import { directlyWrittenIdentifier, incrementedByOne } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { readEnv } from "../../env.js";
-import { incrementedByOne } from "../../shared/binding-writes.js";
-import { isFunctionScopeBoundary } from "./ast-scope.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /**
  * #1761 — presize info for a string-builder whose final length is provably a
@@ -96,6 +96,12 @@ export function planStringBuilderPresize(
   if (units <= 0) return null; // nothing to presize (or unknown) → keep doubling
 
   return { boundExpr, unitsPerIter: units };
+}
+
+/** Whether `node` itself assigns to or updates `symbol`. */
+function writes(checker: ts.TypeChecker, node: ts.Node, symbol: ts.Symbol): boolean {
+  const target = directlyWrittenIdentifier(node);
+  return target !== undefined && checker.getSymbolAtLocation(target) === symbol;
 }
 
 /**
@@ -279,8 +285,7 @@ function appendUnitsOfExpression(checker: ts.TypeChecker, expr: ts.Expression, d
   if (
     ts.isBinaryExpression(expr) &&
     expr.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken &&
-    ts.isIdentifier(expr.left) &&
-    checker.getSymbolAtLocation(expr.left) === declSym
+    writes(checker, expr, declSym)
   ) {
     return staticAppendUnitsOfRhs(checker, expr.right);
   }
@@ -289,25 +294,8 @@ function appendUnitsOfExpression(checker: ts.TypeChecker, expr: ts.Expression, d
   // correctness, but reading mid-build means the presize length still holds.
   // It contributes 0 appended units.
   if (referencesSymbol(checker, expr, declSym)) {
-    // Only allow READS — any write/`+=`/assignment was handled above. A
-    // postfix/prefix on `s` (nonsensical for strings) → bail.
-    if (
-      (ts.isPostfixUnaryExpression(expr) || ts.isPrefixUnaryExpression(expr)) &&
-      ts.isIdentifier(expr.operand) &&
-      checker.getSymbolAtLocation(expr.operand) === declSym
-    ) {
-      return null;
-    }
-    // A bare `s = ...` assignment (handled separately by validateNoOtherWrites
-    // which would have rejected the builder) — but defensively bail here too.
-    if (
-      ts.isBinaryExpression(expr) &&
-      expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isIdentifier(expr.left) &&
-      checker.getSymbolAtLocation(expr.left) === declSym
-    ) {
-      return null;
-    }
+    // Only allow READS: any other write of the builder bails (validateNoOtherWrites would have rejected it too).
+    if (writes(checker, expr, declSym)) return null;
     return 0;
   }
   return 0;
@@ -375,20 +363,7 @@ function statementMutatesBuilderOrExitsLoop(checker: ts.TypeChecker, stmt: ts.No
       return;
     }
     // Builder mutation: `s += ...` / `s = ...` / `s++`.
-    if (
-      ts.isBinaryExpression(n) &&
-      ts.isIdentifier(n.left) &&
-      checker.getSymbolAtLocation(n.left) === declSym &&
-      (n.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken || n.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-    ) {
-      bad = true;
-      return;
-    }
-    if (
-      (ts.isPostfixUnaryExpression(n) || ts.isPrefixUnaryExpression(n)) &&
-      ts.isIdentifier(n.operand) &&
-      checker.getSymbolAtLocation(n.operand) === declSym
-    ) {
+    if (writes(checker, n, declSym)) {
       bad = true;
       return;
     }

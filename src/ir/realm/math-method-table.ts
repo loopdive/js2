@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The ambient `Math` methods the IR lowers to semantic intrinsics, shared by selection, call-graph closure and the AST→IR builder. */
-import { NUMERIC_MATH_METHODS } from "../../shared/contracts/math-methods.js";
+import { mathExtremaOf } from "../../shared/contracts/math-extrema.js";
+import {
+  NUMERIC_MATH_METHODS,
+  REALM_MATH_ALGORITHMS,
+  type MathLibraryState,
+} from "../../shared/contracts/math-methods.js";
 import { ts } from "../../ts-api.js";
 import type { IntrinsicId } from "../intrinsics.js";
 import type { IrIntrinsicBackendComposite, IrIntrinsicBackendSequence } from "../nodes.js";
@@ -21,7 +26,7 @@ export type IrMathMethodPlan =
       readonly intrinsic: IntrinsicId;
       readonly composite: IrIntrinsicBackendComposite;
     }
-  | { readonly arity: 1 | 2; readonly intrinsic: IntrinsicId };
+  | { readonly arity: 1 | 2; readonly intrinsic: IntrinsicId; readonly library: MathLibraryState };
 
 /**
  * Math surface shared by selection, call-graph closure, and the AST→IR builder;
@@ -40,21 +45,11 @@ export const IR_MATH_METHOD_TABLE: Readonly<typeof MATH_METHODS & Record<string,
 
 /**
  * A Math call fits its method whatever its argument count (§21.3.2): a missing argument is `undefined`, whose
- * ToNumber is NaN, and an extra one is evaluated and dropped. `min` and `max` are variadic; the builder lowers them
- * with exactly two.
+ * ToNumber is NaN, and an extra one is evaluated and dropped (`mathParameters`, `shared/contracts/math-methods.ts`).
+ * `min` and `max` are variadic; the builder lowers them with exactly two.
  */
 export function mathCallArgumentsFit(plan: IrMathMethodPlan, count: number): boolean {
-  return !mathPlanIsVariadic(plan) || count === plan.arity;
-}
-
-/** `Math.min` and `Math.max`, which take any number of arguments and convert each. */
-export function mathPlanIsVariadic(plan: IrMathMethodPlan): boolean {
-  return plan.intrinsic === "math.min" || plan.intrinsic === "math.max";
-}
-
-/** A call's argument values as its method's parameters: a missing one is `undefined`, read as `nan()`; an extra one is dropped. */
-export function mathParameters<T>(plan: IrMathMethodPlan, values: readonly T[], nan: () => T): T[] {
-  return Array.from({ length: plan.arity }, (_, i) => values[i] ?? nan());
+  return mathExtremaOf(plan.intrinsic) === undefined || count === plan.arity;
 }
 
 /**
@@ -73,4 +68,19 @@ export function mathCallee(
   return ts.isStringLiteralLike(callee.argumentExpression)
     ? { receiver, method: callee.argumentExpression.text }
     : undefined;
+}
+
+/** {@link mathCallee} of a call whose arguments the source spells one by one: no `?.()` and no spread. */
+export function spelledMathCallee(call: ts.CallExpression): ReturnType<typeof mathCallee> {
+  return call.questionDotToken || call.arguments.some(ts.isSpreadElement) ? undefined : mathCallee(call.expression);
+}
+
+const EXACT_METHODS: ReadonlySet<string> = new Set(REALM_MATH_ALGORITHMS);
+
+/** (#8832) `member` is the callee of a Math call whose direct form takes these arguments and is exact on every input. */
+export function isExactMathCallee(member: ts.PropertyAccessExpression): boolean {
+  const call = member.parent;
+  if (!ts.isCallExpression(call) || call.expression !== member) return false;
+  const callee = spelledMathCallee(call);
+  return callee !== undefined && EXACT_METHODS.has(callee.method);
 }

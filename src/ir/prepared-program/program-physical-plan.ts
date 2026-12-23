@@ -42,7 +42,7 @@ import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../program/abi.js";
 import { preparedIrCallableSignature, preparedIrTypeKey, preparedIrDataKey } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor } from "../program-runtime-abi.js";
 import { preparedIrDataMismatch } from "../program/data.js";
-import { runsAtStartup } from "../program/startup.js";
+import { moduleEnforcesStartup, runsAtStartup } from "../program/startup.js";
 import {
   assertNativeStringValuePlanIssued,
   nativePublishedExportNames,
@@ -81,6 +81,7 @@ import {
   freezePreparedIrValue,
   locatedFailure,
   PreparedIrProgramInvariantError,
+  type IntrinsicGap,
   type PreparedIrAbiEntry,
   type PreparedIrBackendOptions,
   type PreparedIrProgram,
@@ -176,6 +177,8 @@ export interface PhysicalImportedGlobal extends PhysicalDefinedGlobal {
 export interface PhysicalExport {
   readonly externalName: string;
   readonly targetBindingId: IrBindingId;
+  /** (#8016) Where the alias chain ends: the consumer reserves an export's entry before the ABI map exists. */
+  readonly canonicalBindingId: IrBindingId;
   /** Index space of the canonical target, decided at planning. */
   readonly space: "function" | "global";
 }
@@ -184,6 +187,8 @@ export interface PhysicalStartup {
   /** Executable startup bodies in semantic module-evaluation order. */
   readonly units: readonly IrUnitId[];
   readonly adapter: "none" | "wasm-start" | "deferred-export";
+  /** (#8016) Start-up runs once and a failed one closes the module: `moduleEnforcesStartup`. */
+  readonly guarded: boolean;
 }
 
 export interface PhysicalExceptionTag {
@@ -251,15 +256,7 @@ export function planNativeVectorResources(
       "native vector resources: selected projection does not belong to the requested program/backend/target",
     );
   }
-  const entry = program.inventory.sources.find((source) => source.kind === "entry");
-  if (!entry) {
-    throw new PreparedIrProgramInvariantError(
-      "invalid-prepared-data",
-      "native vector resources: missing entry-source anchor",
-    );
-  }
   return deriveNativeVectorResourcePlan({
-    anchor: entry.id,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
@@ -1033,6 +1030,7 @@ function appendAsyncPhysicalResources(
       ...frame.callbacks.map((row) => ({
         externalName: row.externalName,
         targetBindingId: row.targetBindingId,
+        canonicalBindingId: row.targetBindingId,
         space: "function" as const,
       })),
     );
@@ -1122,11 +1120,13 @@ function planPhysicalStartup(
   // 4. Startup: executable units in semantic order, one adapter.
   const startupUnits: IrUnitId[] = [];
   let adapter: PhysicalStartup["adapter"] = "none";
+  let guarded = false;
   for (const plan of program.startup) {
     if (!runsAtStartup(plan) || plan.unitId === null) continue;
     if (!bodies.has(plan.unitId))
       gaps.add(`startup source ${plan.sourceId} has no physical initializer body`, plan.unitId);
     startupUnits.push(plan.unitId);
+    guarded ||= moduleEnforcesStartup(plan.invocation);
     const kind = plan.invocation.kind;
     if (kind === "wasm-start" || kind === "deferred-export") {
       if (adapter !== "none" && adapter !== kind) {
@@ -1141,7 +1141,7 @@ function planPhysicalStartup(
     gaps.add("deferred startup export __module_init collides with a program export of the same name");
   }
 
-  return { units: startupUnits, adapter };
+  return { units: startupUnits, adapter, guarded };
 }
 
 /** Exact materialization guard after canonical native bindings have been authenticated. */
@@ -1282,6 +1282,7 @@ export function planPhysicalSetup(
         exports.push({
           externalName: contract.externalName,
           targetBindingId: contract.targetId,
+          canonicalBindingId: target.plan.id,
           space: target.plan.slotSpace,
         });
       } else {
@@ -1354,6 +1355,8 @@ export function planPhysicalSetup(
   }
   appendAsyncPhysicalResources(asyncFrames, importedFunctions, exports);
   const exportNames = new Set<string>(nativePublishedExportNames(nativeStrings));
+  if (options.exceptionKindExport)
+    for (const name of ["__exn_tag", "__exn_render_kind", "__exn_render_char"]) exportNames.add(name);
   for (const { externalName: name } of exports)
     if (exportNames.size === exportNames.add(name).size) gaps.add(`export ${name} is declared twice`);
 
@@ -1371,6 +1374,7 @@ export function planPhysicalSetup(
     ...[...importedGlobals, ...definedGlobals].map((global) => global.referenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "global").map((row) => nativeReferenceKey(row.reference)),
   ]);
+  const intrinsicGaps: IntrinsicGap[] = [];
   let exceptionRequired = vectors.exceptionRequired || holdsFrames(asyncFrames) || Boolean(errorOwner);
   for (const fn of [...physical, ...(formatter ? formatter.support.functions : [])]) {
     const diagnosticUnit =
@@ -1398,10 +1402,9 @@ export function planPhysicalSetup(
         const provider = instruction.provider!;
         const leaf = provider.kind === "callable" && leafKeys.has(irCallableBindingKey(provider.target.binding));
         if (!leaf && missingIntrinsicMaterialization(instruction, provider, reserved, projection, nativeStrings)) {
-          gaps.add(
-            `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`,
-            diagnosticUnit,
-          );
+          const detail = `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`;
+          gaps.add(detail, diagnosticUnit);
+          intrinsicGaps.push({ unitId: fn.unitId, intrinsic: instruction.id, detail });
         }
       } else if (instruction.kind === "throw" || instruction.kind === "try") {
         exceptionRequired = true;
@@ -1442,7 +1445,7 @@ export function planPhysicalSetup(
         gaps.rows.length === 1 ? "" : "s"
       }): ${gaps.rows.map((row) => row.detail).join("; ")}`,
     };
-    return locatedFailure(program, unitId, failure);
+    return Object.freeze({ ...locatedFailure(program, unitId, failure), intrinsicGaps });
   }
 
   const plan: PhysicalSetupPlan = {

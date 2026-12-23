@@ -141,3 +141,8 @@ passing after the change, with no host-import link failures. Prettier check and
 TypeScript typecheck pass. `check:loc-budget` and `check:func-budget` pass using
 the three path/function allowances declared above; the allowances cover the
 intentional additions to the existing god-files and are not baseline edits.
+
+## One more program (measured on main 6609241946, 2026-12-22)
+
+`switch (1) { case 0: let x = 5; break; case 1: r = x; }` throws a ReferenceError in node, because `x` has no value yet. The
+ordinary and the legacy path read 0, and Prepared refuses the program.

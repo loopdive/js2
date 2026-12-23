@@ -9,6 +9,7 @@ import type { CompileOptions } from "../index.js";
 import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
+import { isLibrarySource } from "../ir/realm-library/program-parts.js";
 import { exportCarrierProjection } from "../ir/dynamic/source-dynamic-contracts.js";
 
 /** `inferModuleStrictArguments` is the compile option: whether a top-level `import`/`export` makes code strict. */
@@ -20,6 +21,7 @@ export function preparedCodeStrictness(inferModuleStrictArguments: boolean | und
       if (ts.isClassDeclaration(scope) || ts.isClassExpression(scope)) return true;
       if (ts.isSourceFile(scope))
         return (
+          isLibrarySource(scope) ||
           evalBodyHasUseStrictDirective(scope.statements) ||
           (inferModuleStrictArguments !== false && isModuleSourceFile(scope))
         );
@@ -53,7 +55,8 @@ export function preparedSourceOptions(
     scriptGoal,
     inferModuleStrictArguments,
     wit,
-  }: Pick<CompileOptions, "scriptGoal" | "inferModuleStrictArguments" | "wit">,
+    omitFunctionSource,
+  }: Pick<CompileOptions, "scriptGoal" | "inferModuleStrictArguments" | "wit" | "omitFunctionSource">,
   lane: Parameters<typeof exportCarrierProjection>[0],
 ) {
   const entrySourceGoal = preparedEntrySourceGoal({ scriptGoal, inferModuleStrictArguments });
@@ -61,6 +64,7 @@ export function preparedSourceOptions(
   return {
     entrySourceGoal,
     codeStrictness: preparedCodeStrictness(inferModuleStrictArguments),
+    omitsFunctionSource: omitFunctionSource === true,
     ...(exportCarriers ? { exportCarrierProjection: exportCarriers } : {}),
   };
 }

@@ -19,6 +19,7 @@ import {
   occurrenceIsWriteTarget,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { isStaticElement } from "../../shared/class-syntax.js";
 import { exactKey, keyValues, union, widen, type KeyValue, type KeyValues } from "../objects/key-values.js";
 
 /** One store or definition: its receiver and its key, each `undefined` where the source does not spell it. */
@@ -121,6 +122,22 @@ function isFreshValue(value: ts.Expression): boolean {
   }
 }
 
+/** The key a property name defines, `undefined` where the source does not spell it. */
+const definedKey = (name: ts.PropertyName): string | undefined =>
+  ts.isComputedPropertyName(name) ? exactKey(keyValues(name.expression)) : name.text;
+
+/**
+ * The name of a field `node` defines on `this` where that may be a realm object: a derived class's, whose parent
+ * constructor may return any object (§13.3.7.1 SuperCall step 9). A base class's `this` and the class itself, which
+ * holds a static field, are fresh.
+ */
+function fieldOfAnyObject(node: ts.Node): ts.PropertyName | undefined {
+  if (!ts.isPropertyDeclaration(node) || ts.isPrivateIdentifier(node.name)) return undefined;
+  if (isStaticElement(node)) return undefined;
+  const derived = node.parent.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword);
+  return derived ? node.name : undefined;
+}
+
 /**
  * The writes of a key writer's call `call` (`KEY_WRITERS`), whose member is `member`. A call without its target
  * operand throws before it writes or reads (§20.1.2.4 step 1; an iterator's `values()` / `entries()` reads its
@@ -157,15 +174,7 @@ function keyWriterWrites(
       continue;
     }
     for (const { name } of source.properties)
-      write({
-        receiver,
-        key:
-          name === undefined
-            ? undefined
-            : ts.isComputedPropertyName(name)
-              ? exactKey(keyValues(name.expression))
-              : name.text,
-      });
+      write({ receiver, key: name === undefined ? undefined : definedKey(name) });
   }
 }
 
@@ -184,7 +193,7 @@ function isPatternKey(name: ts.ComputedPropertyName): boolean {
  * it must count as a read; the store arm may count it as a store as well. The target of `||=`, `&&=` or `??=` is a
  * read too: `o[k] ||= v` evaluates to `o[k]` when it holds a value (a writer).
  */
-function computedReadKey(node: ts.Node): ts.Expression | undefined {
+export function computedReadKey(node: ts.Node): ts.Expression | undefined {
   if (ts.isElementAccessExpression(node))
     return isStoreTarget(node) && !isLogicalAssignmentTarget(node) ? undefined : node.argumentExpression;
   return ts.isComputedPropertyName(node) && isPatternKey(node) ? node.expression : undefined;
@@ -192,8 +201,8 @@ function computedReadKey(node: ts.Node): ts.Expression | undefined {
 
 /**
  * The writes `node` makes: a store target `o.k` / `o["k"]` (an assignment, compound, `++` / `--`, `delete`,
- * destructuring or for-in / for-of target); a key writer called as a member (`o.defineProperty(t, "k", d)`), whose
- * keys are its operands' exact ones (`exactKey`); as a write of any key on any object, a key writer's other mention
+ * destructuring or for-in / for-of target); (#8832) a field of a derived class; a key writer called as a member
+ * (`o.defineProperty(t, "k", d)`), whose keys are its operands' exact ones (`exactKey`); as a write of any key on any object, a key writer's other mention
  * (`var d = Object.defineProperty`, `o["assign"]`, `.call`), a `with` statement and any spelling of `Reflect`; and a
  * read by key (`o["define" + p]`, `var {[k]: d} = o`), weighed once the program's names are known
  * ({@link realmMemberFacts}).
@@ -201,6 +210,8 @@ function computedReadKey(node: ts.Node): ts.Expression | undefined {
 export function memberWrites(node: ts.Node, write: (write: MemberWrite) => void): void {
   const computedKey = computedReadKey(node);
   if (computedKey) write({ computedKey });
+  const field = fieldOfAnyObject(node);
+  if (field) write({ receiver: undefined, key: definedKey(field) });
   if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && occurrenceIsWriteTarget(node))
     write({
       receiver: node.expression,
@@ -236,7 +247,7 @@ interface StoredName {
  * Each set only grows and is bounded (`widen`, `union`'s cap), so a worklist settles: evaluating a name records it as
  * a reader of every name it looks up, and a name whose set changes queues exactly its readers again.
  */
-function nameKeyValues(
+export function nameKeyValues(
   bindings: ReadonlyMap<string, readonly NameBinding[]>,
   rebound: ReadonlySet<string>,
 ): (name: ts.Identifier) => KeyValues {
@@ -276,9 +287,15 @@ const namesWriter = (value: KeyValue): boolean => typeof value === "string" && i
 interface RealmMemberFacts {
   readonly writtenKeys: ReadonlySet<string> | undefined;
   readonly ambiguousGlobalReads: boolean;
+  /** (#8496) The values of every read key that is no string literal, `undefined` for any value. */
+  readonly unspelledReadKeys: KeyValues;
 }
 
-const UNKNOWN_WRITES: RealmMemberFacts = { writtenKeys: undefined, ambiguousGlobalReads: true };
+const unknownWrites = (unspelledReadKeys: KeyValues): RealmMemberFacts => ({
+  writtenKeys: undefined,
+  ambiguousGlobalReads: true,
+  unspelledReadKeys,
+});
 
 /** A computed read must have known values that name neither an unseen writer nor a reflective global route. */
 function computedReadFacts(
@@ -287,16 +304,26 @@ function computedReadFacts(
   writtenKeys: ReadonlySet<string>,
 ): RealmMemberFacts {
   const names = nameKeyValues(bindings, writtenKeys);
-  let ambiguousGlobalReads = false;
+  const readKeys = readKeyValues(keys, names);
+  const unspelledReadKeys = readKeyValues(keys.filter(isUnspelledKey), names);
+  if (readKeys === undefined || [...readKeys].some(namesWriter)) return unknownWrites(unspelledReadKeys);
+  const ambiguousGlobalReads = [...readKeys].some(
+    (value) => typeof value === "string" && mayReadGlobalBindingWriter(value),
+  );
+  return { writtenKeys, ambiguousGlobalReads, unspelledReadKeys };
+}
+
+const isUnspelledKey = (key: ts.Expression): boolean => !ts.isStringLiteralLike(skipOuterExpressions(key));
+
+/** The values the key expressions `keys` may evaluate to, `undefined` where one may be any value. */
+function readKeyValues(keys: readonly ts.Expression[], names?: (name: ts.Identifier) => KeyValues): KeyValues {
+  const all = new Set<KeyValue>();
   for (const key of keys) {
     const values = keyValues(key, names);
-    if (values === undefined) return UNKNOWN_WRITES;
-    for (const value of values) {
-      if (namesWriter(value)) return UNKNOWN_WRITES;
-      if (typeof value === "string" && mayReadGlobalBindingWriter(value)) ambiguousGlobalReads = true;
-    }
+    if (values === undefined) return undefined;
+    values.forEach((value) => all.add(value));
   }
-  return { writtenKeys, ambiguousGlobalReads };
+  return all;
 }
 
 /**
@@ -343,7 +370,7 @@ export function realmMemberFacts(
     const reaching = stores.filter(({ receiver }) => receiver === undefined || !holdsFresh(receiver));
     const keys = new Set<string>();
     for (const { key } of reaching) {
-      if (key === undefined) return UNKNOWN_WRITES;
+      if (key === undefined) return unknownWrites(readKeyValues(computedKeys.filter(isUnspelledKey)));
       keys.add(key);
     }
     const rebound = [...fresh.keys()].filter((name) => keys.has(name));

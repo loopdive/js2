@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
-import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { assignedIdentifier, isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isInitializerCode } from "../../shared/class-syntax.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { ValType } from "../types.js";
 import { ANY_VECTOR_METHODS, type VectorMethodCall, vectorMethodCall } from "./vector-methods.js";
@@ -174,7 +176,7 @@ export function inferEmptyArrayElementTypes(
   const arrayCalls: ts.CallExpression[] = [];
   const localNames = new Set<string>();
 
-  const isNested = (node: ts.Node): boolean => node !== fn && isFunctionLikeBoundary(node) && !isInPlace(node);
+  const isNested = (node: ts.Node): boolean => node !== fn && runsApart(node) && !isInPlace(node);
   /** (#8537) The call answers an array: a new one, or its receiver. */
   const answersArray = (node: ts.Node): node is ts.CallExpression => {
     const result = methodOf(node)?.method.result;
@@ -191,12 +193,9 @@ export function inferEmptyArrayElementTypes(
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
       localNames.add(node.name.text);
       connectAliasAssignment(aliases.keyForName(node.name.text), node.initializer, aliases);
-    } else if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isIdentifier(node.left)
-    ) {
-      connectAliasAssignment(aliases.keyForName(node.left.text), node.right, aliases);
+    } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const assigned = assignedIdentifier(node);
+      if (assigned) connectAliasAssignment(aliases.keyForName(assigned.text), node.right, aliases);
     }
     forEachChild(node, collectAliases);
   };
@@ -284,8 +283,9 @@ export function inferEmptyArrayElementTypes(
       if (group && expressionAliasKeys(node.initializer, aliases).length === 0) group.invalidJoin = true;
     }
 
-    if (!inNested && ts.isBinaryExpression(node) && ts.isIdentifier(node.left)) {
-      const group = groups.get(aliases.root(aliases.keyForName(node.left.text)));
+    const assigned = !inNested && ts.isBinaryExpression(node) ? assignedIdentifier(node) : undefined;
+    if (ts.isBinaryExpression(node) && assigned) {
+      const group = groups.get(aliases.root(aliases.keyForName(assigned.text)));
       if (
         group &&
         node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
@@ -598,17 +598,8 @@ function elementAccessKeepsInt32Layout(node: ts.ElementAccessExpression, isExact
   return true;
 }
 
-function isFunctionLikeBoundary(node: ts.Node): boolean {
-  return (
-    ts.isFunctionDeclaration(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isConstructorDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node) ||
-    ts.isSetAccessorDeclaration(node)
-  );
-}
+/** Code that runs apart from the function around it, whose locals it captures. */
+const runsApart = (node: ts.Node): boolean => isFunctionScopeBoundary(node) || isInitializerCode(node);
 
 /** A use of the name's binding. A destructured name (`var [a] = x`) writes it, so it counts here too. */
 function isValueIdentifier(identifier: ts.Identifier): boolean {
@@ -637,8 +628,7 @@ function isSafeAliasUse(expression: ts.Expression, methodOf: ProvenVectorUses["m
     }
     if (ts.isVariableDeclaration(parent) && parent.initializer === current && ts.isIdentifier(parent.name)) return true;
     if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-      if (parent.left === current) return ts.isIdentifier(parent.left);
-      return parent.right === current && ts.isIdentifier(parent.left);
+      return assignedIdentifier(parent) !== undefined;
     }
     if (ts.isElementAccessExpression(parent) && parent.expression === current) return true;
     if (ts.isPropertyAccessExpression(parent) && parent.expression === current) {

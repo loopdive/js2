@@ -12,21 +12,22 @@ import { demoteToLegacy } from "../outcomes.js";
 import type { IrDirectCallLoweringPlan } from "../ast-lowering-plans.js";
 import type { IrUnitId } from "../identity.js";
 import { argumentsUsePlan, materializesStableArguments } from "../analysis/ast-scope.js";
+import { countedArguments } from "./counted-arguments.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
 
 /**
  * How a direct call supplies its argument count, or `null` when this lowering cannot build it. The exact callee
- * declaration must be known (no rest; (#7926) a default is taken from the padded `undefined` in the callee's entry), so
- * the argc decision is the callee's, not a guess.
+ * declaration must be known ((#7926) a default is taken from the padded `undefined` in the callee's entry), so the argc
+ * decision is the callee's, not a guess.
  *
- * - Under arity (no spread argument): legacy pads each missing formal with the canonical `undefined` and publishes
- *   `__argc = actual` when the callee reads its own `arguments`. Admitted only when every missing formal is the dynamic
- *   carrier (a concrete formal takes legacy's `0` sentinel, not `undefined`).
+ * - Under arity: legacy pads each missing formal with the canonical `undefined` and publishes `__argc = actual` when
+ *   the callee reads its own `arguments`. Admitted only when every missing formal is the dynamic carrier (a concrete
+ *   formal takes legacy's `0` sentinel, not `undefined`).
  * - (#7562) Exact arity, unselected (Prepared): the call publishes too, as a dispatched caller's count is still
  *   installed.
- * - (#7354 L0b) Over arity (no spread argument), on the Prepared lane: the actual count is published. A callee
- *   that observes extra positions (by a literal or, #7717, a run-time key) or (#8151) builds its arguments object also
- *   receives the extra values.
+ * - (#7354 L0b) Over arity, on the Prepared lane: the actual count is published. A callee that observes extra positions
+ *   (by a literal or, #7717, a run-time key) or (#8151) builds its arguments object also receives the extra values.
+ * - (#8383) A callee with a rest parameter makes its Array of the count and the extras, so it receives both.
  */
 interface DirectCallArityPlan {
   readonly publishArgc: boolean;
@@ -34,7 +35,6 @@ interface DirectCallArityPlan {
 }
 
 export function directCallArityPlan(
-  expr: ts.CallExpression,
   direct: IrDirectCallLoweringPlan,
   actual: number,
   cx: {
@@ -45,7 +45,7 @@ export function directCallArityPlan(
 ): DirectCallArityPlan | null {
   const params = direct.signature.params;
   const over = actual > params.length;
-  if (actual === params.length ? !cx.unselected : expr.arguments.some(ts.isSpreadElement)) return null;
+  if (actual === params.length && !cx.unselected) return null;
   if (over && !onPreparedDynamicLane(cx.resolver)) return null;
   if (params.slice(actual).some((param) => param.kind !== "dynamic")) return null;
   const binding = direct.target.binding;
@@ -53,45 +53,29 @@ export function directCallArityPlan(
   if (
     declaration === undefined ||
     !ts.isFunctionDeclaration(declaration) ||
-    declaration.parameters.length !== params.length ||
-    declaration.parameters.some((parameter) => parameter.dotDotDotToken)
+    declaration.parameters.length !== params.length
   ) {
     return null;
   }
   const { use, extras, computedReads } = argumentsUsePlan(declaration);
   // (#8151) An entry that builds its arguments object takes every extra into it.
   const objectArguments = materializesStableArguments(declaration, true);
+  const rest = declaration.parameters.some((parameter) => parameter.dotDotDotToken);
   if (over && use === "other" && !objectArguments) return null;
-  const publishExtras = over && (objectArguments || (use === "indexed" && (extras.size > 0 || computedReads)));
+  const publishExtras = over && (objectArguments || rest || (use === "indexed" && (extras.size > 0 || computedReads)));
   if (publishExtras && !cx.unselected) return null;
-  return { publishArgc: use !== "none", publishExtras };
+  return { publishArgc: rest || use !== "none", publishExtras };
 }
 
-/** Expand dense literal spread arguments before applying the caller's arity check. */
-export function expandStaticSpreadArgs(args: readonly ts.Expression[], funcName: string): ts.Expression[] {
-  const out: ts.Expression[] = [];
-  for (const a of args) {
-    if (ts.isSpreadElement(a)) {
-      if (!ts.isArrayLiteralExpression(a.expression)) {
-        demoteToLegacy(
-          "call-resolution-unsupported",
-          `ir/from-ast: dynamic-length spread args not in slice 8a (${ts.SyntaxKind[a.expression.kind]} in ${funcName})`,
-        );
-      }
-      for (const e of a.expression.elements) {
-        if (ts.isSpreadElement(e) || ts.isOmittedExpression(e)) {
-          demoteToLegacy(
-            "call-resolution-unsupported",
-            `ir/from-ast: nested spread / sparse element inside spread arg not in slice 8a (${funcName})`,
-          );
-        }
-        out.push(e);
-      }
-      continue;
-    }
-    out.push(a);
-  }
-  return out;
+/** The arguments a direct call passes, dense literal spreads expanded, before the caller's arity check. */
+export function expandStaticSpreadArgs(args: readonly ts.Expression[], funcName: string): readonly ts.Expression[] {
+  return (
+    countedArguments(args) ??
+    demoteToLegacy(
+      "call-resolution-unsupported",
+      `ir/from-ast: a direct call has a spread argument of a length only run time knows (${funcName})`,
+    )
+  );
 }
 
 /** Publish only after every supplied expression has run. Nested calls share the same invocation state. */

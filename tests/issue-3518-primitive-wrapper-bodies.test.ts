@@ -36,7 +36,6 @@ import {
 } from "../src/backend/wasmgc/resources/native-primitive-wrapper-layouts.js";
 import {
   PRIMITIVE_WRAPPER_KINDS as kinds,
-  PRIMITIVE_WRAPPER_DATA_FIELD,
   type PrimitiveWrapperKind,
 } from "../src/runtime/wasmgc/values/primitive-wrapper-layouts.js";
 import {
@@ -45,6 +44,10 @@ import {
   type PrimitiveWrapperBodyBindings,
 } from "../src/runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { buildOrdinaryObjectCreateDefinition } from "../src/runtime/wasmgc/values/ordinary-object-storage-definitions.js";
+import { OBJECT_FIELD, OBJECT_FIELD_COUNT } from "../src/runtime/wasmgc/values/object-layouts.js";
+
+/** The wrapper's payload follows the ordinary object's fields. */
+const WRAPPER_DATA_FIELD = OBJECT_FIELD.nextSeq + 1;
 
 afterEach(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
@@ -93,6 +96,7 @@ function runtime(offset: boolean) {
         objectTypeIdx: objects.object.typeIndex,
         propMapTypeIdx: objects.propMap.typeIndex,
         wrapperTypeIdx: pack.types[kind].typeIndex,
+        firstSlot: WRAPPER_DATA_FIELD,
         initialCapacity,
         ...(kind === "String" ? { anyStrTypeIdx: strings.layout.anyStrTypeIdx } : {}),
         ...(kind === "Symbol" ? { symbolTypeIdx: symbols.types.symbol.typeIndex } : {}),
@@ -157,7 +161,12 @@ function runtime(offset: boolean) {
   tx.fillFunction(
     prototype,
     buildOrdinaryObjectCreateDefinition(
-      { objectTypeIdx: objects.object.typeIndex, propMapTypeIdx: objects.propMap.typeIndex, initialCapacity },
+      {
+        objectTypeIdx: objects.object.typeIndex,
+        propMapTypeIdx: objects.propMap.typeIndex,
+        initialCapacity,
+        fieldCount: OBJECT_FIELD_COUNT,
+      },
       "null",
     ),
   );
@@ -396,8 +405,8 @@ for (const offset of [false, true])
       changed.functions[index]!.body = [
         ...asWrapper,
         ...structuredClone(asWrapper),
-        { op: "struct.get", typeIdx, fieldIdx: PRIMITIVE_WRAPPER_DATA_FIELD },
-        { op: "struct.set", typeIdx, fieldIdx: PRIMITIVE_WRAPPER_DATA_FIELD },
+        { op: "struct.get", typeIdx, fieldIdx: WRAPPER_DATA_FIELD },
+        { op: "struct.set", typeIdx, fieldIdx: WRAPPER_DATA_FIELD },
         ...changed.functions[index]!.body,
       ];
       const bytes = emitBinary(changed);
@@ -443,6 +452,7 @@ function binding(kind: PrimitiveWrapperKind): PrimitiveWrapperBodyBindings {
     objectTypeIdx: 0,
     propMapTypeIdx: 1,
     wrapperTypeIdx: 2,
+    firstSlot: WRAPPER_DATA_FIELD,
     initialCapacity: 8,
     ...(kind === "String" ? { anyStrTypeIdx: 3 } : {}),
     ...(kind === "Symbol" ? { symbolTypeIdx: 4 } : {}),
@@ -508,6 +518,7 @@ describe("strict pure construction bindings", () => {
           objectTypeIdx: 0,
           propMapTypeIdx: 1,
           wrapperTypeIdx: 2,
+          firstSlot: WRAPPER_DATA_FIELD,
           initialCapacity: 8,
         });
       if (variant === "getter") Object.defineProperty(bad, "anyStrTypeIdx", { get: getter });

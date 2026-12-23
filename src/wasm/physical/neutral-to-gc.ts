@@ -133,6 +133,8 @@ function instruction(instr: Exclude<LoweredInstr, SequenceScan>, written: Writte
       return { op: "ref.func", funcIdx: instr.function };
     case "function.call":
       return { op: "call_ref", typeIdx: instr.type };
+    case "function.tail_call":
+      return { op: "return_call_ref", typeIdx: instr.type };
     default:
       return instr;
   }

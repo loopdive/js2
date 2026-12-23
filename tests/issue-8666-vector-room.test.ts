@@ -7,6 +7,7 @@ import binaryen from "binaryen";
 import { describe, expect, it } from "vitest";
 import { checkerOracleOf } from "../src/checker/oracle.js";
 import { canonicalCountedPushPlanForLiteral } from "../src/ir/arrays/array-element-lowering.js";
+import { leastFixpointOfQuestions } from "../src/ir/analysis/least-fixpoint.js";
 import { sourceNumberVectors } from "../src/ir/dynamic/source-number-vectors.js";
 import { isHoistedVar } from "../src/ir/functions/function-hoisting.js";
 import { preparedOtherWrites } from "../src/ir/modules/module-binding-script-var.js";
@@ -137,6 +138,7 @@ function roomIn(source: string): number | undefined {
   const { roomOf } = sourceNumberVectors({
     sourceFiles: [file],
     oracle: checkerOracleOf(checker),
+    solved: leastFixpointOfQuestions(),
     carries: () => false,
     otherWrites: (variable) => preparedOtherWrites(checker, variable),
     isHoisted: (declaration) => isHoistedVar(declaration, checker),
@@ -227,8 +229,6 @@ const MAY_NOT_COMPLETE: readonly string[] = [
   "using x = z;",
   "switch (n) { case 1: }",
   "try { throw 1; } finally { }",
-  "yield 1;",
-  "await 1;",
   "undeclared;",
   "ambient;",
   "ELSEWHERE;",
@@ -237,9 +237,9 @@ const MAY_NOT_COMPLETE: readonly string[] = [
 ];
 
 describe("#8666 room", () => {
-  const roomIfRun = (code: string) =>
+  const roomIfRun = (code: string, functionKind = "function") =>
     roomIn(`interface I {} type T = I; const N = 5; let M = N + 1, K = M; declare const ambient: number;
-      async function* run(n: number, o: any, z: any, big: bigint, sym: symbol, c: any[]) {
+      ${functionKind} run(n: number, o: any, z: any, big: bigint, sym: symbol, c: any[]) {
         while (n) { const b = []; b.push(n); ${code} }
       }
       const CALLS = run(); const LATER = 1; var ANY_TIME = 1;`);
@@ -247,6 +247,10 @@ describe("#8666 room", () => {
 
   it.each(Object.entries(COUNTED))("is for the pushes of %s", (code, pushes) => {
     expect(roomBehind(code)).toBe(pushes);
+  });
+
+  it.each(["async function", "function*", "async function*"])("is none in an %s, which keeps no vector", (kind) => {
+    expect(roomIfRun("const a = []; a.push(1);", kind)).toBeUndefined();
   });
 
   it.each(COMPLETE_NORMALLY)("counts on behind %s", (code) => {
