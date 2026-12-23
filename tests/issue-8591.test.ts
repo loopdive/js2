@@ -10,6 +10,7 @@ import {
   runnerOptions,
   runPrepared,
 } from "./helpers/prepared-node-agreement.js";
+import { prints } from "./helpers/prepared-print-agreement.js";
 import { preparedScriptRefusal, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -188,5 +189,23 @@ it(
       "an iterable that reads the head name",
     );
   },
+  SLOW,
+);
+
+it(
+  "keeps an async function's resources over its awaits and disposes them however it ends",
+  async () =>
+    prints(
+      `${RESOURCE}var f = async function (k) {
+  using a = res("a" + k); log.push("in" + k); var v = await k;
+  { using b = res("b" + k); if (v === 1) return "r"; await 0; if (v === 2) throw "t"; }
+  log.push("end" + k); return a !== null;
+};
+var loops = async () => { for (using p of [res("p"), res("q")]) await 0; for (using h = res("h"), i = null;;) { await 1; break; } };
+for (let i = 0; i < 3; i++) f(i).then(function (v) { log.push("ok " + v); }, function (e) { log.push("err " + e); });
+var all = Promise.resolve(); for (var j = 0; j < 20; j++) all = all.then(function () {});
+all.then(function () { print(log.join()); log = []; return loops(); }).then(function () { print(log.join()); });`,
+      ["in0,in1,in2,b1true,a1true,b0true,end0,a0true,ok r,b2true,a2true,ok true,err t", "ptrue,qtrue,htrue"],
+    ),
   SLOW,
 );
