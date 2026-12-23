@@ -202,7 +202,7 @@ export function requireCallable(
   whole: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const callable = b.holds(instr, value, ["function"]);
+  const callable = b.callable(instr, value);
   const invalid: Arm = (r) => typeErrorAnswer(b, instr, message, r);
   return [...callable.instrs, b.branch(callable.cond, whole, invalid, result, CARRIER)];
 }
