@@ -1,0 +1,47 @@
+---
+id: 8690
+title: "IR path: Array.from and Array.of define their elements on a proxy by its trap"
+status: in-progress
+sprint: current
+created: 2026-12-23
+updated: 2026-12-23
+priority: medium
+horizon: s
+feasibility: easy
+reasoning_effort: medium
+task_type: implementation
+area: ir
+goal: ir-full-coverage
+parent: 7354
+assignee: ttraenkler/session-j
+depends_on: [8541, 8602]
+related: [8083, 8166, 8415]
+---
+
+# IR path: elements defined on a proxy
+
+## Problem
+
+`Array.from.call(C, items)` and `Array.of.call(C, …)` stop at run time on the Prepared path where `C` answers a proxy
+("Array.from or Array.of constructing a Proxy"). The elements are CreateDataPropertyOrThrow on the constructed object,
+which for a proxy is its `defineProperty` trap; the two methods only knew the realm's define of an ordinary object, so
+issue 8083 made a proxy an abort. `built-ins/Array/fromAsync/this-constructor-operations` needs it: `Array.fromAsync`
+constructs and defines by the same functions.
+
+## Implementation Plan
+
+- **One operation.** `createDataPropertyOrThrow` in `src/ir/program/dynamic-object-statics.ts`: the realm's
+  `define-data` for an object that is no proxy, else the proxy's [[DefineOwnProperty]] with a descriptor object of the
+  four fields, whose `false` answer is the TypeError.
+- **What it reuses.** The proxy arm of `Object.defineProperty` (`proxyStatic`) already runs the internal method and
+  turns `false` into the TypeError. It becomes `defineOnProxy`, used by both.
+- **What goes away.** The abort and its kind split in `created` (`dynamic-array-from.ts`), and `defineAt`.
+
+**Not here:** the species of an Array or TypedArray that is a proxy (issue 8460).
+
+### Acceptance criteria
+
+- The programs of `tests/issue-8690-ir-define-on-proxies.test.ts` print what node prints, the order of trap calls included.
+- A program that holds no proxy compiles to the same bytes.
+- No test262 file of `built-ins/Array/{from,of}` is lost.
+- Quality: one place defines a data property on an object that may be a proxy; no abort for a proxy in `Array.from`.
