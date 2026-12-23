@@ -36,9 +36,9 @@ import { resolveLayout, type ModuleLayout } from "./resolve-layout.js";
 import { encodeTypeDef, encodeValType, groupLocals } from "./type-encoding.js";
 import { readEnv } from "../env.js";
 
-export type { CodeRelocation, CodeRelocationType } from "./index-resolution.js";
+export type { CodeRelocation } from "./index-resolution.js";
 export { encodeInstr } from "./instr-encoding.js";
-export { encodeFieldDef, encodeStorageType, encodeValType, type LocalGroup } from "./type-encoding.js";
+export { encodeValType } from "./type-encoding.js";
 
 /** A source map entry: maps a wasm byte offset to a source position */
 export interface SourceMapEntry {
@@ -92,7 +92,7 @@ export function emitRelocatableBinary(mod: WasmModule): RelocatableEmitResult {
 /**
  * Emit a Wasm binary and collect source map entries.
  *
- * Arms the #2043 always-on index validation (see `EmitValidationCtx` above)
+ * Arms the #2043 always-on index validation (see `index-validation.ts`)
  * for the duration of this emit and disarms it in a finally, so direct
  * `encodeInstr` callers run unchecked.
  * JS2WASM_SKIP_INDEX_VALIDATION=1 is an escape hatch only.
@@ -149,214 +149,197 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
   return { binary: enc.finish(), sourceMapEntries, codeSectionIndex };
 }
 
-/** Type section */
 function emitTypeSection(mod: WasmModule, enc: WasmEncoder): void {
-  if (mod.types.length > 0) {
-    // Compute rec-group boundaries: any type with a forward reference (typeIdx > self)
-    // must share a rec group with the referenced types so that WasmGC validation
-    // accepts the cross-type reference. Without this, a class struct registered
-    // before its dependent (vec/array) field types — e.g. `class C { rows: string[][] }`
-    // where the `__arr_ref_1`/`__vec_ref_1` types are appended after the class
-    // placeholder — fails with "Type index N is out of bounds" because each
-    // singleton type can only reference earlier types or itself. (#1293)
-    const forcedGroups = mod.canonicalRuntimeRecGroup
-      ? [[mod.canonicalRuntimeRecGroup.start, mod.canonicalRuntimeRecGroup.end] as const]
-      : [];
-    const table = indexPhysicalTypes(mod.types);
-    const { groups } = planPhysicalTypeSection(table, forcedGroups);
-    enc.section(SECTION.type, (s) => {
-      s.u32(groups.length);
-      for (const { start, end, recursive } of groups) {
-        if (recursive) {
-          s.byte(TYPE.rec);
-          s.u32(end - start + 1);
-        }
-        for (let i = start; i <= end; i++) {
-          if (valCtx) valCtx.where = `type definition #${i}`;
-          encodeTypeDef(table.entries[i]!.definition, s);
-        }
+  if (mod.types.length === 0) return;
+  // Compute rec-group boundaries: any type with a forward reference (typeIdx > self)
+  // must share a rec group with the referenced types so that WasmGC validation
+  // accepts the cross-type reference. Without this, a class struct registered
+  // before its dependent (vec/array) field types — e.g. `class C { rows: string[][] }`
+  // where the `__arr_ref_1`/`__vec_ref_1` types are appended after the class
+  // placeholder — fails with "Type index N is out of bounds" because each
+  // singleton type can only reference earlier types or itself. (#1293)
+  const forcedGroups = mod.canonicalRuntimeRecGroup
+    ? [[mod.canonicalRuntimeRecGroup.start, mod.canonicalRuntimeRecGroup.end] as const]
+    : [];
+  const table = indexPhysicalTypes(mod.types);
+  const { groups } = planPhysicalTypeSection(table, forcedGroups);
+  enc.section(SECTION.type, (s) => {
+    s.u32(groups.length);
+    for (const { start, end, recursive } of groups) {
+      if (recursive) {
+        s.byte(TYPE.rec);
+        s.u32(end - start + 1);
       }
-    });
-  }
+      for (let i = start; i <= end; i++) {
+        if (valCtx) valCtx.where = `type definition #${i}`;
+        encodeTypeDef(table.entries[i]!.definition, s);
+      }
+    }
+  });
 }
 
-/** Import section */
 function emitImportSection(mod: WasmModule, enc: WasmEncoder): void {
-  if (mod.imports.length > 0) {
-    enc.section(SECTION.import, (s) => {
-      s.vector(mod.imports, (imp, e) => {
-        if (valCtx) valCtx.where = `import '${imp.module}.${imp.name}'`;
-        encodeImport(imp, e);
-      });
+  if (mod.imports.length === 0) return;
+  enc.section(SECTION.import, (s) => {
+    s.vector(mod.imports, (imp, e) => {
+      if (valCtx) valCtx.where = `import '${imp.module}.${imp.name}'`;
+      encodeImport(imp, e);
     });
-  }
+  });
 }
 
-/** Function section (type indices for each function) */
 function emitFunctionSection(mod: WasmModule, enc: WasmEncoder): void {
-  if (mod.functions.length > 0) {
-    enc.section(SECTION.function, (s) => {
-      s.vector(mod.functions, (f, e) => {
-        if (valCtx) {
-          valCtx.where = `function '${f.name || "?"}' signature`;
-          vSignature(f.typeIdx);
-        }
-        e.u32(f.typeIdx);
-      });
-    });
-  }
-}
-
-/** Table section */
-function emitTableSection(mod: WasmModule, enc: WasmEncoder): void {
-  if (mod.tables.length > 0) {
-    enc.section(SECTION.table, (s) => {
-      s.vector(mod.tables, (t, e) => {
-        e.byte(t.elementType === "funcref" ? TYPE.funcref : TYPE.externref);
-        if (t.max !== undefined) {
-          e.byte(0x01); // has max
-          e.u32(t.min);
-          e.u32(t.max);
-        } else {
-          e.byte(0x00);
-          e.u32(t.min);
-        }
-      });
-    });
-  }
-}
-
-/** Memory section */
-function emitMemorySection(mod: WasmModule, enc: WasmEncoder): void {
-  if (mod.memories && mod.memories.length > 0) {
-    enc.section(SECTION.memory, (s) => {
-      s.u32(mod.memories.length);
-      for (const mem of mod.memories) {
-        if (mem.max !== undefined) {
-          s.byte(0x01);
-          s.u32(mem.min);
-          s.u32(mem.max);
-        } else {
-          s.byte(0x00);
-          s.u32(mem.min);
-        }
-      }
-    });
-  }
-}
-
-/** Tag section (exception handling) — must come before Global section */
-function emitTagSection(mod: WasmModule, enc: WasmEncoder): void {
-  if (mod.tags.length > 0) {
-    enc.section(SECTION.tag, (s) => {
-      s.vector(mod.tags, (tag, e) => {
-        if (valCtx) {
-          valCtx.where = `tag '${tag.name}'`;
-          vSignature(tag.typeIdx);
-        }
-        e.byte(0x00); // attribute: exception (0)
-        e.u32(tag.typeIdx);
-      });
-    });
-  }
-}
-
-/** Global section */
-function emitGlobalSection(mod: WasmModule, enc: WasmEncoder): void {
-  if (mod.globals.length > 0) {
-    enc.section(SECTION.global, (s) => {
-      s.vector(mod.globals, (g, e) => {
-        if (valCtx) {
-          valCtx.where = `global '${g.name || "?"}' init`;
-          valCtx.maxLocals = -1; // const-expr context: no locals exist
-        }
-        encodeGlobal(g, e);
-      });
-    });
-  }
-}
-
-/** Export section */
-function emitExportSection(mod: WasmModule, enc: WasmEncoder): void {
-  if (mod.exports.length > 0) {
-    enc.section(SECTION.export, (s) => {
-      s.vector(mod.exports, (exp, e) => {
-        if (valCtx) valCtx.where = `export '${exp.name}'`;
-        encodeExport(exp, e);
-      });
-    });
-  }
-}
-
-/** Start section — auto-run function on instantiation (#907) */
-function emitStartSection(mod: WasmModule, enc: WasmEncoder): void {
-  if (mod.startFuncIdx !== undefined) {
-    enc.section(SECTION.start, (s) => {
-      const start = fIdx(mod.startFuncIdx!);
+  if (mod.functions.length === 0) return;
+  enc.section(SECTION.function, (s) => {
+    s.vector(mod.functions, (f, e) => {
       if (valCtx) {
-        valCtx.where = "start function";
-        vIdx("function", start, valCtx.numFuncs);
+        valCtx.where = `function '${f.name || "?"}' signature`;
+        vSignature(f.typeIdx);
       }
-      s.u32(start);
+      e.u32(f.typeIdx);
     });
-  }
+  });
 }
 
-/** Element section — active segments (tables) + declarative segments (ref.func) */
+function emitTableSection(mod: WasmModule, enc: WasmEncoder): void {
+  if (mod.tables.length === 0) return;
+  enc.section(SECTION.table, (s) => {
+    s.vector(mod.tables, (t, e) => {
+      e.byte(t.elementType === "funcref" ? TYPE.funcref : TYPE.externref);
+      if (t.max !== undefined) {
+        e.byte(0x01); // has max
+        e.u32(t.min);
+        e.u32(t.max);
+      } else {
+        e.byte(0x00);
+        e.u32(t.min);
+      }
+    });
+  });
+}
+
+function emitMemorySection(mod: WasmModule, enc: WasmEncoder): void {
+  if (!mod.memories?.length) return;
+  enc.section(SECTION.memory, (s) => {
+    s.u32(mod.memories.length);
+    for (const mem of mod.memories) {
+      if (mem.max !== undefined) {
+        s.byte(0x01);
+        s.u32(mem.min);
+        s.u32(mem.max);
+      } else {
+        s.byte(0x00);
+        s.u32(mem.min);
+      }
+    }
+  });
+}
+
+/** Exception tags. The section must precede the global section. */
+function emitTagSection(mod: WasmModule, enc: WasmEncoder): void {
+  if (mod.tags.length === 0) return;
+  enc.section(SECTION.tag, (s) => {
+    s.vector(mod.tags, (tag, e) => {
+      if (valCtx) {
+        valCtx.where = `tag '${tag.name}'`;
+        vSignature(tag.typeIdx);
+      }
+      e.byte(0x00); // attribute: exception (0)
+      e.u32(tag.typeIdx);
+    });
+  });
+}
+
+function emitGlobalSection(mod: WasmModule, enc: WasmEncoder): void {
+  if (mod.globals.length === 0) return;
+  enc.section(SECTION.global, (s) => {
+    s.vector(mod.globals, (g, e) => {
+      if (valCtx) {
+        valCtx.where = `global '${g.name || "?"}' init`;
+        valCtx.maxLocals = -1; // const-expr context: no locals exist
+      }
+      encodeGlobal(g, e);
+    });
+  });
+}
+
+function emitExportSection(mod: WasmModule, enc: WasmEncoder): void {
+  if (mod.exports.length === 0) return;
+  enc.section(SECTION.export, (s) => {
+    s.vector(mod.exports, (exp, e) => {
+      if (valCtx) valCtx.where = `export '${exp.name}'`;
+      encodeExport(exp, e);
+    });
+  });
+}
+
+/** The function that runs on instantiation (#907). */
+function emitStartSection(mod: WasmModule, enc: WasmEncoder): void {
+  if (mod.startFuncIdx === undefined) return;
+  enc.section(SECTION.start, (s) => {
+    const start = fIdx(mod.startFuncIdx!);
+    if (valCtx) {
+      valCtx.where = "start function";
+      vIdx("function", start, valCtx.numFuncs);
+    }
+    s.u32(start);
+  });
+}
+
+/** Active segments (tables) and declarative segments (`ref.func` targets). */
 function emitElementSection(mod: WasmModule, enc: WasmEncoder): void {
   const hasActiveElems = mod.elements.length > 0;
   const hasDeclaredRefs = mod.declaredFuncRefs.length > 0;
-  if (hasActiveElems || hasDeclaredRefs) {
-    enc.section(SECTION.element, (s) => {
-      const totalSegments = mod.elements.length + (hasDeclaredRefs ? 1 : 0);
-      s.u32(totalSegments);
-      // Active element segments (table initializers)
-      for (const elem of mod.elements) {
-        const explicitTable = elem.tableIdx !== 0;
-        s.byte(explicitTable ? 0x02 : 0x00); // active funcref segment, implicit or explicit table
-        if (explicitTable) {
-          if (valCtx) {
-            valCtx.where = "element-segment table";
-            vIdx("table", elem.tableIdx, valCtx.numTables);
-          }
-          s.u32(elem.tableIdx);
-        }
+  if (!hasActiveElems && !hasDeclaredRefs) return;
+  enc.section(SECTION.element, (s) => {
+    const totalSegments = mod.elements.length + (hasDeclaredRefs ? 1 : 0);
+    s.u32(totalSegments);
+    // Active element segments (table initializers)
+    for (const elem of mod.elements) {
+      const explicitTable = elem.tableIdx !== 0;
+      s.byte(explicitTable ? 0x02 : 0x00); // active funcref segment, implicit or explicit table
+      if (explicitTable) {
         if (valCtx) {
-          valCtx.where = "element-segment offset";
-          valCtx.maxLocals = -1; // const-expr context: no locals exist
+          valCtx.where = "element-segment table";
+          vIdx("table", elem.tableIdx, valCtx.numTables);
         }
-        for (const instr of elem.offset) encodeInstr(instr, s);
-        s.byte(OP.end);
-        if (explicitTable) s.byte(0x00); // elemkind = funcref
-        s.u32(elem.funcIndices.length);
-        if (valCtx) valCtx.where = "element-segment function list";
-        for (const h of elem.funcIndices) {
-          const resolved = fIdx(h);
-          if (valCtx) vIdx("function", resolved, valCtx.numFuncs);
-          s.u32(resolved);
-        }
+        s.u32(elem.tableIdx);
       }
-      // Declarative element segment for ref.func targets
-      if (hasDeclaredRefs) {
-        s.byte(0x03); // declarative, elemkind
-        s.byte(0x00); // elemkind = funcref
-        s.u32(mod.declaredFuncRefs.length);
-        if (valCtx) valCtx.where = "declared func ref";
-        // (#1916 S3) Emit in RESOLVED-index order. The declarative segment is
-        // order-independent, and its codegen-time determinism sort
-        // (class-bodies.ts) sorts by RAW handle value — but a stable func handle's
-        // raw magnitude (STABLE_FUNC_BASE + ordinal) differs from its final index,
-        // so once ref.func'd functions flip to the stable regime the raw sort no
-        // longer yields ascending FINAL indices. Resolving then sorting here keeps
-        // the segment byte-identical regardless of which refs are stable handles.
-        const resolvedDeclaredRefs = mod.declaredFuncRefs.map((h) => fIdx(h)).sort((a, b) => a - b);
-        for (const resolved of resolvedDeclaredRefs) {
-          if (valCtx) vIdx("function", resolved, valCtx.numFuncs);
-          s.u32(resolved);
-        }
+      if (valCtx) {
+        valCtx.where = "element-segment offset";
+        valCtx.maxLocals = -1; // const-expr context: no locals exist
       }
-    });
-  }
+      for (const instr of elem.offset) encodeInstr(instr, s);
+      s.byte(OP.end);
+      if (explicitTable) s.byte(0x00); // elemkind = funcref
+      s.u32(elem.funcIndices.length);
+      if (valCtx) valCtx.where = "element-segment function list";
+      for (const h of elem.funcIndices) {
+        const resolved = fIdx(h);
+        if (valCtx) vIdx("function", resolved, valCtx.numFuncs);
+        s.u32(resolved);
+      }
+    }
+    // Declarative element segment for ref.func targets
+    if (hasDeclaredRefs) {
+      s.byte(0x03); // declarative, elemkind
+      s.byte(0x00); // elemkind = funcref
+      s.u32(mod.declaredFuncRefs.length);
+      if (valCtx) valCtx.where = "declared func ref";
+      // (#1916 S3) Emit in RESOLVED-index order. The declarative segment is
+      // order-independent, and its codegen-time determinism sort
+      // (class-bodies.ts) sorts by RAW handle value — but a stable func handle's
+      // raw magnitude (STABLE_FUNC_BASE + ordinal) differs from its final index,
+      // so once ref.func'd functions flip to the stable regime the raw sort no
+      // longer yields ascending FINAL indices. Resolving then sorting here keeps
+      // the segment byte-identical regardless of which refs are stable handles.
+      const resolvedDeclaredRefs = mod.declaredFuncRefs.map((h) => fIdx(h)).sort((a, b) => a - b);
+      for (const resolved of resolvedDeclaredRefs) {
+        if (valCtx) vIdx("function", resolved, valCtx.numFuncs);
+        s.u32(resolved);
+      }
+    }
+  });
 }
 
 /**
@@ -369,142 +352,135 @@ function emitElementSection(mod: WasmModule, enc: WasmEncoder): void {
  * byte-identical output.
  */
 function emitDataCountSection(mod: WasmModule, enc: WasmEncoder): void {
-  if (mod.dataSegments?.some((seg) => seg.passive)) {
-    enc.section(SECTION.dataCount, (s) => {
-      s.u32(mod.dataSegments.length);
-    });
-  }
+  if (!mod.dataSegments?.some((seg) => seg.passive)) return;
+  enc.section(SECTION.dataCount, (s) => {
+    s.u32(mod.dataSegments.length);
+  });
 }
 
-/** Code section — track byte offsets for source map */
+/**
+ * (#4134) `JS2WASM_EMIT_DUMP=1` debugging aid for a local-index breach, written to stderr before encoding.
+ *
+ * A breach is a mismatch between a body and its frame, so it lists every defined function with its frame size
+ * (position, params + locals, name): the actionable question is which function has a frame the index WOULD fit.
+ * It also names body arrays that two functions share: bodies are assigned by reference from a FunctionContext, and
+ * a body still being appended to by another context can reference locals its own frame never declared.
+ */
+function dumpFunctionFrames(mod: WasmModule): void {
+  const bodyOwners = new Map<Instr[], number[]>();
+  for (const [position, f] of mod.functions.entries()) {
+    bodyOwners.set(f.body, [...(bodyOwners.get(f.body) ?? []), position]);
+  }
+  for (const [, positions] of bodyOwners) {
+    if (positions.length < 2) continue;
+    const named = positions.map((p) => `${p}:${mod.functions[p]!.name}`).join(", ");
+    process.stderr.write(`[js2:emit] SHARED BODY ARRAY across ${positions.length} functions: ${named}\n`);
+  }
+  const lines = mod.functions.map((f, position) => {
+    const params = resolveParamCount(f.typeIdx);
+    return `[js2:emit] ${position}\t${params >= 0 ? params + f.locals.length : "?"}\t${f.name}`;
+  });
+  process.stderr.write(`${lines.join("\n")}\n`);
+}
+
+/** Returns the position of the code section among the module's sections, which a relocatable emit reports. */
 function emitCodeSection(
   mod: WasmModule,
   enc: WasmEncoder,
   recordBodies: boolean,
   sourceMapEntries: SourceMapEntry[],
 ): number | undefined {
-  let codeSectionIndex: number | undefined;
-  if (mod.functions.length > 0) {
-    // Build code section body to determine code section payload offset
-    const codeSectionBody = new WasmEncoder();
-    // Collect per-function relative offset entries
-    const funcRelativeEntries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos }[] = [];
+  if (mod.functions.length === 0) return undefined;
+  // Build code section body to determine code section payload offset
+  const codeSectionBody = new WasmEncoder();
+  // Collect per-function relative offset entries
+  const funcRelativeEntries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos }[] = [];
 
-    codeSectionBody.u32(mod.functions.length); // vector count
-    // (#4133) How many defined functions share each name. A local-index breach
-    // is usually a body installed against another function's frame, and a
-    // duplicated name is the strongest single hint that that is what happened —
-    // so report it AT the failure instead of leaving the reader to guess from
-    // the "#2043 late-import shift" boilerplate, which is a different cause.
-    const definedNameCounts = new Map<string, number>();
-    for (const f of mod.functions) definedNameCounts.set(f.name, (definedNameCounts.get(f.name) ?? 0) + 1);
+  codeSectionBody.u32(mod.functions.length); // vector count
+  // (#4133) How many defined functions share each name. A local-index breach
+  // is usually a body installed against another function's frame, and a
+  // duplicated name is the strongest single hint that that is what happened —
+  // so report it AT the failure instead of leaving the reader to guess from
+  // the "#2043 late-import shift" boilerplate, which is a different cause.
+  const definedNameCounts = new Map<string, number>();
+  for (const f of mod.functions) definedNameCounts.set(f.name, (definedNameCounts.get(f.name) ?? 0) + 1);
 
-    // (#4134) `JS2WASM_EMIT_DUMP=1` writes one line per defined function
-    // (position, name, param+local frame size) to stderr before encoding. A
-    // local-index breach is a mismatch between a body and its frame, so the
-    // actionable question is "which function has a frame that index WOULD fit"
-    // — answerable only against the whole table. Inert unless set.
-    // (#4134) Do two defined functions SHARE one body array? Bodies are assigned
-    // by reference from a FunctionContext, and a shared array is a documented
-    // hazard in this codebase ("`body: []` in FunctionContext (NOT
-    // `body: func.body`) — shared references break savedBody/swap"). A body that
-    // is still being appended to by another context is one way a function ends
-    // up referencing locals its own frame never declared.
-    if (typeof process !== "undefined" && readEnv("JS2WASM_EMIT_DUMP")) {
-      const bodyOwners = new Map<Instr[], number[]>();
-      for (const [position, f] of mod.functions.entries()) {
-        bodyOwners.set(f.body, [...(bodyOwners.get(f.body) ?? []), position]);
-      }
-      for (const [, positions] of bodyOwners) {
-        if (positions.length < 2) continue;
-        const named = positions.map((p) => `${p}:${mod.functions[p]!.name}`).join(", ");
-        process.stderr.write(`[js2:emit] SHARED BODY ARRAY across ${positions.length} functions: ${named}\n`);
-      }
+  if (typeof process !== "undefined" && readEnv("JS2WASM_EMIT_DUMP")) dumpFunctionFrames(mod);
+
+  for (const [functionPosition, f] of mod.functions.entries()) {
+    if (valCtx) {
+      // (#4030/#4133) Include the position and frame size. A bare name is not
+      // enough to act on: the name can be synthesized or shared by several
+      // declarations, and the whole point of a local-index breach is that the
+      // body does not match the frame it was installed against.
+      const sharing = definedNameCounts.get(f.name) ?? 1;
+      valCtx.where =
+        `function '${f.name || "?"}' (position ${functionPosition}, ` +
+        `${f.locals.length} declared local${f.locals.length === 1 ? "" : "s"}` +
+        (sharing > 1 ? `, NAME SHARED BY ${sharing} DEFINED FUNCTIONS` : "") +
+        `)`;
+      const params = resolveParamCount(f.typeIdx);
+      valCtx.maxLocals = params >= 0 ? params + f.locals.length : -1;
     }
-    if (typeof process !== "undefined" && readEnv("JS2WASM_EMIT_DUMP")) {
-      const lines = mod.functions.map((f, position) => {
-        const params = resolveParamCount(f.typeIdx);
-        return `[js2:emit] ${position}\t${params >= 0 ? params + f.locals.length : "?"}\t${f.name}`;
-      });
-      process.stderr.write(`${lines.join("\n")}\n`);
-    }
-
-    for (const [functionPosition, f] of mod.functions.entries()) {
-      if (valCtx) {
-        // (#4030/#4133) Include the position and frame size. A bare name is not
-        // enough to act on: the name can be synthesized or shared by several
-        // declarations, and the whole point of a local-index breach is that the
-        // body does not match the frame it was installed against.
-        const sharing = definedNameCounts.get(f.name) ?? 1;
-        valCtx.where =
-          `function '${f.name || "?"}' (position ${functionPosition}, ` +
-          `${f.locals.length} declared local${f.locals.length === 1 ? "" : "s"}` +
-          (sharing > 1 ? `, NAME SHARED BY ${sharing} DEFINED FUNCTIONS` : "") +
-          `)`;
-        const params = resolveParamCount(f.typeIdx);
-        valCtx.maxLocals = params >= 0 ? params + f.locals.length : -1;
-      }
-      const bodyStartInSection = codeSectionBody.length;
-      if (recordBodies) {
-        encodeRecordedFunction(f, codeSectionBody, bodyStartInSection, funcRelativeEntries);
-      } else {
-        setInstrArrayEmitCache(makeInstrArrayEmitCache(f.body));
-        try {
-          encodeFunction(f, codeSectionBody);
-        } finally {
-          // A body can be shared by multiple functions. Never carry bytes or
-          // their completed validation into the next function's local frame.
-          setInstrArrayEmitCache(null);
-        }
+    const bodyStartInSection = codeSectionBody.length;
+    if (recordBodies) {
+      encodeRecordedFunction(f, codeSectionBody, bodyStartInSection, funcRelativeEntries);
+    } else {
+      setInstrArrayEmitCache(makeInstrArrayEmitCache(f.body));
+      try {
+        encodeFunction(f, codeSectionBody);
+      } finally {
+        // A body can be shared by multiple functions. Never carry bytes or
+        // their completed validation into the next function's local frame.
+        setInstrArrayEmitCache(null);
       }
     }
+  }
 
-    const codeSectionData = codeSectionBody.finish();
+  const codeSectionData = codeSectionBody.finish();
 
-    // Write the code section: id byte + length + data
-    // The absolute offset of the code section payload within the final binary:
-    // current enc.length + 1 (section id byte) + sizeof(u32(codeSectionData.length))
-    codeSectionIndex = enc.sectionCount;
-    enc.byte(SECTION.code);
-    enc.u32(codeSectionData.length);
-    const codeSectionPayloadStart = enc.length;
-    enc.bytes(codeSectionData);
+  // Write the code section: id byte + length + data
+  // The absolute offset of the code section payload within the final binary:
+  // current enc.length + 1 (section id byte) + sizeof(u32(codeSectionData.length))
+  const codeSectionIndex = enc.sectionCount;
+  enc.byte(SECTION.code);
+  enc.u32(codeSectionData.length);
+  const codeSectionPayloadStart = enc.length;
+  enc.bytes(codeSectionData);
 
-    // Convert relative entries to absolute wasm byte offsets
-    for (const entry of funcRelativeEntries) {
-      sourceMapEntries.push({
-        wasmOffset: codeSectionPayloadStart + entry.instrOffset,
-        sourcePos: entry.sourcePos,
-      });
-    }
+  // Convert relative entries to absolute wasm byte offsets
+  for (const entry of funcRelativeEntries) {
+    sourceMapEntries.push({
+      wasmOffset: codeSectionPayloadStart + entry.instrOffset,
+      sourcePos: entry.sourcePos,
+    });
   }
   return codeSectionIndex;
 }
 
-/** Data section (active and, since #4540, passive segments for linear memory) */
+/** Active and, since #4540, passive segments for linear memory. */
 function emitDataSection(mod: WasmModule, enc: WasmEncoder): void {
-  if (mod.dataSegments && mod.dataSegments.length > 0) {
-    enc.section(SECTION.data, (s) => {
-      s.u32(mod.dataSegments.length);
-      for (const seg of mod.dataSegments) {
-        if (seg.passive) {
-          // Passive: no memory index, no offset expression. The module copies
-          // it into a destination it owns via `memory.init`.
-          s.byte(0x01);
-        } else {
-          // Active data segment for memory 0
-          s.byte(0x00); // active, memory index 0
-          // Offset expression: i32.const <offset>; end
-          s.byte(OP.i32_const);
-          s.i32(seg.offset);
-          s.byte(OP.end);
-        }
-        // Data bytes
-        s.u32(seg.bytes.length);
-        s.bytes(seg.bytes);
+  if (!mod.dataSegments?.length) return;
+  enc.section(SECTION.data, (s) => {
+    s.u32(mod.dataSegments.length);
+    for (const seg of mod.dataSegments) {
+      if (seg.passive) {
+        // Passive: no memory index, no offset expression. The module copies
+        // it into a destination it owns via `memory.init`.
+        s.byte(0x01);
+      } else {
+        // Active data segment for memory 0
+        s.byte(0x00); // active, memory index 0
+        // Offset expression: i32.const <offset>; end
+        s.byte(OP.i32_const);
+        s.i32(seg.offset);
+        s.byte(OP.end);
       }
-    });
-  }
+      // Data bytes
+      s.u32(seg.bytes.length);
+      s.bytes(seg.bytes);
+    }
+  });
 }
 
 /**
@@ -515,37 +491,35 @@ function emitDataSection(mod: WasmModule, enc: WasmEncoder): void {
  * resolution and stays correct after the handle flip.
  */
 function emitNameSection(mod: WasmModule, enc: WasmEncoder): void {
-  {
-    const nameEntries: { index: number; name: string }[] = [];
-    // Import functions
-    let funcIdx = 0;
-    for (const imp of mod.imports) {
-      if (imp.desc.kind === "func") {
-        nameEntries.push({ index: funcIdx, name: imp.name.replace(/_import$/, "") });
-        funcIdx++;
-      }
-    }
-    // Local functions
-    for (const f of mod.functions) {
-      if (f.name) nameEntries.push({ index: funcIdx, name: withoutSymbolIds(f.name) });
+  const nameEntries: { index: number; name: string }[] = [];
+  // Import functions
+  let funcIdx = 0;
+  for (const imp of mod.imports) {
+    if (imp.desc.kind === "func") {
+      nameEntries.push({ index: funcIdx, name: imp.name.replace(/_import$/, "") });
       funcIdx++;
     }
-    if (nameEntries.length > 0) {
-      enc.section(SECTION.custom, (s) => {
-        s.name("name");
-        // Subsection 1: function names
-        const sub = new WasmEncoder();
-        sub.u32(nameEntries.length);
-        for (const entry of nameEntries) {
-          sub.u32(entry.index);
-          sub.name(entry.name);
-        }
-        const subData = sub.finish();
-        s.byte(1); // subsection id = 1 (function names)
-        s.u32(subData.length);
-        s.bytes(subData);
-      });
-    }
+  }
+  // Local functions
+  for (const f of mod.functions) {
+    if (f.name) nameEntries.push({ index: funcIdx, name: withoutSymbolIds(f.name) });
+    funcIdx++;
+  }
+  if (nameEntries.length > 0) {
+    enc.section(SECTION.custom, (s) => {
+      s.name("name");
+      // Subsection 1: function names
+      const sub = new WasmEncoder();
+      sub.u32(nameEntries.length);
+      for (const entry of nameEntries) {
+        sub.u32(entry.index);
+        sub.name(entry.name);
+      }
+      const subData = sub.finish();
+      s.byte(1); // subsection id = 1 (function names)
+      s.u32(subData.length);
+      s.bytes(subData);
+    });
   }
 }
 

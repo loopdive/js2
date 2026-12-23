@@ -10,8 +10,8 @@ import {
   type BodyRecordingContext,
 } from "./index-resolution.js";
 import { valCtx, vHeapType, vIdx, vSignature, vStructField } from "./index-validation.js";
-import { writeOpcode } from "./opcode-tables.js";
-import { GC, OP, RELOC, SIMD, TYPE } from "./opcodes.js";
+import { writeOpcode, type BareOp } from "./opcode-tables.js";
+import { GC, OP, RELOC, SIMD } from "./opcodes.js";
 import { encodeValType } from "./type-encoding.js";
 
 /**
@@ -36,6 +36,7 @@ export function setInstrArrayEmitCache(cache: InstrArrayEmitCache | null): void 
   instrArrayEmitCache = cache;
 }
 
+/** Record immediately before the real opcode, then use the ordinary serializer. */
 function encodeInstrWithSourceMap(instr: Instr, enc: WasmEncoder, recording: BodyRecordingContext): void {
   if (instr.sourcePos) recording.entries.push({ instrOffset: enc.length, sourcePos: instr.sourcePos });
   encodeInstr(instr, enc);
@@ -164,30 +165,6 @@ export function encodeInstrArray(instrs: Instr[], enc: WasmEncoder): void {
   }
 }
 
-/** `call`, `return_call`, `ref.func`: an opcode and a function index. */
-function encodeFunctionOperand(opcode: number, funcIdx: number, enc: WasmEncoder): void {
-  const target = fIdx(funcIdx);
-  if (valCtx) vIdx("function", target, valCtx.numFuncs);
-  enc.byte(opcode);
-  indexImmediate(enc, RELOC.R_WASM_FUNCTION_INDEX_LEB, target);
-}
-
-/** `local.get`, `local.set`, `local.tee`: an opcode and a local index. */
-function encodeLocalOperand(opcode: number, instr: { op: string; index: number }, enc: WasmEncoder): void {
-  // (#4134) name the opcode: a local breach needs the SITE, not just the frame.
-  if (valCtx && valCtx.maxLocals >= 0) vIdx(`local (${instr.op})`, instr.index, valCtx.maxLocals);
-  enc.byte(opcode);
-  enc.u32(instr.index);
-}
-
-/** `global.get`, `global.set`: an opcode and a global index. */
-function encodeGlobalOperand(opcode: number, index: number, enc: WasmEncoder): void {
-  const g = gIdx(index);
-  if (valCtx) vIdx("global", g, valCtx.numGlobals);
-  enc.byte(opcode);
-  indexImmediate(enc, RELOC.R_WASM_GLOBAL_INDEX_LEB, g);
-}
-
 /** Encode one instruction: its opcode, then its immediates. */
 export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
   switch (instr.op) {
@@ -217,26 +194,20 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       break;
     }
     case "br":
-      enc.byte(OP.br);
-      enc.u32(instr.depth);
-      break;
     case "br_if":
-      enc.byte(OP.br_if);
-      enc.u32(instr.depth);
-      break;
     case "rethrow":
-      enc.byte(OP.rethrow);
+      writeOpcode(enc, instr.op);
       enc.u32(instr.depth);
       break;
     case "call":
-      encodeFunctionOperand(OP.call, instr.funcIdx, enc);
-      break;
     case "return_call":
-      encodeFunctionOperand(OP.return_call, instr.funcIdx, enc);
+    case "ref.func": {
+      const target = fIdx(instr.funcIdx);
+      if (valCtx) vIdx("function", target, valCtx.numFuncs);
+      writeOpcode(enc, instr.op);
+      indexImmediate(enc, RELOC.R_WASM_FUNCTION_INDEX_LEB, target);
       break;
-    case "ref.func":
-      encodeFunctionOperand(OP.ref_func, instr.funcIdx, enc);
-      break;
+    }
     case "call_indirect":
       if (valCtx) {
         vSignature(instr.typeIdx);
@@ -247,20 +218,21 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       enc.u32(instr.tableIdx);
       break;
     case "local.get":
-      encodeLocalOperand(OP.local_get, instr, enc);
-      break;
     case "local.set":
-      encodeLocalOperand(OP.local_set, instr, enc);
-      break;
     case "local.tee":
-      encodeLocalOperand(OP.local_tee, instr, enc);
+      // (#4134) name the opcode: a local breach needs the SITE, not just the frame.
+      if (valCtx && valCtx.maxLocals >= 0) vIdx(`local (${instr.op})`, instr.index, valCtx.maxLocals);
+      writeOpcode(enc, instr.op);
+      enc.u32(instr.index);
       break;
     case "global.get":
-      encodeGlobalOperand(OP.global_get, instr.index, enc);
+    case "global.set": {
+      const g = gIdx(instr.index);
+      if (valCtx) vIdx("global", g, valCtx.numGlobals);
+      writeOpcode(enc, instr.op);
+      indexImmediate(enc, RELOC.R_WASM_GLOBAL_INDEX_LEB, g);
       break;
-    case "global.set":
-      encodeGlobalOperand(OP.global_set, instr.index, enc);
-      break;
+    }
     case "i32.const":
       enc.byte(OP.i32_const);
       enc.i32(instr.value);
@@ -302,16 +274,9 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       break;
     case "struct.get":
-      if (valCtx) vStructField(instr.typeIdx, instr.fieldIdx, "struct.get");
-      enc.byte(GC.prefix);
-      enc.byte(GC.struct_get);
-      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
-      enc.u32(instr.fieldIdx);
-      break;
     case "struct.set":
-      if (valCtx) vStructField(instr.typeIdx, instr.fieldIdx, "struct.set");
-      enc.byte(GC.prefix);
-      enc.byte(GC.struct_set);
+      if (valCtx) vStructField(instr.typeIdx, instr.fieldIdx, instr.op);
+      writeOpcode(enc, instr.op);
       indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       enc.u32(instr.fieldIdx);
       break;
@@ -459,7 +424,8 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       enc.u32(instr.defaultDepth);
       break;
     default:
-      // Everything left is an opcode without immediates; an op missing from the tables fails to compile here.
-      writeOpcode(enc, instr.op);
+      // What is left carries no immediates. `satisfies` rejects an instruction with operands that has no arm above,
+      // and `writeOpcode` rejects an op that is not in the table, so a new `Instr` variant cannot be skipped.
+      writeOpcode(enc, instr.op satisfies BareOp);
   }
 }

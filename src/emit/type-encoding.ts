@@ -25,12 +25,9 @@ export function encodeTypeDef(t: TypeDef, enc: WasmEncoder): void {
         } else {
           enc.u32(0); // 0 supertypes (root of hierarchy, non-final)
         }
-        enc.byte(TYPE.struct);
-        enc.vector(t.fields, (f, e) => encodeFieldDef(f, e));
-      } else {
-        enc.byte(TYPE.struct);
-        enc.vector(t.fields, (f, e) => encodeFieldDef(f, e));
       }
+      enc.byte(TYPE.struct);
+      enc.vector(t.fields, (f, e) => encodeFieldDef(f, e));
       break;
     case "array":
       enc.byte(TYPE.array);
@@ -52,22 +49,18 @@ export function encodeTypeDef(t: TypeDef, enc: WasmEncoder): void {
         enc.byte(TYPE.sub);
         enc.u32(0); // 0 supertypes
       }
-      // else: final with no super → just encode inner type
-      if (t.superType !== null || !t.final) {
-        encodeTypeDef(t.type, enc);
-      } else {
-        encodeTypeDef(t.type, enc);
-      }
+      // A final type without a supertype is its inner type alone.
+      encodeTypeDef(t.type, enc);
       break;
   }
 }
 
-export function encodeFieldDef(f: FieldDef, enc: WasmEncoder): void {
+function encodeFieldDef(f: FieldDef, enc: WasmEncoder): void {
   encodeStorageType(f.type, enc);
   enc.byte(f.mutable ? TYPE.mut_field : TYPE.const_field);
 }
 
-export function encodeStorageType(t: ValType, enc: WasmEncoder): void {
+function encodeStorageType(t: ValType, enc: WasmEncoder): void {
   // Packed storage types (i8, i16) are only valid in struct fields and array elements
   if (t.kind === "i8") {
     enc.byte(TYPE.i8);
@@ -141,7 +134,7 @@ export function encodeValType(t: ValType, enc: WasmEncoder): void {
   }
 }
 
-export interface LocalGroup {
+interface LocalGroup {
   count: number;
   type: ValType;
 }

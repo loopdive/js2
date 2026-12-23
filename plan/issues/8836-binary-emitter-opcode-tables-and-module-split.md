@@ -53,13 +53,14 @@ Target structure, all in `src/emit/`:
 - The moved code is moved verbatim. State that several modules read (`valCtx`, `layout`, `relocationSink`,
   `bodyRecording`) is exported as a live binding from the module that owns it and written only through that
   module's setter, so no reader changes.
-- `opcode-tables.ts` holds two typed tables (`SINGLE_BYTE_OPCODE`, `MULTI_BYTE_OPCODE`) and `writeOpcode`. An
-  instruction without immediates has no arm: it reaches the `default` of `encodeInstr`, whose call only compiles
-  when the op is in a table, so the exhaustiveness check of the old `never` default is kept. Arms that share their
-  immediates share one arm with several labels.
-- The five hottest instructions (`local.get/set/tee`, `call`, `global.get`) keep a constant opcode and share their
-  body through three small helpers; a table lookup there measured 5 to 10 % slower.
-- `emitBinaryWithSourceMapUnguarded` calls one function per section; each section body is unchanged.
+- `opcode-tables.ts` holds one typed table (`OPCODE`: a byte, or a fixed byte sequence) and `writeOpcode`. An
+  instruction without immediates has no arm: it reaches the `default` of `encodeInstr`. That call compiles only for
+  ops whose `Instr` variant has no field besides `op` and `sourcePos` (`BareOp`) and that the table lists, so a new
+  `Instr` variant can neither be skipped nor lose its immediates. This replaces the old `never` default.
+- Arms that write the same immediates share one arm with several labels and take the opcode from the table.
+- `emitBinaryWithSourceMapUnguarded` calls one function per section; each section body is unchanged apart from an
+  early return instead of a wrapping `if`. The `JS2WASM_EMIT_DUMP` debugging output moves to `dumpFunctionFrames`.
+- `encodeTypeDef` loses two pairs of identical branches.
 - Remove the dead parameter of `encodeExport`.
 - `binary.ts` keeps re-exporting what callers import from it (`encodeInstr`, `encodeValType`, …): 208 test files
   import this module.
@@ -77,23 +78,50 @@ Acceptance:
 
 | | main bbe647139 | this change |
 |---|---:|---:|
-| `binary.ts` | 2,331 lines | 707 lines |
-| the six modules together | 2,331 | 1,871 |
-| `src/emit` | 4,776 | 4,316 |
-| `encodeInstr` | 1,132 lines, 248 arms | 316 lines, 92 labels |
-| `emitBinaryWithSourceMapUnguarded` | 374 lines | 25 lines; largest section function 103 |
+| `binary.ts` | 2,331 lines | 681 lines |
+| the six modules together | 2,331 | 1,819 |
+| `src/emit` | 4,776 | 4,264 |
+| `encodeInstr` | 1,132 lines, 248 arms | 263 lines, 30 arms with 80 labels, 239 table rows |
+| `emitBinaryWithSourceMapUnguarded` | 374 lines | 25 lines; largest section function 73 |
 
-Checks (2026-12-23, against main bbe647139):
+Counted with `wc -l` and `awk '/^export function encodeInstr\(/,/^}/'` on 2026-12-23.
+
+Checks (2026-12-23, against main bbe647139, Node 22.23):
 
 - `scripts/prepared-byte-identity.mts`: 805 of 805 programs equal (761 compile, 43 refuse, 1 throws, as on main).
 - Ordinary pipeline (`hybrid-identity.mts`, the #8177 comparison tool): 813 of 813 lines equal.
 - One instruction per kind, encoded on main and on this branch with the same operands: all 248 kinds equal, and
   the same error text for an unknown op and for a `try_table` clause without a tag.
-- Encoding 200,000 instructions of a typical mix (40 runs after warm-up, three rounds, Node 22): main 14.5 ms
-  best, 16.1 to 18.9 ms median; this branch 14.4 ms best, 16.1 to 17.5 ms median.
+- Speed of the real emit phase: compiling `node_modules/acorn/dist/acorn.mjs` (2,726,681 bytes of Wasm) five times
+  per process and reading the `emit-binary` phase of `JS2WASM_COMPILE_PROFILE`, two processes each, alternating:
+  main 220.0 and 222.1 ms best (232.1 and 238.1 median), this branch 203.5 and 204.9 ms best (221.5 and 222.3
+  median).
+- Micro-benchmark, 200,000 calls of `encodeInstr` per kind with validation unarmed, old and new file in one
+  process: `local.get`, `local.set`, `i32.add`, `struct.get` 0.65 to 0.85 of main, `i32.const` 1.02, a mix of the
+  five most common kinds 1.02, `call` alone 1.36. The `call` figure does not come from the table (a constant
+  opcode gives the same) and does not show in the real emit phase above; its cause is not found.
+- Tests: the 106 test files that use the emitter directly ran on the first version of this change; the 33 with a
+  failing case were re-run on main and on the final tree: 221 cases, no difference (50 fail on both under Node 22).
+  The 20 emitter test files re-run on the final tree fail only the 6 cases of
+  `tests/issue-3525-emitted-physical-plan-observation.test.ts` that fail on main too.
 - Typecheck, lint, format and the source gates pass without a grant.
 
-Tests: `tests/emit-encodeinstr-failloud.test.ts` covers the unknown-op error and the value-type encoder;
-`tests/issue-3525-recursive-source-map-offsets.test.ts`, `tests/issue-1916-symbolic-func-refs.test.ts` and
-`tests/issue-4420-emitted-binary-validation.test.ts` cover source-map offsets, handle resolution and the emitter
-compiled by itself.
+## Adversarial review
+
+Fresh-context review of the first version (2026-12-23). It confirmed byte, relocation and error-text identity with
+its own harness (53,130 cases over all 248 ops, 30 operand variants, four emit modes), an acyclic import graph and
+correct state handling. Findings and what was done:
+
+- The `default` arm would have accepted a new instruction with operands as soon as it had a table row: fixed with
+  `BareOp`; removing an arm now fails the typecheck (tried with `i32.const`).
+- "No slowdown" did not reproduce in its harness: re-measured on the real emit phase and per kind, figures above.
+  Its harness called through the module namespace object, which penalises the re-exported function.
+- Wrong figures in this file (lines and labels of `encodeInstr`, "250 arms"): re-measured.
+- Sibling arms that still differed by a constant (`struct.get`/`struct.set`, `br`/`br_if`/`rethrow`, the helpers
+  for `call`, `local.*`, `global.*`): all share one arm and the table now.
+- Unused import, needless re-exports and exports, narrating one-line comments, a stale comment, two dropped
+  comments, wrapping `if` blocks, the bare block in `emitNameSection`, the duplicated dump condition, identical
+  branches in `encodeTypeDef`, two tables that could overlap: fixed.
+- Not done: moving `BodyRecordingContext` out of `index-resolution.ts`. `relocationsFor` there decides from the
+  recording scope whether an index immediate is relocatable, and `instr-encoding.ts` imports that module, so the
+  scope cannot live in `instr-encoding.ts` without an import cycle.

@@ -11,8 +11,24 @@ function simd(code: number): number[] {
   return bytes;
 }
 
-/** Instructions whose opcode is one byte. Their immediates, if any, are written by `encodeInstr`. */
-export const SINGLE_BYTE_OPCODE = {
+/**
+ * The opcode of every instruction that `encodeInstr` does not spell out: one byte, or a fixed byte sequence (a prefix
+ * plus a sub-opcode, or an opcode plus constant operand bytes). Immediates that vary are written by `encodeInstr`.
+ */
+const OPCODE = {
+  br: OP.br,
+  br_if: OP.br_if,
+  rethrow: OP.rethrow,
+  call: OP.call,
+  return_call: OP.return_call,
+  "ref.func": OP.ref_func,
+  "local.get": OP.local_get,
+  "local.set": OP.local_set,
+  "local.tee": OP.local_tee,
+  "global.get": OP.global_get,
+  "global.set": OP.global_set,
+  "struct.get": [GC.prefix, GC.struct_get],
+  "struct.set": [GC.prefix, GC.struct_set],
   unreachable: OP.unreachable,
   nop: OP.nop,
   block: OP.block,
@@ -124,10 +140,7 @@ export const SINGLE_BYTE_OPCODE = {
   "f32.demote_f64": OP.f32_demote_f64,
   "f64.promote_f32": OP.f64_promote_f32,
   end: OP.end,
-} as const satisfies Partial<Record<Instr["op"], number>>;
 
-/** Instructions encoded as a fixed byte sequence: a prefix plus a sub-opcode, or an opcode plus constant operand bytes. */
-export const MULTI_BYTE_OPCODE = {
   "i32.trunc_sat_f64_s": [OP.misc_prefix, OP.i32_trunc_sat_f64_s],
   "i32.trunc_sat_f64_u": [OP.misc_prefix, OP.i32_trunc_sat_f64_u],
   "i64.trunc_sat_f64_s": [OP.misc_prefix, OP.i64_trunc_sat_f64_s],
@@ -236,18 +249,20 @@ export const MULTI_BYTE_OPCODE = {
   "v128.load64_splat": simd(SIMD.v128_load64_splat),
   "v128.load32_zero": simd(SIMD.v128_load32_zero),
   "v128.load64_zero": simd(SIMD.v128_load64_zero),
-} as const satisfies Partial<Record<Instr["op"], readonly number[]>>;
+} as const satisfies Partial<Record<Instr["op"], number | readonly number[]>>;
 
-type TabledOp = keyof typeof SINGLE_BYTE_OPCODE | keyof typeof MULTI_BYTE_OPCODE;
+export type TabledOp = keyof typeof OPCODE;
 
-const OPCODE = new Map<string, number | readonly number[]>([
-  ...Object.entries(SINGLE_BYTE_OPCODE),
-  ...Object.entries(MULTI_BYTE_OPCODE),
-]);
+/** The ops whose instruction carries nothing but the op: only these may be encoded from the table alone. */
+export type BareOp = {
+  [K in Instr["op"]]: Exclude<keyof Extract<Instr, { op: K }>, "op" | "sourcePos"> extends never ? K : never;
+}[Instr["op"]];
 
-/** Write the opcode of `op` from whichever table lists it. */
+const OPCODE_BY_OP = new Map<string, number | readonly number[]>(Object.entries(OPCODE));
+
+/** Write the opcode of `op`. An op the table does not list is a codegen bug (#1939: fail loud, never skip). */
 export function writeOpcode(enc: WasmEncoder, op: TabledOp): void {
-  const code = OPCODE.get(op);
+  const code = OPCODE_BY_OP.get(op);
   if (typeof code === "number") enc.byte(code);
   else if (code) for (const byte of code) enc.byte(byte);
   else throw new Error(`encodeInstr: unknown op "${op ?? "<no op>"}"`);
