@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { DATE_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { COLLECTION_SLOT } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { firstSlot } from "./native-slot-carriers.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
@@ -128,6 +129,7 @@ export interface NativeBuiltinFunctionDependencies {
   /** (#8038) Where the realm holds generator objects: their carrier. */
   readonly generator?: TypeReservation;
   /** (#8167) Where the program defines derived classes: the bag that links a constructor to its heritage. */
+  readonly sourceBag?: TypeReservation;
   readonly derivedConstructor?: TypeReservation;
   /** (#8114) Where the realm holds iterator objects: their carrier. */
   readonly iterator?: TypeReservation;
@@ -251,6 +253,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "collection",
           "buffer",
           "generator",
+          "sourceBag",
           "derivedConstructor",
           "iterator",
           "promise",
@@ -320,6 +323,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   for (const [name, carrier] of [
     ["buffer", d.buffer],
     ["generator", d.generator],
+    ["source function bag", d.sourceBag],
     ["derived constructor bag", d.derivedConstructor],
     ["iterator", d.iterator],
     ["promise", d.promise],
@@ -335,6 +339,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     d.collection !== undefined ||
     d.buffer !== undefined ||
     d.generator !== undefined ||
+    d.sourceBag !== undefined ||
     d.derivedConstructor !== undefined ||
     d.iterator !== undefined ||
     d.promise !== undefined;
@@ -391,6 +396,16 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
   ]),
 ];
 /**
+ * The well-known symbol a partially materialized prototype is known to lack: only after a storage miss may its
+ * conversion (§23.2.3: no own @@toPrimitive) or (#8376) its tag (§21.4.4, §22.2.6: no own @@toStringTag) continue on the
+ * live prototype chain.
+ */
+const ABSENT_SYMBOLS: ReadonlyMap<string, number> = new Map([
+  [TYPED_ARRAY_PROTOTYPE_ID, symbolIds.toPrimitive],
+  [DATE_PROTOTYPE_ID, symbolIds.toStringTag],
+  [REGEXP_PROTOTYPE_ID, symbolIds.toStringTag],
+]);
+/**
  * The known initial shape of a held object the realm materializes partially (`partialObjectShapes`): the initial string
  * keys it does not store, and (#8138) whether it is `whole` (its row lists every own key and it stores each). (#8045) An
  * enumerated global object's prototype is known too; its storage misses only the keys it lists.
@@ -439,6 +454,7 @@ export function reserveNativeBuiltinFunctionResources(
   if (d.regexp) tx.assertTypeReservation(d.regexp);
   if (d.buffer) tx.assertTypeReservation(d.buffer);
   if (d.generator) tx.assertTypeReservation(d.generator);
+  if (d.sourceBag) tx.assertTypeReservation(d.sourceBag);
   if (d.derivedConstructor) tx.assertTypeReservation(d.derivedConstructor);
   if (d.iterator) tx.assertTypeReservation(d.iterator);
   if (d.promise) tx.assertTypeReservation(d.promise);
@@ -750,14 +766,13 @@ function operands(
     })),
     partialObjectShapes: requirementObjects.flatMap((row, index) => {
       const shape = partialShape(row);
+      const absentSymbolId = ABSENT_SYMBOLS.get(row.id);
       if (!shape) return [];
       return [
         {
           singleton: tx.physicalIndex(pack.objects[index]!.global),
           hiddenKeys: shape.hidden.map((name) => literal(name)),
-          // §23.2.3 has no own @@toPrimitive. Only after a storage miss can
-          // conversion continue on the live prototype chain.
-          ...(row.id === TYPED_ARRAY_PROTOTYPE_ID ? { absentSymbolId: symbolIds.toPrimitive } : {}),
+          ...(absentSymbolId === undefined ? {} : { absentSymbolId }),
           ...(shape.whole ? { whole: true as const } : {}),
         },
       ];

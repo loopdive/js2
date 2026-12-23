@@ -101,13 +101,33 @@ compile and start in a fresh process, in turn. The machine was shared; its load 
 | the same, bytes | 1,750,086 | 1,710,294 |
 | the same, the built-in caller | 758,344 bytes, the largest function | under 40,000 bytes |
 
-- An ordinary test262 file gets no cheaper: 0.1 to 0.6 s more in each of the three pairs, within the spread of the runs.
-  #8523 brings the gain for these files.
+- This one test262 file took 0.1 to 0.6 s more in each of the three pairs. That does not hold on average: 0.04 s per file over
+  750 files (below). #8523 brings the gain for these files.
 - The largest shared function is `%Reflect.construct%` with 247,398 bytes: it writes out `new` for every constructor (#8553).
 - Loops through a value (median of 21, 100,000 calls): `Array.isArray` 31.5 to 26.0 ms, `Math.max` 17.9 to 16.8 ms,
   `slice.call` 42.8 to 37.0 ms, `indexOf.call` 151.8 to 123.3 ms. A source function: fastest run 3.30 to 3.33 ms before,
   3.27 to 3.36 ms after, in four rounds.
 - Byte-identical: typed code for `standalone` and for the JS host, untyped code for the JS host and in the ordinary
   pipeline, a Prepared program without a built-in as a value.
-- Not shown: the start memory of the program with 128 built-ins. V8 ran out of memory on both versions, because that
-  program has a top level of 420 KB of its own.
+- V8 ran out of memory on both versions of the program with 128 built-ins, because its own top level has 420 KB. So a second
+  program reads each of the 128 built-ins in a small function and calls one through a value (measured 20:40 to 20:47Z):
+
+| 128 built-ins, each read in its own function | main | #8455 |
+|---|---|---|
+| start, 3 runs | stopped at 3 GB of memory each time | 0.26 to 0.60 s |
+| start, peak memory | over 3 GB | 197 MB |
+| compile CPU, peak memory (1 run) | 78.9 s, 2,109 MB | 64.1 s, 1,702 MB |
+| bytes | 2,092,781 | 2,043,717 |
+| largest function | the caller, 766,983 bytes | `%Reflect.construct%`, 247,736 bytes |
+
+test262 on the Prepared path, target `standalone`, run by another session on 2026-12-22, base 059edb3e54 against 53207c2de5,
+one run per side: 750 files from Array, String, Object, TypedArray, Date, Proxy, Function, Promise, Reflect and JSON, a list
+fixed before the run.
+
+| | main | #8455 |
+|---|---|---|
+| pass | 575 | 575, the same files |
+| CPU of the whole run | 3,777 s | 3,807 s (0.04 s per file, noise with one run per side) |
+| bytes of the 708 programs that compile | 100 % | 100.3 % |
+
+Of the 175 files that fail on both sides, three name another function in the trap: the shared function stops now.

@@ -19,6 +19,8 @@ function fields(value: object, required: readonly string[], optional: readonly s
     actual.some((key) => typeof key !== "string" || (!required.includes(key) && !optional.includes(key)))
   )
     invalid(`typed input has missing or foreign fields (expected ${required.join(",")})`);
+  if (actual.some((key) => !("value" in Object.getOwnPropertyDescriptor(value, key)!)))
+    invalid("typed input has an accessor field");
 }
 
 function dense(value: readonly unknown[]): void {
@@ -71,51 +73,48 @@ function assertGlobalStorage(input: TypedIrProgramInput): void {
   }
 }
 
-/** Admission is structural; population and allocation semantics are checked later. */
-export function ownTypedIrProgramInput(input: TypedIrProgramInput): {
-  readonly input: TypedIrProgramInput;
-  readonly allocations: AllocSiteRegistry;
-} {
-  // Inspect descriptors before reading any caller-supplied field. No getters run.
-  const captured = copyIrPreparationData(input);
+/**
+ * Admits `input` and returns the registry over its allocation sites. Admission is structural; population and allocation
+ * semantics are checked later. `input` is not copied: no pass of the preparation writes to it (#8726).
+ */
+export function admitTypedIrProgramInput(input: TypedIrProgramInput): AllocSiteRegistry {
   fields(
-    captured,
+    input,
     ["inventory", "ir", "derivedUnits", "startup", "callables", "globals", "allocations"],
     ["runtimeSupport", "sourceMap"],
   );
-  fields(captured.inventory, ["sources", "classes", "allUnits", "terminalUnits"]);
+  fields(input.inventory, ["sources", "classes", "allUnits", "terminalUnits"]);
   for (const values of [
-    captured.inventory.sources,
-    captured.inventory.classes,
-    captured.inventory.allUnits,
-    captured.inventory.terminalUnits,
-    captured.derivedUnits,
-    captured.startup,
-    captured.callables,
-    captured.globals,
+    input.inventory.sources,
+    input.inventory.classes,
+    input.inventory.allUnits,
+    input.inventory.terminalUnits,
+    input.derivedUnits,
+    input.startup,
+    input.callables,
+    input.globals,
   ])
     dense(values);
-  fields(captured.ir, ["functions"], ["declaredSignatures", "declaredGlobals"]);
-  dense(captured.ir.functions);
-  for (const fn of captured.ir.functions) {
+  fields(input.ir, ["functions"], ["declaredSignatures", "declaredGlobals"]);
+  dense(input.ir.functions);
+  for (const fn of input.ir.functions) {
     if (!fn || typeof fn !== "object" || Object.hasOwn(fn, "asyncRuntime"))
       invalid("typed input cannot carry prepared runtime attachments");
   }
-  for (const global of captured.globals) {
+  for (const global of input.globals) {
     fields(global, ["binding", "identity"]);
     fields(global.binding, ["globalRef", "tdzGlobalRef", "type"]);
     fields(global.identity, ["sourceId", "storageOwnerUnitId"]);
     if (typeof global.identity.sourceId !== "string" || typeof global.identity.storageOwnerUnitId !== "string")
       invalid("typed global lacks source/storage ownership");
   }
-  assertGlobalStorage(captured);
-  if (Object.hasOwn(captured, "runtimeSupport")) {
-    if (captured.runtimeSupport === undefined) invalid("typed input must omit absent runtime support");
-    assertIrRuntimeSupport(captured, captured.runtimeSupport);
+  assertGlobalStorage(input);
+  if (Object.hasOwn(input, "runtimeSupport")) {
+    if (input.runtimeSupport === undefined) invalid("typed input must omit absent runtime support");
+    assertIrRuntimeSupport(input, input.runtimeSupport);
   }
-  assertPreparedSourceMap(captured);
-  // `captured` is already this function's own joint copy, so IR, sites and metadata values stay shared.
-  return { input: captured, allocations: AllocSiteRegistry.fromOwnedSnapshot(captured.allocations) };
+  assertPreparedSourceMap(input);
+  return AllocSiteRegistry.overSnapshot(input.allocations);
 }
 
 export function ownTypedIrProgramOptions(options: TypedIrProgramOptions): TypedIrProgramOptions {

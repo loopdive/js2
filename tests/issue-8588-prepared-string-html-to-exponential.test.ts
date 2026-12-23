@@ -9,7 +9,7 @@ import { analyzeMultiSource } from "../src/checker/index.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { declaresMemberOf } from "../src/ir/dynamic/source-dynamic-contracts.js";
 import { programObjects } from "../src/ir/objects/source-plain-objects.js";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
@@ -63,18 +63,6 @@ var d = { big: function () { return "B"; } };
 var out = o.sub(1) + o.link + o.toExponential(2) + d.big() + ("big" in d) + ("anchor" in String.prototype);`,
     ],
   ])("%s", (_label, body) => agrees(body), SLOW);
-
-  it(
-    "toExponential of a finite number without fractionDigits is the named run-time abort",
-    async () => {
-      await abortsAtRunTime(
-        "var out = (1.5).toExponential();",
-        { ...runnerOptions(), deferTopLevelInit: true },
-        "Number.prototype.toExponential without fractionDigits",
-      );
-    },
-    SLOW,
-  );
 
   it("holds the String or Number wrapper for these names only where the read may reach a primitive's method", () => {
     const wrappers = (source: string) => {

@@ -6,9 +6,8 @@
 // before and after), its implicit `constructor(...args) { super(...args); }` included, and completes as §10.2.2 says.
 // The derived constructor's [[Prototype]] is its heritage, so its statics, `constructor` lookups and
 // Object.getPrototypeOf agree with node; a function's chain walk for a function and an inherited `@@hasInstance` end
-// at named run-time aborts. A heritage `super(…)` makes no object of (`Function`), a `super` property, a spread `super`
-// argument and a program that reads `new.target` stay refused at select. Each compile takes seconds, so the sub-checks
-// are batched.
+// at named run-time aborts. A heritage `super(…)` makes no object of (`Function`), a `super` property and a program that
+// reads `new.target` stay refused at select. Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -174,11 +173,6 @@ it.each([
     "a closure over a derived constructor's this",
     "class B {}\nclass C extends B { constructor() { super(); (() => this)(); } }\nnew C();",
     "a closure over a derived constructor's `this`",
-  ],
-  [
-    "a spread argument of super",
-    "class B {}\nclass C extends B { constructor() { super(...[1]); } }\nnew C();",
-    "a spread argument in `super(…)`",
   ],
 ])(
   "refuses %s at select",
