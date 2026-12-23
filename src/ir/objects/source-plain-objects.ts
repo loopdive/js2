@@ -28,7 +28,7 @@ import {
 import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { computedReadKey } from "../realm/realm-member-writes.js";
-import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
+import { isGlobalFunctionValueSite, readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import {
   holdsRegExpExec,
   namesUnheldSymbol,
@@ -65,6 +65,7 @@ import {
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
 import {
+  GLOBAL_FUNCTION_IDS,
   OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
   isStringHtmlMethod,
@@ -276,6 +277,20 @@ const makesArray = (node: ts.Node): boolean =>
   (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
   copiesDataProperties(node);
 
+// `receiver` is the unchanged global `Object`: a member read off it is a static of the constructor.
+const isObjectConstructor = (receiver: ts.Expression, globals: RealmGlobals): boolean =>
+  ts.isIdentifier(receiver) && receiver.text === "Object" && globals.isPristineGlobal(receiver);
+// (#7557) The `toString` and the `call` of the object tag the front end folds (`objectTagCallReceiver`) name no
+// member the program reads: the fold answers the tag.
+const isFoldedTagName = (node: ts.Node, globals: RealmGlobals): boolean => {
+  const access = node.parent;
+  if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
+  const site = ts.isCallExpression(access.parent) ? access.parent : access.parent.parent;
+  if (!ts.isCallExpression(site) || (site.expression !== access && site.expression !== access.parent)) return false;
+  const receiver = objectTagCallReceiver(site);
+  return receiver !== undefined && globals.isPristineGlobal(receiver);
+};
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -352,19 +367,6 @@ export function programObjects(
     if (folded && ctor?.family === "object" && member !== "prototype") foldsObjectStatic = true;
     return folded ? undefined : { ctor, object, member };
   };
-  // `receiver` is the unchanged global `Object`: a member read off it is a static of the constructor.
-  const isObjectConstructor = (receiver: ts.Expression): boolean =>
-    ts.isIdentifier(receiver) && receiver.text === "Object" && globals.isPristineGlobal(receiver);
-  // (#7557) The `toString` and the `call` of the object tag the front end folds (`objectTagCallReceiver`) name no
-  // member the program reads: the fold answers the tag.
-  const isFoldedTagName = (node: ts.Node): boolean => {
-    const access = node.parent;
-    if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
-    const site = ts.isCallExpression(access.parent) ? access.parent : access.parent.parent;
-    if (!ts.isCallExpression(site) || (site.expression !== access && site.expression !== access.parent)) return false;
-    const receiver = objectTagCallReceiver(site);
-    return receiver !== undefined && globals.isPristineGlobal(receiver);
-  };
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
@@ -377,6 +379,14 @@ export function programObjects(
       ts.isPropertyAccessExpression(node) &&
       NATIVE_STRING_METHOD_NAMES.has(node.name.text) &&
       !namesOwnKey(node.name, declaresMember);
+    // A live global function value needs the function carrier even when no constructor is named.
+    if (
+      ts.isIdentifier(node) &&
+      isGlobalFunctionValueSite(node) &&
+      !isNonReferenceName(node) &&
+      globals.isPristineGlobal(node)
+    )
+      realmFamilies.add("function");
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
@@ -483,11 +493,11 @@ export function programObjects(
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, declaresMember);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
-        ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
+        ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression, globals);
     }
     if (
       (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
-      !isFoldedTagName(node) &&
+      !isFoldedTagName(node, globals) &&
       !namesOwnKey(node, declaresMember)
     ) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
@@ -502,6 +512,9 @@ export function programObjects(
   };
   sourceFiles.forEach(visit);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
+  // The same value may be reached through an alias of the global object.
+  if (globalObject && [...GLOBAL_FUNCTION_IDS.keys()].some((name) => memberNames.has(name)))
+    realmFamilies.add("function");
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
   if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
