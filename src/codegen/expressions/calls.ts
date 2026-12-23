@@ -571,6 +571,7 @@ import { BUILTIN_CLASS_NAMES } from "./builtin-class-names.js";
 import { objectOwnPredicateCallKeepsFold } from "../object-proto-has-own-property.js";
 import { maybeEmitLayoutHint } from "../fnctor-layout-emit.js"; // (#3927) per-type layouts
 import { matchClosureInfoBySignature, tsSignatureHasRest } from "./closure-sig-match.js"; // (#4394) exact-first closure pick
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 export { BUILTIN_CLASS_NAMES };
 
 /**
@@ -5459,7 +5460,7 @@ export function compileFromCharCodeFamily(
           buf.push({ op: "i32.trunc_sat_f64_s" });
         } else if (argType && argType.kind !== "i32") {
           const u16Tmp = allocLocal(fctx, `__fcc_u16_${fctx.locals.length}`, { kind: "f64" });
-          buf.push(...toUint16Body(u16Tmp));
+          buf.push(...neutralToGc(toUint16Body(u16Tmp)));
         }
       } else {
         if (argType && argType.kind === "i32") buf.push({ op: "f64.convert_i32_s" });

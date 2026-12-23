@@ -5,7 +5,8 @@
  * reads only its bindings. Both take the argument as `externref` in param 0; the bindings' `flatString` turns it
  * into a flat native string (ToString first, for a non-string argument).
  */
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildApplyDecimalExp, type DecimalPowerResources } from "./decimal-scale-bodies.js";
 import { buildDecimalMantissa } from "./string-number-bodies.js";
 import { nativeStringBoundsInstrs } from "./string-layouts.js";
@@ -27,12 +28,12 @@ export interface ParseNumberBindings {
   readonly nativeStrTypeIdx: number;
   readonly nativeStrDataTypeIdx: number;
   /** Instructions that read param 0 (scratch `anyref` in `argLocal`) and leave a flat native string. */
-  readonly flatString: (argLocal: number) => readonly Instr[];
+  readonly flatString: (argLocal: number) => readonly NeutralInstr[];
 }
 
 export interface ParseNumberDefinition {
   readonly locals: LocalDef[];
-  readonly body: Instr[];
+  readonly body: NeutralInstr[];
 }
 
 // parseFloat locals (after param 0 = s:externref):
@@ -67,26 +68,26 @@ export function buildParseFloatDefinition(
   const i32: ValType = { kind: "i32" };
   const f64: ValType = { kind: "f64" };
 
-  const getC: Instr[] = [
+  const getC: NeutralInstr[] = [
     { op: "local.get", index: PF_DATA },
     { op: "local.get", index: PF_I },
-    { op: "array.get_u", typeIdx: strDataTypeIdx },
+    { op: "sequence.get_unsigned", type: strDataTypeIdx },
     { op: "local.set", index: PF_C },
   ];
 
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     // flat = flatten(s); data = flat.data; len = flat.len; i = 0
     ...bindings.flatString(PF_ANY),
     { op: "local.set", index: PF_FLAT },
     { op: "local.get", index: PF_FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
+    { op: "record.get", type: strTypeIdx, field: 2 },
     { op: "local.set", index: PF_DATA },
     { op: "local.get", index: PF_FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: strTypeIdx, field: 0 },
     { op: "local.set", index: PF_LEN },
     // i = off (flat strings may carry a nonzero off)
     { op: "local.get", index: PF_FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: strTypeIdx, field: 1 },
     { op: "local.set", index: PF_I },
     // len = off + len  (so PF_I..PF_LEN spans the logical string)
     { op: "local.get", index: PF_LEN },
@@ -226,14 +227,14 @@ export function buildParseIntDefinition(bindings: ParseNumberBindings): ParseNum
   const L_DIG = 11;
   const L_ANY = 12;
 
-  const getC: Instr[] = [
+  const getC: NeutralInstr[] = [
     { op: "local.get", index: L_DATA },
     { op: "local.get", index: L_I },
-    { op: "array.get_u", typeIdx: strDataTypeIdx },
+    { op: "sequence.get_unsigned", type: strDataTypeIdx },
     { op: "local.set", index: L_C },
   ];
 
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     ...bindings.flatString(L_ANY),
     { op: "local.set", index: L_FLAT },
     ...nativeStringBoundsInstrs(strTypeIdx, L_FLAT, L_DATA, L_I, L_LEN),
@@ -320,21 +321,21 @@ export function buildParseIntDefinition(bindings: ParseNumberBindings): ParseNum
       then: [
         { op: "local.get", index: L_DATA },
         { op: "local.get", index: L_I },
-        { op: "array.get_u", typeIdx: strDataTypeIdx },
+        { op: "sequence.get_unsigned", type: strDataTypeIdx },
         { op: "i32.const", value: C_ZERO },
         { op: "i32.eq" },
         { op: "local.get", index: L_DATA },
         { op: "local.get", index: L_I },
         { op: "i32.const", value: 1 },
         { op: "i32.add" },
-        { op: "array.get_u", typeIdx: strDataTypeIdx },
+        { op: "sequence.get_unsigned", type: strDataTypeIdx },
         { op: "i32.const", value: C_LC_X },
         { op: "i32.eq" },
         { op: "local.get", index: L_DATA },
         { op: "local.get", index: L_I },
         { op: "i32.const", value: 1 },
         { op: "i32.add" },
-        { op: "array.get_u", typeIdx: strDataTypeIdx },
+        { op: "sequence.get_unsigned", type: strDataTypeIdx },
         { op: "i32.const", value: C_UC_X },
         { op: "i32.eq" },
         { op: "i32.or" }, // [i+1]=='x'||'X'

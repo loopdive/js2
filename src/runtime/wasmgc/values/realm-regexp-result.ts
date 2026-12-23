@@ -5,7 +5,8 @@
  * participate, with `index`, `input` and `groups`. A substring is a view over the flat subject's code units (its
  * length, offset and data). A named result has a fresh null-prototype groups object, and an unnamed one has undefined.
  */
-import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   counterLoopInstrs,
   i32Const as int,
@@ -20,9 +21,9 @@ import type { RegExpBuiltinExecOperands, RegExpBuiltinMatch } from "./regexp-tes
 
 export interface RegExpResultOperands extends Omit<RegExpBuiltinExecOperands, "search"> {
   /** The ToString'd subject as a carrier value: the result's `input`. */
-  readonly input: readonly Instr[];
-  readonly undefinedValue: readonly Instr[];
-  readonly key: (text: string) => readonly Instr[];
+  readonly input: readonly NeutralInstr[];
+  readonly undefinedValue: readonly NeutralInstr[];
+  readonly key: (text: string) => readonly NeutralInstr[];
   readonly boxNumber: FuncHandle;
   /** The realm's ArrayCreate `(f64) -> array`, its array define and its index key `(i32) -> key`. */
   readonly createArray: FuncHandle;
@@ -41,23 +42,23 @@ export function regExpExecResult(
   d: RegExpResultOperands,
   { matched, captures }: RegExpBuiltinMatch,
   local: (name: string, type: ValType) => number,
-): Instr[] {
+): NeutralInstr[] {
   const [array, group, start] = [local("result", EXTERNREF), local("group", I32), local("start", I32)];
-  const slot = (offset: number): Instr[] => [
+  const slot = (offset: number): NeutralInstr[] => [
     get(captures),
     get(group),
     int(2),
     { op: "i32.mul" },
     ...(offset ? [int(offset), { op: "i32.add" } as const] : []),
-    { op: "array.get", typeIdx: d.words },
+    { op: "sequence.get", type: d.words },
   ];
-  const subjectField = (fieldIdx: number): Instr[] => [
+  const subjectField = (fieldIdx: number): NeutralInstr[] => [
     get(d.subject),
-    { op: "struct.get", typeIdx: d.flatString, fieldIdx },
+    { op: "record.get", type: d.flatString, field: fieldIdx },
   ];
-  const define = (key: readonly Instr[], value: readonly Instr[]): Instr[] =>
+  const define = (key: readonly NeutralInstr[], value: readonly NeutralInstr[]): NeutralInstr[] =>
     createArrayDataProperty(d.defineArray, [get(array)], structuredClone(key), structuredClone(value));
-  const capture: Instr[] = [
+  const capture: NeutralInstr[] = [
     ...slot(0),
     tee(start),
     int(0),
@@ -74,13 +75,13 @@ export function regExpExecResult(
         get(start),
         { op: "i32.add" },
         ...subjectField(2),
-        { op: "struct.new", typeIdx: d.flatString },
-        { op: "extern.convert_any" },
+        { op: "record.new", type: d.flatString },
+        { op: "value.from_object" },
       ],
     },
   ];
   const names = namedRegExpCaptures(d, group, capture, local);
-  const groups = (): Instr[] => [get(d.regexp), { op: "struct.get", typeIdx: d.carrier, fieldIdx: RE_FIELD_NGROUPS }];
+  const groups = (): NeutralInstr[] => [get(d.regexp), { op: "record.get", type: d.carrier, field: RE_FIELD_NGROUPS }];
   return [
     get(matched),
     {
@@ -101,7 +102,7 @@ export function regExpExecResult(
         ...define(d.key("index"), [
           get(captures),
           int(0),
-          { op: "array.get", typeIdx: d.words },
+          { op: "sequence.get", type: d.words },
           { op: "f64.convert_i32_s" },
           { op: "call", funcIdx: d.boxNumber },
         ]),
@@ -109,7 +110,7 @@ export function regExpExecResult(
         ...define(d.key("groups"), names),
         get(array),
       ],
-      else: [{ op: "ref.null.extern" }],
+      else: [{ op: "value.null" }],
     },
   ];
 }

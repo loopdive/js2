@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import {
   literalString as litStr,
   readObjectType,
@@ -35,59 +36,59 @@ export function createAnyToStringRecoveryArms(bindings: AnyToStringBindings) {
   const boxBoolIdxEarly = bindings.boxBoolIdxEarly;
   // Format an externref already known NOT to be a $AnyString: recover a
   // $__box_number_struct / $__box_boolean_struct, else "[object Object]".
-  function* stringifyBoxedExtern(loadExtern: Instr[]): AnyToStringSteps<Instr[]> {
+  function* stringifyBoxedExtern(loadExtern: NeutralInstr[]): AnyToStringSteps<NeutralInstr[]> {
     return boxNumIdxEarly >= 0 && boxBoolIdxEarly >= 0
       ? [
           ...loadExtern,
-          { op: "any.convert_extern" },
+          { op: "value.to_object" },
           { op: "local.tee", index: L_RECOVER },
-          { op: "ref.test", typeIdx: anyStrTypeIdx },
+          { op: "object.is", type: anyStrTypeIdx },
           {
             op: "if",
             blockType: { kind: "val", type: strRef },
             then: [
               { op: "local.get", index: L_RECOVER },
-              { op: "ref.cast", typeIdx: anyStrTypeIdx },
+              { op: "object.as", type: anyStrTypeIdx },
             ],
             else: [
               { op: "local.get", index: L_RECOVER },
-              { op: "ref.test", typeIdx: boxNumIdxEarly },
+              { op: "object.is", type: boxNumIdxEarly },
               // (#3673) …or an i31-boxed small int.
               { op: "local.get", index: L_RECOVER },
-              { op: "ref.test", typeIdx: -20 },
+              { op: "object.is", type: SMALL_INTEGER },
               { op: "i32.or" },
               {
                 op: "if",
                 blockType: { kind: "val", type: strRef },
                 then: yield* numberArm([
                   { op: "local.get", index: L_RECOVER },
-                  { op: "ref.test", typeIdx: -20 },
+                  { op: "object.is", type: SMALL_INTEGER },
                   {
                     op: "if",
                     blockType: { kind: "val", type: { kind: "f64" } },
                     then: [
                       { op: "local.get", index: L_RECOVER },
-                      { op: "ref.cast", typeIdx: -20 },
-                      { op: "i31.get_s" },
+                      { op: "object.as", type: SMALL_INTEGER },
+                      { op: "integer.unbox" },
                       { op: "f64.convert_i32_s" },
                     ],
                     else: [
                       { op: "local.get", index: L_RECOVER },
-                      { op: "ref.cast", typeIdx: boxNumIdxEarly },
-                      { op: "struct.get", typeIdx: boxNumIdxEarly, fieldIdx: 0 },
+                      { op: "object.as", type: boxNumIdxEarly },
+                      { op: "record.get", type: boxNumIdxEarly, field: 0 },
                     ],
                   },
                 ]),
                 else: [
                   { op: "local.get", index: L_RECOVER },
-                  { op: "ref.test", typeIdx: boxBoolIdxEarly },
+                  { op: "object.is", type: boxBoolIdxEarly },
                   {
                     op: "if",
                     blockType: { kind: "val", type: strRef },
                     then: [
                       { op: "local.get", index: L_RECOVER },
-                      { op: "ref.cast", typeIdx: boxBoolIdxEarly },
-                      { op: "struct.get", typeIdx: boxBoolIdxEarly, fieldIdx: 0 },
+                      { op: "object.as", type: boxBoolIdxEarly },
+                      { op: "record.get", type: boxBoolIdxEarly, field: 0 },
                       {
                         op: "if",
                         blockType: { kind: "val", type: strRef },
@@ -107,24 +108,24 @@ export function createAnyToStringRecoveryArms(bindings: AnyToStringBindings) {
         ]
       : yield* litStr("[object Object]");
   }
-  function* recoverNonStringExtern(loadExtern: Instr[]): AnyToStringSteps<Instr[]> {
+  function* recoverNonStringExtern(loadExtern: NeutralInstr[]): AnyToStringSteps<NeutralInstr[]> {
     return toPrimitiveIdx !== undefined && objectRtTypes
       ? [
           // if (value is a $Object wrapper) value = __to_primitive(value, default)
           ...loadExtern,
-          { op: "any.convert_extern" },
+          { op: "value.to_object" },
           { op: "local.tee", index: L_RECOVER },
-          { op: "ref.test", typeIdx: yield* readObjectType() },
+          { op: "object.is", type: yield* readObjectType() },
           {
             op: "if",
             blockType: { kind: "val", type: strRef },
             then: yield* stringifyBoxedExtern([
               { op: "local.get", index: L_RECOVER },
-              { op: "extern.convert_any" },
-              { op: "ref.null.extern" }, // default hint
+              { op: "value.from_object" },
+              { op: "value.null" }, // default hint
               { op: "call", funcIdx: toPrimitiveIdx },
             ]),
-            else: yield* stringifyBoxedExtern([{ op: "local.get", index: L_RECOVER }, { op: "extern.convert_any" }]),
+            else: yield* stringifyBoxedExtern([{ op: "local.get", index: L_RECOVER }, { op: "value.from_object" }]),
           },
         ]
       : yield* stringifyBoxedExtern(loadExtern);

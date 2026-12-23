@@ -12,6 +12,7 @@ import { ext, FRAME_AUXILIARIES } from "../../../shared/contracts/frame-auxiliar
 import { assertPreparedIrAsyncRuntimeCurrent } from "../../../ir/runtime/async-attachment.js";
 import type { CurrentPreparedIrAsyncRuntime, PreparedIrFunction } from "../../../ir/runtime/contracts/prepared.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralFunction } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type {
   PhysicalModuleReservations,
@@ -81,7 +82,7 @@ export interface BoundNativeFrame<K extends IrAsyncPlan["kind"]> {
   readonly functions: Record<FrameRole<K>, PreparedFrameHandle<WasmFunction>>;
   readonly resources: Omit<PreparedFrameCommonResources, "entry" | "resume"> & PreparedIrFrameMapping;
   /** Re-checks the binding, then fills every frame function with its emitted body. */
-  publish(output: Record<FrameRole<K>, Pick<WasmFunction, "body" | "locals">>): void;
+  publish(output: Record<FrameRole<K>, NeutralFunction>): void;
 }
 
 /** Captures the tag, bridge and call tokens; the returned check fails once any of them changes. */

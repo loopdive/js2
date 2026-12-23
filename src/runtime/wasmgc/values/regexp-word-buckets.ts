@@ -36,7 +36,7 @@ export const indexedBucketTrailerLength = (count: X): X =>
 export const indexedProgramWord = (words: TypeHandle, program: number, index: X): X => [
   ...get(program),
   ...index,
-  { op: "array.get", typeIdx: words },
+  { op: "sequence.get", type: words },
 ];
 
 function bucket(length: X, start: X, unit: (index: X) => X): X {
@@ -60,7 +60,7 @@ interface WordBucketBuildLocals {
 export function writeIndexedWordBuckets(words: TypeHandle, slots: WordBucketBuildLocals): X {
   const { program, rawLength, count, base, ordinal, record, start, length, head } = slots;
   const word = (index: X): X => indexedProgramWord(words, program, index);
-  const store = (index: X, value: X): X => [...get(program), ...index, ...value, { op: "array.set", typeIdx: words }];
+  const store = (index: X, value: X): X => [...get(program), ...index, ...value, { op: "sequence.set", type: words }];
   const linkIndex = add(add(get(base), c(BUCKET_HEADS)), get(ordinal));
   return if_(hasBuckets(get(count)), [
     ...set(base, indexedRecord(get(rawLength), get(count))),
@@ -94,7 +94,7 @@ export function firstWordBucketAlternative(
     readonly length: number;
   },
 ): X {
-  const unit = (index: X): X => [...get(data), ...index, { op: "array.get_u", typeIdx: stringData }];
+  const unit = (index: X): X => [...get(data), ...index, { op: "sequence.get_unsigned", type: stringData }];
   const head = add(get(base), bucket(get(length), get(offset), unit));
   return sub(indexedProgramWord(words, program, head), c(1));
 }

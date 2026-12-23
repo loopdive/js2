@@ -75,13 +75,12 @@ export function beforeStrictEqualityFold(source: string): string {
   return previous;
 }
 const strictFamilyHash = "5da61b10098455d89646b7b5503331a30d64e640fd1deac643207fa5414d0432";
-// #8194 changes only the native string arm. Both authenticated revisions
+// #8194 changes only the native string arm. The authenticated revisions
 // replay the same immutable predecessor of the operand-family dispatch.
 const nativeStringHash = "536dffefe6efe2de00f632ba5bf85bea58a69be2ee22615b3f813f326a6a7091";
-const isFamilySource = (source: string) => {
-  const digest = hash(source);
-  return digest === strictFamilyHash || digest === nativeStringHash;
-};
+// #8417 writes the same dispatch in neutral object operations.
+const neutralHash = "e364cd873fedb36abc1e8e1cfd08ea4901798f284093a99b05fb54c2912c381a";
+const isFamilySource = (source: string) => [strictFamilyHash, nativeStringHash, neutralHash].includes(hash(source));
 /** Authenticate the new source before loading the immutable input of the older fold replay. */
 export function beforeFirstOperandStrictEquality(source: string): string {
   if (!isFamilySource(source)) throw Error("strict-equality family source mismatch");
