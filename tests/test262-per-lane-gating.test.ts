@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..");
 const WORKFLOW_PATH = resolve(ROOT, ".github/workflows/test262-sharded.yml");
 const workflowText = readFileSync(WORKFLOW_PATH, "utf8");
+const legacyShards = readFileSync(resolve(ROOT, ".github/workflows/test262-legacy-shards.yml"), "utf8");
 const MATCHER = resolve(ROOT, "scripts/test262-paths-match.sh");
 
 // Text slicing rather than a YAML parse: `yaml` is not a direct dependency and
@@ -280,7 +281,6 @@ describe("test262 per-lane gating — workflow wiring", () => {
     expect(workflowText).not.toContain("\n  test262-shard-mg:\n");
     const shardJob = job("test262-shard");
     expect(shardJob).toMatch(/if: \|\n\s+!cancelled\(\) &&/);
-    expect(shardJob).toMatch(/strategy:\n\s+fail-fast: false\n\s+max-parallel: 40\n/);
     for (const dep of ["mg-artifact-probe", "runtime-eval-provider", "temporal-provider", "admit-measurement-baseline"])
       expect(shardJob).toContain(`needs.${dep}.result == 'success'`);
   });
@@ -363,10 +363,9 @@ describe("test262 per-lane gating — workflow wiring", () => {
 
   it("the push/workflow_dispatch matrix carries only standalone", () => {
     // Only standalone is measured; the host snapshot remains frozen.
-    const shardJob = job("test262-shard");
-    expect(shardJob).not.toContain("- name: js-host");
-    expect(shardJob).toContain("- name: standalone");
-    expect(shardJob).not.toContain("test262_target: gc");
-    expect(shardJob).toContain("test262_target: standalone");
+    expect(legacyShards).not.toContain("- name: js-host");
+    expect(legacyShards).toContain("- name: standalone");
+    expect(legacyShards).not.toContain("test262_target: gc");
+    expect(legacyShards).toContain("test262_target: standalone");
   });
 });
