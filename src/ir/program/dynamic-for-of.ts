@@ -332,8 +332,8 @@ function iterationByMethod(
  * family of the iterator. A walk through an identity-only object is the run-time abort for `what`, except (#8097) a
  * generator object's that reaches %GeneratorPrototype%, whose @@iterator is %IteratorPrototype%'s. `kind` is the object's: a function carries no realm
  * brand (`js.object.has-brand` reads an ordinary object's flags), so it is neither a TypedArray nor a generator object;
- * (#8129) a String's method is String.prototype's @@iterator, read with the String as the receiver; (#8687) a proxy's is its [[Get]]'s answer
- * (`objectOperation`, which itself stops at a member the realm lacks).
+ * (#8129) a String's method is String.prototype's @@iterator, read with the String as the receiver; (#8687) a proxy's is
+ * its [[Get]]'s answer (`objectOperation`, which itself stops at a member the realm lacks).
  */
 export function iteratorMethodOf(
   b: ObjectStaticBuilders,

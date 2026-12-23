@@ -52,8 +52,8 @@ Issue 8541 left the iteration of a proxy out by name. `built-ins/Array/fromAsync
 - String.prototype's `@@iterator` as a proxy's method, and a TypedArray constructor on a proxy of an ArrayBuffer;
 - `Array.fromAsync`, which is not on main: its open step takes the same dispatch once PR 8509 meets this.
 
-An older fault that a proxy can now show: a hole in an array pattern (`var [, a] = o`) reads `value` of the result it
-skips, for a plain iterator as well.
+Two older faults that a proxy can now show, both of a hole in an array pattern (`var [, a] = o`), for other objects as
+well: an array's element is not read, and `value` of an iterator's skipped result is (#8810).
 
 ### Acceptance criteria
 
