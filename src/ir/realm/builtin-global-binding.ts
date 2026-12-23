@@ -12,7 +12,7 @@
  * (#7350) Its second answer is the member rule ({@link foldsBuiltinMember}): whether a fold of a writable member of
  * the name still reads the built-in's.
  */
-import { annexBBlockFunctions, cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
+import { cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
 import { resolvesInFunctionVarEnvironment, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { ts } from "../../ts-api.js";
 import {
@@ -30,6 +30,7 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { ANY, declaredBinding, mayIntroduceGlobal } from "./declared-name-binding.js";
 import {
   memberWrites,
   objectCreateCallee,
@@ -82,87 +83,6 @@ function targetNames(written: ts.Expression, into: Set<string>): void {
     }
   else if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken)
     targetNames(target.left, into);
-}
-
-const FRESH: NameBinding = { kind: "fresh" };
-const ANY: NameBinding = { kind: "any" };
-
-/**
- * The declarations whose `name` binds no value: a member key, a type, an export name, a meta property. Soundness rests
- * on one invariant: the list never holds a kind that binds a value. A kind missing from it only costs precision (its
- * name records `any`); a value-binding kind added to it would let that name hold a value the scan never sees. An enum
- * member is not listed: inside its enum's body it is a bare-name binding (`enum E { A = …, B = o[A] }`). In
- * `tests/issue-7350-slice1-expando-escape.test.ts`, the #7628 stop rows of an enum, an enum member, a namespace and
- * `import p = require(…)` fail when their kind is listed here (the guard of the invariant), and the CTL row of an
- * interface and a type alias fails when those leave it (the list's precision).
- */
-const BINDS_NO_VALUE: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.PropertyAssignment,
-  ts.SyntaxKind.ShorthandPropertyAssignment,
-  ts.SyntaxKind.PropertyDeclaration,
-  ts.SyntaxKind.MethodDeclaration,
-  ts.SyntaxKind.GetAccessor,
-  ts.SyntaxKind.SetAccessor,
-  ts.SyntaxKind.PropertySignature,
-  ts.SyntaxKind.MethodSignature,
-  ts.SyntaxKind.InterfaceDeclaration,
-  ts.SyntaxKind.TypeAliasDeclaration,
-  ts.SyntaxKind.TypeParameter,
-  ts.SyntaxKind.PropertyAccessExpression,
-  ts.SyntaxKind.ExportSpecifier,
-  ts.SyntaxKind.NamespaceExport,
-  ts.SyntaxKind.MetaProperty,
-  ts.SyntaxKind.JsxAttribute,
-  ts.SyntaxKind.ImportAttribute,
-]);
-
-/** A variable of a for-in / for-of head: it holds the loop's values, whatever its (Annex B) initializer. */
-function isLoopHeadVariable(declaration: ts.VariableDeclaration): boolean {
-  const list = declaration.parent;
-  return (ts.isForInStatement(list.parent) || ts.isForOfStatement(list.parent)) && list.parent.initializer === list;
-}
-
-/**
- * The binding `name` declares, or `undefined` when it declares none. A function or class name is `fresh`, a variable
- * with an initializer outside a loop head stores it, and every other declaration (a parameter, a pattern element, a
- * `catch` variable, an import, an enum, a namespace, …) may hold any value.
- */
-function declaredBinding(name: ts.Identifier): NameBinding | undefined {
-  const declaration = name.parent;
-  if (!("name" in declaration) || declaration.name !== name || BINDS_NO_VALUE.has(declaration.kind)) return undefined;
-  if (
-    ts.isFunctionDeclaration(declaration) ||
-    ts.isFunctionExpression(declaration) ||
-    ts.isClassDeclaration(declaration) ||
-    ts.isClassExpression(declaration)
-  )
-    return FRESH;
-  if (ts.isVariableDeclaration(declaration) && declaration.initializer && !isLoopHeadVariable(declaration))
-    return { kind: "initializer", value: declaration.initializer };
-  return ANY;
-}
-
-/** A declared name can still affect value analysis without introducing a global binding. A declaration inside a
- * function never does; a function declaration's own name is bound in its parent, so the walk starts there. In a
- * Script, a block-scoped declaration has a lexical home in its block, loop head or catch, a function or class
- * expression binds its name only inside itself, and an Annex B block function enters the variable environment only
- * through an effective var copy. */
-export function mayIntroduceGlobal(name: ts.Identifier): boolean {
-  const declaration = name.parent;
-  if (ts.findAncestor(declaration.parent, ts.isFunctionLike)) return false;
-  if (ts.isFunctionExpression(declaration) || ts.isClassExpression(declaration)) return false;
-  if (ts.isFunctionDeclaration(declaration))
-    return !annexBBlockFunctions(name.getSourceFile()).some((fn) => fn.declaration === declaration && !fn.writesVar);
-  let binding: ts.Node = declaration;
-  while (ts.isBindingElement(binding) || ts.isArrayBindingPattern(binding) || ts.isObjectBindingPattern(binding))
-    binding = binding.parent;
-  if (!ts.isVariableDeclaration(binding)) return true;
-  if (ts.isCatchClause(binding.parent)) return false;
-  const list = binding.parent;
-  return (
-    !(list.flags & ts.NodeFlags.BlockScoped) ||
-    (ts.isVariableStatement(list.parent) && ts.isSourceFile(list.parent.parent))
-  );
 }
 
 /** The value an assignment `x op= e` stores in `x`: `e` through a chain of `=`, `e` for a logical assignment. */

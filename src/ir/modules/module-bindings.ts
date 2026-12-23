@@ -4,7 +4,12 @@
 // selector and AST→IR builder. This module is deliberately leaf-shaped so the
 // fallback gate can import it without pulling in codegen/index.ts.
 
-import { updatedIdentifier, isJsPropertyDeclarationTarget, stripParens } from "../../shared/binding-writes.js";
+import {
+  isJsPropertyDeclarationTarget,
+  skipOuterExpressions,
+  stripParens,
+  updatedIdentifier,
+} from "../../shared/binding-writes.js";
 import { isExternalDeclaredClass, typeHasBigIntMember } from "../../checker/type-mapper.js";
 import { checkerOracleOf, type TypeOracle, type UndefinedRead } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
@@ -160,16 +165,7 @@ export function makeIrLegacyLocalClassExpressionResolver(
   };
 
   const resolveExpression = (rawExpression: ts.Expression, seen: Set<ts.VariableDeclaration>): string | undefined => {
-    let expression = stripParens(rawExpression);
-    while (
-      ts.isAsExpression(expression) ||
-      ts.isTypeAssertionExpression(expression) ||
-      ts.isSatisfiesExpression(expression) ||
-      ts.isNonNullExpression(expression)
-    ) {
-      expression = stripParens(expression.expression);
-    }
-
+    const expression = skipOuterExpressions(rawExpression);
     const projected = exactProjectedType(expression);
     if (!projected) return undefined;
     if (ts.isConditionalExpression(expression)) {
@@ -345,16 +341,7 @@ export function makeIrIdentityLocalClassExpressionResolver(
     rawExpression: ts.Expression,
     seen: Set<ts.VariableDeclaration>,
   ): ProjectedClass | undefined => {
-    let expression = stripParens(rawExpression);
-    while (
-      ts.isAsExpression(expression) ||
-      ts.isTypeAssertionExpression(expression) ||
-      ts.isSatisfiesExpression(expression) ||
-      ts.isNonNullExpression(expression)
-    ) {
-      expression = stripParens(expression.expression);
-    }
-
+    const expression = skipOuterExpressions(rawExpression);
     const projected = exactProjectedType(expression);
     if (!projected) return undefined;
     if (ts.isConditionalExpression(expression)) {

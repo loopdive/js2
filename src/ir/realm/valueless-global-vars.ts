@@ -4,7 +4,7 @@ import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-dec
 import { ts } from "../../ts-api.js";
 import { resolvesInFunctionVarEnvironment } from "../analysis/ast-scope.js";
 import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
-import { mayIntroduceGlobal } from "./builtin-global-binding.js";
+import { mayIntroduceGlobal } from "./declared-name-binding.js";
 
 /**
  * (#7672) The `var X;` declarators of `script` that repeat a global `X` the standalone realm holds and make no binding:
