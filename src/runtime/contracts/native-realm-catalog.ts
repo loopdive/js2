@@ -14,7 +14,7 @@ import {
 } from "../../shared/contracts/disposable-stacks.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
-import { MATH_METHOD_LENGTHS, MATH_SUM_PRECISE } from "../../shared/contracts/math-methods.js";
+import { MATH_METHOD_LENGTHS, MATH_METHODS_CALLED_AS_VALUES } from "../../shared/contracts/math-methods.js";
 import {
   NATIVE_PROMISE_METHODS,
   NATIVE_PROMISE_STATICS,
@@ -63,6 +63,7 @@ import {
 } from "./realm-catalog-rows.js";
 import { COMPLETE_ROW_IDS, UNLISTED_MEMBER_ROWS, unlistedProperties } from "./realm-unlisted-members.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
+import { REGEXP_SYMBOL_METHODS } from "./regexp-symbol-methods.js";
 import {
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
@@ -77,6 +78,8 @@ import {
   BUFFER_ACCESSORS,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
+  BUFFER_RESIZE_ID,
+  BUFFER_RESIZE_METHOD,
   BUFFER_TRANSFER_IDS,
   BUFFER_TRANSFER_METHODS,
   BUFFER_UNMODELLED,
@@ -155,6 +158,11 @@ const objectStatics: readonly Method[] = [
   ["values", 1, ["ToObject", "EnumerableOwnProperties", "CreateArrayFromList"]],
 ];
 /**
+ * (#8582) The native `Object` statics that keep the selector their catalog row had before they were native: one among
+ * the first selectors would move every later one.
+ */
+const APPENDED_OBJECT_STATICS = ["fromEntries", "groupBy", "assign", "entries", "values"] as const;
+/**
  * (#7354 O1) The `Object` statics whose call form the Prepared path lowers: the realm's descriptor bodies serve them
  * (`object-static-bodies.ts`). With {@link NATIVE_OBJECT_PROTOTYPE_METHODS}, the lists of what is native; every other
  * row is `unavailable`.
@@ -177,6 +185,7 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "keys",
   "preventExtensions",
   "seal",
+  ...APPENDED_OBJECT_STATICS,
 ] as const);
 export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
 export const OBJECT_STATIC_NAMES = Object.freeze(objectStatics.map(([name]) => name));
@@ -260,7 +269,8 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
 }
 export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
-export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
+/** (#8328) §22.1.2.1-2: String's statics the realm calls natively over their argument vector (`dynamic-string-statics.ts`). */
+export const NATIVE_STRING_STATICS = ["fromCharCode", "fromCodePoint"] as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
 /** The catalog id of `next` of the iterator objects of `kind`. */
@@ -292,6 +302,16 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "unshift",
   "at",
   "splice",
+  "flat",
+  "flatMap",
+  "findLast",
+  "findLastIndex",
+  "toReversed",
+  "toSorted",
+  "toSpliced",
+  "with",
+  "fill",
+  "copyWithin",
   ...ITERATION_KINDS,
 ] as const;
 export const REGEXP_ID = "%RegExp%";
@@ -371,6 +391,8 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "toLocaleLowerCase",
   "toLocaleUpperCase",
   "trim",
+  "trimStart",
+  "trimEnd",
   "indexOf",
   "lastIndexOf",
   STRING_MATCH_METHOD,
@@ -394,6 +416,7 @@ export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALG
 export const BIGINT_ID = "%BigInt%";
 export const BIGINT_PROTOTYPE_ID = "%BigInt.prototype%";
 export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
+export const BIGINT_STATICS = ["asIntN", "asUintN"] as const;
 /** (#7934) §20.4: the Symbol constructor and its prototype's methods answered natively (thisSymbolValue). */
 export const SYMBOL_ID = "%Symbol%";
 export const SYMBOL_PROTOTYPE_ID = "%Symbol.prototype%";
@@ -462,7 +485,7 @@ const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Number: NUMBER_PREDICATES,
   Object: NATIVE_OBJECT_STATICS,
-  String: [STRING_FROM_CHAR_CODE],
+  String: NATIVE_STRING_STATICS,
   "Function.prototype": NATIVE_PROTOTYPE_METHODS["Function.prototype"],
   "Object.prototype": [...NATIVE_OBJECT_PROTOTYPE_METHODS, ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS],
   "Error.prototype": ["toString"],
@@ -474,12 +497,13 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Error: [ERROR_IS_ERROR],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": [...DATE_TIME_METHODS, ...DATE_FIELD_METHODS],
+  BigInt: BIGINT_STATICS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   Symbol: SYMBOL_STATICS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
-  "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS],
+  "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHOD],
   "SharedArrayBuffer.prototype": ["slice"],
   "DataView.prototype": DATA_VIEW_METHODS,
   ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
@@ -525,7 +549,6 @@ const functionMethods: readonly Method[] = [
 export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map((name) => realmMethodId("IteratorPrototype", name));
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
-export const REGEXP_SPLIT_ID = "%RegExp.prototype[@@split]%";
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 const regexpMethods: readonly Method[] = [
@@ -534,7 +557,6 @@ const regexpMethods: readonly Method[] = [
   ["toString", 0, ["ToString"]],
 ];
 
-export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
 export const intrinsicId = (name: string) => `%${name}%`;
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
@@ -575,7 +597,7 @@ interface PlainObject {
 export const MATH_ID = intrinsicId("Math");
 const MATH_CONSTANTS = ["E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2"] as const;
 const mathInitialKeys = Object.freeze([...Object.keys(MATH_METHOD_LENGTHS), ...MATH_CONSTANTS]);
-export const REALM_MATH_ALGORITHMS = ["pow", ...MATH_EXTREMA_NAMES] as const;
+export const METHODS_HELD_WITH_MATH = ["pow", ...MATH_EXTREMA_NAMES] as const;
 export const initialObjectStringKeys = (id: string): readonly string[] | undefined =>
   MODELLED_ROWS.get(id)?.initialStringKeys;
 /** (#8138) Whether the catalog row `id` lists every own key of its object (`NativeRealmIntrinsic.listsEveryOwnKey`). */
@@ -592,7 +614,7 @@ const MATH: PlainObject = {
   methods: Object.entries(MATH_METHOD_LENGTHS).map(
     ([name, length]): Method => [name, length, mathRequires[name] ?? ["ToNumber"]],
   ),
-  nativeMethods: [...REALM_MATH_ALGORITHMS, "atan2", "trunc", MATH_SUM_PRECISE],
+  nativeMethods: MATH_METHODS_CALLED_AS_VALUES,
   tagged: true,
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
@@ -803,7 +825,7 @@ const WRAPPER_MEMBERS: Readonly<
 > = {
   String: {
     statics: [
-      [STRING_FROM_CHAR_CODE, 1, ["ToUint16"]],
+      ["fromCharCode", 1, ["ToUint16"]],
       ["fromCodePoint", 1, ["ToNumber", "IsIntegralNumber", "UTF16EncodeCodePoint"]],
       ["raw", 1, ["ToObject", "LengthOfArrayLike", "ToString"]],
     ],
@@ -963,7 +985,9 @@ const originalValueIntrinsics: readonly string[] = [
   "%Object%",
   OBJECT_PROTOTYPE_ID,
   ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS.map((name) => realmMethodId("Object.prototype", name)),
-  ...HELD_OBJECT_STATICS.map((name) => realmMethodId("Object", name)),
+  ...HELD_OBJECT_STATICS.filter((name) => !(APPENDED_OBJECT_STATICS as readonly string[]).includes(name)).map((name) =>
+    realmMethodId("Object", name),
+  ),
   "%Function%",
   functionPrototype,
   ...NATIVE_PROTOTYPE_METHODS["Function.prototype"].map((name) => realmMethodId("Function.prototype", name)),
@@ -971,10 +995,10 @@ const originalValueIntrinsics: readonly string[] = [
   DATE_PROTOTYPE_ID,
   ...DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   MATH_ID,
-  ...REALM_MATH_ALGORITHMS.map((name) => realmMethodId("Math", name)),
+  ...METHODS_HELD_WITH_MATH.map((name) => realmMethodId("Math", name)),
   DATE_NOW_ID,
   DATE_UTC_ID,
-  STRING_FROM_CHAR_CODE_ID,
+  ...NATIVE_STRING_STATICS.map((name) => realmMethodId("String", name)),
   ...plainObjectIds(JSON_OBJECT),
   BIGINT_ID,
   BIGINT_PROTOTYPE_ID,
@@ -1054,7 +1078,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     "length",
     "name",
     ...modelled.map((property) => property.key.value),
-    ...(name === "String" ? [STRING_FROM_CHAR_CODE] : []),
+    ...(name === "String" ? NATIVE_STRING_STATICS : []),
     ...(name === "Number" ? NUMBER_PREDICATES : []),
     "prototype",
   ];
@@ -1317,14 +1341,14 @@ function abstractFunctionRows(
 /** (#8565) DisposableStack and its prototype. */
 const disposableStackRows = (): NativeRealmIntrinsic[] => familyRows(...DISPOSABLE_STACK_FAMILY);
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
-const bigintRows = (): NativeRealmIntrinsic[] =>
-  familyRows(
+function bigintRows(): NativeRealmIntrinsic[] {
+  const [ctor, ...rows] = familyRows(
     "BigInt",
     1,
     ["ToPrimitive", "NumberToBigInt", "ToBigInt"],
     [
-      ["asIntN", 2, ["ToIndex", "ToBigInt"]],
       ["asUintN", 2, ["ToIndex", "ToBigInt"]],
+      ["asIntN", 2, ["ToIndex", "ToBigInt"]],
     ],
     [
       ["toLocaleString", 0, ["ThisBigIntValue"]],
@@ -1332,6 +1356,10 @@ const bigintRows = (): NativeRealmIntrinsic[] =>
       ["valueOf", 0, ["ThisBigIntValue"]],
     ],
   );
+  // The row lists every own property of %BigInt%, so the realm models it whole.
+  const { identityOnly: _whole, ...bigint } = ctor!;
+  return [bigint, ...rows];
+}
 /** Initial own-key order of %Symbol% after its methods, independent of the carrier IDs. */
 const SYMBOL_VALUE_KEYS = [
   "asyncIterator",
@@ -1398,7 +1426,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
         ...methodProperties("RegExp.prototype", regexpMethods),
-        symbolKeyed(reference("", REGEXP_SPLIT_ID), "Symbol.split"),
+        ...REGEXP_SYMBOL_METHODS.map(({ id, key }) => symbolKeyed(reference("", id), key)),
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
       identityOnly: keys,
@@ -1409,10 +1437,9 @@ function regexpRows(): NativeRealmIntrinsic[] {
       guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
-    callable(REGEXP_SPLIT_ID, "[Symbol.split]", 2, "RegExp.prototype [ @@split ]", [
-      "SpeciesConstructor",
-      "RegExpExec",
-    ]),
+    ...REGEXP_SYMBOL_METHODS.map((m) =>
+      callable(m.id, `[${m.key}]`, m.length, `RegExp.prototype [ @@${m.name} ]`, m.operations),
+    ),
     ...REGEXP_ACCESSORS.map((name) =>
       accessorFunction(
         "get",
@@ -1640,6 +1667,8 @@ function bufferRows(
 }
 /** §25.1.6.6, §25.2.5.6: `slice`, of either buffer that owns its bytes. */
 const BUFFER_SLICE: readonly Method[] = [["slice", 2, ["SpeciesConstructor", "ToNumber"]]];
+/** (#8692) §25.1.6.5. */
+const BUFFER_RESIZE: Method = [BUFFER_RESIZE_METHOD, 1, ["ToIndex", "HostResizeArrayBuffer"]];
 /** (#8571) §25.1.6.7-8: ArrayBufferCopyAndDetach, whose length argument is optional. */
 const BUFFER_TRANSFERS: readonly Method[] = BUFFER_TRANSFER_METHODS.map((name) => [
   name,
@@ -1802,7 +1831,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...bufferRows(
       "ArrayBuffer",
       { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: ARRAY_BUFFER_STATICS },
-      [...BUFFER_SLICE, ...BUFFER_TRANSFERS],
+      [...BUFFER_SLICE, ...BUFFER_TRANSFERS, BUFFER_RESIZE],
     ),
     ...bufferRows(
       "DataView",
@@ -1929,11 +1958,14 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   speciesGetterId("SharedArrayBuffer"),
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
+  // (#8502) Beside the other registry statics.
+  ...BIGINT_STATICS.map((name) => realmMethodId("BigInt", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
   // (#8571) Beside their family.
   ...BUFFER_TRANSFER_IDS,
   ...NAMED_BUFFER_GETTER_IDS,
-  REGEXP_SPLIT_ID,
+  BUFFER_RESIZE_ID,
+  ...REGEXP_SYMBOL_METHODS.map(({ id }) => id),
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
   // (#8221) Keep every existing selector stable.

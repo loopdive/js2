@@ -2,12 +2,12 @@
 /**
  * (#7354 P1, #7352, #7557) The algorithms of the built-in methods a call answers by the callee's identity
  * (`dynamic-prototype-methods.ts` names them as rungs), each over a {@link BuiltinCall}: Object.prototype's
- * `hasOwnProperty`, `propertyIsEnumerable`, `isPrototypeOf` and (#8142) `toLocaleString`, `Array.isArray`, `Math.pow`, `Math.trunc`,
- * `Math.min`, `Math.max` and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps
+ * `hasOwnProperty`, `propertyIsEnumerable`, `isPrototypeOf` and (#8142) `toLocaleString`, `Array.isArray`, Math's
+ * numeric methods and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps
  * (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
 import { REALM_BRAND, anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
-import { NUMERIC_MATH_METHODS } from "../../shared/contracts/math-methods.js";
+import { NUMERIC_MATH_METHODS, type FixedMathMethod } from "../../shared/contracts/math-methods.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
 import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dynamic-builtin-methods.js";
@@ -52,20 +52,19 @@ export interface BuiltinCall {
 /** A built-in's steps over a call of it, into the call's result. */
 export type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 
-/** (#8119) A built-in's call that a protocol step makes in place (`dynamic-iterator-protocol.ts`): no callee. */
+/** (#8119) A built-in's call without a callee: a protocol step's (`dynamic-iterator-protocol.ts`), a shared body's. */
 export type InPlaceCall = Pick<BuiltinCall, "receiver" | "args" | "detached"> & { readonly instr: IrInstr };
 
-/** Convert only the required operands in order, after all argument effects. */
+/** Convert only the method's parameters in order, after all argument effects; a missing one is `undefined` (NaN). */
 export function mathFixed(
   b: ObjectStaticBuilders,
   { instr, args }: BuiltinCall,
-  name: "pow" | "log" | "atan2" | "trunc",
+  name: FixedMathMethod,
   result: IrValueId,
 ): IrInstr[] {
   const { arity, intrinsic } = NUMERIC_MATH_METHODS[name];
-  const operands = arity === 2 ? [args[0], args[1]] : [args[0]];
-  const numbers = operands.map((value) => {
-    const id = b.fresh();
+  const numbers = Array.from({ length: arity }, (_, index) => {
+    const [value, id] = [args[index], b.fresh()];
     const body: IrInstr[] = value === undefined ? [numberConst(NaN, id)] : b.toNumber(instr, value, id);
     return { id, body };
   });

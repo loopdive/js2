@@ -45,8 +45,8 @@ import { IrUnsupportedError } from "../outcomes.js";
 import { moduleDeclares } from "./module-declares.js";
 import type { ModuleExports } from "./module-export-resolution.js";
 
-/** The types the resolver has a typed `let`/`const` storage for: none for a union of them or a BigInt. */
-const TYPED_LEXICAL_STORAGE = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.StringLike;
+/** The types a `let`/`const` has a typed global for: none for a union of them, a BigInt or (#8769) a string. */
+const TYPED_LEXICAL_STORAGE = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike;
 
 /**
  * The `scriptVarHome` and (#7831) `lexicalHome` resolver options of a pipeline whose IR owns every top-level
@@ -93,9 +93,13 @@ export function irOwnedScriptVarHome(
     // (#7831) A `let`/`const` stores no hoisted `undefined` and has one declarator: only the startup and store rules.
     // (#7953) A pattern leaf holds what a [[Get]] answered, whatever the checker types it.
     if (moduleBindingLexicalFlags(declaration) !== 0) {
-      const typed = (checker.getTypeAtLocation(declaration.name).flags & TYPED_LEXICAL_STORAGE) !== 0;
+      const { flags } = checker.getTypeAtLocation(declaration.name);
+      const typed = (flags & TYPED_LEXICAL_STORAGE) !== 0;
+      // (#8769) A string has no other home, and it stores no hoisted `undefined`, so a script that runs first reads no
+      // null.
+      const owned = ownsStartup(declaration) || (!leaf && (flags & ts.TypeFlags.StringLike) !== 0);
       return storesDynamic &&
-        ownsStartup(declaration) &&
+        owned &&
         (leaf || (declaration.type === undefined && (!typed || storesDynamic(declaration))))
         ? "dynamic"
         : undefined;

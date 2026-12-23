@@ -603,7 +603,7 @@ function reserveKernelLayouts(
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
   const date = holdsDate ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "date") : undefined;
-  const buffers = holdsBuffers ? reserveNativeRealmBuffers(tx, key, layouts.object, holds) : undefined;
+  const buffers = holdsBuffers ? reserveNativeRealmBuffers(tx, key, layouts.object, holds, features) : undefined;
   return { indexKeys, arrays, layoutPlan, layouts, wrappers, date, buffers };
 }
 type KernelLayouts = ReturnType<typeof reserveKernelLayouts>;
@@ -1097,6 +1097,7 @@ export function fillNativeRealmResources(
     if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel);
     if (k.buffers)
       fillNativeRealmBuffers(tx, k.buffers, k.kernel, {
+        bigints: k.bigints,
         flatten: pack.strings.number!.flatten,
         values: pack.strings.number!.values,
       });

@@ -101,7 +101,6 @@ import {
   laneReadsToNumber,
   compoundWriteAdmissible,
   incrementSlotAdmissible,
-  isBigIntUnsafeDynamicOperator,
   isEqualityOperator,
   isNumberBinaryOperator,
   isNumberCompoundAssignOperator,
@@ -128,6 +127,7 @@ import {
   type OperandFamily,
   type PrimitiveProof,
 } from "./analysis/operand-admissibility.js"; // (#7144)
+import { asksOnlyTruth } from "./analysis/condition-position.js";
 import { type CarrierLeaves, mayYieldCarrier, producesCarrier } from "./analysis/carrier-expression.js";
 import { IR_CLOSURE_UNDEFINED } from "./core/closure-invocation-callables.js";
 import {
@@ -298,7 +298,7 @@ import {
   isRawExternrefReceiver,
   isScriptVarVec,
 } from "./dynamic/dynamic-member-keys.js";
-import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./realm/ambient-typeof.js";
+import { foldedTypeofConditionArm, globalTypeofTag } from "./bindings/global-typeof.js";
 import {
   analyseClosureCaptures,
   bindCapturedLocal,
@@ -419,6 +419,8 @@ import {
 } from "./strings/char-read-loop.js";
 import {
   computeI32PureNames,
+  computesWithBigInt,
+  type MayBeBigInt,
   type I32PureNames,
   isI32PureExprIR,
   isIrBitwiseOperatorToken,
@@ -434,6 +436,11 @@ import { tryEmitUnrolledReduction } from "./control-flow/reduction-unroll.js";
 import { demoteToLegacy, IrInvariantError, IrUnsupportedError, refuseUnselected } from "./outcomes.js";
 import { lowerBigIntLiteral } from "./dynamic/bigint-literal.js";
 import { refuseBigIntDynamicOperand } from "./dynamic/bigint-operand-refusal.js"; // (#7525)
+import {
+  lowerBigIntCarryingBinary,
+  lowerBigIntCarryingPrefix,
+  lowerBigIntCarryingUpdate,
+} from "./dynamic/bigint-operators.js";
 import {
   boxWrapper,
   emitToPrimitive,
@@ -578,7 +585,6 @@ import {
 } from "./vector-runtime.js";
 import { readEnv } from "../env.js";
 import {
-  absentGlobalTypeof,
   classifyIdentifierRead,
   isGlobalUndefinedRead,
   isTypeofOperand,
@@ -1213,7 +1219,9 @@ export interface IrFromAstResolver
   /** (#7773, #7713) The primordial `Symbol` the program cannot replace (`source-dynamic-contracts.ts`). */
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
+  holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
   isPristineBuiltinGlobal?(identifier: ts.Identifier): boolean; // (#7354 O1) `builtin-global-binding.ts`
+  unchangedGlobalMember?(expr: ts.Expression): string | undefined; // (#8754) `builtin-global-binding.ts`, by catalog id
   foldsBuiltinMember?(identifier: ts.Identifier): boolean; // (#7350) `builtin-global-binding.ts`, `X.k` folds
   /** (#7354 C2) A function expression's code strictness, and the strictness it binds its own `this` with, if any. */
   readonly closureCodeStrictness?: CodeStrictness;
@@ -3644,14 +3652,30 @@ const IR_I64: IrType = irVal({ kind: "i64" });
  */
 const IR_BOOL: IrType = irBool();
 
-/** (#8049) A local in the dynamic carrier (`widensLocalToDynamic`) is never an i32-pure name. */
+/** (#8049) A local in the dynamic carrier (`widensLocalToDynamic`), or (#8377) typed as a BigInt, is never an i32-pure name. */
 function i32PureNamesOf(
   fn: ts.FunctionLikeDeclaration,
   resolver: IrFromAstResolver | undefined,
   widenedStringLocals?: ReadonlySet<string>,
   checked?: CheckedBounds,
 ): I32PureNames {
-  return computeI32PureNames(fn, (d) => widensLocalToDynamic(d, resolver, widenedStringLocals), checked);
+  return computeI32PureNames(
+    fn,
+    (d) =>
+      widensLocalToDynamic(d, resolver, widenedStringLocals) ||
+      (ts.isIdentifier(d.name) && resolver?.isBigIntOperand?.(d.name) === true),
+    checked,
+  );
+}
+
+/** The checker's BigInt operands, for the int32 fast paths; none where the program holds no BigInt, so nothing is asked. */
+function bigIntOperandsOf(cx: LowerCtx): MayBeBigInt | undefined {
+  return cx.resolver?.holdsBigInts?.() === true ? cx.resolver.isBigIntOperand : undefined;
+}
+
+/** `isI32PureExprIR` of this function: its proven names and character reads, and the checker's BigInt operands. */
+function isI32Pure(e: ts.Expression, cx: LowerCtx): boolean {
+  return isI32PureExprIR(e, cx.i32PureNames, cx.provenCharReads, bigIntOperandsOf(cx));
 }
 
 /** (#3760) The int32 storage of the locals a loop of `fn` declares, in the copy that has checked bounds. */
@@ -3698,7 +3722,7 @@ function lowerNarrowedI32Element(value: ts.Expression, cx: LowerCtx): IrValueId 
  * REGRESS an expression #3758 already handles.
  */
 function isFusedI32Lowerable(e: ts.Expression, cx: LowerCtx): boolean {
-  return isWrapI32Lowerable(e, promotedI32Probe(cx)) || isI32PureExprIR(e, cx.i32PureNames, cx.provenCharReads);
+  return isWrapI32Lowerable(e, promotedI32Probe(cx)) || isI32Pure(e, cx);
 }
 
 /** Invariant R — read a promoted slot and widen to the f64 every consumer expects. */
@@ -3795,7 +3819,7 @@ function lowerAsI32(expr: ts.Expression, cx: LowerCtx, mode: "canon" | "wrap"): 
   // `i32.sub`/guarded-`i32.mul` and narrows genuine leaves with the cheap
   // `i32.trunc_sat_f64_s`. Checked BEFORE the generic lowering below so a
   // mixed promoted/pure subtree never degrades to the full ToInt32 dance.
-  if (isI32PureExprIR(inner, cx.i32PureNames, cx.provenCharReads)) return emitI32PureExpr(inner, cx);
+  if (isI32Pure(inner, cx)) return emitI32PureExpr(inner, cx);
 
   // Comparisons (and anything else the predicates admit) already lower to i32
   // through the ordinary path — take it and assert the representation.
@@ -3929,6 +3953,8 @@ function lowerPromotedI32CompoundAssignment(
 function tryLowerFusedI32Binary(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: LowerCtx): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => tryLowerFusedI32Binary(expr, op, cx));
+  // (#8377) No arm below computes a BigInt: its operators answer on the carrier (`dynamic/bigint-operators.ts`).
+  if (computesWithBigInt(expr, bigIntOperandsOf(cx))) return null;
   const promoted = promotedI32Probe(cx);
 
   // (0) `x | 0` / `x ^ 0` is the identity on the ToInt32 bit pattern, so the
@@ -5179,6 +5205,9 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       `ir/from-ast: bare 'null' in non-reference context (${describeIrType(hint)}) is not supported in IR (${cx.funcName})`,
     );
   }
+  // (#8754) Every built-in the realm knows by name is truthy.
+  if (cx.resolver?.unchangedGlobalMember?.(expr) !== undefined && asksOnlyTruth(expr))
+    return cx.builder.emitConst({ kind: "bool", value: true }, IR_BOOL);
   if (ts.isPropertyAccessExpression(expr)) return lowerNamespaceExportRead(expr, cx) ?? lowerPropertyAccess(expr, cx);
   if (ts.isObjectLiteralExpression(expr)) {
     return lowerObjectLiteral(expr, cx, hint);
@@ -5879,7 +5908,7 @@ function lowerTypeOfVoidLeaves(operand: ts.Expression, cx: LowerCtx): IrValueId 
     return lowerTypeOfVoidLeaves(e.right, cx);
   }
   if (!ts.isConditionalExpression(e)) return lowerTypeOfValue(operand, cx);
-  const liveArm = foldedAmbientConditionArm(e, cx);
+  const liveArm = foldedTypeofConditionArm(e, cx);
   if (liveArm !== undefined) return lowerTypeOfVoidLeaves(liveArm, cx);
   return lowerConditionalBranches(e, cx, lowerTypeOfVoidLeaves, () => ({ kind: "string" }));
 }
@@ -5887,10 +5916,8 @@ function lowerTypeOfVoidLeaves(operand: ts.Expression, cx: LowerCtx): IrValueId 
 /** `typeof <operand>` by static fold (slice 1), or #5092's exact tag dispatch for a two-family dynamic carrier. */
 function lowerTypeOfValue(operand: ts.Expression, cx: LowerCtx): IrValueId {
   // (#7106 S1b) `typeof <unshadowed ambient global>` is a constant tag: the selector's `ambientTypeofTag` proof.
-  if (ts.isIdentifier(operand)) {
-    const ambientTag = ambientTypeofIdentifierTagFromAst(operand, cx);
-    if (ambientTag !== undefined) return cx.builder.emitStringConst(ambientTag);
-  }
+  const ambientTag = globalTypeofTag(operand, cx);
+  if (ambientTag !== undefined) return cx.builder.emitStringConst(ambientTag);
   const inner = lowerExpr(operand, cx, irVal({ kind: "f64" }));
   const innerType = cx.builder.typeOf(inner);
   const tag = staticTypeOfFor(innerType);
@@ -6768,7 +6795,7 @@ function lowerElementIndex(
     ),
   );
   const isInteger = proven || staticIndex || readsAtInteger(access);
-  const integral = isInteger || isI32PureExprIR(access.argumentExpression, cx.i32PureNames, cx.provenCharReads);
+  const integral = isInteger || isI32Pure(access.argumentExpression, cx);
   return { index: emitVecIndex(key, integral, cx), proven, staticIndex };
 }
 
@@ -7498,6 +7525,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     dynamicCarrierIsExternref: () =>
       cx.resolver?.dynamicCarrierIsExternref?.() === true && cx.resolver.resolveDynamic?.()?.kind === "externref",
     createsFunctionObjects: () => functionObjects.createsFunctionObjects(cx.resolver),
+    holdsBigInts: () => cx.resolver?.holdsBigInts?.() === true,
     isPristineGlobal: (identifier) => cx.resolver?.isPristineBuiltinGlobal?.(identifier) === true,
     foldsBuiltinMember: (identifier) => cx.resolver?.foldsBuiltinMember?.(identifier) === true,
     requireOwner: (ownerUnitId) =>
@@ -10488,10 +10516,9 @@ function lowerCarrierCompound(
     ] as const;
     return { old, updated: selectShortCircuit(logical, ...operands, cx, shortCircuitHost) };
   }
-  refuseBigIntDynamicOperand(cx, lhs, ...(rhs === null ? [] : [rhs]));
   const old = reference.read();
   const step =
-    rhs === null ? dynamicIncrement(old, token, cx) : { old, ...dynamicCompoundStep(token, old, lhs, rhs, cx) };
+    rhs === null ? dynamicIncrement(old, token, lhs, cx) : { old, ...dynamicCompoundStep(token, old, lhs, rhs, cx) };
   reference.write(step.stored);
   return step;
 }
@@ -10517,6 +10544,9 @@ function dynamicCompoundStep(
   cx: LowerCtx,
 ): { readonly updated: IrValueId; readonly stored: IrValueId } {
   const rhsValue = lowerExpr(rhs, cx, irDynamic());
+  const operands = { lhs: old, rhs: rhsValue, left, right: rhs };
+  const carried = lowerBigIntCarryingBinary(cx, compoundStepOperator(token), operands, functionObjectLoweringHost(cx));
+  if (carried !== null) return { updated: carried, stored: carried };
   const rhsType = cx.builder.typeOf(rhsValue);
   const rhsFamily = irOperandFamily(rhsType, rhs);
   if (
@@ -13383,7 +13413,6 @@ function lowerCompoundAssignment(
     store(result, proof.resultEncoding);
     return result;
   }
-  if (slotFamily === "dynamic") refuseBigIntDynamicOperand(cx, id, rhs);
   const binaryOp = numberCompoundBinaryOperator(compoundOp);
   // invariant (producer-promise): every caller passes a numeric compound operator (`isNumberCompoundAssignOperator`).
   if (binaryOp === undefined) throw new Error(`ir/from-ast: compound operator has no binary form in ${cx.funcName}`);
@@ -13505,14 +13534,13 @@ function lowerIncrementDecrement(
     );
   }
   if (slotFamily === "dynamic") {
-    refuseBigIntDynamicOperand(cx, id);
     const current =
       storage.kind === "moduleGlobal"
         ? cx.builder.emitGlobalGet(storage.globalRef, logicalType)
         : storage.kind === "slot"
           ? cx.builder.emitSlotReadAs(storage.slotIndex, logicalType)
           : cx.builder.emitRefCellGet(storage.value, capturedCellType!.inner);
-    const { old, updated, stored } = dynamicIncrement(current, op, cx);
+    const { old, updated, stored } = dynamicIncrement(current, op, id, cx);
     if (storage.kind === "moduleGlobal") cx.builder.emitGlobalSet(storage.globalRef, stored);
     else if (storage.kind === "slot") cx.builder.emitSlotWrite(storage.slotIndex, stored);
     else cx.builder.emitRefCellSet(storage.value, stored);
@@ -13837,28 +13865,6 @@ function boxMixedConditionalArm(
   return boxed;
 }
 
-/** (#7106 S1b) from-ast's half of the `typeof <ambient>` fold proof (see `lowerTypeOf`). */
-function ambientTypeofIdentifierTagFromAst(id: ts.Identifier, cx: LowerCtx): "object" | "function" | undefined {
-  if (cx.scope.get(id.text) !== undefined) return undefined;
-  if (cx.resolver?.isolatedSymbolBinding?.(id) === true) return "function";
-  const read = classifyIdentifierRead(id, cx);
-  if (read.kind === "realm-intrinsic") return functionObjects.realmIntrinsicTypeof(read.id);
-  const tag = AMBIENT_TYPEOF_TAGS[id.text];
-  if (tag === undefined) return undefined;
-  if (cx.resolver?.isAmbientBinding?.(id) !== true) return undefined;
-  if (cx.resolver?.isDirectModuleBinding?.(id) === true) return undefined;
-  return tag;
-}
-
-/** (#7106 S1b) The constant verdict of a `?:` test on `typeof <ambient>`: the selector admitted only the live arm. */
-function foldedAmbientConditionArm(expr: ts.ConditionalExpression, cx: LowerCtx): ts.Expression | undefined {
-  const folded = foldAmbientTypeofComparison(
-    expr.condition,
-    (id) => ambientTypeofIdentifierTagFromAst(id, cx) ?? absentGlobalTypeof(id, cx),
-  );
-  return folded === undefined ? undefined : folded ? expr.whenTrue : expr.whenFalse;
-}
-
 /**
  * (#7106 Stage 4, #7113) The selector's `dynamicConditionalValueArms` shape:
  * one arm is bound to the dynamic carrier (or is a nested conditional of this
@@ -13985,7 +13991,7 @@ function lowerConditionalBranches(
 function lowerConditional(expr: ts.ConditionalExpression, cx: LowerCtx, hint?: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerConditional(expr, cx, hint));
-  const liveArm = foldedAmbientConditionArm(expr, cx);
+  const liveArm = foldedTypeofConditionArm(expr, cx);
   if (liveArm !== undefined) return lowerExpr(liveArm, cx, hint ?? irVal({ kind: "f64" }));
   const dynamicJoin = tryLowerDynamicConditionalValue(expr, cx);
   if (dynamicJoin !== null) return dynamicJoin;
@@ -14198,6 +14204,8 @@ function lowerPrefixUnary(expr: ts.PrefixUnaryExpression, cx: LowerCtx): IrValue
     skipOuterExpressions(expr.operand).kind === ts.SyntaxKind.NullKeyword
       ? cx.builder.emitConst({ kind: "f64", value: 0 }, irVal({ kind: "f64" }))
       : lowerExpr(expr.operand, cx, irVal({ kind: "f64" }));
+  const carried = lowerBigIntCarryingPrefix(cx, expr, rand, functionObjectLoweringHost(cx));
+  if (carried !== null) return carried;
   switch (expr.operator) {
     case ts.SyntaxKind.MinusToken:
     case ts.SyntaxKind.PlusToken: {
@@ -14972,10 +14980,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   // NEVER uses `i32.trunc_sat_f64_s` as a substitute for arithmetic
   // (that was the exact bug that made a prior version of this fast path
   // unsound; see #3745's revert history).
-  const i32PureBitwiseOperands =
-    isIrBitwiseOperatorToken(op) &&
-    isI32PureExprIR(expr.left, cx.i32PureNames, cx.provenCharReads) &&
-    isI32PureExprIR(expr.right, cx.i32PureNames, cx.provenCharReads);
+  const i32PureBitwiseOperands = isIrBitwiseOperatorToken(op) && isI32Pure(expr.left, cx) && isI32Pure(expr.right, cx);
   const [lhs, rhs] = lowerBinaryOperands(expr, op, i32PureBitwiseOperands, additive.proofs, nullCompare, cx);
   const lt = typeOfValue(lhs, cx);
   const rt = typeOfValue(rhs, cx);
@@ -15010,9 +15015,9 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
     ((lt.kind === "dynamic" || rt.kind === "dynamic") && operandsAdmissible) ||
     comparisonTakesCarrier(op, lt, rt, host)
   ) {
-    if (isBigIntUnsafeDynamicOperator(op)) refuseBigIntDynamicOperand(cx, expr.left, expr.right);
-    const dynEq = tryLowerDynamicEq(expr, op, lhs, rhs, cx);
-    if (dynEq !== null) return dynEq;
+    const operands = { lhs, rhs, left: expr.left, right: expr.right };
+    const carried = lowerBigIntCarryingBinary(cx, op, operands, host) ?? tryLowerDynamicEq(expr, op, lhs, rhs, cx);
+    if (carried !== null) return carried;
     // `+` and the ToNumeric operators: the dynamic binary producer, shared with the compound assignments (#7354 O7).
     // The relational operators are disjoint from both.
     const dynBinary = lowerDynamicBinaryValues(op, lhs, rhs, expr.left, expr.right, cx);
@@ -15824,8 +15829,11 @@ function dynamicBinaryOnCarrier(result: IrValueId, cx: LowerCtx): IrValueId {
 function dynamicIncrement(
   current: IrValueId,
   op: ts.SyntaxKind,
+  operand: ts.Expression,
   cx: LowerCtx,
 ): UpdatedValues & { readonly stored: IrValueId } {
+  const carried = lowerBigIntCarryingUpdate(cx, op, operand, current, functionObjectLoweringHost(cx));
+  if (carried !== null) return carried;
   const numeric = cx.builder.emitDynToNumber(current);
   const one = cx.builder.emitConst({ kind: "f64", value: 1 }, IR_F64);
   const updated = cx.builder.emitBinary(

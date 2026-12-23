@@ -28,14 +28,13 @@ import { incompatibleReceiver, requireReceiverBrand } from "./dynamic-builtin-me
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   dataObject,
-  namedKey,
   rangeErrorAnswer,
   realmCall,
   syntaxErrorAnswer,
   typeErrorAnswer,
   typeErrorThen,
 } from "./dynamic-realm-calls.js";
-import { proxyGet } from "./dynamic-proxy.js";
+import { optionValue } from "./dynamic-proxy.js";
 import { allocated } from "./dynamic-typed-array-elements.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
@@ -132,23 +131,11 @@ function optionsObject(b: ObjectStaticBuilders, instr: IrInstr, options: IrValue
   );
 }
 
-/** Get(`options`, the option's name) of the Object `options`, a Proxy's by its `get` trap, then what it selects. */
+/** Get(`options`, the option's name) of the Object `options`, then what its value selects. */
 function optionOf(b: ObjectStaticBuilders, instr: IrInstr, options: IrValueId, option: OptionValue): Arm {
   const value = b.fresh();
-  const { key, instrs } = namedKey(b, option.name);
-  return (r) => [
-    ...instrs,
-    ...b.answeringProxies.splitKinds(
-      instr,
-      options,
-      (kind) => kind === "proxy",
-      (s) => proxyGet(b, instr, options, key, options, s),
-      () => (s) => [realmCall("js.object.get", [options, key, options], s)],
-      value,
-      CARRIER,
-    ),
-    ...option.of(b, instr, value, r),
-  ];
+  const read = optionValue(b, instr, options, option.name);
+  return (r) => [...read(value), ...option.of(b, instr, value, r)];
 }
 
 /**

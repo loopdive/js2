@@ -18,15 +18,18 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { ownPropertyDescriptors } from "./own-key-loop.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
+import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import {
-  V8_ERROR_KEYS,
-  WRAPPER_OF_PRIMITIVE,
-  isRealmCatalogKey,
-  nativeObjectStatic,
-  objectStaticId,
-} from "./builtin-prototype-keys.js";
-import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
-import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
+  TO_OBJECT,
+  getNamed,
+  realmCall,
+  typeErrorAnswer,
+  typeErrorThen,
+  type RealmConstructionBuilders,
+} from "./dynamic-realm-calls.js";
+import { objectAssign, objectPropertyList } from "./dynamic-copy-properties.js";
+import { objectFromEntries, objectGroupBy } from "./dynamic-iterated-objects.js";
+import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   BOOLEAN,
   CARRIER,
@@ -40,6 +43,7 @@ import {
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
+import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
 import {
   ownKeyList,
   ownPropertyOfKind,
@@ -58,10 +62,8 @@ import {
 } from "./dynamic-member-access.js";
 import {
   IS_OBJECT,
-  objectKinds,
   MEMBER_ACCESS_ARM,
   article,
-  canMakeWrapper,
   holdsFamily,
   isSymbolKind,
   type CarrierKind,
@@ -86,6 +88,7 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly stringOf: Conversion;
   /** The ToString half of ToPropertyKey: an object whose primitive is a Symbol is the run-time abort. */
   readonly keyTextOf: Conversion;
+  readonly primitivesOf: RealmConstructionBuilders["primitivesOf"];
   readonly toNumber: Conversion;
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
@@ -168,54 +171,6 @@ export function dynamicEvaluatedKey(b: ObjectStaticBuilders, instr: Call): IrIns
     ...new Set<CarrierKind>([...primitives, ...(primitives.length < held.length ? ["string" as const] : [])]),
   ]);
   return keyKeeping(b, instr, value, result, (kind) => !IS_OBJECT[kind]);
-}
-
-/**
- * `COPY_SOURCE_HELPER(source)`: the object CopyDataProperties (§7.3.26) reads, ToObject(source), or `undefined` where
- * there is nothing to copy: for `undefined` and `null` (step 3), and for a number, a Boolean, a Symbol or a BigInt,
- * whose wrapper owns no property. A string's wrapper owns its indices: the String object where the program can make
- * one (`canMakeWrapper`); elsewhere an empty string copies nothing and any other is the run-time abort.
- */
-export function dynamicCopySource(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const [source, result] = [instr.args[0]!, instr.result!];
-  const nothing: Arm = (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind !== "string") return IS_OBJECT[kind] ? [carried(source, r)] : nothing(r);
-    if (canMakeWrapper(b.program.objects, WRAPPER_OF_PRIMITIVE.string)) return toObjectOf(b, source, kind, r)!.instrs;
-    const characters = b.fresh();
-    const indices: Arm = (s) => b.abort(instr, "CopyDataProperties of a string in a program without String objects", s);
-    return [
-      b.intrinsic(instr, "js.value.to_boolean", [source], characters),
-      b.branch(characters, indices, nothing, r, CARRIER),
-    ];
-  };
-  b.kinds.learn(
-    result,
-    b.admitted.filter((kind) => IS_OBJECT[kind] || kind === "undefined"),
-  );
-  return b.kindChain(instr, source, result, arm, b.kinds.kindsOf(source), CARRIER);
-}
-
-/**
- * `COPY_SOURCE_KEYS_HELPER(from)`: the [[OwnPropertyKeys]] of what {@link dynamicCopySource} answered, as a realm
- * array: an object's own keys (the list Reflect.ownKeys answers), none for `undefined`.
- */
-export function dynamicCopySourceKeys(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const from = instr.args[0]!;
-  const object = b.fresh();
-  b.kinds.learn(object, objectKinds(b.kinds.kindsOf(from)));
-  return b.splitKinds(
-    instr,
-    from,
-    (kind) => IS_OBJECT[kind],
-    (r) => [carried(from, object), ...ownKeyList(b, instr, b.program, object, "js.object.own-keys")(r)],
-    () => (r) => {
-      const length = b.fresh();
-      return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
-    },
-    instr.result!,
-    CARRIER,
-  );
 }
 
 /**
@@ -376,16 +331,17 @@ export const dynamicObjectStatic = (b: ObjectStaticBuilders, instr: Call, name: 
  */
 export function objectStaticTest(
   b: ObjectStaticBuilders,
-  instr: Call,
+  { instr, callee, args, argumentVector }: BuiltinCall,
   name: NativeObjectStatic,
-  callee: IrValueId,
-  args: readonly IrValueId[],
 ): BuiltinMethodTest {
   return identityTest(b, instr, objectStaticId(name), callee, (r) => {
     const padded = paddedArguments(b, instr, args, nativeObjectStatic(name)!.length);
-    return [...padded.instrs, ...objectStatic(b, instr, name, padded.values, r)];
+    return [...padded.instrs, ...objectStatic(b, instr, name, padded.values, r, argumentVector)];
   });
 }
+
+/** Whether `Object.<name>` reads every argument of its call: `assign`'s sources. Any other reads its `length` first. */
+export const readsEveryArgument = (name: NativeObjectStatic): boolean => name === "assign";
 
 /** `args` padded with `undefined` to `length` (the arguments a built-in's call lacks): their definitions and the list. */
 export function paddedArguments(
@@ -403,7 +359,8 @@ export function paddedArguments(
 }
 
 /**
- * The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). (#8158) A static
+ * The algorithm of `Object.<name>(…args)` into `result`. `args` is as long as the static's `length`; for a static that
+ * {@link readsEveryArgument} it holds every argument, or `argumentVector` does in a call through a value. (#8158) A static
  * that runs the internal method of a trap on its first argument (`OBJECT_TRAPS`, named as the static) answers a proxy
  * by that trap ({@link proxyStatic}).
  */
@@ -413,7 +370,10 @@ export function objectStatic(
   name: NativeObjectStatic,
   args: readonly IrValueId[],
   result: IrValueId,
+  argumentVector?: IrValueId,
 ): IrInstr[] {
+  if (name === "assign") return objectAssign(b, { args, argumentVector }, instr, result);
+  if (name === "entries" || name === "values") return objectPropertyList(b, instr, name, args[0]!, result);
   if (!OBJECT_TRAPS.includes(name as ObjectTrap)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
   return withProxies(
@@ -442,7 +402,7 @@ function proxyStatic(
       return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, trap, proxy, [], s), r);
     case "preventExtensions":
       // §20.1.2.18 step 3: a `false` answer is the TypeError.
-      return orThrow(b, instr, trap, proxy, (s) => proxies.internal(instr, trap, proxy, [], s));
+      return orThrow(b, instr, falsishTrap(trap), proxy, (s) => proxies.internal(instr, trap, proxy, [], s));
     case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.
@@ -455,7 +415,7 @@ function proxyStatic(
       // TypeError. The arguments are padded to the static's `length`, 3.
       const [operand, attributes] = operands as readonly [IrValueId, IrValueId];
       const key = b.fresh();
-      const define = orThrow(b, instr, trap, proxy, (s) =>
+      const define = orThrow(b, instr, falsishTrap(trap), proxy, (s) =>
         proxies.internal(instr, trap, proxy, [key, attributes, "throw"], s),
       );
       return (r) => [...toPropertyKey(b, instr, operand, key), ...define(r)];
@@ -463,17 +423,18 @@ function proxyStatic(
   }
 }
 
-/** The Boolean `done` of a proxy's internal method `trap`, then `proxy`, or the TypeError where it answers false. */
+const falsishTrap = (trap: ObjectTrap) => `'${trap}' on proxy: trap returned falsish`;
+/** The Boolean `done` of an internal method of `object`, then `object`, or the TypeError `message` where it is false. */
 const orThrow =
-  (b: ObjectStaticBuilders, instr: IrInstr, trap: ObjectTrap, proxy: IrValueId, done: Arm): Arm =>
+  (b: ObjectStaticBuilders, instr: IrInstr, message: string, object: IrValueId, done: Arm): Arm =>
   (result) => {
     const answer = b.fresh();
     return [
       ...done(answer),
       b.branch(
         answer,
-        (s) => [carried(proxy, s)],
-        (s) => typeErrorAnswer(b, instr, `'${trap}' on proxy: trap returned falsish`, s),
+        (s) => [carried(object, s)],
+        (s) => typeErrorAnswer(b, instr, message, s),
         result,
         CARRIER,
       ),
@@ -597,7 +558,7 @@ export const describedBy =
 function ordinaryObjectStatic(
   b: ObjectStaticBuilders,
   instr: Call,
-  name: NativeObjectStatic,
+  name: Exclude<NativeObjectStatic, "assign" | "entries" | "values">,
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
@@ -686,6 +647,8 @@ function ordinaryObjectStatic(
       );
     case "defineProperties":
       return onObject(unlessUnheldKey(b, instr, first, undefined, (r) => defineAll(first, second, r, "TypeError")));
+    case "fromEntries":
+      return objectFromEntries(b, instr, first)(result);
     case "getOwnPropertyDescriptor":
       return byConverted(
         first,
@@ -725,6 +688,8 @@ function ordinaryObjectStatic(
           nullish(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : [realmCall("js.object.create-default", [], r)],
         result,
       );
+    case "groupBy":
+      return objectGroupBy(b, instr, [first, second!])(result);
     case "getPrototypeOf":
       // §20.1.2.12: ToObject(O).[[GetPrototypeOf]](); a primitive's wrapper links to the realm's wrapper prototype.
       return byKind(
@@ -761,15 +726,18 @@ function ordinaryObjectStatic(
     case "freeze":
     case "seal":
     case "preventExtensions": {
-      // PreventExtensions and SetIntegrityLevel of an ordinary object always succeed; the call answers `first`.
+      // PreventExtensions and SetIntegrityLevel of an ordinary object always succeed; the call answers `first`. (#8692)
+      // PreventExtensions of a view on a resizable buffer does not, which is the TypeError (§20.1.2.18 step 3).
       // ES2015+: a primitive argument is returned as is, never a TypeError.
-      const set = (r: IrValueId) =>
-        name === "preventExtensions"
-          ? [realmCall("js.object.prevent-extensions", [first], r)]
-          : b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
+      const prevents = name === "preventExtensions";
+      const set: Arm = prevents
+        ? preventExtensionsOf(b, first)
+        : (r) => b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
       return byKind(
         first,
-        (r) => [...set(b.fresh()), carried(first, r)],
+        prevents && b.program.objects.resizableBuffers
+          ? orThrow(b, instr, "Cannot prevent extensions of a view on a resizable buffer", first, set)
+          : (r) => [...set(b.fresh()), carried(first, r)],
         (_kind, r) => [carried(first, r)],
         result,
       );

@@ -26,6 +26,7 @@ import {
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
 import {
   computedMemberAccess,
   type MemberAccessBuilders,
@@ -36,6 +37,7 @@ import {
 import {
   callbackCall,
   getNamed,
+  namedKey,
   realmCall,
   typeErrorAnswer,
   typeErrorThen,
@@ -86,15 +88,18 @@ export function dynamicProxyConstruction(
   return [...padded.instrs, ...object(target, object(handler, create))(result)];
 }
 
-/** `then` with `value` as an object that is no proxy, else the run-time abort `reason`. */
-const unlessProxy = (
+/** `then` with `value` as a value that is no proxy, else the run-time abort `reason`. */
+export const unlessProxy = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   value: IrValueId,
   reason: string,
   then: (object: IrValueId) => Arm,
   resultType: IrType,
-): Arm => byProxy(b, instr, value, () => (s) => b.abortAs(instr, reason, s, resultType), then, resultType);
+): Arm =>
+  b.kinds.kindsOf(value).includes("proxy")
+    ? byProxy(b, instr, value, () => (s) => b.abortAs(instr, reason, s, resultType), then, resultType)
+    : then(value);
 
 /**
  * `then` with a trap's `target` as no proxy, else the run-time abort: an invariant check reads the target's own
@@ -567,6 +572,23 @@ export function proxyGet(
   })(result);
 }
 
+/** Get(`options`, `name`) of the options Object `options`, a Proxy's by its `get` trap. */
+export function optionValue(b: ObjectStaticBuilders, instr: IrInstr, options: IrValueId, name: string): Arm {
+  const { key, instrs } = namedKey(b, name);
+  return (r) => [
+    ...instrs,
+    ...b.answeringProxies.splitKinds(
+      instr,
+      options,
+      (kind) => kind === "proxy",
+      (s) => proxyGet(b, instr, options, key, options, s),
+      () => (s) => [realmCall("js.object.get", [options, key, options], s)],
+      r,
+      CARRIER,
+    ),
+  ];
+}
+
 /**
  * §10.5.9 [[Set]](key, value, proxy) of `proxy` into `result`: the Boolean (#8005) Reflect.set answers, or the unread
  * carrier of a PutValue, whose `false` strict code throws (`failure`).
@@ -745,7 +767,7 @@ const preventExtensions: ObjectTrapMethods["preventExtensions"] = (b, instr) => 
       },
       result,
     ),
-  forward: (target) => (r) => [realmCall("js.object.prevent-extensions", [target], r)],
+  forward: (target) => preventExtensionsOf(b, target),
 });
 
 /**

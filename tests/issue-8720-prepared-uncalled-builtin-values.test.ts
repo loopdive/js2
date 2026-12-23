@@ -22,6 +22,7 @@ const CALLS = [
   "var f = Function.prototype.bind; return new a();",
   "return a.replace(/x/g, a.b);",
   "return a.replace(/x/, function (m) { return m; });",
+  "return [a.replace(/x/, a.b), /x/[Symbol.replace](a, a.b)];",
 ];
 /** What stands beside the uncalled function: each makes the program hold different function values, none is top-level code. */
 const REST = [" var x = 1;", " var g = function () {};", " class A { m() { return 1; } }"];
