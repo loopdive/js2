@@ -214,3 +214,17 @@ HEADGREEN permits the combined tip to merge. Never report an untested prefix
 green. A future tip-only scheduler must preserve pending prefix checks, verify
 the whole stack against main and resume prefix tests when the tip disappears
 or fails. See #6762 for prior regressions from classifying only the top diff.
+
+## 2026-12-23 — Remove three full-history checkouts from the queue
+
+In five consecutive successful queue CI runs (51214475133, 51217671122,
+51217673228, 51219116493, 51219766508), the checkout before the equivalence
+matrix took 47–120 seconds (median 66). The depth-two IR checkout in the same
+runs took 13–16 seconds (median 14). The pinned and changed test jobs each
+fetched the full history again (medians 79 and 66 seconds). These jobs
+overlap, so the times cannot be added to predict wall-clock savings.
+
+The changes job reads HEAD and its parent. The pinned list only reads HEAD.
+The issue selector retains its exact three-dot diff, with a depth-two queue
+checkout and a full-history fallback for wider groups. Missing evidence fails
+selection. Push and dispatch retain full history for merge-base discovery.

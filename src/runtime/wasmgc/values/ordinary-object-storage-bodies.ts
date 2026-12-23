@@ -25,6 +25,7 @@ export interface OrdinaryObjectGrowResources {
   readonly tombstoneFlag: number;
 }
 
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
 import { asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
 
@@ -32,14 +33,18 @@ export { NATIVE_OBJECT_INITIAL_CAPACITY };
 /** (#7700) The field of an ordinary object that counts its inserted own properties ({@link ordinaryObjectStorageFields}). */
 export const ORDINARY_OBJECT_COUNT_FIELD = 2;
 
-/** Initialize the storage fields shared by ordinary objects and their native subtypes. */
-export function ordinaryObjectStorageFields(propMapTypeIdx: TypeHandle, initialCapacity: number, flags = 0): Instr[] {
+/** Initialize the storage fields shared by ordinary objects and their native subtypes; `flags` is the word or pushes it. */
+export function ordinaryObjectStorageFields(
+  propMapTypeIdx: TypeHandle,
+  initialCapacity: number,
+  flags: number | readonly Instr[] = 0,
+): Instr[] {
   return [
     { op: "i32.const", value: initialCapacity },
     { op: "array.new_default", typeIdx: propMapTypeIdx },
     { op: "i32.const", value: 0 }, // count
     { op: "i32.const", value: 0 }, // tombstones
-    { op: "i32.const", value: flags }, // flags
+    ...(typeof flags === "number" ? [{ op: "i32.const", value: flags } as const] : flags),
     { op: "i32.const", value: 0 }, // nextSeq
   ];
 }
@@ -52,7 +57,7 @@ export const nativeObjectHeader = (
   objectTypeIdx: number,
   propMapTypeIdx: TypeHandle,
   prototype: readonly Instr[],
-  brand = 0,
+  brand?: RealmBrand,
 ): Instr[] => [
   ...prototype,
   ...asOrdinaryObject(objectTypeIdx),
@@ -246,19 +251,19 @@ export function buildOrdinaryObjectInsertBody(
   ];
 }
 
-/** The grow layout reserves old table (1), index (3), length (4) and current entry (5). */
+/** Visit each occupied, non-deleted slot once, in map order. */
 export function scanLivePropertyEntries(
   {
     propMapTypeIdx,
     propEntryTypeIdx,
     tombstoneFlag: FLAG_TOMBSTONE,
   }: Pick<OrdinaryObjectGrowResources, "propMapTypeIdx" | "propEntryTypeIdx" | "tombstoneFlag">,
+  { map, cursor, capacity, entry }: { map: number; cursor: number; capacity: number; entry: number },
   liveEntry: Instr[],
 ): Instr[] {
   return [
-    // for i in 0..oldLen: replay live entries
     { op: "i32.const", value: 0 },
-    { op: "local.set", index: 3 },
+    { op: "local.set", index: cursor },
     {
       op: "block",
       blockType: { kind: "empty" },
@@ -267,23 +272,23 @@ export function scanLivePropertyEntries(
           op: "loop",
           blockType: { kind: "empty" },
           body: [
-            { op: "local.get", index: 3 },
-            { op: "local.get", index: 4 },
+            { op: "local.get", index: cursor },
+            { op: "local.get", index: capacity },
             { op: "i32.ge_u" },
             { op: "br_if", depth: 1 },
-            // e = old[i]
-            { op: "local.get", index: 1 },
-            { op: "local.get", index: 3 },
+
+            { op: "local.get", index: map },
+            { op: "local.get", index: cursor },
             { op: "array.get", typeIdx: propMapTypeIdx },
-            { op: "local.tee", index: 5 },
-            // if e != null && !(e.flags & TOMBSTONE): re-insert
+            { op: "local.tee", index: entry },
+
             { op: "ref.is_null" },
             { op: "i32.eqz" },
             {
               op: "if",
               blockType: { kind: "empty" },
               then: [
-                { op: "local.get", index: 5 },
+                { op: "local.get", index: entry },
                 { op: "ref.as_non_null" },
                 { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
                 { op: "i32.const", value: FLAG_TOMBSTONE },
@@ -296,11 +301,11 @@ export function scanLivePropertyEntries(
                 },
               ],
             },
-            // i++
-            { op: "local.get", index: 3 },
+
+            { op: "local.get", index: cursor },
             { op: "i32.const", value: 1 },
             { op: "i32.add" },
-            { op: "local.set", index: 3 },
+            { op: "local.set", index: cursor },
             { op: "br", depth: 0 },
           ],
         },

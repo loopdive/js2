@@ -10,10 +10,12 @@ import {
   argumentsLengthReceiver,
   argumentsObjectOwner,
   argumentsUsePlan,
+  hasArgumentsFrame,
   ownArgumentsObjectUse,
   materializesStableArguments,
   mappedArgumentNames,
   rebindsStableArguments,
+  type ArgumentsFrameOwner,
 } from "../analysis/ast-scope.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
@@ -54,7 +56,7 @@ export interface ArgumentsFrame {
   count?: IrValueId;
   /** An object frame's arguments, as the vector its object was made of. */
   readonly vector?: IrValueId;
-  readonly object?: { owner: ts.FunctionExpression | ts.FunctionDeclaration; value: IrValueId };
+  readonly object?: { owner: ArgumentsFrameOwner; value: IrValueId };
   readonly indexed?: {
     owner: ts.SignatureDeclaration;
     incoming: readonly IrValueId[];
@@ -185,8 +187,8 @@ function requireDynamicIncoming(incoming: readonly IrValueId[], builder: IrFunct
 }
 
 /**
- * Everything an indexed read takes at entry, before a nested call can replace it. (#7717) A function expression's
- * frame is a declaration's; a method or accessor takes none.
+ * Everything an indexed read takes at entry, before a nested call can replace it. (#7717, #8464) A function
+ * expression's, an object method's and an accessor's frame is a declaration's; only synchronous generators take a class method frame.
  *
  * The caller sets `count` (`emitDynArgumentsLength`) after this returns, never before: reading the count clears the
  * published extras (`__extra_args`) this frame takes. The count stays the caller's because a declaration reads it only
@@ -198,7 +200,7 @@ export function functionArgumentsFrame(
   options: Pick<AstToIrOptions, "unselected" | "functionCodeStrict" | "resolver">,
   builder: IrFunctionBuilder,
 ): ArgumentsFrame | undefined {
-  if (!ts.isFunctionDeclaration(fn) && !ts.isFunctionExpression(fn)) return undefined;
+  if (!hasArgumentsFrame(fn)) return undefined;
   const { use, writes, deletes, extras, computedReads } = argumentsUsePlan(fn);
   if (use === "indexed" && options.unselected && options.functionCodeStrict !== undefined) {
     const slots = new Map<number, MutablePosition>();

@@ -343,7 +343,7 @@ export function symbolMethodAnswer(
           return [...symbolDescriptiveString(b, instr, receiver, text), carried(text, r)];
         };
   return (result) =>
-    b.kindChain(
+    b.answeringProxies.kindChain(
       instr,
       receiver,
       result,
@@ -392,9 +392,8 @@ export function requireOwnSpecies(b: ChainBuilders, instr: IrInstr, ctor: IrValu
 
 /**
  * `ordinary`, unless Get(`object`, `@@name`) is neither `undefined` nor `null`: then the run-time abort, since the
- * realm honours no protocol property of a program's object (it calls no `@@toPrimitive` or `@@hasInstance` method and
- * reads no `@@toStringTag`). The Get is the operation's own first step, so a getter runs where the specification
- * runs it.
+ * realm does not honour this protocol property of a program's object (it calls no `@@hasInstance` method and constructs
+ * by no `@@species`). The Get is the operation's own first step, so a getter runs where the specification runs it.
  */
 export function unlessSymbolProtocol(
   b: ChainBuilders,

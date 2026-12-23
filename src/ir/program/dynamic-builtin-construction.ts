@@ -5,9 +5,8 @@
  * its own `new` (`dynamic-realm-construction.ts`), whose object takes its [[Prototype]] from newTarget
  * (GetPrototypeFromConstructor, §10.1.14).
  *
- * The two differ in where that prototype is found ({@link Operands}). `super(…)` finds it on `receiver`, the ordinary
- * object the derived constructor's own [[Construct]] already made from it: a class's `prototype` is fixed, so reading
- * it early runs no program code. `Reflect.construct` reads it off newTarget, where it may be an accessor, so each
+ * The two differ in when that prototype is read ({@link Operands}). `super(…)` has it already: a class's `prototype` is
+ * fixed, so reading it early runs no program code. `Reflect.construct` reads it off newTarget, where it may be an accessor, so each
  * family reads it at its specification's step.
  *
  * Only `Reflect.construct` passes a derived constructor a newTarget that is no class, whose `prototype` may be no
@@ -39,11 +38,11 @@ import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, holdsFamily, isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { CARRIER, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
-/** The operands of a `super(…)`: the parent, the new object new.target's `prototype` made, and the argument vector. */
+/** The operands of a `super(…)`: the parent, the new object's prototype by new.target, and the argument vector. */
 export interface SuperOperands {
   readonly instr: IrInstr;
   readonly parent: IrValueId;
-  readonly receiver: IrValueId;
+  readonly prototype: IrValueId;
   readonly list: IrValueId;
 }
 
@@ -73,43 +72,32 @@ const namedConstructors = (b: ObjectStaticBuilders): HeritageConstructor[] => [
 /** The parents' identity tests of a `super(…)`. */
 export function builtinSuperTests(
   b: ObjectStaticBuilders,
-  { instr, parent, receiver, list }: SuperOperands,
+  { instr, parent, prototype, list }: SuperOperands,
 ): (() => BuiltinMethodTest)[] {
-  const link = (object: IrValueId): IrInstr[] => {
-    const prototype = b.fresh();
-    return [
-      realmCall("js.object.get-prototype-of", [receiver], prototype),
-      realmCall("js.object.set-prototype-link", [object, prototype]),
-    ];
-  };
+  const link = (object: IrValueId): IrInstr[] => [realmCall("js.object.set-prototype-link", [object, prototype])];
   const operands: Operands = {
     instr,
     callee: parent,
     list,
     prototype: () => ({ instrs: [], link }),
-    object: () => (r) => [carried(receiver, r)],
+    object: () => (r) => [realmCall("js.object.create-with-prototype", [prototype], r)],
   };
   return [...new Set([OBJECT, ...namedConstructors(b)])].map((ctor) => () => {
     const construct = constructed(b, operands, ctor);
-    const answer = ctor.id === OBJECT.id ? construct : unlessDefaultPrototype(b, instr, receiver, construct);
+    const answer = ctor.id === OBJECT.id ? construct : unlessDefaultPrototype(b, instr, prototype, construct);
     return identityTest(b, instr, ctor.id, parent, answer);
   });
 }
 
 /**
- * `construct` where the new object's [[Prototype]] is not %Object.prototype%, else the abort: the object does not tell a
+ * `construct` where the new object's prototype is not %Object.prototype%, else the abort: it does not tell a
  * new.target whose `prototype` is %Object.prototype% from one whose `prototype` is no object.
  */
-function unlessDefaultPrototype(b: ObjectStaticBuilders, instr: IrInstr, receiver: IrValueId, construct: Arm): Arm {
+function unlessDefaultPrototype(b: ObjectStaticBuilders, instr: IrInstr, prototype: IrValueId, construct: Arm): Arm {
   return (r) => {
-    const prototype = b.fresh();
     const reason = "super() of a realm built-in constructor whose new.target gives the new object Object.prototype";
     const isDefault = identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, (s) => b.abort(instr, reason, s));
-    return [
-      realmCall("js.object.get-prototype-of", [receiver], prototype),
-      ...isDefault.instrs,
-      b.branch(isDefault.cond, isDefault.answer, construct, r, CARRIER),
-    ];
+    return [...isDefault.instrs, b.branch(isDefault.cond, isDefault.answer, construct, r, CARRIER)];
   };
 }
 

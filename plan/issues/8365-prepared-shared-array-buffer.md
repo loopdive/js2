@@ -106,7 +106,6 @@ The 11 that do not pass:
 | --- | --- |
 | 6 | `Reflect.construct` of a buffer constructor with another `newTarget` (`DataView/custom-proto-access-throws-sab.js`, `DataView/custom-proto-if-not-object-fallbacks-to-default-prototype-sab.js`, `DataView/custom-proto-if-object-is-used-sab.js`, `SharedArrayBuffer/prototype-from-newtarget.js`, `newtarget-prototype-is-not-object.js`, `data-allocation-after-object-creation.js`), and their ArrayBuffer and DataView siblings alike |
 | 3 | a second realm (`$262.createRealm`; `proto-from-ctor-realm*.js`) |
-| 2 | `class extends SharedArrayBuffer` (#8167) |
 
 Byte identity: `scripts/prepared-byte-identity.mts` over its 805 programs answers the same on main 66092419 and on this
 branch merged with it. The 209 Atomics files stop at the missing `Atomics` still (#8540).
@@ -114,3 +113,9 @@ branch merged with it. The 209 Atomics files stop at the missing `Atomics` still
 Not modelled, and a run-time abort as before: a `slice` whose species is the other buffer's constructor
 (`shared.constructor = ArrayBuffer`), where the specification throws the TypeError of a wrong result. The realm aborts
 alike on `Map` or `Array` as an ArrayBuffer's species, for it constructs few built-ins through a value.
+
+**Merge with main 073e74bd (2026-12-22).** Issue 8441 landed, so `class extends SharedArrayBuffer` works: its two files pass.
+An options argument that is no object is ignored, as main now does for `ArrayBuffer`. Run again after the merge: 133 files that
+name the shared buffer (without Atomics), 123 pass; the other 10 are the nine of the table above and
+`TypedArray/prototype/set/typedarray-arg-set-values-diff-buffer-same-type-sab.js`, one of four `set` files whose compile takes
+about 20 s and runs into the limit now and then, before this merge too.
