@@ -13,6 +13,7 @@ import {
   type ArgumentVectorTypes,
 } from "./argument-vector-bodies.js";
 import { buildArgumentVector } from "./builtin-caller-bodies.js";
+import { asEq } from "./prototype-receiver-bodies.js";
 
 /** What the kernel knows of a key of the global object without reading the storage. */
 const PRESENT = 1;
@@ -162,12 +163,12 @@ export const mayHaveUnstoredKey = ({ keyState }: GlobalObjectOperands, key: numb
  * says, with the key's state in the local `state`. No program changes the answer: a declaration's property is not
  * configurable, and a delete or define of a realm global's key the storage lacks aborts.
  */
-export function wherePresentGlobalKey(d: StateOperands, state: number, then: Instr[]): Instr[] {
+export function wherePresentGlobalKey(d: TableOperands, state: number, then: Instr[]): Instr[] {
   if (!d.globalObject) return [];
   return [
-    get(0),
-    { op: "global.get", index: d.globalObject.object },
-    { op: "call", funcIdx: d.sameValue },
+    ...asEq(get(0)),
+    ...asEq({ op: "global.get", index: d.globalObject.object }),
+    { op: "ref.eq" },
     when([
       ...mayHaveUnstoredKey(d.globalObject, 1),
       { op: "local.tee", index: state },

@@ -36,6 +36,7 @@ const ordinaryCall = (owner: string) => `ir/from-ast: direct call to "eval" has 
 // (#7354 F2) A call through the catch binding: no function value in the program, so always the TypeError.
 const DYNAMIC_CALL =
   "dynamic operation js.closure.call:1 in a program that creates no function value has no Prepared intrinsic";
+const EARLY_READ = "script var 'eval' binds the global's existing eval, which this path does not read through it";
 /** The call lowers as a call of the binding: the program compiles with no literal eval source. */
 const COMPILES = Symbol("compiles");
 
@@ -85,8 +86,10 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
   // Each `eval` here resolves to a source binding, so it is an ordinary callee and the compile stops at its own first
   // gap. Where that gap is the declaration itself, the call is never lowered: the walk test below pins those forms.
   it.each([
-    ["a hoisted top-level var", 'eval("1");\nvar eval = function (v) { return v; };', COMPILES],
-    ["a top-level var without a value", 'var eval;\neval("1");', DYNAMIC_CALL],
+    ["a top-level var", 'var eval = function (v) { return v; };\neval("1");', COMPILES],
+    // (#8718) The call finds the built-in there: a `var` leaves it in place until a value is stored.
+    ["a hoisted top-level var", 'eval("1");\nvar eval = function (v) { return v; };', EARLY_READ],
+    ["a top-level var without a value", 'var eval;\neval("1");', EARLY_READ],
     ["a var hoisted out of a block", 'eval("1");\nif (true) { var eval = 1; }', ordinaryCall("<module-init>")],
     ["a top-level var seen from a function", 'function f() { eval("1"); }\nvar eval;', DYNAMIC_CALL],
     ["an object pattern var", 'eval("1");\nvar { eval } = { eval: 1 };', ordinaryCall("<module-init>")],

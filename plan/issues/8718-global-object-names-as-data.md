@@ -13,7 +13,7 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 parent: 7354
-related: [8045, 8143, 8414]
+related: [7672, 8045, 8143, 8414]
 ---
 
 # The global object's names as data
@@ -66,6 +66,7 @@ its state, in parts of 4,096 names, since V8 refuses an array literal of more th
 | `src/ir/program/native-realm-requirements.ts` | One field `globalKeys` instead of three |
 | `src/runtime/wasmgc/values/global-key-bodies.ts` (new) | The table, the walks over it, `globalKeyState` |
 | `builtin-function-property-bodies.ts`, `builtin-function-prototype-bodies.ts`, `own-key-walk-bodies.ts`, `realm-family-bodies.ts`, `source-object-bodies.ts` | Walk the table or ask `globalKeyState`; `createdKeyMiss`, `unstoredGlobalKey`, `enumeratedGlobal` are deleted |
+| `src/ir/realm/early-global-var-read.ts` (new, after the review) | Finds a read of `var escape` and the like before the variable holds a value |
 | `src/backend/wasmgc/resources/native-builtin-function*.ts` | Reserve and fill the global and the function; one validation instead of three |
 
 The compiler's direct access to a script variable stays as it is. Reused: the argument vector and its loop (`argumentVectorEach`,
@@ -116,3 +117,28 @@ for a property of the global object.
 | `n = 0` without a declaration | 45,486 | 49,770 |
 
 The last one grows since the kernel now tells an unknown name from one of the realm's, where it had the name `n` in its code.
+
+### After the review (2026-12-23, on main cf59dd59bb)
+
+**A `var` of a built-in's name.** `var parseInt; for (var k in this); typeof parseInt` stopped at the for-in before. With the table the for-in
+is right, and the program went on to a wrong answer: this path gives a script's `var` a home of its own, which is `undefined`, where the
+declaration leaves the realm's `parseInt` in place. The fault is older (`var parseInt; typeof parseInt` alone read `undefined` on main too).
+
+- The right answer is not written twice: issue 7672 (PR 8678) gives such a `var` no home, so the name stays the realm's. It covers a `var` without a
+  value that nothing writes; the others are issue 8729.
+- Here the compiler refuses by name, in every program: a read of such a `var` that may run before the program has stored a value in it. A `var`
+  nobody reads, and a read after a store that always runs, work as before. No test262 file is refused by it (all 28,066 script files that spell `var` and a
+  global's name were scanned). A read in a declared function counts as early, since the function can be called before the store:
+  `var escape = 5; function f() { return escape; }` is refused although it answered rightly. #8729 ends that.
+- Whoever merges second, this change or issue 7672: the names that issue leaves without a home must be left out in `varsOfRealmGlobals`.
+
+**A Module** counted its own `var` among the keys of the global object: `var x = 1; globalThis.x` stopped. It is `undefined` now.
+
+**Time.** `k in q` on an ordinary object was slower in a program that uses the global object: each step along the prototypes compared the object with
+the global object by SameValue, the comparison for all values. That comparison now runs only on objects with the mark of an incomplete built-in, and
+`in` compares references. 2 million tests, CPU ms, smallest and median of two rounds of 8:
+
+| Program | Before (main) | With the table | Now |
+|---|---|---|---|
+| `this.zz = 1`, then `k in q` | 470 / 494, 472 / 483 | 591 / 689, 578 / 622 | 489 / 521, 475 / 486 |
+| `"q" in this`, then `k in q` | 667 / 735 | 691 / 758 | 561 / 697 |

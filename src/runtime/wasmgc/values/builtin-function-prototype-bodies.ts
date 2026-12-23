@@ -11,6 +11,7 @@ import {
 } from "./builtin-function-bodies.js";
 import {
   abortIfUnmodelled,
+  branchIfShape,
   buildBuiltinFunctionEntryGet,
   findInStorage,
   type BuiltinFunctionPropertyOperands,
@@ -47,33 +48,14 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => 
  * The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown, unless its
  * initial shape is known. (#8130) An object linked to an entry answers it.
  */
-const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => {
-  const unmodelled = abortIfUnmodelled(d, object(d, cursor));
-  return [
-    ...(d.partialObjectShapes.length
-      ? [
-          {
-            op: "block",
-            blockType: empty,
-            body: [
-              ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
-                get(cursor),
-                { op: "global.get", index: singleton },
-                call(d.sameValue),
-                { op: "br_if", depth: 0 },
-              ]),
-              ...unmodelled,
-            ],
-          } satisfies Instr,
-        ]
-      : unmodelled),
-    ...entryLink(d, cursor, [
-      ...object(d, cursor),
-      { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-      { op: "extern.convert_any" },
-    ]),
-  ];
-};
+const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => [
+  ...abortIfUnmodelled(d, object(d, cursor), branchIfShape(d, cursor, d.partialObjectShapes)),
+  ...entryLink(d, cursor, [
+    ...object(d, cursor),
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
+    { op: "extern.convert_any" },
+  ]),
+];
 /**
  * (#8130) Whether the link of the object in `cursor` is still the unresolved null it was created with
  * ({@link entryLinkedObjects}): null without the known-null mark.

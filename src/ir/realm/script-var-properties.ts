@@ -244,7 +244,7 @@ export function scriptVarProperties(
     }
     // (#8143) An escaped global object, a key a write creates and a spelled key nothing creates: its storage may lack
     // the key read. (#8414) A presence test of a function declaration's or a realm global's name reads one too.
-    const declaredKeys = new Set(scriptGlobalDeclarations(script).names);
+    const declaredKeys = new Set(scriptGoal ? scriptGlobalDeclarations(script).names : []);
     readsUnstoredKey =
       globalEscapes ||
       implicit.size > 0 ||

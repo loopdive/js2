@@ -103,3 +103,43 @@ it(
   },
   SLOW,
 );
+
+it.each([
+  ["never stored", `var parseInt; for (var k in this); var out = typeof parseInt;`],
+  ["beside a presence test", `var escape; var out = ("escape" in this) + typeof escape;`],
+  ["beside a created name", `var decodeURI; w = 1; for (var k in this); var out = typeof decodeURI;`],
+  ["in its own initializer", `var parseInt = parseInt || 3; for (var k in this); var out = typeof parseInt;`],
+  ["stored under a condition", `var escape; for (var k in this) if (k === "x") escape = 1; var out = typeof escape;`],
+  ["in a function called before the store", `var out = f(); var isNaN = 5; function f() { return typeof isNaN; }`],
+])("refuses a var of a realm global read without a value: %s", async (_name, body) => {
+  const { errors } = await compileAfterRpc(body, runnerOptions());
+  expect(errors.map(({ message }) => message).join()).toMatch(/binds the global's existing/);
+});
+
+it(
+  "a var of a realm global that holds a value where it is read",
+  async () =>
+    agreesWithNode(
+      `var escape; escape = 5; var isNaN = function (n) { return n === 0 || isNaN(n - 1); };
+       var unescape; [unescape] = ["u"]; var decodeURI; for (decodeURI of [1]) out += decodeURI;
+       for (var encodeURI in { a: 1 }) out += encodeURI;
+       out += escape + "," + isNaN(2) + "," + unescape + "," + decodeURI + "," + ("escape" in this);
+       var out = "" + out;`,
+      true,
+      runnerOptions(),
+      scriptRealmOut,
+    ),
+  SLOW,
+);
+
+it(
+  "a Module's var is no property a read or a delete finds",
+  async () => {
+    const moduleOptions = { ...runnerOptions(), scriptGoal: false, inferModuleStrictArguments: true };
+    const program = `var x = 1; var parseInt; if (parseInt !== undefined || globalThis.x !== undefined) throw 1;
+      if (delete globalThis["x"] !== true || x !== 1) throw 2;
+      export {};`;
+    expect(await runPrepared(program, moduleOptions)).toBe("returned");
+  },
+  SLOW,
+);

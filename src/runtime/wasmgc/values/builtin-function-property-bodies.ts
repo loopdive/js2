@@ -153,14 +153,18 @@ export function abortIfUnmodelled(
     known.length ? [{ op: "block", blockType: empty, body: [...known, ...abort] }] : abort,
   );
 }
-/** (#8138) The branch out of the block around it where the object in `local` is a partial shape seeded whole. */
-const branchIfWholeShape = (
-  d: Pick<BuiltinFunctionPropertyOperands, "partialObjectShapes" | "sameValue">,
+/** The branch out of the block around it where the object in `local` is one of `shapes`. */
+export const branchIfShape = (
+  { sameValue }: Pick<BuiltinFunctionPropertyOperands, "sameValue">,
   local: number,
+  shapes: BuiltinFunctionPropertyOperands["partialObjectShapes"],
 ): Instr[] =>
-  d.partialObjectShapes.flatMap(({ singleton, whole }): Instr[] =>
-    whole ? [get(local), { op: "global.get", index: singleton }, call(d.sameValue), { op: "br_if", depth: 0 }] : [],
-  );
+  shapes.flatMap(({ singleton }): Instr[] => [
+    get(local),
+    { op: "global.get", index: singleton },
+    call(sameValue),
+    { op: "br_if", depth: 0 },
+  ]);
 export type StorageLookupOperands = Pick<
   BuiltinFunctionPropertyOperands,
   "objects" | "objectTypeIdx" | "entryTypeIdx" | "findOwn" | "findOrdinary" | "stringVirtualOwn"
@@ -722,6 +726,7 @@ export function buildBuiltinFunctionOwnKeys(
             ],
           },
         ];
+  const wholeShapes = d.partialObjectShapes.filter(({ whole }) => whole);
   return {
     locals: [
       { name: "map", type: { kind: "ref_null", typeIdx: d.mapTypeIdx } },
@@ -734,7 +739,7 @@ export function buildBuiltinFunctionOwnKeys(
       ...stored.locals,
     ],
     body: [
-      ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfWholeShape(d, 0)) : []),
+      ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfShape(d, 0, wholeShapes)) : []),
       ...bag(d),
       { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 1 },
       set(1),

@@ -86,6 +86,7 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordi
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
 import { isNonReferenceName, storesRightOperand, stripParens } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
+import { earlyGlobalVarRead } from "../realm/early-global-var-read.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { globalKeyPlan } from "../realm/declared-global-keys.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
@@ -813,8 +814,13 @@ export function programDynamicContracts(
               : undefined,
         }
       : {}),
-    legalize: (roots, functions, owners, converts) =>
-      legalizeSourceDynamicValues(
+    legalize: (roots, functions, owners, converts) => {
+      if (nativeDynamicLane(policy) && !("kind" in roots))
+        refuseScriptVarOfRealmGlobal(
+          sourceFiles,
+          startupSources.filter((source) => sourceGoal(source) !== "module"),
+        );
+      return legalizeSourceDynamicValues(
         checker,
         policy,
         roots,
@@ -832,7 +838,8 @@ export function programDynamicContracts(
         },
         owners,
         converts,
-      ),
+      );
+    },
     legalizeDerived: (fn, owners) => {
       const retargeted = retargetNumberToString(fn);
       const legalized = legalizeOwnDynamicValues(retargeted, allocations, legalizationProgram(), owners);
@@ -1151,6 +1158,26 @@ function landsInCarrier(
 }
 
 /**
+ * (#7354 G1) The top level of the Scripts `scripts` owns their `var`s: a bare one of a global the realm serves, and
+ * (#8718) one of any global of the realm that is read before it holds a value, refuse by name.
+ */
+function refuseScriptVarOfRealmGlobal(sourceFiles: readonly ts.SourceFile[], scripts: readonly ts.SourceFile[]): void {
+  const name =
+    scriptVarOfRealmGlobal(sourceFiles)?.name ??
+    scripts.map((script) => earlyGlobalVarRead(script, sourceFiles)).find((read) => read !== undefined);
+  if (!name) return;
+  const text = name.getText();
+  throw ownRefusal(
+    new IrUnsupportedError(
+      "type-resolution-unsupported",
+      "build",
+      `script var '${text}' binds the global's existing ${text}, which this path does not read through it`,
+    ),
+    name,
+  );
+}
+
+/**
  * (#7354 D1) On the native dynamic lane every function lowered from `declaration` is legalized to the
  * intrinsic/externref form; an operation without a Prepared intrinsic is a named refusal, and a function without a
  * dynamic value is returned unchanged. (#7354 M1) This used to depend on the program having a dynamic contract (an
@@ -1178,17 +1205,6 @@ function legalizeSourceDynamicValues(
 ): readonly IrFunction[] {
   const roots = "kind" in declaration ? [declaration] : declaration;
   if (!nativeDynamicLane(policy)) return functions;
-  // (#7354 G1) The script's top level owns its `var`s: a bare one of a global the realm serves refuses by name.
-  const aliasing = "kind" in declaration ? undefined : scriptVarOfRealmGlobal(sourceFiles);
-  if (aliasing)
-    throw ownRefusal(
-      new IrUnsupportedError(
-        "type-resolution-unsupported",
-        "build",
-        `script var '${aliasing.name.getText()}' binds the global's existing ${aliasing.name.getText()}, which this path does not read through it`,
-      ),
-      aliasing,
-    );
   // (#7354 Str2) Number::toString has one binding on this lane, typed or dynamic (number-to-string-target.ts).
   const retargeted = functions.map(retargetNumberToString);
   const legalized = retargeted.map((fn) => legalizeOwnDynamicValues(fn, allocations, program, owners));

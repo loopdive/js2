@@ -25,7 +25,7 @@ import {
 } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_COUNT_FIELD } from "./ordinary-object-storage-bodies.js";
 import { objectFlags } from "./ordinary-object-descriptor-common.js";
-import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
+import { asEq } from "./prototype-receiver-bodies.js";
 import { BUILTIN_GUARDED_FLAG } from "./builtin-function-layouts.js";
 import { namedSubstitution } from "./regexp-named-substitution.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
@@ -381,11 +381,6 @@ export function regExpGlobalBody(d: {
         { op: "i32.ne" },
       ]
     : [];
-  const asEq = (value: Instr): Instr[] => [
-    value,
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
-  ];
   const prototype: Instr[] = d.guard
     ? [
         ...asEq(get(0)),

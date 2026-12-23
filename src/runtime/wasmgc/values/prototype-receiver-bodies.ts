@@ -51,6 +51,12 @@ const ENTRY_VALUE = 1;
 export const I31_HEAP_TYPE = -20;
 /** The abstract `eq` heap type's immediate: a reference `ref.eq` compares (#7844). */
 export const EQ_HEAP_TYPE = -19;
+/** The object or null in the externref `value` as a reference `ref.eq` compares. */
+export const asEq = (value: Instr): Instr[] => [
+  value,
+  { op: "any.convert_extern" },
+  { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
+];
 const OBJ_OFF = builtinBrandOffsetOf("Object")!;
 const ARR_OFF = builtinBrandOffsetOf("Array")!;
 const FUN_OFF = builtinBrandOffsetOf("Function")!;
