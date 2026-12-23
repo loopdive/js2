@@ -28,7 +28,8 @@ import { irGlobalBindingKey, irTypeBindingKey } from "../abi-bindings.js";
 import { irCallableBindingKey } from "../callable-bindings.js";
 import type { AllocSiteId, IrFuncRef, IrFunction, IrGlobalRef, IrInstr, IrType, IrTypeRef } from "../nodes.js";
 import type { IrStringConcatMode, IrStringEncoding } from "../string-runtime.js";
-import type { BlockType, FuncHandle, FuncTypeDef, GlobalHandle, Instr, TypeHandle, ValType } from "../types.js";
+import type { BlockType, FuncHandle, FuncTypeDef, GlobalHandle, TypeHandle, ValType } from "../types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { ModuleLayout } from "../../emit/resolve-layout.js";
 import {
   type BackendContract,
@@ -50,7 +51,7 @@ import type {
   IrVecLowering,
   LinearVecLowering,
 } from "./handles.js";
-import type { WasmGcEmitter } from "./wasmgc-emitter.js";
+import type { NeutralEmitter } from "./neutral-emitter.js";
 import type { LinearEmitter } from "./linear-emitter.js";
 
 // ---------------------------------------------------------------------------
@@ -61,9 +62,9 @@ export type Conforms<Impl, Contract> = Impl extends Contract ? true : never;
 
 // Each of these lines FAILS TO COMPILE if the emitter stops satisfying the
 // contract surface (assigning `true` to `never` is a type error).
-const wasmGcEmitterConforms: Conforms<WasmGcEmitter, BackendEmitter<Instr[]>> = true;
-const linearEmitterConforms: Conforms<LinearEmitter, BackendEmitter<Instr[]>> = true;
-export const emittersConform: boolean = wasmGcEmitterConforms && linearEmitterConforms;
+const neutralEmitterConforms: Conforms<NeutralEmitter, BackendEmitter> = true;
+const linearEmitterConforms: Conforms<LinearEmitter, BackendEmitter> = true;
+export const emittersConform: boolean = neutralEmitterConforms && linearEmitterConforms;
 
 // ---------------------------------------------------------------------------
 // 2 — the stub backend
@@ -87,7 +88,7 @@ export class StubEmitter implements BackendEmitter<StubSink> {
   newSink(): StubSink {
     return [];
   }
-  pushRaw(out: StubSink, instr: Instr): void {
+  pushRaw(out: StubSink, instr: LoweredInstr): void {
     out.push(`raw:${instr.op}`);
   }
   emitStringConst(value: string, _alloc: AllocSiteId | undefined, out: StubSink): void {
