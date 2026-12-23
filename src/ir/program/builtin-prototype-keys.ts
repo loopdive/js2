@@ -12,6 +12,7 @@
 import { PROXY_STATICS } from "../../shared/contracts/proxy.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
 import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js";
+import { constructorOwnMisses } from "../../runtime/contracts/realm-own-misses.js";
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
   HOST_ONLY_GLOBAL_NAMES,
@@ -222,7 +223,6 @@ export {
   GLOBAL_OBJECT_ID,
   SYMBOL_ID,
   SYMBOL_STATICS,
-  provesConstructorOwnMiss,
 } from "../../runtime/contracts/native-realm-catalog.js";
 
 const WEAK_HOLDER_NAMES = WEAK_HOLDERS.map(({ name }) => name);
@@ -493,24 +493,13 @@ const REALM_CONSTRUCTORS_BY_ID: ReadonlyMap<string, RealmConstructor> = new Map(
 export const realmConstructorById = (id: string): RealmConstructor | undefined => REALM_CONSTRUCTORS_BY_ID.get(id);
 
 /**
- * (#7350 B3a) The own string keys of each realm constructor the catalog models only as an identity
- * (`NativeRealmIntrinsic.identityOnly`), by id: any other key of it is one the realm lacks.
- */
-const IDENTITY_ONLY_KEYS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
-  NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, identityOnly }) =>
-    identityOnly ? [[id, new Set(identityOnly)] as const] : [],
-  ),
-);
-
-/**
- * (#7350 B3a) The refusal of a static access to `key` of the pristine realm constructor `ctor` when its identity row
- * lacks `key`: the realm does not hold the property, and the kernel would abort the access at run time. The one test
- * a constant-key member access (`dynamic-member-access.ts`) and an `Object` static's target (`realm-static-call.ts`)
- * share.
+ * (#7350 B3a) The refusal of a static access to `key` of the pristine realm constructor `ctor` that it, or a
+ * constructor it inherits from, may own without the realm holding the property (`constructorOwnMisses`): the kernel
+ * would abort the access at run time. The one test a constant-key member access (`dynamic-member-access.ts`) and an
+ * `Object` static's target (`realm-static-call.ts`) share.
  */
 export function identityOnlyKeyRefusal(ctor: RealmConstructor, key: string): string | undefined {
-  const own = IDENTITY_ONLY_KEYS.get(ctor.id);
-  return own === undefined || own.has(key)
+  return constructorOwnMisses(ctor.id, key) !== undefined
     ? undefined
     : `${ctor.name}.${key} is not reachable on this path yet (#7350 B3bc)`;
 }

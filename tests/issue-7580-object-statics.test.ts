@@ -13,7 +13,6 @@ import {
   abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
-  refusal,
   runPrepared,
   runnerOptions,
 } from "./helpers/prepared-node-agreement.js";
@@ -373,11 +372,14 @@ var out = String(native.test(String(c))) + String("" + c === String(c));`),
     SLOW,
   );
 
+  // (#8812) The catalog lists every own key of the constructor, and a written member of `Object` is an ordinary one.
   it(
-    "refuses a constant Object.hasOwn key absent from a partial constructor at compile time",
+    "answers a constant Object.hasOwn key a constructor lacks, and a static written with a literal key",
     async () => {
-      const source = 'var out = Object.hasOwn(Boolean, "foo");' + CALLS;
-      expect(await refusal(source, runnerOptions())).toContain("Boolean.foo is not reachable");
+      await agrees('var out = String(Object.hasOwn(Boolean, "foo"));');
+      await agrees(
+        'Object["defineProperty"] = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
+      );
     },
     SLOW,
   );
