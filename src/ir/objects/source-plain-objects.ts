@@ -364,9 +364,9 @@ const isDescriptorRead = (name: string | undefined): boolean => name === DESCRIP
 /** (#8725) The Object.prototype methods that answer an accessor's getter or setter itself. */
 const LOOKUP_METHODS = ["__lookupGetter__", "__lookupSetter__"];
 
-/** Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8651) to walk them. */
+/** Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8651, #8370) to walk them. */
 const listsOwnProperties = (name: string | undefined): boolean =>
-  ownKeyListOf("Object", name) !== undefined || name === DESCRIPTORS_READ;
+  ownKeyListOf("Object", name) !== undefined || name === DESCRIPTORS_READ || name === "assign";
 
 /**
  * (#8157) Whether a node reads a property descriptor: a folded `Object.getOwnPropertyDescriptor(s)` call, or Reflect's
@@ -446,6 +446,7 @@ export function programObjects(
   const symbolKeys = new Set<WellKnownSymbolName>();
   let delegatesYield = false;
   let derivedClasses = false;
+  let rawJson = false;
   const builtinHeritages = new Set<HeritageConstructor>();
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
@@ -532,7 +533,7 @@ export function programObjects(
     parsesJson ||=
       ts.isIdentifier(node) &&
       read?.object?.family === "json" &&
-      (read.member === undefined || read.member === "parse") &&
+      (read.member === undefined || read.member === "parse" || read.member === "rawJSON") &&
       !ts.isTypeOfExpression(outermostParenthesized(node).parent);
     // (#8316, #8337) Spread uses the iterator protocol and the caller's list reader on a private array.
     const spreadCall = spreadsArguments(node);
@@ -618,6 +619,7 @@ export function programObjects(
     ) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
+      rawJson ||= node.text === "rawJSON";
       if (isNativeStringStatic(node.text)) namedStringStatics.add(node.text);
       if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
@@ -683,15 +685,9 @@ export function programObjects(
   const mayHoldStringObjects = wrappers.has("String");
   const readsConstructor = memberNames.has("constructor") || computedRead || readsDescriptors;
   if (holdsIterators && readsConstructor) holdLazyIterators(realmFamilies, lazyIteratorNames, mayHoldStringObjects);
-  if (callsStringMethods || iteratesString) {
-    wrappers.add("String");
-    realmFamilies.add("wrapper");
-  }
+  if (callsStringMethods || iteratesString) holdWrapper(realmFamilies, wrappers, "String");
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
-  if (readsNumberFormat) {
-    wrappers.add("Number");
-    realmFamilies.add("wrapper");
-  }
+  if (readsNumberFormat) holdWrapper(realmFamilies, wrappers, "Number");
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists ? { argumentLists: true as const } : {}),
@@ -707,6 +703,7 @@ export function programObjects(
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
+    ...(rawJson ? { rawJson: true as const } : {}),
     ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
@@ -736,6 +733,16 @@ function holdLazyIterators(realmFamilies: Set<RealmFamily>, names: ReadonlySet<s
   if (names.size === 0 || !holdsIteratorFamily(realmFamilies)) return;
   realmFamilies.add("lazyIterator").add("array").add("arrayIterator");
   if (stringObjects) realmFamilies.add("stringIterator");
+}
+
+/** Holds the constructor `kind` and its prototype. */
+function holdWrapper(
+  realmFamilies: Set<RealmFamily>,
+  wrappers: Set<NativeWrapperConstructor>,
+  kind: NativeWrapperConstructor,
+): void {
+  wrappers.add(kind);
+  realmFamilies.add("wrapper");
 }
 
 /** The families of the frame a call of the function `node` runs in, where it is a sync generator's or a coroutine's. */
@@ -803,10 +810,8 @@ function reserveArrayWrappers(
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   }
   // (#8590) %TypedArray%.prototype.toLocaleString performs GetV on each Number element.
-  if (realmFamilies.has("typedArray") && memberNames.has(BUILTIN_RUNG_NAMES.localeString)) {
-    realmFamilies.add("wrapper");
-    wrappers.add(WRAPPER_OF_PRIMITIVE.number);
-  }
+  if (realmFamilies.has("typedArray") && memberNames.has(BUILTIN_RUNG_NAMES.localeString))
+    holdWrapper(realmFamilies, wrappers, WRAPPER_OF_PRIMITIVE.number);
   // A borrowed array method boxes Boolean and Number receivers, which can escape through an inherited length accessor.
   // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
   // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The

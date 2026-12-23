@@ -65,6 +65,8 @@ export const REALM_BRAND = {
   /** (#8570) The weak holders' slots, each by its constructor's name. */
   WeakRef: numbered(13),
   FinalizationRegistry: numbered(14),
+  /** (#8360) A raw JSON object's [[IsRawJSON]]. */
+  rawJson: numbered(17),
 } as const satisfies Readonly<Record<string, RealmBrand>>;
 
 /** The brand an object has where it has any of `brands`. Only bits can be tested together. */
