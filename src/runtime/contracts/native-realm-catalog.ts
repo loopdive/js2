@@ -13,6 +13,7 @@ import { MATH_METHOD_LENGTHS, MATH_SUM_PRECISE } from "../../shared/contracts/ma
 import {
   NATIVE_PROMISE_METHODS,
   NATIVE_PROMISE_STATICS,
+  AWAIT_FUNCTIONS,
   PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_FAMILY,
 } from "../../shared/contracts/promise-members.js";
@@ -1311,11 +1312,21 @@ function intlRows(): NativeRealmIntrinsic[] {
 /** (#8040) §27.2's rows, (#8091) the native statics modelled; (#8071) the anonymous built-ins no property reaches. */
 function promiseRows(): NativeRealmIntrinsic[] {
   const [ctor, ...rows] = familyRows(...PROMISE_FAMILY);
-  const abstract = Object.entries(PROMISE_ABSTRACT_FUNCTIONS).map(([kind, { id, length }]) => ({
-    ...callable(id, kind, length, `Promise ${kind} functions`, [], [], false, "native"),
+  return [
+    { ...ctor!, identityOnly: [...ctor!.identityOnly!, ...NATIVE_PROMISE_STATICS] },
+    ...rows,
+    ...abstractFunctionRows(PROMISE_ABSTRACT_FUNCTIONS, "Promise"),
+  ];
+}
+/** (#8071) The rows of anonymous built-ins no property reaches, (#8333) Await's closures' among them. */
+function abstractFunctionRows(
+  functions: Readonly<Record<string, { readonly id: string; readonly length: number }>>,
+  owner: string,
+): NativeRealmIntrinsic[] {
+  return Object.entries(functions).map(([kind, { id, length }]) => ({
+    ...callable(id, kind, length, `${owner} ${kind} functions`, [], [], false, "native"),
     heldWith: id,
   }));
-  return [{ ...ctor!, identityOnly: [...ctor!.identityOnly!, ...NATIVE_PROMISE_STATICS] }, ...rows, ...abstract];
 }
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
 const bigintRows = (): NativeRealmIntrinsic[] =>
@@ -1803,6 +1814,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
       DATA_VIEW_METHOD_ROWS,
     ),
     ...typedArrayRows(),
+    ...abstractFunctionRows(AWAIT_FUNCTIONS, "Await"),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
     // (#8136) Last, so no earlier row moves.
     ...intlRows(),
@@ -1902,6 +1914,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   // (#8138) Appended, so no earlier selector moves.
   GENERATOR_FUNCTION_ID,
+  // (#8333) With the generator functions: only the selectors up to the second "%Object%" keep their place.
+  ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
   // (#8136) Appended, so no earlier selector moves.
   ...intlRows().map(({ id }) => id),
   // (#8150) Appended, so no earlier selector moves.
