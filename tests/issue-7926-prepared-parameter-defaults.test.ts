@@ -3,7 +3,7 @@
 // #7926 — on the Prepared path a dynamic parameter's default (§10.2.11 step 26) runs in the body's entry exactly when
 // its argument is undefined, for declarations, function expressions, arrows and object methods. The first default is
 // the function's `length`; a non-simple list's arguments object is unmapped. A default that reads its own or a later
-// parameter (its TDZ) is refused by name. Each compile takes seconds, so the sub-checks are batched.
+// parameter (its TDZ) throws when the default is taken. Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
 
@@ -38,11 +38,24 @@ var out = f.length + "," + g.length + "," + h.length + "," + r() + "," + r(undef
 );
 
 it(
-  "a default that reads its own or a later parameter is refused by name",
+  "a nested read in a default is still refused by name",
   async () => {
-    expect(await refusal(`function f(a = b, b) { return a; } var out = f();`)).toContain(
+    expect(await refusal(`function f(a = b + 1, b) { return a; } var out = f();`)).toContain(
       "ir/from-ast: a parameter reads a binding in its TDZ (f)",
     );
   },
+  SLOW,
+);
+
+it(
+  "throws before the body and later defaults only when the direct default is taken",
+  async () =>
+    agreesWithNode(`var x = 99, log = "";
+function f(a = x, x = (log += "later")) { log += "body"; return a; }
+function g(x = x) { log += "self"; return x; }
+try { f(); } catch (e) { log += e.name; }
+try { f(undefined, "present"); } catch (e) { log += e.name; }
+try { g(); } catch (e) { log += e.name; }
+var out = f("", "present") + "|" + g(false) + "|" + log;`),
   SLOW,
 );

@@ -55,3 +55,17 @@ slots). `at()` with an out-of-range index returns the same sentinel.
   keep the current bare-`f64` WAT shape (assert with the #6787 WAT-shape test
   pattern).
 - New `tests/issue-6817-oob-read.test.ts`; row in `tests/guard-suite.json`.
+
+## More programs (measured on main bec22e0842, 2026-12-22, `target: "standalone"`)
+
+The direct comparison `a[7] === undefined` and `a[7] ?? 3` are right now. The `undefined` is lost when the element goes
+through a variable, with `const a = [5];`:
+
+| Program | JavaScript | Ordinary | Legacy | Prepared |
+| --- | --- | --- | --- | --- |
+| `const x = a[7]; x === undefined` | true | **false** | true | true |
+| `let x = 0; x = a[9]; x === undefined` | true | **false** | true | true |
+| `const x = a[7]; typeof x === "undefined"` | true | **false** | **false** | true |
+| `const x = a[7]; x === x` | true | **false** | **false** | true |
+
+The first two are right on the legacy path, so the IR path made them worse. With strings in `a` all is right.

@@ -14,6 +14,15 @@ const SLOW = 240_000;
 
 it.each([
   [
+    "direct defaults in methods throw only for undefined arguments",
+    `var count=0, b=42;
+ class C { m(a=b,b){count++;return a;} static s(a=a){count++;return a;} }
+ var c=new C(),log="";
+ try{c.m(undefined,1);}catch(e){log+=e.name;}
+ try{C.s();}catch(e){log+=e.name;}
+ var out=log+"|"+c.m(null,2)+"|"+C.s(0)+"|"+count;`,
+  ],
+  [
     "base and derived constructors each retain their own actual argument list",
     `var out = "";
 class Base { constructor(x) { out += [arguments.length,x,arguments[1]].join(","); } }
@@ -24,7 +33,6 @@ class Child extends Base { constructor() {
 } }
 new Child(3,4);`,
   ],
-
   [
     "ordinary methods see omitted and surplus arguments before defaults",
     `class C {
@@ -41,7 +49,6 @@ var out = c.m() + "|" + c.m(undefined, 2) + "|" + C.read(undefined,undefined,"th
 };
 var out = new C().m() + "|" + new C().m(1);`,
   ],
-
   [
     "static methods are non-enumerable own properties of the constructor, called with it as `this`",
     `class C { static m(a) { return this === C ? a + 1 : -1; } static twice(a) { return this.m(a) * 2; } n() { return 2; } }
@@ -140,18 +147,19 @@ var out = c[1]() + "|" + C[16]() + c[3] + "|" + Object.getOwnPropertyNames(C.pro
 }
 var out = new C().m(1) + "|" + C.s({ b: 2 }) + "|" + new C().n(1);`,
   ],
+  [
+    "a setter's nested pattern collects an object rest element",
+    `class C { set v({ a: { x, ...b } }) { this.w = x + ":" + Object.keys(b).join() + b.y; } }
+var c = new C();
+c.v = { a: { x: 1, y: 2, z: 3 } };
+var out = c.w;`,
+  ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it.each([
-  ["a rest parameter", "class C { static m(...a) { return a; } }\nC.m(1);", "has a rest or optional parameter"],
   [
-    "a nested object rest element",
-    "class C { set v({ a: { ...b } }) {} }\nnew C().v = { a: {} };",
-    "has an object rest element in a parameter pattern",
-  ],
-  [
-    "a TDZ read",
-    "class C { m(a = b, b) { return a; } }\nnew C().m(1, 2);",
+    "a nested TDZ read",
+    "class C { m(a = b + 1, b) { return a; } }\nnew C().m(1, 2);",
     "has a parameter that reads a binding in its TDZ",
   ],
   [
@@ -175,8 +183,8 @@ it.each([
     "has a function declaration named as a parameter of a list that is not simple",
   ],
   [
-    "a generator reading arguments",
-    "class C { *m(a = 1) { return arguments.length; } }\nnew C().m();",
+    "a generator returning its arguments object",
+    "class C { *m(a = 1) { return arguments; } }\nnew C().m();",
     "has an `arguments` use",
   ],
   ["`static constructor`", "class C { static constructor() {} }\nnew C();", "has a static method named `constructor`"],

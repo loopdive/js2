@@ -32,6 +32,7 @@ export const OP = {
   table_get: 0x25,
   table_set: 0x26,
   i32_load: 0x28,
+  i64_load: 0x29,
   i32_load8_s: 0x2c,
   i32_load8_u: 0x2d,
   i32_load16_u: 0x2f,

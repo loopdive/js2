@@ -18,9 +18,9 @@ export const IR_CLOSURE_PUBLISH_ARGC = "js.closure.publish-argc";
 export const IR_CLOSURE_ARGUMENT_EXTRA = "js.closure.argument-extra";
 export const IR_CLOSURE_EXTRAS_VECTOR = "js.closure.extras-vector";
 /**
- * (#7844) The new.target protocol: [[Construct]] records the callee it dispatches to (`publish-construct`, the callee),
+ * (#7844) The new.target protocol: [[Construct]] records the callee and the effective newTarget,
  * and the entry of a callable that observes new.target takes the record (`take-new-target`, its own function object):
- * the callee where the record is that function object, else `undefined`; the take always clears the record.
+ * the saved newTarget where the callee is that function object, else `undefined`; the take always clears the record.
  */
 export const IR_CLOSURE_PUBLISH_CONSTRUCT = "js.closure.publish-construct";
 export const IR_CLOSURE_TAKE_NEW_TARGET = "js.closure.take-new-target";
@@ -111,7 +111,7 @@ export function closureVectorArity(symbol: string): number | undefined {
   return arity === 0 ? undefined : arity;
 }
 
-function taggedArity(symbol: string, prefix: string): number | undefined {
+export function taggedArity(symbol: string, prefix: string): number | undefined {
   if (!symbol.startsWith(prefix)) return undefined;
   const suffix = symbol.slice(prefix.length);
   const value = Number(suffix);

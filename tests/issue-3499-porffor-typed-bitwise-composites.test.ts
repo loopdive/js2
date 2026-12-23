@@ -21,7 +21,7 @@ import {
 } from "../src/experimental/porffor/compat.js";
 import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
 import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import {
   forEachInstrDeep,
   IrFunctionBuilder,
@@ -132,7 +132,7 @@ describe("#3499 backend-neutral typed bitwise composites", () => {
       lowerIrFunctionBody(
         func,
         resolver(),
-        backend === "wasmgc" ? new WasmGcEmitter() : new LinearEmitter(),
+        backend === "wasmgc" ? new NeutralEmitter() : new LinearEmitter(),
         wasmValueTypeConverter(backend, resolver(), func.name),
       );
     const wasmGc = lower("wasmgc");

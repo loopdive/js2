@@ -2,14 +2,14 @@
 //
 // #8108 — on the Prepared path each species constructor (%Array%, %ArrayBuffer%, %Map%, %Promise%, %RegExp%,
 // %Set%, %TypedArray%) has its own `@@species` accessor whose getter returns `this`; Promise's SpeciesConstructor
-// reads it, and ArraySpeciesCreate and TypedArraySpeciesCreate abort by name where a program redefined a realm
-// constructor's. An Error constructor's `options.cause` is InstallErrorCause's own non-enumerable `cause`. A
+// reads it. TypedArraySpeciesCreate follows a redefinition. ArraySpeciesCreate guards the original
+// accessor. An Error constructor's `options.cause` is InstallErrorCause's own non-enumerable `cause`. A
 // program that redefines a species restores the original descriptor at its end: node runs it in this worker's
 // realm.
 import { runInNewContext } from "node:vm";
 import { afterEach, it, vi } from "vitest";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
-import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, runnerOptions, agreesWithNode, freshRealmOut } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -81,10 +81,7 @@ Object.defineProperty(TypedArray, Symbol.species, originals[1]);`),
   SLOW,
 );
 
-it.each([
-  ["Array", "[1, 2].slice(1);"],
-  ["Int8Array", "new Int8Array(2).slice(1);"],
-])(
+it.each([["Array", "[1, 2].slice(1);"]])(
   "a redefined @@species of %s is the run-time abort",
   async (name, use) =>
     abortsAtRunTime(
@@ -124,6 +121,37 @@ try {
   new Error("m", new Proxy({}, { has: function () { throw new EvalError("has"); } }));
 } catch (x) {
   print(x.message + " " + (x instanceof EvalError));
+}`),
+  SLOW,
+);
+
+it(
+  "a nullish redefinition of a TypedArray species selects the exemplar default",
+  async () =>
+    agreesWithNode(
+      `var a=new Int8Array(2),calls=0;
+a.constructor=Uint16Array; Object.defineProperty(Uint16Array,Symbol.species,{get:function(){calls++;return undefined;}});
+var r=a.slice(1);var out=calls+"|"+(r.constructor === Int8Array)+"|"+r.length;`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  SLOW,
+);
+
+it(
+  "observes deletion and restoration of own species accessors on constructors",
+  async () =>
+    printsAsNode(`var ctors = [Array, ArrayBuffer, Map, Promise, RegExp, Set, Object.getPrototypeOf(Int8Array)];
+for (var i = 0; i < ctors.length; i++) {
+  var c = ctors[i];
+  var d = Object.getOwnPropertyDescriptor(c, Symbol.species);
+  print(Object.prototype.hasOwnProperty.call(c, Symbol.species));
+  print(delete c[Symbol.species]);
+  print(Object.prototype.hasOwnProperty.call(c, Symbol.species));
+  print(Object.getOwnPropertyDescriptor(c, Symbol.species) === undefined);
+  Object.defineProperty(c, Symbol.species, d);
+  print(Object.prototype.hasOwnProperty.call(c, Symbol.species));
 }`),
   SLOW,
 );

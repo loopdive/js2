@@ -18,9 +18,16 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
-import { lowerUnresolvableRead, throwRealmError } from "../functions/function-object-lowering.js";
+import {
+  type FunctionObjectLoweringHost,
+  lowerReceiverCall,
+  lowerRealmIntrinsicRead,
+  lowerUnresolvableRead,
+  throwRealmError,
+} from "../functions/function-object-lowering.js";
 
 export interface LiteralDynamicCodeResolver {
+  guardFunctionCall?(site: ts.CallExpression): boolean;
   /** The authenticated eval entry for the live bindings read from this caller. */
   literalCallerEval?(
     call: ts.CallExpression,
@@ -34,10 +41,13 @@ export interface LiteralDynamicCodeResolver {
     | {
         init: IrFuncRef | null;
         completion: boolean;
+        tdz?: boolean;
         varNames?: readonly string[];
         functions?: readonly { name: string; value: SourceCallableUnit }[];
       }
     | undefined;
+  /** (#8280) Global eval cannot install a function on a restricted property. */
+  literalEvalTypeError?(site: ts.CallExpression): boolean;
   /**
    * (#8134, #8141) The message of the SyntaxError this eval or `Function` site throws for its literal text, which has
    * a static one (`literal-dynamic-code.ts`); undefined when it has none.
@@ -51,8 +61,10 @@ export interface LiteralDynamicCodeResolver {
 export interface LiteralDynamicCodeHost extends FunctionValueHost {
   readonly resolver?: Pick<
     IrFromAstResolver,
+    | "guardFunctionCall"
     | "literalCallerEval"
     | "literalEvalCalledInit"
+    | "literalEvalTypeError"
     | "literalSyntaxError"
     | "literalFunctionUnit"
     | "closureCodeStrictness"
@@ -64,26 +76,30 @@ export function lowerLiteralDynamicCodeSite(site: ts.NewExpression, cx: LiteralD
 export function lowerLiteralDynamicCodeSite(
   site: ts.CallExpression,
   cx: LiteralDynamicCodeHost,
-  read: (id: ts.Identifier) => IrValueId,
+  host: () => FunctionObjectLoweringHost,
 ): IrValueId | null | undefined;
 export function lowerLiteralDynamicCodeSite(
   site: ts.CallExpression | ts.NewExpression,
   cx: LiteralDynamicCodeHost,
-  read?: (id: ts.Identifier) => IrValueId,
+  host?: () => FunctionObjectLoweringHost,
 ): IrValueId | null | undefined {
   // (#7363) The eval's text, a function of the program called with its caller's current parameter values.
-  const callerEval = read && ts.isCallExpression(site) ? cx.resolver?.literalCallerEval?.(site) : undefined;
+  const callerEval = host && ts.isCallExpression(site) ? cx.resolver?.literalCallerEval?.(site) : undefined;
   if (callerEval) {
-    cx.builder.emitCall(callerEval.callee, callerEval.inputs.map(read!), callerEval.returnType);
+    cx.builder.emitCall(callerEval.callee, callerEval.inputs.map(host!().lowerExpression), callerEval.returnType);
     return null;
   }
   // (#8134, #8141) PerformEval or CreateDynamicFunction rejects the text before running it; the literal arguments
   // evaluate nothing.
   const syntaxError = cx.resolver?.literalSyntaxError?.(site);
   if (syntaxError !== undefined) return throwRealmError("%SyntaxError%", syntaxError, cx.builder);
+  if (ts.isCallExpression(site) && cx.resolver?.literalEvalTypeError?.(site))
+    return throwRealmError("%TypeError%", "Cannot declare global function", cx.builder);
   const evaluationSite = ts.isCallExpression(site) ? cx.resolver?.literalEvalCalledInit?.(site) : undefined;
   // (#7363 A4) The eval's text, a called script of the program; `null` when the text runs nothing.
   if (evaluationSite) {
+    if (evaluationSite.tdz)
+      return throwRealmError("%ReferenceError%", "Cannot access binding before initialization", cx.builder);
     const { init, completion } = evaluationSite;
     for (const { name, value } of evaluationSite.functions ?? []) {
       const { key, target } = globalBindingProperty(cx.builder, name);
@@ -95,7 +111,19 @@ export function lowerLiteralDynamicCodeSite(
   }
   // (#7487) CreateDynamicFunction's function object, named "anonymous"; a fresh one each time the site runs.
   const unit = cx.resolver?.literalFunctionUnit?.(site);
-  return unit === undefined ? undefined : emitSourceCallableObject(cx, unit, "anonymous");
+  if (!unit) return undefined;
+  const create = () => emitSourceCallableObject(cx, unit, "anonymous");
+  if (!host || !ts.isCallExpression(site) || !cx.resolver?.guardFunctionCall?.(site)) return create();
+
+  // A nested call can run repeatedly with different global bindings. Resolve
+  // once, before the arguments, and invoke a replacement with undefined this.
+  const b = cx.builder;
+  const target = b.emitDynGlobalObject();
+  const key = b.emitCoerceToExternref(b.emitStringConst("Function"));
+  const fn = readGlobalProperty(b, "Function", false, target, key);
+  const original = lowerRealmIntrinsicRead("%Function%", b);
+  const match = b.emitDynEq(fn, original, { loose: false, negate: false });
+  return b.emitIfElseValue(match, create, () => lowerReceiverCall(site, fn, b.emitDynUndefined(), host()), irDynamic());
 }
 
 function callObjectIntrinsic(
@@ -145,6 +173,16 @@ function declareEvalGlobalVar(builder: IrFunctionBuilder, name: string): void {
  */
 export function readEvalGlobalVar(builder: IrFunctionBuilder, name: string, typeofRead: boolean): IrValueId {
   const { key, target } = globalBindingProperty(builder, name);
+  return readGlobalProperty(builder, name, typeofRead, target, key);
+}
+
+function readGlobalProperty(
+  builder: IrFunctionBuilder,
+  name: string,
+  typeofRead: boolean,
+  target: IrValueId,
+  key: IrValueId,
+): IrValueId {
   const exists = callObjectIntrinsic(builder, "js.object.has", [target, key], irBool());
   return builder.emitIfElseValue(
     exists,

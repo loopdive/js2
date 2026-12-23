@@ -27,7 +27,6 @@ import {
   V8_ERROR_KEYS,
   isFamilyPrimitive,
   primitivePrototypeName,
-  primitivePrototypeMethod,
 } from "./builtin-prototype-keys.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { callPropertyReadBase, propertyReadError } from "./dynamic-property-read-base.js";
@@ -69,9 +68,9 @@ import {
 } from "./string-own-properties.js";
 import {
   heldPrototype,
-  isSymbolDescription,
   objectRead,
   readOwnBeforeAccessor,
+  readsWithoutPrototype,
   primitiveBase,
   primitiveRead,
   type Abort,
@@ -142,10 +141,12 @@ export interface MemberAccessBuilders
 /**
  * (#8039) A proxy receiver's member access and its HasProperty (the `in` operator's and Reflect.has's); (#8158) the
  * internal method of an `Object` static's or a Reflect function's trap over its operands (a property key for
- * [[GetOwnProperty]]), into its answer: a carrier, or the Boolean of [[IsExtensible]] and [[PreventExtensions]].
+ * [[GetOwnProperty]]), into its answer: a carrier, or the Boolean of [[IsExtensible]] and [[PreventExtensions]];
+ * (#8376) Object.prototype.toString's answer.
  */
 export interface ProxyArms {
   readonly access: (site: MemberSite, result: IrValueId, throwTypeError: ThrowTypeError) => IrInstr[];
+  readonly tag: (instr: IrInstr, proxy: IrValueId, result: IrValueId) => IrInstr[];
   readonly has: (instr: IrInstr, proxy: IrValueId, operand: IrValueId, result: IrValueId) => IrInstr[];
   readonly internal: <T extends ObjectTrap>(
     instr: IrInstr,
@@ -293,11 +294,10 @@ function refusal(access: Access, kinds: readonly CarrierKind[]): string {
 
 /**
  * The chain both accesses take over the once-evaluated receiver, into `result`. (#7354 C2, C2-D1) An access the realm
- * cannot answer for ANY kind the receiver may hold refuses at compile time, in one form: the access, the receiver (its
- * kind, or the kinds it may be), and what is missing, e.g. "member read 'toFixed' of a value that may be a number
- * needs Number.prototype's properties". Where some kind answers, the arm of each kind that cannot is the run-time
- * abort `js.value.unsupported`: which kind the value holds is known only then, and the abort ends the program
- * uncatchably rather than answer wrong.
+ * cannot answer is the run-time abort `js.value.unsupported`, which ends the program uncatchably rather than answer
+ * wrong: per kind, or (#8474) at once where no kind the receiver may hold has an answer. It names the access, the
+ * receiver (its kind, or the kinds it may be) and what is missing, e.g. "member read 'toFixed' of a value that may be a
+ * number needs Number.prototype's properties". A function that never reaches the access keeps its other answers.
  */
 function memberAccess(
   b: MemberAccessBuilders,
@@ -307,10 +307,10 @@ function memberAccess(
   kinds = b.kindsOf(site.recv),
 ): IrInstr[] {
   const refused = kinds.filter((kind) => access.missing(kind) !== undefined);
-  if (refused.length === kinds.length) gap(refusal(access, kinds));
   // Neither the TypeError nor the abort completes; the access's unread answer only gives the arm its value.
   const throwTypeError: ThrowTypeError = (message, r) => typeErrorThen(b, message, access.unread(r));
   const abort: Abort = (reason, r) => [...b.abort(site.instr, reason, b.fresh()), access.unread(r)];
+  if (refused.length === kinds.length) return abort(refusal(access, kinds), result);
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (refused.includes(kind)) return abort(refusal(access, [kind]), r);
     switch (MEMBER_ACCESS_ARM[kind]) {
@@ -386,10 +386,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
           : undefined;
       if (MEMBER_ACCESS_ARM[kind] !== "primitive" || isStringOwnKey(kind, name)) return undefined;
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
-      return reachable.has(name) &&
-        heldPrototype(b, kind) === undefined &&
-        primitivePrototypeMethod(kind, name) === undefined &&
-        !isSymbolDescription(kind, name)
+      return reachable.has(name) && heldPrototype(b, kind) === undefined && !readsWithoutPrototype(b, kind, name)
         ? `${primitivePrototypeName(kind)}'s properties`
         : undefined;
     },
@@ -418,8 +415,8 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   const site = memberSite(instr);
   const kinds = b.kindsOf(instr.recv);
   // Use one Get only when every possible base takes that same operation. The function arguments check remains part
-  // of the fallback, as do reads that require a per-kind refusal and (#7693) a string's own keys. (#7732) A family
-  // method the realm answers without its prototype (`primitiveRead`) is one of Object.prototype's keys, which the
+  // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys and (#8659) a Symbol's
+  // `description`. (#7732) A family method answered without its prototype is one of Object.prototype's keys, which the
   // first test keeps out.
   if (
     !BUILTIN_REACHABLE_KEYS.object.has(name) &&
@@ -431,7 +428,8 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       (kind) =>
         !access.missing(kind) &&
         !isStringOwnKey(kind, name) &&
-        (MEMBER_ACCESS_ARM[kind] !== "primitive" || primitiveBase(b, kind) !== undefined),
+        (MEMBER_ACCESS_ARM[kind] !== "primitive" ||
+          (primitiveBase(b, kind) !== undefined && !readsWithoutPrototype(b, kind, name))),
     )
   ) {
     const [ordinary, base] = [b.fresh(), b.fresh()];
@@ -451,8 +449,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       realmCall("js.object.get", [base, instr.key, instr.recv], result),
     ];
   }
-  // Keep the compile-time refusal when every kind needs an unavailable intrinsic. On a
-  // mixed site an own descriptor shadows the absent root accessor, including for a getter.
+  // On a mixed site an own descriptor shadows the absent root accessor, including for a getter.
   if (OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) && kinds.includes("object") && kinds.some((k) => !access.missing(k))) {
     return memberAccess(
       b,
@@ -476,7 +473,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
  * prototypes' other properties are data properties, read only or set on the receiver, which is no object. PutValue
  * ignores that failure in sloppy code and throws a TypeError in strict code. (#7354 M1, C6) An accessor key
  * (`__proto__`) calls its setter instead, which answers `undefined` for a primitive `this` in strict code too
- * (§10.1.9.2, §B.2.2.1.2), so it refuses by name until the realm holds the accessor.
+ * (§10.1.9.2, §B.2.2.1.2), so the write is a named run-time abort at its site until the realm holds the accessor.
  */
 export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): IrInstr[] {
   const site = memberSite(member);
@@ -904,7 +901,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
  * iterator): a descriptor above one cannot answer a read or intercept a write, and own properties on the receiver
  * remain usable. A key known only at run time is taken as any of them.
  */
-function accessSymbolKey(
+export function accessSymbolKey(
   b: MemberAccessBuilders,
   site: MemberSite,
   name: WellKnownSymbolName | undefined,
@@ -1037,7 +1034,7 @@ export function keyPathReaches(
  * (#7692) `then`, but `unpinned` where a member the realm left out would answer the string `key` on `object`'s chain
  * before any property the chain holds (`js.object.unheld`, by the access).
  */
-function unlessUnpinned(
+export function unlessUnpinned(
   b: MemberAccessBuilders,
   object: IrValueId,
   key: IrValueId,

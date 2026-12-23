@@ -15,6 +15,7 @@
  */
 import { ts } from "../../ts-api.js";
 import { completesWithUndefined } from "../../frontend/eval/script.js";
+import { throwRealmError } from "../functions/function-object-lowering.js";
 import { IrFunctionBuilder } from "../builder.js";
 import {
   emitFunctionDeclarationValues,
@@ -26,7 +27,8 @@ import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
-import type { IrFuncRef, IrValueId } from "../nodes.js";
+import { switchCompletion } from "../eval/switch-completion.js";
+import { irDynamic, type IrFuncRef, type IrValueId } from "../nodes.js";
 import { IrInvariantError } from "../outcomes.js";
 import {
   MODULE_INIT_CHUNK_FUNCTION_PREFIX,
@@ -36,6 +38,8 @@ import {
 
 /** The resolver's answers the `<module-init>` lowering reads (`IrFromAstResolver` extends it). */
 export interface ModuleInitResolver {
+  /** Restricted lexical binding that fails GlobalDeclarationInstantiation. */
+  restrictedGlobal?(): string | undefined;
   /** (#7106) Reserve one `<module-init>` chunk function's Wasm name in the module's name space. */
   moduleInitChunkName?(preferred: string): string;
   /** (#7354 F1b) The function declarations a script's module-init makes as values (`function-declaration-values.ts`). */
@@ -66,6 +70,11 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
   lowerStatement: (statement: ts.Statement, cx: C) => void,
   lowerCompletion?: (expression: ts.Expression, cx: C) => IrValueId,
 ): readonly IrValueId[] {
+  // Raise before any Script statement or declaration initializer. Still lower the
+  // unreachable body so every planned closure and chunk keeps its physical owner.
+  const restricted = cx.resolver?.restrictedGlobal?.();
+  if (restricted !== undefined)
+    throwRealmError("%SyntaxError%", "Identifier '" + restricted + "' has already been declared", cx.builder);
   if (!lowerCompletion) {
     lowerModuleInitStatements(statements, cx, lowerStatement);
     if (cx.resolver?.realmJobs?.() === true) cx.builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_JOBS_HELPER), [], null);
@@ -75,6 +84,13 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
   if (tail && ts.isExpressionStatement(tail)) {
     lowerModuleInitStatements(statements.slice(0, -1), cx, lowerStatement);
     return [lowerCompletion(tail.expression, cx)];
+  }
+  const values = switchCompletion(statements);
+  if (values) {
+    const slot = cx.builder.declareSlot("__eval_completion", { kind: "externref" });
+    cx.builder.emitSlotWrite(slot, cx.builder.emitDynUndefined());
+    lowerModuleInitStatements(statements, { ...cx, evalValues: { slot, values } }, lowerStatement);
+    return [cx.builder.emitSlotReadAs(slot, irDynamic())];
   }
   if (!completesWithUndefined(statements))
     throw new IrInvariantError("selection-preparation-mismatch", "build", "eval source lost its final expression");

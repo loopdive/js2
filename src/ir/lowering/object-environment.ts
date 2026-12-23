@@ -14,7 +14,7 @@
 import { forEachChild, ts } from "../../ts-api.js";
 import { bindsBelow, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
 import { isInWithBody, isVarDeclarationList, preparedWithBindingName } from "../../shared/var-declaration-lists.js";
-import { PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
+import { PREPARED_WITH_BINDING, PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
@@ -65,6 +65,7 @@ export interface CarrierReference {
  * records resolve as a read, and `deleteHelper` names the runtime [[Delete]] (refusing where there is none).
  */
 export interface ObjectEnvironmentHost<Scope> {
+  readonly strict: boolean;
   readonly builder: IrFunctionBuilder;
   lower(expr: ts.Expression, past: Scope): IrValueId;
   put(name: ts.Identifier, value: IrValueId, past: Scope): void;
@@ -219,7 +220,7 @@ export function resolveReferenceOperand<Scope>(
     i === records.length
       ? builder.emitDynUndefined()
       : builder.emitIfElseValue(
-          emitPreparedHasProperty(builder, records[i]!.bindingObject, key),
+          builder.emitCall(irRuntimeFuncRef(PREPARED_WITH_BINDING), [records[i]!.bindingObject, key], irBool())!,
           () => records[i]!.bindingObject,
           () => lookup(i + 1),
           irDynamic(),
@@ -227,6 +228,17 @@ export function resolveReferenceOperand<Scope>(
   const base = lookup(0);
   const inRecord = builder.emitUnary("i32.eqz", builder.emitTagTest(base, JS_TAG_IDS.Undefined), irBool());
   return { name, key, base, inRecord, past: records[records.length - 1]!.entryScope };
+}
+
+/** GetBindingValue rechecks presence after the unscopables getter, without resolving the name again. */
+function readRecord<Scope>(ref: ObjectEnvironmentReference<Scope>, host: ObjectEnvironmentHost<Scope>): IrValueId {
+  const { builder } = host;
+  return builder.emitIfElseValue(
+    emitPreparedHasProperty(builder, ref.base, ref.key),
+    () => builder.emitDynMemberGet(ref.base, ref.key),
+    () => (host.strict ? lowerUnresolvableRead(ref.name.text, builder) : builder.emitDynUndefined()),
+    irDynamic(),
+  );
 }
 
 /** GetValue: the binding object's property, else the binding past the records. */
@@ -237,7 +249,7 @@ export function getObjectEnvironmentValue<Scope>(
   const { builder } = host;
   return builder.emitIfElseValue(
     ref.inRecord,
-    () => builder.emitDynMemberGet(ref.base, ref.key),
+    () => readRecord(ref, host),
     () => {
       const global = globalObjectOf(ref, host);
       if (global === undefined) return host.lower(ref.name, ref.past);
@@ -252,7 +264,7 @@ export function getObjectEnvironmentValue<Scope>(
   );
 }
 
-/** PutValue (sloppy): the binding object's [[Set]], else the binding past the records, else a global property. */
+/** PutValue: the binding object's [[Set]], else the binding past the records, else a global property. */
 export function putObjectEnvironmentValue<Scope>(
   ref: ObjectEnvironmentReference<Scope>,
   value: IrValueId,
@@ -261,7 +273,17 @@ export function putObjectEnvironmentValue<Scope>(
   const { builder } = host;
   builder.emitIfStmt({
     cond: ref.inRecord,
-    then: builder.collectBodyInstrs(() => builder.emitDynMemberSet(ref.base, ref.key, value, true)),
+    then: builder.collectBodyInstrs(() => {
+      // SetMutableBinding performs the second HasProperty even in sloppy code (observable on a Proxy).
+      const present = emitPreparedHasProperty(builder, ref.base, ref.key);
+      if (host.strict)
+        builder.emitIfStmt({
+          cond: builder.emitUnary("i32.eqz", present, irBool()),
+          then: builder.collectBodyInstrs(() => lowerUnresolvableRead(ref.name.text, builder)),
+          else: [],
+        });
+      builder.emitDynMemberSet(ref.base, ref.key, value, !host.strict);
+    }),
     else: builder.collectBodyInstrs(() => {
       const global = globalObjectOf(ref, host);
       if (global === undefined) host.put(ref.name, value, ref.past);
@@ -281,7 +303,7 @@ export function typeofObjectEnvironmentValue<Scope>(
     builder.emitBox(builder.emitDynTypeof(builder.emitDynMemberGet(object, ref.key)), irDynamic(JS_TAG_IDS.String));
   return builder.emitIfElseValue(
     ref.inRecord,
-    () => typeOf(ref.base),
+    () => builder.emitBox(builder.emitDynTypeof(readRecord(ref, host)), irDynamic(JS_TAG_IDS.String)),
     () => {
       const global = globalObjectOf(ref, host);
       if (global === undefined) return host.lower(expr, ref.past);

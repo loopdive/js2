@@ -350,14 +350,18 @@ const set = (index: number): Instr => ({ op: "local.set", index });
 const f64 = (value: number): Instr => ({ op: "f64.const", value });
 const i64 = (value: bigint): Instr => ({ op: "i64.const", value });
 
-/** MakeDay, MakeTime, MakeDate and TimeClip over seven already coerced values. */
+/**
+ * MakeDay, MakeTime, MakeDate and TimeClip over seven already coerced values (params 0 to 6). Param 7: whether the
+ * years 0 to 99 count from 1900 (MakeFullYear), as in `Date.UTC` and Annex B's `setYear` but in no other setter.
+ */
 export function buildDateUTC(daysFromCivil: FuncHandle): CalendarDefinition {
-  const year = 7,
-    month = 8,
-    remainder = 9,
-    normalizedYear = 10,
-    combined = 11,
-    clipped = 12;
+  const mapsShortYear = 7,
+    year = 8,
+    month = 9,
+    remainder = 10,
+    normalizedYear = 11,
+    combined = 12,
+    clipped = 13;
   const reject = (test: Instr[]): Instr[] => [
     ...test,
     { op: "if", blockType: { kind: "empty" }, then: [f64(NaN), { op: "return" }] },
@@ -400,6 +404,8 @@ export function buildDateUTC(daysFromCivil: FuncHandle): CalendarDefinition {
       get(year),
       f64(99),
       { op: "f64.le" },
+      { op: "i32.and" },
+      get(mapsShortYear),
       { op: "i32.and" },
       {
         op: "if",

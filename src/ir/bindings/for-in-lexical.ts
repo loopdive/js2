@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isStrictContext } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { isLexicalBindingWrite, isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
@@ -7,7 +8,14 @@ import type { ScopeBinding } from "../from-ast.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 
-export type LexicalForInHead = "tdz" | "value" | "slot" | "cell";
+type LexicalForInHead = "tdz" | "value" | "slot" | "cell";
+
+export interface ForInHead<Target> {
+  readonly name: ts.Identifier;
+  readonly target: Target | undefined;
+  readonly lexical?: LexicalForInHead;
+  readonly throughRecords?: true;
+}
 
 /** The shared declaration shape. Only the Prepared producer can supply lexical heads. */
 export function forInDeclaration(
@@ -17,7 +25,12 @@ export function forInDeclaration(
   funcName: string,
 ) {
   const declaration = list.declarations[0];
-  if (!declaration || list.declarations.length !== 1 || !ts.isIdentifier(declaration.name) || declaration.initializer) {
+  if (
+    !declaration ||
+    list.declarations.length !== 1 ||
+    !ts.isIdentifier(declaration.name) ||
+    (declaration.initializer && (!prepared || list.flags & ts.NodeFlags.BlockScoped || isStrictContext(stmt)))
+  ) {
     if (prepared)
       throw new IrUnsupportedError(
         "body-shape-rejected",

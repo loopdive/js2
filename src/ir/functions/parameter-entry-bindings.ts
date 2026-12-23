@@ -3,6 +3,7 @@
 // (#7926, #7928) The parameters a dynamic function binds in its entry on the Prepared path (§10.2.11 step 26): a
 // default, and a binding pattern over a dynamic argument, left to right; which lists the entry lowering takes; the
 // conditional that takes a default. from-ast owns the initializer's lowering, the pattern's and the scope.
+import { emitBindingReferenceError } from "../realm/throw-reference-error.js";
 import { ts } from "../../ts-api.js";
 import { identifierWritesOf, isNonReferenceName } from "../../shared/binding-writes.js";
 import { collectReferencedIdentifiers, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
@@ -17,23 +18,36 @@ import { demoteToLegacy } from "../outcomes.js";
 export interface PendingParameterBinding {
   readonly parameter: ts.ParameterDeclaration;
   readonly rawValue: IrValueId;
+  readonly tdzDefault?: string;
   readonly type: IrType;
 }
 
 /**
- * A parameter whose binding evaluates code: a default, or a pattern over a dynamic argument (its reads are [[Get]]s,
- * its elements have defaults). These bind in the entry, in order; a pattern over a typed argument reads fields only.
+ * (#8383) §15.1.5 ExpectedArgumentCount, a function's `length`, counts the parameters before the first one with a
+ * default and before the rest parameter.
+ */
+export const endsExpectedArguments = (parameter: ts.ParameterDeclaration): boolean =>
+  parameter.initializer !== undefined || parameter.dotDotDotToken !== undefined;
+
+/**
+ * A parameter whose binding evaluates code: a default, (#8383) a rest parameter (its Array is made), or a pattern
+ * over a dynamic argument (its reads are [[Get]]s, its elements have defaults). These bind in the entry, in order; a
+ * pattern over a typed argument reads fields only.
  */
 export function bindsInEntry(parameter: ts.ParameterDeclaration, type: IrType): boolean {
-  return parameter.initializer !== undefined || (!ts.isIdentifier(parameter.name) && type.kind === "dynamic");
+  return endsExpectedArguments(parameter) || (!ts.isIdentifier(parameter.name) && type.kind === "dynamic");
 }
 
 /**
  * §10.2.11 step 26 binds the formals left to right, so an expression in a parameter (a default, or a pattern
  * element's key or default) that names a binding not yet initialized, its own included, reads it in its TDZ: a
- * ReferenceError the entry does not raise.
+ * ReferenceError. In a dynamic entry a direct identifier default can throw at exactly that step.
+ * Nested reads still need expression-level tracking and remain a refusal.
  */
-function readsParameterInTdz(parameters: readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[]): boolean {
+function readsParameterInTdz(
+  parameters: readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[],
+  direct?: Map<ts.Node, string>,
+): boolean {
   let reads = false;
   const uninitialized = parameterNames(parameters);
   const readsUninitialized = (node: ts.Node): boolean =>
@@ -54,27 +68,27 @@ function readsParameterInTdz(parameters: readonly (ts.ParameterDeclaration | ts.
         bind(element.name, element.initializer);
       }
   };
-  for (const parameter of parameters) bind(parameter.name, parameter.initializer);
+  for (const parameter of parameters) {
+    const init = parameter.initializer;
+    if (direct && ts.isIdentifier(parameter.name) && init && ts.isIdentifier(init) && uninitialized.has(init.text)) {
+      direct.set(parameter, init.text);
+      uninitialized.delete(parameter.name.text);
+    } else bind(parameter.name, init);
+  }
   return reads;
 }
 
-/** A list with a TDZ read (`readsParameterInTdz`) is refused. */
+/** Record direct defaults for dynamic entries. Refuse every unhandled TDZ read before binding. */
 export function refuseParameterTdzReads(
   parameters: readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[],
   funcName: string,
-): void {
-  if (readsParameterInTdz(parameters))
+  dynamic = false,
+): ReadonlyMap<ts.Node, string> {
+  const direct = new Map<ts.Node, string>();
+  if (readsParameterInTdz(parameters, dynamic ? direct : undefined))
     demoteToLegacy("param-shape-rejected", `ir/from-ast: a parameter reads a binding in its TDZ (${funcName})`);
+  return direct;
 }
-
-/** An object rest element at any depth (ES2018 CopyDataProperties), which `dynamic-binding-pattern.ts` refuses. */
-const holdsObjectRest = (name: ts.BindingName): boolean =>
-  !ts.isIdentifier(name) &&
-  name.elements.some(
-    (element) =>
-      ts.isBindingElement(element) &&
-      ((element.dotDotDotToken !== undefined && ts.isObjectBindingPattern(name)) || holdsObjectRest(element.name)),
-  );
 
 /**
  * A closure in the parameter list that names a parameter the function writes. A written parameter a closure shares
@@ -104,11 +118,8 @@ export function entryBindingRefusal(
   parameters: readonly ts.ParameterDeclaration[],
   body: ts.Block,
 ): string | undefined {
-  if (parameters.some((parameter) => parameter.dotDotDotToken || parameter.questionToken))
-    return "a rest or optional parameter";
-  if (parameters.some((parameter) => holdsObjectRest(parameter.name)))
-    return "an object rest element in a parameter pattern";
-  if (readsParameterInTdz(parameters)) return "a parameter that reads a binding in its TDZ";
+  if (parameters.some((parameter) => parameter.questionToken)) return "an optional parameter";
+  if (readsParameterInTdz(parameters, new Map())) return "a parameter that reads a binding in its TDZ";
   if (listClosureSharesWrittenParameter(parameters, body))
     return "a closure in its parameters that shares a written parameter";
   return declaresOverNonSimpleParameters(parameters, body.statements.filter(isFunctionLocalDeclaration))
@@ -135,4 +146,12 @@ export function lowerDynamicDefault(
  */
 export function isDynamicClosureSignature(signature: IrClosureSignature): boolean {
   return signature.returnType?.kind === "dynamic" && signature.params.every((param) => param.kind === "dynamic");
+}
+
+/** A supplied value skips the initializer. On undefined, a direct read always throws here. */
+export function checkedParameterValue(builder: IrFunctionBuilder, raw: IrValueId, name: string): IrValueId {
+  const cond = builder.emitTagTest(raw, JS_TAG_IDS.Undefined);
+  const then = builder.collectBodyInstrs(() => emitBindingReferenceError(builder, name, true));
+  builder.emitIfStmt({ cond, then, else: [] });
+  return raw;
 }

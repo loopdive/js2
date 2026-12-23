@@ -42,6 +42,23 @@ Consequences:
   the IR replaces the legacy hacks). See
   [docs/architecture/codegen-axes.md](docs/architecture/codegen-axes.md).
 
+## ⚠ Every PR refactors the code it touches (project-lead rule, 2026-12-23)
+
+**Applies to every session, agent and PR, not only to `src/ir/`.** A PR leaves
+the code it touches slimmer and more modular than it found it, with no
+regression in functionality or performance.
+
+- **Scope: the code the PR touches.** Remove duplication and dead code there,
+  split long functions and mixed concerns, reuse existing helpers. Clean-up of
+  code the PR does not otherwise touch gets its own issue.
+- **No regression in functionality.** A pure refactor keeps the emitted Wasm
+  byte-identical; otherwise the scoped tests show that behaviour is unchanged.
+- **No regression in performance.** When a hot path changes (compiler or
+  emitted code), measure before and after.
+- **Say it in the PR body:** what was simplified and how the absence of
+  regressions was checked, or in one line why there was nothing to simplify
+  (e.g. a docs-only PR).
+
 ## ⚠ IR path: code quality comes first (project-lead rule, 2026-10-22)
 
 **Applies to every change under `src/ir/` and to the codegen seams the IR
@@ -84,9 +101,8 @@ How it is enforced:
    duplication, misplaced code, oversized units, inconsistent structure,
    needless branches. Every finding is fixed or rebutted in the PR before
    release. Record the review verdict in the PR body.
-3. **Leave it better.** When a change touches duplicated or tangled IR code,
-   fold the duplicate into the shared helper in the same PR, or file the
-   cleanup as its own issue and link it.
+3. **Leave it better.** The rule above (every PR refactors the code it touches)
+   applies: fold a duplicate you touch into the shared helper in the same PR.
 
 ## ⚠ IR migration: foundations first (project-lead decisions, 2026-11-15 and 2026-11-16)
 
@@ -170,8 +186,9 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 - **The pre-push hook is the only check of your code before the merge queue
   (#7558).** PR CI runs the cheap gate and `cla-check`. The hook runs typecheck,
   lint, format, the ratchets, size budgets, issue-id checks against main and open
-  PRs, and each added or changed root test file in isolation. The time bound
-  scales with the number of files and timing out fails the push (#7669).
+  PRs, the compiler boundary inventory (a new `src/` file needs a row in
+  `scripts/compiler-boundaries.json`), and each added or changed root test file
+  in isolation. The time bound scales with the number of files and timing out fails the push (#7669).
   `CHANGED_ROOT_TESTS_JOBS=<n>` sets the test concurrency. The hook has no skip
   flag. It skips deletes and tags, and refuses a non-HEAD pushed branch, a dirty
   tracked tree, a missing main ref or a box without `timeout`/`gtimeout`.
@@ -240,6 +257,21 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
   `node scripts/pr-file-overlap.mjs` (advisory); before dispatching an agent on
   an issue, `node scripts/pre-dispatch-gate.mjs <id>` and claim it at dispatch
   time. Lanes: [plan/method/lane-partition.md](plan/method/lane-partition.md).
+
+## Test262 scope in every PR
+
+Include one `Test262-Editions:` line in every PR description, including when
+using a CLI that skips the template. Choose the standalone IR scope as follows.
+
+- `Test262-Editions: default` selects the earliest edition whose standalone IR
+  pass rate is below 100%. This advances as editions reach 100%.
+- `Test262-Editions: <=ES2015` requests all editions through ES2015 inclusive.
+- `Test262-Editions: ES5, ES2017` requests exactly those editions, skipping ES2015
+  and ES2016. Include the default edition explicitly if it is needed in a list.
+
+Use the default unless work on a later edition needs an explicit scope.
+Report actual runs separately. The declaration expresses intent. Until the
+queue reads it, verify the scope in the workflow run before claiming coverage.
 
 ## CI and the merge queue
 

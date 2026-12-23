@@ -164,8 +164,9 @@ exact_manifest_snapshot_is_intact() {
     && [ "$EXACT_MANIFEST_CURRENT_SHA256" = "${EXACT_MANIFEST_SNAPSHOT_SHA256:-}" ]
 }
 
+# Only the run that took the lock may release it: the exit trap also runs when this run is refused.
 cleanup_lock() {
-  if [ -d "$LOCKDIR" ]; then
+  if [ "${LOCK_OWNED:-0}" = "1" ]; then
     rm -rf "$LOCKDIR"
   fi
 }
@@ -219,6 +220,7 @@ else
     echo "$$" > "$LOCKFILE"
   fi
 fi
+LOCK_OWNED=1
 echo "Lock acquired (PID $$)"
 
 # ── Create isolated worktree ─────────────────────────────────────

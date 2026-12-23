@@ -22,6 +22,7 @@ import {
   sourceMayWriteUnspelledMember,
 } from "../../shared/intrinsic-prototype-writes.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
+import { literalFieldName } from "../objects/literal-field-name.js";
 import {
   isNonReferenceName,
   occurrenceIsWriteTarget,
@@ -39,7 +40,9 @@ import {
   REALM_GLOBAL_NAMES,
   inheritedGlobalKey,
   isUnheldGlobalName,
+  realmConstructorId,
   realmGlobalMayHold,
+  realmObjectOf,
 } from "../program/builtin-prototype-keys.js";
 
 /** The names a global-object alias reaches the global bindings through. */
@@ -298,6 +301,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
 export type UnboundGlobalName = "absent" | "global-object" | "object-prototype";
 
 interface BuiltinGlobalFacts {
+  readonly binds: (name: string) => boolean;
   readonly pristine: (identifier: ts.Identifier) => boolean;
   readonly mayWriteKey: (name: string, closedSites: ReadonlySet<ts.Node>) => boolean;
   readonly unboundGlobal: (
@@ -353,6 +357,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
     );
   };
   const facts: BuiltinGlobalFacts = {
+    binds: (name) => bindings.has(name),
     pristine,
     mayWriteKey,
     unboundGlobal: (closedSites, lexicalEvalSources) => {
@@ -448,6 +453,26 @@ export function mayWriteGlobalKey(
   closedSites: ReadonlySet<ts.Node>,
 ): boolean {
   return builtinGlobalFacts(checker, sourceFiles).mayWriteKey(name, closedSites);
+}
+
+/**
+ * (#8754) The catalog id of the built-in `expr` reads off the global object by a literal key (`globalThis.Map`), where
+ * no source binds the name and no code may write the key; `isGlobalObject` answers for the object of the access.
+ */
+export function unchangedGlobalMember(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  closedSites: ReadonlySet<ts.Node>,
+  isGlobalObject: (object: ts.Expression) => boolean,
+): (expr: ts.Expression) => string | undefined {
+  const { binds, mayWriteKey } = builtinGlobalFacts(checker, sourceFiles);
+  return (expr) => {
+    if (!ts.isPropertyAccessExpression(expr) && !ts.isElementAccessExpression(expr)) return undefined;
+    const name = literalFieldName(expr);
+    if (name === undefined || !isGlobalObject(skipOuterExpressions(expr.expression))) return undefined;
+    const id = (realmConstructorId(name) ?? realmObjectOf(name))?.id;
+    return id === undefined || binds(name) || mayWriteKey(name, closedSites) ? undefined : id;
+  };
 }
 
 /** The predicate for the program of `sourceFiles`: the identifier reads the unchanged built-in of its name. */

@@ -95,6 +95,7 @@ import {
 import { readEnv } from "../env.js";
 import { phase1PropertyName } from "../shared/property-key-fold.js";
 import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "./functions/function-body-shape.js";
+import { parameterIsWritten } from "./numeric/lattice-param-facts.js";
 
 // ---------------------------------------------------------------------------
 // Public shapes
@@ -626,11 +627,10 @@ function applyDtsEntrypointSeeds(
 }
 
 function seedParamType(param: ts.ParameterDeclaration, checker: ts.TypeChecker | undefined): LatticeType {
-  // Rest / destructured / optional / initializer-holding params are
-  // out of Phase-2 scope. They'll fall to `dynamic` here so the
-  // selector rejects them cleanly.
-  if (param.dotDotDotToken || !ts.isIdentifier(param.name)) return DYNAMIC;
-  if (param.questionToken || param.initializer) return DYNAMIC;
+  // Rest, destructured, optional and defaulted params are out of Phase-2 scope and seed `dynamic`. So does an
+  // unannotated param the body writes: its call sites say nothing about its later reads, so no join may narrow it.
+  if (param.dotDotDotToken || !ts.isIdentifier(param.name) || param.questionToken || param.initializer) return DYNAMIC;
+  if (!param.type && parameterIsWritten(param)) return DYNAMIC;
 
   // Explicit TS type node wins and is authoritative.
   if (param.type) {

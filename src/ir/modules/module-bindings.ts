@@ -4,7 +4,7 @@
 // selector and AST→IR builder. This module is deliberately leaf-shaped so the
 // fallback gate can import it without pulling in codegen/index.ts.
 
-import { isJsPropertyDeclarationTarget, stripParens } from "../../shared/binding-writes.js";
+import { updatedIdentifier, isJsPropertyDeclarationTarget, stripParens } from "../../shared/binding-writes.js";
 import { isExternalDeclaredClass, typeHasBigIntMember } from "../../checker/type-mapper.js";
 import { checkerOracleOf, type TypeOracle, type UndefinedRead } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
@@ -1520,11 +1520,8 @@ function sameFileExternFactoryCallIsProven(
         }
       }
       if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
-        if (
-          (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
-          ts.isIdentifier(node.operand) &&
-          isReturnedBinding(node.operand)
-        ) {
+        const target = updatedIdentifier(node);
+        if (target && isReturnedBinding(target)) {
           bindingMayChange = true;
           return;
         }
@@ -2418,8 +2415,11 @@ export function makeIrLegacyModuleBindingResolver(
     // (#7132) A script var whose actual sole legacy home is dynamic already
     // shares the IR dynamic carrier. Keep the general heterogeneous refusal
     // for every other home; do not infer storage from the checker type alone.
+    const dynamicHome = ownsDynamicHome(declaration, options);
+    // (#8466) A write to a `const` stores nothing, but widens the slot the ordinary pipeline shares with legacy.
     if (
-      scriptVarHomeOf(declaration, options) !== "dynamic" &&
+      (mutable || !options.lexicalHome) &&
+      !dynamicHome &&
       heterogeneousAssignmentRetypesModuleBinding(options.oracle ?? checker, declaration)
     ) {
       return { kind: "unsupported", declaration, arm: "heterogeneous-assignment-retype" };
@@ -2443,6 +2443,8 @@ export function makeIrLegacyModuleBindingResolver(
       (home === "dynamic" || (options.numberStorage === "f64" && updateRetypesModuleBinding(checker, declaration))
         ? ({ kind: "dynamic" } as const)
         : (scalarKind(declaredType, options) ?? scriptVarReferenceKind(home, declaration, declaredType, checker)));
+    // A Prepared lexical home can override a scalar inferred from the library signature.
+    if (valueKind && lexical && dynamicHome) valueKind = { kind: "dynamic" };
     if (!valueKind && lexical && options.allowHostExterns === true) {
       const className = externClassNameForType(declaredType, checker, options);
       if (className) {
@@ -2460,15 +2462,8 @@ export function makeIrLegacyModuleBindingResolver(
     // (#3523 R4-M1) Lexical strings use one value kind and the actual backend's allocated string carrier.
     // Script var homes are resolved above. Compatibility vars that can be read before their initializer can
     // instead widen to externref, so treating them as lexical strings would break the Program ABI.
-    if (!valueKind && lexical && isModuleStringStorageType(declaredType, checker)) {
-      // Standalone Prepared globals cannot reserve a non-scalar string. Use the existing JS carrier.
-      valueKind =
-        options.lexicalHome &&
-        options.allowHostExterns === false &&
-        lexical.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
-        !ts.isExternalModule(lexical.getSourceFile())
-          ? ({ kind: "dynamic" } as const)
-          : ({ kind: "string" } as const);
+    if (!valueKind && lexical && !dynamicHome && isModuleStringStorageType(declaredType, checker)) {
+      valueKind = { kind: "string" } as const;
     }
     // (#5289) An `any`/`unknown` module binding. ONE kind for both lanes, like the `string` arm above: legacy's
     // allocation (`resolveWasmType`, src/codegen/index.ts) and IR's resolution (`resolveIrDynamicCarrierType`,
@@ -2482,9 +2477,8 @@ export function makeIrLegacyModuleBindingResolver(
     // carrier is `externref`, which in FAST mode is not the dynamic carrier; that disagreement is only reportable as
     // a hard Program-ABI invariant, so the arm excludes it by construction.
     //
-    // (#7831) A pipeline that allocates its own globals gives an untyped `let`/`const` the same carrier, asked after
-    // every typed kind. The ordinary pipeline shares legacy's slots and names no `lexicalHome`, so it is unchanged.
-    if (!valueKind && lexical && (isModuleDynamicStorageType(declaredType) || ownsDynamicHome(lexical, options)))
+    // (#7831) So has a `let`/`const` in its dynamic home; the ordinary pipeline, on legacy's slots, names none.
+    if (!valueKind && lexical && (isModuleDynamicStorageType(declaredType) || dynamicHome))
       valueKind = { kind: "dynamic" } as const;
     if (!valueKind) return { kind: "unsupported", declaration, arm: "no-value-kind" };
     const capabilityCertified = scriptVarCapability !== undefined;

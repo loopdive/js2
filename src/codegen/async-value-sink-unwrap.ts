@@ -40,7 +40,7 @@ import { VOID_RESULT } from "./shared.js";
  * before it, the reason was read as if it were the fulfilled value and the
  * function fulfilled. The #6428 value sink passes `false` (unchanged).
  *
- * `src/ir/lower-generic.ts`'s `await` arm mirrors this EXACTLY — keep the two in
+ * `src/ir/lowering/async-instructions.ts`'s `await` arm mirrors this EXACTLY — keep the two in
  * lockstep (see `ir/backend/lower-contracts.ts` L272).
  */
 export function emitStandaloneAwaitUnwrap(ctx: CodegenContext, fctx: FunctionContext, throwOnRejected = false): void {
@@ -78,7 +78,7 @@ export function emitStandaloneAwaitUnwrap(ctx: CodegenContext, fctx: FunctionCon
 /**
  * (#6995) `if ($Promise.state == REJECTED) throw $exn($Promise.value)` for a
  * `$Promise` the `asPromise` sequence pushes. The IR `await` arm
- * (`src/ir/lower-generic.ts`) emits the identical sequence — keep in lockstep.
+ * (`src/ir/lowering/async-instructions.ts`) emits the identical sequence — keep in lockstep.
  */
 function rejectedAwaitThrow(asPromise: readonly Instr[], promiseTypeIdx: number, exnTagIdx: number): Instr[] {
   return [

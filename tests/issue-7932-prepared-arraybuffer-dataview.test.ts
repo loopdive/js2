@@ -70,7 +70,7 @@ it(
       runnerOptions(),
       "ArrayBuffer options (a resizable buffer)",
     );
-    await abortsAtRunTime(`var s = new ArrayBuffer(8).slice(2);`, runnerOptions());
+    await abortsAtRunTime(`var s = new ArrayBuffer(8).maxByteLength;`, runnerOptions());
     expect(await refusal(`var a = new Float16Array(1);`, runnerOptions())).toContain('unknown class "Float16Array"');
   },
   SLOW,

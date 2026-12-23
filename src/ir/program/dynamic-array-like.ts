@@ -10,12 +10,21 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { DETACHED_BUFFER_MESSAGE, REALM_BRAND, isFamilyPrimitive } from "./builtin-prototype-keys.js";
-import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
+import { MEMBER_ACCESS_ARM, OBJECT_TAG, article, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
-import { toObjectOf } from "./dynamic-object-constructors.js";
+import { primitiveBase } from "./dynamic-member-reads.js";
+import { heldObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import {
+  TO_OBJECT,
+  argumentCount,
+  getNamed,
+  isStringObject,
+  realmCall,
+  typeError,
+  typeErrorAnswer,
+} from "./dynamic-realm-calls.js";
+import { forEachArgument, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
@@ -78,23 +87,36 @@ export function arrayLikeObject(
   onString: Arm | undefined,
   object: IrValueId,
 ): IrInstr[] {
-  const unheld: Arm = (r) => b.abort(instr, `${reader} needs an unheld primitive wrapper`, r);
   return b.kindChain(
     instr,
     value,
     object,
     (kind, r) => {
       if (kind === "string" && onString) return onString(r);
-      const converted = toObjectOf(b, value, kind, r);
-      if (converted) return canMakeWrapper(b.program.objects, converted.wrapper) ? converted.instrs : unheld(r);
-      return isFamilyPrimitive(kind)
-        ? b.abort(instr, `${reader} of ${article(kind)}: ${OBJECT_TAG[kind]} objects are not implemented`, r)
-        : typeErrorAnswer(b, instr, TO_OBJECT, r);
+      if (MEMBER_ACCESS_ARM[kind] === "type-error") return typeErrorAnswer(b, instr, TO_OBJECT, r);
+      if (isFamilyPrimitive(kind))
+        return b.abort(instr, `${reader} of ${article(kind)}: ${OBJECT_TAG[kind]} objects are not implemented`, r);
+      return (
+        heldObjectOf(b, b.program.objects, value, kind, r) ??
+        b.abort(instr, `${reader} needs an unheld primitive wrapper`, r)
+      );
     },
     kinds,
     CARRIER,
   );
 }
+
+/**
+ * The object a `from` reads its elements off where `items`, of `kind`, has no iterator: {@link arrayLikeObject}, but for
+ * a primitive without a prototype the program can reach, whose object holds nothing: only the reads could see it. (A
+ * String's object holds its characters; a program that iterates one always holds String.prototype.)
+ */
+export const arrayLikeItems =
+  (b: ObjectStaticBuilders, instr: IrInstr, items: IrValueId, kind: CarrierKind, reader: string): Arm =>
+  (r) =>
+    MEMBER_ACCESS_ARM[kind] === "primitive" && primitiveBase(b.memberAccess, kind) === undefined
+      ? [realmCall("js.object.create-default", [], r)]
+      : arrayLikeObject(b, instr, items, [kind], reader, undefined, r);
 
 /**
  * What an algorithm Array.prototype shares with (#8070) %TypedArray.prototype% asks of its receiver: the receiver step
@@ -272,10 +294,17 @@ export function defineIndex(
   return [...indexKey(b, index, key), realmCall("js.object.define-data", [object, key, value, descriptor])];
 }
 
-/** (#8096) ArrayCreate(0) into `array`: the list a collecting algorithm fills with {@link createDataElement}. */
-export function emptyArray(b: ObjectStaticBuilders, array: IrValueId): IrInstr[] {
+/**
+ * (#8096) ArrayCreate(0) into `array`: the list a collecting algorithm fills with {@link createDataElement}, or with
+ * {@link appendAt} at the index slot `count`, which starts at 0.
+ */
+export function emptyArray(b: ObjectStaticBuilders, array: IrValueId, count?: number): IrInstr[] {
   const length = b.fresh();
-  return [numberConst(0, length), realmCall("js.object.create-array", [length], array)];
+  return [
+    numberConst(0, length),
+    realmCall("js.object.create-array", [length], array),
+    ...(count === undefined ? [] : [writeSlot(count, length)]),
+  ];
 }
 
 /**
@@ -289,6 +318,48 @@ export function createDataElement(
 ): IrInstr[] {
   const word = b.fresh();
   return [numberConst(FULL_DATA_DESCRIPTOR, word), ...defineIndex(b, array, index, value, word)];
+}
+
+/**
+ * CreateArrayFromList of the arguments of the caller vector `vector` from the index `from` on (all of them by
+ * default), into `result`: the list a proxy's trap receives, and (#8383) a rest parameter's value.
+ */
+export function argumentArray(
+  b: ObjectStaticBuilders,
+  vector: IrValueId,
+  from: IrValueId | undefined,
+  result: IrValueId,
+): IrInstr[] {
+  const [count, zero, descriptor, after, length] = Array.from({ length: 5 }, b.fresh);
+  const start = from ?? zero;
+  const tail: IrInstr[] = from
+    ? [
+        { kind: "binary", op: "f64.sub", lhs: count, rhs: from, result: after, resultType: F64 },
+        ...nonNegative(b, after, length),
+      ]
+    : [];
+  return [
+    argumentCount(vector, count),
+    numberConst(0, zero),
+    numberConst(FULL_DATA_DESCRIPTOR, descriptor),
+    ...tail,
+    realmCall("js.object.create-array", [from ? length : count], result),
+    ...forEachArgument(b, "argument array", vector, start, count, (value, index) => {
+      if (!from) return defineIndex(b, result, index, value, descriptor);
+      const at = b.fresh();
+      return [
+        { kind: "binary", op: "f64.sub", lhs: index, rhs: from, result: at, resultType: F64 },
+        ...defineIndex(b, result, at, value, descriptor),
+      ];
+    }),
+  ];
+}
+
+/** `__ir_argument_array(vector, from)`: {@link argumentArray}, an Array, into the call's result. */
+export function argumentArrayCall(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  const [vector, from] = instr.args as readonly [IrValueId, IrValueId];
+  b.kinds.learn(instr.result!, ["object"]);
+  return argumentArray(b, vector, from, instr.result!);
 }
 
 /**
@@ -327,6 +398,25 @@ export function copyPresent(
         ...defineIndex(b, target, at, value, descriptor),
       ];
     }),
+  ];
+}
+
+/**
+ * pop and (#8512) shift of a realm array whose elements the realm proves to be plain own data: `remove` answers the
+ * removed value, or `null` before any change, where `ordinary` runs the specified steps.
+ */
+export function unlessRemovedByRealm(
+  b: ObjectStaticBuilders,
+  call: InPlaceCall,
+  remove: "js.object.try-array-pop" | "js.object.try-array-shift",
+  ordinary: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [removed, missed] = [b.fresh(), b.fresh()];
+  return [
+    realmCall(remove, [call.receiver], removed),
+    { kind: "unary", op: "ref.is_null", rand: removed, result: missed, resultType: BOOLEAN },
+    b.branch(missed, ordinary, (r) => [carried(removed, r)], result, CARRIER),
   ];
 }
 
