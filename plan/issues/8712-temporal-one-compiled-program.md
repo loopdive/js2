@@ -47,15 +47,21 @@ merge queue runs the same files.
 Quality: no second way to compile a program; no answer stands twice, once for node and once for the compiler;
 `answersWithoutAborts` goes away with its last user.
 
-Acceptance: every public function and getter is used, and a check in node says so. No part of the library that a compiled program
+Acceptance: every public function and getter gives an answer at least once (`valueOf` always throws), and a check in node says so.
+No part of the library that a compiled program
 ran before is left out. The answers equal those of node and of the js-temporal polyfill 0.5.1, or the difference is named.
 
 ## What the compiled programs checked and the table did not
 
 Measured in node with the block coverage of V8, on the library of c92758c786: which pieces of the library's code did the eleven
-programs run, and the table of the trial (#8579) not? **191 pieces, 60 of them errors.** Each has a row now, and the same
-measurement finds none left. The table reaches 155,617 of the 158,547 characters of the library, the eleven programs 152,883 of
-158,613 before the review of #8579.
+programs run, and the table of the trial (#8579) not? **191 pieces, 60 of them errors.** Each has a row now. The table reaches
+155,617 of the 158,547 characters of the library, the eleven programs 152,883 of 158,613 before the review of #8579.
+
+**Block coverage does not see everything.** V8 counts the code after a call that throws as run. The review of this issue (Session
+O, on 56be4e7ac2) counted each call, branch value and return value only when it completes: 2,463 places, of which the eleven
+programs reached 2,332 and the table 2,383. Six places the old programs reached and the table did not. The worst:
+`PlainMonthDay.prototype.with` never succeeded in the table. Five more rows reach all six, and the check of the public functions
+now counts a call only when it returns.
 
 | Area | Pieces | For example |
 | --- | --- | --- |
@@ -93,8 +99,9 @@ is read, a zero that is not negative.
 2026-12-23, compiled on the standalone Prepared path with the self-checks of the compiler on. The branch was merged for the
 measurement with main 9e88baec57 and PR 8484, which hold #8614 and #8704.
 
-- The table has 519 answers. All 2 × 519 equal those of node, and no function body aborts.
-- They equal the js-temporal polyfill 0.5.1 in 497 cases. The other 22 are explained at the head of the table.
+- The table has 524 answers, five of them after the review. All 2 × 524 equal those of node, and no function body aborts.
+- They equal the js-temporal polyfill 0.5.1 in 502 cases with Node 22.23. The other 22 are explained at the head of the table.
+  With Node 24 it is 23, because that has `Intl.DurationFormat` for `Duration.prototype.toLocaleString`.
 
 ### Cost
 

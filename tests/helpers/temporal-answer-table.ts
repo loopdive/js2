@@ -182,6 +182,7 @@ export const SUBJECTS: readonly Subject[] = [
       ["toZonedDateTimeISO", "zoned", "2024-02-29T12:30:15.123456789+05:30[+05:30]"],
     ],
   },
+  { name: "Temporal.Instant.fromEpochMilliseconds(-500)", getters: { epochNanoseconds: "-500000000" } },
   {
     name: "Temporal.Instant",
     calls: [
@@ -406,12 +407,14 @@ export const SUBJECTS: readonly Subject[] = [
       ["until", "dateTime", "PT0S"],
       ["until", '"2024-02-29T13:00", { smallestUnit: "minute" }', "PT29M"],
       ["until", '"2024-03-01T01:00", { largestUnit: "hour" }', "PT12H29M44.998997997S"],
+      ["until", '"2024-03-01T01:00", { largestUnit: "hour", smallestUnit: "minute" }', "PT12H29M"],
       ["until", 'dateTime.withCalendar("gregory")', "RangeError"],
       ["since", '"2024-01-31"', "P29DT12H30M15.001002003S"],
       ["since", '"2020-01-31T13:00", { smallestUnit: "year", roundingMode: "ceil" }', "P5Y"],
       ["round", '"hour"', "2024-02-29T13:00:00"],
       ["round", '"day"', "2024-03-01T00:00:00"],
       ["round", '{ smallestUnit: "month" }', "RangeError"],
+      ["round", '{ smallestUnit: "day", roundingIncrement: 2 }', "RangeError"],
       ["round", "{}", "RangeError"],
       ["round", '{ smallestUnit: "hour", roundingMode: "up" }', "RangeError"],
       ["round", "", "TypeError"],
@@ -515,6 +518,7 @@ export const SUBJECTS: readonly Subject[] = [
       ["toJSON", "", "02-29"],
       ["toLocaleString", "", "02-29"],
       ["valueOf", "", "TypeError"],
+      ["with", "{ day: 1 }", "02-01"],
       ["with", '{ day: 30 }, { overflow: "reject" }', "RangeError"],
       ["with", "{}", "TypeError"],
       ["with", '{ day: 1, timeZone: "UTC" }', "TypeError"],
@@ -571,7 +575,7 @@ export const SUBJECTS: readonly Subject[] = [
       nanosecond: 0,
       timeZoneId: "+05:30",
       epochMilliseconds: 1709190015500,
-      epochNanoseconds: 1709190015500000000,
+      epochNanoseconds: "1709190015500000000",
       hoursInDay: 24,
       offsetNanoseconds: 19800000000000,
       offset: "+05:30",
@@ -623,6 +627,7 @@ export const SUBJECTS: readonly Subject[] = [
         '{ smallestUnit: "minute", offset: "never", timeZoneName: "critical", calendarName: "always" }',
         "2024-02-29T12:30[!+05:30][u-ca=iso8601]",
       ],
+      ["toString", '{ timeZoneName: "never" }', "2024-02-29T12:30:15.5+05:30"],
       ["toString", '{ smallestUnit: "hour" }', "RangeError"],
     ],
   },
@@ -666,7 +671,7 @@ export const SUBJECTS: readonly Subject[] = [
     getters: { writable: true, enumerable: false, configurable: true },
   },
   {
-    name: "toInstant.value",
+    name: "Date.prototype.toTemporalInstant",
     getters: { name: "toTemporalInstant", length: 0, prototype: undefined },
     calls: [["new", "", "TypeError"]],
   },
@@ -674,13 +679,13 @@ export const SUBJECTS: readonly Subject[] = [
     name: "reflect",
     make: "{ apply: applied }",
     calls: [
-      ["apply", "toInstant.value, 0, []", "TypeError"],
-      ["apply", "toInstant.value, null, []", "TypeError"],
-      ["apply", "toInstant.value, undefined, []", "TypeError"],
-      ["apply", 'toInstant.value, "2020", []', "TypeError"],
-      ["apply", "toInstant.value, Symbol(), []", "TypeError"],
-      ["apply", "toInstant.value, {}, []", "TypeError"],
-      ["apply", "toInstant.value, Date.prototype, []", "TypeError"],
+      ["apply", "Date.prototype.toTemporalInstant, 0, []", "TypeError"],
+      ["apply", "Date.prototype.toTemporalInstant, null, []", "TypeError"],
+      ["apply", "Date.prototype.toTemporalInstant, undefined, []", "TypeError"],
+      ["apply", 'Date.prototype.toTemporalInstant, "2020", []', "TypeError"],
+      ["apply", "Date.prototype.toTemporalInstant, Symbol(), []", "TypeError"],
+      ["apply", "Date.prototype.toTemporalInstant, {}, []", "TypeError"],
+      ["apply", "Date.prototype.toTemporalInstant, Date.prototype, []", "TypeError"],
       ["apply", "Temporal.PlainTime, undefined, [12]", "TypeError"],
       ["apply", "span.negated, date, []", "TypeError"],
       ["apply", "instant.toString, zoned, []", "TypeError"],
@@ -758,6 +763,19 @@ export const SUBJECTS: readonly Subject[] = [
     },
   },
 ];
+
+/** Each answer under the text of its call. */
+export const EXPECTED: Readonly<Record<string, string>> = Object.fromEntries(
+  SUBJECTS.flatMap(({ name, getters = {}, calls = [] }) => [
+    ...Object.entries(getters).map(([getter, value]) => [`${name}.${getter}`, String(value)]),
+    ...calls.map(([method, argumentsList, value]) => [`${name}.${method}(${argumentsList})`, value]),
+  ]),
+);
+
+/** The answers of a run under the texts of {@link EXPECTED}. */
+export function namedAnswers(answers: readonly string[]): Record<string, string | undefined> {
+  return Object.fromEntries(Object.keys(EXPECTED).map((name, index) => [name, answers[index]]));
+}
 
 /**
  * The function `answers`. Each subject has a function of its own: one function for all of them is so long that V8 takes over a

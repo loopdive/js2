@@ -8,13 +8,15 @@ import { join } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { builtInUses } from "./helpers/built-in-trace.js";
-import { ANSWERS_SCRIPT } from "./helpers/temporal-answer-table.js";
+import { ANSWERS_SCRIPT, EXPECTED, namedAnswers } from "./helpers/temporal-answer-table.js";
 import { RULED_MODULES, builtInPlaces } from "./helpers/temporal-built-in-scan.js";
 import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
 
 /** A caller in another realm. Only `Date` is the library's: `toTemporalInstant` is a method of it. */
 function askTable(Temporal: unknown, library: typeof globalThis): void {
-  runInContext(`${ANSWERS_SCRIPT}\nanswers();`, createContext({ Temporal, Date: library.Date }));
+  const answers = runInContext(`${ANSWERS_SCRIPT}\nanswers();`, createContext({ Temporal, Date: library.Date }));
+  // The trace makes every member of Date.prototype a getter.
+  expect(namedAnswers(answers)).toEqual({ ...EXPECTED, "toInstant.writable": "undefined" });
 }
 
 describe("the running library", () => {
