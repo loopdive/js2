@@ -107,17 +107,17 @@ A library that itself has a top-level `var` works too: four programs on
 **A wrong answer that is gone.** In a Module, `var x = 1; if ("x" in globalThis) throw "x"; export {};` threw: the kernel took a Module's `var`
 for a property of the global object.
 
-**Size** in bytes:
+**Size** in bytes; before: main 83115f319d, after: 1727813d66, which contains main 5e2d1d8225:
 
 | Program | Before | After |
 |---|---|---|
-| `assert.js`, `sta.js`, `propertyHelper.js` and one `verifyProperty` | 290,311 | 285,191 |
-| 5,200 vars, a for-in and a computed key | 655,971 | 274,904 |
-| `var x = 1; this.x` | 25,047 | 25,360 |
-| a constructor and a prototype method | 37,353 | 37,671 |
-| `n = 0` without a declaration | 45,486 | 49,770 |
+| `assert.js`, `sta.js`, `propertyHelper.js` and one `verifyProperty` | 290,311 | 281,616 |
+| 5,200 vars, a for-in and a computed key | 655,971 | 274,605 |
+| `var x = 1; this.x` | 25,047 | 25,521 |
+| a constructor and a prototype method | 37,353 | 37,841 |
+| `n = 0` without a declaration | 45,486 | 49,779 |
 
-The last one grows since the kernel now tells an unknown name from one of the realm's, where it had the name `n` in its code.
+The last one grows since the program now holds the realm's names, to tell an unknown name from one of them.
 
 ### After the review (2026-12-23, on main cf59dd59bb)
 
@@ -127,13 +127,21 @@ declaration leaves the realm's `parseInt` in place. The fault is older (`var par
 
 - The right answer is not written twice: issue 7672 (PR 8678) gives such a `var` no home, so the name stays the realm's. It covers a `var` without a
   value that nothing writes; the others are issue 8729.
-- Here the compiler refuses by name, in every program: a read of such a `var` that may run before the program has stored a value in it. A `var`
-  nobody reads, and a read after a store that always runs, work as before. No test262 file is refused by it (all 28,066 script files that spell `var` and a
-  global's name were scanned). A read in a declared function counts as early, since the function can be called before the store:
-  `var escape = 5; function f() { return escape; }` is refused although it answered rightly. #8729 ends that.
+- Here a read of such a `var` that may run before the program has stored a value in it is refused by name, in every program. In a function the
+  refusal is the function's: a program that never calls it runs (the test262 runner's own `evalScript` reads `eval`), one that calls it ends there.
+  A `var` nobody reads, and a read after a store that always runs, work as before.
+- A read in a declared function counts as early, since the function can be called before the store: with
+  `var escape = 5; function f() { return escape; }` a call of `f` ends the program, although it answered rightly. #8729 ends that.
+- No test262 file is lost: none of the 28,066 script files that spell `var` and a global's name has an early read, and the 28 files that declare such a
+  `var` have the verdicts they had on main 83115f319d (18 pass).
 - Whoever merges second, this change or issue 7672: the names that issue leaves without a home must be left out in `varsOfRealmGlobals`.
 
 **A Module** counted its own `var` among the keys of the global object: `var x = 1; globalThis.x` stopped. It is `undefined` now.
+
+**One text of `globalKeyState`.** Before the review a program that looks for no key the storage lacks had a second body of this function, a
+constant. The table says that now, so a compiled library's copy fits every program and only the table differs (see "One table" above). What is
+left for issue 8710's side: the program's start function stores the program's table before the library's start runs, the check of the library leaves the
+initial value of this global out, and a program on a library always gives the realm's names.
 
 **Time.** `k in q` on an ordinary object was slower in a program that uses the global object: each step along the prototypes compared the object with
 the global object by SameValue, the comparison for all values. That comparison now runs only on objects with the mark of an incomplete built-in, and
@@ -143,3 +151,6 @@ the global object by SameValue, the comparison for all values. That comparison n
 |---|---|---|---|
 | `this.zz = 1`, then `k in q` | 470 / 494, 472 / 483 | 591 / 689, 578 / 622 | 489 / 521, 475 / 486 |
 | `"q" in this`, then `k in q` | 667 / 735 | 691 / 758 | 561 / 697 |
+
+Computed access to the global object itself, in a script with `propertyHelper.js`'s names, smallest of 2 rounds of 7, ms (main 83115f319d / now): a key that
+is there 174 / 97, a key that is not there 1,231 / 1,132, `k in o` 112 / 58, `hasOwnProperty` 116 / 89.

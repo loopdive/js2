@@ -52,10 +52,11 @@ function evaluationOrder(node: ts.Node): readonly ts.Node[] {
   return children;
 }
 
-/** The `var`s of `script` whose name is a global of the realm, by name: whether each declaration stores a value. */
-function varsOfRealmGlobals(script: ts.SourceFile): ReadonlyMap<string, ReadonlySet<ts.Identifier>> {
+/** The `var`s of `scripts` whose name is a global of the realm, by name: the declarations that store a value. */
+function varsOfRealmGlobals(scripts: readonly ts.SourceFile[]): ReadonlyMap<string, ReadonlySet<ts.Identifier>> {
   const vars = new Map<string, Set<ts.Identifier>>();
-  for (const statement of script.statements)
+  const statements = scripts.flatMap((script) => [...script.statements]);
+  for (const statement of statements)
     for (const binding of moduleInitBindings(statement, "with-for-in-of-heads")) {
       if (!("name" in binding) || !BUILTIN_NAMES.has(binding.name.text)) continue;
       const declaration = ts.findAncestor(binding.name, ts.isVariableDeclaration)!;
@@ -66,46 +67,61 @@ function varsOfRealmGlobals(script: ts.SourceFile): ReadonlyMap<string, Readonly
       vars.set(binding.name.text, storing);
     }
   // A function of the name is its value from the start.
-  for (const statement of script.statements)
+  for (const statement of statements)
     if (ts.isFunctionDeclaration(statement) && statement.name) vars.delete(statement.name.text);
   return vars;
 }
 
 /**
- * (#8718) A read of a global of the realm that `script` declares with `var`, where the program may not have stored a
- * value yet. The declaration leaves the property as it is (CreateGlobalVarBinding), so the read answers the built-in;
- * this path gives a script `var` a home of its own, which is `undefined` until then. A declared function may be called
- * before any statement of the script runs, and the code of another source at any time.
+ * (#8718) Finds a read of a global of the realm that one of `scripts` declares with `var`, where the program may not
+ * have stored a value yet. The declaration leaves the property as it is (CreateGlobalVarBinding), so the read answers
+ * the built-in; this path gives a script `var` a home of its own, which is `undefined` until then.
+ *
+ * The answer takes the code to look at: `declaration`, which may be called before any statement runs, or without one the
+ * top level of all `sources`, each in the order it is evaluated in. So a unit is asked about before it is lowered. A
+ * function whose body is the abort (`aborted`) reads nothing.
  */
-export function earlyGlobalVarRead(
-  script: ts.SourceFile,
+export function earlyGlobalVarReads(
+  scripts: readonly ts.SourceFile[],
   sources: readonly ts.SourceFile[],
-): ts.Identifier | undefined {
-  const vars = varsOfRealmGlobals(script);
-  if (vars.size === 0) return undefined;
+): (
+  declaration: ts.FunctionLikeDeclaration | undefined,
+  aborted: (fn: ts.FunctionLikeDeclaration) => boolean,
+) => ts.Identifier | undefined {
+  const vars = varsOfRealmGlobals(scripts);
+  if (vars.size === 0) return () => undefined;
   const stores = (name: ts.Identifier): boolean =>
     vars.get(name.text)!.has(name) || isPlainAssignmentTarget(name) || isAssignedByPatternOrForOfHead(name);
-  /** The first early read in `node`; `stored` holds the names with a value before it, and after it those it stores. */
-  const visit = (node: ts.Node, stored: Set<string>): ts.Identifier | undefined => {
-    if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return undefined;
-    if (ts.isIdentifier(node)) {
-      if (!vars.has(node.text) || stored.has(node.text) || resolvesBelowScript(node)) return undefined;
-      if (!stores(node)) return isNonReferenceName(node) ? undefined : node;
-      stored.add(node.text);
+  return (declaration, aborted) => {
+    /** The first early read in `nodes`; `stored` holds the names with a value before it, and after it those they store. */
+    const visit = (nodes: readonly ts.Node[], stored: Set<string>): ts.Identifier | undefined => {
+      for (const node of nodes) {
+        if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) continue;
+        if (ts.isFunctionLike(node) && aborted(node as ts.FunctionLikeDeclaration)) continue;
+        if (ts.isIdentifier(node)) {
+          if (!vars.has(node.text) || stored.has(node.text) || resolvesBelowScript(node)) continue;
+          if (stores(node)) stored.add(node.text);
+          else if (!isNonReferenceName(node)) return node;
+          continue;
+        }
+        const known = ts.isFunctionDeclaration(node)
+          ? new Set<string>()
+          : mayRunInPart(node)
+            ? new Set(stored)
+            : stored;
+        const read = visit(evaluationOrder(node), known);
+        if (read) return read;
+      }
       return undefined;
-    }
-    const known = ts.isFunctionDeclaration(node) ? new Set<string>() : mayRunInPart(node) ? new Set(stored) : stored;
-    for (const child of evaluationOrder(node)) {
-      const read = visit(child, known);
-      if (read) return read;
-    }
-    return undefined;
+    };
+    if (declaration) return visit([declaration], new Set());
+    return sources
+      .map(({ statements }) =>
+        visit(
+          statements.filter((node) => !ts.isFunctionDeclaration(node)),
+          new Set(),
+        ),
+      )
+      .find((read) => read !== undefined);
   };
-  return (
-    visit(script, new Set()) ??
-    sources
-      .filter((s) => s !== script)
-      .map((s) => visit(s, new Set()))
-      .find(Boolean)
-  );
 }

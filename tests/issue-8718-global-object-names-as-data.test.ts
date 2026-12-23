@@ -3,7 +3,15 @@
 // #8718 — the names a program puts on the global object are data the kernel's bodies walk. So no body of the kernel
 // depends on them, a name the realm's own globals share is modelled like any other, and a Module declares none.
 import { expect, it } from "vitest";
-import { agreesWithNode, runnerOptions, runPrepared, scriptRealmOut } from "./helpers/prepared-node-agreement.js";
+import {
+  abortBodies,
+  abortsAtRunTime,
+  agreesWithNode,
+  refusal,
+  runnerOptions,
+  runPrepared,
+  scriptRealmOut,
+} from "./helpers/prepared-node-agreement.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 
 const SLOW = 300_000;
@@ -126,9 +134,22 @@ it.each([
   ["stored under a condition", `var escape; for (var k in this) if (k === "x") escape = 1; var out = typeof escape;`],
   ["in a function called before the store", `var out = f(); var isNaN = 5; function f() { return typeof isNaN; }`],
 ])("refuses a var of a realm global read without a value: %s", async (_name, body) => {
-  const { errors } = await compileAfterRpc(body, runnerOptions());
-  expect(errors.map(({ message }) => message).join()).toMatch(/binds the global's existing/);
+  expect(await refusal(body, runnerOptions())).toMatch(/binds the global's existing/);
 });
+
+it(
+  "a function that reads such a var too early ends the program only where it is called",
+  async () => {
+    const program = `var eval; var host = { run: function (text) { return eval(text); } };
+      function kind() { return typeof eval; }
+      if (typeof host.run !== typeof kind) throw 1;`;
+    const bodies = await abortBodies(program, runnerOptions());
+    expect(bodies.join("\n")).toMatch(/kind.*existing eval.*\n.*existing eval|existing eval.*\n.*kind.*existing eval/);
+    expect(await runPrepared(program, runnerOptions())).toBe("returned");
+    await abortsAtRunTime(`${program} kind();`, runnerOptions());
+  },
+  SLOW,
+);
 
 it(
   "a var of a realm global that holds a value where it is read",

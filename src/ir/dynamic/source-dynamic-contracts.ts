@@ -86,7 +86,7 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordi
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
 import { isNonReferenceName, storesRightOperand, stripParens } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
-import { earlyGlobalVarRead } from "../realm/early-global-var-read.js";
+import { earlyGlobalVarReads } from "../realm/early-global-var-read.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { globalKeyPlan } from "../realm/declared-global-keys.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
@@ -729,6 +729,10 @@ export function programDynamicContracts(
     (builtinCaller || objects.realmFamilies.has("array") || objects.realmFamilies.has("json")
       ? sharedFunctionFallback
       : undefined);
+  const earlyGlobalVarRead = earlyGlobalVarReads(
+    startupSources.filter((source) => sourceGoal(source) !== "module"),
+    sourceFiles,
+  );
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
@@ -815,11 +819,11 @@ export function programDynamicContracts(
         }
       : {}),
     legalize: (roots, functions, owners, converts) => {
-      if (nativeDynamicLane(policy) && !("kind" in roots))
-        refuseScriptVarOfRealmGlobal(
-          sourceFiles,
-          startupSources.filter((source) => sourceGoal(source) !== "module"),
-        );
+      if (nativeDynamicLane(policy)) {
+        const declaration = "kind" in roots ? roots : undefined;
+        const bare = declaration ? undefined : scriptVarOfRealmGlobal(sourceFiles)?.name;
+        refuseScriptVarOfRealmGlobal(bare ?? earlyGlobalVarRead(declaration, owners.aborted));
+      }
       return legalizeSourceDynamicValues(
         checker,
         policy,
@@ -1158,13 +1162,10 @@ function landsInCarrier(
 }
 
 /**
- * (#7354 G1) The top level of the Scripts `scripts` owns their `var`s: a bare one of a global the realm serves, and
- * (#8718) one of any global of the realm that is read before it holds a value, refuse by name.
+ * Refuses by the name of a script `var` that binds a global of the realm: (#7354 G1) a bare one the realm serves, which
+ * the top level owns, or (#8718) the early read of any, which its function owns.
  */
-function refuseScriptVarOfRealmGlobal(sourceFiles: readonly ts.SourceFile[], scripts: readonly ts.SourceFile[]): void {
-  const name =
-    scriptVarOfRealmGlobal(sourceFiles)?.name ??
-    scripts.map((script) => earlyGlobalVarRead(script, sourceFiles)).find((read) => read !== undefined);
+function refuseScriptVarOfRealmGlobal(name: ts.BindingName | undefined): void {
   if (!name) return;
   const text = name.getText();
   throw ownRefusal(
