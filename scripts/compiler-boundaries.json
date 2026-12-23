@@ -15353,6 +15353,30 @@
       "nextBoundary": "Frontend source-shape classifier that refuses unsupported import-binding shapes at select for the Prepared path (#8093); move with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/modules/module-evaluation-order.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8828",
+      "nextBoundary": "Module evaluation order over the requests of the program's source files (#8828), pure apart from the TypeScript statement kinds; moves with the inventory builder (src/ir/identity.ts) when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/module-requests.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8828",
+      "nextBoundary": "Which import and re-export statements request a module once TypeScript's types are erased (#8828); needs the checker, and moves with the inventory builder (src/ir/identity.ts) when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/early-module-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8828",
+      "nextBoundary": "Frontend source-shape refusal of reads that may run before their module on an import cycle (#8828); goes when the var and function homes are filled at link time (#8616), else moves with the other source-admission helpers."
+    },
+    {
       "path": "src/shared/var-declaration-lists.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20121,6 +20145,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/realm-own-misses.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/ir/program/native-realm-requirements.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20908,6 +20937,21 @@
     },
     {
       "path": "src/ir/program/dynamic-iterator-protocol.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-concat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-helper-object.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-lazy-iterators.ts",
       "state": "clean",
       "layer": "ir-program"
     },

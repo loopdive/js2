@@ -50,5 +50,17 @@ What the merges themselves changed, beyond a plain union of both sides:
   take the builder alone; `valueCallsReachBuiltins` replaces `runsTopLevelCode`; `dynamic-builtin-super.ts` is gone in
   favour of `dynamic-builtin-construction.ts`.
 
+- **What lowers to the dynamic value** (#8378, #8532 with #8856 of main): main asks the whole program, so the train's own
+  question for programs with BigInts is gone; `resultCarries` answers a call of the program's code, `callsDispatcher`
+  any other (`source-dynamic-provenance.ts`).
+- **A species that is a proxy** (#8431 with #8684 of main) is constructed through its traps, and one of no constructor is
+  a TypeError again (`regexp-species.ts`, `constructThroughProxies`); the text merge had left the run-time abort.
+- **One question whether a program shares a converting function** (`sharesConverting`, #8585) for operators too, and one
+  `numbersOrShared` for `+`, the numeric operators and `==` (#8474, #8378, #8835 of main).
+- **What the checker proves of a member name** (#8361 of main with #8600) is one function, `memberOwnersOf`
+  (`source-member-owners.ts`); the facts of `programObjects` that hold are written by `whereTrue`.
+- **Rows that expected an abort or a refusal** of what the train now runs compare with node instead (#7354, #7580, #7603,
+  #7725, #8327); two name the refusal that is left (#8054, #8822).
+
 Tests: `tests/issue-8692-prepared-resizable-array-buffer.test.ts`, `tests/issue-8805-renamed-builtin-copies.test.ts`,
 `tests/issue-7350-slice1-expando-escape.test.ts`, `tests/issue-8720-prepared-uncalled-builtin-values.test.ts`.

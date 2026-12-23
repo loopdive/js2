@@ -13,8 +13,7 @@
  * - Such a read, from a module whose code can run before a module it imports has run
  *   (`ModuleExports.mayRunBeforeItsImports`: one on an import cycle or imported from one), of a binding with a home that
  *   is no function's. The home's owner then imports nothing, or it would be on the cycle or reached from it too. A
- *   named import of such a binding is not refused: this path evaluates the owner first, where the order of
- *   §16.2.1.6.1.3 may put the reader first (#8616).
+ *   named import of such a binding is refused only where the read may come first (#8828, `early-module-reads.ts`).
  * - A read of a default import of `export default <identifier>` whose binding is written: the `*default*` binding
  *   holds the value the statement read (§16.2.3.7), but the read resolves to the identifier's own home, which
  *   follows its later writes (#8163).
@@ -33,7 +32,7 @@ import { IrUnsupportedError } from "../outcomes.js";
 import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
 
 /** The slice of the Prepared lowering plan (`SourceUnitLowering`) the refusals read. */
-interface ImportRefusalInput {
+export interface ImportRefusalInput {
   readonly input: {
     readonly checker: ts.TypeChecker;
     readonly sourceFiles: readonly ts.SourceFile[];
@@ -61,7 +60,7 @@ interface RefusalContext extends ImportRefusalInput {
  * The refusal is owned by the terminal unit whose code holds `node`, else by its module's init, else (an import
  * declaration of a module with no top-level code) by a unit of its module, else by none.
  */
-function refuse({ identity, diagnostic }: RefusalContext, node: ts.Node, detail: string): never {
+export function refuse({ identity, diagnostic }: RefusalContext, node: ts.Node, detail: string): never {
   const source = node.getSourceFile();
   const sourceId = identity.sourceIdBySourceFile.get(source)!;
   let owner =

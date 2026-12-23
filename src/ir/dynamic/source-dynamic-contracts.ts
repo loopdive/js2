@@ -79,7 +79,7 @@ import {
   sourceFunctionCallee,
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
-import { declaresMemberOf, mayReadRootOf } from "./source-member-owners.js";
+import { memberOwnersOf } from "./source-member-owners.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { unsupportedLiteralSuper } from "../objects/literal-super.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
@@ -706,8 +706,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
-      declaresMember: declaresMemberOf(checker),
-      mayReadRoot: mayReadRootOf(checker),
+      ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
       onlyRegExpPatterns: onlyRegExpPatternsOf(checker, sourceFiles, input.oracle),
     },
@@ -736,7 +735,7 @@ export function programDynamicContracts(
     input,
     sourceFiles,
     startupSources,
-    globals,
+    { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },
     nativeDynamicLane(policy),
     moduleExports,
     input.entrySource,

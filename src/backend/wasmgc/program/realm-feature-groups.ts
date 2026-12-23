@@ -34,6 +34,13 @@ export const recordInitializers = new Set<string>([SHARED_RECORD_INITIALIZER, DI
 /** The initializers of a source function's bag: of its own properties, and (#8327) of its text too. */
 export const functionInitializers = new Set<string>(["js.object.init-function", "js.object.init-source-function"]);
 
+/** (#8327) The intrinsics that write or read the text a source function keeps in its bag. */
+export const sourceTextFeatures = new Set<string>([
+  "js.object.init-source-function",
+  "js.object.source-text",
+  "js.object.has-source-text",
+]);
+
 /** The intrinsics whose method lookup starts at a remembered slot. */
 export const hintedLookupFeatures = new Set<string>([
   "js.object.try-regexp-test",

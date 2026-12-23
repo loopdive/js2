@@ -75,6 +75,8 @@ import {
   GENERATOR_OBJECT_IDS,
   DEFAULT_ITERATORS,
   iteratorNextId,
+  ITERATOR_STATIC_IDS,
+  LAZY_ITERATOR_IDS,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   HAS_INSTANCE_ID,
@@ -105,6 +107,7 @@ import {
   IS_ARRAY_ID,
   ITERATOR_OBJECTS,
   ITERATOR_OBJECT_KINDS,
+  LAZY_ITERATOR_OBJECTS,
   OBJECT_PROTOTYPE_ID,
   REALM_OBJECT_ROWS,
   iteratorPrototypeId,
@@ -156,6 +159,8 @@ export interface NativeRealmDescription {
   readonly restrictedFunctionAccessors: boolean;
   /** (#8547) The held rows the realm holds with every own property (`completeRow`), where a query lists their keys. */
   readonly completeRows?: readonly string[];
+  /** (#8812) The string keys the program names on a constructor held in part that it does not own, by catalog id. */
+  readonly ownMisses?: Readonly<Record<string, readonly string[]>>;
   /** (#8718) The held global object's own keys at the start. */
   readonly globalKeys?: GlobalObjectKeys;
   readonly unavailable: readonly { readonly id: string; readonly role: string }[];
@@ -273,6 +278,7 @@ const RESTRICTED_FUNCTION_KEYS: readonly (string | undefined)[] = ["caller", "ar
 const CHAIN_FEATURES: ReadonlySet<string> = new Set([
   "js.object.get",
   "js.object.set",
+  "js.object.set-primitive",
   "js.object.has",
   "js.object.unheld",
 ]);
@@ -463,11 +469,16 @@ const pinnedMembers =
   };
 /**
  * (#8121) The iterator helpers a key of the program reaches on %IteratorPrototype%, which both iterator families' chains
- * pass: each held instead of missing; (#8358) and %Iterator%'s statics, which a list of its own names reaches too.
+ * pass: each held instead of missing; (#8358) and %Iterator%'s statics, which a list of its own names reaches too, and
+ * (#8361) those the built-in caller compares its callee with.
  */
-const iteratorHelpers = (uses: readonly Use[]): readonly string[] => {
+const iteratorHelpers = (uses: readonly Use[], named: ReadonlySet<string>): readonly string[] => {
   const methods = pinDataMethods(uses);
-  return [...methods(ITERATOR_PROTOTYPE_ID, "computed"), ...methods(ITERATOR_ID, "static")];
+  return [
+    ...methods(ITERATOR_PROTOTYPE_ID, "computed"),
+    ...methods(ITERATOR_ID, "static"),
+    ...ITERATOR_STATIC_IDS.filter((id) => named.has(id)),
+  ];
 };
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>
@@ -752,6 +763,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [...ITERATOR_BASE, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
+  // (#8361) The iterator helper objects.
+  {
+    members: LAZY_ITERATOR_IDS,
+    contracts: new Set(Object.values(LAZY_ITERATOR_OBJECTS).map(({ create }) => create)),
+    base: [...ITERATOR_BASE, ...LAZY_ITERATOR_IDS],
+    pinned: iteratorHelpers,
+  },
   // The iterator and native getter identity tests read these functions directly, even when the
   // corresponding owner is absent. A symbol property on a held owner also retains its value below.
   {
@@ -772,6 +790,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.is-proxy",
       "js.object.proxy-target",
       "js.object.proxy-handler",
+      "js.object.create-linked",
+      "js.object.proxy-link",
       "js.object.proxy-callable",
       "js.object.proxy-revoke",
     ]),
@@ -1057,6 +1077,13 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
     ),
   ];
 }
+/** (#8812) The {@link NativeObjectAccessUse.ownMisses} of `uses`, each key once, by constructor. */
+function namedOwnMisses(uses: readonly Use[]): Record<string, string[]> {
+  const keys = new Map<string, Set<string>>();
+  for (const { ownMisses = [], constantKey } of uses)
+    for (const id of ownMisses) keys.set(id, (keys.get(id) ?? new Set()).add(constantKey!));
+  return Object.fromEntries([...keys].map(([id, names]) => [id, [...names]]));
+}
 /**
  * (#8718) The global object's own keys, where the realm holds the object, which it does for a stored one and for a key
  * the storage may lack. Then a key neither the declarations nor the realm's globals name is an own miss, and (#8414)
@@ -1106,6 +1133,7 @@ function calculate(
     ...heldSymbolKeyedValues(access.uses, families),
   ]);
   const completeRows = reachCompleteRows(access.uses, held);
+  const ownMisses = namedOwnMisses(access.uses);
   const globalKeys = globalObjectKeys(program.startup, access.uses, held);
   if (!selectedSource && !access.uses.length && !numbers && !globalKeys && !ownsGenerator(program)) return undefined;
   return {
@@ -1118,6 +1146,7 @@ function calculate(
       (id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id),
     ),
     ...(completeRows.length ? { completeRows } : {}),
+    ...(Object.keys(ownMisses).length ? { ownMisses } : {}),
     restrictedFunctionAccessors:
       access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
     ...(globalKeys ? { globalKeys } : {}),

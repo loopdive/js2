@@ -137,7 +137,7 @@ it("uses the hinted data hit on a partially modelled RegExp prototype", async ()
   }
 }, 180_000);
 
-it("reads the held RegExp method before a method of the same name on its parent", async () => {
+it("reads RegExp.prototype.compile before a replacement of the same name on its parent", async () => {
   await agreesWithNode(
     `Object.prototype.compile = function () { return 73; };
      var out = typeof /a/.compile + ":" + (/a/.compile === Object.prototype.compile);`,

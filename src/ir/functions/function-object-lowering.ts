@@ -98,6 +98,8 @@ export interface FunctionObjectLoweringHost {
   /** A non-throwing read of a plain local or a literal string, safe to speculate. */
   readonly lowerPureStringCandidate?: (source: ts.Expression) => IrValueId | undefined;
   readonly boxConcrete: (value: IrValueId, type: IrType, source: ts.Expression) => IrValueId | null;
+  /** `String(v)`'s conversion of the evaluated `source`. */
+  readonly toStringOf: (value: IrValueId, source: ts.Expression) => IrValueId;
 }
 
 /**

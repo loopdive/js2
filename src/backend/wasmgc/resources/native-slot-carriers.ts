@@ -34,3 +34,39 @@ export function reserveSlotCarrier(
     fields: [...fields, ...slots],
   });
 }
+
+/**
+ * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: (#8327) the bag of a
+ * source function that keeps its text, the ASCII method bag, (#8167) a derived constructor's bag, Date's time value.
+ * A cast sees their structure alone, also after `internalGcCarriers` has turned externref into anyref. So the text's
+ * slot is mutable, though nothing writes it: no other carrier has that layout. The method's and the constructor's bag
+ * do share theirs, which is a defect (#8842).
+ */
+const ORDINARY_SLOT_SUBTYPES = {
+  "source-function-bag": {
+    name: "$SourceFunctionBag",
+    slot: { name: "[[SourceText]]", type: { kind: "externref" }, mutable: true },
+  },
+  "ascii-method-bag": {
+    name: "$AsciiMethodBag",
+    slot: { name: "[[AsciiMethodIdentity]]", type: { kind: "externref" }, mutable: false },
+  },
+  "derived-constructor-bag": {
+    name: "$DerivedConstructorBag",
+    slot: { name: "[[Prototype]]", type: { kind: "externref" }, mutable: false },
+  },
+  date: {
+    name: "$RealmDate",
+    slot: { name: "[[DateValue]]", type: { kind: "i64" }, mutable: true },
+  },
+} as const;
+
+export function reserveOrdinarySlotSubtype(
+  tx: PhysicalModuleReservations,
+  key: string,
+  object: TypeReservation,
+  kind: keyof typeof ORDINARY_SLOT_SUBTYPES,
+): TypeReservation {
+  const { name, slot } = ORDINARY_SLOT_SUBTYPES[kind];
+  return reserveSlotCarrier(tx, `${key}:${kind}`, name, object, [slot]);
+}
