@@ -171,3 +171,11 @@ agrees(
   "let k = 1; const g = () => k; k = 6; let r = 1; for (let i = 0; i < 3; i++) { r |= g(); r &= 14; } return r;",
   "let r = 0; const g = () => ({ valueOf() { throw new TypeError('x'); } }); try { r |= g(); } catch (e) { return e.name + r; }",
 );
+
+agrees(
+  "a write that only throws, or does nothing, leaves the name what another closure reads (`storesBinding`)",
+  "class C { m() { try { C = 1; } catch (e) { return e.name; } } n() { return () => C === this.constructor; } } const c = new C(); return c.m() + c.n()();",
+  "const h = function self(n) { if (!n) return 'end'; const w = () => { self = 1; }; const r = () => self(0); w(); return r(); }; return h(1);",
+  "const h = function self(n) { 'use strict'; if (!n) return 'end'; const w = () => { try { self = 1; } catch (x) { return x.name; } }; const r = () => self(0); return w() + r(); }; return h(1);",
+  "const k = 1; const w = () => { k = 2; }; const r = () => k; let n = ''; try { w(); } catch (e) { n = e.name; } return n + r() + k;",
+);
