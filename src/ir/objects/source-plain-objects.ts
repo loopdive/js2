@@ -358,8 +358,8 @@ function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined
  * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates. `lane.declaresMember`:
  * (#8588) whether the checker resolves a member name to a property only the program declares. `lane.moduleNamespaces`:
- * (#8162) whether the program holds a module namespace object, which has no prototype and a well-known symbol key, neither of
- * which the source spells.
+ * (#8162) whether the program holds a module namespace object, which has no prototype and a well-known symbol key,
+ * neither of which the source spells.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
