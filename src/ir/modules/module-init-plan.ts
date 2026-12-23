@@ -22,8 +22,9 @@ import {
   isModuleInitGlobalDeclaration,
   moduleBindingDeclarationOrder,
 } from "./module-init-vars.js";
+import type { DeclaredGlobalKey } from "../../shared/contracts/provided-global-name.js";
 import { liveFunctionDeclaration, sharesFunctionBinding } from "./script-function-bindings.js";
-import type { RepeatedGlobals, ScriptVarModel } from "../../shared/var-declaration-lists.js";
+import type { ScriptVarModel } from "../../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
 import type {
@@ -92,13 +93,11 @@ export interface BuildIrModuleInitPlanInput {
   readonly evalVarProperty?: boolean;
   /** A `var`'s or (#8143) an Annex B block function's var binding is the global object's property. */
   readonly scriptVarProperty?: (declaration: ts.VariableDeclaration | ts.FunctionDeclaration) => boolean;
-  readonly repeatedGlobals?: RepeatedGlobals;
-  /** (#7372 slice 3) The global object's properties a sloppy write of an undeclared name creates. */
-  readonly createdProperties?: readonly string[];
-  /** (#8045) The global object's properties the Script's declarations create, in creation order. */
-  readonly declaredProperties?: readonly string[];
-  /** (#8143) Code may read a key of the global object that its storage lacks (`IrModuleInitPlan`). */
-  readonly readsUnstoredKeys?: boolean;
+  /** (#8718) `IrModuleInitPlan.globalKeys` and `readsUnstoredGlobalKey`; absent: none. */
+  readonly globalKeys?: readonly DeclaredGlobalKey[];
+  readonly readsUnstoredGlobalKey?: boolean;
+  /** (#7672, #8373) The `var` names a property the global object has before the Script runs, so it binds nothing. */
+  readonly repeatsGlobal?: (declaration: ts.Node) => boolean;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
 }
@@ -307,7 +306,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       const statementBindingIds: IrBindingId[] = [];
       for (const declaration of statement.declarationList.declarations) {
         if (
-          input.repeatedGlobals?.has(declaration) ||
+          input.repeatsGlobal?.(declaration) ||
           (scriptVarModel === "with-for-in-of-heads" &&
             !input.evalVarProperty &&
             (sharesFunctionBinding(declaration) || isGlobalConstantVar(declaration)))
@@ -324,9 +323,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
         }
         const names = bindingNames(declaration.name);
         const identifier = ts.isIdentifier(declaration.name);
-        const objectProperty = input.evalVarProperty
-          ? "eval"
-          : input.scriptVarProperty?.(declaration) && (input.createdProperties?.includes(names[0]!) ? "created" : true);
+        const objectProperty = input.evalVarProperty ? "eval" : input.scriptVarProperty?.(declaration);
         const globalBindingId =
           identifier && !objectProperty ? irModuleGlobalBindingId(sourceId, declarationOrdinal) : null;
         const tdzBindingId = identifier ? irModuleTdzGlobalBindingId(sourceId, declarationOrdinal) : null;
@@ -522,7 +519,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       scriptVarModel,
       declarationOrder,
       declarationOrdinal,
-      (binding) => redeclared.has(binding) || input.repeatedGlobals?.has(binding) === true,
+      (binding) => redeclared.has(binding) || input.repeatsGlobal?.(binding) === true,
       input.evalVarProperty === true,
     ),
   );
@@ -559,9 +556,8 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     exports: Object.freeze(exports),
     invocation: invocationPolicy(executable, input.target, input.deferTopLevelInit, input.called === true),
     gaps: Object.freeze(gaps),
-    ...(input.createdProperties?.length ? { createdProperties: Object.freeze([...input.createdProperties]) } : {}),
-    ...(input.declaredProperties?.length ? { declaredProperties: Object.freeze([...input.declaredProperties]) } : {}),
-    ...(input.readsUnstoredKeys && input.declaredProperties?.length ? { readsUnstoredKeys: true as const } : {}),
+    ...(input.globalKeys?.length ? { globalKeys: Object.freeze(input.globalKeys.map(frozen)) } : {}),
+    ...(input.readsUnstoredGlobalKey ? { readsUnstoredGlobalKey: true as const } : {}),
   });
   verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
   return plan;

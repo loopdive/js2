@@ -2,6 +2,7 @@
 
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrSourceRecord } from "../../shared/contracts/ir-unit-inventory.js";
+import type { DeclaredGlobalKey } from "../../shared/contracts/provided-global-name.js";
 
 export type IrModuleInitTarget = "host" | "standalone" | "wasi";
 /** `called`: startup never runs the init; its call site does, once per call (a literal eval's source, #7363). */
@@ -23,8 +24,8 @@ export interface IrModuleInitBindingIntent {
   readonly declarationKind: IrModuleBindingDeclarationKind;
   readonly mutable: boolean;
   readonly initialization: "undefined-at-instantiation" | "tdz";
-  /** A realm property with no ABI global. Script properties are seeded at startup. The called eval creates its configurable property at invocation. (#8373) `created`: a property of `createdProperties` that a realm library makes before the Script runs, so the `var` adds none. */
-  readonly objectProperty?: true | "eval" | "created";
+  /** A realm property with no ABI global. Script properties are seeded at startup. The called eval creates its configurable property at invocation. */
+  readonly objectProperty?: true | "eval";
   readonly globalBindingId: IrBindingId | null;
   readonly tdzBindingId: IrBindingId | null;
   readonly start: number;
@@ -93,40 +94,20 @@ export interface IrModuleInitPlan {
   readonly exports: readonly IrModuleInitExportIntent[];
   readonly invocation: IrModuleInitInvocationPolicy;
   readonly gaps: readonly IrModuleInitPlanGap[];
+  /** (#8045, #8718) The keys the startup source declares on the global object, in creation order; absent: none. */
+  readonly globalKeys?: readonly DeclaredGlobalKey[];
   /**
-   * (#7372 slice 3) The own properties of the single startup Script realm's global object that only a sloppy write
-   * of an undeclared name creates: absent at instantiation, no ABI global.
+   * (#8143) Code may read a key of the global object that its storage lacks: the object escapes, (#7372 slice 3) a
+   * sloppy write creates the key, or the source spells one nothing stores. The realm then knows the object's own keys.
    */
-  readonly createdProperties?: readonly string[];
-  /**
-   * (#8045) The startup Script's global object keys GlobalDeclarationInstantiation creates (its function and `var`
-   * names), in creation order: every property the Script declares, whether a binding is stored there or not.
-   */
-  readonly declaredProperties?: readonly string[];
-  /**
-   * (#8143) Code may read a key of the startup Script's global object that its storage lacks (the object escapes, or
-   * the source spells such a key): the realm describes the object's enumeration, which proves an own miss or, (#8414)
-   * for a declared function's or a realm global's name, answers the presence test.
-   */
-  readonly readsUnstoredKeys?: true;
+  readonly readsUnstoredGlobalKey?: true;
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["restrictedGlobalConflict", "createdProperties", "declaredProperties", "readsUnstoredKeys"].filter((field) =>
-    Object.hasOwn(plan, field),
-  ),
+  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey"].filter((field) => Object.hasOwn(plan, field)),
 ];
-
-/** Whether `binding` names a realm property its source can have: a called eval's, or the startup Script's. */
-export const namesRealmProperty = (
-  { objectProperty, names }: IrModuleInitBindingIntent,
-  { invocation, createdProperties }: IrModuleInitPlan,
-): boolean =>
-  invocation.kind === "called"
-    ? objectProperty === "eval"
-    : objectProperty === true || (objectProperty === "created" && createdProperties?.includes(names[0]!) === true);
 
 /** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
 function bindsRealm(plan: IrModuleInitPlan): boolean {
@@ -137,8 +118,8 @@ function bindsRealm(plan: IrModuleInitPlan): boolean {
     plan.liveSeeds.length !== 0 ||
     plan.evaluations.length !== 0 ||
     plan.exports.length !== 0 ||
-    plan.createdProperties !== undefined ||
-    plan.declaredProperties !== undefined
+    plan.globalKeys !== undefined ||
+    plan.readsUnstoredGlobalKey === true
   );
 }
 

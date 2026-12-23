@@ -6,7 +6,6 @@ import type { TypedIrProgramInput } from "./input-contracts.js";
 import {
   globalObjectOwner,
   moduleInitPlanFields,
-  namesRealmProperty,
   type IrModuleInitPlan,
   type IrModuleInitBindingIntent,
 } from "./startup.js";
@@ -58,6 +57,23 @@ import { numberFormatRadixSupportDeclarations } from "./formatter-support.js";
 import { assertPreparedIrRuntimeSupportDependencies } from "./runtime-support-dependencies.js";
 import { irRuntimeCallableHasNoSlot } from "../runtime/native-async-callables.js";
 import { assertPreparedIrRuntimeProjection, assertPreparedIrSemanticRuntimeSeparation } from "./runtime-validation.js";
+
+/** (#8718) The keys a source declares on the global object: distinct, of a realm's own Script, its stored ones `stored`. */
+function invalidGlobalKeys(plan: IrModuleInitPlan, stored: ReadonlySet<string>): boolean {
+  const { globalKeys: keys, readsUnstoredGlobalKey: reads, invocation } = plan;
+  if (reads !== undefined && reads !== true) return true;
+  if (keys === undefined) return stored.size > 0 && invocation.kind !== "called";
+  const storedKeys = keys.filter(({ state }) => state === "stored");
+  return (
+    keys.length === 0 ||
+    invocation.target !== "standalone" ||
+    invocation.kind === "called" ||
+    new Set(keys.map(({ name }) => name)).size !== keys.length ||
+    keys.some(({ name, state }) => !name || !["stored", "declared", "undetermined"].includes(state)) ||
+    storedKeys.length !== stored.size ||
+    storedKeys.some(({ name }) => !stored.has(name))
+  );
+}
 
 function invalid(detail: string): never {
   throw new PreparedIrProgramInvariantError("invalid-prepared-data", detail);
@@ -422,8 +438,6 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
   const globalOwner = globalObjectOwner(program.startup, program.inventory.sources);
-  const hasLibrary = program.inventory.sources.some(({ kind }) => kind === "realm-library");
-  const hasCalledEval = program.startup.some(({ invocation }) => invocation.kind === "called");
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
     if (plan.sourceId !== source.id) invalid("startup contradicts canonical dependency order");
@@ -441,8 +455,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
       if (binding.objectProperty !== undefined) {
         const name = binding.names[0];
         if (
-          !namesRealmProperty(binding, plan) ||
-          (binding.objectProperty === "created" && !hasLibrary) ||
+          binding.objectProperty !== (plan.invocation.kind === "called" ? "eval" : true) ||
           binding.declarationKind !== "var" ||
           !binding.mutable ||
           binding.initialization !== "undefined-at-instantiation" ||
@@ -456,36 +469,14 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
           (plan.invocation.kind === "called" ? globalOwner === undefined : plan !== globalOwner)
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
-        if (binding.objectProperty !== "created") scriptProperties.add(name!);
+        scriptProperties.add(name!);
       }
       for (const id of [binding.globalBindingId, binding.tdzBindingId])
         if (id !== null && entries.get(id)?.contract.kind !== "global")
           invalid(`startup source ${source.id} lacks declared storage ${id}`);
     }
-    const { createdProperties: created, declaredProperties: declared } = plan;
-    // The global object's keys of the startup Script: distinct names.
-    const invalidRealmKeys = (names: readonly string[] | undefined, excluded: ReadonlySet<string>): boolean =>
-      names !== undefined &&
-      (!Array.isArray(names) ||
-        names.length === 0 ||
-        new Set(names).size !== names.length ||
-        names.some((name) => typeof name !== "string" || name.length === 0 || excluded.has(name)) ||
-        plan.invocation.target !== "standalone" ||
-        plan !== globalOwner);
-    // (#8373) Beside a called eval a Script creates none. A realm library's are there before the Script runs; which of
-    // the names are its own the inventory does not say, so with a library none is refused here.
-    if (
-      invalidRealmKeys(created, scriptProperties) ||
-      (created !== undefined && (source.kind !== "entry" || (hasCalledEval && !hasLibrary)))
-    )
-      invalid(`startup source ${source.id} has an invalid created Script property`);
-    if (
-      invalidRealmKeys(declared, new Set()) ||
-      (declared !== undefined && [...scriptProperties].some((name) => !declared.includes(name)))
-    )
-      invalid(`startup source ${source.id} has invalid declared Script properties`);
-    if (plan.readsUnstoredKeys !== undefined && (plan.readsUnstoredKeys !== true || declared === undefined))
-      invalid(`startup source ${source.id} reads undeclared keys of no declared Script`);
+    if (invalidGlobalKeys(plan, scriptProperties))
+      invalid(`startup source ${source.id} has invalid global object keys`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();
@@ -663,7 +654,7 @@ function sourceMapStartupBindings(plan: IrModuleInitPlan, length: number): reado
       binding.names.length !== 1 ||
       typeof binding.names[0] !== "string" ||
       !binding.names[0] ||
-      (namesRealmProperty(binding, plan)
+      (binding.objectProperty === (plan.invocation.kind === "called" ? "eval" : true)
         ? binding.globalBindingId !== null || binding.declarationKind !== "var"
         : typeof binding.globalBindingId !== "string" ||
           !binding.globalBindingId ||

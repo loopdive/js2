@@ -47,7 +47,7 @@ import { preparedModuleInitPopulations } from "../modules/module-init.js";
 import { createModuleExports } from "../modules/module-export-resolution.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
-import { moduleInitPlanFields, namesRealmProperty, type IrModuleInitPlan } from "../program/startup.js";
+import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
 import { prepareDeclarationValueGlobals, prepareSourceGlobals } from "./program-source-globals.js";
 import { makeIrIdentityModuleBindingResolver, type IrModuleBindingIdentity } from "../modules/module-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
@@ -294,7 +294,8 @@ function sourceMapStartupOccurrences(
         binding.initialization !== (kind === "var" ? "undefined-at-instantiation" : "tdz") ||
         names.length !== expectedNames.length ||
         names.some((name, ordinal) => name !== expectedNames[ordinal]) ||
-        (binding.objectProperty !== undefined && (!namesRealmProperty(binding, plan) || kind !== "var")) ||
+        (binding.objectProperty !== undefined &&
+          (binding.objectProperty !== (plan.invocation.kind === "called" ? "eval" : true) || kind !== "var")) ||
         binding.globalBindingId !==
           (identifier && !binding.objectProperty ? irModuleGlobalBindingId(plan.sourceId, index) : null) ||
         binding.tdzBindingId !==
@@ -1416,8 +1417,8 @@ export function prepareIrProgramSources(
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
-          createdProperties: scriptVarProperties?.createdIn(sourceFile, ambientThisMayBeGlobal),
-          ...scriptVarProperties?.declaredIn(sourceFile),
+          repeatsGlobal: dynamicContracts.repeatsGlobal,
+          ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
         }),
       );

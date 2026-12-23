@@ -2,7 +2,7 @@
 import { sourceDirectEvalCallees } from "../../shared/intrinsic-prototype-writes.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { blockVarProperties } from "../functions/annexb-block-function-values.js";
-import { scriptGlobalDeclarationKeys } from "../../shared/eval-declaration-names.js";
+import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import {
   identifierValueSymbol,
   isExpandoSymbol,
@@ -35,11 +35,12 @@ export function scriptVarProperties(
   scriptReceiverWrites: boolean,
   scriptGoal: boolean,
   evalGlobalNames: ReadonlySet<string>,
-  repeatedGlobals: RepeatedGlobals,
   libraryNames: readonly string[],
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
+  // (#8373) The `var`s of a realm library's global: they bind nothing, and a write of one stores into the property.
+  const libraryVars = new Set<ts.Node>();
   // The conversion methods OrdinaryToPrimitive reads from the global object when a call coerces it.
   const conversions = new Set<string>();
   const implicit = new Set<string>();
@@ -48,10 +49,10 @@ export function scriptVarProperties(
   const createdSymbols = new Set<ts.Symbol>();
   const receiverProperties = new Map<string, boolean>();
   let blockVars: ReturnType<typeof blockVarProperties> | undefined;
-  let readsUnstoredKeys = false;
+  let readsUnstoredKey = false;
   if (!script.isDeclarationFile) {
     // (#8042) A global eval's var of the same name is the script var's property: it reads and writes its storage.
-    const observed = new Set<string>([...evalGlobalNames, ...libraryNames]);
+    const observed = new Set<string>(evalGlobalNames);
     // The keys the source spells next to the global object.
     const spelled = new Set<string>();
     // (#8414) Those of them whose presence it tests (`"x" in this`, `Object.hasOwn(this, "x")`).
@@ -172,17 +173,26 @@ export function scriptVarProperties(
     // (#8373) A realm library creates its properties before the Script runs; a `var` of the name finds them there.
     for (const name of libraryNames) implicit.add(name);
     const unavailable = new Set<string>();
-    // A module's `var` is no property of the global object.
+    // A Module's declarations are no properties.
     for (const statement of scriptGoal ? script.statements : []) {
       for (const entry of moduleInitBindings(statement, "with-for-in-of-heads")) {
         if (!("name" in entry)) continue;
         const { name, declaration } = entry;
-        const fromLibrary = libraryNames.includes(name.text);
-        if ((dynamicScope && !fromLibrary) || !(globalEscapes || observed.has(name.text))) continue;
         const symbol = checker.getSymbolAtLocation(name);
         if (
-          (!fromLibrary &&
-            (isProvidedGlobalName(name.text) || REALM_GLOBAL_NAMES.has(name.text) || name.text === "globalThis")) ||
+          libraryNames.includes(name.text) &&
+          symbol &&
+          isModuleInitVarList(declaration.parent, "with-for-in-of-heads")
+        ) {
+          libraryVars.add(declaration);
+          createdSymbols.add(symbol);
+          continue;
+        }
+        if (dynamicScope || !(globalEscapes || observed.has(name.text))) continue;
+        if (
+          isProvidedGlobalName(name.text) ||
+          REALM_GLOBAL_NAMES.has(name.text) ||
+          name.text === "globalThis" ||
           !ts.isVariableDeclaration(declaration) ||
           !isModuleInitVarList(declaration.parent, "with-for-in-of-heads") ||
           !ts.isVariableStatement(declaration.parent.parent) ||
@@ -196,21 +206,18 @@ export function scriptVarProperties(
           continue;
         }
         declarations.add(declaration);
-        if (fromLibrary) createdSymbols.add(symbol);
-        else names.add(name.text);
+        names.add(name.text);
       }
     }
     for (const name of unavailable) names.delete(name);
     blockVars = blockVarProperties(
       checker,
       script,
-      (name) => (globalEscapes || observed.has(name)) && !excludedGlobalKey(name),
+      (name) => scriptGoal && (globalEscapes || observed.has(name)) && !excludedGlobalKey(name),
     );
     for (const name of blockVars.names) names.add(name);
-    for (const declaration of declarations) {
-      const { text } = declaration.name as ts.Identifier;
-      if (unavailable.has(text) || !(names.has(text) || libraryNames.includes(text))) declarations.delete(declaration);
-    }
+    for (const declaration of declarations)
+      if (!names.has((declaration.name as ts.Identifier).text)) declarations.delete(declaration);
     // ToPropertyDescriptor consults the live object, including fields absent until a write creates them.
     // These are property keys only. A reference to eval still prevents claiming bare identifiers.
     if (globalDescriptor && !dynamicScope) {
@@ -247,18 +254,17 @@ export function scriptVarProperties(
         if (symbol) createdSymbols.add(symbol);
       }
     }
-    // (#8143) Only an escaped global object or a spelled key nothing creates reads a key its storage may lack. (#8414)
-    // A presence test of a function declaration's or a realm global's name reads one too: the storage has no such key.
-    const declaredKeys = new Set(scriptGlobalDeclarationKeys(script));
-    readsUnstoredKeys =
+    // (#8143) An escaped global object, a key a write creates and a spelled key nothing creates: its storage may lack
+    // the key read. (#8414) A presence test of a function declaration's or a realm global's name reads one too.
+    const declaredKeys = new Set(scriptGoal ? scriptGlobalDeclarations(script).names : []);
+    readsUnstoredKey =
       globalEscapes ||
-      [...spelled].some(
-        (key) =>
-          !implicit.has(key) &&
-          !receiverProperties.has(key) &&
-          (tested.has(key)
-            ? !names.has(key)
-            : !declaredKeys.has(key) && !isProvidedGlobalName(key) && !REALM_GLOBAL_NAMES.has(key)),
+      implicit.size > 0 ||
+      [...receiverProperties.values()].includes(true) ||
+      [...spelled].some((key) =>
+        tested.has(key)
+          ? !names.has(key)
+          : !declaredKeys.has(key) && !isProvidedGlobalName(key) && !REALM_GLOBAL_NAMES.has(key),
       );
   }
   const resolvesImplicit = (node: ts.Identifier) => {
@@ -283,8 +289,11 @@ export function scriptVarProperties(
   return {
     source: script,
     names,
+    libraryVars,
     owns: (declaration: ts.Node) =>
-      (ts.isVariableDeclaration(declaration) && declarations.has(declaration)) || blockVars?.owns(declaration) === true,
+      libraryVars.has(declaration) ||
+      (ts.isVariableDeclaration(declaration) && declarations.has(declaration)) ||
+      blockVars?.owns(declaration) === true,
     resolves: (node: ts.Identifier) => {
       if (resolvesImplicit(node)) return true;
       if (!names.has(node.text) || isNonReferenceName(node)) return false;
@@ -300,33 +309,14 @@ export function scriptVarProperties(
     },
     /** The property exists only once a sloppy write created it: a read before that is a ReferenceError. */
     mayBeAbsent: resolvesImplicit,
-    /** A property read through an alias can reach a sloppy function's global receiver after it escapes. */
-    createdIn: (file: ts.SourceFile, receiverMayEscape: boolean) => {
-      if (file !== script) return undefined;
-      const keys = new Set(implicit);
-      for (const [key, observedOnGlobal] of receiverProperties)
-        if (observedOnGlobal || receiverMayEscape) keys.add(key);
-      return keys.size ? [...keys].sort() : undefined;
-    },
     /**
-     * (#8045) The keys GlobalDeclarationInstantiation creates on the global object, in creation order; (#8143) whether
-     * code may read a key of the global object that neither they nor the created keys name; (#7672) the `var`s that bind
-     * nothing.
+     * Whether code may read a key of the global object that its storage lacks. A property read through an alias can
+     * reach a sloppy function's global receiver after it escapes (`receiverMayEscape`).
      */
-    declaredIn: (file: ts.SourceFile) =>
-      file === script && scriptGoal
-        ? {
-            declaredProperties: createdDeclarationKeys(script, [...repeatedGlobals.values(), ...libraryNames]),
-            readsUnstoredKeys,
-            repeatedGlobals,
-          }
-        : undefined,
+    readsUnstoredKey: (receiverMayEscape: boolean): boolean =>
+      readsUnstoredKey || (receiverMayEscape && receiverProperties.size > 0),
   };
 }
-
-/** {@link scriptGlobalDeclarationKeys} without the names the global object has `existing` properties of (#7672, #8373). */
-const createdDeclarationKeys = (script: ts.SourceFile, existing: readonly string[]): readonly string[] | undefined =>
-  scriptGlobalDeclarationKeys(script)?.filter((name) => !existing.includes(name));
 
 export function excludedGlobalKey(name: string): boolean {
   return (

@@ -482,7 +482,7 @@ function prepareSourceBuiltinResolvers(
       input.checker,
       input.sourceFiles,
       roots,
-      pristineBuiltinGlobal(input.checker, input.sourceFiles, provenance.repeatedGlobals),
+      pristineBuiltinGlobal(input.checker, input.sourceFiles, provenance.bindingHomes.repeatedGlobals),
     ),
     preparedOrdinaryPropertyRead: provenance.preparedOrdinaryPropertyRead,
     preparedRealmLiteral: provenance.preparedRealmLiteral,

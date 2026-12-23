@@ -102,7 +102,8 @@ function readsGlobal(checker: ts.TypeChecker, entry: ts.SourceFile, node: ts.Ide
   return !declared?.length || (scriptGoal && declared.every((declaration) => isScriptVar(entry, declaration)));
 }
 
-const scriptVarEntries = (script: ts.SourceFile) =>
+/** The `var`s of `script`: their names and declarations. */
+export const scriptVarEntries = (script: ts.SourceFile) =>
   script.statements
     .flatMap((statement) => moduleInitBindings(statement, "with-for-in-of-heads"))
     .flatMap((entry) => ("name" in entry && moduleBindingLexicalFlags(entry.declaration) === 0 ? [entry] : []));

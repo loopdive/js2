@@ -218,7 +218,7 @@ wrong answer and some gaps:
   top level, an abort at run time in a function.
 - A limit: a key that is only a function's name (`globalThis[f.name]`) does not bring the library in.
 - A change for programs without a library: a Module's `var x` is no longer read through `globalThis.x`. Main answered the
-  variable's value, which is wrong; the read stops now, because node's `undefined` is not there yet.
+  variable's value, which is wrong; the read stopped, and answers node's `undefined` since the merge with #8718.
 
 ## Merge with #8739 (2026-12-23)
 
@@ -244,6 +244,14 @@ a library beside them made it refuse. #8403 collects no block function's name as
 has to be taken out again; a library's names stay in. Fixed on the way, wrong before the merge too: a Script with a
 block function (`{ function f() {} }`) beside a library stopped the compiler, which numbered the function's homes in the
 library's source.
+
+## Merge with main `d2e797edd0` (2026-12-23)
+
+#8718 made the global object's names a table. A library's global has no entry there: the library defines it, so the
+storage answers, before the Script runs and after a `delete`. The library's own startup plan says that code reads keys
+the storage lacks. A Script's `var` of the name binds nothing, as #7672's `var Math;` does not (`repeatsGlobal`), so the
+binding kind `created` and the weaker check of the prepared program are gone. Where no script variable is a property
+(an `eval` and a `Function` text together), such a `var` is refused by name.
 
 ## Found on the way
 

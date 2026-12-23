@@ -253,17 +253,35 @@ if (before + typeof globalThis.Toolbox !== "${expected}") throw 1; export {};`,
   TIMEOUT,
 );
 
+it(
+  "is the property a Script's var finds, whatever else the program declares",
+  async () => {
+    await yieldToRpc();
+    await agrees(`function early() { return Toolbox.tag(); } add(early()); var x = 1, Toolbox, y = 2;
+add(this.x + this.y); add(this["Tool" + "box"] === Toolbox); add(this["no" + "pe"]);
+for (var k in this) if (k === "Toolbox" || k === "x") add(k);`);
+    await yieldToRpc();
+    await agrees(
+      `var Toolbox; with ({ q: 1 }) { Toolbox = q; } add(this.Toolbox); add(delete this.Toolbox); add("Toolbox" in this);`,
+    );
+    await yieldToRpc();
+    expect(await refusal(`eval("1"); Function("return 1")(); var Toolbox; typeof Toolbox;`)).toEqual([
+      expect.stringContaining("script var 'Toolbox' binds the global's existing Toolbox"),
+    ]);
+  },
+  TIMEOUT,
+);
+
 it("does not answer a Module's var as a property of the global object", async () => {
   await yieldToRpc();
-  const result = await compile(`var x = 1; if (globalThis.x !== 1) throw 1; export {};`, {
+  const result = await compile(`var x = 1; if (globalThis.x !== undefined) throw 1; export {};`, {
     ...runnerOptions(),
     fileName: "entry.mjs",
     scriptGoal: false,
     inferModuleStrictArguments: true,
   });
   expect(result.errors.filter(({ severity }) => severity !== "warning")).toEqual([]);
-  // The read of a key the realm may lack is the run-time abort, not node's `undefined` yet.
-  expect(instantiatePreparedArtifact(result).instance.exports.__module_init).toThrow(WebAssembly.RuntimeError);
+  (instantiatePreparedArtifact(result).instance.exports.__module_init as () => void)();
 }, 120_000);
 
 it("leaves the global object to the program's Script, which any other source that binds the realm does not", () => {
