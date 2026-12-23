@@ -134,7 +134,8 @@ declaration leaves the realm's `parseInt` in place. The fault is older (`var par
   (found by the second look of the review: `if (t) escape = 1; else typeof escape`, the same with `?:`, `case`, `try` and in a function).
 - The check knows only the order of the source, so it also refuses programs that answered rightly before: a read in a declared function
   (`var escape = 5; function f() { return escape; }`, a call of `f` ends the program), a read after a store in a called function
-  (`function f() { escape = 1; } f(); escape`) and after a store in a loop's body (`do escape = 1; while (false)`). #8729 ends that.
+  (`function f() { escape = 1; } f(); escape`) and after a store in a loop's body (`do escape = 1; while (false)`), a `try` or a labelled statement. In
+  the review's 95 programs these were 11, while 39 it refuses answer wrongly on main. #8729 ends that.
 - No test262 file is lost: of the 37,819 script files with a `var` or a `for` none has an early read, neither at the top level nor in a declared function
   (544 more do not parse; the files alone, without the harness), and the 28 files that declare such a `var` have the verdicts they had on main
   83115f319d (18 pass; run before the second look).
