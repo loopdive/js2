@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — the identifiers of the calendars. Only iso8601 has arithmetic; the others are accepted and kept as names.
-import { type PropertyBag, isObject } from "./abstract-ops.js";
 import { toLowercase } from "./ascii.js";
+import { type PropertyBag, isObject } from "./get-option.js";
 import { getSlots, rangeError, typeError } from "./intrinsics.js";
 import { parseTemporalCalendarString } from "./iso-parse.js";
 import { indexOf } from "./lists.js";

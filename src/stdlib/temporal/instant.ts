@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8504 — Temporal.Instant.
-import { isObject, toIntegerIfIntegral, toPrimitive } from "./abstract-ops.js";
+import { toIntegerIfIntegral, toPrimitive } from "./abstract-ops.js";
 import { constructors, createTemporalDuration, createTemporalInstant, createTemporalZonedDateTime } from "./create.js";
 import type { Duration } from "./duration.js";
 import { balanceTimeDifference } from "./duration-balance.js";
@@ -17,11 +17,11 @@ import {
   timeDurationFromEpochDifference,
   toEpochNanoseconds,
 } from "./epoch.js";
+import { getOptionsObject, isObject } from "./get-option.js";
 import { getSlots, rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import { AUTO_PRECISION, type SecondsPrecision, isoDateTimeToString } from "./iso-format.js";
 import { parseTemporalInstantString } from "./iso-parse.js";
 import {
-  getOptionsObject,
   getRoundingModeOption,
   getTemporalFractionalSecondDigitsOption,
   getTemporalUnitValuedOption,
@@ -47,7 +47,7 @@ import type { ZonedDateTime } from "./zoned-date-time.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalInstant]]), answering the slot [[EpochNanoseconds]]. */
 function requireInstant(value: object): EpochNanoseconds {
-  return requireSlots(instantSlots, value, "Instant");
+  return requireSlots(instantSlots, value, "Temporal.Instant");
 }
 
 /** ToTemporalInstant, up to the creation of the object. */

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8520 — Temporal.PlainDate.
-import { type PropertyBag, isObject, isPartialTemporalObject, toIntegerWithTruncation } from "./abstract-ops.js";
+import { isPartialTemporalObject, toIntegerWithTruncation } from "./abstract-ops.js";
 import { calendarDateAdd } from "./calendar-date.js";
 import {
   DATE_FIELDS,
@@ -37,6 +37,7 @@ import {
   toTemporalDurationRecord,
 } from "./duration-record.js";
 import { differenceISODateWithRounding } from "./duration-relative.js";
+import { type PropertyBag, getOptionsObject, isObject } from "./get-option.js";
 import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import {
   type ISODate,
@@ -55,12 +56,7 @@ import { getDateTimeSlots } from "./iso-date-time.js";
 import { createMonthCode, temporalDateToString } from "./iso-format.js";
 import { parseTemporalDateTimeString } from "./iso-parse.js";
 import { truncate } from "./mathematical.js";
-import {
-  getDifferenceSettings,
-  getOptionsObject,
-  getTemporalOverflowOption,
-  getTemporalShowCalendarNameOption,
-} from "./options.js";
+import { getDifferenceSettings, getTemporalOverflowOption, getTemporalShowCalendarNameOption } from "./options.js";
 import type { PlainDateTime } from "./plain-date-time.js";
 import type { PlainMonthDay } from "./plain-month-day.js";
 import type { PlainYearMonth } from "./plain-year-month.js";
@@ -73,7 +69,7 @@ import type { ZonedDateTime } from "./zoned-date-time.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalDate]]). */
 function requirePlainDate(value: object): PlainDateSlots {
-  return requireSlots(plainDateSlots, value, "PlainDate");
+  return requireSlots(plainDateSlots, value, "Temporal.PlainDate");
 }
 
 /** The date of the receiver of a getter, whose calendar must have arithmetic. */

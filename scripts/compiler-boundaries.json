@@ -16512,6 +16512,14 @@
       "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
     },
     {
+      "path": "src/stdlib/temporal/define-member.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
       "path": "src/stdlib/temporal/duration-balance.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16569,6 +16577,14 @@
     },
     {
       "path": "src/stdlib/temporal/epoch.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/get-option.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

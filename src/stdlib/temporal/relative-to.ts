@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8520 — GetTemporalRelativeToOption.
-import { type PropertyBag, isObject } from "./abstract-ops.js";
 import { ZONED_DATE_TIME_FIELDS, interpretTemporalDateTimeFields, prepareCalendarFields } from "./calendar-fields.js";
 import { getTemporalCalendarIdentifierWithISODefault, toAnnotatedCalendar } from "./calendar-id.js";
+import { type PropertyBag, isObject } from "./get-option.js";
 import { getSlots, typeError } from "./intrinsics.js";
 import { type ISODate, requireISODateWithinLimits } from "./iso-calendar.js";
 import { getDateTimeSlots } from "./iso-date-time.js";

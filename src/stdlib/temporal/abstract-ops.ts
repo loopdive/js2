@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — conversions of a language value that every Temporal type shares.
+import { type PropertyBag, isObject } from "./get-option.js";
 import { TO_PRIMITIVE, call, hasSlots, rangeError, typeError } from "./intrinsics.js";
 import { abs, truncate } from "./mathematical.js";
 import {
@@ -11,13 +12,6 @@ import {
   plainYearMonthSlots,
   zonedDateTimeSlots,
 } from "./slots.js";
-
-/** An object whose properties the specification reads by name. */
-export type PropertyBag = Readonly<Record<string, unknown>>;
-
-export function isObject(value: unknown): value is PropertyBag {
-  return (typeof value === "object" && value !== null) || typeof value === "function";
-}
 
 /** `value`, or `fallback` where it is undefined. The Prepared path refuses `??` on a dynamic operand. */
 export function valueOr<T>(value: T | undefined, fallback: T): T {

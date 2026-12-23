@@ -1,17 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — ToTemporalTime: a time of day from any value.
-import {
-  type PropertyBag,
-  areAllAbsent,
-  isObject,
-  readField,
-  toIntegerWithTruncation,
-  valueOr,
-} from "./abstract-ops.js";
+import { areAllAbsent, readField, toIntegerWithTruncation, valueOr } from "./abstract-ops.js";
+import { type PropertyBag, getOptionsObject, isObject } from "./get-option.js";
 import { getSlots, typeError } from "./intrinsics.js";
 import { parseTemporalTimeString } from "./iso-parse.js";
-import { getOptionsObject, getTemporalOverflowOption } from "./options.js";
+import { getTemporalOverflowOption } from "./options.js";
 import { plainDateTimeSlots, plainTimeSlots, zonedDateTimeSlots } from "./slots.js";
 import { MIDNIGHT, type TimeRecord, regulateTime } from "./time-record.js";
 import { getISODateTimeFor } from "./time-zone.js";

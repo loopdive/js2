@@ -9,10 +9,12 @@ import ts from "typescript";
 /** A module stands after every module whose values it uses. */
 export const TEMPORAL_MODULES = [
   "intrinsics",
+  "define-member",
   "lists",
   "ascii",
   "slots",
   "create",
+  "get-option",
   "mathematical",
   "abstract-ops",
   "units",
@@ -58,7 +60,7 @@ export const TEMPORAL_MODULES = [
 ] as const;
 
 /** The JavaScript of one module, its top-level names now names of the joined program. */
-function linkedModule(name: string): string {
+export function linkedModule(name: string): string {
   const source = readFileSync(new URL(`../../src/stdlib/temporal/${name}.ts`, import.meta.url), "utf8");
   const options = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, removeComments: true };
   const { outputText } = ts.transpileModule(source, { compilerOptions: options });

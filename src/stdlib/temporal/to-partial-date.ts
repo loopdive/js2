@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8592 — ToTemporalYearMonth and ToTemporalMonthDay, whose steps are the same but for the operations of their type.
-import { isObject } from "./abstract-ops.js";
 import { type DateFields, type FieldName, isoDateToFields, prepareCalendarFields } from "./calendar-fields.js";
 import { getTemporalCalendarIdentifierWithISODefault, toAnnotatedCalendar } from "./calendar-id.js";
+import { getOptionsObject, isObject } from "./get-option.js";
 import { type SlotMap, getSlots, typeError } from "./intrinsics.js";
 import type { ISODate } from "./iso-calendar.js";
 import type { ParsedDate } from "./iso-parse.js";
-import { type Overflow, getOptionsObject, getTemporalOverflowOption } from "./options.js";
+import { type Overflow, getTemporalOverflowOption } from "./options.js";
 import type { PlainDateSlots } from "./slots.js";
 
 /** What differs between the types of a partial date. */

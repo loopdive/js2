@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8516 — Temporal.Duration.
-import { isObject, toIntegerIfIntegral } from "./abstract-ops.js";
+import { toIntegerIfIntegral } from "./abstract-ops.js";
 import { constructors, createTemporalDuration } from "./create.js";
 import { temporalDurationFromInternal } from "./duration-balance.js";
 import { temporalDurationToString } from "./duration-format.js";
@@ -15,9 +15,10 @@ import {
   toTemporalDurationRecord,
 } from "./duration-record.js";
 import { addDurations, compareDurations, roundDuration, totalDuration } from "./duration-round.js";
+import { getOptionsObject, isObject } from "./get-option.js";
 import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import { AUTO_PRECISION, MINUTE_PRECISION } from "./iso-format.js";
-import { getOptionsObject, getSecondsStringSettings } from "./options.js";
+import { getSecondsStringSettings } from "./options.js";
 import type { RoundingMode } from "./rounding.js";
 import { durationSlots } from "./slots.js";
 import { roundTimeDuration, timeDurationFromComponents } from "./time-duration.js";
@@ -25,7 +26,7 @@ import { type TimeUnit, largerOfTwoTemporalUnits } from "./units.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalDuration]]). */
 function requireDuration(value: object): DurationRecord {
-  return requireSlots(durationSlots, value, "Duration");
+  return requireSlots(durationSlots, value, "Temporal.Duration");
 }
 
 /** The steps of Temporal.Duration.prototype.toString that follow the options, when they ask for rounding. */

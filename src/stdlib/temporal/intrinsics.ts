@@ -34,10 +34,10 @@ export function getSlots<Slots>(map: SlotMap<Slots>, object: object): Slots | un
   return apply(weakMapGet, map, [object]);
 }
 
-/** RequireInternalSlot: the slots of `object`, or a TypeError where it is not a Temporal object of the type `name`. */
+/** RequireInternalSlot: the slots of `object`, or a TypeError where it is not of the type `name`. */
 export function requireSlots<Slots>(map: SlotMap<Slots>, object: object, name: string): Slots {
   const slots = getSlots(map, object);
-  if (slots === undefined) throw typeError(`receiver is not a Temporal.${name}`);
+  if (slots === undefined) throw typeError(`receiver is not a ${name}`);
   return slots;
 }
 

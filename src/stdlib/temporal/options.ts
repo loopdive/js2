@@ -2,8 +2,9 @@
 //
 // #8375 — reading options. The order in which a caller invokes these functions is observable, so each one reads a single
 // property and validates it at once.
-import { type PropertyBag, isObject, toIntegerWithTruncation, valueOr } from "./abstract-ops.js";
-import { createObject, rangeError, sliceText, typeError } from "./intrinsics.js";
+import { toIntegerWithTruncation, valueOr } from "./abstract-ops.js";
+import { type PropertyBag, getOption, getOptionsObject, getStringOption } from "./get-option.js";
+import { rangeError, sliceText, typeError } from "./intrinsics.js";
 import {
   AUTO_PRECISION,
   type SecondsPrecision,
@@ -11,7 +12,6 @@ import {
   type ShowCalendar,
   toSecondsStringPrecisionRecord,
 } from "./iso-format.js";
-import { indexOf } from "./lists.js";
 import { floor } from "./mathematical.js";
 import { type RoundingMode, negateRoundingMode } from "./rounding.js";
 import {
@@ -47,27 +47,6 @@ const ROUNDING_MODES = [
   "halfTrunc",
   "halfEven",
 ];
-
-/** GetOptionsObject. */
-export function getOptionsObject(options: unknown): PropertyBag {
-  if (options === undefined) return createObject(null);
-  if (isObject(options)) return options;
-  throw typeError("options must be an object or undefined");
-}
-
-/** The option as a string, or undefined. A template literal is ToString, which throws for a Symbol. */
-function getStringOption(options: PropertyBag, property: string): string | undefined {
-  const value = options[property];
-  return value === undefined ? undefined : `${value}`;
-}
-
-/** GetOption of type string, for an option with a fixed list of values and a default. */
-function getOption(options: PropertyBag, property: string, values: readonly string[], fallback: string): string {
-  const value = getStringOption(options, property);
-  if (value === undefined) return fallback;
-  if (indexOf(values, value) < 0) throw rangeError(`${value} is not a valid value for ${property}`);
-  return value;
-}
 
 /** GetTemporalOverflowOption. */
 export function getTemporalOverflowOption(options: PropertyBag): Overflow {

@@ -2,7 +2,7 @@
 //
 // #8535 — Temporal.PlainYearMonth. The date of its slots is the first day of the month, except where the constructor was
 // given another day.
-import { isObject, isPartialTemporalObject, toIntegerWithTruncation } from "./abstract-ops.js";
+import { isPartialTemporalObject, toIntegerWithTruncation } from "./abstract-ops.js";
 import { calendarDateAdd } from "./calendar-date.js";
 import {
   YEAR_MONTH_FIELDS,
@@ -23,6 +23,7 @@ import {
   toTemporalDurationRecord,
 } from "./duration-record.js";
 import { differenceISODateWithRounding } from "./duration-relative.js";
+import { getOptionsObject, isObject } from "./get-option.js";
 import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import {
   type ISODate,
@@ -35,12 +36,7 @@ import {
 } from "./iso-calendar.js";
 import { createMonthCode, temporalYearMonthToString } from "./iso-format.js";
 import { parseTemporalYearMonthString } from "./iso-parse.js";
-import {
-  getDifferenceSettings,
-  getOptionsObject,
-  getTemporalOverflowOption,
-  getTemporalShowCalendarNameOption,
-} from "./options.js";
+import { getDifferenceSettings, getTemporalOverflowOption, getTemporalShowCalendarNameOption } from "./options.js";
 import type { PlainDate } from "./plain-date.js";
 import { type PlainDateSlots, plainYearMonthSlots } from "./slots.js";
 import { timeDurationSign, timeDurationWith24HourDays } from "./time-duration.js";
@@ -48,7 +44,7 @@ import { type PartialDateType, toPartialDate } from "./to-partial-date.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalYearMonth]]). */
 function requirePlainYearMonth(value: object): PlainDateSlots {
-  return requireSlots(plainYearMonthSlots, value, "PlainYearMonth");
+  return requireSlots(plainYearMonthSlots, value, "Temporal.PlainYearMonth");
 }
 
 /** The date of the receiver of a getter, whose calendar must have arithmetic. */
