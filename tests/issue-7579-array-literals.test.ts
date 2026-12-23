@@ -197,7 +197,7 @@ var out = s() + a[0] + b.length + String(b[3]);`,
     "a computed read of an absent name and a computed write of a new name",
     'var o = { a: 1 }, k = "b", p = {}, x = "x"; p[x] = 1; var out = String(o[k]) + String(p.x);',
   ],
-  // Pinned as aborts or refusals before main materialised these members and compiled for-of and Array.of.
+  // Pinned as aborts or refusals before main materialised these members and compiled for-of, Array.of, JSON.stringify (#8363) and bind.
   [
     "a computed read of an Array.prototype member: by an object key, a string, through Object.create",
     `var key = { toString: function () { return "reverse"; } }, k = "reverse", s = "sort";
@@ -209,6 +209,8 @@ var out = typeof [][key] + typeof [][k] + typeof o[s];`,
     "var f = function () { var s = 0; for (var v of [1, 2]) s += v; return s; }; var out = String(f());",
   ],
   ["Array.of", "var out = String(Array.of(1).length);"],
+  ["JSON.stringify of a literal", "var out = JSON.stringify([1]);"],
+  ["a bound function", "var f = function () { return 1; }.bind(null); var out = String(f());"],
   // (#8577) V8's message renders the key its own way (`#<Object>`, a function's source, or nothing), so only the name.
   [
     "a nullish receiver's TypeError with an object key",
@@ -259,9 +261,9 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ["loose equality with a literal", "var out = String([] == 0);"],
   ])("reads %s", async (_label, body) => agrees(body), SLOW);
 
-  it.each([
-    ["a spread element", "var a = [1, 2]; var b = [0, ...a]; var out = String(b.length);"],
-    ["JSON", "var out = JSON.stringify([1]);"],
-    ["bind", "var f = function () { return 1; }.bind(null); var out = String(f());"],
-  ])("refuses %s", async (_label, body) => refusal(body + CALLS, runnerOptions()), SLOW);
+  it.each([["a spread element", "var a = [1, 2]; var b = [0, ...a]; var out = String(b.length);"]])(
+    "refuses %s",
+    async (_label, body) => refusal(body + CALLS, runnerOptions()),
+    SLOW,
+  );
 });
