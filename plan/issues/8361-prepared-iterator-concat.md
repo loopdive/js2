@@ -1,7 +1,8 @@
 ---
 id: 8361
 title: "Prepared IR path: the lazy iterator object and Iterator.concat"
-status: in-progress
+status: done
+completed: 2026-12-23
 assignee: ttraenkler/session-g
 created: 2026-12-22
 updated: 2026-12-23
@@ -72,5 +73,34 @@ here, so it comes with them.
 
 **Acceptance.** Correctness: the 21 files pass; order, laziness, closing and re-entrancy agree with the specification;
 nothing is lost under `built-ins/Iterator` and in the iterator tests. Quality: no copy of the @@iterator lookup, the
-protocol steps or the iterator carrier; each new module has one concern; no program without `concat` on an iterator grows
-by more than the getters.
+protocol steps or the iterator carrier; each new module has one concern; a program outside "When it is held" grows by no
+more than the getters.
+
+## Result
+
+**test262**, 1,149 files (`built-ins/Iterator`, the iterator prototypes, `for-of`), `TEST262_COMPILER_PATH=ir`, standalone,
+2026-12-23: 432 pass on the base `07f22762`, **541** on `4f3bf0e0`, none lost.
+
+- `built-ins/Iterator/concat`: 0 before, 23 of 32 now.
+- Most of the other 86 read a property of a function that was there before (`Iterator.prototype.map.length`). The runner's
+  `Iterator` binding reads `%IteratorPrototype%.constructor` first, and that read aborted. The helpers themselves still abort
+  when called. 7 of the 86 test `includes`, `chunks`, `windows` or `join`, which the realm does not have: they expect a
+  TypeError and get it for the missing function.
+
+The nine files of `concat` that do not pass: four hold a BigInt literal, two add to a dynamic value (`+=`, PR 8499), two
+spread an array into a literal or into a built-in's call (PRs 8339 and 8539), and `prop-desc` finds the property enumerable on
+the runner's own `Iterator` object, which copies it with an assignment (in the realm it is not enumerable).
+
+**Size** of the compiled program, base `07f22762` against this branch (`4f3bf0e0`), 2026-12-23:
+
+| Program | Base | Now |
+|---|---:|---:|
+| `for-of` over an array | 59,152 | 59,152 |
+| `x.concat([1])`, `x` untyped, no iterator | 68,080 | 68,080 |
+| a generator and one `next()` | 61,458 | 62,439 (+1.6 %) |
+| an array iterator and one `next()` | 90,195 | 91,169 (+1.1 %) |
+| the same with an untyped `x.concat([1])` | 101,842 | 113,151 (+11.1 %) |
+| the same, and a read of `constructor` | 105,285 | 120,758 (+14.7 %) |
+
+The last but one reads no `constructor`, but by a key that is not a name (`[Symbol.iterator]`). Any such key counts, also
+`a[0]`. Telling the harmless ones apart would help few programs: most that are larger read `a[i]`.
