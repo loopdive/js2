@@ -7,6 +7,7 @@ import {
   collectionSizeGetterId,
   type KeyedCollection,
 } from "../../shared/contracts/keyed-collections.js";
+import { WEAK_HOLDERS, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS, MATH_METHODS_CALLED_AS_VALUES } from "../../shared/contracts/math-methods.js";
@@ -496,6 +497,9 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
+  ...Object.fromEntries(
+    WEAK_HOLDERS.map(({ name, methods }) => [`${name}.prototype`, methods.map(([method]) => method)]),
+  ),
   "ArrayBuffer.prototype": ["slice"],
   "SharedArrayBuffer.prototype": ["slice"],
   "DataView.prototype": DATA_VIEW_METHODS,
@@ -1237,7 +1241,7 @@ function dateRows(): NativeRealmIntrinsic[] {
 }
 /** A family's rows (`dateRows`' shape): an identity-only constructor, a tagged prototype, their members, `getters`. */
 function familyRows(
-  name: "BigInt" | "Symbol" | "Promise" | `Intl.${IntlServiceName}`,
+  name: "BigInt" | "Symbol" | "Promise" | WeakHolderName | `Intl.${IntlServiceName}`,
   length: number,
   requires: readonly string[],
   statics: readonly Method[],
@@ -1454,6 +1458,11 @@ function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollec
     ...size.map((getter) => accessorFunction("get", getter, "size", `${parent}.size`, [], "native")),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
+/** (#8570) §26.1-26.2: the constructors of the weak holders with their prototypes and methods. */
+const weakHolderRows = (): NativeRealmIntrinsic[] =>
+  WEAK_HOLDERS.flatMap(({ name, methods }) =>
+    familyRows(name, 1, ["CanBeHeldWeakly", "IsCallable", "OrdinaryCreateFromConstructor"], [], methods),
+  );
 /** (#8039) §28.2: the Proxy constructor, which has no `prototype`, and `revocable`, held with it. */
 function proxyRows(): NativeRealmIntrinsic[] {
   const statics = methodProperties("Proxy", PROXY_STATICS);
@@ -1811,11 +1820,13 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...typedArrayRows(),
     ...abstractFunctionRows(AWAIT_FUNCTIONS, "Await"),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
-    // (#8136) Last, so no earlier row moves.
+    // (#8136) After every earlier row, so no earlier row moves.
     ...intlRows(),
     ...sharedBufferRows(),
     ...plainObjectRows(ATOMICS),
     ...UNLISTED_MEMBER_ROWS,
+    // (#8570) After them, so no earlier row moves.
+    ...weakHolderRows(),
   ]);
   return rows.map((row) => ({
     ...row,
@@ -1903,6 +1914,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   // (#8126) Appended, so no earlier selector moves.
   ...COLLECTION_ITERATOR_KINDS.flatMap((kind) => [iteratorPrototypeId(kind), iteratorNextId(kind)]),
+  // (#8570) Beside the collections, whose carrier stores a weak holder.
+  ...weakHolderRows().map(({ id }) => id),
   // (#8129) Appended, so no earlier selector moves.
   iteratorPrototypeId("String"),
   iteratorNextId("String"),
