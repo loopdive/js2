@@ -184,8 +184,8 @@ export function unheldSymbolKeyOwners(
   const string =
     program.objects.wrappers.has("String") && !holdsFamily(program, "stringIterator") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
-  // (#8121) %IteratorPrototype%'s @@toStringTag accessor.
-  const iteratorTag = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
+  // (#8121) %IteratorPrototype%'s @@toStringTag accessor, (#8565) and its @@dispose.
+  const iteratorKeys = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
   // (#8083) Map.prototype's and Set.prototype's @@iterator, (#8126) held with their iterators.
   const iterableCollections =
     holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
@@ -196,7 +196,8 @@ export function unheldSymbolKeyOwners(
   );
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
-    ["toStringTag", iteratorTag],
+    ["toStringTag", iteratorKeys],
+    ["dispose", iteratorKeys],
     ...unread,
     [
       "toPrimitive",

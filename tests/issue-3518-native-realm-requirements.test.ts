@@ -130,6 +130,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String%",
       "%String.fromCharCode%",
       "%String.fromCodePoint%",
+      "%String.raw%",
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
       "%String.prototype.concat%",
@@ -257,6 +258,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMinutes%",
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
+      "%Date.prototype.toISOString%",
       // (#8621) the component setters
       "%Date.prototype.setDate%",
       "%Date.prototype.setMilliseconds%",
@@ -426,7 +428,13 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",
+      // (#8571) the getters of a buffer's state, and the transfers
+      "%get ArrayBuffer.prototype.detached%",
+      "%get ArrayBuffer.prototype.maxByteLength%",
+      "%get ArrayBuffer.prototype.resizable%",
       "%ArrayBuffer.prototype.slice%",
+      "%ArrayBuffer.prototype.transfer%",
+      "%ArrayBuffer.prototype.transferToFixedLength%",
       "%ArrayBuffer.isView%",
       "%DataView%",
       "%get DataView.prototype.buffer%",
@@ -551,6 +559,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%FinalizationRegistry%",
       "%FinalizationRegistry.prototype.register%",
       "%FinalizationRegistry.prototype.unregister%",
+      // (#8565) DisposableStack
+      "%DisposableStack%",
+      "%DisposableStack.prototype.adopt%",
+      "%DisposableStack.prototype.defer%",
+      "%DisposableStack.prototype.dispose%",
+      "%DisposableStack.prototype.move%",
+      "%DisposableStack.prototype.use%",
+      "%get DisposableStack.prototype.disposed%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
