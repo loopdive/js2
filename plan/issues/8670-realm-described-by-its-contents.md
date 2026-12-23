@@ -60,3 +60,7 @@ program's demands, not from the realm's description. Issue 8635 has to say what 
 | the Temporal library with one of its tests | 1 |
 
 Test: `tests/issue-3518-native-realm-requirements.test.ts`.
+
+`tests/issue-7692-computed-key-absent.test.ts` had a case that failed on main: "a read past a left-out member" spelled `"map"`
+as a constant. Main holds the method then and answers as node does, so nothing aborts. The case builds its key at run time now,
+as the others there do, and the abort it is about is still there.
