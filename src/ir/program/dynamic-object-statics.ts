@@ -44,7 +44,7 @@ import {
   type conversionBuilders,
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
-import { unnamedAccessError } from "./dynamic-property-read-base.js";
+import { unnamedAccessError } from "./dynamic-property-errors.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import {
   ownKeyList,
