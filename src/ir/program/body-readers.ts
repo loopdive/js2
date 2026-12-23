@@ -10,13 +10,23 @@ export interface BodyReader<T> {
   result(): T;
 }
 
-/** Hands every instruction of `functions`, nested ones and those of semantic async states included, to each reader. */
-export function readBodies(functions: readonly IrFunction[], readers: readonly BodyReader<unknown>[]): void {
-  const read = (instruction: IrInstr): void => {
-    for (const reader of readers) reader.read(instruction);
-  };
-  for (const fn of functions) {
-    for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, read);
-    for (const state of fn.asyncPlan?.states ?? []) for (const root of state.body) forEachInstrDeep(root, read);
-  }
+/** Every instruction of a function: nested ones and those of its semantic async states included. */
+export function forEachBodyInstruction(fn: IrFunction, visit: (instruction: IrInstr) => void): void {
+  for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, visit);
+  for (const state of fn.asyncPlan?.states ?? []) for (const root of state.body) forEachInstrDeep(root, visit);
+}
+
+type Answers<R> = { [K in keyof R]: R[K] extends BodyReader<infer T> ? T : never };
+
+/** Asks all `readers` in one walk over `functions`. The answers keep the readers' names and order. */
+export function readBodies<R extends Record<string, BodyReader<unknown>>>(
+  functions: readonly IrFunction[],
+  readers: R,
+): Answers<R> {
+  const all = Object.values(readers);
+  for (const fn of functions)
+    forEachBodyInstruction(fn, (instruction) => {
+      for (const reader of all) reader.read(instruction);
+    });
+  return Object.fromEntries(Object.entries(readers).map(([name, reader]) => [name, reader.result()])) as Answers<R>;
 }

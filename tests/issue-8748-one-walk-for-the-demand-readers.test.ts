@@ -8,7 +8,7 @@ import {
   IR_STRING_COMPARE_FN,
   NATIVE_CHARCODEAT_FN,
 } from "../src/ir/core/runtime-symbols.js";
-import { IR_ASYNC_STRING_CONCAT_5_FN } from "../src/ir/core/async-callables.js";
+import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_STRING_CONCAT_5_FN } from "../src/ir/core/async-callables.js";
 import type { IrFunction } from "../src/ir/core/nodes.js";
 import * as demands from "../src/ir/program/runtime-demands.js";
 
@@ -30,6 +30,7 @@ const rows = [
     { immutable: false, owned: false },
   ],
   ["stringCharCodeAtDemand", demands.irStringCharCodeAtDemand, [call("intrinsic", NATIVE_CHARCODEAT_FN)], true, false],
+  ["stringCharCodeAtDemand", demands.irStringCharCodeAtDemand, [{ kind: "string.char_code_at" }], true, false],
   [
     "stringConcatManyDemand",
     demands.irStringConcatManyDemand,
@@ -37,16 +38,20 @@ const rows = [
     { arities: [5] },
     { arities: [] },
   ],
-  [
-    "stringConstDemand",
-    demands.irStringConstDemand,
-    [
-      { kind: "extern.regex", pattern: "a", flags: "g" },
-      { kind: "string.const", value: "\ud800" },
-    ],
-    { literal: true, utf16: true },
-    { literal: false, utf16: false },
-  ],
+  ...[
+    { kind: "string.const", value: "\ud800" },
+    { kind: "extern.regex", pattern: "\ud800", flags: "g" },
+    { kind: "extern.regex", pattern: "a", flags: "\ud800" },
+  ].map(
+    (literal) =>
+      [
+        "stringConstDemand",
+        demands.irStringConstDemand,
+        [literal],
+        { literal: true, utf16: true },
+        { literal: false, utf16: false },
+      ] as const,
+  ),
   [
     "hostCallbackWrapDemand",
     demands.irHostCallbackWrapDemand,
@@ -82,6 +87,33 @@ describe.each(Object.entries(places))("#8748 — runtime demands of %s", (_place
       expect(demands.irProgramRuntimeDemands(functionWith(others))[name]).toEqual(absent);
     },
   );
+});
+
+it("#8748 — a call that is not bound to an intrinsic raises no string demand", () => {
+  const symbols = [
+    IR_STRING_COMPARE_FN,
+    NATIVE_CHARCODEAT_FN,
+    IR_ASYNC_STRING_CONCAT_5_FN,
+    IR_ASYNC_CONSOLE_LOG_STRING_FN,
+  ];
+  const fn = places["a block"]!(symbols.map((symbol) => call("runtime", symbol)));
+  expect(demands.irProgramRuntimeDemands(fn)).toEqual(demands.irProgramRuntimeDemands(places["a block"]!([])));
+  expect(demands.irNativeStringDemands([fn]).stdoutAppend).toBe(false);
+});
+
+it("#8748 — the native string demands of several functions", () => {
+  const bodies = [
+    [{ kind: "string.const", value: "a" }, { kind: "string.eq" }],
+    [{ kind: "string.len" }, { kind: "string.concat" }],
+    [call("intrinsic", IR_ASYNC_CONSOLE_LOG_STRING_FN)],
+  ];
+  expect(demands.irNativeStringDemands(bodies.map(places["a block"]!))).toEqual({
+    constant: { literal: true, utf16: false },
+    eq: true,
+    len: true,
+    concat: { immutable: true, owned: false },
+    stdoutAppend: true,
+  });
 });
 
 it("#8748 — a function's demands take one walk", () => {

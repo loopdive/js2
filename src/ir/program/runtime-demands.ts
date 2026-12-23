@@ -32,11 +32,8 @@ const calledIntrinsic = (instruction: IrInstr): string | undefined =>
 /** One demand alone, over any set of functions. */
 const demandOf =
   <T>(create: DemandReader<T>) =>
-  (fns: readonly IrFunction[]): T => {
-    const reader = create();
-    readBodies(fns, [reader]);
-    return reader.result();
-  };
+  (fns: readonly IrFunction[]): T =>
+    readBodies(fns, { demand: create() }).demand;
 
 const stringCompare = anyInstruction((instruction) => calledIntrinsic(instruction) === IR_STRING_COMPARE_FN);
 const stdoutAppend = anyInstruction((instruction) => calledIntrinsic(instruction) === IR_ASYNC_CONSOLE_LOG_STRING_FN);
@@ -123,9 +120,6 @@ const stringConcatMany: DemandReader<{ readonly arities: readonly number[] }> = 
  * the owner-local partition below, so the two can never disagree.
  */
 export const irStringCompareDemand = demandOf(stringCompare);
-
-/** (#7709) True when any of `fns` appends a line to the program's stdout (the native output sink). */
-export const irStdoutAppendDemand = demandOf(stdoutAppend);
 
 /**
  * (#3526 F2-S3) True when any of `fns` compares two strings for equality.
@@ -250,28 +244,29 @@ export const irStringConcatManyDemand = demandOf(stringConcatMany);
 
 /** Every demand of one function. The generator one needs value types and walks generators only. */
 export function irProgramRuntimeDemands(fn: IrFunction) {
-  const readers = {
-    stringCompareDemand: stringCompare(),
-    stringEqDemand: stringEq(),
-    stringLenDemand: stringLen(),
-    stringConcatDemand: stringConcat(),
-    stringCharCodeAtDemand: stringCharCodeAt(),
-    stringConcatManyDemand: stringConcatMany(),
-    stringConstDemand: stringConst(),
-    hostCallbackWrapDemand: hostCallbackWrap(),
-    functionPrototypeCallDemand: functionPrototypeCall(),
-  };
-  readBodies([fn], Object.values(readers));
   return {
     generatorNumberBoxDemand: irGeneratorNumberBoxDemand([fn]),
-    stringCompareDemand: readers.stringCompareDemand.result(),
-    stringEqDemand: readers.stringEqDemand.result(),
-    stringLenDemand: readers.stringLenDemand.result(),
-    stringConcatDemand: readers.stringConcatDemand.result(),
-    stringCharCodeAtDemand: readers.stringCharCodeAtDemand.result(),
-    stringConcatManyDemand: readers.stringConcatManyDemand.result(),
-    stringConstDemand: readers.stringConstDemand.result(),
-    hostCallbackWrapDemand: readers.hostCallbackWrapDemand.result(),
-    functionPrototypeCallDemand: readers.functionPrototypeCallDemand.result(),
+    ...readBodies([fn], {
+      stringCompareDemand: stringCompare(),
+      stringEqDemand: stringEq(),
+      stringLenDemand: stringLen(),
+      stringConcatDemand: stringConcat(),
+      stringCharCodeAtDemand: stringCharCodeAt(),
+      stringConcatManyDemand: stringConcatMany(),
+      stringConstDemand: stringConst(),
+      hostCallbackWrapDemand: hostCallbackWrap(),
+      functionPrototypeCallDemand: functionPrototypeCall(),
+    }),
   };
+}
+
+/** What the native string setup and (#7709) the stdout sink have to provide for `fns`. */
+export function irNativeStringDemands(fns: readonly IrFunction[]) {
+  return readBodies(fns, {
+    constant: stringConst(),
+    eq: stringEq(),
+    len: stringLen(),
+    concat: stringConcat(),
+    stdoutAppend: stdoutAppend(),
+  });
 }
