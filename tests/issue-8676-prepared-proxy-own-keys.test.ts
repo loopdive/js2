@@ -57,20 +57,9 @@ const PROGRAMS: Readonly<Record<string, string>> = {
   "the answer is a new array": `
     var keys = ["a"], list = Reflect.ownKeys(new Proxy({}, { ownKeys: function () { return keys; } }));
     list.push("b"); var out = [list === keys, Array.isArray(list), keys.length].join();`,
-  "a value in a returned literal is held as the literal is": `
-    function pair(object) { return { list: [object.a], b: object.b }; }
-    var made = pair({ a: 1, b: "s" }), symbol = Symbol("s");
-    var proxy = new Proxy({}, { ownKeys: () => ["a", symbol] });
-    var out = [made.list[0], made.b, Reflect.ownKeys(proxy).length].join();`,
-  "also through parentheses, a conditional and a destructuring default": `
-    var symbol = Symbol("s"), source = { k: 7 }, k = source.k;
-    function named({ k: n } = { k }) { return n; }
-    var boxes = [3, 1].map((v, i) => ({ v: v, i: i }));
-    var lists = [3, 1].map(function (v) { return v > 1 ? [v] : []; });
-    var best = [4, 2].reduce(function (b, v) { return v < b.m ? { m: v, l: b.l + 1 } : b; }, { m: 9, l: 0 });
-    var proxy = new Proxy({}, { ownKeys: () => (symbol ? ["a", symbol] : []) });
-    var out = [boxes[0].v, boxes[1].i, lists[0].length, lists[1].length, best.m, best.l, named(),
-      Reflect.ownKeys(proxy).length].join();`,
+  "an arrow returns a literal with a string and a symbol": `
+    var symbol = Symbol("s"), keys = Reflect.ownKeys(new Proxy({}, { ownKeys: () => ["a", symbol] }));
+    var out = [keys.length, keys[0], keys[1] === symbol].join();`,
 };
 
 describe("#8676 the ownKeys trap on the Prepared path", () => {

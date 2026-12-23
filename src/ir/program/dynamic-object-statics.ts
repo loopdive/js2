@@ -425,6 +425,8 @@ const PROXY_ANSWERS = [
   "keys",
 ] as const satisfies readonly NativeObjectStatic[];
 type ProxyAnswer = (typeof PROXY_ANSWERS)[number];
+const answersProxy = (name: NativeObjectStatic): name is ProxyAnswer =>
+  (PROXY_ANSWERS as readonly NativeObjectStatic[]).includes(name);
 
 /**
  * The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). (#8158) A static of
@@ -437,13 +439,13 @@ export function objectStatic(
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  if (!PROXY_ANSWERS.includes(name as ProxyAnswer)) return ordinaryObjectStatic(b, instr, name, args, result);
+  if (!answersProxy(name)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
   return withProxies(
     b,
     instr,
     first,
-    (proxies, proxy) => proxyStatic(b, instr, name as ProxyAnswer, proxy, operands, proxies),
+    (proxies, proxy) => proxyStatic(b, instr, name, proxy, operands, proxies),
     (object) => (r) => ordinaryObjectStatic(b, instr, name, [object, ...operands], r),
     CARRIER,
   )(result);

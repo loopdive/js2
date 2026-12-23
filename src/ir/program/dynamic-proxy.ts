@@ -5,7 +5,8 @@
  * the chains): the member access ([[Get]], [[Set]], [[Delete]]), `in` and Reflect's `get`, `set`, `has` and
  * `deleteProperty` ([[HasProperty]]), and (#8158) the `Object` statics and Reflect functions of [[GetPrototypeOf]],
  * [[IsExtensible]], [[PreventExtensions]], [[GetOwnProperty]] and (#8676) [[OwnPropertyKeys]]
- * (`dynamic-proxy-own-keys.ts`); (#8578) and the sites where only its identity counts (a collection's key) or that it has no internal slot (a built-in method's receiver), which run no trap. The others
+ * (`dynamic-proxy-own-keys.ts`). (#8578) A site where only a proxy's identity counts (a collection's key), or that it
+ * has no internal slot (a built-in method's receiver), runs no trap. The sites that run one
  * look up the trap on the handler (GetMethod), call it and check its answer against the target (the invariants of
  * §10.5.1-10.5.11), or, without a trap, run the internal method on the target, (#8158) through a chain of proxies that
  * forward. Calls and constructions share this walk (dynamic-proxy-invocation.ts). Unsupported operations abort,
