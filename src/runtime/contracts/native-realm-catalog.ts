@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_NOW_ID, DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
-import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
+import { DATE_COMPONENT_SETTERS, DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
 import {
   KEYED_COLLECTIONS,
   collectionSizeGetterId,
@@ -149,6 +149,7 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "defineProperty",
   "freeze",
   "getOwnPropertyDescriptor",
+  "getOwnPropertyDescriptors",
   "getOwnPropertyNames",
   "getOwnPropertySymbols",
   "getPrototypeOf",
@@ -1198,17 +1199,9 @@ function dateRows(): NativeRealmIntrinsic[] {
       "toUTCString",
       "toTemporalInstant",
     ].map((name): Method => [name, 0, ["ThisTimeValue"]]),
-    ...["setDate", "setMilliseconds", "setUTCDate", "setUTCMilliseconds"].map(
-      (name): Method => [name, 1, ["ThisTimeValue", "ToNumber", "TimeClip"]],
+    ...Object.entries(DATE_COMPONENT_SETTERS).map(
+      ([name, { count }]): Method => [name, count, ["ThisTimeValue", "ToNumber", "TimeClip"]],
     ),
-    ...["setMonth", "setSeconds", "setUTCMonth", "setUTCSeconds"].map(
-      (name): Method => [name, 2, ["ThisTimeValue", "ToNumber", "TimeClip"]],
-    ),
-    ...["setFullYear", "setMinutes", "setUTCFullYear", "setUTCMinutes"].map(
-      (name): Method => [name, 3, ["ThisTimeValue", "ToNumber", "TimeClip"]],
-    ),
-    ["setHours", 4, ["ThisTimeValue", "ToNumber", "TimeClip"]],
-    ["setUTCHours", 4, ["ThisTimeValue", "ToNumber", "TimeClip"]],
     ["toJSON", 1, ["ToObject", "ToPrimitive", "Invoke"]],
   ];
   const statics: readonly Method[] = [
