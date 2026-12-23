@@ -1367,8 +1367,7 @@ function materializePhysicalProgram(
   // 5. Startup adapter and ABI export aliases (by their planned index space).
   fillStartupAdapter(startAdapter, plan, slots, reservations);
   publishPhysicalExports(plan, abi, reconciliation);
-  inspection?.fill();
-  if (inspection && exceptionTag) reservations.defineExport("publication:exception", "__exn_tag", exceptionTag);
+  if (inspection) module.javaScriptExports = inspection.fill(exceptionTag);
 
   if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
   if (linear) module.neutral = { recordRoles: stringTypes?.recordRoles ?? new Map() };
