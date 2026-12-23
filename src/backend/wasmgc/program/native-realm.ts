@@ -424,9 +424,9 @@ function beginRealm(
     ...familyObjects(
       held,
       entryOf,
-      requirements.description,
       requirements.description.features.some((feature) => stringCursorFeatures.has(feature)),
     ),
+    ...(requirements.description.globalKeys && { globalKeys: requirements.description.globalKeys }),
   };
   const uses = (...features: readonly string[]) =>
     requirements.description.features.some((feature) => features.includes(feature));

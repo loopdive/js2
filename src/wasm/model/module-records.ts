@@ -100,6 +100,8 @@ export interface InvocationContextSlots {
   /** Pure ToBoolean and the interned, non-allocating Boolean constructor. */
   booleanDemand?: { check: FuncHandle; box: FuncHandle };
   globals: readonly [number, number, number];
+  /** The globals of [[Construct]]'s callee and new target, where the program has them. */
+  constructRecord: readonly number[];
   adapters: readonly FuncHandle[];
   argumentHelpers?: readonly FuncHandle[];
   /** Source targets whose actual native method arm passes and returns JavaScript values without conversion. */

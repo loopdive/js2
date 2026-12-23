@@ -19,40 +19,16 @@ import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js"
 import { stringConcat } from "./dynamic-string-concat.js";
 import { createHtml } from "./dynamic-string-html.js";
 import { repeat } from "./dynamic-string-repeat.js";
+import { replace } from "./dynamic-string-replace.js";
 import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { regexpMatchOrSearch, regexpReplace, unlessIsRegExp } from "./dynamic-regexp-test.js";
+import { regexpMatchOrSearch, unlessIsRegExp } from "./dynamic-regexp-test.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { callArguments } from "./dynamic-index-loop.js";
-import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
 import { argumentString } from "./string-operands.js";
-
-/** Whether `program` holds the native String static `name`, which its source reads. */
-export function holdsStringStatic(program: LegalizationProgram, name: string): boolean {
-  return program.objects.realmFamilies.has("wrapper") && program.objects.methodValues.has(name);
-}
-
-/** Convert the arguments left to right into one preallocated UTF-16 array. Fixed calls use the scalar arguments. */
-export function fromCharCode(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const [count, buffer] = [b.fresh(), b.fresh()];
-  const input = callArguments(b, "fromCharCode index", call, count);
-  return [
-    input.count,
-    realmCall("js.object.string-buffer", [count], buffer),
-    ...input.each((argument, index) => {
-      const numeric = b.fresh();
-      return [
-        ...b.toNumber(call.instr, argument, numeric),
-        realmCall("js.object.string-buffer-put", [buffer, index, numeric]),
-      ];
-    }),
-    carried(buffer, result),
-  ];
-}
 
 /** How a method converts an argument, and what it takes where the call passes none. */
 type Argument =
@@ -133,8 +109,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   // §22.1.3.13 through the realm's default @@match (`dynamic-regexp-test.ts`).
   match: { algorithm: (b, call, result) => regexpMatchOrSearch(b, call, "match", result) },
   search: { algorithm: (b, call, result) => regexpMatchOrSearch(b, call, "search", result) },
-  // §22.1.3.19 with a RegExp search value and a string replacement (`dynamic-regexp-test.ts`).
-  replace: { algorithm: regexpReplace },
+  // §22.1.3.19 (`dynamic-string-replace.ts`).
+  replace: { algorithm: replace },
   // §22.1.3.23 (`dynamic-string-split.ts`).
   split: { algorithm: split },
   // §22.1.3.5 (`dynamic-string-concat.ts`).

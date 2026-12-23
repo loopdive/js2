@@ -170,7 +170,7 @@ export function outlineColdRegions<M extends PhysicalModuleStorage>(
         const cold = side && op[side];
         if (!side || !cold?.length || parents.get(cold) !== 1) continue;
         const end = cold.at(-1);
-        const terminal = end?.op === "return" || end?.op === "return_call";
+        const terminal = end?.op === "return" || end?.op === "return_call" || end?.op === "return_call_ref";
         const { size, used, written } = accesses(cold);
         if (size < minimum || size > (terminal ? 8000 : 2400) || used.size > (terminal ? 1024 : 64)) continue;
         if (escaped(terminal ? cold.slice(0, -1) : cold)) continue;

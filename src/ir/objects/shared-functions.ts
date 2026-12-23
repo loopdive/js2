@@ -6,6 +6,8 @@
  * algorithm. The functions are lifted once every unit is lowered, from the calls the units hold: a symbol no site calls
  * has no function, so it asks nothing of the program (its algorithm may call through the dispatcher, which a program
  * with a closure that is not dispatchable cannot hold).
+ *
+ * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too.
  */
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";

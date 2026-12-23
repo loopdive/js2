@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The realm catalog's row types and the builders of its rows (`native-realm-catalog.ts`). */
-import { realmMethodId, type RealmMethod } from "../../shared/contracts/realm-method.js";
+import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 import type { WellKnownSymbolName } from "./well-known-symbols.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
@@ -58,8 +58,9 @@ export interface NativeRealmIntrinsic {
    */
   readonly fixed?: readonly string[];
   /**
-   * (#8150) Own properties that a native operation can use while the seeded descriptors are live.
-   * Unlike `fixed`, a write takes effect and clears the object's guard mark (`BUILTIN_GUARDED_FLAG`).
+   * (#7826, #8150) The own properties the RegExp VM answers for from a RegExp's matcher (flags, `exec`, `constructor`).
+   * Unlike `fixed`, a write takes effect: it clears the object's guard mark (`BUILTIN_GUARDED_FLAG`), after which the
+   * VM's gate (`js.object.regexp-global`) answers `shadowed`.
    */
   readonly guarded?: readonly string[];
   /** (#7350 B3b-0) A wrapper prototype's [[StringData]], [[NumberData]] or [[BooleanData]] (§22.1.3, §21.1.3, §20.3.3). */
@@ -169,7 +170,7 @@ export const accessorFunction = (
     implementation,
     legacy,
   );
-export { realmMethodId };
+export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
 export const methodProperties = (parent: string, rows: readonly RealmMethod[], enumerable = false) =>
   rows.map(([name]) => reference(name, realmMethodId(parent, name), true, true, enumerable));
 /** An Annex B member's property: Normative Optional and legacy. */

@@ -158,7 +158,8 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   emitGlobalSet(index: number, out: S): void;
   emitDrop(out: S): void;
   emitSelect(out: S): void;
-  emitReturn(out: S): void;
+  /** (#8731) `properTail`: a call before this return gives up the function's frame (§15.10). */
+  emitReturn(out: S, properTail?: true): void;
   emitUnreachable(out: S): void;
   /** Structured if. then/else are already lowered into their own sink. */
   emitIf(blockType: BlockType, then: S, els: S, out: S): void;

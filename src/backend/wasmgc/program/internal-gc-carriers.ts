@@ -23,6 +23,7 @@ import {
   NATIVE_STR_FIELD_OFF,
 } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { nativeWtf16LiteralData } from "./literal-property-key.js";
+import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
 import { registeredI31Difference } from "./number-projection.js";
@@ -37,14 +38,20 @@ type ClosedProjection = JavaScriptReadModule & {
   literalStringEquality?: LiteralStringEqualitySlots;
 };
 
-/** Complete the backend-only projection before the compiler encodes its standalone module. */
+/**
+ * Complete the backend-only projection before the compiler encodes its standalone module. (#8731) It is the one switch
+ * of proper tail calls: the WASI target does not come here, until its engines are tested with them.
+ */
 export function finalizeInternalGcProgram<M extends ClosedProjection>(
   mod: M,
   profiling?: PropertyReadTrainingRequest<M>,
   compactRecordParentCache = false,
 ): M {
   const closed = internalGcCarriers(mod);
-  if (closed === mod) return profiling ? profileOwnDataReads(mod, profiling) : mod;
+  if (closed === mod) {
+    const complete = replaceTailFrames(mod);
+    return profiling ? profileOwnDataReads(complete, profiling) : complete;
+  }
   const targetProfile = preparedCallTargets(mod.types);
   const singletonReads = planBuiltinSingletonReads(mod);
   const realm = registeredBuiltinRealm(mod.types);
@@ -56,7 +63,7 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
     ...profiling,
     fingerprint: (baseline: M) => profiling.fingerprint(project(baseline)),
   };
-  return applyTruthinessProfile(
+  const projected = applyTruthinessProfile(
     mod,
     project(
       fusePropertyReads(
@@ -78,6 +85,7 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
       ),
     ),
   );
+  return replaceTailFrames(projected);
 }
 
 const ANY: ValType = { kind: "anyref" };
