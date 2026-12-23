@@ -113,15 +113,15 @@ function assignmentTarget(target: ts.Expression): PatternTarget<AssignmentPatter
 }
 
 /**
- * Whether the name `id` is written as an assignment pattern's target or by a for-of head: `for (id of v)`, and
- * (#8115) a name a `for (var … of v)` head declares, which each step assigns.
+ * Whether `target`, a name or an element, is written as an assignment pattern's target or by a for-of head:
+ * `for (target of v)`, and (#8115) a name a `for (var … of v)` head declares, which each step assigns.
  */
-export function isAssignedByPatternOrForOfHead(id: ts.Identifier): boolean {
-  const target = outermostParenthesized(id);
+export function isAssignedByPatternOrForOfHead(target: ts.Expression): boolean {
+  const head = outermostParenthesized(target);
   return (
-    (ts.isForOfStatement(target.parent) && target.parent.initializer === target) ||
-    isForOfVarHeadName(id) ||
-    isAssignmentPatternPart(id)
+    (ts.isForOfStatement(head.parent) && head.parent.initializer === head) ||
+    isForOfVarHeadName(target) ||
+    isAssignmentPatternPart(target)
   );
 }
 
@@ -134,9 +134,9 @@ export function isForInHeadName(id: ts.Identifier): boolean {
   return ts.isVariableDeclarationList(list) && isVarDeclarationList(list) && ts.isForInStatement(list.parent);
 }
 
-function isForOfVarHeadName(id: ts.Identifier): boolean {
-  const declaration = id.parent;
-  if (!(ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration)) || declaration.name !== id)
+function isForOfVarHeadName(target: ts.Expression): boolean {
+  const declaration = target.parent;
+  if (!(ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration)) || declaration.name !== target)
     return false;
   return isForOfVarHeadList(bindingDeclarationList(declaration));
 }

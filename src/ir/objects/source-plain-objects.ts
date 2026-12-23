@@ -361,9 +361,9 @@ const isDescriptorRead = (name: string | undefined): boolean => name === DESCRIP
 /** (#8725) The Object.prototype methods that answer an accessor's getter or setter itself. */
 const LOOKUP_METHODS = ["__lookupGetter__", "__lookupSetter__"];
 
-/** Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8651) to walk them. */
+/** Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8651, #8370) to walk them. */
 const listsOwnProperties = (name: string | undefined): boolean =>
-  ownKeyListOf("Object", name) !== undefined || name === DESCRIPTORS_READ;
+  ownKeyListOf("Object", name) !== undefined || name === DESCRIPTORS_READ || name === "assign";
 
 /**
  * (#8157) Whether a node reads a property descriptor: a folded `Object.getOwnPropertyDescriptor(s)` call, or Reflect's
