@@ -7,15 +7,15 @@
 // it runs the iteration's steps (`dynamic-iteration.ts`), which close the iterator. (#8113) An assignment pattern
 // (§13.15.5) runs the same walk over its own shape (`destructuring-pattern-shape.ts`). from-ast owns the leaves'
 // references and stores and the lowering of an initializer or a computed key.
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { iterationArray, type IterationSteps } from "./iteration-array.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { ts } from "../../ts-api.js";
 import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
+import type { ScopeBinding } from "../from-ast.js";
 import { emitCopyDataProperties } from "../objects/copy-data-properties.js";
-import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { createLiteralObject } from "../objects/literal-descriptors.js";
 import {
   type AssignmentPattern,
@@ -30,14 +30,17 @@ import { dynamicIndexRead } from "./dynamic-member-keys.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
+import { declareDynamicSlot, type SlotContext } from "../functions/closure-captures.js";
 import { lowerDynamicDefault } from "../functions/parameter-entry-bindings.js";
-import { ARRAY_LITERAL_HELPER, EVALUATED_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
+import { EVALUATED_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIfNullish } from "../realm/throw-type-error.js";
 
 const F64 = irVal({ kind: "f64" });
 
-export interface DynamicPatternHost<Leaf> {
-  readonly builder: IrFunctionBuilder;
+export interface DynamicPatternHost<Leaf> extends SlotContext {
+  /** The names in scope, and the kind of the function whose body the pattern runs in ({@link boundPastIteration}). */
+  readonly scope: Map<string, ScopeBinding>;
+  readonly funcKind: "regular" | "generator" | "async";
   /** A default or a computed key, as a dynamic value. */
   lowerDynamic(expression: ts.Expression): IrValueId;
   /**
@@ -45,7 +48,6 @@ export interface DynamicPatternHost<Leaf> {
    * key; a binding's is empty); the answer stores the value there, as its declaration binds or as PutValue writes.
    */
   reference(leaf: Leaf): (value: IrValueId) => void;
-  readonly funcName: string;
   /** (#8109) An array pattern iterates by the protocol (`iteratesByProtocol`), else as a realm array. */
   readonly iteratesByProtocol: boolean;
 }
@@ -98,7 +100,9 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
     return;
   }
   if (walk.host.iteratesByProtocol) {
-    iterateDynamic(builder, source, (iteration) => lowerArrayElements(shape, iteration, walk));
+    boundPastIteration(walk.host, (bindsNames) =>
+      iterateDynamic(builder, source, (iteration) => bindsNames(() => lowerArrayElements(shape, iteration, walk))),
+    );
     return;
   }
   const array = builder.emitCall(irRuntimeFuncRef(IR_DYN_FOR_OF_ARRAY), [source], irDynamic())!;
@@ -115,21 +119,39 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
 }
 
 /**
- * How an array pattern steps its source's iterator (§8.6.3 IteratorBindingInitialization), at the position of the
- * value a step yields: a realm array's walk reads that index, an iteration by the protocol (`dynamic-iteration.ts`)
- * does not ask it.
+ * (#8671) Run `iterate`, whose `bindsNames` step binds names, so that in a generator body their values dominate what
+ * follows. They bind inside the iteration's `try`, whose `finally` joins the ways out of it, in the body's state graph
+ * also those that never bound them. A slot crosses that join, and after it the name is a local again, the slot's read.
+ * A name with a slot of its own (a reassigned `let`) needs none.
  */
-interface PatternSteps {
-  /** IteratorStep: whether a value comes; once none came, none comes again. */
-  readonly step: (at: () => IrValueId) => IrValueId;
-  /** IteratorValue of the step that came at the same position. */
-  readonly value: (at: () => IrValueId) => IrValueId;
+function boundPastIteration(
+  host: DynamicPatternHost<unknown>,
+  iterate: (bindsNames: (bind: () => void) => void) => void,
+): void {
+  if (host.funcKind !== "generator") {
+    iterate((bind) => bind());
+    return;
+  }
+  const { builder, scope } = host;
+  const crossing: { name: string; binding: Extract<ScopeBinding, { kind: "local" }>; slotIndex: number }[] = [];
+  iterate((bind) => {
+    const outer = new Map(scope);
+    bind();
+    for (const [name, binding] of scope) {
+      if (binding === outer.get(name) || binding.kind !== "local") continue;
+      const { slotIndex } = declareDynamicSlot(name, undefined, host);
+      builder.emitSlotWrite(slotIndex, binding.value);
+      crossing.push({ name, binding, slotIndex });
+    }
+  });
+  for (const { name, binding, slotIndex } of crossing)
+    scope.set(name, { ...binding, value: builder.emitSlotReadAs(slotIndex, binding.type) });
 }
 
 /** Store the elements of an array pattern from `steps`, in pattern order: an elision steps, a rest takes the rest. */
 function lowerArrayElements<Pattern, Leaf>(
   shape: Extract<PatternShape<Pattern, Leaf>, { kind: "array" }>,
-  steps: PatternSteps,
+  steps: IterationSteps,
   walk: PatternWalk<Pattern, Leaf>,
 ): void {
   const { builder } = walk.host;
@@ -178,42 +200,10 @@ function arrayIteratorStep(array: IrValueId, done: number, index: IrValueId, bui
  * A rest element (§8.6.2 BindingRestElement): a new realm array of the values the remaining steps yield, each one
  * created as an own data property (CreateDataPropertyOrThrow), so a setter on %Array.prototype% is not called.
  */
-function arrayRest(steps: PatternSteps, from: number, builder: IrFunctionBuilder): IrValueId {
-  const zero = builder.emitConst({ kind: "f64", value: 0 }, F64);
-  const rest = builder.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [zero], irDynamic())!;
-  const count = builder.declareSlot("__pattern_rest_count", { kind: "f64" });
-  builder.emitSlotWrite(count, zero);
-  const position = () =>
-    builder.emitBinary(
-      "f64.add",
-      builder.emitSlotRead(count),
-      builder.emitConst({ kind: "f64", value: from }, F64),
-      F64,
-    );
-  let condValue!: IrValueId;
-  const cond = builder.collectBodyInstrs(() => {
-    condValue = steps.step(position);
-  });
-  const body = builder.collectBodyInstrs(() => {
-    const key = builder.emitDynToString(builder.emitBox(builder.emitSlotRead(count), irDynamic(JS_TAG_IDS.NumberF64)));
-    // Keep the index string and its conversion in one generator helper. Only the
-    // external reference needs to survive the iterator value read.
-    const keyRef = builder.emitCoerceToExternref(key);
-    const value = steps.value(position);
-    emitDefineDataProperty(
-      builder,
-      builder.emitCoerceToExternref(rest),
-      keyRef,
-      builder.emitCoerceToExternref(value),
-      FULL_DATA_DESCRIPTOR,
-    );
-  });
-  const update = builder.collectBodyInstrs(() => {
-    const one = builder.emitConst({ kind: "f64", value: 1 }, F64);
-    builder.emitSlotWrite(count, builder.emitBinary("f64.add", builder.emitSlotRead(count), one, F64));
-  });
-  builder.emitForLoop({ cond, condValue, body, update, loopLabel: builder.freshLoopLabel() });
-  return rest;
+function arrayRest(steps: IterationSteps, from: number, builder: IrFunctionBuilder): IrValueId {
+  const rest = iterationArray(builder);
+  rest.consume(steps, from);
+  return rest.array;
 }
 
 /** A pattern's rest element, where it has one: its target stores what `read` collects. */

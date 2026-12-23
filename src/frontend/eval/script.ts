@@ -155,14 +155,30 @@ function parseDiagnostics(sourceFile: ts.SourceFile): readonly ts.Diagnostic[] {
  * the text's strictness. TypeScript reports some valid JavaScript as a parse error (sloppy `010` or `'\8'`, `this?.#f`,
  * `for ([a = 'x' in {}] of [])`), so a code joins only with a reason: 1109, Expression expected, no production
  * continues at the token; (#8141) 1138, Parameter declaration expected, no FormalParameter starts at the token; 1121, an
- * octal literal, a LegacyOctalIntegerLiteral in strict code (§12.9.3.1).
+ * octal literal, a LegacyOctalIntegerLiteral in strict code (§12.9.3.1). 1127 counts by its character (`isSyntaxError`).
  */
 const SYNTAX_ERROR_CODES = { sloppy: new Set([1109, 1138]), strict: new Set([1109, 1138, 1121]) };
+
+const INVALID_CHARACTER = 1127;
+
+/**
+ * (#8611) A character no token holds outside literals and comments: by the engine's own tables no identifier part, white
+ * space or line terminator, no joiner, and assigned, as a later Unicode version may make an unassigned one an identifier
+ * part. ASCII stays out: the parser also reports 1127 for a stray `#` and a `\` that starts no valid escape.
+ */
+const TOKENLESS_CHARACTER = /^[^\p{ASCII}\p{ID_Continue}\p{White_Space}\p{Cn}\p{Join_Control}\uFEFF]/u;
+
+/** Whether `diagnostic` is a SyntaxError of the JavaScript text for a caller of that strictness. */
+function isSyntaxError(sourceFile: ts.SourceFile, diagnostic: ts.Diagnostic, strict: boolean): boolean {
+  if (diagnostic.code !== INVALID_CHARACTER)
+    return SYNTAX_ERROR_CODES[strict ? "strict" : "sloppy"].has(diagnostic.code);
+  return TOKENLESS_CHARACTER.test(sourceFile.text.slice(diagnostic.start));
+}
 
 /**
  * (#8134) Whether PerformEval certainly throws a SyntaxError for the text: a proof, where `foldedEvalStaticSyntaxError`
  * is a refusal check that counts every parse diagnostic. The text's TypeScript parse must be its Script's
- * (`parsesAsScript`), and every diagnostic be on `SYNTAX_ERROR_CODES`. Without a diagnostic, the shared check's early
+ * (`parsesAsScript`), and every diagnostic be one (`isSyntaxError`). Without a diagnostic, the shared check's early
  * error decides.
  */
 export function evalTextCertainlyThrows(
@@ -170,7 +186,12 @@ export function evalTextCertainlyThrows(
   directEval: boolean,
   script: ParsedEvalScript,
 ): boolean {
-  return certainlyThrows(script.sourceFile, evalEarlyErrorGoal(call, directEval, script));
+  // (#8281) A return outside a function is invalid even in eval called from a function.
+  const file = script.sourceFile;
+  return (
+    certainlyThrows(file, evalEarlyErrorGoal(call, directEval, script)) ||
+    (parsesAsScript(file) && !hasParseDiagnostics(file) && hasScriptOnlyEarlyError(file))
+  );
 }
 
 /**
@@ -185,19 +206,20 @@ export function sloppyScriptCertainlyThrows(sourceFile: ts.SourceFile): boolean 
 function certainlyThrows(sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal): boolean {
   if (!parsesAsScript(sourceFile)) return false;
   const diagnostics = parseDiagnostics(sourceFile);
-  const sound = SYNTAX_ERROR_CODES[goal.strict ? "strict" : "sloppy"];
-  if (diagnostics.length > 0) return diagnostics.every((diagnostic) => sound.has(diagnostic.code));
+  if (diagnostics.length > 0)
+    return diagnostics.every((diagnostic) => isSyntaxError(sourceFile, diagnostic, goal.strict));
   return staticEarlyError(sourceFile, goal) !== undefined;
 }
 
 /**
  * Where TypeScript's parse of a Script text is known to differ from the spec's, it is not trusted: a text naming
- * `await` (TypeScript parses a top-level `await` as an AwaitExpression, where a Script reads an identifier), and an
+ * `await` (TypeScript parses a top-level `await` as an AwaitExpression, where a Script reads an identifier), one where
+ * `async` may be the left operand of `<` (#8611: TypeScript reads `async<a, b>(/x/)` as a generic arrow function), and an
  * identifier that is escaped or not plain ASCII (TypeScript's identifier tables and its rules for escaped keywords are
  * not the engine's).
  */
 function parsesAsScript(sourceFile: ts.SourceFile): boolean {
-  return !/\bawait\b/.test(sourceFile.text) && !hasEscapedOrNonAsciiIdentifier(sourceFile);
+  return !/\bawait\b|\basync\s*[</]/.test(sourceFile.text) && !hasEscapedOrNonAsciiIdentifier(sourceFile);
 }
 
 function hasEscapedOrNonAsciiIdentifier(node: ts.Node): boolean {

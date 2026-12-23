@@ -8,14 +8,8 @@
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { describe, it } from "vitest";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const CALLS = "\nvar k = function(){ return 1; }; k();";
@@ -174,14 +168,6 @@ var out = String(id({})) + (id({ valueOf: function () { return 3; } }) + 1) + St
 
 describe("#7574 — what the slice leaves out refuses or aborts", () => {
   it.each([
-    [
-      "a static written through a value, then called",
-      'var O = Object; O.defineProperty = function () { return 9; };\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
-    ],
-    [
-      "a static written through a parameter, then called",
-      'function w(x) { x.defineProperty = function () { return 9; }; }\nw(Object);\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
-    ],
     ["the root's __proto__ queried as own", 'var out = String(Object.prototype.hasOwnProperty("__proto__"));'],
     [
       "the root queried with a computed key",
@@ -207,19 +193,23 @@ var out = Object.prototype.toString.call(id({}));`,
       "a computed key the realm lacks, off an alias of Object",
       'var O = Object, k = "va" + "lues";\nvar out = typeof O[k];',
     ],
-  ])("aborts %s", async (_label, body) => aborts(body), SLOW);
-
-  it.each([
-    ["a static the identity row lacks, called", "var out = String(Object.values({ a: 1 }).length);"],
+    // (#8507) Both refused at compile time while the identity row lacked the statics.
+    ["a static the realm cannot call", "var out = String(Object.fromEntries([]));"],
     [
       "a static written on the global",
       "Object.values = function () { return 1; };\nvar out = String(Object.values({}));",
     ],
-  ])(
-    "refuses %s",
-    async (_label, body) => {
-      expect(await refusal(body + CALLS, runnerOptions())).not.toBe("");
-    },
-    SLOW,
-  );
+  ])("aborts %s", async (_label, body) => aborts(body), SLOW);
+
+  // These aborted while the realm's `Object` took no write: a write through another name replaces the static.
+  it.each([
+    [
+      "a static written through a value, then called",
+      'var O = Object; O.defineProperty = function () { return 9; };\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
+    ],
+    [
+      "a static written through a parameter, then called",
+      'function w(x) { x.defineProperty = function () { return 9; }; }\nw(Object);\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
+    ],
+  ])("answers %s", async (_label, body) => agrees(body), SLOW);
 });

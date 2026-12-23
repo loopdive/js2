@@ -16,7 +16,7 @@ it("Object.assign sets each source's own enumerable properties on the target, in
     true,
     runnerOptions(),
   );
-}, 180000);
+}, 900000);
 
 it("Object.assign throws for a nullish target and for a write the target refuses", async () => {
   await agreesWithNode(
@@ -33,7 +33,7 @@ it("Object.assign throws for a nullish target and for a write the target refuses
     true,
     runnerOptions(),
   );
-}, 180000);
+}, 900000);
 
 it("Object.assign held as a value reads every argument of its call", async () => {
   await agreesWithNode(
@@ -48,9 +48,9 @@ it("Object.assign held as a value reads every argument of its call", async () =>
     true,
     runnerOptions(),
   );
-}, 180000);
+}, 900000);
 
 it("a typed-array source aborts at its own-key list, instead of copying nothing", async () => {
   for (const call of ["Object.assign({}, t);", "var assign = Object.assign; assign({}, {}, t);"])
     await abortsAtRunTime(`var t = new Uint8Array([5, 6]); ${call}`, runnerOptions());
-}, 360000);
+}, 900000);

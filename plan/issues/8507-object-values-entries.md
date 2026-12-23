@@ -4,7 +4,7 @@ title: "Object.values and Object.entries on the Prepared path"
 status: done
 completed: 2026-12-22
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 priority: high
 feasibility: medium
 reasoning_effort: medium
@@ -69,9 +69,22 @@ Measured 2026-12-22 against the head of #8370's PR, b7aafbca57, which this branc
 ### Not covered
 
 - Every Proxy aborts, with or without traps ("call of a Proxy"), as in `Object.assign` (#8370).
-- A typed array aborts by name ("a list of the own keys of a TypedArray"), here and in `Object.keys`, a spread and
+- A typed array aborts, without a name since the merge with main (below), here and in `Object.keys`, a spread and
   `Object.assign`: the realm lists none of its keys (#8174).
 - `Array`, `Date`, `String`, `Number`, `Object.prototype` and `Function.prototype` as the argument abort, some without a
   name, although `Object.keys` answers right for them. The walk reads the full key list, which those objects hold in
   part; an enumerable list would need a contract of its own, and the prototypes stop once more in the guard of their own
   descriptors.
+
+### Merge with main, 2026-12-23
+
+- **Typed arrays:** main now stops a list of their own keys in the kernel (#8644), for every own-key contract these
+  statics use. The guard this branch had added in `ownKeyList` is gone, and that file is main's again. The abort has no
+  name of its own any more; `Object.getOwnPropertySymbols` of a typed array answers, which the guard would have stopped.
+- **Strings:** main's `Object.keys` reads a string through a String object (#8399). The walk of `Object.entries`,
+  `Object.values`, a spread, an object rest and `Object.assign` still reads the code units and needs none.
+- **Older tests corrected:** `issue-7574-object-value` and `issue-7350-slice1-expando-escape` expected `Object.values` to be
+  refused at compile time. `Object.values = f` on the global is now the run-time abort of every fixed static, and the
+  call of a static the realm lacks is asked of `Object.fromEntries`. Four more rows of the two files were outdated on
+  main: a static written through another name (`var O = Object; O.defineProperty = f`) answers as in node, a write of
+  `Math.abs` aborts, and a destructuring target refuses with the name of `Number.isNaN`.
