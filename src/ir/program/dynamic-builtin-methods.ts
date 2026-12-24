@@ -43,7 +43,8 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
-import { withProxies, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { withProxies } from "./proxy-dispatch.js";
 import { arrayToString } from "./dynamic-array-join.js";
 import { regexpToString } from "./regexp-to-string.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
@@ -384,10 +385,17 @@ export interface ConversionMethod {
 }
 
 /**
+ * Whether the realm holds its root with the conversion methods: the program names `Object`, or derives a class, whose
+ * `super(…)` tests its parent for `Object` (`builtinSuperTests`).
+ */
+export const holdsRealmRoot = (program: LegalizationProgram): boolean =>
+  holdsFamily(program, "object") || program.objects.derivedClasses === true;
+
+/**
  * The realm's conversion methods a method read under `name` may be, in the order a call tests them:
  * Error.prototype.toString where a value may be an error, a wrapper prototype's `valueOf` / `toString` where a value
  * may be a wrapper, (#7732, #7934, #8297) a family's prototype's where a value may be a BigInt, a Symbol or a Date,
- * (#7574) Object.prototype's where the program can obtain the root, (#8424) RegExp.prototype.toString where a value may
+ * (#7574) Object.prototype's where the root may hold them, (#8424) RegExp.prototype.toString where a value may
  * be a RegExp. The one list OrdinaryToPrimitive, P1's call, the object tag and (#7557) the built-in caller share.
  */
 export function conversionMethods(program: LegalizationProgram, name: string): ConversionMethod[] {
@@ -458,7 +466,7 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
           },
         ]
       : []),
-    ...(holdsFamily(program, "object")
+    ...(holdsRealmRoot(program)
       ? [
           {
             ids: [objectPrototypeMethodId(name)],

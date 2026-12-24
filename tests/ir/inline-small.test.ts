@@ -1077,8 +1077,8 @@ describe("#1167b — inlineSmall (unit)", () => {
     [2, true],
     [1, false],
   ] as const)(
-    "inlines a simple diamond with join arity %i only when it has supported initialized slots (%s)",
-    (arity, initialized) => {
+    "inlines a simple diamond with join arity %i, unless it joins two values (both arms write the slot: %s)",
+    (arity, bothWrite) => {
       const b = new IrFunctionBuilder(irIdentities.next("diamond"), [F64]);
       const condition = b.addParam("condition", BOOL);
       const leftValue = b.addParam("left", F64);
@@ -1098,7 +1098,7 @@ describe("#1167b — inlineSmall (unit)", () => {
       b.emitSlotWrite(slot, leftValue);
       b.terminate({ kind: "br", branch: { target: join, args: Array(arity).fill(leftValue) } });
       b.openReservedBlock(right, []);
-      if (initialized) b.emitSlotWrite(slot, rightValue);
+      if (bothWrite) b.emitSlotWrite(slot, rightValue);
       b.terminate({ kind: "br", branch: { target: join, args: Array(arity).fill(rightValue) } });
       b.openReservedBlock(join, Array(arity).fill(F64));
       const effect = b.emitSlotRead(slot);
@@ -1114,7 +1114,7 @@ describe("#1167b — inlineSmall (unit)", () => {
       expect(verifyIrFunction(callee)).toEqual([]);
       const inlined = inlineSmall({ functions: [callee, caller] }, undefined, { cfg: true }).functions[1]!;
       expect(verifyIrFunction(inlined)).toEqual([]);
-      if (arity === 2 || !initialized) {
+      if (arity === 2) {
         expect(inlined).toBe(caller);
         return;
       }
@@ -1122,7 +1122,7 @@ describe("#1167b — inlineSmall (unit)", () => {
       expect(branch).toMatchObject({
         kind: arity ? "if" : "if.stmt",
         then: [{ kind: "slot.write", value: args[1] }],
-        else: [{ kind: "slot.write", value: args[2] }],
+        else: bothWrite ? [{ kind: "slot.write", value: args[2] }] : [],
       });
       expect(load).toMatchObject({ kind: "slot.read" });
       expect(add).toMatchObject({ kind: "binary", lhs: load!.result, rhs: arity ? branch!.result : args[1] });

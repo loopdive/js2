@@ -31,7 +31,9 @@ function liftShared(host: LiftedFunctionHost, symbol: string): IrFuncRef | undef
     sharedBuiltinFunction(symbol) ??
     sharedConstruct(symbol) ??
     sharedPropertyError(symbol);
-  return shared && liftHelperFunction(host, shared.name, symbol, shared.parameters, undefined, shared.result);
+  if (shared === undefined) return undefined;
+  const { name, parameters, result, parameterTypes } = shared;
+  return liftHelperFunction(host, name, symbol, parameters, undefined, result, parameterTypes);
 }
 
 /**

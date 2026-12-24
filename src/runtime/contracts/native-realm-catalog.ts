@@ -798,12 +798,26 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
 }
 /** The Script realm's global object. Unmodelled own keys still use the identity-only guard. */
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
+// (#8213) These rows supply the function values. Calls through an alias retain the
+// named unavailable algorithm until the realm has that call implementation.
+// Each is held alone, so a program that reads none of them carries none.
+const globalFunctions = [
+  callable("%eval%", "eval", 1, "eval", ["PerformEval"]),
+  callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"]),
+  callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"]),
+  callable("%isNaN%", "isNaN", 1, "isNaN", ["ToNumber"]),
+  callable("%isFinite%", "isFinite", 1, "isFinite", ["ToNumber"]),
+].map((row) => ({ ...row, heldWith: row.id }));
+export const GLOBAL_FUNCTION_IDS: ReadonlyMap<string, string> = new Map(
+  globalFunctions.map((row) => [row.callable!.initialName, row.id]),
+);
 const globalValueProperties = [
   data("NaN", { kind: "number", value: NaN }, false, false),
   data("Infinity", { kind: "number", value: Infinity }, false, false),
   data("undefined", { kind: "undefined" }, false, false),
   reference("Function", "%Function%"),
   reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name)),
+  ...Array.from(GLOBAL_FUNCTION_IDS, ([name, id]) => reference(name, id)),
 ];
 const globalObjectRow: NativeRealmIntrinsic = {
   id: GLOBAL_OBJECT_ID,
@@ -2022,6 +2036,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...NATIVE_ERROR_CONSTRUCTORS.flatMap(errorRows),
     ...NATIVE_WRAPPER_CONSTRUCTORS.flatMap(wrapperRows),
     globalObjectRow,
+    ...globalFunctions,
     ...arrayRows(),
     ...dateRows(),
     ...[MATH, CONSOLE, JSON_OBJECT, REFLECT].flatMap(plainObjectRows),
@@ -2211,6 +2226,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   HAS_INSTANCE_ID,
   // (#8589) Appended alike: the object a read of `Symbol.unscopables` names.
   ARRAY_UNSCOPABLES_ID,
+  // (#8213) Appended, so no earlier selector moves.
+  ...GLOBAL_FUNCTION_IDS.values(),
   // (#8361) Appended, so no earlier selector moves.
   realmMethodId("Iterator", "concat"),
   ...lazyIteratorIds("helper"),

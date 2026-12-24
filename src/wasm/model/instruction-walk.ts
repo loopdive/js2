@@ -30,6 +30,8 @@ function walkInstructionArrays<I extends AnyInstr>(
   visitedArrays: WeakSet<readonly I[]> | undefined,
 ): void {
   const stack: { arr: readonly I[]; i: number }[] = [{ arr: instrs, i: 0 }];
+  const children: I[][] = [];
+  const collect = (child: I[]) => void children.push(child);
   visitedArrays?.add(instrs);
   while (stack.length > 0) {
     const top = stack[stack.length - 1]!;
@@ -39,10 +41,8 @@ function walkInstructionArrays<I extends AnyInstr>(
     }
     const instr = top.arr[top.i++]!;
     visitor(instr);
-    const children: I[][] = [];
-    walkChildren(instr, (c) => children.push(c));
-    for (let j = children.length - 1; j >= 0; j--) {
-      const child = children[j]!;
+    walkChildren(instr, collect);
+    for (let child = children.pop(); child; child = children.pop()) {
       if (visitedArrays?.has(child)) continue;
       visitedArrays?.add(child);
       stack.push({ arr: child, i: 0 });
@@ -76,16 +76,27 @@ export function walkInstructionDag<I extends AnyInstr>(
  * driving recursion (e.g. by calling walkChildren again inside fn).
  */
 export function walkChildren<I extends AnyInstr>(instr: I, fn: (children: I[]) => void): void {
-  const a = instr as any;
-  if (a.body && Array.isArray(a.body)) fn(a.body);
-  if (a.then && Array.isArray(a.then)) fn(a.then);
-  if (a.else && Array.isArray(a.else)) fn(a.else);
-  if (a.catches && Array.isArray(a.catches)) {
-    for (const c of a.catches) {
-      if (Array.isArray(c.body)) fn(c.body);
-    }
+  const op: AnyInstr = instr;
+  const child = fn as (children: AnyInstr[]) => void;
+  switch (op.op) {
+    case "block":
+    case "loop":
+    case "try_table":
+    case "sequence.scan":
+      child(op.body);
+      return;
+    case "if":
+      child(op.then);
+      if (op.else) child(op.else);
+      return;
+    case "try":
+      child(op.body);
+      for (const { body } of op.catches) child(body);
+      if (op.catchAll) child(op.catchAll);
+      return;
+    default:
+      op satisfies LeafInstr;
   }
-  if (a.catchAll && Array.isArray(a.catchAll)) fn(a.catchAll);
 }
 
 /** Whether a call gives up its caller's frame: nothing of the caller runs behind it. */
@@ -104,10 +115,12 @@ type NestingOp<I extends AnyInstr> = I extends AnyInstr
     ? never
     : I["op"]
   : never;
+/** A new kind with nested lists fails to type-check where a `switch` over the nesting kinds ends with this. */
+type LeafInstr = { op: Exclude<AnyInstr["op"], NestingOp<AnyInstr>> };
 
 /** Map the immediate instruction buffers without changing the producer. */
 export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instructions: I[]) => I[]): I {
-  const child = (body: AnyInstr[]) => rewrite(body as I[]);
+  const child = rewrite as unknown as (body: AnyInstr[]) => (Instr & NeutralInstr)[];
   const instr: AnyInstr = op;
   switch (instr.op) {
     case "block":
@@ -125,8 +138,7 @@ export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instruction
         ...(instr.catchAll && { catchAll: child(instr.catchAll) }),
       };
     default:
-      // A new kind with nested lists fails to type-check here; `walkChildren` must learn it too.
-      instr satisfies { op: Exclude<AnyInstr["op"], NestingOp<AnyInstr>> };
+      instr satisfies LeafInstr;
       return op;
   }
 }
