@@ -292,7 +292,6 @@ function receiverBindings(
       closuresBindReceivers ||=
         (ts.isFunctionExpression(node) || isClassMemberDeclaration(node)) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
-        !code.isolatedEvalOwners?.has(node) &&
         functionCodeStrict !== true &&
         readsAmbientThisGlobal(node) &&
         ownThisEscapes(node, GLOBAL_ALIASES, receiverFreeEval, code.evalCalls);

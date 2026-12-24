@@ -59,6 +59,20 @@ describe("global EvalDeclarationInstantiation", () => {
       "eval('var f=7');var d=Object.getOwnPropertyDescriptor(this,'f'); if(!d.configurable || !d.enumerable || !d.writable || d.value!==7)throw 1;",
     ],
     [
+      "keeps an accessor on the global object",
+      "Object.defineProperty(this,'f',{get:function(){return 2;}});eval('var f');if(f!==2)throw 1;",
+    ],
+    [
+      "rejects a pre-existing nonconfigurable function target",
+      "Object.defineProperty(this,'f',{value:42});try{eval('function f(){}');throw 1}" +
+        "catch(e){if(!(e instanceof TypeError)||f!==42)throw 2;}",
+    ],
+    [
+      "replaces a configurable accessor as a function declaration target",
+      "Object.defineProperty(this,'f',{set:function(){throw 1;},configurable:true});" +
+        "eval('function f(){}');if(typeof f!=='function')throw 2;",
+    ],
+    [
       "keeps strict eval declarations private",
       "eval('\"use strict\";{function f(){}}');if(typeof f!=='undefined')throw 1;",
     ],
@@ -92,36 +106,14 @@ describe("global EvalDeclarationInstantiation", () => {
       "global eval is not pristine",
     ],
     [
-      "a nonextensible global",
-      "Object.preventExtensions(this);try{eval('var f');throw 1}catch(e){if(!(e instanceof TypeError))throw 2;}",
-      "unmodelled binding",
-    ],
-    [
       "a replaced global eval",
       "var m=0;Object.defineProperty(this,'eval',{value:function(){m=1;}});eval('var f');if(m!==1)throw 1;",
       "global eval is not pristine",
     ],
     [
-      "an accessor on the global object",
-      "Object.defineProperty(this,'f',{get:function(){return 2;}});eval('var f');if(f!==2)throw 1;",
-      "unmodelled binding",
-    ],
-    [
       "a mutation of the function used to inspect the global object",
       "Object.getOwnPropertyDescriptor=function(o,k){o.f=19;};eval('var f=7');Object.getOwnPropertyDescriptor(this,'f');if(f!==19)throw 1;",
       "global eval is not pristine",
-    ],
-    [
-      "a pre-existing nonconfigurable function target",
-      "Object.defineProperty(this,'f',{value:42});try{eval('function f(){}');throw 1}" +
-        "catch(e){if(!(e instanceof TypeError)||f!==42)throw 2;}",
-      "unmodelled binding",
-    ],
-    [
-      "a configurable accessor as a function declaration target",
-      "Object.defineProperty(this,'f',{set:function(){throw 1;},configurable:true});" +
-        "eval('function f(){}');if(typeof f!=='function')throw 2;",
-      "unmodelled binding",
     ],
     [
       "an inherited property",

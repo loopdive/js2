@@ -1,0 +1,127 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** The call of the realm's `eval` with one constant text, which every use of a literal eval starts from. */
+import { exactGlobalEvalCall } from "../../eval-call-shape.js";
+import {
+  evalTextCertainlyThrows,
+  foldedEvalStaticSyntaxError,
+  hasHtmlLikeComment,
+  parseEvalSource,
+  type ParsedEvalScript,
+} from "../../frontend/eval/script.js";
+import { isCommaExpression } from "../../shared/binding-writes.js";
+import { foldedEvalDeclarationNames, type FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
+import { isStrictContext } from "../../shared/is-strict-function.js";
+import { constantStringValue } from "../../shared/literal-string-value.js";
+import { ts } from "../../ts-api.js";
+import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import { collidesWithCallerLexical } from "./caller-lexical-collision.js";
+
+/** The site calls (or constructs) the global `name`, unshadowed: no scope of its source and no `with` binds it. */
+export function calleeIsUnshadowedGlobal(
+  site: ts.CallExpression | ts.NewExpression,
+  name: string,
+  callee = site.expression,
+): boolean {
+  return (
+    !(ts.isCallExpression(site) && site.questionDotToken) &&
+    ts.isIdentifier(callee) &&
+    callee.text === name &&
+    !resolvesToSourceBinding(callee) &&
+    ts.findAncestor(site, ts.isWithStatement) === undefined
+  );
+}
+
+/** A literal eval site of the realm's `eval`: its one constant text parsed as PerformEval parses it at the site. */
+export interface LiteralEvalSite {
+  readonly direct: boolean;
+  /** The reference to `eval`, inside the comma of an indirect call. */
+  readonly callee: ts.Identifier;
+  readonly source: ts.Expression;
+  readonly text: string;
+  readonly script: ParsedEvalScript;
+  readonly names: FoldedEvalDeclarationNames;
+  /** The refusal check (`foldedEvalStaticSyntaxError`): every parse diagnostic and every early error it finds counts. */
+  readonly mayThrow: boolean;
+  /** An otherwise valid text has an error that the scopes around the call give it: the site throws. */
+  readonly callerRejects: boolean;
+}
+
+/**
+ * The call as a literal eval site: it calls the unshadowed global `eval` with one constant text that holds no
+ * HTML-like comment (its TypeScript parse is not the Script the spec parses). A direct eval inherits its caller's
+ * strictness, an indirect one never does (§19.2.1.1 PerformEval step 2). Every eval site kind starts from it. `named`
+ * answers the string a name holds, as in `constantStringValue`.
+ */
+export function literalEvalSite(
+  call: ts.CallExpression,
+  named?: (name: ts.Identifier) => string | undefined,
+): LiteralEvalSite | undefined {
+  const shape = exactGlobalEvalCall(call);
+  if (!shape || !calleeIsUnshadowedGlobal(call, "eval", shape.evalIdentifier)) return undefined;
+  const text = constantStringValue(shape.source, named);
+  if (text === undefined || hasHtmlLikeComment(text)) return undefined;
+  const inheritedStrict = shape.direct && isStrictContext(call);
+  const script = parseEvalSource(text, inheritedStrict, inheritedStrict);
+  const names = foldedEvalDeclarationNames(script.sourceFile);
+  const ownError = foldedEvalStaticSyntaxError(call, shape.direct, script, names, undefined) !== undefined;
+  const callerRejects =
+    !ownError && !script.evalIsStrict && collidesWithCallerLexical(call, shape.direct, names.varNames);
+  return {
+    direct: shape.direct,
+    callee: shape.evalIdentifier,
+    source: shape.source,
+    text,
+    script,
+    names,
+    mayThrow: ownError || callerRejects,
+    callerRejects,
+  };
+}
+
+/**
+ * Whether the call is a literal eval site whose text PerformEval certainly rejects before running anything of it
+ * (`evalTextCertainlyThrows`, a proof; the sibling kinds refuse on the looser `mayThrow`, which it implies).
+ */
+export function rejectsLiteralEvalText(call: ts.CallExpression): boolean {
+  const site = literalEvalSite(call);
+  return !!site && rejectsEvalSite(call, site);
+}
+
+export function rejectsEvalSite(call: ts.CallExpression, site: LiteralEvalSite): boolean {
+  // TypeScript recovers an empty or trailing var declarator without parse diagnostics.
+  // This is a Script syntax error even when declaration instantiation would fail.
+  return (
+    site.callerRejects ||
+    evalTextCertainlyThrows(call, site.direct, site.script) ||
+    site.script.sourceFile.statements.some(
+      (statement) =>
+        ts.isVariableStatement(statement) &&
+        (statement.declarationList.declarations.length === 0 ||
+          !!statement.declarationList.declarations.hasTrailingComma),
+    )
+  );
+}
+
+/**
+ * The expression's value is discarded: through parentheses, it is the expression of an expression statement, the
+ * operand of `void`, the left operand of a comma, or the right operand of a comma or an arm of a conditional whose own
+ * value is discarded. from-ast lowers each of these in statement position (`lowerDiscardedExpression`), which a called
+ * eval source needs, for its call returns nothing. A for head's expressions are values, and so is each clause of
+ * an incrementor's comma list (`lowerForUpdateExpr` splits it before `lowerDiscardedExpression` could see the comma).
+ */
+export function discardsValue(expression: ts.Expression): boolean {
+  let node = expression;
+  while (ts.isParenthesizedExpression(node.parent)) node = node.parent;
+  const parent = node.parent;
+  if (ts.isExpressionStatement(parent) || ts.isVoidExpression(parent)) return true;
+  if (ts.isBinaryExpression(parent) && isCommaExpression(parent))
+    return !incrementorClause(parent) && (parent.left === node || discardsValue(parent));
+  return ts.isConditionalExpression(parent) && parent.condition !== node && discardsValue(parent);
+}
+
+/** The comma is the for incrementor or, through unparenthesized commas, one of its clauses. */
+function incrementorClause(comma: ts.BinaryExpression): boolean {
+  let node: ts.Expression = comma;
+  while (ts.isBinaryExpression(node.parent) && isCommaExpression(node.parent)) node = node.parent;
+  return ts.isForStatement(node.parent) && node.parent.incrementor === node;
+}

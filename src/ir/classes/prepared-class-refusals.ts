@@ -22,6 +22,7 @@ import { partOf } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
+import { rejectsLiteralEvalText } from "../eval/literal-eval-site.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
@@ -35,7 +36,6 @@ import {
   isErasedField,
   isStaticElement,
 } from "../../shared/class-syntax.js";
-import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
 import { refersToPrivateName } from "../../shared/private-names.js";
 import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";

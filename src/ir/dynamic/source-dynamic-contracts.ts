@@ -728,8 +728,6 @@ export function programDynamicContracts(
     runsTopLevelCode: (file) => identity.moduleInitUnitIdBySourceFile.has(file),
     imports,
   });
-  const receiverFree = (code: ts.Node): boolean =>
-    literalCode.isolatedEvalOwners?.has(code) === true || undefinedReceiver(code);
   const blockFunctions = functionObjects ? scriptBlockFunctions(ownStartup) : [];
   const sourceGoal = planSourceGoal(input.entrySource ?? ownStartup[0], input.entrySourceGoal, ownStartup);
   // Every verified global eval text executes against the entry's global object. Only the
@@ -740,7 +738,7 @@ export function programDynamicContracts(
   const entry = ownStartup[0];
   const isScript = entry !== undefined && sourceGoal(entry) === "script";
   const onlyEntryAnd = (sources: ReadonlySet<ts.SourceFile>): boolean =>
-    !literalCode.isolatedEvalOwners?.size && beside.every((source) => source === entry || sources.has(source));
+    beside.every((source) => source === entry || sources.has(source));
   const scriptReceiverWrites = isScript && !globalEvalSources.size && onlyEntryAnd(literalFunctions);
   const ownsGlobalObject =
     nativeDynamicLane(policy) && ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites);
@@ -797,7 +795,7 @@ export function programDynamicContracts(
       declarationValues.some((declaration) => !ts.isExportAssignment(declaration)) ||
       blockFunctions.length > 0 ||
       (functionObjects && makesLiteralCodeFunctions(literalCode)),
-    receiverFree,
+    receiverFree: undefinedReceiver,
     topLevelThis,
     resolvesScriptVar: propertyVars?.resolves,
     lane: {
@@ -820,7 +818,11 @@ export function programDynamicContracts(
       ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
       : undefined;
   const literalCallees = literalDynamicCodeCallees(literalCode);
-  const codeStrictness = boundCodeStrictness(input.codeStrictness, functionObjects && objects.functions, receiverFree);
+  const codeStrictness = boundCodeStrictness(
+    input.codeStrictness,
+    functionObjects && objects.functions,
+    undefinedReceiver,
+  );
   const provenance = provenanceOf(objects.realmFamilies.has("bigint"));
   // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive, (#8424) so may the source and flags RegExp.toString reads, and (#8363) JSON.stringify's
@@ -891,12 +893,7 @@ export function programDynamicContracts(
               return false;
             return declaredOnlyByThisWrites(checker, id.text, outer);
           },
-          unboundGlobalName: unboundProgramGlobal(
-            checker,
-            sourceFiles,
-            literalCallees,
-            literalCode.lexicalBlockEvalSources,
-          ),
+          unboundGlobalName: unboundProgramGlobal(checker, sourceFiles, literalCallees),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
             !propertyVars?.owns(declaration) &&

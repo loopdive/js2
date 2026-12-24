@@ -14484,6 +14484,62 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/eval/caller-lexical-collision.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8958",
+      "nextBoundary": "Move the syntactic collision check to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/eval-completion.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8958",
+      "nextBoundary": "Move the completion rewrite of an eval text to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/eval-declaration-edits.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8958",
+      "nextBoundary": "Move the declaration rewrite of an eval text to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/eval-name-places.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8958",
+      "nextBoundary": "Move the placement of an eval text's names to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/inline-eval-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8958",
+      "nextBoundary": "Move the rewrite of literal evals to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/literal-eval-site.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8958",
+      "nextBoundary": "Move the literal eval site predicate to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/shared/written-over-source.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8958",
+      "nextBoundary": "Move the record of rewritten sources to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/block-publication.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14508,20 +14564,12 @@
       "nextBoundary": "Move TypeScript eval declaration and conflict proofs to the frontend with prepared Script admission."
     },
     {
-      "path": "src/ir/eval/lexical-block-eval.ts",
+      "path": "src/ir/eval/global-block-bindings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "7363",
       "nextBoundary": "Move eval declaration and global-receiver proofs into the frontend with prepared Script admission."
-    },
-    {
-      "path": "src/ir/eval/isolated-activation-eval.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "7363",
-      "nextBoundary": "Move the private caller and binding proofs to the frontend when the Prepared source inventory is separated from IR core."
     },
     {
       "path": "src/ir/eval/local-eval-var.ts",
@@ -20773,6 +20821,14 @@
       "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: replaces an importable module that cannot be linked before the program is compiled (#8894)."
     },
     {
+      "path": "src/test262/prepared-inlined-evals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8958",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: a source-text pre-pass that writes literal eval texts into their callers."
+    },
+    {
       "path": "src/test262/prepared-dead-bindings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22065,6 +22121,11 @@
     },
     {
       "path": "src/ir/program/retarget-calls.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-shared-collection-fill.ts",
       "state": "clean",
       "layer": "ir-program"
     },

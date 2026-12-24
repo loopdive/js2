@@ -256,7 +256,7 @@ it.each([
     "class B { m() {} }\nclass C extends B { x = super.m(); }\nnew C();",
     "has a `super` reference in a field initializer",
   ],
-  ["a direct eval in an initializer", "class C { x = eval('1'); }\nnew C();", "eval"],
+  ["a direct eval in an initializer", "class C { x = eval(String(Math.random())); }\nnew C();", "eval"],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),

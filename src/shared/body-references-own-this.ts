@@ -128,10 +128,10 @@ export function bodyReferencesOwnThis(node: ts.Node): boolean {
 
 /**
  * (#7363 A4) The declaration's own `this`, in a parameter initializer or the body, or (#7713) a script's own, can leave
- * it as a value. A use stays inside only as the left operand of `instanceof`, or as the object of a static property
- * access whose name is not in `globalAliases` (`this.globalThis` is the object again) that is read or written, never
- * invoked: not the callee of a call, `new` or tagged template (`this.valueOf()` returns the receiver; `this.m()` hands
- * it to `m`), nor the object of a `.call` / `.apply`. A direct `eval` escapes: its text may do anything with `this`,
+ * it as a value. A use stays inside only as the left operand of `instanceof`, the right one of `in`,
+ * or as the object of a static property access whose name is not in `globalAliases` (`this.globalThis` is the object
+ * again) that is read or written, never invoked: not the callee of a call, `new` or tagged template (`this.valueOf()`
+ * returns the receiver; `this.m()` hands it to `m`), nor the object of a `.call` / `.apply`. A direct `eval` escapes: its text may do anything with `this`,
  * unless its text never runs (#8134) or its verified source cannot read the caller receiver (#8239).
  */
 export function ownThisEscapes(
@@ -165,16 +165,15 @@ export function scriptThisEscapes(source: ts.SourceFile, globalAliases: Readonly
 }
 
 export function receiverValueEscapes(use: ts.Expression, globalAliases: ReadonlySet<string>): boolean {
-  return !(isInstanceOfOperand(use) || isStaticMemberObject(use, globalAliases));
+  return !(isTestedObject(use) || isStaticMemberObject(use, globalAliases));
 }
 
-function isInstanceOfOperand(use: ts.Expression): boolean {
-  const parent = use.parent;
-  return (
-    ts.isBinaryExpression(parent) &&
-    parent.left === use &&
-    parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword
-  );
+/** The object `instanceof` or `in` tests, which neither hands on. */
+function isTestedObject(use: ts.Expression): boolean {
+  const { parent } = use;
+  if (!ts.isBinaryExpression(parent)) return false;
+  const operator = parent.operatorToken.kind;
+  return parent.left === use ? operator === ts.SyntaxKind.InstanceOfKeyword : operator === ts.SyntaxKind.InKeyword;
 }
 
 function isStaticMemberObject(use: ts.Expression, globalAliases: ReadonlySet<string>): boolean {
