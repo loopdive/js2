@@ -21,6 +21,7 @@ import {
   sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
   sourceMayWriteUnspelledMember,
+  sourceNamesGlobalObject,
   sourceRunsUnseenCode,
 } from "../../shared/intrinsic-prototype-writes.js";
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
@@ -195,7 +196,9 @@ export function mayReadByKey(sourceFile: ts.SourceFile, names: ReadonlySet<strin
  * object when it runs (§9.1.1.2.1 HasBinding is HasProperty); (#7586) `"object-prototype"` for a key the global object
  * inherits from `Object.prototype` ({@link inheritedGlobalKey}) under the proof of `"absent"`: no code can shadow or
  * replace it, so the read is that built-in property's value; (#9090) `"object-prototype-property"` for such a key where
- * code may write it on `Object.prototype` but cannot reach the global object to shadow it, so the read asks the former.
+ * code may write it on `Object.prototype` but names the global object nowhere, so nothing shadows the key there and the
+ * read asks `Object.prototype` when it runs. "Nowhere" is where a read of the name could see it: a module's own names
+ * bind in that module.
  */
 export type UnboundGlobalName = "absent" | "global-object" | "object-prototype" | "object-prototype-property";
 
@@ -330,16 +333,20 @@ function builtinGlobalFacts(
           (!hasBinding(identifier) || libOnly(identifier)) &&
           sourceFiles.includes(file);
         if (!unbound) return undefined;
-        const outOfReach = !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject));
         const unwritten =
-          !live.has(name) && writtenKeys?.has("__proto__") === false && outOfReach && !mayWriteKey(name, closedSites);
-        // A compound or update write of a resolvable inherited name creates its own global property, so the
-        // inherited answer also needs the name unbound and unassigned everywhere, as `pristine` does.
+          !live.has(name) &&
+          writtenKeys?.has("__proto__") === false &&
+          !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
+          !mayWriteKey(name, closedSites);
         if (inherited) {
+          // A compound or update write of a resolvable inherited name creates its own global property, so either
+          // inherited answer also needs the name unbound and unassigned everywhere, as `pristine` does.
           if (rebound.has(name)) return undefined;
           if (unwritten) return "object-prototype";
-          const unseenCode = () => sourceFiles.some((source) => sourceRunsUnseenCode(source, closedSites));
-          return outOfReach && !rebound.has("__proto__") && !unseenCode() ? "object-prototype-property" : undefined;
+          const mayShadow = sourceFiles.some(
+            (source) => sourceNamesGlobalObject(source) || sourceRunsUnseenCode(source, closedSites),
+          );
+          return mayShadow ? undefined : "object-prototype-property";
         }
         if (unwritten && !created.includes(name)) return "absent";
         return enclosingScopeMayBindUnseen(identifier, closedSites) ? undefined : "global-object";

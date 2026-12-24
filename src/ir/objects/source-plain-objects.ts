@@ -450,6 +450,8 @@ function takesConversion(node: ts.Node): boolean {
 const namesGlobalConversion = (node: ts.Node): boolean =>
   ts.isIdentifier(node) &&
   objectPrototypeConversion(node.text) !== undefined &&
+  !ts.isImportSpecifier(node.parent) &&
+  !ts.isExportSpecifier(node.parent) &&
   !isNonReferenceName(node) &&
   !resolvesToSourceBinding(node);
 

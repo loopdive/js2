@@ -72,6 +72,8 @@ interface PrototypeUse {
   reflective: boolean;
   /** The global object (`this`, `globalThis`, `self`, `window`, `global`) has a use other than an inert one. */
   globalObjectEscapes: boolean;
+  /** The same names have a use other than as the operand of `typeof`. */
+  namesGlobalObject: boolean;
   /**
    * Each read of `eval` or `Function` other than as an operand or for its `prototype`: code the walk cannot see may
    * run.
@@ -169,6 +171,14 @@ export function sourceConstructorMembers(
 /** Whether the global object escapes, so a global property may be written under a computed name. */
 export function sourceMayWriteGlobalObject(sourceFile: ts.SourceFile): boolean {
   return prototypeUse(sourceFile).globalObjectEscapes;
+}
+
+/**
+ * (#9090) Whether the source has the global object at hand at all. {@link sourceMayWriteGlobalObject} asks for writes
+ * under a name the source does not spell and lets `globalThis["k"] = v` or `this.valueOf()` pass; this does not.
+ */
+export function sourceNamesGlobalObject(sourceFile: ts.SourceFile): boolean {
+  return prototypeUse(sourceFile).namesGlobalObject;
 }
 
 /** Whether the source may run code it does not spell: `eval` (direct or indirect) or `Function`, by any name route. */
@@ -326,6 +336,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       writtenMemberNames: new Set(),
       reflective: false,
       globalObjectEscapes: false,
+      namesGlobalObject: false,
       dynamicCodeReferences: [],
       computedGlobalReads: [],
       unspelledWrite: false,
@@ -359,7 +370,6 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
           found.constructorMembers.set(intrinsic, members);
           constructorUse(reference).forEach((member) => members.add(member));
         }
-        if (GLOBAL_OBJECT_NAMES.has(name) && !isInertIntrinsicUse(reference)) found.globalObjectEscapes = true;
         if (isComputedGlobalRead(reference)) {
           found.computedGlobalReads.push(reference);
           for (const intrinsic of PATCHABLE as ReadonlySet<PatchableIntrinsic>) {
@@ -370,8 +380,11 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         if (DYNAMIC_CODE_NAMES.has(name) && !isPrototypeReadOrOperand(reference))
           found.dynamicCodeReferences.push(reference);
       }
-      if (node.kind === ts.SyntaxKind.ThisKeyword && !isInertIntrinsicUse(node as ts.Expression))
-        found.globalObjectEscapes = true;
+      if (node.kind === ts.SyntaxKind.ThisKeyword || (name !== undefined && GLOBAL_OBJECT_NAMES.has(name))) {
+        const reference = node as ts.Expression;
+        found.globalObjectEscapes ||= !isInertIntrinsicUse(reference);
+        found.namesGlobalObject ||= !ts.isTypeOfExpression(outermost(reference).parent);
+      }
       const written = writtenName(node);
       if (written !== undefined) {
         found.writtenNames.add(written);

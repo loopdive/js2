@@ -176,25 +176,29 @@ export function realmIntrinsicRead(
   const id = resolver.heldRealmObject?.(expr.text) ?? realmConstructorId(expr.text)?.id;
   if (id !== undefined) return resolver.isPristineBuiltinGlobal?.(expr) === true ? id : undefined;
   const method = nativeObjectPrototypeMethod(expr.text);
-  return method !== undefined && resolver.unboundGlobalName?.(expr) === "object-prototype"
+  return method !== undefined && inheritedGlobalRead(expr, resolver) === "intrinsic"
     ? objectPrototypeMethodId(method)
     : undefined;
 }
 
 /**
- * (#9090) Whether `expr`, a name nothing binds, reads a method of `Object.prototype` off that object: a conversion, which
- * the realm holds with the Object family only, or a native method the program may replace.
+ * (#7586, #9090) How `expr`, a name nothing binds, reads a method of `Object.prototype`: the built-in `"intrinsic"`, or
+ * the `"property"` of that object where the program may replace the method or only the Object family holds it.
  */
-export function readsInheritedGlobal(
+function inheritedGlobalRead(
   expr: ts.Identifier,
-  resolver: Pick<IrFromAstResolver, "createsFunctionObjects" | "unboundGlobalName"> | undefined,
-): boolean {
-  if (resolver?.createsFunctionObjects?.() !== true) return false;
-  const conversion = objectPrototypeConversion(expr.text) !== undefined;
-  if (!conversion && nativeObjectPrototypeMethod(expr.text) === undefined) return false;
+  resolver: Pick<IrFromAstResolver, "unboundGlobalName">,
+): "intrinsic" | "property" | undefined {
+  const native = nativeObjectPrototypeMethod(expr.text) !== undefined;
+  if (!native && objectPrototypeConversion(expr.text) === undefined) return undefined;
   const unbound = resolver.unboundGlobalName?.(expr);
-  return unbound === "object-prototype-property" || (conversion && unbound === "object-prototype");
+  if (unbound === "object-prototype" && native) return "intrinsic";
+  return unbound === "object-prototype" || unbound === "object-prototype-property" ? "property" : undefined;
 }
+
+/** (#9090) Whether `expr` reads a method the global object inherits off `Object.prototype` when it runs. */
+export const readsInheritedGlobal = (expr: ts.Identifier, resolver: IrFromAstResolver | undefined): boolean =>
+  resolver?.createsFunctionObjects?.() === true && inheritedGlobalRead(expr, resolver) === "property";
 
 // Keep direct calls on their dedicated lowering path, especially direct eval.
 export function readsGlobalFunction(expr: ts.Identifier, resolver: IrFromAstResolver | undefined): boolean {
