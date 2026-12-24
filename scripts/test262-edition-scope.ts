@@ -55,7 +55,7 @@ import {
   propertyHelperReader,
   renderNonPassReasons,
 } from "./lib/test262-nonpass-reasons.ts";
-import { REGRESSION_ANNOTATION_TITLE } from "./lib/regression-annotation.mjs";
+import { REGRESSION_ANNOTATION_TITLE, errorAnnotation } from "./lib/regression-annotation.mjs";
 import {
   type Outcome,
   type WatchEntry,
@@ -822,8 +822,7 @@ export function regressionAnnotation(r: Report): string {
       ? [`... and ${regressions.length - ANNOTATION_LIST_LIMIT} more (see the job summary)`]
       : []),
   ];
-  const data = lines.join("\n").replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
-  return `::error title=${REGRESSION_ANNOTATION_TITLE}::${data}`;
+  return errorAnnotation(REGRESSION_ANNOTATION_TITLE, lines.join("\n"));
 }
 
 /**

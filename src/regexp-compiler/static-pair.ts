@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * What a static RegExp pair (a literal, or `new RegExp` over string literals)
- * builds to (#7369 R1a). Legacy codegen, the IR selector and the IR resolvers
- * all ask here, so a lane can never admit a pair whose build another lane would
- * refuse.
+ * builds to (#7369 R1a). A lane's selector, resolvers and code generation ask
+ * for one build, so none admits a pair another refuses: the Prepared path for
+ * the engine's, the direct backend and the IR units compiled into it for the
+ * numbered one (#8847), which refuses a repeated group name.
  */
 import { type CompiledRegex, parseFlags, RegexUnsupportedError } from "./bytecode.js";
 import {
@@ -66,11 +67,27 @@ export function compileStaticRegExpPair(pattern: string, flags: string): StaticR
 }
 
 /**
- * {@link compileStaticRegExpPair} without the u/v host verdict: for a pair the
+ * (#8847) A build for the direct backend, whose match results read a name by its group number: a repeated name's alias
+ * has none.
+ */
+function numbered(build: StaticRegExpPairBuild): StaticRegExpPairBuild {
+  if (!("program" in build)) return build;
+  const { groupNames, nGroups } = build.program;
+  const aliased = [...groupNames.values()].some((group) => group >= nGroups);
+  return aliased ? { refusal: "duplicate capture group name" } : build;
+}
+
+/** (#8847) {@link compileStaticRegExpPair} for the direct backend. */
+export function compileNumberedRegExpPair(pattern: string, flags: string): StaticRegExpPairBuild {
+  return numbered(compileStaticRegExpPair(pattern, flags));
+}
+
+/**
+ * {@link compileNumberedRegExpPair} without the u/v host verdict: for a pair the
  * host already accepted, or a caller that reads only the program's groups.
  */
-export function compileStaticRegExpPairNoHostCheck(pattern: string, flags: string): StaticRegExpPairBuild {
-  return withEngineFlags(flags, (flagBits) => ({ program: compilePattern(pattern, flagBits) }));
+export function compileNumberedRegExpPairNoHostCheck(pattern: string, flags: string): StaticRegExpPairBuild {
+  return numbered(withEngineFlags(flags, (flagBits) => ({ program: compilePattern(pattern, flagBits) })));
 }
 
 /** Parses `flags`, refuses those the engine lacks, and turns the engine's refusal errors into a refusal. */
@@ -90,15 +107,20 @@ export function staticRegExpPairEngineCompiles(pattern: string, flags: string): 
   return builds(compileStaticRegExpPair, pattern, flags);
 }
 
+/** {@link staticRegExpPairEngineCompiles} for the direct backend's {@link compileNumberedRegExpPair}. */
+export function numberedRegExpPairEngineCompiles(pattern: string, flags: string): boolean {
+  return builds(compileNumberedRegExpPair, pattern, flags);
+}
+
 /**
- * (#7106 lever R) Whether a static construction builds without a diagnostic:
- * the engine compiles the pair, or the pair is invalid and throws SyntaxError
- * when it evaluates.
+ * (#7106 lever R) Whether the direct backend builds a static construction
+ * without a diagnostic: its engine compiles the pair, or the pair is invalid
+ * and throws SyntaxError when it evaluates.
  */
-export function staticRegExpPairCompiles(pattern: string, flags: string): boolean {
+export function numberedRegExpPairCompiles(pattern: string, flags: string): boolean {
   if (staticRegExpPairSyntaxError(pattern, flags) !== null) return true;
   // The host accepted the pair, so the engine's u/v host verdict would only ask it again.
-  return builds(compileStaticRegExpPairNoHostCheck, pattern, flags);
+  return builds(compileNumberedRegExpPairNoHostCheck, pattern, flags);
 }
 
 /** Whether `build` yields a program; any error, the engine's or a foreign one, counts as no. */
