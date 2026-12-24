@@ -37,7 +37,7 @@ import { isPassedAsNumber } from "../../shared/passed-as-number.js";
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
-import { irIntrinsicFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -68,9 +68,11 @@ import {
   scriptVarOfRealmGlobal,
   unchangedGlobalMember,
 } from "../realm/builtin-global-binding.js";
+import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
 import { iteratesByProtocol, type LegalizationProgram } from "../program/dynamic-value-kinds.js";
 import type { IrFunctionIdentity, IrSourceId } from "../../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "../program/formatter-support.js";
+import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { ValType } from "../../wasm/model/instructions.js";
@@ -162,6 +164,12 @@ const FOR_IN_PLAN = Object.freeze({
   len: irIntrinsicFuncRef("js.object.key-list-length"),
   get: irIntrinsicFuncRef("js.object.key-list-get"),
   has: irIntrinsicFuncRef("js.object.has"),
+});
+/** (#9116) {@link FOR_IN_PLAN} where a proxy may be on the receiver's prototype chain. */
+const PROXY_FOR_IN_PLAN = Object.freeze({
+  ...FOR_IN_PLAN,
+  keys: irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("for-in-keys")),
+  has: irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("for-in-visits")),
 });
 
 /** Canonical any identity excludes TypeScript's separate error-any recovery type. */
@@ -523,7 +531,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     /** (#7471) A function-local object reaches a delete as the raw externref, which is the carrier's value. */
     readonly dynamicDeleteBoxesExternref?: () => boolean;
     /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`FOR_IN_PLAN`). */
-    readonly dynamicForInPlan?: () => typeof FOR_IN_PLAN;
+    readonly dynamicForInPlan?: () => typeof FOR_IN_PLAN | typeof PROXY_FOR_IN_PLAN;
     /** (#7609) The source's top-level `this` binding. */
     readonly topLevelThis?: TopLevelThisPlan;
   };
@@ -815,7 +823,11 @@ export function programDynamicContracts(
       nativeDynamicLane(policy),
       moduleExports,
       input.entrySource,
-      (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
+      (id) =>
+        evalGlobalNames.has(id.text) ||
+        propertyVars?.resolves(id) === true ||
+        // (#9132) A built-in's name that code may replace is read off the global object, where it stands for that.
+        (globalNames.live.has(id.text) && !resolvesToSourceBinding(id)),
       (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
       (declaration, parameter) =>
         ts.isFunctionDeclaration(declaration)
@@ -961,7 +973,7 @@ export function programDynamicContracts(
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
-          dynamicForInPlan: () => FOR_IN_PLAN,
+          dynamicForInPlan: () => (objects.realmFamilies.has("proxy") ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
           topLevelThis,
         }
       : {},
@@ -1211,8 +1223,8 @@ function destructuredValue(value: ts.Expression): boolean {
 
 /**
  * `value` lands where the dynamic value is held, whatever the checker types that place: stored by `=` or a logical
- * assignment into a binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker
- * types an unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
+ * assignment into a binding that may hold it, an argument for a parameter whose contract is dynamic (the checker
+ * types an unannotated parameter from its default), or such a parameter's default. A syntactically annotated binding, parameter or result never holds the
  * dynamic value, so the flow into it stays checked; (#7667) an unannotated binding's initializer and an unannotated
  * function's returned value generally have no contextual type, since no JSDoc tag is parsed on this lane.
  * For a return, use its lowered source signature to check where the value lands.
@@ -1228,6 +1240,8 @@ function landsInCarrier(
   if (ts.isBinaryExpression(parent))
     return parent.right === value && storesRightOperand(parent.operatorToken.kind) && carries(parent.left);
   if (destructuredValue(value)) return true;
+  // (#9119) A default has a contextual type where its function has one (`Object.assign((o = {}) => …, …)`).
+  if (ts.isParameter(parent)) return carries(parent.name as ts.Identifier);
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
     // (#8329) A member closure is no unit `landingReturns` could name: its contract's result is the carrier.

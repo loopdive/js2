@@ -538,8 +538,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
    * (#8980) Compile on the IR path (default: false). It gives JavaScript's answer where the default path is known to be
-   * wrong, and refuses a program that it does not support. A function it cannot compile is a warning, and calling it
-   * stops the program. See docs/cli.md for what it does not do yet.
+   * wrong, and refuses a program that it does not support. Code it cannot compile is a warning, and throws an
+   * Error with the reason when it is reached. See docs/cli.md for what it does not do yet.
    */
   ir?: boolean;
   /**

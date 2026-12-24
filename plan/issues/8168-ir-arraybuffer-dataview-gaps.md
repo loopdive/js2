@@ -61,7 +61,7 @@ Target structure, each piece beside its siblings of #7932 / #7978:
 - **Host entry**: the Test262 hook calls the private entry `__js2wasm_detach_array_buffer(buffer)` (a name no program
   binds, in the shape of `__js2wasm_global_script_eval`) where the host has no `structuredClone`, and writes the legacy
   marker only where the call is a ReferenceError (the legacy pipeline). The front end writes the call as the helper call
-  of the same name (`lowerHostDetachCall`, `function-object-lowering.ts`); the legalization writes DetachArrayBuffer
+  of the same name (`detachArrayBuffer`, `private-entries.ts`); the legalization writes DetachArrayBuffer
   (`hostDetachArrayBuffer`, `dynamic-buffer.ts`), nothing in a program without the buffers. `buf.__detached__ = x` stays
   an ordinary property on the Prepared path.
 - **IR**: ValidateTypedArray (`validateTypedArray`) and an array iterator's

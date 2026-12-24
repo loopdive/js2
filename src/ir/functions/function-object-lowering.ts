@@ -49,7 +49,6 @@ import { type IdentifierRead, readsGlobalFunction, realmIntrinsicRead } from "..
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
-import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
 import {
   createsFunctionObjects,
@@ -58,6 +57,7 @@ import {
   type LaneResolver,
 } from "./prepared-lane.js";
 import { functionSourceTextOf } from "./function-source-text.js";
+import { privateEntry } from "./private-entries.js";
 import { spreadArgumentList } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
@@ -168,8 +168,9 @@ function functionCodeStrict(
 }
 
 /**
- * A source function a function object is made of: a function, a method or an accessor, or (#7840) a class, whose
- * constructor it is (its `constructor` member's code, or none).
+ * A source function a function object is made of: a function, a method ((#9088) also `static constructor() {}`, a
+ * constructor declaration TypeScript parses with no name node) or an accessor, or (#7840) a class, whose constructor it
+ * is (its `constructor` member's code, or none).
  */
 export type FunctionObjectSource =
   | ts.FunctionDeclaration
@@ -177,6 +178,7 @@ export type FunctionObjectSource =
   | ts.ArrowFunction
   | ts.MethodDeclaration
   | ts.AccessorDeclaration
+  | ts.ConstructorDeclaration
   | ts.ClassLikeDeclaration;
 
 /**
@@ -204,7 +206,11 @@ function functionParameters(fn: FunctionObjectSource): readonly ts.ParameterDecl
  */
 function ownFunctionName(fn: FunctionObjectSource): string {
   const key =
-    ts.isMethodDeclaration(fn) || ts.isAccessor(fn) ? propertyKeyFunctionName(fn.name) : functionInstanceName(fn);
+    ts.isMethodDeclaration(fn) || ts.isAccessor(fn)
+      ? propertyKeyFunctionName(fn.name)
+      : ts.isConstructorDeclaration(fn)
+        ? "constructor"
+        : functionInstanceName(fn);
   if (key === undefined)
     throw new IrUnsupportedError(
       "type-resolution-unsupported",
@@ -645,8 +651,8 @@ export function lowerDynamicMemberCall(
  * The Prepared lane's call through the value of a callee that is neither an identifier nor a property access: an
  * element access (`o[k](…)`, its receiver is `this`), or (#7354 T) a callee that is no Reference — outer parentheses
  * skipped, so `(o.m)()` keeps its receiver while `(0, o.m)()`, `(c ? o.m : g)()`, `(o.m = g)()`, `f()()` and an IIFE
- * do not (§13.3.6.1) — called with `this` undefined as {@link lowerBindingCall} does; (#8168) the host's DetachArrayBuffer
- * entry. `undefined` elsewhere.
+ * do not (§13.3.6.1) — called with `this` undefined as {@link lowerBindingCall} does; a call of one of js2's
+ * own functions (`private-entries.ts`). `undefined` elsewhere.
  */
 export function lowerPreparedValueCallee(
   expr: ts.CallExpression,
@@ -660,7 +666,23 @@ export function lowerPreparedValueCallee(
   // (#7354 G1) A built-in the realm holds as a value (`TypeError(m)`) is called through it.
   if (ts.isIdentifier(callee) && realmIntrinsicRead(callee, lane) !== undefined)
     return lowerBindingCall(expr, undefined, host());
-  if (ts.isIdentifier(callee) && callsHostDetachEntry(callee, lane)) return lowerHostDetachCall(expr, host());
+  const entry = ts.isIdentifier(callee)
+    ? privateEntry(callee, (name) => lane?.unboundGlobalName?.(name) !== undefined)
+    : undefined;
+  if (entry) {
+    const cx = host();
+    refuseCallShape(
+      expr,
+      false,
+      "call-resolution-unsupported",
+      `optional call of ${expr.expression.getText()}`,
+      cx,
+      false,
+    );
+    return entry(expr, cx.builder, (argument) =>
+      dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "host entry argument"),
+    );
+  }
   if (ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee))
     return undefined;
   return lowerBindingCall(expr, undefined, host());
@@ -712,26 +734,6 @@ export function lowerRealmIntrinsicRead(id: string, builder: IrFunctionBuilder):
 /** GetValue throws the intrinsic ReferenceError even when the source shadows its name. */
 export function lowerUnresolvableRead(name: string, builder: IrFunctionBuilder): IrValueId {
   return throwRealmError("%ReferenceError%", name + " is not defined", builder);
-}
-
-/**
- * (#8168) Whether `callee` names the Test262 host's private DetachArrayBuffer entry (`DETACH_ARRAY_BUFFER_ENTRY`) and
- * nothing in the program binds it.
- */
-const callsHostDetachEntry = (callee: ts.Identifier, resolver: Parameters<typeof realmIntrinsicRead>[1]): boolean =>
-  callee.text === DETACH_ARRAY_BUFFER_ENTRY && resolver?.unboundGlobalName?.(callee) !== undefined;
-
-/**
- * (#8168) A call of the host's DetachArrayBuffer entry: its argument as a carrier, which the legalization detaches
- * (`dynamic-buffer.ts`); it answers `undefined`.
- */
-function lowerHostDetachCall(expr: ts.CallExpression, cx: FunctionObjectLoweringHost): IrValueId {
-  refuseCallShape(expr, false, "call-resolution-unsupported", "spread argument of the host's detach entry", cx, false);
-  const [buffer = cx.builder.emitDynUndefined()] = expr.arguments.map((argument) =>
-    dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "host entry argument"),
-  );
-  cx.builder.emitCall(irRuntimeFuncRef(DETACH_ARRAY_BUFFER_ENTRY), [buffer], null);
-  return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
 }
 
 /** Throws a fresh error of the realm's intrinsic constructor `id`, whatever the source binds its name to. */

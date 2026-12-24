@@ -6,7 +6,7 @@
 // internal method on the target without a trap. Unsupported operations still abort by name.
 // Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -91,9 +91,13 @@ var out = parts.join("|");`,
 );
 
 it(
-  "refuses unsupported object operations but forwards calls to callable targets",
+  "freezes its target and forwards calls to callable targets",
   async () => {
-    await abortsAtRunTime(`var k = Object.freeze(new Proxy({}, {}));`, runnerOptions(), "call of a Proxy");
+    await agreesWithNode(
+      `var t = { a: 1 }; var p = new Proxy(t, {}); var out = (Object.freeze(p) === p) + ":" + Object.isFrozen(t);`,
+      true,
+      runnerOptions(),
+    );
     // (#8559) A [[Set]] without a set trap is OrdinarySet with the proxy as its Receiver.
     await agreesWithNode(
       `var t = {}; var p = new Proxy(t, {}); p.a = 1; var out = p.a + ":" + t.a;`,
