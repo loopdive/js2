@@ -108,6 +108,8 @@ export interface SourceUnitLowering {
   readonly functionValues: ReturnType<NonNullable<IrFromAstResolver["moduleInitFunctionValues"]>>;
   readonly blockFunctionHomes: BlockFunctionHomes | undefined;
   readonly directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>;
+  /** (#8855) `receiverlessFunctions` of the direct calls. */
+  readonly receiverless: ReadonlySet<ts.Node>;
   readonly nativeFamily: NativeAsyncSourceFamilies | undefined;
   readonly nativeStringValues: boolean;
   readonly nativeStringOutput: boolean;
@@ -373,6 +375,11 @@ function lowerUnitOnce(
       : identity.declarationByUnitId.get(unit.id)!;
   if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
+  if (lowering.receiverless.has(declaration) && !abortBodies?.has(declaration))
+    demoteToLegacy(
+      "type-resolution-unsupported",
+      `a direct call of ${unit.displayName} installs no receiver for its 'this'`,
+    );
   const sourceRoots = population ?? (initializer ? classInitializerCode(initializer) : declaration);
   const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
   Object.assign(resolver, prepareSourceBuiltinResolvers(lowering, sourceRoots));
@@ -492,7 +499,7 @@ export function appendLiftedSourceProvenance(
 
 /**
  * (#7777) The lowered `functions` with the program's shared functions (`shared-functions.ts`), lifted
- * into the entry's initializer `owner`, and the helpers' provenance. A derived unit's id is its parent and ordinal,
+ * into their unit `owner` (`sharedFunctionOwners`), and the helpers' provenance. A derived unit's id is its parent and ordinal,
  * and `derivedUnits` holds every one the initializer's own lowering made, so the ordinals past its greatest are free
  * (a source closure numbered from the same counter is an inventory unit, with an id of its own).
  */

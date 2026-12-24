@@ -278,7 +278,7 @@ export function buildLinkConstructorHeritageDefinition(
   };
 }
 
-/** The source text of the bag in local `bag`, or null: a class, a method or a bound function has none. */
+/** The source text of the bag in local `bag`, or null where it was created without one. */
 const keptText = (kernel: BuiltinFunctionPrototypeOperands, sourceBag: number, bag: number): NeutralInstr[] => [
   get(bag),
   { op: "object.is", type: sourceBag },

@@ -3,6 +3,7 @@
 import { ts } from "../../ts-api.js";
 import { namesBeforeScript, resolvesToSourceBinding } from "./ast-scope.js";
 import { proveTriviaShape } from "./ascii-trivia-shape.js";
+import { thisRead } from "./property-patterns.js";
 import { hasDynamicScope, isBindingSiteName, identifierWritesOf, stripParens } from "../../shared/binding-writes.js";
 
 export interface PrefixPlan {
@@ -19,15 +20,7 @@ export interface PrefixPlan {
   readonly lastFlag?: string;
 }
 
-const thisMember = (expression: ts.Expression): string | undefined => {
-  const node = stripParens(expression);
-  return ts.isPropertyAccessExpression(node) &&
-    ts.isIdentifier(node.name) &&
-    !node.questionDotToken &&
-    node.expression.kind === ts.SyntaxKind.ThisKeyword
-    ? node.name.text
-    : undefined;
-};
+const thisMember = (expression: ts.Expression) => thisRead(expression, "read");
 const identifier = (expression: ts.Expression, name: string) => {
   const node = stripParens(expression);
   return ts.isIdentifier(node) && node.text === name;
@@ -658,13 +651,17 @@ export function planAsciiTokenRegion(body: ts.Block): AsciiTokenRegion | undefin
     override: tail.override.name.text,
     dispatch: tail.dispatch,
     dispatchSource,
-    punctuation: planAsciiPunctuation(
-      body.parent,
-      module.methods.get(classifier.otherMethod.name.text),
-      eof!,
-      state.position,
-      classifier.words,
-    ),
+    // The punctuation proof runs before either cursor write. Its method
+    // lookup must see the same value it would see after those writes.
+    punctuation: [state.start, state.position].includes(classifier.otherMethod.name.text)
+      ? undefined
+      : planAsciiPunctuation(
+          body.parent,
+          module.methods.get(classifier.otherMethod.name.text),
+          eof!,
+          state.position,
+          classifier.words,
+        ),
   };
   const skip = planTokenSkip(preceding!, region, module.methods);
   return skip ? { ...region, skip } : region;
@@ -924,6 +921,67 @@ export function planAsciiWordEnd(loop: ts.WhileStatement, prefix: PrefixPlan): A
   const exit = prefix.bitmap.map((word) => ~word);
   exit[escapeCode >>> 5]! &= ~(1 << (escapeCode & 31));
   return { word: value.left, chunkStart, exit };
+}
+
+export interface AsciiWordEntry {
+  readonly prefix: PrefixPlan;
+  readonly exit: readonly number[];
+  readonly flag: string;
+  readonly options: string;
+  readonly version: string;
+}
+
+/** Recognize every statement before the terminal word loop. The passive
+ * classifier argument needs a side-effect-free numeric comparison; the
+ * ASCII bitmap is independent of the comparison's value. */
+export function planAsciiWordEntry(body: ts.Block): AsciiWordEntry | undefined {
+  const [reset, binding, check, loop] = body.statements;
+  if (body.statements.length !== 5 || !loop || !ts.isWhileStatement(loop)) return;
+  const prefix = planAsciiPrefix(loop);
+  const tail = prefix && planAsciiWordEnd(loop, prefix);
+  if (!prefix || !tail || prefix.passiveArguments.length !== 1) return;
+  const assign = expressionOf(reset);
+  if (
+    !assign ||
+    !ts.isBinaryExpression(assign) ||
+    assign.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    assign.right.kind !== ts.SyntaxKind.FalseKeyword
+  )
+    return;
+  const flag = thisMember(assign.left);
+  if (!flag) return;
+  if (!binding || !ts.isVariableStatement(binding) || binding.declarationList.flags & ts.NodeFlags.BlockScoped) return;
+  const expected = new Set([tail.word.text, tail.chunkStart.text, ...(prefix.lastFlag ? [prefix.lastFlag] : [])]);
+  if (binding.declarationList.declarations.length !== expected.size) return;
+  for (const { name, initializer } of binding.declarationList.declarations) {
+    if (!ts.isIdentifier(name) || !expected.delete(name.text) || !initializer) return;
+    const value = stripParens(initializer);
+    if (name.text === tail.word.text) {
+      if (!ts.isStringLiteral(value) || value.text !== "") return;
+    } else if (name.text === tail.chunkStart.text) {
+      if (thisMember(value) !== prefix.position) return;
+    } else if (value.kind !== ts.SyntaxKind.TrueKeyword) return;
+  }
+  const compare = check && localInitializer(check);
+  const predicate = ts.isBlock(loop.statement) && loop.statement.statements[1];
+  if (!predicate || !ts.isIfStatement(predicate)) return;
+  const condition = stripParens(predicate.expression);
+  if (
+    !ts.isCallExpression(condition) ||
+    !ts.isIdentifier(condition.expression) ||
+    namesBeforeScript(condition.expression).has(prefix.predicate) ||
+    !compare ||
+    compare.name !== prefix.passiveArguments[0] ||
+    [tail.word.text, tail.chunkStart.text, prefix.lastFlag].includes(compare.name)
+  )
+    return;
+  const fields = versionFields(compare.value);
+  if (
+    !fields ||
+    [prefix.position, prefix.input, prefix.forward, prefix.reader, fields.options, fields.version].includes(flag)
+  )
+    return;
+  return { prefix, exit: tail.exit, flag, ...fields };
 }
 
 function sourceMethodIdentity(node: ts.FunctionExpression): string | undefined {
