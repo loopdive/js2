@@ -98,10 +98,36 @@ describe("#8980 compile(source, { ir: true })", () => {
     const source = "export function tag(s: string) { return String.raw`a${s}`; }\nexport const five = 5;";
     const result = await compile(source, { ir: true });
     const warnings = result.errors.filter(({ severity }) => severity === "warning").map(({ message }) => message);
-    expect(warnings).toEqual([expect.stringContaining("'five'"), expect.stringContaining("Calling 'tag' stops")]);
+    expect(warnings).toEqual([
+      expect.stringContaining("'five'"),
+      expect.stringContaining("throws an error when it is reached"),
+    ]);
     const api = await load(result);
-    expect(() => api.tag!("b")).toThrow("the IR path cannot compile yet");
+    expect(() => api.tag!("b")).toThrow(/^Not supported by js2: .* \(input\.ts:1:\d+\)$/);
   });
+
+  it.each(["standalone", "linear"] as const)(
+    "(#9021) unsupported code throws at its place in the TypeScript source: %s",
+    async (target) => {
+      const source = `interface Options { fast: boolean }
+
+export function parse(o: Options): string {
+  if (o.fast) return String(/a{1001}/);
+  return "slow";
+}
+export function caught(): string {
+  try { return parse({ fast: true }); } catch (e) { return "caught " + (e as Error).message; }
+}`;
+      const result = await compile(source, { ir: true, target, fileName: "parse.ts" });
+      expect(result.errors).toMatchObject([{ severity: "warning", file: "parse.ts", line: 4, column: 15 }]);
+      const api = await load(result);
+      const message = "Not supported by js2: RegExp literal has no provider (parse.ts:4:15)";
+      expect(api.parse!({ fast: false })).toBe("slow");
+      expect(() => api.parse!({ fast: true })).toThrow(message);
+      expect(api.caught!()).toBe(`caught ${message}`);
+    },
+    60_000,
+  );
 
   it("reports TypeScript errors at their place", async () => {
     const result = await compile('\nexport function f(): number { const x: number = "a"; return x; }', { ir: true });

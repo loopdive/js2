@@ -11,7 +11,7 @@ import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../c
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { requestedCompileTarget } from "../target-profile.js";
-import { compileMulti, requiredPreparedAbortBodies } from "../test262/test262-prepared-entry.js";
+import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
@@ -95,24 +95,17 @@ function addBridge(program: JavaScriptProgram, targets: readonly BridgedExport[]
   return `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
 }
 
-/** A warning for each function that stops the program, at its declaration. */
-function abortWarnings(result: CompileResult, ast: MultiTypedAST): CompileError[] {
-  const declarationOf = (name: string): ts.Node | undefined => {
-    const find = (node: ts.Node): ts.Node | undefined =>
-      ts.isFunctionLike(node) && node.name?.getText() === name ? node : ts.forEachChild(node, find);
-    for (const source of ast.sourceFiles) {
-      const found = find(source);
-      if (found) return found;
-    }
-    return undefined;
-  };
-  return (requiredPreparedAbortBodies(result) ?? []).map(({ name, detail, code }) => {
-    const node = declarationOf(name) ?? ast.entryFile;
-    const source = node.getSourceFile();
-    const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
-    const message = `Calling '${name}' stops the program: the IR path cannot compile it (${detail}).`;
-    return { message, line: line + 1, column: character + 1, severity: "warning", code, file: source.fileName };
-  });
+/** A warning for each piece of code that throws because this path cannot compile it. */
+function unsupportedWarnings(result: CompileResult, entry: string): CompileError[] {
+  return (requiredPreparedUnsupportedCode(result) ?? [])
+    .filter(({ kind }) => kind === "code")
+    .map(({ file = entry, line = 1, column = 1, reason }) => ({
+      message: `This code throws an error when it is reached: the IR path does not support it (${reason}).`,
+      line,
+      column,
+      severity: "warning",
+      file,
+    }));
 }
 
 function isAsync(ast: MultiTypedAST, name: string): boolean {
@@ -146,19 +139,25 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
   const targets = programExports(ast, options);
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
   const entry = ts.isExternalModule(ast.entryFile) ? addBridge(javaScript, targets, ast) : javaScript.entry;
-  const result = await compileMulti(javaScript.files, entry, {
-    allowJs: true,
-    ...Object.fromEntries(FORWARDED.flatMap((key) => (options[key] === undefined ? [] : [[key, options[key]]]))),
-    ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
-    wholeProgram: { kind: "prepared-program-required", version: 1 },
-  });
+  const result = await compileMulti(
+    javaScript.files,
+    entry,
+    {
+      allowJs: true,
+      ...Object.fromEntries(FORWARDED.flatMap((key) => (options[key] === undefined ? [] : [[key, options[key]]]))),
+      ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
+      wholeProgram: { kind: "prepared-program-required", version: 1 },
+      unsupportedCode: "throw",
+    },
+    (place) => javaScript.locate(place),
+  );
   const own: CompileResult = {
     ...result,
     errors: [
       ...errors,
       ...lostExports(ast, targets),
-      ...result.errors.map(javaScript.locate),
-      ...abortWarnings(result, ast),
+      ...result.errors.map((error) => javaScript.locate(error)),
+      ...unsupportedWarnings(result, program.entry),
     ],
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   };

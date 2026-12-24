@@ -30,6 +30,9 @@ export interface UnsupportedCode extends Partial<SourcePlace> {
   readonly reason: string;
 }
 
+/** The place in the user's source of one in the compiled text, where the two differ. */
+export type LocatePlace = (place: SourcePlace) => SourcePlace;
+
 /** Every message starts with this, so a program or a person can tell it from an error of the program's own. */
 export const UNSUPPORTED_PREFIX = "Not supported by js2: ";
 
@@ -79,9 +82,17 @@ const inSourceOrder = (a: UnsupportedCode, b: UnsupportedCode): number =>
 export class UnsupportedThrows extends AbortBodies {
   override readonly throwsErrors = true;
 
+  constructor(private readonly located: LocatePlace = (place) => place) {
+    super();
+  }
+
+  private placeOf(node: ts.Node): SourcePlace {
+    return this.located(placeOf(node));
+  }
+
   override messageOf(node: ts.Node): string | undefined {
     const refusal = this.refusals.size > 0 ? this.refusals.get(ts.getOriginalNode(node)) : undefined;
-    return refusal && messageAt(reasonOf(refusal.message), placeOf(ts.getOriginalNode(node)));
+    return refusal && messageAt(reasonOf(refusal.message), this.placeOf(ts.getOriginalNode(node)));
   }
 
   protected override ownerOf(origin: ts.Node | undefined, unitDeclaration: ts.Node | undefined): ts.Node | undefined {
@@ -107,7 +118,7 @@ export class UnsupportedThrows extends AbortBodies {
   }
 
   protected override siteRow(fn: IrFunction, reason: string, source: ts.Node | undefined): AbortSiteRow {
-    return { name: fn.name, detail: reason, ...(source && { place: placeOf(ts.getOriginalNode(source)) }) };
+    return { name: fn.name, detail: reason, ...(source && { place: this.placeOf(ts.getOriginalNode(source)) }) };
   }
 
   protected override answerAt(_id: number, { detail, place }: AbortSiteRow): AbortAnswer {
@@ -117,7 +128,11 @@ export class UnsupportedThrows extends AbortBodies {
   /** The places the program holds, refused code first, each in source order. */
   unsupported(): readonly UnsupportedCode[] {
     const code = [...this.refusals].map(
-      ([node, refusal]): UnsupportedCode => ({ kind: "code", ...placeOf(node), reason: reasonOf(refusal.message) }),
+      ([node, refusal]): UnsupportedCode => ({
+        kind: "code",
+        ...this.placeOf(node),
+        reason: reasonOf(refusal.message),
+      }),
     );
     // A function repeats a reason once per site, and the program's shared functions hold reasons of no place at all.
     const operations = new Map(
