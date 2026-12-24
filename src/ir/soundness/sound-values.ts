@@ -5,12 +5,12 @@
  * reads from outside. So the type of a value is right unless such a value reaches it. A question here asks whether one
  * may, and what the proof does not follow counts as one.
  */
+import { isParsedAsJs } from "../../shared/js-source-file.js";
 import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
 import {
   type IdentifierWrite,
   identifierValueSymbol,
   isNumericCompoundAssignment,
-  skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { unwrapTypeErasedExpression } from "../../shared/transparent-expressions.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
@@ -67,9 +67,9 @@ export function soundValues({ checker, oracle, stores, passed, isBuiltin }: Soun
     type !== undefined && primitiveAt(value) === type && isSound(value);
   /** `value` is what a place of the type `held` says. That an object fits its place only a TypeScript file shows. */
   const isSoundAs = (value: ts.Expression, held: Primitive | undefined): boolean =>
-    held ? isSoundOf(value, held) : isSound(value) && isTypeScript(value.getSourceFile());
-  const isSoundExpression = (written: ts.Expression): boolean => {
-    const value = ts.isParenthesizedExpression(written) ? skipOuterExpressions(written) : written;
+    held ? isSoundOf(value, held) : isSound(value) && !isParsedAsJs(value.getSourceFile());
+  const isSoundExpression = (value: ts.Expression): boolean => {
+    if (ts.isParenthesizedExpression(value)) return isSound(value.expression);
     const asserted = unwrapTypeErasedExpression(value);
     if (asserted) return ts.isSatisfiesExpression(value) ? isSound(asserted) : isSoundOf(asserted, primitiveAt(value));
     if (ALWAYS_SOUND.has(value.kind)) return true;
@@ -145,7 +145,7 @@ export function soundValues({ checker, oracle, stores, passed, isBuiltin }: Soun
     const { name, initializer, questionToken } = parameter;
     if (!ts.isIdentifier(name) || initializer || questionToken || !onlySoundStores(name)) return true;
     const values = passed(parameter);
-    return !values || !members.areCallsKnown() || !values.every((value) => isSoundAs(value, primitiveAt(name)));
+    return !values || !members.areNamesKnown() || !values.every((value) => isSoundAs(value, primitiveAt(name)));
   });
 
   const isSoundNew = ({ expression }: ts.NewExpression): boolean =>
@@ -176,5 +176,3 @@ export function soundValues({ checker, oracle, stores, passed, isBuiltin }: Soun
   const members = soundMembers({ oracle, stores, solved, primitiveAt, isSound, isSoundAs, isDeclaredType, answers });
   return (value) => (isSound(value) ? primitiveAt(value) : undefined);
 }
-
-const isTypeScript = (source: ts.SourceFile): boolean => (source.flags & ts.NodeFlags.JavaScriptFile) === 0;

@@ -125,12 +125,24 @@ const MEMBERS: Record<string, string> = {
     "class A { v: number = 1; } class B extends A { v: any = 'abc'; } export function run(): number { const a: A = new B(); return kind(a.v); }",
   "a spread of any":
     'interface C { w: number } function load(s: string): C { return { w: 1, ...JSON.parse(s) }; } export function run(): number { const z = load(\'{"w":"5"}\'); const w = z.w; return kind(w); }',
+  "an assertion in parentheses":
+    "interface P { x: number } const w: P = { x: 1 }; export function run(): number { const p = ({} as P); const q = p.x; return kind(q) * 10 + kind(w.x); }",
+  "Object.assign taken by a pattern":
+    "export function run(): number { const p = { x: 1 }; const { 'assign': a } = Object as any; a(p, { x: 's' }); const q = p.x; return kind(q); }",
+  "Object.assign taken by a key":
+    "export function run(): number { const p = { x: 1 }; const k = 'assign'; const a = (Object as any)[k]; a(p, { x: 's' }); const q = p.x; return kind(q); }",
+  "a method among the values of its object":
+    "const o = { m(x: number): number { const q = x; return kind(q); } }; export function run(): number { const f: any = Object.values(o)[0]; return f('a') * 10 + o.m(1); }",
+  "a static field without a value":
+    "class C { static x: number; x: number; constructor() { this.x = 1; } } export function run(): number { const q = C.x; return kind(q) * 10 + kind(new C().x); }",
   "a constructor that returns early":
     "class P { x!: number; constructor(k: number) { if (k === 1) return; this.x = k; } g(): number { const q = this.x; return kind(q); } } export function run(): number { return new P(1).g(); }",
   "a constructor behind an object":
     "class P { x: number; constructor(x: number) { this.x = x; } g(): number { const q = this.x; return kind(q); } } export function run(): number { const a = new P(1); const C: any = a.constructor; return new C('s').g(); }",
   "a constructor behind this":
     "class P { x: number; static made: P; static { this.made = new (this as any)('s'); } constructor(x: number) { this.x = x; } g(): number { const q = this.x; return kind(q); } } export function run(): number { return P.made.g() * 10 + new P(1).g(); }",
+  "a constructor called by this":
+    "let s = 0; class P { x: number; constructor(x: number) { this.x = x; const q = x; s = s * 10 + kind(q); } static { new this('a' as any); } } const p = new P(1); export function run(): number { return s; }",
   "a method taken by a pattern":
     "class P { m(v: number): number { const q = v; return kind(q); } } export function run(): number { const p = new P(); let f: any; ({ m: f } = p); return f('s') * 10 + p.m(1); }",
   "a method taken by a key":

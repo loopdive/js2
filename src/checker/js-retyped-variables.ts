@@ -15,7 +15,6 @@ import { checkerOracleOf, identifierWriteFact, type TypeFact, type TypeOracle } 
 import {
   type AddedVariable,
   declarePrimitives,
-  isParsedAsJs,
   type Primitive,
   PRIMITIVES,
   type Split,
@@ -23,6 +22,7 @@ import {
   WITHDRAWN,
   withDefaultClauses,
 } from "./js-variable-split.js";
+import { isParsedAsJs } from "../shared/js-source-file.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { aliasedSymbol } from "../shared/aliased-symbol.js";

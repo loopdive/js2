@@ -4,6 +4,7 @@
  * types a variable holds, and complete each `switch`. One is the result: split a variable into one per type. Each
  * changes a file that no program has checked, or that the next one checks anew.
  */
+import { isParsedAsJs } from "../shared/js-source-file.js";
 import { ts } from "../ts-api.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 
@@ -13,11 +14,6 @@ export type Primitive = (typeof PRIMITIVES)[number];
 
 /** The declaration of no type. */
 export const WITHDRAWN: ReadonlySet<Primitive> = new Set();
-
-/** Whether `node` is of a file parsed as JavaScript: an injected prelude has a JavaScript file parsed as TypeScript. */
-export function isParsedAsJs(node: ts.Node): boolean {
-  return (node.flags & ts.NodeFlags.JavaScriptFile) !== 0;
-}
 
 /** Move `node`, parsed elsewhere, to the place `at` under `parent`: TypeScript reports an error of it there. */
 export function adoptNode<T extends ts.Node>(node: T, at: ts.Node, parent: ts.Node): T {

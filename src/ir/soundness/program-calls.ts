@@ -2,6 +2,8 @@
 /** (#9019) What the calls of a program pass for a parameter of a function, a method or a constructor. */
 import type { TypeOracle } from "../../checker/oracle.js";
 import { isTypePosition } from "../../shared/binding-writes.js";
+import { isReceiverBindingFunction } from "../../shared/body-references-own-this.js";
+import { placementOf } from "../../shared/class-syntax.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { argumentsAt, type CallsInSight, passedArguments } from "../functions/calls-in-sight.js";
 import type { ProgramStores } from "./program-stores.js";
@@ -48,6 +50,10 @@ function constructionsInSight(
       // Another file may do anything with it, by a name of its own or through a namespace.
       if (node.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)) usedAsValues.add(node);
     }
+    if (node.kind === ts.SyntaxKind.ThisKeyword && !ts.isPropertyAccessExpression(node.parent)) {
+      const holder = ts.findAncestor(node, (each) => ts.isClassElement(each) || isReceiverBindingFunction(each));
+      if (holder && ts.isClassElement(holder) && placementOf(holder) === "static") usedAsValues.add(holder.parent);
+    }
     if (
       ts.isIdentifier(node) &&
       !isTypePosition(node) &&
@@ -67,6 +73,3 @@ function constructionsInSight(
   for (const declaration of usedAsValues) found.delete(declaration);
   return found;
 }
-
-const isFunctionWithThis = (node: ts.Node): boolean =>
-  ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isObjectLiteralElementLike(node);

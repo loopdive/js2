@@ -10,6 +10,7 @@ import {
   skipOuterExpressions,
   storedValue,
 } from "../../shared/binding-writes.js";
+import { isStaticElement } from "../../shared/class-syntax.js";
 import { objectLiteralDataPropertyName } from "../../shared/property-key-fold.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
 import { forEachChild, ts } from "../../ts-api.js";
@@ -26,7 +27,7 @@ export interface ProgramStores {
   readonly keepsReceivers: boolean;
   /** The keys of the stores and calls `o[key]`. One that is no number may be any name. */
   readonly keys: readonly ts.Expression[];
-  /** The other reads `o[key]`, which may take a method. */
+  /** The other reads `o[key]`, which may take a method, or a function of the library that stores. */
   readonly elementReads: readonly ts.ElementAccessExpression[];
   /** What the object literals spread: its properties may have any name. */
   readonly spreads: readonly ts.Expression[];
@@ -34,10 +35,16 @@ export interface ProgramStores {
 
 /** A program that names one of these may store or call by a route that no name shows. */
 const HIDDEN_ROUTES: ReadonlySet<string> = new Set([
-  ...["assign", "defineProperty", "defineProperties", "setPrototypeOf", "__proto__", "prototype", "Reflect", "Proxy"],
-  ...["getPrototypeOf", "getOwnPropertyDescriptor", "getOwnPropertyDescriptors", "constructor", "eval", "Function"],
+  ...["__proto__", "prototype", "constructor", "Reflect", "Proxy", "globalThis", "eval", "Function"],
   ...["__defineGetter__", "__defineSetter__"],
 ]);
+/** What may be read from `Object`: the other functions store or hand out a prototype. */
+const HARMLESS_OF_OBJECT: ReadonlySet<string> = new Set([
+  ...["keys", "getOwnPropertyNames", "getOwnPropertySymbols", "hasOwn", "is", "values", "entries"],
+  ...["freeze", "isFrozen", "seal", "isSealed", "preventExtensions", "isExtensible"],
+]);
+/** Of those, the ones that hand out the methods of an object. */
+const VALUES_OF_OBJECT: ReadonlySet<string> = new Set(["values", "entries"]);
 const RECEIVER_CHANGES: ReadonlySet<string> = new Set(["call", "apply", "bind"]);
 /** The language and the library call these. */
 const CALLED_BY_LANGUAGE: ReadonlySet<string> = new Set([
@@ -54,6 +61,7 @@ export function programStores(sources: readonly ts.SourceFile[]): ProgramStores 
   const elementReads: ts.ElementAccessExpression[] = [];
   const spreads: ts.Expression[] = [];
   let keepsReceivers = true;
+  let handsOutMethods = false;
   const store = (name: string | undefined, value: Store): boolean => {
     if (name === undefined) return false;
     const known = stores.get(name);
@@ -66,8 +74,14 @@ export function programStores(sources: readonly ts.SourceFile[]): ProgramStores 
   const isKnown = (node: ts.Node): boolean => {
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return true;
     if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return true;
-    if (ts.isIdentifier(node) && HIDDEN_ROUTES.has(node.text)) return false;
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && HIDDEN_ROUTES.has(node.text)) return false;
+    if (ts.isIdentifier(node) && node.text === "Object" && !isHarmlessObject(node)) return false;
     return isOwnKnown(node) && forEachChild(node, (child) => !isKnown(child)) !== true;
+  };
+  const isHarmlessObject = ({ parent }: ts.Identifier): boolean => {
+    if (!ts.isPropertyAccessExpression(parent) || !HARMLESS_OF_OBJECT.has(parent.name.text)) return false;
+    if (VALUES_OF_OBJECT.has(parent.name.text)) handsOutMethods = true;
+    return true;
   };
   const isOwnKnown = (node: ts.Node): boolean => {
     if (ts.isSpreadAssignment(node) && !isStoreTarget(node.parent)) spreads.push(node.expression);
@@ -113,18 +127,18 @@ export function programStores(sources: readonly ts.SourceFile[]): ProgramStores 
   };
   const element = (node: ts.ElementAccessExpression): boolean => {
     const key = skipOuterExpressions(node.argumentExpression);
-    if (ts.isStringLiteralLike(key)) return !HIDDEN_ROUTES.has(key.text) && access(node, key.text);
+    if (ts.isStringLiteralLike(key)) return access(node, key.text);
     const isCalled = ts.isCallExpression(node.parent) && node.parent.expression === node;
     if (isCalled || isStoreTarget(node) || isDeleteOperand(node)) keys.push(node.argumentExpression);
     else elementReads.push(node);
     return true;
   };
   if (!sources.every(isKnown)) return undefined;
-  if ([...methods].some((name) => taken.has(name))) keepsReceivers = false;
+  const isTaken = (name: string): boolean => handsOutMethods || taken.has(name);
   return {
     storesTo: (name) => stores.get(name) ?? [],
-    callsOf: (name) => (taken.has(name) || CALLED_BY_LANGUAGE.has(name) ? undefined : (calls.get(name) ?? [])),
-    keepsReceivers,
+    callsOf: (name) => (isTaken(name) || CALLED_BY_LANGUAGE.has(name) ? undefined : (calls.get(name) ?? [])),
+    keepsReceivers: keepsReceivers && ![...methods].some(isTaken),
     keys,
     elementReads,
     spreads,
@@ -145,7 +159,7 @@ const nameOf = (name: ts.PropertyName): string | undefined =>
 /** The constructor stores `this.field = …` as a statement it always reaches, and uses `this` for nothing else. */
 function isSetByConstructor(field: ts.PropertyDeclaration): boolean {
   const maker = field.parent.members.find(ts.isConstructorDeclaration);
-  if (!maker?.body) return false;
+  if (!maker?.body || isStaticElement(field)) return false;
   const isOwnStore = (statement: ts.Statement): boolean => {
     if (!ts.isExpressionStatement(statement) || !ts.isBinaryExpression(statement.expression)) return false;
     const { left, operatorToken } = statement.expression;

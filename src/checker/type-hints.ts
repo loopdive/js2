@@ -10,6 +10,7 @@ import { forEachChild, ts } from "../ts-api.js";
 import { planFixedWidthTypes } from "./fixed-width-types.js";
 import { appendHostEntries, dropReplacedExports, hostFunctions } from "./host-functions.js";
 import { checkerOracleOf, type TypeOracle } from "./oracle.js";
+import { isParsedAsJs } from "../shared/js-source-file.js";
 import { HOLE, keyOf, replaceChild, SourceEdits } from "./source-edits.js";
 
 /** (#9019) What a program that opts in relies on: annotations that are right, and reads converted to their type. */
@@ -37,22 +38,23 @@ export function withoutTypeHints(
   const checker = program.getTypeChecker();
   const sources = program.getSourceFiles().filter((source) => !source.isDeclarationFile);
   const { edits: planned, refusals } = planFixedWidthTypes(checker, sources);
+  const editsOf = new Map(sources.map((source) => [source, planned.get(source) ?? new SourceEdits()]));
   const edited = new Map<string, ts.SourceFile>();
   const entrySource = program.getSourceFile(entry)!;
-  const called = isTypeScript(entrySource) ? hostFunctions(checker, entrySource, sources) : { typed: [], entries: [] };
+  const called = !isParsedAsJs(entrySource) ? hostFunctions(checker, entrySource, sources) : { typed: [], entries: [] };
   const trusted = trust?.(program, sources, checkerOracleOf(checker));
   const trustedKeys = new Map(sources.map((source) => [source, new Set<string>()]));
   for (const type of trusted?.annotations ?? []) trustedKeys.get(type.getSourceFile())!.add(keyOf(type));
-  for (const source of sources) {
-    const edits = planned.get(source) ?? new SourceEdits();
-    if (isTypeScript(source)) for (const node of erasedModuleSyntax(checker, source)) edits.add(node, { kind: "drop" });
-    for (const [value, type] of trusted?.converted ?? [])
-      if (value.getSourceFile() === source) edits.add(value, { kind: "expression", text: CONVERSIONS[type] });
+  for (const [value, type] of trusted?.converted ?? [])
+    editsOf.get(value.getSourceFile())!.add(value, { kind: "expression", text: CONVERSIONS[type] });
+  for (const [source, edits] of editsOf) {
+    if (!isParsedAsJs(source))
+      for (const node of erasedModuleSyntax(checker, source)) edits.add(node, { kind: "drop" });
     if (source === entrySource) dropReplacedExports(source, called, edits);
-    if (!isTypeScript(source) && edits.size === 0) continue;
+    if (isParsedAsJs(source) && edits.size === 0) continue;
     const fresh = parse(source);
     edits.apply(fresh);
-    if (isTypeScript(source)) {
+    if (!isParsedAsJs(source)) {
       const typed = new Set(called.typed.filter((fn) => fn.getSourceFile() === source).map(keyOf));
       const trustedHere = trustedKeys.get(source)!;
       eraseTypeHints(fresh, (type) => edits.types.has(type) || trustedHere.has(keyOf(type)), typed);
@@ -67,8 +69,6 @@ export function withoutTypeHints(
     refusals,
   };
 }
-
-const isTypeScript = (source: ts.SourceFile): boolean => (source.flags & ts.NodeFlags.JavaScriptFile) === 0;
 
 /** Takes the hints out of `file`, which no program has bound yet, but for the right ones and those of the functions `typed`. */
 function eraseTypeHints(file: ts.SourceFile, isRight: (type: ts.Node) => boolean, typed: ReadonlySet<string>): void {

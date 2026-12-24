@@ -27,8 +27,8 @@ interface SoundMembers {
   readonly isSoundProperty: (read: ts.PropertyAccessExpression) => boolean;
   readonly isSoundMethodCall: (callee: ts.PropertyAccessExpression, type: Primitive | undefined) => boolean;
   readonly isSoundThis: (value: ts.Expression) => boolean;
-  /** No method is called by a route that the program does not spell. */
-  readonly areCallsKnown: () => boolean;
+  /** The program spells every name it stores, calls or takes. */
+  readonly areNamesKnown: () => boolean;
 }
 
 const PRIMITIVE_KEYWORDS: ReadonlySet<ts.SyntaxKind | undefined> = new Set([
@@ -43,19 +43,21 @@ const MAY_BE_FUNCTION: ReadonlySet<TypeFact["kind"]> = new Set(["function", "any
 export function soundMembers(questions: ValueQuestions): SoundMembers {
   const { oracle, stores, solved, primitiveAt, isSound, isSoundAs, isDeclaredType, answers } = questions;
   const isNumberKey = (key: ts.Expression): boolean => primitiveAt(key) === "number" && isSound(key);
-  /** A key that is no number, or a spread object, may store under any name. */
-  const mayHideStore = solved(
-    ({ keys, spreads }: ProgramStores): boolean => !keys.every(isNumberKey) || !spreads.every(isSound),
+  /**
+   * A key that is no number, or a spread object, may store under any name. What is read by such a key may be a method,
+   * or a function that stores.
+   */
+  const mayHideAccess = solved(
+    ({ keys, spreads, elementReads }: ProgramStores): boolean =>
+      !keys.every(isNumberKey) ||
+      !spreads.every(isSound) ||
+      elementReads.some((read) => !isNoFunction(oracle.typeFactOf(read)) && !isNumberKey(read.argumentExpression)),
   );
-  const areStoresKnown = (): boolean => !mayHideStore(stores);
-  const mayHideCall = solved(({ elementReads }: ProgramStores): boolean =>
-    elementReads.some((read) => !isNoFunction(oracle.typeFactOf(read)) && !isNumberKey(read.argumentExpression)),
-  );
-  const areCallsKnown = (): boolean => areStoresKnown() && !mayHideCall(stores);
+  const areNamesKnown = (): boolean => !mayHideAccess(stores);
 
   const isSoundProperty = ({ expression, name }: ts.PropertyAccessExpression): boolean =>
     isSound(expression) &&
-    areStoresKnown() &&
+    areNamesKnown() &&
     (isLibraryMember(name) ? stores.storesTo(name.text).length === 0 : isSoundMember(name));
   /** Whatever object it is read from: every store to a property of this name is sound and of one type. */
   const isSoundMember = (name: ts.MemberName): boolean => {
@@ -72,7 +74,7 @@ export function soundMembers(questions: ValueQuestions): SoundMembers {
     );
   };
   const isSoundThis = (value: ts.Expression): boolean => {
-    if (!stores.keepsReceivers || !areCallsKnown()) return false;
+    if (!stores.keepsReceivers || !areNamesKnown()) return false;
     const owner = ts.findAncestor(value, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
     return owner !== undefined && (ts.isMethodDeclaration(owner) || ts.isConstructorDeclaration(owner));
   };
@@ -80,7 +82,7 @@ export function soundMembers(questions: ValueQuestions): SoundMembers {
     { expression, name }: ts.PropertyAccessExpression,
     type: Primitive | undefined,
   ): boolean => {
-    if (!isSound(expression) || !areStoresKnown()) return false;
+    if (!isSound(expression) || !areNamesKnown()) return false;
     const held = stores.storesTo(name.text);
     if (isLibraryMember(name)) return held.length === 0 && answersPrimitive(name);
     return (
@@ -93,5 +95,5 @@ export function soundMembers(questions: ValueQuestions): SoundMembers {
     oracle
       .declarationsOf(name)
       .every((declaration) => ts.isMethodSignature(declaration) && PRIMITIVE_KEYWORDS.has(declaration.type?.kind));
-  return { isSoundProperty, isSoundMethodCall, isSoundThis, areCallsKnown };
+  return { isSoundProperty, isSoundMethodCall, isSoundThis, areNamesKnown };
 }

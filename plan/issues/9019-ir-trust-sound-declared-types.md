@@ -37,10 +37,12 @@ A value the source marks as unsure stays dynamic, also after it went through var
 - an element read (`a[i]` may be missing), a destructured value, an optional field or parameter
 - `JSON.parse`, an object a library makes, an object from a JavaScript file
 - a field that any object of the program stores something else in. Fields are compared by name
-- fields and methods are not trusted at all in a program with an error in a TypeScript file, with `@ts-ignore`,
-  `@ts-expect-error` or `@ts-nocheck`, with `Object.assign`, `defineProperty`, `getPrototypeOf`, `prototype`,
-  `.constructor`, `Proxy` or `eval`, with a store under a computed name, or with an unsure object in a spread
-- the parameters and `this` of a method that is read without a call, by name, in a pattern or by a computed name
+- fields and methods are not trusted at all in a program with an error in a TypeScript file or a comment that silences
+  one, with a use of `Object` that may store or hand out a prototype (`Object.assign`, `Object.create`, `Object` as a
+  value), with `prototype`, `constructor`, `Proxy`, `Reflect` or `eval`, with an access under a computed name that stores,
+  calls or may answer a function, or with an unsure object in a spread
+- the parameters and `this` of a method that is read without a call, by name or in a pattern, or that
+  `Object.values` or `Object.entries` may hand out
 
 For the `string` and `boolean` annotations of plain functions the rule is stricter: the source shows the type of every
 value itself (a literal, a comparison, `+` of strings, a trusted parameter or call). No known program goes wrong there.
@@ -86,6 +88,9 @@ Node on a noisy VM, best of 60, `wasm-opt -O3`, standalone, 2026-12-24:
 | random numbers from a method | 15.4 ms, 39,708 bytes | 12.8 ms, 22,061 bytes |
 | matrix class | 22.9 ms, 55,543 bytes | 18.8 ms, 54,221 bytes |
 | B-tree, SHA-256 (#8953) | same bytes | same bytes |
+
+A small program can grow: `let n = o.v; n = a[0]` goes from 33,572 to 55,785 bytes, because the variable then starts as a
+number and becomes a dynamic value.
 
 Fields still hold dynamic values, so number code on objects stays far behind V8. Fields and arrays with typed storage are
 not part of this issue; neither are exported functions, closures and strings of fields.

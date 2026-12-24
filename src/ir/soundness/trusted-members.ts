@@ -5,6 +5,7 @@
  * them (`sound-values.ts`). Such a read is converted to its type, which shows the type to the compiler and changes nothing
  * about a value that has it. So a program whose types do not hold may get a wrong answer, never a wrong memory access.
  */
+import { isParsedAsJs } from "../../shared/js-source-file.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { hasDynamicScope, outermostParenthesized } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
@@ -24,7 +25,7 @@ export function trustedMembers(
 ): ConvertedMembers {
   const checker = program.getTypeChecker();
   const converted = new Map<ts.Expression, "number" | "boolean">();
-  const typescript = sources.filter((source) => (source.flags & ts.NodeFlags.JavaScriptFile) === 0);
+  const typescript = sources.filter((source) => !isParsedAsJs(source));
   // One wrong object anywhere may be read anywhere.
   if (sources.some(hasDynamicScope) || !typescript.every((source) => isAccepted(program, source))) return converted;
   const stores = programStores(sources);
