@@ -583,6 +583,10 @@ const readableGlobalNames = (
     ? "all"
     : stored;
 
+/** The global names the program's literal evals publish. */
+const publishedNames = ({ publishingEvalSources }: LiteralDynamicCodeSites): ReadonlySet<string> =>
+  new Set([...(publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]));
+
 /** Whether literal dynamic code makes a function value: a `Function` site, or an eval publishing a declaration. */
 const makesLiteralCodeFunctions = ({ functionSites, publishingEvalSources }: LiteralDynamicCodeSites): boolean =>
   functionSites.size > 0 ||
@@ -675,9 +679,7 @@ export function programDynamicContracts(
   const globalNames = programGlobalNames(checker, sourceFiles);
   const conversions = programConversions(checker, sourceFiles, globals.isPristineGlobal);
   const topLevelThis = planTopLevelThis(sourceGoal);
-  const evalGlobalNames = new Set(
-    [...(literalCode.publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]),
-  );
+  const evalGlobalNames = publishedNames(literalCode);
   const propertyVars = ownsGlobalObject
     ? scriptVarProperties(
         checker,
@@ -853,8 +855,7 @@ export function programDynamicContracts(
           mayAnswerBigInt: provenance.mayAnswerBigInt,
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
-          realmBuiltinCaller: () =>
-            builtinCaller && startupSources.some((file) => identity.moduleInitUnitIdBySourceFile.has(file)),
+          realmBuiltinCaller: () => builtinCaller,
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
