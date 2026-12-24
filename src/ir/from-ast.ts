@@ -661,20 +661,13 @@ import {
   leadingEnvironment,
 } from "./functions/this-binding.js";
 import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
-import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import {
   lowerSuperReferenceForm,
   superReference,
   withLiteralHome,
   type SuperReferenceHost,
 } from "./objects/super-references.js";
-import {
-  emitClassValue,
-  isMemberClosure,
-  lowerClassDeclaration,
-  type ClassValueHost,
-  type ClassValueResolver,
-} from "./classes/class-values.js";
+import { emitClassValue, isMemberClosure, lowerClassDeclaration, type ClassValueHost } from "./classes/class-values.js";
 import type { ClassInitializer } from "./classes/class-initializer-units.js";
 import { emitClassInitializer, emitInitializerClosure, type InitializerCode } from "./classes/class-initializers.js";
 import {
