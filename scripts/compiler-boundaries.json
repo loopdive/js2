@@ -2620,6 +2620,14 @@
       "nextBoundary": "Separate source-level block shadowing and capture proofs from the IR binding scope with the frontend lowering."
     },
     {
+      "path": "src/ir/bindings/binding-evaluation-order.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9102",
+      "nextBoundary": "Move the TypeScript for-of head scope and capture analysis to frontend binding resolution."
+    },
+    {
       "path": "src/ir/bindings/for-of-lexical.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3361,6 +3369,61 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/startup/code.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/constant-objects.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/creation-order.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/evaluated-startup.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/loader-module.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/object-loader.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/object-readers.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/object-stream.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/object-types.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/started-heap.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/stream-reader.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/receiver-paths.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -3442,6 +3505,16 @@
     },
     {
       "path": "src/wasm/model/instruction-walk.ts",
+      "state": "clean",
+      "layer": "wasm-model"
+    },
+    {
+      "path": "src/wasm/model/instruction-builders.ts",
+      "state": "clean",
+      "layer": "wasm-model"
+    },
+    {
+      "path": "src/wasm/model/constants.ts",
       "state": "clean",
       "layer": "wasm-model"
     },
@@ -3850,6 +3923,11 @@
     },
     {
       "path": "src/shared/contracts/rows-by-key.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/strong-components.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -14093,6 +14171,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/number-operations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rule for the operators that answer a Number (#9092), asked by number-parameters.ts and number-names.ts; moves with them under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/operand-admissibility.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18461,6 +18547,11 @@
       "layer": "wasm-physical"
     },
     {
+      "path": "src/wasm/physical/started-module.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
       "path": "src/wasm/physical/type-layout.ts",
       "state": "clean",
       "layer": "wasm-physical"
@@ -22783,6 +22874,14 @@
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
       "nextBoundary": "Syntax rule for the names a node writes (the write half of builtin-global-binding.ts); moves with builtin-global-binding.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/realm/number-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rule for the keys that are numbers by the names a program binds (#9092), asked by realm-member-writes.ts; moves with it under frontend/ts."
     },
     {
       "path": "src/ir/realm/realm-member-writes.ts",

@@ -483,6 +483,8 @@ function formatInstr(instr: Instr, _depth: number): string {
       return `struct.set ${instr.typeIdx} ${instr.fieldIdx}`;
     case "array.new":
       return `array.new ${instr.typeIdx}`;
+    case "array.new_data":
+      return `array.new_data ${instr.typeIdx} ${instr.dataIdx}`;
     case "array.new_fixed":
       return `array.new_fixed ${instr.typeIdx} ${instr.length}`;
     case "array.new_default":

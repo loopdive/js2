@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { withFakeWasmOpt } from "./helpers/fake-wasm-opt.js";
+import { ENGINE_REFUSED_REGEXP } from "./helpers/prepared-node-agreement.js";
 import { type BenchmarkResult, runBenchmark } from "../benchmarks/harness.js";
 import { buildHistory, generateMarkdown } from "../benchmarks/report.js";
 import { mixedBenchmarks } from "../benchmarks/suites/mixed.js";
@@ -148,13 +149,13 @@ fs.writeFileSync(args[args.indexOf("-o") + 1], Buffer.concat([input, section]));
   }, 60_000);
 
   it("treats a function body the path could not lower as a refusal and names it", async () => {
-    const js = `export function bench() { var x = 1; { let x = 2; x++; } return x; }\n`;
+    const js = `export function bench() { return ${ENGINE_REFUSED_REGEXP}.test("a"); }\n`;
     const build = await compilePreparedBenchmark(typedEntryProgram(js, [{ name: "bench", arity: 0 }]), {
       target: "standalone",
     });
     expect(build).toMatchObject({ ok: false, stage: "abort-body" });
     if (build.ok) return;
-    expect(build.error).toMatch(/^1 abort body\(ies\): bench: .*redeclaration of 'x'/);
+    expect(build.error).toMatch(/^1 abort body\(ies\): bench: /);
   }, 60_000);
 });
 
