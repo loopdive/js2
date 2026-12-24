@@ -11,12 +11,20 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeIsBoolean, irVal, type IrClassShape, type IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { F64, I32, PROTOTYPE_SLOT, type ReferenceStorage, type SlotStorage } from "./sealed-shapes.js";
+import { emitF64Hole, emitF64IsHole } from "../numeric/f64-undefined-marker.js";
+import {
+  F64,
+  type HiddenStorage,
+  I32,
+  PROTOTYPE_SLOT,
+  type ReferenceStorage,
+  type SlotStorage,
+} from "./sealed-shapes.js";
 
 /** What a site's value is outside its slot: the slot's own type, a number for an int32, or the dynamic value. */
 export function valueType({ kind, type }: SlotStorage): IrType {
   if (kind === "int32") return F64;
-  return kind === "dynamic" || kind === "reference" ? irDynamic() : type;
+  return kind === "dynamic" || kind === "reference" || kind === "optional-f64" ? irDynamic() : type;
 }
 
 export const boxed = (builder: IrFunctionBuilder, value: IrValueId): IrValueId => {
@@ -31,8 +39,25 @@ export function unboxed(builder: IrFunctionBuilder, value: IrValueId, type: IrTy
   if (type.kind === "dynamic" || builder.typeOf(value).kind !== "dynamic") return value;
   const operand = builder.boxOperand(value);
   if (operand !== undefined && isSameKind(builder.typeOf(operand), type)) return operand;
+  if (builder.numberContent(value) !== undefined) return builder.emitDynToNumber(value);
   if (type.kind === "string") return builder.emitDynToString(value);
   return irTypeIsBoolean(type) ? builder.emitDynTruthy(value) : builder.emitUnbox(value, JS_TAG_IDS.NumberF64);
+}
+
+/** ToNumber of `value` as an f64, which the facts say is a number or undefined. */
+export const numberOf = (builder: IrFunctionBuilder, value: IrValueId, mayBeUndefined: boolean): IrValueId => {
+  const operand = builder.boxOperand(value) ?? value;
+  return mayBeUndefined && builder.typeOf(operand).kind === "dynamic"
+    ? builder.emitDynToNumber(value)
+    : unboxed(builder, value, F64);
+};
+
+/** The dynamic form of `value`, which only the code that uses it makes. */
+export function boxedLater(builder: IrFunctionBuilder, value: IrValueId): IrValueId {
+  if (builder.typeOf(value).kind === "dynamic") return value;
+  const box = builder.deferValue(irDynamic(), () => boxed(builder, value));
+  builder.noteBox(box, value);
+  return box;
 }
 
 const isSameKind = (type: IrType, other: IrType): boolean =>
@@ -56,10 +81,40 @@ function referenceOf(
 const agreeOnNull = (from: ReferenceStorage["absent"], to: ReferenceStorage["absent"]): boolean =>
   from === to || from === "never" || to === "never" || (from !== "undefined" && to !== "undefined");
 
+/** A number or undefined as a site's value: every use as a number reads the f64, and no other one makes the box. */
+function fromOptionalNumber(builder: IrFunctionBuilder, content: IrValueId): IrValueId {
+  const value = builder.deferValue(irDynamic(), () =>
+    builder.emitIfElseValue(
+      emitF64IsHole(builder, content),
+      () => builder.emitDynUndefined(),
+      () => boxed(builder, content),
+      irDynamic(),
+    ),
+  );
+  builder.noteNumberContent(value, content);
+  return value;
+}
+
+/** A site's value, which is a number or undefined, as the f64 whose hole is undefined. */
+function intoOptionalNumber(builder: IrFunctionBuilder, value: IrValueId): IrValueId {
+  const known = builder.numberContent(value);
+  if (known !== undefined) return known;
+  const number = () => builder.emitQuietNumber(unboxed(builder, value, F64));
+  const operand = builder.boxOperand(value) ?? value;
+  if (builder.typeOf(operand).kind !== "dynamic") return number();
+  return builder.emitIfElseValue(
+    builder.emitTagTest(value, JS_TAG_IDS.Undefined),
+    () => emitF64Hole(builder),
+    number,
+    F64,
+  );
+}
+
 /** The site's value of a slot's content. */
 export function fromContent(builder: IrFunctionBuilder, content: IrValueId, storage: SlotStorage): IrValueId {
   if (storage.kind === "dynamic") return boxed(builder, content);
   if (storage.kind === "int32") return builder.emitUnary("f64.convert_i32_s", content, F64);
+  if (storage.kind === "optional-f64") return fromOptionalNumber(builder, content);
   if (storage.kind !== "reference") return content;
   let known = references.get(builder);
   if (!known) references.set(builder, (known = new Map()));
@@ -87,6 +142,7 @@ export function intoContent(builder: IrFunctionBuilder, value: IrValueId, storag
     return storage.type.kind === "dynamic" ? dynamic : builder.emitCoerceToExternref(dynamic);
   }
   if (storage.kind === "int32") return builder.emitUnary("i32.trunc_sat_f64_s", unboxed(builder, value, F64), I32);
+  if (storage.kind === "optional-f64") return intoOptionalNumber(builder, value);
   if (storage.kind !== "reference") return unboxed(builder, value, storage.type);
   const { absent } = storage;
   const known = referenceOf(builder, value);
@@ -102,10 +158,16 @@ export function intoContent(builder: IrFunctionBuilder, value: IrValueId, storag
 }
 
 /** What stands for no value: `undefined` where the storage holds it, else what the type starts with. */
-export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage): IrValueId {
+export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage | HiddenStorage): IrValueId {
   switch (storage.kind) {
     case "f64":
       return builder.emitConst({ kind: "f64", value: 0 }, storage.type);
+    case "optional-f64":
+      return emitF64Hole(builder);
+    case "elements":
+      return builder.emitVecNewFixed([], F64, storage.type);
+    case "object":
+      return builder.emitConst({ kind: "null", ty: storage.type }, storage.type);
     case "int32":
       return builder.emitConst({ kind: "i32", value: 0 }, storage.type);
     case "boolean":

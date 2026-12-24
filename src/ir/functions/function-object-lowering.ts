@@ -630,13 +630,11 @@ export function dynamicMemberRead(
   cx: FunctionObjectLoweringHost,
 ): IrValueId {
   const sealed = cx.sealedSites?.member(access);
-  if (sealed) return sealed.readDynamic(cx.builder, receiver);
-  return ts.isPropertyAccessExpression(access)
-    ? namedMemberRead(cx.builder, receiver, access.name.text)
-    : cx.builder.emitDynMemberGet(
-        receiver,
-        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
-      );
+  if (ts.isPropertyAccessExpression(access))
+    return sealed ? sealed.readDynamic(cx.builder, receiver) : namedMemberRead(cx.builder, receiver, access.name.text);
+  const { argumentExpression } = access;
+  const key = functionObjectDynamicValue(cx.lowerExpression(argumentExpression), argumentExpression, cx);
+  return sealed ? sealed.readDynamic(cx.builder, receiver, key) : cx.builder.emitDynMemberGet(receiver, key);
 }
 
 export function lowerFunctionObjectMemberCall(

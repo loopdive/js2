@@ -9,6 +9,7 @@ import { ts as api } from "../../ts-api.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
+import { type NumberArrays, numberArrays } from "../analysis/object-flow/number-arrays.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import { type FieldType, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
@@ -48,9 +49,13 @@ export interface SealedView {
   readonly calls: ReadonlyMap<ts.CallExpression, SealedCall>;
   /** The functions that `+` runs to turn an operand into text, where instances reach it. */
   readonly addends: ReadonlyMap<ts.Expression, readonly SealedTarget[]>;
+  readonly numberArrays: Pick<NumberArrays, "exist" | "isMadeAt"> & {
+    /** The accesses of these arrays, and whether null or undefined reaches them too. */
+    readonly accesses: ReadonlyMap<ts.Node, boolean>;
+  };
   typeOf(expression: ts.Expression): FieldType;
   /** What the local holds, over all its stores. */
-  typeOfLocal(local: ts.VariableDeclaration): FieldType;
+  typeOfLocal(local: ts.VariableDeclaration | ts.ParameterDeclaration): FieldType;
   /** The number that every read of the name gives, where it is a constant of the program. */
   constantOf(name: ts.Identifier): number | undefined;
 }
@@ -68,7 +73,8 @@ export interface SealedFacts extends SealedView {
 export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFacts {
   const { flow } = known;
   const { contexts, functions } = flow;
-  const layouts = sealedLayouts(known);
+  const arrays = numberArrays(source, known);
+  const layouts = sealedLayouts(known, arrays);
   const places = placesIn(source);
 
   /** What `node` makes, where it is always an instance of the one function that it calls. */
@@ -114,6 +120,11 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
       mayBeNullish: open !== undefined || [...types].some(isNullish),
     };
   };
+  /** Whether null or undefined reaches the access too, where it is one of an array of numbers. */
+  const arrayAccessAt = ({ expression }: Access): boolean | undefined => {
+    const receiver = known.expression(expression);
+    return arrays.areAll(receiver) ? [...receiver.types].some(isNullish) : undefined;
+  };
   const calls = new Map<object, SealedCall | undefined>();
   const callAt = (call: ts.CallExpression): SealedCall | undefined => {
     const here = contexts.copy(call, call);
@@ -154,6 +165,11 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
       constructions: found(constructions, here(constructionAt)),
       calls: found(calls, here(callAt)),
       addends: found(addends, here(invocations.addend)),
+      numberArrays: {
+        exist: arrays.exist,
+        isMadeAt: here(arrays.isMadeAt),
+        accesses: found(accesses, here(arrayAccessAt)),
+      },
       typeOf,
       typeOfLocal: here((local) => layouts.typeOfValue(known.declared(local))),
       constantOf: constantVars(known, typeOf),

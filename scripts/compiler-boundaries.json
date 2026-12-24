@@ -2655,6 +2655,14 @@
       "nextBoundary": "Frontend class values (#7840): ClassDefinitionEvaluation over the class's member units and their function objects; moves with function-declaration-values.ts."
     },
     {
+      "path": "src/ir/classes/number-array-sites.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9115",
+      "nextBoundary": "Reads, writes and makers of the arrays of numbers (#9115), over the shapes of sealed-shapes.ts."
+    },
+    {
       "path": "src/ir/classes/sealed-shapes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13665,6 +13673,14 @@
       "destination": "frontend-ts",
       "owner": "8944",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/number-arrays.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9115",
+      "nextBoundary": "Uses of an array that an array of f64 answers (#9115); moves with object-flow/ under frontend/ts."
     },
     {
       "path": "src/ir/analysis/object-flow/numbers.ts",

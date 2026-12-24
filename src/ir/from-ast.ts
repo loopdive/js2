@@ -238,14 +238,14 @@ import {
 } from "./classes/sealed-calls.js";
 import type { SealedSites } from "./classes/sealed-instances.js";
 import {
+  bindParameter,
   declareEmptyLocal,
   declareSealedLocal,
   readSealedLocal,
   typed,
-  writeSealedLocal,
 } from "./classes/sealed-locals.js";
 import type { SlotStorage } from "./classes/sealed-shapes.js";
-import { boxed, knownNullish, unboxed, valueType } from "./classes/sealed-values.js";
+import { boxed, boxedLater, emptyContent, knownNullish, numberOf, valueType } from "./classes/sealed-values.js";
 import { staticMemberBindingIsUnsound } from "./classes/class-overrides.js";
 import { countedStringAppendPlanIsCurrent } from "./analysis/counted-string-append.js";
 import { collectOwnedStringAppendSymbols, stringBuilderSlotPlan } from "./strings/string-builder-shape.js";
@@ -326,6 +326,8 @@ import {
   initializeEntryLexical,
   isCell,
   readCell,
+  storeInCell,
+  storeInSlot,
   writeCell,
 } from "./functions/entry-lexical-cells.js";
 import { blockScopeStatements } from "../shared/annexb-block-functions.js";
@@ -1928,6 +1930,16 @@ function sourceMapResult(scope: FrontendSourceScope) {
     ? { sourceMapDerivedSources: Object.freeze([...scope.sourceMapState.derived]) }
     : undefined;
 }
+/** (#9115) The storage that the facts give a parameter which arrives as a dynamic value and lives in no cell. */
+const typedParameterStorage = (
+  parameter: ts.ParameterDeclaration,
+  type: IrType,
+  cx: Pick<AstToIrOptions, "checker" | "resolver">,
+) =>
+  type.kind === "dynamic" && sharedStorageOf(parameter, cx) !== "cell"
+    ? cx.resolver?.sealedSites?.parameterStorage(parameter)
+    : undefined;
+
 function lowerMutableParameterStorage(
   param: { name: string; type: IrType; value: IrValueId },
   options: Pick<AstToIrOptions, "logicalVectorTypes" | "resolver">,
@@ -2286,7 +2298,7 @@ export function lowerFunctionAstToIr(
   // openBlock destructure preamble.
   const parameterValues: IrValueId[] = [];
   const pendingDestructures: { pattern: ts.BindingPattern; value: IrValueId }[] = [];
-  const pendingMutableParams: { name: string; type: IrType; value: IrValueId }[] = [];
+  const pendingParameters: (() => void)[] = [];
   const pendingBindings: PendingParameterBinding[] = [];
   const tdzDefaults = refuseParameterTdzReads(
     fn.parameters,
@@ -2310,11 +2322,20 @@ export function lowerFunctionAstToIr(
       pendingDestructures.push({ pattern: astParam.name, value: v });
       continue;
     }
-    if (mutableParameter(astParam, p.name)) {
-      pendingMutableParams.push({ name: p.name, type: p.type, value: v });
-    } else {
+    const param = { name: p.name, type: p.type, value: v };
+    const isWritten = mutableParameter(astParam, p.name);
+    const content = typedParameterStorage(astParam, p.type, options);
+    if (!isWritten && !content) {
       scope.set(p.name, { kind: "local", value: v, type: p.type });
+      continue;
     }
+    const store = (): void => {
+      if (content) scope.set(p.name, bindParameter(builder, p.name, content, v, isWritten));
+      else lowerMutableParameterStorage(param, options, name, scope, builder);
+    };
+    pendingParameters.push(() =>
+      sourceScope ? withGeneratedSourceSite(sourceScope, "binding-scaffold", astParam, store) : store(),
+    );
   }
   let constructorInitSelf: IrValueId | undefined;
   if (options.constructorInitClassShape) {
@@ -2329,17 +2350,8 @@ export function lowerFunctionAstToIr(
   // A parameter that is reassigned reads through mutable storage like a reassigned `let`: seed one slot from the
   // incoming SSA value before any user-body instruction. Selection admits scalar/string parameters plus dynamic ones
   // whose assignments can be boxed into the canonical carrier, so every accepted type has an exact slot.
-  for (const param of pendingMutableParams) {
-    if (sourceScope) {
-      const parameter = fn.parameters.find(
-        (parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === param.name,
-      );
-      if (!parameter) return sourceMapLoweringUnsupported("missing mutable parameter cause");
-      withGeneratedSourceSite(sourceScope, "binding-scaffold", parameter, () =>
-        lowerMutableParameterStorage(param, options, name, scope, builder),
-      );
-    } else lowerMutableParameterStorage(param, options, name, scope, builder);
-  }
+  // (#9115) One whose type the facts give is taken out of its carrier here once.
+  for (const storeParameter of pendingParameters) storeParameter();
 
   if (eagerGenerator) refuseIrGenerator(name);
   // (#1373b C-1) An async fn needs no prologue: `await` lowers per lane in lower.ts. (#8125) A generator's body is
@@ -2629,7 +2641,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
   for (const [name, storage] of names) {
     if (hoisting.bodyVarBinding(cx.scope.get(name), body)) continue;
     if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
-    else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
+    else bindHoistedSlot(name, body, cx);
   }
   bindSharedParameters(parametersOf(body.parent as VarScope), cx);
   hideShadowed(body, cx); // the function's own name, a local one: only `<module-init>` has module bindings
@@ -2683,13 +2695,33 @@ function enterBlock(block: ts.Block | ts.CaseBlock, cx: LowerCtx): LowerCtx {
   return own;
 }
 
+/** A slot of the type the facts give the name's values, else of the dynamic value, `undefined` until its first store. */
+function bindHoistedSlot(name: string, bodyVar: ts.Block, cx: LowerCtx): void {
+  const place = (initialize: () => void): void => initialize();
+  const content = cx.resolver?.sealedSites?.hoistedVarStorage(name, bodyVar, "slot", cx.checker!);
+  if (content) cx.scope.set(name, { ...declareEmptyLocal(cx.builder, name, content, place), bodyVar });
+  else bindUndefinedDynamicSlot(name, place, cx, bodyVar);
+}
+
 function bindHoistedCell(
   name: string,
   role: { readonly bodyVar: ts.Block } | { readonly blockFunction: BlockFunctionBinding },
   cx: LowerCtx,
 ): void {
-  const cell = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), irDynamic());
-  cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner: irDynamic() }, ...role });
+  const content =
+    "bodyVar" in role
+      ? cx.resolver?.sealedSites?.hoistedVarStorage(name, role.bodyVar, "cell", cx.checker!)
+      : undefined;
+  const first = content ? emptyContent(cx.builder, content) : cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+  const inner = content?.type ?? irDynamic();
+  const cell = cx.builder.emitRefCellNew(first, inner);
+  cx.scope.set(name, {
+    kind: "local",
+    value: cell,
+    type: { kind: "boxed", inner },
+    ...(content && { content }),
+    ...role,
+  });
 }
 
 function assignFunctionValues(declarations: readonly ts.FunctionDeclaration[], cx: LowerCtx): void {
@@ -3262,6 +3294,8 @@ export type ScopeBinding =
        * the name in that body is a write.
        */
       bodyVar?: ts.Block;
+      /** (#9115) How the cell holds its values, where the facts give them a type. */
+      content?: SlotStorage;
       /** (#7354 L0c) The cell of a block function, bound at its block's entry. */
       blockFunction?: BlockFunctionBinding;
       /** (#8477) A lexical declaration its block's entry binds. */
@@ -5349,12 +5383,24 @@ function lowerAmbientIntrinsicValue(expr: ts.Identifier, cx: LowerCtx): IrValueI
   return cx.builder.emitDynMemberGet(target, key);
 }
 
+/** (#9115) The array `expr` makes, where the program uses it only as one of numbers and no vector stands for it. */
+function lowerNumberArray(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
+  if (cx.resolver?.numberVectors?.isVector(expr)) return undefined;
+  return cx.resolver?.sealedSites?.numberArray(expr, cx.builder, {
+    lower: (element) => lowerExpr(element, cx, irDynamic()),
+    makeOrdinary: (length) =>
+      cx.builder.emitDynConstruct(lowerExpr((expr as ts.NewExpression).expression, cx, irDynamic()), [length]),
+  });
+}
+
 function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerExprUnchecked(expr, cx, hint));
   if (ts.isParenthesizedExpression(expr)) {
     return lowerExpr(expr.expression, cx, hint);
   }
+  const numbers = lowerNumberArray(expr, cx);
+  if (numbers !== undefined) return numbers;
   // (#3583) Type-erased assertion wrappers emit nothing at runtime, so lowering
   // is the operand's lowering under the SAME hint — the hint comes from the
   // consuming context (declared type / param ABI / return ABI), which is what
@@ -6910,9 +6956,17 @@ function dynamicMember(
     return { target, key, sloppy, sealed };
   }
   // (#7579) An element's key is evaluated after the receiver, as the dynamic value its access converts.
+  if (sealed) return { target, key: lowerSiteKey(lhs.argumentExpression, cx), sloppy, sealed };
   const value = lowerExpr(lhs.argumentExpression, cx, irDynamic());
   const convertsKey = keyMayRunCode(lhs.argumentExpression, cx.builder.typeOf(value));
-  return { target, key: boxDynamicStoreOperand(value, lhs.argumentExpression, cx), convertsKey, sloppy, sealed };
+  return { target, key: boxDynamicStoreOperand(value, lhs.argumentExpression, cx), convertsKey, sloppy };
+}
+
+/** (#9115) The key at an access of a struct as the dynamic value, which only a key that is no index needs. */
+function lowerSiteKey(key: ts.Expression, cx: LowerCtx): IrValueId {
+  const value = lowerExpr(key, cx, irDynamic());
+  const isNumber = cx.resolver?.sealedSites?.numericOf(key) === "number";
+  return boxedLater(cx.builder, isNumber ? provenNumber(key, value, cx) : value);
 }
 
 /** A dynamic member store's key or value, boxed onto the carrier when it lowers concrete. */
@@ -7114,11 +7168,12 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
     // concrete value are boxed onto the carrier; a known sloppy function code ignores a failed `[[Set]]`.
     const carrier = memberCarrier(recv, lhs.expression, cx);
     const arg = lhs.argumentExpression;
-    const key = emitIteratorKey(arg, cx) ?? lowerDynamicStoreOperand(arg, cx);
-    const result = lowerExpr(rhs, cx, irDynamic());
-    const value = boxDynamicStoreOperand(result, rhs, cx);
     const sealed = cx.resolver?.sealedSites?.member(lhs);
-    memberReference(cx.builder, { target: carrier, key, sloppy: cx.functionCodeStrict === false, sealed }).write(value);
+    const key = sealed ? lowerSiteKey(arg, cx) : (emitIteratorKey(arg, cx) ?? lowerDynamicStoreOperand(arg, cx));
+    const result = lowerExpr(rhs, cx, irDynamic());
+    const member: DynamicMember = { target: carrier, key, sloppy: cx.functionCodeStrict === false, sealed };
+    const isPlain = storesPlainField(member, cx.builder.typeOf(result));
+    memberReference(cx.builder, member).write(isPlain ? result : boxDynamicStoreOperand(result, rhs, cx));
     return result;
   }
   const recvVal = asVal(recvType);
@@ -7507,8 +7562,11 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
   // (#7557, #8266) A string-literal key on a raw externref or primitive receiver is the named read `recv.key`.
   if (dynamicElementReceiver(recvType, arg, cx)) {
     const carrier = memberCarrier(recv, expr.expression, cx);
-    if (!isStringLitKey)
+    if (!isStringLitKey) {
+      const site = cx.resolver?.sealedSites?.member(expr);
+      if (site) return site.read(cx.builder, carrier, lowerSiteKey(arg, cx));
       return cx.builder.emitDynMemberGet(carrier, emitIteratorKey(arg, cx) ?? lowerDynamicStoreOperand(arg, cx));
+    }
     return dynamicNamedRead(expr, carrier, (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text, cx);
   }
 
@@ -10676,21 +10734,23 @@ function admittedCompoundRhsToF64(value: IrValueId, rhs: ts.Expression, cx: Lowe
 /** (#9045) Whether the facts of a program with sealed constructors make `left + right` a sum of numbers. */
 const areProvenNumbers = (left: ts.Expression, right: ts.Expression, cx: LowerCtx): boolean => {
   const sites = cx.resolver?.sealedSites;
-  return sites?.primitiveOf(left) === "number" && sites.primitiveOf(right) === "number";
+  return sites?.numericOf(left) !== undefined && sites.numericOf(right) !== undefined;
 };
 
 /** `value`, which `source` gave, as a number where the facts say so. */
-const provenNumber = (source: ts.Expression, value: IrValueId, cx: LowerCtx): IrValueId =>
-  cx.resolver?.sealedSites?.primitiveOf(source) === "number" ? unboxed(cx.builder, value, IR_F64) : value;
+const provenNumber = (source: ts.Expression, value: IrValueId, cx: LowerCtx): IrValueId => {
+  const numeric = cx.resolver?.sealedSites?.numericOf(source);
+  return numeric ? numberOf(cx.builder, value, numeric === "optional") : value;
+};
 
-/** The sum of two proven numbers, of which `left` is evaluated. */
-function emitProvenSum(left: IrValueId, right: ts.Expression, cx: LowerCtx): IrValueId {
-  const asNumber = (value: IrValueId): IrValueId => {
-    const number = unboxed(cx.builder, value, IR_F64);
+/** The sum of two proven numbers, of which `left` has given `old`. */
+function emitProvenSum(left: ts.Expression, old: IrValueId, right: ts.Expression, cx: LowerCtx): IrValueId {
+  const asNumber = (source: ts.Expression, value: IrValueId): IrValueId => {
+    const number = provenNumber(source, value, cx);
     return emitUnaryToNumber(number, cx.builder.typeOf(number), cx)!;
   };
   const rhs = lowerExpr(right, cx, IR_F64);
-  return cx.builder.emitBinary("f64.add", asNumber(left), asNumber(rhs), IR_F64);
+  return cx.builder.emitBinary("f64.add", asNumber(left, old), asNumber(right, rhs), IR_F64);
 }
 
 /**
@@ -10706,7 +10766,7 @@ function dynamicCompoundStep(
   cx: LowerCtx,
 ): { readonly updated: IrValueId; readonly stored: IrValueId } {
   if (token === ts.SyntaxKind.PlusEqualsToken && areProvenNumbers(left, rhs, cx)) {
-    const updated = emitProvenSum(old, rhs, cx);
+    const updated = emitProvenSum(left, old, rhs, cx);
     return { updated, stored: dynamicBinaryOnCarrier(updated, cx) };
   }
   const rhsValue = lowerExpr(rhs, cx, irDynamic());
@@ -13483,19 +13543,20 @@ function storeIdentifierWrite(
     return newValue;
   }
   if (isCell(binding)) {
-    const newValue = lower(binding.type.inner);
+    const held = heldType(binding)!;
+    const newValue = lower(held);
     // (#7354 L0c) A cell of the dynamic value (the Prepared lane's) stores the value in the carrier.
     const stored =
-      binding.type.inner.kind === "dynamic"
+      held.kind === "dynamic"
         ? fromSource(newValue, (source) =>
             functionObjects.concreteIntoDynamic(newValue, source, functionObjectLoweringHost(cx)),
           )
         : newValue;
     const newType = cx.builder.typeOf(stored);
-    if (!irTypeAssignable(newType, binding.type.inner)) {
+    if (!irTypeAssignable(newType, held)) {
       demoteToLegacy(
         "property-write-unsupported",
-        `ir/from-ast: assignment to captured "${id.text}" (${describeIrType(binding.type.inner)}) got ${describeIrType(newType)} in ${cx.funcName}`,
+        `ir/from-ast: assignment to captured "${id.text}" (${describeIrType(held)}) got ${describeIrType(newType)} in ${cx.funcName}`,
       );
     }
     writeCell(binding, id.text, stored, cx.builder);
@@ -13535,7 +13596,7 @@ function storeIdentifierWrite(
   // level (the asType invariant guarantees this).
   if (binding.content) {
     const result = lower(binding.type);
-    writeSealedLocal(cx.builder, binding.slotIndex, binding.content, result);
+    storeInSlot(binding, result, cx.builder);
     return result;
   }
   const logicalType = binding.asType ?? binding.type;
@@ -13570,17 +13631,14 @@ function lowerUnboundUpdate(id: ts.Identifier, cx: LowerCtx, action: string): Ir
 /** The storage a read-modify-write of `id` works on. Its read checks a cell's initialization, so its write does not. */
 function writableStorage(id: ts.Identifier, binding: ScopeBinding, action: string, cx: LowerCtx) {
   const { builder } = cx;
-  if (binding.kind === "slot" && binding.content) {
-    const { slotIndex, content } = binding;
-    const read = (): IrValueId => readSealedLocal(builder, slotIndex, content);
-    const write = (value: IrValueId): void => writeSealedLocal(builder, slotIndex, content, value);
-    return { storage: binding, logicalType: binding.type, read, write };
-  }
   if (binding.kind === "slot") {
-    const logicalType = binding.asType ?? binding.type;
-    const read = (): IrValueId => builder.emitSlotReadAs(binding.slotIndex, logicalType);
-    const write = (value: IrValueId): void => builder.emitSlotWrite(binding.slotIndex, value);
-    return { storage: binding, logicalType, read, write };
+    const write = (value: IrValueId): void => storeInSlot(binding, value, builder);
+    return {
+      storage: binding,
+      logicalType: binding.asType ?? binding.type,
+      read: () => readSlotBinding(binding, cx),
+      write,
+    };
   }
   if (binding.kind === "moduleGlobal") {
     const read = (): IrValueId => builder.emitGlobalGet(binding.globalRef, binding.type);
@@ -13589,8 +13647,8 @@ function writableStorage(id: ts.Identifier, binding: ScopeBinding, action: strin
   }
   if (!isCell(binding)) return refuseNonSlotWrite(id, action, cx);
   const read = (): IrValueId => readCell(binding, id.text, builder);
-  const write = (value: IrValueId): void => builder.emitRefCellSet(binding.value, value);
-  return { storage: binding, logicalType: binding.type.inner, read, write };
+  const write = (value: IrValueId): void => storeInCell(binding, value, builder);
+  return { storage: binding, logicalType: heldType(binding)!, read, write };
 }
 
 /**
@@ -13702,7 +13760,7 @@ function lowerCompoundAssignment(
   // (#9045) So does a `+=` on a slot of the facts, which stays a number whatever the RHS is by the checker.
   const isStepOfFacts = storage.kind === "slot" && storage.content && compoundOp === ts.SyntaxKind.PlusEqualsToken;
   if (slotFamily === "dynamic" || isStepOfFacts) {
-    const { updated, stored } = dynamicCompoundStep(compoundOp, boxed(cx.builder, read()), id, rhs, cx);
+    const { updated, stored } = dynamicCompoundStep(compoundOp, boxedLater(cx.builder, read()), id, rhs, cx);
     write(stored);
     return updated;
   }
@@ -15229,7 +15287,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   if (undefCompare !== null) return undefCompare;
 
   if (op === ts.SyntaxKind.PlusToken && areProvenNumbers(expr.left, expr.right, cx))
-    return emitProvenSum(lowerExpr(expr.left, cx, IR_F64), expr.right, cx);
+    return emitProvenSum(expr.left, lowerExpr(expr.left, cx, IR_F64), expr.right, cx);
   const additive = op === ts.SyntaxKind.PlusToken ? provenAdditiveOperands(expr, cx) : UNPROVEN_ADDITION;
 
   // (#3741) i32 fast paths that need to choose the OPERANDS' representation:
@@ -15498,7 +15556,10 @@ function lowerBinaryOperands(
       const mixed = requireMixedPrimitiveConditionalProof(source, "string `+` operand", cx);
       if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional: source, mixed }, cx);
     }
-    return provenNumber(operand, lowerExpr(operand, cx, irVal({ kind: "f64" })), cx);
+    const value = lowerExpr(operand, cx, irVal({ kind: "f64" }));
+    // (#9115) Beside a string, and in an equality, undefined is no number.
+    const isRead = isNumericReaderOperator(op) || cx.resolver?.sealedSites?.numericOf(operand) === "number";
+    return isRead ? provenNumber(operand, value, cx) : value;
   };
   const added = (operand: ts.Expression, value: IrValueId): IrValueId =>
     cx.resolver?.sealedSites?.addend(operand, cx.builder, value) ?? value;
@@ -16932,9 +16993,17 @@ function liftClosureBody(
   const { mutatedLets, mutableParameter } = hoisting.functionMutations(expr, { ...cx, functionCodeStrict });
   /** A reassigned parameter's slot, seeded from its value once (#7926) its entry binding has run. */
   const storeMutableParameter = (parameter: ts.ParameterDeclaration): void => {
-    if (!(functionMemberClosure || writtenParameterSlots)) return;
-    if (!ts.isIdentifier(parameter.name) || !mutableParameter(parameter, parameter.name.text)) return;
+    if (!ts.isIdentifier(parameter.name)) return;
     const binding = scope.get(parameter.name.text);
+    const isWritten =
+      Boolean(functionMemberClosure || writtenParameterSlots) && mutableParameter(parameter, parameter.name.text);
+    const content = binding?.kind === "local" ? typedParameterStorage(parameter, binding.type, cx) : undefined;
+    if (binding?.kind === "local" && content) {
+      const { text } = parameter.name;
+      scaffold(parameter, () => scope.set(text, bindParameter(builder, text, content, binding.value, isWritten)));
+      return;
+    }
+    if (!isWritten) return;
     if (binding?.kind !== "local") demoteToLegacy("body-shape-rejected", "function-member closure parameter binding");
     const param = { name: parameter.name.text, type: binding.type, value: binding.value };
     scaffold(parameter, () =>

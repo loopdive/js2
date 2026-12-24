@@ -93,6 +93,7 @@ export function reserveSealedClasses(
   types: readonly TypeDef[],
   classes: readonly PhysicalSealedClass[],
   stringType: ValType | undefined,
+  vectorType: (type: IrType) => ValType | undefined,
 ): SealedClassTypes | undefined {
   if (!classes.length) return undefined;
   const [header, ...instances] = classes.map((row) => row.shape);
@@ -104,13 +105,19 @@ export function reserveSealedClasses(
   const structOf = (classId: IrClassId): number => indexOf.get(classId) ?? root;
   const fieldType = (type: IrType): ValType => {
     if (type.kind === "string" && stringType) return stringType;
+    const vector = vectorType(type);
+    if (vector) return vector;
     if (type.kind !== "val") throw new Error(`a sealed instance has no slot for ${type.kind}`);
     if (type.typeRef?.binding.kind === "class")
       return { kind: "ref_null", typeIdx: structOf(type.typeRef.binding.classId) };
     return { kind: type.val.kind } as ValType;
   };
   const reserve = (name: string, shape: IrClassShape, superTypeIdx: number, final?: true): void => {
-    const fields = shape.fields.map((field) => ({ name: field.name, type: fieldType(field.type), mutable: true }));
+    const fields = shape.fields.map((field) => ({
+      name: field.name,
+      type: fieldType(field.type),
+      mutable: field.type.kind !== "vec",
+    }));
     tx.reserveType(`physical:sealed-class:${name}`, {
       kind: "struct",
       name: shape.className,

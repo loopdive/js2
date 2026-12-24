@@ -41,6 +41,7 @@ import {
   type Key,
   type Shape,
   SYMBOL,
+  UNSPELLED,
 } from "./objects.js";
 import { Outside } from "./outside.js";
 
@@ -72,6 +73,8 @@ export class ProgramFlow implements Machine {
   readonly thrown = new Cell(this.growth);
   readonly conversions = new Conversions(this);
   readonly #cells = new Map<object, Map<string, Cell>>();
+  /** The keys that are stored in an object that the file does not know. */
+  readonly #storedAnywhere = new Set<Key>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
   constructor(
@@ -138,6 +141,9 @@ export class ProgramFlow implements Machine {
     for (const roles of this.#objects.values()) yield* roles.values();
   }
 
+  /** Whether a store into an object that the file does not know, as the global one can be, can create `name`. */
+  mayBeStoredAnywhere = (name: string): boolean => this.#storedAnywhere.has(name) || this.#storedAnywhere.has(ANY);
+
   // ── Properties ──────────────────────────────────────────────────────────────────────────────────────────────────
 
   read(of: Known, key: Key, at: ts.Node, self?: Known): Known {
@@ -173,10 +179,10 @@ export class ProgramFlow implements Machine {
       if (type === "undefined" || type === "null") continue;
       if (key === "__proto__") {
         found.add(this.#above(type, at));
-        if (typeof type !== "string" && !type.names()) found.add(open("property whose name is not spelled", at));
+        if (typeof type !== "string" && !type.names()) found.add(open(UNSPELLED.read, at));
         continue;
       }
-      if (typeof type !== "string" && typeof key !== "string") type.list("property whose name is not spelled", at);
+      if (typeof type !== "string" && typeof key !== "string") type.list(UNSPELLED.read, at);
       const run = (getter: Known): Known => this.call(getter, self ?? only(type), { listed: [] }, at);
       if (typeof type !== "string") type.read(key, run, found, absent);
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
@@ -199,12 +205,14 @@ export class ProgramFlow implements Machine {
   }
 
   store(into: Known, key: Key, value: Known): void {
-    if (into.open) this.outside.handOut(value);
+    if (into.open) {
+      this.outside.handOut(value);
+      this.#storedAnywhere.add(key);
+    }
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
     for (const object of this.outside.changed(into)) {
-      if (typeof key !== "string" || key === "__proto__")
-        object.list("store under a name that is not spelled", this.source);
+      if (typeof key !== "string" || key === "__proto__") object.list(UNSPELLED.store, this.source);
       const self = into.types.has(object) ? only(object) : openPart(into);
       if (key === "__proto__") object.prototypes.add(objectPart(value));
       else object.store(key, value, (setter) => this.call(setter, self, { listed: [value] }, this.source));

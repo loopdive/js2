@@ -37,6 +37,17 @@ describe("#9117 classes that a start-up helper makes", { timeout: 120_000 }, () 
       ["Class.create", "Geo.P.prototype.add", "p.dot", "r.at", "this.initialize.apply"],
     ));
 
+  it("keep arrays of numbers as such, each with what it gets (#9115)", () =>
+    check(
+      `${CLASS} var A = Class.create(), B = Class.create();
+        A.prototype = { initialize: function (n) { this.a = new Array(n); }, put: function (i, v) { return this.a[i] = v; },
+          sum: function () { for (var s = 0, i = 0; i < this.a.length; i++) s += this.a[i]; return s; } };
+        B.prototype = { initialize: function (of) { this.a = of; }, first: function () { var a = this.a; return a[0]; } };
+        function test() { var a = new A(2), b = new B(["x"]), c = new B(a.a);
+          return [a.sum(), a.put(0, 1.5), a.put(1, 2), a.put(-1, 7), a.sum(), a.a[-1], b.first(), c.first(), c.a === a.a].join(); }`,
+      [MADE, MADE],
+    ));
+
   it("get a struct each where their fields differ in type", () =>
     check(
       `${RAY} var S = Class.create(); S.prototype = { initialize: function (s) { this.x = s; } };

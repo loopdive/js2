@@ -40,6 +40,11 @@ export type Key = string | typeof INDEX | typeof ANY;
 export const INDEX: unique symbol = Symbol("index");
 /** Taken to be no property that the language gives every object, such as `constructor`. */
 export const ANY: unique symbol = Symbol("any key");
+/** The reasons to `list` an object where the file reads or stores an index, or a key that it does not spell. */
+export const UNSPELLED = {
+  read: "property whose name is not spelled",
+  store: "store under a name that is not spelled",
+} as const;
 /** Symbols are not told apart. */
 export const SYMBOL = "@@symbol";
 
@@ -131,6 +136,8 @@ export class AbstractObject {
   #isFrozen = false;
   /** The first code that needs more than its properties by name. */
   listed?: Open;
+  /** Something needs all of its properties, and not only those under some index. */
+  enumerated = false;
   /** The first moment at which it can exist. */
   born = AFTER_THE_FILE;
   #shortest = Number.POSITIVE_INFINITY;
@@ -244,6 +251,7 @@ export class AbstractObject {
 
   /** `at` needs the list of its properties, or one whose name the file does not spell there. */
   list(reason: string, at: ts.Node): void {
+    this.enumerated ||= reason !== UNSPELLED.read && reason !== UNSPELLED.store;
     if (this.listed) return;
     this.listed = { reason, at };
     this.progress.growth.count++;
@@ -371,6 +379,11 @@ export class AbstractObject {
   /** All that is stored in its properties. */
   held(): Known {
     return join(...this.#properties.all(), ...this.#accessors.get.values(), this.#others, this.elements);
+  }
+
+  /** What the object itself can hold under some index. */
+  indexed(): Known {
+    return join(...this.#held(INDEX), this.elements, this.#others, this.iterated);
   }
 
   /** The names of the properties the file stores, or undefined where it does not spell them all. */

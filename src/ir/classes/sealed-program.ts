@@ -123,7 +123,7 @@ export function prepareSealedProgram(
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
-  const shapes = sealedShapes(facts.constructors, unitOf);
+  const shapes = sealedShapes(facts, unitOf);
   const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict);
   const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies);
   const sites = sitesOf(facts);
