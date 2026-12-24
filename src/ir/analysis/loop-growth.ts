@@ -16,7 +16,7 @@ import {
   unionRange,
   type IntegerRange,
 } from "./integer-range.js";
-import { unguarded, type IrLoop, type SlotDef, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
+import { unguarded, type IrLoop, type SlotDef, type SlotMerge, type SlotSsa, type SlotValue } from "./slot-ssa.js";
 
 /** The ranges that are known so far. */
 export interface KnownRanges {
@@ -38,7 +38,10 @@ interface Movement {
 const NONE: IntegerRange = { min: 0, max: 0 };
 const NO_MOVEMENT: Movement = { by: NONE, reach: NONE };
 
-/** The walks give up at a value that is farther from where they start. It would use up the stack. */
+/**
+ * The walks give up at a value that is farther from where the first one starts, for the rest of the round. It would use
+ * up the stack.
+ */
 const MAX_DEPTH = 300;
 
 /** Asked while ranges get narrower. What it found with the ranges of that time stays true. */
@@ -115,7 +118,7 @@ class Walk {
     return value === this.start ? NO_MOVEMENT : this.once(value, () => this.toOtherDef(value));
   }
 
-  private toOtherDef(def: ReturnType<typeof unguarded>): Movement | undefined {
+  private toOtherDef(def: SlotValue): Movement | undefined {
     if (def.kind === "write") return this.toValue(def.write.value);
     if (def.kind !== "merge") return undefined;
     if (!def.loop) return def.inputs.map((input) => this.toDef(input)).reduce(either);

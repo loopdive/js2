@@ -9,7 +9,8 @@
 // after a branch. A merge is the phi the IR does not materialize. Behind a
 // branch, the definition can carry what the branch tested.
 //
-// Precision is given up in one place only. `forof.*`, `try` and `switch` are
+// Where two ways join, only the tests that both have in common are kept.
+// Definitions are given up in one place only. `forof.*`, `try` and `switch` are
 // not modelled: every slot written inside one (including the slots the
 // instruction keeps its own state in) reads as `unknown` inside it and after
 // it. An unknown is never a guess, so a consumer that needs a fact simply
@@ -32,13 +33,15 @@ import { slotTestsOf, type SlotTest } from "./slot-tests.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
 
-export type SlotDef =
+/** Where a slot gets a value. */
+export type SlotValue =
   | { readonly kind: "entry" }
   | { readonly kind: "unknown" }
   | { readonly kind: "write"; readonly write: IrInstrSlotWrite }
   /** `loop` is set for a loop-header merge and absent for a join after a branch. */
-  | { readonly kind: "merge"; readonly loop?: IrLoop; readonly inputs: readonly SlotDef[] }
-  | SlotGuard;
+  | { readonly kind: "merge"; readonly loop?: IrLoop; readonly inputs: readonly SlotDef[] };
+
+export type SlotDef = SlotValue | SlotGuard;
 
 /** The same value as `def`, on a way that is only taken where `test` holds. */
 export interface SlotGuard {
@@ -46,7 +49,7 @@ export interface SlotGuard {
   readonly def: SlotDef;
   readonly test: SlotTest;
   /** The definition behind all the tests, and how many they are. */
-  readonly tested: Exclude<SlotDef, SlotGuard>;
+  readonly tested: SlotValue;
   readonly tests: number;
 }
 
@@ -55,10 +58,10 @@ export interface SlotSsa {
   readonly reaching: ReadonlyMap<IrValueId, SlotDef>;
 }
 
-export type SlotMerge = Extract<SlotDef, { kind: "merge" }>;
+export type SlotMerge = Extract<SlotValue, { kind: "merge" }>;
 
 /** The definition that `def` has the value of. */
-export const unguarded = (def: SlotDef): Exclude<SlotDef, SlotGuard> => (def.kind === "guarded" ? def.tested : def);
+export const unguarded = (def: SlotDef): SlotValue => (def.kind === "guarded" ? def.tested : def);
 
 const testsOf = (def: SlotDef): number => (def.kind === "guarded" ? def.tests : 0);
 

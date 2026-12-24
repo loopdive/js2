@@ -61,7 +61,7 @@ TODO
 
 ## Tests
 
-- `tests/issue-8892-loop-growth.test.ts`: the IR of 15 loops, and on both backends 30 programs next to a bound and four
+- `tests/issue-8892-loop-growth.test.ts`: the IR of 17 loops, and on both backends 32 programs next to a bound and four
   that are thousands of steps long or use each value twice.
 - `tests/issue-7683.test.ts`: a counter of a loop that tests behind its body is an i32 now, and one refused example got
   a step that really leaves both int32 and uint32.
@@ -81,3 +81,6 @@ random ones.
 | Compile time doubled with every `const d = c && c` | Fixed: each condition is asked once |
 | 20 of 32 deliberate mistakes in the new code made no test fail | Ten more programs and eight more loops |
 | Dead branches in the walk, siblings in two places, a misleading name, stale comments, a function without a view of its slots lost the narrowed ranges of globals | Fixed as proposed |
+
+The second round, on the fixes, found no wrong result in 21 programs aimed at the join and 98 random ones. It asked for a
+test of the number of rounds (added), a name for a definition without tests (`SlotValue`) and two comments.

@@ -47,9 +47,9 @@ export function definitionsOf(fn: IrFunction): IrDefinitions {
 /** Where a slot gets a range of its own. */
 type SlotPlace = SlotMerge | SlotGuard;
 
-const isPlace = (def: SlotDef): def is SlotPlace => def.kind === "merge" || def.kind === "guarded";
+const isPlace = (def: SlotDef | IrInstr): def is SlotPlace => def.kind === "merge" || def.kind === "guarded";
 
-/** Every loop around another one can need the bound of the inner one first. */
+/** A variable that another one is added to needs the bound of that one first, which may take a round of its own. */
 const NARROWING_ROUNDS = 4;
 
 /** The ranges of the values of one function. */
@@ -132,7 +132,7 @@ export class IntegerRanges {
   private runRound(growth?: LoopGrowth): boolean {
     let changed = false;
     for (const step of this.steps) {
-      if (step.kind === "merge" || step.kind === "guarded") {
+      if (isPlace(step)) {
         if (this.updatePlace(step, growth)) changed = true;
         continue;
       }
@@ -260,5 +260,6 @@ function lastLetThrough({ relation, power }: SlotTest, limit: number | undefined
   if (power === 1) return lastCounterValue(relation, limit, direction);
   const last = lastCounterValue(relation, limit, 1);
   // The square may be rounded: that keeps the order of two squares, and the root of a rounded one is still its number.
-  return last === undefined || last < 0 ? undefined : direction * Math.floor(Math.sqrt(last));
+  // Below zero the root is NaN, and a range that ends there has no number, as no square is below zero.
+  return last === undefined ? undefined : direction * Math.floor(Math.sqrt(last));
 }
