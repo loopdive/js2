@@ -34,7 +34,7 @@ import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modu
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { countedArguments } from "../functions/counted-arguments.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
-import { isPassedAsNumber } from "../../shared/passed-as-number.js";
+import { isPassedAsProven, isReturnedAsProven } from "../../shared/passed-as-proven.js";
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
@@ -792,8 +792,11 @@ export function programDynamicContracts(
   const onlyEntryAnd = (sources: ReadonlySet<ts.SourceFile>): boolean =>
     !literalCode.isolatedEvalOwners?.size && beside.every((source) => source === entry || sources.has(source));
   const scriptReceiverWrites = isScript && !globalEvalSources.size && onlyEntryAnd(literalFunctions);
+  // (#9033) A module declares no property of the global object, so the modules of a program can share one plan.
+  const startsModules = ownStartup.length > 1 && ownStartup.every((source) => sourceGoal(source) !== "script");
   const ownsGlobalObject =
-    nativeDynamicLane(policy) && ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites);
+    nativeDynamicLane(policy) &&
+    (startsModules || (ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites)));
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
@@ -804,7 +807,7 @@ export function programDynamicContracts(
   const propertyVars = ownsGlobalObject
     ? scriptVarProperties({
         checker,
-        script: entry!,
+        startup: ownStartup,
         sources: own,
         isScriptThis: (node) => topLevelThis(node) === "script",
         globals,
@@ -1123,7 +1126,8 @@ function refuseImplicitDynamicFlows(
       realmBuiltinOperand(e, globals) ||
       ts.isSpreadAssignment(parent) ||
       isStoredIntoBuffer(e) ||
-      isPassedAsNumber(e, oracle) ||
+      isPassedAsProven(e, oracle) ||
+      isReturnedAsProven(e) ||
       isAssignmentPatternPart(e) ||
       // (#8668) The plan of the read types the function a getter returns.
       (ts.isPropertyAccessExpression(e) && preparedOrdinaryPropertyRead(e)?.resultType.kind === "callable");

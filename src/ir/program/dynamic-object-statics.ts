@@ -94,8 +94,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly iterations: Map<IrValueId, IterationSlots>;
   /** `held`: the kinds `value` may hold, where fewer than its own (one arm of a kind chain). */
   readonly stringOf: Conversion;
-  /** The ToString half of ToPropertyKey: an object whose primitive is a Symbol is the run-time abort. */
-  readonly keyTextOf: Conversion;
+  /** ToPropertyKey, a carrier: a Symbol, or a string. */
+  readonly propertyKeyOf: Conversion;
   readonly primitivesOf: RealmConstructionBuilders["primitivesOf"];
   readonly toNumber: Conversion;
   /** (#8297) ToPrimitive under a hint (`conversionBuilders`' `primitiveOf`): its steps and the primitive carrier. */
@@ -119,7 +119,10 @@ const served = (kind: CarrierKind): boolean =>
 /** `undefined` and `null`, which ToObject refuses. */
 const nullish = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "type-error";
 
-/** `value` as a carrier into `key`: itself where its kind is `kept`, elsewhere its ToString. */
+/** The kinds of a property key. */
+const isPropertyKeyKind = (kind: CarrierKind): boolean => kind === "string" || isSymbolKind(kind);
+
+/** `value` as a carrier into `key`: itself where its kind is `kept`, elsewhere its property key. */
 function keyKeeping(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -132,10 +135,7 @@ function keyKeeping(
     value,
     kept,
     (r) => [carried(value, r)],
-    (others) => (r) => {
-      const text = b.fresh();
-      return [...b.keyTextOf(instr, value, text, others), carried(text, r)];
-    },
+    (others) => (r) => b.propertyKeyOf(instr, value, r, others),
     key,
     CARRIER,
   );
@@ -165,10 +165,7 @@ export function toPropertyKey(
  */
 export function dynamicPropertyKey(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const result = instr.result!;
-  b.kinds.learn(
-    result,
-    b.admitted.filter((kind) => kind === "string" || isSymbolKind(kind)),
-  );
+  b.kinds.learn(result, b.admitted.filter(isPropertyKeyKind));
   return toPropertyKey(b, instr, instr.args[0]!, result);
 }
 
@@ -190,9 +187,8 @@ const evaluatedKey = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId,
 function learnEvaluatedKey(b: ObjectStaticBuilders, value: IrValueId, key: IrValueId): void {
   const held = b.kinds.kindsOf(value);
   const primitives = held.filter((kind) => !IS_OBJECT[kind]);
-  b.kinds.learn(key, [
-    ...new Set<CarrierKind>([...primitives, ...(primitives.length < held.length ? ["string" as const] : [])]),
-  ]);
+  const converted = primitives.length < held.length ? b.admitted.filter(isPropertyKeyKind) : [];
+  b.kinds.learn(key, [...new Set([...primitives, ...converted])]);
 }
 
 /**

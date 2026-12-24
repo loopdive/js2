@@ -297,7 +297,7 @@ export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2, own: 3 } as const;
 /** (#7692) The string keys a realm left out of the built-ins it holds, as catalog data or as instructions pushing each. */
 export interface UnheldKeys<Key = string, HeldObject = string> {
   /** V8's own `stack` of an error, where the realm lacks it. */
-  readonly anyReceiver: readonly Key[];
+  readonly error: readonly Key[];
   /** (#8827) V8's own keys of the Error constructor, which a read may inherit from a bound target's [[Prototype]]. */
   readonly boundFunction: readonly Key[];
   /** By held object, the keys of its row the kernel does not seed: the `blocking` that stop an inherited write first. */
@@ -455,7 +455,10 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "includes",
   "startsWith",
   "endsWith",
+  "at",
   "repeat",
+  "isWellFormed",
+  "toWellFormed",
   "matchAll",
   "replaceAll",
   "padStart",
