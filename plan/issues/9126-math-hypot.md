@@ -33,4 +33,5 @@ related: [8359, 8402]
 - The answer is implementation-approximated in the specification. The steps are V8's (scaled by the largest magnitude,
   Kahan's summation), so the results are Node's, bit for bit.
 
-Code quality: no second path for direct calls, no new runtime helper, `from-ast.ts` does not change.
+Acceptance criteria: the seven files pass and none is lost; results equal Node's; one body answers every form of call; no
+new runtime helper, and no copy of one `src/ir/program` already has; `from-ast.ts` does not change.

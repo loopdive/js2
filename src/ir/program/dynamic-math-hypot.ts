@@ -5,24 +5,13 @@
  * the largest one, so that no square overflows or underflows, and Kahan's compensation is kept as their squares are
  * added.
  */
-import type { IrBinop, IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { appendAt, emptyArray } from "./dynamic-array-like.js";
 import { INDEX, callArguments, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BOOLEAN, F64, numberConst, statementIf } from "./dynamic-value-types.js";
-
-type Arithmetic = Extract<IrBinop, "f64.add" | "f64.sub" | "f64.mul" | "f64.div">;
-
-const arithmetic = (op: Arithmetic, lhs: IrValueId, rhs: IrValueId, result: IrValueId): IrInstr => ({
-  kind: "binary",
-  op,
-  lhs,
-  rhs,
-  result,
-  resultType: F64,
-});
+import { F64, booleanOf, numberConst, numberOf, statementIf } from "./dynamic-value-types.js";
 
 export function mathHypot(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr } = call;
@@ -38,7 +27,7 @@ export function mathHypot(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
       ...b.toNumber(instr, argument, number),
       b.intrinsic(instr, "math.abs", [number], magnitude),
       readSlot(maximum, previous),
-      { kind: "binary", op: "f64.gt", lhs: magnitude, rhs: previous, result: greater, resultType: BOOLEAN },
+      booleanOf("f64.lt", previous, magnitude, greater),
       statementIf(greater, [writeSlot(maximum, magnitude)]),
       b.intrinsic(instr, "js.number.box", [magnitude], boxed),
       ...appendAt(b, next, magnitudes, boxed),
@@ -51,12 +40,12 @@ export function mathHypot(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
     writeSlot(maximum, zero),
     ...emptyArray(b, magnitudes, next),
     ...passed.each(collect),
-    // Zeros and NaN are left to divide by one.
+    // Where no magnitude is above zero, one divides the zeros and NaNs.
     readSlot(maximum, largest),
-    { kind: "binary", op: "f64.eq", lhs: largest, rhs: zero, result: isZero, resultType: BOOLEAN },
+    booleanOf("f64.eq", largest, zero, isZero),
     statementIf(isZero, [writeSlot(maximum, one)]),
     numberConst(Infinity, infinity),
-    { kind: "binary", op: "f64.eq", lhs: largest, rhs: infinity, result: infinite, resultType: BOOLEAN },
+    booleanOf("f64.eq", largest, infinity, infinite),
     b.branch(
       infinite,
       (r) => [numberConst(Infinity, r)],
@@ -84,14 +73,14 @@ function scaledRoot(
     return [
       ...getIndex(b, magnitudes, index, element),
       b.intrinsic(instr, "js.number.unbox", [element], magnitude),
-      arithmetic("f64.div", magnitude, scale, ratio),
-      arithmetic("f64.mul", ratio, ratio, square),
+      numberOf("f64.div", magnitude, scale, ratio),
+      numberOf("f64.mul", ratio, ratio, square),
       readSlot(compensation, lost),
-      arithmetic("f64.sub", square, lost, summand),
+      numberOf("f64.sub", square, lost, summand),
       readSlot(sum, previous),
-      arithmetic("f64.add", previous, summand, preliminary),
-      arithmetic("f64.sub", preliminary, previous, gained),
-      arithmetic("f64.sub", gained, summand, nextLost),
+      numberOf("f64.add", previous, summand, preliminary),
+      numberOf("f64.sub", preliminary, previous, gained),
+      numberOf("f64.sub", gained, summand, nextLost),
       writeSlot(compensation, nextLost),
       writeSlot(sum, preliminary),
     ];
@@ -104,6 +93,6 @@ function scaledRoot(
     ...indexLoop(b, "hypot magnitude", zero, count, add),
     readSlot(sum, total),
     b.intrinsic(instr, "math.sqrt", [total], root),
-    arithmetic("f64.mul", root, scale, result),
+    numberOf("f64.mul", root, scale, result),
   ];
 }
