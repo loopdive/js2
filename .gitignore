@@ -31,6 +31,8 @@ benchmarks/results/*.json
 !benchmarks/results/npm-compat.json
 !benchmarks/results/npm-compat-perf.json
 !benchmarks/results/npm-compat-history.json
+# #8906: written by `scripts/npm-corpus/run.mts --publish`; no CI job refreshes it.
+!benchmarks/results/npm-sample-calls.json
 # #4544 Part A — the native-binary size/startup baseline that gates ADR-0021.
 # Hand-refreshed by `node scripts/benchmark-native-aot.mjs`; no CI job promotes
 # it, because it needs a toolchain (wasmtime, wamrc, a native wabt) that the
