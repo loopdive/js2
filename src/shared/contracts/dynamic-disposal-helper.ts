@@ -8,3 +8,19 @@
 export const IR_DYN_RESOURCE_ADD = "__ir_dyn_resource_add";
 export const IR_DYN_RESOURCES_DISPOSE = "__ir_dyn_resources_dispose";
 export const IR_DYN_RESOURCES_DISPOSE_THROW = "__ir_dyn_resources_dispose_throw";
+
+/**
+ * (#8973) The further steps of a scope with an `await using`, whose frame disposes the resources itself, awaiting between
+ * the calls (`async/async-disposal.ts`): AddDisposableResource(value, async-dispose), and the SuppressedError of an error
+ * and the one pending before it.
+ */
+export const IR_DYN_ASYNC_RESOURCE_ADD = "__ir_dyn_async_resource_add";
+export const IR_DYN_SUPPRESSED_ERROR = "__ir_dyn_suppressed_error";
+
+/**
+ * Where the argument vector of a resource holds what; a resource of `DisposableStack` holds its method's arguments after
+ * `previous`. An async one is `null` at `awaits`, a sync one ends before it. `drops` is `null` but where the method is a
+ * `@@dispose` that stands in for a missing `@@asyncDispose`, whose answer is dropped (GetDisposeMethod). `method` is
+ * `null` where an `await using` found `null` or `undefined`.
+ */
+export const RESOURCE = { method: 0, self: 1, previous: 2, arguments: 3, awaits: 3, drops: 4 } as const;

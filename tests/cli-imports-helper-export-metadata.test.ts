@@ -54,7 +54,10 @@ describe("CLI imports helper — export metadata", () => {
     // runtime lives at src/index.ts. Rewriting the specifier keeps this test
     // honest about the helper's own code (it is otherwise byte-for-byte).
     const rewritten = path.join(dir, "pt.imports.mjs");
-    writeFileSync(rewritten, helper.replace('from "js2wasm"', `from ${JSON.stringify(path.resolve("src/index.ts"))}`));
+    writeFileSync(
+      rewritten,
+      helper.replace('from "@loopdive/js2/runtime"', `from ${JSON.stringify(path.resolve("src/index.ts"))}`),
+    );
 
     const runner = path.join(dir, "run.mts");
     writeFileSync(

@@ -350,12 +350,7 @@ export class IncrementalProjectLanguageService {
       realpath: (name: string) => name,
       resolveModuleNameLiterals: (moduleLiterals, containingFile) =>
         moduleLiterals.map((literal) => ({
-          resolvedModule: resolveMultiFileModule(
-            literal.text,
-            containingFile,
-            this.documents,
-            this.bareSpecifierLookup,
-          ),
+          resolvedModule: resolveMultiFileModule(literal, containingFile, this.documents, this.bareSpecifierLookup),
         })),
     };
     this.service = ts.createLanguageService(this.host, SHARED_DOCUMENT_REGISTRY);
@@ -527,7 +522,7 @@ export class IncrementalProjectLanguageService {
           (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
           statement.moduleSpecifier &&
           ts.isStringLiteral(statement.moduleSpecifier)
-            ? statement.moduleSpecifier.text
+            ? statement.moduleSpecifier
             : undefined;
         if (!specifier) continue;
         // Match analyzeMultiSource and the Program's custom virtual resolver

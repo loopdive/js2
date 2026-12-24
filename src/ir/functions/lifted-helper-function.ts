@@ -85,7 +85,10 @@ export function liftSourceBody(
   return lifted;
 }
 
-/** Lift `name`: `(...parameters) -> helper(...parameters)`, dynamic operands and a dynamic result by default. */
+/**
+ * Lift `name`: `(...parameters) -> helper(...parameters)`, dynamic operands but those of `parameterTypes`, and a dynamic
+ * result by default.
+ */
 export function liftHelperFunction(
   cx: LiftedFunctionHost,
   name: string,
@@ -93,10 +96,11 @@ export function liftHelperFunction(
   parameters: readonly string[],
   closure?: IrClosureSignature,
   resultType: IrType = DYNAMIC,
+  parameterTypes: ReadonlyMap<string, IrType> = new Map(),
 ): IrFuncRef {
-  const dynamic = parameters.map((parameter) => [parameter, DYNAMIC] as const);
+  const typed = parameters.map((parameter) => [parameter, parameterTypes.get(parameter) ?? DYNAMIC] as const);
   const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[]) => [
     builder.emitCall(irRuntimeFuncRef(helper), args, resultType)!,
   ];
-  return liftFunction(cx, name, dynamic, [resultType], fill, closure);
+  return liftFunction(cx, name, typed, [resultType], fill, closure);
 }
