@@ -5,6 +5,7 @@
  * `freeze`, but a use of the copy spells it behind a prefix. A copy this misses (`primordials[k]`) gives no wrong
  * answer: the realm's built-in caller aborts by name on a built-in the program does not hold.
  */
+import { PARAMETERLESS_COLLECTION_METHODS } from "../../shared/contracts/keyed-collections.js";
 import { ts } from "../../ts-api.js";
 import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import {
@@ -46,9 +47,16 @@ function namesProperty(node: ts.Node): node is ts.Identifier | ts.StringLiteralL
   return ts.isPropertyAccessExpression(parent) && parent.name === node;
 }
 
-/** The methods whose names `sourceFiles` spell behind a prefix as the name of a property. */
-export function renamedBuiltinNames(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
-  const names = new Set<string>();
+/**
+ * The methods a program that lists own keys may call without spelling their names: those whose names `sourceFiles`
+ * spell behind a prefix as the name of a property, and (#PEND) where it names an iterable collection, that collection's
+ * without parameters. `makeSafe` of Node and Deno calls each of these to find the ones that return an iterator.
+ */
+export function listedBuiltinNames(
+  sourceFiles: readonly ts.SourceFile[],
+  namesIterableCollection: boolean,
+): ReadonlySet<string> {
+  const names = new Set<string>(namesIterableCollection ? PARAMETERLESS_COLLECTION_METHODS : []);
   const visit = (node: ts.Node): void => {
     const name = namesProperty(node) && !isBuiltinName(node.text) ? prefixedMethodName(node.text) : undefined;
     if (name !== undefined) names.add(name);

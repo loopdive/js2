@@ -118,5 +118,10 @@ export const SIZED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze(
   KEYED_COLLECTIONS.filter(({ weak }) => !weak),
 );
 
+/** The methods of those that take no argument. */
+export const PARAMETERLESS_COLLECTION_METHODS: ReadonlySet<string> = new Set(
+  SIZED_COLLECTIONS.flatMap(({ members }) => members.filter(([, length]) => length === 0).map(([name]) => name)),
+);
+
 /** What `js.object.collection-entry(collection, index, part)` reads of an entry. */
 export const COLLECTION_ENTRY = { key: 0, value: 1 } as const;

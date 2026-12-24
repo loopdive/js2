@@ -117,7 +117,7 @@ import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-bindi
 import { REGEXP_STRING_METHODS } from "../regexp/regexp-pattern-operands.js";
 import { exactKey, keyValues } from "./key-values.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
-import { renamedBuiltinNames } from "./renamed-builtin-names.js";
+import { listedBuiltinNames } from "./renamed-builtin-names.js";
 
 /** The realm's exec result still lacks the match indices requested by a literal's d flag. */
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
@@ -670,7 +670,7 @@ export function programObjects(
   const lazyIteratorNames = new Set<string>();
   let namesArrayIterationKind = false;
   let namesIterableCollection = COLLECTION_ITERATOR_KINDS.some(readsGlobal);
-  let iterates = false;
+  let iterates = VALUE_CONSTRUCTORS.some((ctor) => readsGlobal(ctor.name) && iteratesArgument(ctor));
   let syncGenerators = false;
   let iteratesString = false;
   let readsString = readsGlobal("String");
@@ -828,7 +828,7 @@ export function programObjects(
   reserveGlobalNames(readsGlobal, realmFamilies, wrappers, methodValues);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
   // (#8805) A method the program may have copied under a name of its own is read as a value.
-  const copiedNames = listsOwnKeys ? renamedBuiltinNames(sourceFiles) : [];
+  const copiedNames = listsOwnKeys ? listedBuiltinNames(sourceFiles, namesIterableCollection) : [];
   for (const name of copiedNames) {
     methodNames.note(name);
     memberNames.add(name);
@@ -860,6 +860,7 @@ export function programObjects(
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
     methodValues.add("Object");
+  if (iteratesString) realmFamilies.add("stringIterator");
   methods.reserve(methodValues, realmFamilies, computedRead || withEnvironment);
   if (readsString) methodNames.stringStatics.forEach((name) => methodValues.add(name));
   if (needsPrimitiveWrappers(methodValues, realmFamilies.has("object")))
@@ -884,7 +885,6 @@ export function programObjects(
   reserveArrayWrappers(realmFamilies, wrappers, memberNames, methodValues);
   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
   // read its @@iterator), needs String.prototype held, but makes no String object.
-  if (iteratesString) realmFamilies.add("stringIterator");
   const holdsIterator = iteratorKey || namesArrayIterationKind || syncGenerators;
   const readsConstructor = memberNames.has("constructor") || computedRead || readsDescriptors;
   const iterators = iteratorReach(realmFamilies, methodValues, holdsIterator, readsConstructor);
@@ -1076,11 +1076,8 @@ function reserveGlobalNames(
   methodValues: Set<string>,
 ): void {
   for (const { name, family } of HELD_GLOBALS.values()) if (readsGlobal(name)) realmFamilies.add(family);
-  for (const wrapper of Object.values(OBJECT_OF_PRIMITIVE)) {
-    if (!readsGlobal(wrapper)) continue;
-    wrappers.add(wrapper);
-    if (VALUE_CONSTRUCTORS.some(({ name }) => name === wrapper)) methodValues.add(wrapper);
-  }
+  for (const { name } of VALUE_CONSTRUCTORS) if (readsGlobal(name)) methodValues.add(name);
+  for (const wrapper of Object.values(OBJECT_OF_PRIMITIVE)) if (readsGlobal(wrapper)) wrappers.add(wrapper);
 }
 
 /** Whether one of `names` makes a RegExp of its argument: a String method, not `exec`. */
