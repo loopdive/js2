@@ -64,6 +64,10 @@ The project lead decided on 2026-12-24 that the library is wanted. The "stop" be
 - **Global names are data.** The program stores its own table of names before the library's start runs, so a script and a library
   may each have top-level names, and a deferred start works.
 - **One start module.** `program-startup-adapter.ts` reserves and fills the start functions of a program and of a library.
+- **A built-in constructor held as a value can be constructed**: `new C()` in a library reaches `TypeError`, `Date`, `Set` and the
+  others (not yet `new C(...list)`, which aborts without a library too). Before, Temporal's `new typeErrorClass(message)` aborted, which stopped 8 of the sampled Temporal files.
+- **The realm's repeated self-check is off in a production compile**, as in the neighbouring resource owners
+  (`native-builtin-functions.ts`). It ran once per emitted body and grew with the square of the realm.
 - **Simplified in the touched code:** the receipt of the emitted bodies is a function of its own in `program-consumer.ts`, the
   second function-frame dump is gone, and `emissionFailed` exists once.
 

@@ -59,6 +59,7 @@ const LIBRARY = `
     Bad,
     error: new Bad("bad"),
     fail() { throw new Bad("bad") },
+    make: (C, x) => new C(x),
     get seven() { return 7 },
     get shared() { return shared },
     expression: /a+/,
@@ -85,6 +86,10 @@ const CASES: readonly (readonly [string, string])[] = [
   ["new Map([[L.symbol, 4]]).get(L.symbol)", "4"],
   ["L.error instanceof RangeError && L.error instanceof L.Bad && !(L.error instanceof TypeError)", "true"],
   ["Math.max(1, 2) + Math.min(1, 2)", "6"],
+  ["L.make(TypeError, 'made').message + (L.make(TypeError) instanceof TypeError)", "'madetrue'"],
+  ["L.make(Date, 5).getTime() + L.make(Set, [1, 1]).size + L.make(Array, 3).length", "9"],
+  ["typeof L.make(Number, 2) + L.make(RegExp, 'a+').test('aa')", "'objecttrue'"],
+  ["[1, 2].map(String).join('-')", "'1-2'"],
 ];
 
 const program = (body: string) => `(function (L) { ${body} })(Math.L);`;

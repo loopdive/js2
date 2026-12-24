@@ -7,6 +7,7 @@ import {
   LAZY_ITERATOR_NAMES,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
+  VALUE_CONSTRUCTORS,
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import type { ProgramObjects } from "./dynamic-value-kinds.js";
@@ -85,7 +86,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   mayHoldStringObjects: true,
   staticValues: new Set(HELD_OBJECT_STATICS),
   prototypeMethodNames: PROTOTYPE_METHOD_NAMES,
-  methodValues: VALUE_BUILTIN_NAMES,
+  methodValues: new Set([...VALUE_BUILTIN_NAMES, ...VALUE_CONSTRUCTORS.map(({ name }) => name)]),
   lazyIteratorNames: LAZY_ITERATOR_NAMES,
   deletes: true,
   createsFromPrototype: true,
