@@ -9,7 +9,8 @@
  *
  * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too, and so are (#8853) a property
  * access's TypeError (`program/dynamic-property-errors.ts`), (#8863) a member access with a computed key
- * (`program/dynamic-shared-member-access.ts`) and (#8415) the coroutine of Array.fromAsync, which the built-in's
+ * (`program/dynamic-shared-member-access.ts`), (#8979) the fill of a collection from an iterable
+ * (`program/dynamic-shared-collection-fill.ts`) and (#8415) the coroutine of Array.fromAsync, which the built-in's
  * algorithm calls.
  */
 import { IR_DYN_ARRAY_FROM_ASYNC } from "../../shared/contracts/array-from-async-helper.js";
@@ -36,17 +37,19 @@ function liftShared(host: LiftedFunctionHost, symbol: string): IrFuncRef | undef
 /**
  * `functions` with each call of a shared function's helper symbol retargeted to that function, followed by those
  * functions: lifted into `host` on a symbol's first call and legalized by `legalize`. A shared function's own algorithm
- * may call another, which lifts that one.
+ * may call another, which lifts that one. `liftOther` lifts the functions made of the program's sources, not of a symbol
+ * alone: (#8894) an `import()`'s.
  */
 export function liftSharedFunctions(
   functions: readonly IrFunction[],
   host: LiftedFunctionHost,
   legalize: (helper: IrFunction) => IrFunction,
+  liftOther: (symbol: string) => IrFuncRef | undefined = () => undefined,
 ): IrFunction[] {
   const helpers = new Map<string, IrFuncRef>();
   const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
     if (binding.kind !== "runtime") return undefined;
-    const lifted = helpers.get(binding.symbol) ?? liftShared(host, binding.symbol);
+    const lifted = helpers.get(binding.symbol) ?? liftShared(host, binding.symbol) ?? liftOther(binding.symbol);
     if (lifted !== undefined) helpers.set(binding.symbol, lifted);
     return lifted;
   };

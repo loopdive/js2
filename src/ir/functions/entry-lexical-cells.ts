@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8477) The cells of the lexical bindings a block's entry makes (`entry-lexicals.ts`), on the Prepared lane. A binding
+ * that may be used before its declaration ran has a second cell that says whether it did; each read and write asks it
+ * and throws a ReferenceError (§9.1.1.1.5, §9.1.1.1.6). Closures capture both.
+ */
+import { ts } from "../../ts-api.js";
+import type { IrFunctionBuilder } from "../builder.js";
+import type { ScopeBinding } from "../from-ast.js";
+import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
+import { BOOLEAN } from "../program/dynamic-value-types.js";
+import { emitBindingReferenceError } from "../realm/throw-reference-error.js";
+import type { CaptureCellContext, LaneContext } from "./closure-captures.js";
+import { entryLexicals, lexicalListOf, type LexicalDeclaration } from "./entry-lexicals.js";
+import { onPreparedDynamicLane } from "./function-object-lowering.js";
+
+/** What a cell binding made at a block's entry knows of its declaration. */
+export interface EntryCell {
+  /** The declaration that initializes it, in the function that owns the binding. */
+  readonly declaration?: ts.Node;
+  /** The cell that is 1 once the declaration ran; absent where nothing can come before it. */
+  readonly initialized?: IrValueId;
+}
+
+type CellBinding = Extract<ScopeBinding, { kind: "local" }> & {
+  readonly type: Extract<IrType, { kind: "boxed" }>;
+};
+
+export const isCell = (binding: ScopeBinding): binding is CellBinding =>
+  binding.kind === "local" && binding.type.kind === "boxed";
+
+/** Bind the entry lexicals of the list `statements` stand in, before a function of the list is made. */
+export function bindEntryLexicals(statements: readonly ts.Statement[], cx: CaptureCellContext & LaneContext): void {
+  const list = lexicalListOf(statements[0]);
+  if (list === undefined || !cx.checker || !onPreparedDynamicLane(cx.resolver)) return;
+  const { builder, scope } = cx;
+  for (const [declaration, { checked }] of entryLexicals(list, cx.checker))
+    scope.set(declaration.name.text, {
+      kind: "local",
+      value: builder.emitRefCellNew(builder.emitDynUndefined(JS_TAG_IDS.Undefined), irDynamic()),
+      type: { kind: "boxed", inner: irDynamic() },
+      entry: { declaration, ...(checked ? { initialized: builder.emitRefCellNew(flag(0, builder), BOOLEAN) } : {}) },
+    });
+}
+
+/** Bind the cell that says whether `name`'s binding in `scope`, a cell of an enclosing function, is initialized. */
+export function bindInitializedCell(name: string, initialized: IrValueId, scope: Map<string, ScopeBinding>): void {
+  scope.set(name, { ...(scope.get(name) as CellBinding), entry: { initialized } });
+}
+
+/** Initialize `declaration`'s binding with `value` where its block's entry made it; answers whether it did. */
+export function initializeEntryLexical(
+  declaration: ts.VariableDeclaration | ts.BindingElement | ts.ClassDeclaration,
+  value: () => IrValueId,
+  cx: Pick<CaptureCellContext, "builder" | "scope">,
+): boolean {
+  const { name } = declaration as LexicalDeclaration;
+  const binding = cx.scope.get(name.text);
+  if (binding?.kind !== "local" || binding.entry?.declaration !== declaration) return false;
+  cx.builder.emitRefCellSet(binding.value, value());
+  if (binding.entry.initialized === undefined) return true;
+  cx.builder.emitRefCellSet(binding.entry.initialized, flag(1, cx.builder));
+  // The rest of a Block runs after the declaration; another clause of a switch may not.
+  if (!ts.isCaseBlock(lexicalListOf(ts.findAncestor(declaration, ts.isStatement))!))
+    cx.scope.set(name.text, { ...binding, entry: { declaration } });
+  return true;
+}
+
+/** Read a captured or shared cell, after its initialization check. */
+export function readCell(binding: CellBinding, name: string, builder: IrFunctionBuilder): IrValueId {
+  requireInitialized(binding, name, builder);
+  return builder.emitRefCellGet(binding.value, binding.type.inner);
+}
+
+/** Write a captured or shared cell, after its initialization check. */
+export function writeCell(binding: CellBinding, name: string, value: IrValueId, builder: IrFunctionBuilder): void {
+  requireInitialized(binding, name, builder);
+  builder.emitRefCellSet(binding.value, value);
+}
+
+function requireInitialized({ entry }: CellBinding, name: string, builder: IrFunctionBuilder): void {
+  if (entry?.initialized === undefined) return;
+  const cond = builder.emitUnary("i32.eqz", builder.emitRefCellGet(entry.initialized, BOOLEAN), BOOLEAN);
+  const then = builder.collectBodyInstrs(() => emitBindingReferenceError(builder, name, true));
+  builder.emitIfStmt({ cond, then, else: [] });
+}
+
+const flag = (value: number, builder: IrFunctionBuilder): IrValueId =>
+  builder.emitConst({ kind: "i32", value }, BOOLEAN);

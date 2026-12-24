@@ -85,8 +85,8 @@ All 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes.
 **What is left of the gap.** Two `unscopables-with` files get past the block function and stop at `globalThis` read in
 the script's own code with `with`. One needs `super` in a class method's parameter.
 
-**Limits, all refused by name or as the run-time abort.** A class's async or generator method (another lane has
-`arguments` in classes), a binding that is written and that an arrow names, `arguments` beside a direct `eval`, a body that declares
+**Limits, all refused by name or as the run-time abort.** A class's async or generator method (#8885
+passes the object on in the other class members, and an arrow in one of those captures it now), a binding that is written and that an arrow names, `arguments` beside a direct `eval`, a body that declares
 `arguments` beside a default that reads it, `yield*` of an arguments object in an **async** generator (its
 iterator method is not among the built-ins that call reaches), and a read, outside its block but inside the same sloppy
 function, of a block's async function or generator.

@@ -4,7 +4,7 @@
  * object that inherits it have a property of its own: Error.prototype's `stack`. Its steps are the `Object` statics'
  * and PutValue's, so a proxy `this` answers them by its traps.
  */
-import type { IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
@@ -12,6 +12,38 @@ import { objectStatic, type ObjectStaticBuilders } from "./dynamic-object-static
 import { dataObject, namedKey, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, objectKinds } from "./dynamic-value-kinds.js";
+
+/**
+ * CreateDataPropertyOrThrow(`object`, `key`, `value`) (§7.3.7), or CreateNonEnumerableDataPropertyOrThrow (§7.3.8) where
+ * the property is not `enumerable`. A proxy answers by its trap.
+ */
+export function createDataProperty(
+  b: ObjectStaticBuilders,
+  instr: BuiltinCall["instr"],
+  object: IrValueId,
+  key: IrValueId,
+  value: IrValueId,
+  enumerable: boolean,
+): IrInstr[] {
+  const [yes, attributes] = [b.fresh(), b.fresh()];
+  const listed = enumerable ? yes : b.fresh();
+  return [
+    ...boxedBoolean(b, instr, (s) => [booleanConst(true, s)], yes),
+    ...(enumerable ? [] : boxedBoolean(b, instr, (s) => [booleanConst(false, s)], listed)),
+    ...dataObject(
+      b,
+      [
+        ["value", value],
+        ["writable", yes],
+        ["enumerable", listed],
+        ["configurable", yes],
+      ],
+      attributes,
+      "js.object.create-null",
+    ),
+    ...objectStatic(b, instr, "defineProperty", [object, key, attributes], b.fresh()),
+  ];
+}
 
 /** `home`: the object that owns the accessor `name`. */
 export function prototypeIgnoringSetter(
@@ -26,25 +58,7 @@ export function prototypeIgnoringSetter(
   b.kinds.learn(object, objectKinds(kinds));
   const { key, instrs: keyInstrs } = namedKey(b, name);
   const unread = (r: IrValueId) => b.intrinsic(instr, "js.value.undefined", [], r);
-  const create: Arm = (r) => {
-    const [yes, attributes] = [b.fresh(), b.fresh()];
-    return [
-      ...boxedBoolean(b, instr, (s) => [booleanConst(true, s)], yes),
-      ...dataObject(
-        b,
-        [
-          ["value", value],
-          ["writable", yes],
-          ["enumerable", yes],
-          ["configurable", yes],
-        ],
-        attributes,
-        "js.object.create-null",
-      ),
-      ...objectStatic(b, instr, "defineProperty", [object, key, attributes], b.fresh()),
-      unread(r),
-    ];
-  };
+  const create: Arm = (r) => [...createDataProperty(b, instr, object, key, value, true), unread(r)];
   const assign: Arm = (r) =>
     computedMemberAccess(
       b.memberAccess,

@@ -17,6 +17,7 @@ import {
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
+import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import {
   preparedFrontendRejectionObservation,
   runPreparedIrPipelinePresentation,
@@ -55,6 +56,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly realmLibraries?: readonly RealmLibrarySupply[];
   /** (#8722) The sources have the Module goal by their metadata, even those that import and export nothing. */
   readonly moduleGoal?: boolean;
+  /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
+  readonly importableModules?: Record<string, string>;
 }
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";
@@ -420,6 +423,16 @@ function adapterRefusal(entryFile: string, code: string, detail: string, message
     { severity: "error", code, message, file: entryFile, line: 1, column: 1 },
   ]);
 }
+/** (#8930) The places a fixed-width number type cannot be given to. */
+function fixedWidthRefusal(refusals: readonly ts.Diagnostic[]): CompileResult {
+  const errors = refusals.map(({ file, start, messageText }): CompileError => {
+    const { line, character } = file!.getLineAndCharacterOfPosition(start!);
+    const message = ts.flattenDiagnosticMessageText(messageText, "\n");
+    const place = { file: file!.fileName, line: line + 1, column: character + 1 };
+    return { severity: "error", code: "prepared-fixed-width-type", message, ...place };
+  });
+  return failed({ kind: "adapter-unsupported", detail: errors[0]!.message }, errors);
+}
 /** Compile a source graph with its analysis; `added` are the entry's literal dynamic-code texts it holds. */
 type GraphCompile = (
   graph: Record<string, string>,
@@ -428,9 +441,9 @@ type GraphCompile = (
 ) => CompileResult;
 /**
  * (#7363, #7487) The compile of `files` plus one script per qualifying literal dynamic-code site of the entry
- * (`<eval:N>.js`, `<function:N>.js`) that succeeds, trying every text first and then the eval texts alone; otherwise
- * the compile of `files` with `without`, its analysis, where every site keeps its refusal at select. The second try
- * keeps a failing `Function` text from taking the eval texts with it: a program never fares worse than with its eval
+ * (`<eval:N>.js`, `<function:N>.js`) that succeeds, trying every text first, then the ones that are no candidates
+ * (#8907), and then the eval texts alone; otherwise the compile of `files` with `without`, its analysis, where every
+ * site keeps its refusal at select. A candidate is a guess, so it takes no other text with it. The last try keeps a failing `Function` text from taking the eval texts with it: a program never fares worse than with its eval
  * texts alone (#7363). A failure with texts falls back this way, whatever its cause: a text the IR cannot lower fails
  * the program even where its site never runs, and so does (#7363 A4, #7487) a site refused at select for a global
  * `eval` or `Function` that may not be pristine, which a site in dead code must not do either. When every try fails,
@@ -444,10 +457,13 @@ function withLiteralDynamicCodeSources(
   options: Test262CompileOptions,
   compileGraph: GraphCompile,
 ): CompileResult {
-  const evalTexts = texts.filter(({ kind }) => kind !== "function");
-  const tries = evalTexts.length > 0 && evalTexts.length < texts.length ? [texts, evalTexts] : [texts];
+  const literalTexts = texts.filter(({ pieces }) => !pieces);
+  const evalTexts = literalTexts.filter(({ kind }) => kind !== "function");
+  const tries = [texts, literalTexts, evalTexts].filter(
+    (tried, index, all) => tried.length > 0 && tried.length !== all[index - 1]?.length,
+  );
   const failures: CompileResult[] = [];
-  for (const added of tries.filter((tried) => tried.length > 0)) {
+  for (const added of tries) {
     const joined = joinLiteralDynamicCodeSources(files, without, added, analyze, options, compileGraph);
     if (joined?.success) return joined;
     if (joined) failures.push(joined);
@@ -503,7 +519,8 @@ function present(
   elide: DeadBindingElision = elideDeadBindings,
   unlowerableBodies: UnlowerableBodies = "abort",
 ): CompileResult {
-  const exactFiles = sourceGraph(files, entryFile);
+  const importable = importableNames(options.importableModules);
+  const exactFiles = sourceGraph({ ...files, ...options.importableModules }, entryFile);
   checkProjectResolutions(options.projectResolutions, exactFiles);
   const profile = resolveCompileTargetProfile(options);
   if (options.backend !== undefined && options.backend !== profile.backend)
@@ -537,7 +554,8 @@ function present(
         requireIsOrdinary: standalone,
         // (#8886) An unannotated parameter is the dynamic value there, unless every call passes a number.
         numberParameters: standalone ? numberParameters : undefined,
-        moduleGoal: options.moduleGoal,
+        fixedWidthTypes: standalone,
+        moduleGoal: options.moduleGoal || importable,
         // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
         platform: options.platform ?? (standalone ? "none" : undefined),
       },
@@ -556,10 +574,14 @@ function present(
     multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
   const source = exactFiles[entryFile]!;
   const lexed = maskComments ? normalizeScriptHtmlLikeComments(source, true) : source;
-  const parserFiles = lexed === source ? exactFiles : { [entryFile]: lexed };
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
-  const suppliedAst = analyze(parserFiles);
-  const analyzedFiles = elide(parserFiles, suppliedAst, profile, options);
+  const { files: parserFiles, ast: suppliedAst } = linkedGraph(
+    lexed === source ? exactFiles : { ...exactFiles, [entryFile]: lexed },
+    importable,
+    analyze,
+    options,
+  );
+  const analyzedFiles = elide(parserFiles, suppliedAst, profile, options, importable);
   const analyzedAst = analyzedFiles === parserFiles ? suppliedAst : analyze(analyzedFiles);
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
   // literal eval or Function text mentions; so the sites are the elided entry's.
@@ -583,7 +605,7 @@ function present(
       "prepared-reserved-dynamic-function-prefix",
       "identifier uses the reserved dynamic-function prefix",
     );
-  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval };
+  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
   if (singleSource && options.realmLibraries)
     libraries = demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
@@ -602,6 +624,8 @@ interface PresentRequest {
   readonly singleSource: boolean;
   readonly profile: ReturnType<typeof resolveCompileTargetProfile>;
   readonly unlowerableBodies: UnlowerableBodies;
+  /** The modules only an `import()` loads. */
+  readonly importable: ReadonlySet<string>;
   /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
 }
@@ -622,7 +646,7 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -635,6 +659,7 @@ function presentAnalyzed(
     );
   const conflict = libraryConflict(analyzed.checker, analyzed.sourceFiles, analyzed.entryFile, scriptGoal);
   if (conflict !== undefined) return adapterRefusal(entryFile, "prepared-realm-library-global-redeclared", conflict);
+  if (analyzed.fixedWidthRefusals?.length) return fixedWidthRefusal(analyzed.fixedWidthRefusals);
   const literalDynamicCodeSources =
     added.length === 0
       ? []
@@ -655,12 +680,14 @@ function presentAnalyzed(
   const pipelineOptions = singleSource || options.moduleGoal === true
     ? (freezePreparedIrValue({ ...options, strictJsSyntax: true }) as Test262CompileOptions)
     : options;
+  const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
   const errors: CompileError[] = [];
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
   const abortBodies = unlowerableBodies === "abort" ? new AbortBodies() : undefined;
   const outcome = runPreparedIrPipelinePresentation(
     {
-    userSourceFiles: ast.sourceFiles,
+    // The gates run under the entry's goal. The modules have passed them under their own (`linkedGraph`).
+    userSourceFiles: ast.sourceFiles.filter((source) => !importableModules.includes(source)),
     entryAst: {
       sourceFile: ast.entryFile,
       checker: ast.checker,
@@ -678,6 +705,7 @@ function presentAnalyzed(
     runEarlyErrorsOnAllowJs: singleSource || options.enforceJsEarlyErrors === true,
     options: pipelineOptions,
     literalDynamicCodeSources,
+    importableModules,
     },
     abortBodies,
   );

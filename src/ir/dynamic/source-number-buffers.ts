@@ -3,10 +3,11 @@
  * (#8886) The module-level arrays the Prepared lane lays out as number buffers (`core/number-buffers.ts`): a typed array
  * of a length known at compile time, and a table of number literals nothing stores into.
  *
- * Such an array is no value of the program if every use of its name reads or stores an element by a number, or reads its
- * `length`: nothing then sees its identity, its other properties or its prototype. A typed array takes no element past
- * its end, so an index out of range reads `undefined` and stores nothing. A store asks more of its index than a read: a
- * missing element used as one is `undefined`, which names a property, and a store would create it.
+ * Such an array is no value of the program if every use of its name reads or stores an element by a number, reads its
+ * `length`, or is a `fill` statement: nothing then sees its identity, its other properties or its prototype. A typed
+ * array takes no element past its end, so an index out of range reads `undefined` and stores nothing. A store asks more
+ * of its index than a read: a missing element used as one is `undefined`, which names a property, and a store would
+ * create it.
  *
  * Fail-closed: a use this module does not model keeps the realm array.
  */
@@ -46,6 +47,12 @@ export interface NumberBufferAccess {
   readonly missing: "undefined" | number;
 }
 
+export interface NumberBufferFill {
+  readonly buffer: IrNumberBuffer;
+  readonly array: ts.Expression;
+  readonly value: ts.Expression;
+}
+
 export interface SourceNumberBuffers {
   /** The buffer `array` names. */
   readonly bufferOf: (array: ts.Expression) => IrNumberBuffer | undefined;
@@ -59,6 +66,8 @@ export interface SourceNumberBuffers {
   readonly accessOf: (
     member: ts.ElementAccessExpression | ts.PropertyAccessExpression,
   ) => NumberBufferAccess | undefined;
+  /** The statement `array.fill(value)` for a buffer. */
+  readonly fillOf: (call: ts.CallExpression) => NumberBufferFill | undefined;
 }
 
 export const NO_NUMBER_BUFFERS: SourceNumberBuffers = {
@@ -67,6 +76,7 @@ export const NO_NUMBER_BUFFERS: SourceNumberBuffers = {
   hasElement: () => false,
   answersUndefined: () => false,
   accessOf: () => undefined,
+  fillOf: () => undefined,
 };
 
 export interface NumberBufferProgram {
@@ -98,6 +108,8 @@ const TYPED_ARRAYS: ReadonlyMap<string, Elements> = new Map<string, Elements>([
 
 /** The program's memory has the buffers from the start, used or not. */
 const MAX_LENGTH = 2 ** 20;
+/** Below every engine's limit for the memory of a view. */
+const MAX_VIEWED_BYTES = 8 * MAX_LENGTH;
 /** The elements of a table are operands of one instruction. */
 const MAX_TABLE_LENGTH = 2 ** 12;
 
@@ -123,19 +135,32 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     if (!elements) return undefined;
     const [element, held] = elements;
     const identity = { id: `${declaration.getSourceFile().fileName}:${declaration.pos}`, name: name.text, element };
-    if (ts.isArrayLiteralExpression(source)) {
+    if (isTable(source)) {
       const table = tableOf(source);
       return table && { ...identity, length: table.length, contents: [...held(table)] };
     }
-    const length = staticIntegerRange({ oracle }, source);
-    if (!length || length.min !== length.max || length.min < 1 || length.max > MAX_LENGTH) return undefined;
-    return { ...identity, length: length.min };
+    const length = isView(source) ? viewLength(source, BUFFER_LAYOUTS[element].bytes) : constantInteger(source);
+    return length !== undefined && length >= 1 && length <= MAX_LENGTH ? { ...identity, length } : undefined;
+  };
+  const constantInteger = (value: ts.Expression): number | undefined => {
+    const range = staticIntegerRange({ oracle }, value);
+    return range && range.min === range.max ? range.min : undefined;
+  };
+  /** The length of the view, if the constructors make one: they throw where the memory is too large or too small. */
+  const viewLength = ({ allocator, byteLength, offset, length }: View, elementBytes: number): number | undefined => {
+    const bytes = isPristineGlobal(allocator) ? constantInteger(byteLength) : undefined;
+    const start = offset ? constantInteger(offset) : 0;
+    if (bytes === undefined || bytes > MAX_VIEWED_BYTES || start === undefined) return undefined;
+    const available = (bytes - start) / elementBytes;
+    const elements = length ? constantInteger(length) : available;
+    if (elements === undefined || !Number.isInteger(elements) || elements > available) return undefined;
+    return start >= 0 && start % elementBytes === 0 ? elements : undefined;
   };
 
   const isUsedOtherwise = solved((declaration: ts.VariableDeclaration): boolean => {
     const { allocator, source } = allocationIn(declaration.initializer!)!;
     // The elements of a table are inherited where it has none; a typed array takes them out of a literal by its iterator.
-    if (ts.isArrayLiteralExpression(source) && !prototypesArePristine()) return true;
+    if (isTable(source) && !prototypesArePristine()) return true;
     const { text } = declaration.name as ts.Identifier;
     return referencesTo(text, declaration.getSourceFile()).some((name) => {
       const named = ts.isExportSpecifier(name.parent) ? undefined : oracle.valueDeclarationOf(name);
@@ -147,26 +172,33 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     const fn = enclosingFunction(name);
     if (fn && !ts.isClassStaticBlockDeclaration(fn) && suspends(fn)) return false;
     if (ts.isOptionalChain(access) || (ts.isExpression(access) && isDeleteOperand(access))) return false;
-    if (ts.isPropertyAccessExpression(access))
-      return access.name.text === "length" && !isStoreTarget(access) && keepsLength(allocator);
+    if (ts.isPropertyAccessExpression(access)) return isProvenMember(access, allocator);
     if (!ts.isElementAccessExpression(access) || access.expression !== name || !isNumber(access.argumentExpression))
       return false;
     return !isStoreTarget(access) || (allocator !== undefined && storesNumber(access));
   };
-  /** The `length` of a typed array is a getter of its prototype, which other uses of its constructor reach. */
-  const keepsLength = (allocator: ts.Identifier | undefined): boolean =>
+  const isProvenMember = (member: ts.PropertyAccessExpression, allocator: ts.Identifier | undefined): boolean => {
+    if (!keepsMembers(allocator)) return false;
+    if (member.name.text === "length") return !isStoreTarget(member);
+    const fill = fillStatement(member.parent);
+    return fill?.array === member.expression && allocator !== undefined && storesAsNumber(fill.value);
+  };
+  /** The members of a typed array are its prototype's, which other uses of its constructor reach. */
+  const keepsMembers = (allocator: ts.Identifier | undefined): boolean =>
     allocator === undefined ||
     (prototypesArePristine() &&
       sourceFiles.every((file) =>
         referencesTo(allocator.text, file).every(({ parent }) => ts.isNewExpression(parent)),
       ));
-  /** The store converts the value to a number, so a plain one may be anything the checker types a number. */
+  /** The store converts the value to a number, so it may be anything the checker types a number. */
+  const storesAsNumber = (value: ts.Expression): boolean =>
+    oracle.typeFactOf(value).kind === "number" || isNumber(value);
   const storesNumber = (target: ts.ElementAccessExpression): boolean => {
     if (isAssignedByPatternOrForOfHead(target)) return false;
     const user = target.parent;
     if (isUpdate(user)) return true;
     if (!ts.isBinaryExpression(user) || user.left !== target) return false;
-    if (isPlainAssignmentTarget(target)) return oracle.typeFactOf(user.right).kind === "number";
+    if (isPlainAssignmentTarget(target)) return storesAsNumber(user.right);
     return isNumberCompoundAssignOperator(user.operatorToken.kind) && isNumber(user.right);
   };
 
@@ -194,6 +226,11 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
       if (!ts.isElementAccessExpression(member)) return { buffer, missing: NaN };
       if (answersUndefined(member)) return { buffer, missing: "undefined" };
       return { buffer, missing: missingMarker(member, bufferOf) ?? NaN };
+    },
+    fillOf: (call) => {
+      const fill = fillStatement(call);
+      const buffer = fill && bufferOf(fill.array);
+      return buffer && { ...fill, buffer };
     },
   };
 }
@@ -228,17 +265,52 @@ function missingMarker(
 interface Allocation {
   /** The constructor of a typed array; a table has none. */
   readonly allocator?: ts.Identifier;
-  /** What the elements come from: the table itself, or the constructor's argument. */
-  readonly source: ts.Expression;
+  /** What the elements come from: the table itself, or what the constructor gets. */
+  readonly source: ts.Expression | View;
 }
 
-/** `[…]` or `new X(source)`. */
+/** `new ArrayBuffer(byteLength), offset, length`: this memory has no name, and so no other view. */
+interface View {
+  readonly allocator: ts.Identifier;
+  readonly byteLength: ts.Expression;
+  readonly offset?: ts.Expression;
+  readonly length?: ts.Expression;
+}
+
+const isView = (source: ts.Expression | View): source is View => "byteLength" in source;
+const isTable = (source: ts.Expression | View): source is ts.ArrayLiteralExpression =>
+  !isView(source) && ts.isArrayLiteralExpression(source);
+
+/** `[…]`, `new X(source)` or `new X(new ArrayBuffer(byteLength), offset, length)`. */
 function allocationIn(initializer: ts.Expression): Allocation | undefined {
   const value = skipOuterExpressions(initializer);
   if (ts.isArrayLiteralExpression(value)) return { source: value };
-  if (!ts.isNewExpression(value) || !ts.isIdentifier(value.expression) || value.arguments?.length !== 1)
+  const array = constructed(value);
+  if (!array || array.args.length > 3) return undefined;
+  const { allocator, args } = array;
+  const [first, offset, length] = args;
+  const memory = constructed(first!);
+  if (memory?.allocator.text === "ArrayBuffer" && memory.args.length === 1)
+    return { allocator, source: { allocator: memory.allocator, byteLength: memory.args[0]!, offset, length } };
+  return args.length === 1 ? { allocator, source: skipOuterExpressions(first!) } : undefined;
+}
+
+/** `new X(…)` with arguments, none of them spread. */
+function constructed(expression: ts.Expression) {
+  const value = skipOuterExpressions(expression);
+  if (!ts.isNewExpression(value) || !ts.isIdentifier(value.expression)) return undefined;
+  const { expression: allocator, arguments: args } = value;
+  return args?.length && !args.some(ts.isSpreadElement) ? { allocator, args } : undefined;
+}
+
+/** `array.fill(value);` */
+function fillStatement(call: ts.Node): Omit<NumberBufferFill, "buffer"> | undefined {
+  if (!ts.isCallExpression(call) || ts.isOptionalChain(call) || !ts.isExpressionStatement(call.parent))
     return undefined;
-  return { allocator: value.expression, source: skipOuterExpressions(value.arguments[0]!) };
+  const { expression: callee, arguments: args } = call;
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== "fill") return undefined;
+  const [value] = args;
+  return value && args.length === 1 && !ts.isSpreadElement(value) ? { array: callee.expression, value } : undefined;
 }
 
 function referencesTo(name: string, file: ts.SourceFile): readonly ts.Identifier[] {

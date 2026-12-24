@@ -65694,6 +65694,1255 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-23T23:21:53.694Z",
+      "sourceRevision": "b5e8da4c817e7a070920d8bbdcfb1a14236fd04d",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-23T23:35:21.304Z",
+      "sourceRevision": "4fab5242a3520253b4e1938c7850e4cec2b47e02",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-23T23:37:24.347Z",
+      "sourceRevision": "fcf705f377350bf8c3e63ed6f1d637ae6dbf2a4e",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 568912.2522852924,
+            "dynamic": 0.25212772151282287
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06516119743616945,
+            "dynamic": 0.08469041722273067
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.13969447316918626,
+            "dynamic": 0.17844417307428512
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-23T23:46:30.971Z",
+      "sourceRevision": "16ce2526f47f8a2db00dd1334d3413c006357d7e",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-23T23:49:27.927Z",
+      "sourceRevision": "16ce2526f47f8a2db00dd1334d3413c006357d7e",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 299003.217210432,
+            "dynamic": 0.1806121094694471
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06084701928669088,
+            "dynamic": 0.08166265754939292
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.2215349520769298,
+            "dynamic": 0.19544423558416205
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-23T23:53:40.868Z",
+      "sourceRevision": "e96046ec86a54034fb939f2c0de84d07ece83901",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 246267.7339876823,
+            "dynamic": 0.16131799063120306
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05770473395884096,
+            "dynamic": 0.07285240520605539
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.12407911670271435,
+            "dynamic": 0.17513161880971367
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-23T23:54:47.358Z",
+      "sourceRevision": "e96046ec86a54034fb939f2c0de84d07ece83901",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T00:00:00.645Z",
+      "sourceRevision": "fcf705f377350bf8c3e63ed6f1d637ae6dbf2a4e",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T00:02:21.370Z",
+      "sourceRevision": "ebd7f9291aec83b6f742b3b92a9ab266f976df9a",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 415541.9878376509,
+            "dynamic": 0.2160959701197575
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06425935195229121,
+            "dynamic": 0.08277165314661813
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1326826854662279,
+            "dynamic": 0.17422059412915034
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T00:03:13.462Z",
+      "sourceRevision": "ebd7f9291aec83b6f742b3b92a9ab266f976df9a",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T00:14:11.168Z",
+      "sourceRevision": "f7fb3d1b8b4f00ffb62d26ca61c455869ee4d694",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 210233.1735273137,
+            "dynamic": 0.15647065200582294
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05708126403296072,
+            "dynamic": 0.068389927687204
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1376652318439405,
+            "dynamic": 0.1715235091205132
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T00:18:15.875Z",
+      "sourceRevision": "7a860fbf27bf51b9ec881662ae6572a0cafed9c7",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T00:26:54.145Z",
+      "sourceRevision": "7a860fbf27bf51b9ec881662ae6572a0cafed9c7",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 364056.02583708544,
+            "dynamic": 0.20938151624766171
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05149915352927094,
+            "dynamic": 0.06717585350989352
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.13930844683416707,
+            "dynamic": 0.16181697374183596
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T00:31:07.973Z",
+      "sourceRevision": "02a5f47f6ee5b44a181725857cd5fee91553a74a",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T00:36:58.636Z",
+      "sourceRevision": "f7fb3d1b8b4f00ffb62d26ca61c455869ee4d694",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T00:39:22.701Z",
+      "sourceRevision": "02a5f47f6ee5b44a181725857cd5fee91553a74a",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 146119.44032689638,
+            "dynamic": 0.1973931972761895
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05113247021010238,
+            "dynamic": 0.06155677327971134
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.137308141790955,
+            "dynamic": 0.16874684802412424
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T00:52:08.052Z",
+      "sourceRevision": "5117606e8046a43e34ef2b2a4c4490a45d05c6ab",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 220844.91661006873,
+            "dynamic": 0.17457439274760567
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.055584082278520124,
+            "dynamic": 0.06913209411438237
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.15328111140859338,
+            "dynamic": 0.1580064096849525
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T01:05:44.880Z",
+      "sourceRevision": "5117606e8046a43e34ef2b2a4c4490a45d05c6ab",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T01:08:59.087Z",
+      "sourceRevision": "6be659ccc95d8424e9b01b0c81ecf320be39a496",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 275400.8482409237,
+            "dynamic": 0.2617970758726863
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.062135783431814494,
+            "dynamic": 0.08434693364506178
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.15847764259055028,
+            "dynamic": 0.18467837721806296
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T01:23:00.883Z",
+      "sourceRevision": "844b89a3407095eb963474eb8e0aa9557b77e8fd",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T01:24:53.914Z",
+      "sourceRevision": "844b89a3407095eb963474eb8e0aa9557b77e8fd",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 347315.4866812716,
+            "dynamic": 0.20980224571516315
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.046698696825569395,
+            "dynamic": 0.06581590845816575
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14730883144853765,
+            "dynamic": 0.18453550590735002
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T01:36:47.431Z",
+      "sourceRevision": "cbb0964ceb20ad4578e0df754086754f49cf539c",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 178942.22199849962,
+            "dynamic": 0.15519061853487975
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.0651926360854403,
+            "dynamic": 0.08171489479304551
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1681186702997591,
+            "dynamic": 0.1857762934061132
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T01:43:11.492Z",
+      "sourceRevision": "6be659ccc95d8424e9b01b0c81ecf320be39a496",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T02:01:02.355Z",
+      "sourceRevision": "c58efc67cea37d3e82b1b0df95a7170dd4834307",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 308910.93981321173,
+            "dynamic": 0.2156740711199675
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06309639605434414,
+            "dynamic": 0.08586967427791516
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14731778692622913,
+            "dynamic": 0.1736231756237375
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T02:08:47.180Z",
+      "sourceRevision": "cbb0964ceb20ad4578e0df754086754f49cf539c",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T02:42:23.692Z",
+      "sourceRevision": "a28caa8d81850dbf7c4e935010265fe8f6409f1d",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 296865.96339212765,
+            "dynamic": 0.2030382614381909
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05619315465498678,
+            "dynamic": 0.07350764033995262
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.13424987250786946,
+            "dynamic": 0.1716182890080594
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T02:47:43.936Z",
+      "sourceRevision": "c58efc67cea37d3e82b1b0df95a7170dd4834307",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T03:16:47.167Z",
+      "sourceRevision": "a28caa8d81850dbf7c4e935010265fe8f6409f1d",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T03:18:45.740Z",
+      "sourceRevision": "9e9ba68d9adf3ccf15ba0c335c6c68a3bcda60c2",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 375994.6912864881,
+            "dynamic": 0.2071250390613361
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05358776710551942,
+            "dynamic": 0.0729746039060116
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.142738404387349,
+            "dynamic": 0.1848037187247674
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T03:40:37.853Z",
+      "sourceRevision": "dd4abc37013e1df86c128f4c7b3155a7f3d8fbe6",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 539441.713405622,
+            "dynamic": 0.2184577384196024
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.04834099976781477,
+            "dynamic": 0.062423950763654576
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.13915639964192186,
+            "dynamic": 0.175259096899582
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T03:55:40.375Z",
+      "sourceRevision": "9e9ba68d9adf3ccf15ba0c335c6c68a3bcda60c2",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T04:15:17.063Z",
+      "sourceRevision": "6c8d06ab00ec37ef7feb632c21cc18fffccf9cfa",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 292669.0915526298,
+            "dynamic": 0.1915368708877974
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06401452849528307,
+            "dynamic": 0.0839787515320304
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.15112505302279947,
+            "dynamic": 0.18902996301351035
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T04:24:49.615Z",
+      "sourceRevision": "6c8d06ab00ec37ef7feb632c21cc18fffccf9cfa",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T04:28:15.586Z",
+      "sourceRevision": "dd4abc37013e1df86c128f4c7b3155a7f3d8fbe6",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T04:37:00.994Z",
+      "sourceRevision": "2f5cd8de2fcdfadf950b8017f6772aa55dd37750",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 375075.6333165514,
+            "dynamic": 0.18522612589304058
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05912193188571561,
+            "dynamic": 0.07928322088123617
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.13232635345485805,
+            "dynamic": 0.1579068388507287
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T04:50:54.596Z",
+      "sourceRevision": "f0ad10e963ed81df76e1e486e0fb51790ee503f5",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 243499.26608722066,
+            "dynamic": 0.21271629266662276
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.062112278083024976,
+            "dynamic": 0.06885017214120025
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1383989141745957,
+            "dynamic": 0.1727896020163177
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T04:51:50.448Z",
+      "sourceRevision": "2f5cd8de2fcdfadf950b8017f6772aa55dd37750",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T05:16:40.309Z",
+      "sourceRevision": "f0ad10e963ed81df76e1e486e0fb51790ee503f5",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T05:43:41.413Z",
+      "sourceRevision": "b71167afa4ce12ed6ae34cddddf8be3eb8efb276",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 334669.86685845995,
+            "dynamic": 0.18158374341447445
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.04905658621462686,
+            "dynamic": 0.0649085322215374
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.19521751795588702,
+            "dynamic": 0.1962094023125378
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T06:01:05.635Z",
+      "sourceRevision": "b71167afa4ce12ed6ae34cddddf8be3eb8efb276",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T07:37:01.508Z",
+      "sourceRevision": "93444e9a13d397185093ee04e1d1b11ae214884b",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T07:51:10.264Z",
+      "sourceRevision": "33193f39fa8a9f5bc9c6789b6e4a6f74c2891e59",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 265264.7202948696,
+            "dynamic": 0.1926396256747966
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06285330243066159,
+            "dynamic": 0.08403323050631271
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14784653308886586,
+            "dynamic": 0.15452583584760032
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T07:51:31.187Z",
+      "sourceRevision": "7fadac3a4757f5a62f69e7de259299bc5764ef28",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T08:03:50.577Z",
+      "sourceRevision": "7fadac3a4757f5a62f69e7de259299bc5764ef28",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 267125.1339581925,
+            "dynamic": 0.2129052680864299
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05111010694155005,
+            "dynamic": 0.06295490436082857
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.13644977912449646,
+            "dynamic": 0.16241352631550424
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T08:07:05.939Z",
+      "sourceRevision": "685d94bc61f858689e64b51bc31af168e710b633",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T08:14:50.648Z",
+      "sourceRevision": "0c651ef10cfb683012234b52328305aef2e068b4",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 232205.35402131698,
+            "dynamic": 0.1572023959962614
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.04870936913056969,
+            "dynamic": 0.06276257231236645
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.13059527504781968,
+            "dynamic": 0.17015442630895067
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T08:15:55.599Z",
+      "sourceRevision": "33193f39fa8a9f5bc9c6789b6e4a6f74c2891e59",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T08:18:13.902Z",
+      "sourceRevision": "685d94bc61f858689e64b51bc31af168e710b633",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 320433.82273848064,
+            "dynamic": 0.21801093217813391
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.04767324966532566,
+            "dynamic": 0.06231979297523696
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14238763747878463,
+            "dynamic": 0.1760063507568526
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T08:19:05.565Z",
+      "sourceRevision": "0c651ef10cfb683012234b52328305aef2e068b4",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T08:21:51.859Z",
+      "sourceRevision": "ef4490b73e230e898b1316e9bef0ceaae4422e6b",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 88719.8136472311,
+            "dynamic": 0.2196541903561353
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05891747891224458,
+            "dynamic": 0.0695666861067443
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.15716602781115074,
+            "dynamic": 0.17484690343247794
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T08:28:52.379Z",
+      "sourceRevision": "abbc5638d1589dea749d3f41a4633496c056906a",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 383506.528554632,
+            "dynamic": 0.21747815478064147
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05742152073510904,
+            "dynamic": 0.07385721327215108
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1440478965418005,
+            "dynamic": 0.18549431987644655
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T08:34:02.362Z",
+      "sourceRevision": "6967dfb9ac8aa07754f90710bce9669987995563",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T08:41:04.482Z",
+      "sourceRevision": "6967dfb9ac8aa07754f90710bce9669987995563",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 249157.3042004964,
+            "dynamic": 0.195860601662594
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06716131581418365,
+            "dynamic": 0.08466987700291101
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1395169496536392,
+            "dynamic": 0.17264665441971713
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T08:42:58.126Z",
+      "sourceRevision": "8b8384963d246eef66c71905fae865db6478b10e",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T08:43:58.546Z",
+      "sourceRevision": "8b8384963d246eef66c71905fae865db6478b10e",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 241423.12162575102,
+            "dynamic": 0.23953362971720285
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.055030993363436476,
+            "dynamic": 0.07158489462948149
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.20147986015074423,
+            "dynamic": 0.1918040316985489
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T08:51:03.439Z",
+      "sourceRevision": "0a4752be0b4f6ee83471578933cc4394f9463c63",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T08:54:20.214Z",
+      "sourceRevision": "0a4752be0b4f6ee83471578933cc4394f9463c63",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 297717.5564785787,
+            "dynamic": 0.18729847602237018
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.060572174069532025,
+            "dynamic": 0.08014076980519819
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.15657012972583537,
+            "dynamic": 0.1959348400157917
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T08:54:53.286Z",
+      "sourceRevision": "abbc5638d1589dea749d3f41a4633496c056906a",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T08:57:38.919Z",
+      "sourceRevision": "565e12236bc9110dae901dd4625f40ff718ec8b8",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 201602.62305578127,
+            "dynamic": 0.16557702912116365
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05645528252599169,
+            "dynamic": 0.07341345350511044
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.19676907038877473,
+            "dynamic": 0.1930679311747545
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T08:59:58.068Z",
+      "sourceRevision": "565e12236bc9110dae901dd4625f40ff718ec8b8",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T09:06:21.099Z",
+      "sourceRevision": "d90003f5f2d4524e478d1f7880dc530d8ee23634",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 342122.61231585854,
+            "dynamic": 0.17053563792488588
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05833009700748962,
+            "dynamic": 0.07187962974110139
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.18375630705211163,
+            "dynamic": 0.18005705616077927
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T09:12:00.763Z",
+      "sourceRevision": "a31fe50beab930e8404ab41f6c1d9e72dc485cb0",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T11:00:17.054Z",
+      "sourceRevision": "3472b1c749e278e5e9177cc88c43b7dfe6b9401d",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 221646.7430826974,
+            "dynamic": 0.20714656179540195
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06221613193110824,
+            "dynamic": 0.08192396268250615
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.16319453022217764,
+            "dynamic": 0.1833756504607585
+          }
+        }
+      }
     }
   ]
 }

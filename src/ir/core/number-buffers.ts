@@ -21,6 +21,8 @@ export interface IrNumberBuffer {
 export interface BufferElementLayout {
   /** How the element lies in memory. */
   readonly storage: "i8" | "i16" | "i32" | "f32" | "f64";
+  /** The `BYTES_PER_ELEMENT` of the typed array. */
+  readonly bytes: number;
   /** What `buffer.get` answers and `buffer.set` takes: an integer is an i32, a `uint32` the one with its bits. */
   readonly value: "i32" | "f64";
   /** The bits above a narrow signed element, which the read leaves zero. */
@@ -28,14 +30,14 @@ export interface BufferElementLayout {
 }
 
 export const BUFFER_LAYOUTS: Readonly<Record<NumberBufferElement, BufferElementLayout>> = {
-  int8: { storage: "i8", value: "i32", signBits: 24 },
-  uint8: { storage: "i8", value: "i32" },
-  int16: { storage: "i16", value: "i32", signBits: 16 },
-  uint16: { storage: "i16", value: "i32" },
-  int32: { storage: "i32", value: "i32" },
-  uint32: { storage: "i32", value: "i32" },
-  float32: { storage: "f32", value: "f64" },
-  float64: { storage: "f64", value: "f64" },
+  int8: { storage: "i8", bytes: 1, value: "i32", signBits: 24 },
+  uint8: { storage: "i8", bytes: 1, value: "i32" },
+  int16: { storage: "i16", bytes: 2, value: "i32", signBits: 16 },
+  uint16: { storage: "i16", bytes: 2, value: "i32" },
+  int32: { storage: "i32", bytes: 4, value: "i32" },
+  uint32: { storage: "i32", bytes: 4, value: "i32" },
+  float32: { storage: "f32", bytes: 4, value: "f64" },
+  float64: { storage: "f64", bytes: 8, value: "f64" },
 };
 
 export function holdsIntegers({ element }: IrNumberBuffer): boolean {

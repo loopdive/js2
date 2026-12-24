@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { i32Const as n, ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD as O, OBJECT_FIELD_COUNT } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
@@ -13,15 +14,18 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { specializeConstructors } from "./record-construction.js";
 import { specializeRecordAllocations } from "./compact-record-sites.js";
+import { shadowsData } from "./record-shadowing.js";
+import { specializeRecordSites } from "./record-site-access.js";
 import { groupRecordReads } from "./compact-record-reads.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { installRecordShapes } from "./compact-record-shapes.js";
-import { absentOnParents, recordAccess } from "./compact-record-access.js";
+import { absentOnParents, guardLiveRecord, recordAccess } from "./compact-record-access.js";
 import {
   allocateRecord,
   field,
   mapRead,
   materializer,
+  nil,
   recordType,
   shapeType,
   tailType,
@@ -131,6 +135,18 @@ function profileProbe(fast: Block, object: number): Block | undefined {
   };
 }
 
+// A grouped copy reads both tables. Answer "not copied" for a record, so the caller reads and writes one by one.
+function leaveRecord(
+  fn: WasmFunction<NeutralInstr>,
+  arity: number,
+  d: RecordLayout,
+  missed: NeutralInstr,
+): WasmFunction<NeutralInstr> {
+  const guard = guardLiveRecord(d, 0, arity + fn.locals.length);
+  const body: NeutralInstr = { op: "block", blockType: { kind: "empty" }, body: [...guard, missed, { op: "return" }] };
+  return { ...fn, locals: [...fn.locals, { name: "record", type: nullable(d.record) }], body: [body, ...fn.body] };
+}
+
 /** Only the closed GC projection reaches this pass. Sites predict cost. All accesses still check the actual object. */
 export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
@@ -139,7 +155,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   fused: number,
   fast: Block,
   children: RewriteChildren,
-): { module: M; fast: Block } {
+): { module: M; fast: Block; accessSites?: (complete: M) => M } {
   const old = { module: mod, fast };
   const source = slots.records;
   if (!source || mod.imports.length) return old;
@@ -169,6 +185,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     offset: parent.fields.length,
     emptyShape: mod.globals.length,
     transition: mod.functions.length + 2,
+    shadows: slots.recordsOnly ? mod.functions.length + 3 : undefined,
   };
   const creator = allocation(mod.functions[source.create]!, mod, d);
   if (!creator) return old;
@@ -200,6 +217,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   functions.push(materializer(d, record + 1), absentOnParents(d, record + 2));
   const globals = [...mod.globals];
   const initialShape = installRecordShapes(d, { types, globals, functions }, record + 3, string.fields.length);
+  if (d.shadows !== undefined) functions.push(shadowsData(d, record + 2));
   for (const [i, kind] of [
     [getter, "get"],
     [fused, "get"],
@@ -215,6 +233,14 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     if (sig?.kind !== "func") return old;
     functions[i] = recordAccess(fn, sig.params.length, d, absent, source.undefinedGlobal, kind, initialShape);
   }
+  for (const i of slots.recordsOnly ? [source.copy, source.copyFour] : []) {
+    if (i === undefined) continue;
+    const fn = functions[i]!,
+      sig = table[fn.typeIdx]?.definition;
+    if (sig?.kind !== "func") return old;
+    const missed = sig.results[0]?.kind === "i32" ? n(0) : nil(flags.noneHeap);
+    functions[i] = leaveRecord(fn, sig.params.length, d, missed);
+  }
   const sites = specializeRecordAllocations(mod, slots, source, getter, fused, functions, creator, children);
   if (!sites) return old;
   specializeConstructors(mod, slots, getter, functions, sites);
@@ -223,5 +249,13 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     const sig = table[fn.typeIdx]?.definition;
     if (sig?.kind === "func") functions[i] = groupRecordReads(fn, sig.params.length, d, fused, sites.layouts, children);
   }
-  return { module: { ...mod, types, functions, globals }, fast: guarded };
+  return {
+    module: { ...mod, types, functions, globals },
+    fast: guarded,
+    // Large prototypes have receiver layouts of their own, which already answer the reads of their methods.
+    accessSites: slots.recordsOnly
+      ? (complete) =>
+          specializeRecordSites(complete, d, { get: getter, fused, set: source.set }, sites.layouts, children)
+      : undefined,
+  };
 }

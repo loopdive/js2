@@ -88,8 +88,8 @@ import {
   GENERATOR_OBJECT_IDS,
   DEFAULT_ITERATORS,
   iteratorNextId,
-  ITERATOR_STATIC_IDS,
-  LAZY_ITERATOR_IDS,
+  ITERATOR_METHOD_IDS,
+  lazyIteratorIds,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   HAS_INSTANCE_ID,
@@ -107,11 +107,12 @@ import {
   intrinsicId,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
+  ERROR_CAPTURE_STACK_TRACE_ID,
   ERROR_STACK,
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
-import { withErrorStack } from "../../runtime/contracts/realm-error-stack.js";
+import { withErrorExtensions } from "../../runtime/contracts/realm-error-stack.js";
 import {
   ERROR_ID,
   ERROR_IS_ERROR_ID,
@@ -120,12 +121,14 @@ import {
   IS_ARRAY_ID,
   ITERATOR_OBJECTS,
   ITERATOR_OBJECT_KINDS,
+  LAZY_ITERATOR_KINDS,
   LAZY_ITERATOR_OBJECTS,
   OBJECT_PROTOTYPE_ID,
   REALM_OBJECT_ROWS,
   iteratorPrototypeId,
   objectPrototypeConversion,
   objectPrototypeMethodId,
+  HELD_V8_ERROR_KEYS,
   V8_ERROR_KEYS,
   heldFunctionConstructors,
   type IteratorObjectKind,
@@ -490,7 +493,7 @@ const iteratorHelpers = (uses: readonly Use[], named: ReadonlySet<string>): read
   return [
     ...methods(ITERATOR_PROTOTYPE_ID, "computed"),
     ...methods(ITERATOR_ID, "static"),
-    ...ITERATOR_STATIC_IDS.filter((id) => named.has(id)),
+    ...ITERATOR_METHOD_IDS.filter((id) => named.has(id)),
   ];
 };
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
@@ -629,9 +632,10 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
       ERROR_TO_STRING_ID,
       ERROR_IS_ERROR_ID,
-      // (#8686) Held where the program's built-in caller answers them: the source names `stack`.
+      // (#8686, #8927) Held where the program's built-in caller answers them: the source names `stack`, or a key of V8's.
       ERROR_STACK_GETTER_ID,
       ERROR_STACK_SETTER_ID,
+      ERROR_CAPTURE_STACK_TRACE_ID,
     ],
     contracts: new Set(["js.object.create-error", "js.object.error-to-string", "js.object.json-parse"]),
     base: ["%Error%", "%TypeError%", ERROR_TO_STRING_ID],
@@ -640,8 +644,10 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     // (its prototype is `heldWith` it); it never makes the family held.
     // (#7771) JSON.parse builds its SyntaxError with the family's own `js.object.create-error`, so it pins the
     // constructor without being a raised error (`RAISING_FEATURES` reserve a creator outside the family).
-    // (#8353) `isError` is a member the program reaches by reading it, or by a key that names it (a descriptor query).
+    // (#8353) `isError` is a member the program reaches by reading it, or by a key that names it (a descriptor query),
+    // (#8927) as are V8's own.
     pinned: (uses) => [
+      ...(uses.some((u) => HELD_V8_ERROR_KEYS.has(u.constantKey!)) ? [ERROR_CAPTURE_STACK_TRACE_ID] : []),
       ...(uses.some((u) => u.constantKey === ERROR_IS_ERROR) ? [ERROR_IS_ERROR_ID] : []),
       ...raisedErrors(uses.map(({ feature }) => feature)).map((name) => `%${name}%`),
       ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%SyntaxError%"] : []),
@@ -790,13 +796,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [...ITERATOR_BASE, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
-  // (#8361) The iterator helper objects.
-  {
-    members: LAZY_ITERATOR_IDS,
-    contracts: new Set(Object.values(LAZY_ITERATOR_OBJECTS).map(({ create }) => create)),
-    base: [...ITERATOR_BASE, ...LAZY_ITERATOR_IDS],
+  // (#8361) The iterator helper objects and (#8371) Iterator.from's wrappers.
+  ...LAZY_ITERATOR_KINDS.map((kind) => ({
+    members: lazyIteratorIds(kind),
+    contracts: new Set([LAZY_ITERATOR_OBJECTS[kind].create]),
+    base: [...ITERATOR_BASE, ...lazyIteratorIds(kind)],
     pinned: iteratorHelpers,
-  },
+  })),
   // The iterator and native getter identity tests read these functions directly, even when the
   // corresponding owner is absent. A symbol property on a held owner also retains its value below.
   {
@@ -839,6 +845,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.promise-record-set",
       "js.object.enqueue-job",
       "js.object.take-jobs",
+      "js.object.agent-waiters",
     ]),
     base: PROMISE_HELD,
     throws: ["%TypeError%"],
@@ -977,6 +984,8 @@ function reachCompleteRows(uses: readonly Use[], held: Set<string>): readonly st
     if (row === undefined) continue;
     complete.push(id);
     for (const value of row.properties.flatMap(propertyFunctions)) held.add(value);
+    // A constructor's [[Prototype]] is a function the realm links to (%Function% of %GeneratorFunction%).
+    if (row.callable && row.prototype) held.add(row.prototype);
   }
   return complete;
 }
@@ -1039,7 +1048,7 @@ const heldRows = (description: NativeRealmDescription): readonly NativeRealmIntr
   description.catalog.intrinsics.flatMap((row) => {
     if (row.heldWith !== undefined && !description.intrinsics.includes(row.heldWith)) return [];
     if (description.completeRows?.includes(row.id)) return [completeRow(row.id)!];
-    return [withErrorStack(modelledRow(row), (id) => description.intrinsics.includes(id))];
+    return [withErrorExtensions(modelledRow(row), (id) => description.intrinsics.includes(id))];
   });
 /**
  * (#7692) The ids of the catalog rows whose value the realm `description` holds: a held row's, but a callable's of every
@@ -1063,7 +1072,7 @@ export const refersWithin = (ids: ReadonlySet<string>, property: NativeRealmProp
  * data property is left out where its value is a row the realm does not hold, or (Math held as an identity) is no
  * function, an accessor unless the kernel seeds it (`familyProperties`: (#7489) where the program can reach one and the
  * realm holds both its functions), and (#7354 G1) of the Error constructor those of `V8_ERROR_KEYS`, writable data
- * properties, that its row lacks ((#8804) the complete one has two). An identity-only row is omitted: an own miss in one
+ * properties, that its row lacks ((#8804, #8927) the complete one and one whose program names a key have two). An identity-only row is omitted: an own miss in one
  * aborts in the kernel. A key stops an inherited write where OrdinarySet would not create the receiver's own property
  * (§10.1.9.2): an accessor's or a read-only data property's. (#8827) A read of a bound function may inherit every key of
  * `V8_ERROR_KEYS`, a held one too: the realm gives it Function.prototype, not its target's [[Prototype]] (#8133).

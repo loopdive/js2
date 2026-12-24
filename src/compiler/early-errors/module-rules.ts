@@ -5,9 +5,10 @@
 // yield/await identifiers, HTML close comments, and duplicate class
 // constructors. Extracted verbatim from detectEarlyErrors; the only change is
 // threading an EarlyErrorContext and importing the shared predicate helpers.
+import { isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
-import { findInnermostNodeAtPosition, isInYieldParamContext, isPropertyKeyName, isStrictMode } from "./predicates.js";
+import { findInnermostNodeAtPosition, isInYieldParamContext, isStrictMode } from "./predicates.js";
 
 /**
  * `export default const/var/let` — always a SyntaxError.
@@ -235,35 +236,31 @@ export function checkScriptGoalModuleItems(ctx: EarlyErrorContext): void {
 }
 
 /**
- * (#6491 round 3) `await` / `arguments` inside a ClassStaticBlock (§15.7.1).
+ * (#6491 round 3) `await` inside a ClassStaticBlock (§15.7.1).
  *
- * "It is a Syntax Error if ClassStaticBlockStatementList Contains `arguments`"
- * and likewise for `await`. The AwaitExpression half is already handled in
- * node-checks; what was missing is the IDENTIFIER-shaped half, which is how all
- * three corpus rows are written:
+ * "It is a Syntax Error if ClassStaticBlockStatementList Contains `await`". The
+ * AwaitExpression half is already handled in node-checks, as is `arguments`
+ * (`containsArguments`); this is the IDENTIFIER-shaped half:
  *
  *   static { function await() {} }          — BindingIdentifier
  *   static { ((x = await) => 0); }          — IdentifierReference in an arrow's
  *                                             parameter default
- *   static { (class { [arguments]() {} }); } — a computed key, evaluated in the
+ *   static { (class { [await]() {} }); }   — a computed key, evaluated in the
  *                                             static block's own scope
  *
  * The walk descends through ARROW functions, whose parameters are read as the
  * block's code (the second row). An arrow's body is parsed without [Await]
- * (§15.3 ConciseBody), so `await` is a name there, while `arguments` stays an
- * error (ContainsArguments). It stops at ordinary functions, methods and
- * accessors, which introduce their own `arguments` and their own [Await]
+ * (§15.3 ConciseBody), so `await` is a name there. It stops at ordinary
+ * functions, methods and accessors, which introduce their own [Await]
  * parameterisation. A function's own NAME is stepped past
  * rather than skipped: `function await() {}` declares `await` IN the static
  * block, which is the first row.
  */
 export function checkClassStaticBlockReservedNames(ctx: EarlyErrorContext): void {
   const visit = (node: ts.Node, awaitIsName: boolean): void => {
-    if (ts.isIdentifier(node) && (node.text === "arguments" || (node.text === "await" && !awaitIsName))) {
-      if (!isPropertyKeyName(node)) {
-        ctx.addError(node, `'${node.text}' is not allowed in a class static initialization block`);
-        return;
-      }
+    if (ts.isIdentifier(node) && node.text === "await" && !awaitIsName && !isPropertyKeyName(node)) {
+      ctx.addError(node, "'await' is not allowed in a class static initialization block");
+      return;
     }
     if (ts.isFunctionDeclaration(node)) {
       // A DECLARATION's BindingIdentifier is declared in the enclosing scope —
