@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the condition of a branch says about the slots that it compares (#8892). */
-import type { IrInstr, IrInstrBinary, IrInstrSlotRead, IrValueId } from "../core/nodes.js";
-import { counterRelationOf, mirroredRelation, negatedRelation, type CounterRelation } from "./counter-bounds.js";
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
+import type { IrInstr, IrInstrBinary, IrInstrIf, IrInstrSlotRead, IrValueId } from "../core/nodes.js";
+import { mirroredRelation, negatedRelation, orderOf } from "./counter-bounds.js";
 
 /** `slot ** power <relation> bound` holds, where neither is NaN. */
 export interface SlotTest {
@@ -11,7 +12,7 @@ export interface SlotTest {
   /** What the comparison read. A square is two reads. */
   readonly reads: readonly IrValueId[];
   readonly power: 1 | 2;
-  readonly relation: CounterRelation;
+  readonly relation: OrderRelation;
   readonly bound: IrValueId;
 }
 
@@ -21,7 +22,7 @@ export function slotTestsOf(
   holds: boolean,
   defs: ReadonlyMap<IrValueId, IrInstr>,
 ): readonly SlotTest[] {
-  return [...decidedComparisons(condition, holds, defs)].flatMap(([comparison, isTrue]) =>
+  return decidedComparisons(condition, holds, defs).flatMap(([comparison, isTrue]) =>
     testsOfComparison(comparison, isTrue, defs),
   );
 }
@@ -31,21 +32,45 @@ export function decidedComparisons(
   condition: IrValueId,
   holds: boolean,
   defs: ReadonlyMap<IrValueId, IrInstr>,
-): ReadonlyMap<IrInstrBinary, boolean> {
-  const comparisons = new Map<IrInstrBinary, boolean>();
+): readonly (readonly [IrInstrBinary, boolean])[] {
+  return [...decidedConditions(condition, holds, defs)].flatMap(([value, isTrue]) => {
+    const def = defs.get(value);
+    return def?.kind === "binary" ? [[def, isTrue] as const] : [];
+  });
+}
+
+/**
+ * The answers that make `condition` hold, or fail: the ones of what it asks in turn. Where each of them is the same again,
+ * so is `condition`.
+ */
+export function decidedConditions(
+  condition: IrValueId,
+  holds: boolean,
+  defs: ReadonlyMap<IrValueId, IrInstr>,
+): ReadonlyMap<IrValueId, boolean> {
+  const asked = new Map<IrValueId, boolean>();
   /** Whether each condition holds that decided this one. It grows while it is walked. */
   const decided = new Map([[condition, holds]]);
   for (const [value, isTrue] of decided) {
     const def = defs.get(value);
-    if (def?.kind === "unary" && def.op === "i32.eqz") decided.set(def.rand, !isTrue);
-    else if (def?.kind === "binary") comparisons.set(def, isTrue);
-    else if (def?.kind === "if") {
-      // `a && b` holds where both do, and `a || b` fails where both do.
-      const [skipped, last] = isTrue ? [def.elseValue, def.thenValue] : [def.thenValue, def.elseValue];
-      if (skipped === def.cond) decided.set(def.cond, isTrue).set(last, isTrue);
-    }
+    const both = def?.kind === "if" ? bothAsked(def, isTrue, defs) : undefined;
+    if (both) for (const part of both) decided.set(part, isTrue);
+    else if (def?.kind === "unary" && def.op === "i32.eqz") decided.set(def.rand, !isTrue);
+    else asked.set(value, isTrue);
   }
-  return comparisons;
+  return asked;
+}
+
+/** `a` and `b` of an `a && b` that holds, or of an `a || b` that fails. The first is `a ? b : a` or `a ? b : false`. */
+function bothAsked(
+  { cond, thenValue, elseValue }: IrInstrIf,
+  isTrue: boolean,
+  defs: ReadonlyMap<IrValueId, IrInstr>,
+): readonly IrValueId[] | undefined {
+  const [skipped, last] = isTrue ? [elseValue, thenValue] : [thenValue, elseValue];
+  const other = defs.get(skipped);
+  const isOther = other?.kind === "const" && "value" in other.value && Boolean(other.value.value) !== isTrue;
+  return skipped === cond || isOther ? [cond, last] : undefined;
 }
 
 function testsOfComparison(
@@ -53,7 +78,7 @@ function testsOfComparison(
   holds: boolean,
   defs: ReadonlyMap<IrValueId, IrInstr>,
 ): readonly SlotTest[] {
-  const asked = counterRelationOf(op);
+  const asked = orderOf(op)?.relation;
   if (!asked) return [];
   const relation = holds ? asked : negatedRelation(asked);
   return [

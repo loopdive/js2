@@ -17,11 +17,12 @@ import { decidedComparisons } from "./slot-tests.js";
 import type { IrDefinitions } from "./value-ranges.js";
 
 /** `length` of the test `index < length`, which reads the index without its sign. */
-function testedLength({ op, rhs }: IrInstrBinary, defs: IrDefinitions): number | undefined {
+export function testedLength({ op, rhs }: IrInstrBinary, defs: IrDefinitions): number | undefined {
   const bound = defs.get(rhs);
-  if (op !== "i32.lt_u" || bound?.kind !== "const" || bound.value.kind !== "i32") return undefined;
-  const { value } = bound.value;
-  return value > 0 ? value : undefined;
+  if ((op !== "i32.lt_u" && op !== "i64.lt_u") || bound?.kind !== "const" || !("value" in bound.value))
+    return undefined;
+  const length = Number(bound.value.value);
+  return length > 0 ? length : undefined;
 }
 
 export interface IndexTest {
@@ -76,7 +77,7 @@ export function indexConversionsOf(fn: IrFunction, defs: IrDefinitions): Readonl
 
 /** The i32 that are below a length where `condition` holds. */
 function testedWhere(condition: IrValueId, defs: IrDefinitions): readonly IrValueId[] {
-  return [...decidedComparisons(condition, true, defs)].flatMap(([comparison, holds]) =>
+  return decidedComparisons(condition, true, defs).flatMap(([comparison, holds]) =>
     holds && testedLength(comparison, defs) !== undefined ? [comparison.lhs] : [],
   );
 }

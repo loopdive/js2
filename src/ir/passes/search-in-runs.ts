@@ -20,7 +20,7 @@ import type {
   IrUnop,
   IrValueId,
 } from "../core/nodes.js";
-import { asVal, irVal } from "../core/types.js";
+import { irVal } from "../core/types.js";
 import { FreshValues, rewriteBlocks, type Computation } from "./rewriting.js";
 
 type Loop = IrInstrForLoop | IrInstrWhileLoop;
@@ -59,24 +59,39 @@ class RunSteps {
   ) {}
 
   code(): readonly IrInstr[] {
-    const { counter, type, step, bounds, index } = this.search;
     const code: IrInstr[] = [];
-    const next = this.copyOf(index, code);
-    const cond = this.liesInBuffer(next, code);
+    const next = this.copyOf(this.search.index, code);
+    const isInBuffer = this.liesInBuffer(next, code);
     const then: IrInstr[] = [];
-    const steps = bounds.reduce((least, bound) => this.stepsTo(bound, least, then), this.matches(next, then));
-    const read = this.answer({ kind: "slot.read", slotIndex: counter, ...NOTHING }, type, then);
-    const taken = type === "i64" ? this.unary("i64.extend_i32_s", steps, type, then) : steps;
-    const value = this.binary(step === 1 ? `${type}.add` : `${type}.sub`, read, taken, type, then);
-    then.push({ kind: "slot.write", slotIndex: counter, value, ...NOTHING });
-    code.push({ kind: "if.stmt", cond, then, else: [], ...NOTHING, site: this.loop.site });
+    const steps = this.search.bounds.reduce(
+      (least, bound) => this.stepsTo(bound, least, then),
+      this.matches(next, then),
+    );
+    // An engine guesses that a long search goes on, and need not wait for the number of steps then.
+    const isWhole = this.binary("i32.eq", steps, this.constant("i32", MATCHED_ELEMENTS, then), "i32", then);
+    const [whole, part]: [IrInstr[], IrInstr[]] = [[], []];
+    this.go(this.constant(this.search.type, MATCHED_ELEMENTS, whole), whole);
+    this.go(this.search.type === "i64" ? this.unary("i64.extend_i32_s", steps, "i64", part) : steps, part);
+    this.branch(isWhole, whole, part, then);
+    this.branch(isInBuffer, then, [], code);
     return code;
+  }
+
+  private branch(cond: IrValueId, then: readonly IrInstr[], otherwise: readonly IrInstr[], out: IrInstr[]): void {
+    out.push({ kind: "if.stmt", cond, then, else: otherwise, ...NOTHING, site: this.loop.site });
+  }
+
+  /** Moves the counter on by `steps`. */
+  private go(steps: IrValueId, out: IrInstr[]): void {
+    const { counter, type, step } = this.search;
+    const read = this.answer({ kind: "slot.read", slotIndex: counter, ...NOTHING }, type, out);
+    const value = this.binary(step === 1 ? `${type}.add` : `${type}.sub`, read, steps, type, out);
+    out.push({ kind: "slot.write", slotIndex: counter, value, ...NOTHING });
   }
 
   /** Whether the elements from the one at `next` on all lie in the buffer. */
   private liesInBuffer(next: IrValueId, out: IrInstr[]): IrValueId {
-    const { direction, buffer } = this.search;
-    const kind = this.indexKind();
+    const { direction, buffer, indexType: kind } = this.search;
     const others = MATCHED_ELEMENTS - 1;
     const isLast = direction === -1;
     const first = isLast ? this.binary(`${kind}.sub`, next, this.constant(kind, others, out), kind, out) : next;
@@ -84,23 +99,37 @@ class RunSteps {
   }
 
   private matches(next: IrValueId, out: IrInstr[]): IrValueId {
-    const { relation, direction, buffer, key } = this.search;
-    const index = this.indexKind() === "i64" ? this.unary("i32.wrap_i64", next, "i32", out) : next;
+    const { relation, direction, buffer, key, indexType } = this.search;
+    const index = indexType === "i64" ? this.unary("i32.wrap_i64", next, "i32", out) : next;
     const value = this.copyOf(key, out);
     return this.answer({ kind: "buffer.matches", relation, direction, buffer, index, value, ...NOTHING }, "i32", out);
   }
 
   /** `steps`, or as many as are left to `bound` if that is less. */
-  private stepsTo({ less, greater, orEqual, operands }: SearchBound, steps: IrValueId, out: IrInstr[]): IrValueId {
-    const kind = KINDS[operands];
-    let left = this.binary(`${kind}.sub`, this.copyOf(greater, out), this.copyOf(less, out), kind, out);
-    if (orEqual) left = this.binary(`${kind}.add`, left, this.constant(kind, 1, out), kind, out);
+  private stepsTo(bound: SearchBound, steps: IrValueId, out: IrInstr[]): IrValueId {
+    const kind = KINDS[bound.operands];
+    let left = this.binary(`${kind}.sub`, ...this.endsOf(bound, out), kind, out);
+    if (bound.orEqual) left = this.binary(`${kind}.add`, left, this.constant(kind, 1, out), kind, out);
     const isWide = kind === "i64";
     if (kind === "f64") left = this.unary("i32.trunc_sat_f64_s", left, "i32", out);
     const whenTrue = isWide ? this.unary("i64.extend_i32_s", steps, "i64", out) : steps;
     const condition = this.binary(isWide ? "i64.lt_u" : "i32.lt_u", whenTrue, left, "i32", out);
     const least = this.answer({ kind: "select", condition, whenTrue, whenFalse: left }, isWide ? "i64" : "i32", out);
     return isWide ? this.unary("i32.wrap_i64", least, "i32", out) : least;
+  }
+
+  /**
+   * The greater and the less operand of `bound`. The one that stays is rounded to the integer that ends the loop at the
+   * same place, or the difference to it would be rounded.
+   */
+  private endsOf({ less, greater, orEqual, operands }: SearchBound, out: IrInstr[]): [IrValueId, IrValueId] {
+    const goesUp = this.search.step === 1;
+    const round = (value: IrValueId, isBound: boolean): IrValueId => {
+      const copy = this.copyOf(value, out);
+      if (operands !== "f64" || !isBound) return copy;
+      return this.unary(goesUp === orEqual ? "f64.floor" : "f64.ceil", copy, "f64", out);
+    };
+    return [round(greater, goesUp), round(less, !goesUp)];
   }
 
   private copyOf(value: IrValueId, out: IrInstr[]): IrValueId {
@@ -117,11 +146,6 @@ class RunSteps {
       this.copies.set(value, copy);
     }
     return copy;
-  }
-
-  private indexKind(): "i32" | "i64" {
-    const { computed, index } = this.search;
-    return asVal(computed.get(index)!.resultType!)!.kind as "i32" | "i64";
   }
 
   private answer(computation: Computation, kind: NumberKind, out: IrInstr[]): IrValueId {

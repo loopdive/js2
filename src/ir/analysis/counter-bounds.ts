@@ -6,28 +6,30 @@ import { numberComparisonOf, type OrderRelation } from "../../shared/contracts/n
 export const I32_MIN = -2147483648;
 export const I32_MAX = 2147483647;
 
-/** How a loop condition relates the counter (on the left) to its bound. */
-export type CounterRelation = OrderRelation;
+const MIRRORED: Record<OrderRelation, OrderRelation> = { lt: "gt", le: "ge", gt: "lt", ge: "le" };
 
-const MIRRORED: Record<CounterRelation, CounterRelation> = { lt: "gt", le: "ge", gt: "lt", ge: "le" };
+const NEGATED: Record<OrderRelation, OrderRelation> = { lt: "ge", le: "gt", gt: "le", ge: "lt" };
 
-const NEGATED: Record<CounterRelation, CounterRelation> = { lt: "ge", le: "gt", gt: "le", ge: "lt" };
+export interface NumberOrder {
+  readonly relation: OrderRelation;
+  readonly operands: "f64" | "int64" | "int32";
+}
 
-/** The relation that the operator `op` asks for, of a counter that is read with its sign. */
-export function counterRelationOf(op: string): CounterRelation | undefined {
+/** The order that the operator `op` asks of two numbers that are read with their sign. */
+export function orderOf(op: string): NumberOrder | undefined {
   const comparison = numberComparisonOf(op);
   if (!comparison || comparison.operands === "uint32") return undefined;
-  const { relation } = comparison;
-  return relation === "eq" || relation === "ne" ? undefined : relation;
+  const { relation, operands } = comparison;
+  return relation === "eq" || relation === "ne" ? undefined : { relation, operands };
 }
 
 /** The relation as seen from the other operand: `a < b` is `b > a`. */
-export function mirroredRelation(relation: CounterRelation): CounterRelation {
+export function mirroredRelation(relation: OrderRelation): OrderRelation {
   return MIRRORED[relation];
 }
 
 /** The relation that holds where this one does not, and neither operand is NaN. */
-export function negatedRelation(relation: CounterRelation): CounterRelation {
+export function negatedRelation(relation: OrderRelation): OrderRelation {
   return NEGATED[relation];
 }
 
@@ -35,7 +37,7 @@ export function negatedRelation(relation: CounterRelation): CounterRelation {
  * The last integer `counter <relation> limit` lets through on the way `delta` moves the counter, or `undefined` when
  * the condition does not stop it on that way.
  */
-export function lastCounterValue(relation: CounterRelation, limit: number, delta: number): number | undefined {
+export function lastCounterValue(relation: OrderRelation, limit: number, delta: number): number | undefined {
   if (delta > 0 && relation === "lt") return Math.ceil(limit) - 1;
   if (delta > 0 && relation === "le") return Math.floor(limit);
   if (delta < 0 && relation === "gt") return Math.floor(limit) + 1;

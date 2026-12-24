@@ -6,7 +6,7 @@
  * How far such a search goes depends on the data, so an engine guesses its end wrong most of the time. A comparison
  * with a constant, or for equality, mostly scans a text, whose runs are short and alike: one element at a time is faster.
  */
-import { numberComparisonOf, type OrderRelation } from "../../shared/contracts/number-comparisons.js";
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import {
   directUses,
   forEachInstrDeep,
@@ -18,8 +18,11 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { BUFFER_LAYOUTS, type IrNumberBuffer } from "../core/number-buffers.js";
-import { mirroredRelation } from "./counter-bounds.js";
+import { asVal } from "../core/types.js";
+import { mirroredRelation, orderOf, type NumberOrder } from "./counter-bounds.js";
 import { effectsOf, effectsOnlyRead } from "./effects.js";
+import { testedLength } from "./index-conversions.js";
+import { decidedConditions } from "./slot-tests.js";
 import type { IrDefinitions } from "./value-ranges.js";
 
 /** The loop goes on while `less` is below `greater`, or no more than it, and each pass brings them one closer. */
@@ -27,7 +30,7 @@ export interface SearchBound {
   readonly less: IrValueId;
   readonly greater: IrValueId;
   readonly orEqual: boolean;
-  readonly operands: "f64" | "int64" | "int32";
+  readonly operands: NumberOrder["operands"];
 }
 
 /** The slot that counts the passes, its type, and which way it goes. */
@@ -40,8 +43,9 @@ interface Counting {
 /** Each pass asks for `relation` of an element to the i32 `key`, which stays what it is. */
 interface Comparison {
   readonly buffer: IrNumberBuffer;
-  /** An i32, or an i64 that no i32 has cut off yet. */
   readonly index: IrValueId;
+  /** An i64 has not been cut off to 32 bits yet. */
+  readonly indexType: "i32" | "i64";
   /** Which way the index goes. */
   readonly direction: 1 | -1;
   readonly relation: OrderRelation;
@@ -72,8 +76,8 @@ function countingOf(buffer: readonly IrInstr[], defs: IrDefinitions): Counting |
   const sum = defs.get(write.value);
   if (sum?.kind !== "binary" || !SUM.test(sum.op)) return undefined;
   const read = defs.get(sum.lhs);
-  if (read?.kind !== "slot.read" || read.slotIndex !== write.slotIndex || constantOf(defs.get(sum.rhs)) !== 1)
-    return undefined;
+  if (read?.kind !== "slot.read" || read.slotIndex !== write.slotIndex || !buffer.includes(read)) return undefined;
+  if (constantOf(defs.get(sum.rhs)) !== 1) return undefined;
   const [type, operator] = sum.op.split(".") as ["i32" | "i64", string];
   return { counter: write.slotIndex, type, step: operator === "add" ? 1 : -1 };
 }
@@ -102,30 +106,31 @@ class SearchCondition {
   }
 
   read(condition: IrValueId): SearchLoop | undefined {
-    const holds = this.holdsForMany(condition);
-    const { comparison, tests, bounds, computed } = this;
-    if (!holds || !comparison) return undefined;
-    const { index, buffer } = comparison;
+    const asked = [...decidedConditions(condition, true, this.defs)];
+    if (!asked.every(([value, isTrue]) => this.moveOf(value) === 0 || (isTrue && this.holdsForMany(value))))
+      return undefined;
+    const { comparison, tests, bounds, computed, counting } = this;
+    if (!comparison) return undefined;
+    const { index, indexType, buffer } = comparison;
     if (tests.some((test) => test.index !== index || test.length !== buffer.length)) return undefined;
-    return { ...this.counting, ...comparison, bounds, computed };
+    // A counter of int32 may go on at the other end of int32, where an index of int64 does not follow it.
+    const isBounded = bounds.some(
+      ({ less, greater, operands }) => operands === "int32" && [less, greater].some((value) => this.isCounter(value)),
+    );
+    if (counting.type !== indexType && !isBounded) return undefined;
+    return { ...counting, ...comparison, bounds, computed };
   }
 
   /** Notes what has to be asked for `condition` to hold in passes to come, now that it held in one. */
   private holdsForMany(condition: IrValueId): boolean {
-    if (this.moveOf(condition) === 0) return true;
     const def = this.computed.get(condition);
-    // `a && b` is `a ? b : a`, or `a ? b : false`.
-    if (def?.kind === "if") {
-      const isFalse = def.elseValue === def.cond || constantOf(this.defs.get(def.elseValue)) === 0;
-      return isFalse && this.holdsForMany(def.cond) && this.holdsForMany(def.thenValue);
-    }
     return def?.kind === "binary" && (this.isIndexTest(def) || this.isBound(def) || this.isComparison(def));
   }
 
-  private isIndexTest({ op, lhs, rhs }: IrInstrBinary): boolean {
-    const length = constantOf(this.defs.get(rhs));
-    if ((op !== "i32.lt_u" && op !== "i64.lt_u") || length === undefined) return false;
-    this.tests.push({ index: this.wholeIndexOf(lhs), length });
+  private isIndexTest(comparison: IrInstrBinary): boolean {
+    const length = testedLength(comparison, this.defs);
+    if (length === undefined) return false;
+    this.tests.push({ index: this.wholeIndexOf(comparison.lhs), length });
     return true;
   }
 
@@ -156,7 +161,8 @@ class SearchCondition {
     const direction = this.moveOf(index);
     if ((direction !== 1 && direction !== -1) || this.moveOf(key) !== 0) return undefined;
     if (this.defs.get(key)?.kind === "const") return undefined;
-    return { buffer: def.buffer, index, direction, relation, key };
+    const indexType = asVal(this.computed.get(index)!.resultType!)!.kind as Comparison["indexType"];
+    return { buffer: def.buffer, index, indexType, direction, relation, key };
   }
 
   /** How far one pass moves a number, where that is known. */
@@ -174,7 +180,7 @@ class SearchCondition {
       if (lhs === undefined || rhs === undefined) return undefined;
       return def.op.endsWith("add") ? lhs + rhs : lhs - rhs;
     }
-    // The counter stays in int32, which a sum of it may leave.
+    // A sum of int32 may go on at the other end of int32 while the wider number does not.
     const isWidened = def.kind === "unary" && (def.op === "i64.extend_i32_s" || def.op === "f64.convert_i32_s");
     if (isWidened && this.isCounter(def.rand)) return this.counting.step;
     let isFixed = directUses(def).every((operand) => this.moveOf(operand) === 0);
@@ -197,12 +203,4 @@ class SearchCondition {
     const isNegative = test?.kind === "binary" && test.op === "i32.lt_s" && constantOf(this.defs.get(test.rhs)) === 0;
     return isNegative && test.lhs === def.whenFalse ? def.whenFalse : index;
   }
-}
-
-/** The order that `op` asks of two numbers with a sign. */
-function orderOf(op: string): { relation: OrderRelation; operands: SearchBound["operands"] } | undefined {
-  const comparison = numberComparisonOf(op);
-  if (!comparison || comparison.operands === "uint32") return undefined;
-  const { relation, operands } = comparison;
-  return relation === "eq" || relation === "ne" ? undefined : { relation, operands };
 }
