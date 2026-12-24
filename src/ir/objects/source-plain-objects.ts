@@ -22,7 +22,7 @@ import {
 import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
-import { isUsingDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import {
   delegatingFunction,
   isAsyncFunction,
@@ -321,7 +321,7 @@ const iteratesValue = (node: ts.Node): boolean => {
   );
 };
 
-/** A call or a `new` whose argument list has a spread (`spread-arguments.ts`). */
+/** A call or a `new` whose argument list has a spread (`array-accumulation.ts`). */
 const spreadsArguments = (node: ts.Node): boolean =>
   (ts.isCallExpression(node) || ts.isNewExpression(node)) && hasSpreadArgument(node);
 
@@ -450,6 +450,8 @@ export interface ProgramLane {
   readonly globalNames?: "all" | ReadonlySet<string>;
   readonly mayReadRoot?: (name: ts.MemberName | ts.StringLiteralLike) => boolean;
   readonly moduleNamespaces?: boolean;
+  /** (#9021) Code that is not supported throws an Error. */
+  readonly throwsErrors?: boolean;
   readonly onlyRegExpPatterns?: () => boolean;
   readonly mayReadIteratorMember?: (name: ts.Node) => boolean;
 }
@@ -576,8 +578,8 @@ const wellKnownSymbolRead = (node: ts.Node): WellKnownSymbolName | undefined => 
   return member === undefined ? undefined : wellKnownSymbolNamed(member);
 };
 
-/** (#8591) Whether `node` declares resources, whose disposal calls the method it reads by `Symbol.dispose`. */
-const disposes = (node: ts.Node): boolean => ts.isVariableDeclarationList(node) && isUsingDeclarationList(node);
+/** (#8591) Whether `node` declares resources, whose disposal calls the method it reads by a well-known symbol. */
+const disposes = (node: ts.Node): boolean => ts.isVariableDeclarationList(node) && isResourceDeclarationList(node);
 
 /** Whether evaluating `node` makes a function value. */
 const makesFunction = (node: ts.Node): boolean =>
@@ -953,9 +955,10 @@ const FAILING_COROUTINE: readonly RealmFamily[] = [...ASYNC_FUNCTION_FAMILIES, "
  */
 function reserveImplicitFamilies(
   realmFamilies: Set<RealmFamily>,
-  lane: Pick<ProgramLane, "moduleNamespaces" | "generatorObjects">,
+  lane: Pick<ProgramLane, "moduleNamespaces" | "generatorObjects" | "throwsErrors">,
   reads: (name: string) => boolean,
 ): void {
+  if (lane.throwsErrors) realmFamilies.add("error");
   if (lane.moduleNamespaces) realmFamilies.add("symbol");
   if (lane.generatorObjects && realmFamilies.has("array") && reads("fromAsync"))
     ASYNC_FUNCTION_FAMILIES.forEach((family) => realmFamilies.add(family));

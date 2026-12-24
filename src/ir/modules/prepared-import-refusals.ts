@@ -27,6 +27,7 @@
  *   does an `import()` that may answer such an object.
  * - (#8990) An `import.meta` asked for a member that Node defines and a compiled module does not have, in a module
  *   whose code may run before its prologue, which makes the object, or as a `new` expression's callee without parentheses.
+ * - (#9014) A statement whose attributes no module has, or whose file one source requests under two types.
  */
 import { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
@@ -34,7 +35,13 @@ import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isImportMeta } from "../../shared/new-target-reads.js";
-import { isResolvedBinding, type ExportResolution, type ModuleExports } from "./module-export-resolution.js";
+import { requestedType } from "../../shared/requested-module.js";
+import {
+  checkedModule,
+  isResolvedBinding,
+  type ExportResolution,
+  type ModuleExports,
+} from "./module-export-resolution.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { type DynamicImports, isImportCall } from "./dynamic-imports.js";
 import { hostImportMetaMember } from "./import-meta.js";
@@ -202,6 +209,21 @@ function refuseImportMeta(input: RefusalContext, meta: ts.MetaProperty): void {
     refuse(input, meta, "import.meta in a module on an import cycle, or that one imports");
 }
 
+/**
+ * (#9014) Why the attributes of `node`, an `import` or an `export … from`, cannot be served: none a module has, or a
+ * type its file has no module of, or not the one the checker binds its names to (`checkedModule`).
+ */
+function attributesRefusal({ input, moduleExports }: RefusalContext, node: ts.Node): string | undefined {
+  const specifier = ts.isImportDeclaration(node) || ts.isExportDeclaration(node) ? node.moduleSpecifier : undefined;
+  if (!specifier) return undefined;
+  const type = requestedType(specifier);
+  if (type === "other") return "an import attribute is not supported";
+  const checked = checkedModule(input.checker, specifier);
+  return checked && moduleExports.moduleOf(specifier) !== checked && input.sourceFiles.includes(checked)
+    ? `${specifier.getText()} is requested as ${type}, and the program holds or requests it under another type`
+    : undefined;
+}
+
 /** Refuse what the module comment lists, owned by the unit that holds the refused code (`refuse`). */
 export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrPlanningDiagnosticOwner): void {
   const input: RefusalContext = { ...plan, diagnostic };
@@ -284,6 +306,8 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const visit = (node: ts.Node): void => {
     const unlinked = unlinkedName(moduleExports, node);
     if (unlinked) refuse(input, node, unlinked);
+    const mistyped = attributesRefusal(input, node);
+    if (mistyped) refuse(input, node, mistyped);
     if (ts.isIdentifier(node)) visitIdentifier(node);
     else if (isImportMeta(node)) refuseImportMeta(input, node);
     else if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "")

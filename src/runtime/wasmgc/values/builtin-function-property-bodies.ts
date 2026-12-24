@@ -744,7 +744,10 @@ export function buildBuiltinFunctionWriteOwnStrict(d: BuiltinFunctionPropertyOpe
     ],
   };
 }
-/** The receivers with own indices from 0 to `count` - 1 that their table does not hold: String objects, dense arrays. */
+/**
+ * The receivers with own indices from 0 to `count` - 1 that their table does not hold: String objects, dense arrays and
+ * (#8902) TypedArrays.
+ */
 export interface VirtualIndices {
   readonly indexKey: FuncHandle;
   readonly receivers: readonly { readonly typeIdx: number; readonly count: readonly NeutralInstr[] }[];

@@ -10,8 +10,8 @@
 #      lane would otherwise reject a full cycle later.
 #
 #   3. (#7558) what the pull request no longer runs: the size budgets, the
-#      issue-id gates against main and open PRs, the compiler boundary
-#      inventory, and the root test files the push adds or modifies, each alone. The merge queue is the only CI gate.
+#      issue-id gates against main and open PRs, the quick ratchets (#8985), the
+#      compiler boundary inventory, and the root test files the push adds or modifies, each alone. The merge queue is the only CI gate.
 #
 #   4. (#7559, advisory, never blocks) the open PRs that change the same files.
 #
@@ -167,38 +167,7 @@ if grep -q '"format:check"' package.json 2>/dev/null; then
   fi
 fi
 
-# ---------- (3c) change-scoped oracle ratchet -----------------------------
-#
-# CI rejects new direct TypeScript-checker queries under src/codegen. Run the
-# exact change-scoped ratchet locally so an oracle-boundary regression is
-# reported before the quality job. This is fast and read-only.
-
-if grep -q '"check:oracle-ratchet"' package.json 2>/dev/null; then
-  echo "Pre-push: oracle ratchet ..."
-  if ! pnpm run check:oracle-ratchet; then
-    echo ""
-    echo "Fix direct checker growth before pushing."
-    exit 1
-  fi
-  echo "Pre-push: oracle ratchet OK."
-fi
-
-# ---------- (3d) change-scoped coercion-site ratchet ----------------------
-#
-# Keep new ToNumber/ToString/equality work on the shared coercion engine. This
-# is the exact fast, read-only gate used by CI.
-
-if grep -q '"check:coercion-sites"' package.json 2>/dev/null; then
-  echo "Pre-push: coercion-site ratchet ..."
-  if ! pnpm run check:coercion-sites; then
-    echo ""
-    echo "Route new coercions through the shared engine before pushing."
-    exit 1
-  fi
-  echo "Pre-push: coercion-site ratchet OK."
-fi
-
-# ---------- (3e) numeric-local IR parity regression -----------------------
+# ---------- (3c) numeric-local IR parity regression -----------------------
 #
 # The quality job exercises #3765 because Acorn's tokenizer depends on this
 # direct/IR carrier contract. Run the exact focused file locally: a late IR
@@ -415,7 +384,15 @@ if [ -d plan/issues ]; then
   fi
 fi
 
-# (6c) every module has its row in scripts/compiler-boundaries.json (#8675). In
+# (6c) the quick ratchets of the queue's `quality` job (#8985).
+echo "Pre-push: quality ratchets ..."
+if ! sh scripts/hooks/quality-ratchets.sh "$main_ref"; then
+  echo ""
+  echo "PRE-PUSH BLOCKED: the merge queue would reject this branch for the findings above."
+  exit 1
+fi
+
+# (6d) every module has its row in scripts/compiler-boundaries.json (#8675). In
 # the queue a missing row costs the group its run and parks the PR. stdout is
 # the full JSON report; the reason is on stderr, one line per finding.
 echo "Pre-push: compiler boundary inventory ..."
@@ -428,7 +405,7 @@ if ! boundary_out=$(pnpm run -s check:compiler-boundaries:inventory \
   exit 1
 fi
 
-# (6d) the root test files this branch adds or modifies, each alone, via the
+# (6e) the root test files this branch adds or modifies, each alone, via the
 # same selector the merge queue's `quality` job uses. The selector owns the
 # time bound (it knows how many files run) and refuses to run unbounded;
 # running out of time FAILS the push, it is never a skip.
@@ -440,7 +417,7 @@ if ! pnpm run -s test:changed-root; then
 fi
 echo "Pre-push: changed root test files OK."
 
-# (6e) ADVISORY (#7559): the open PRs that change the same files as this
+# (6f) ADVISORY (#7559): the open PRs that change the same files as this
 # branch — whichever lands second gets the conflict. Settle it with that lane on
 # the coordination PR #7526. Never fails the push: the file lists are cached by
 # PR head, so a warm run fetches only the PR list and the PRs whose head moved,
