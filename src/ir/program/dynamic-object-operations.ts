@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8541) [[Get]], [[HasProperty]], [[Set]] and [[Delete]] of an object that may be a proxy. An ordinary object answers
- * them by its realm body; a proxy by its trap (`dynamic-proxy.ts`), whose steps are too many to write at every site. A
- * site calls the operation's helper symbol, and the program holds one function per operation its sites call, lifted
- * like the shared conversions (`src/ir/objects/shared-functions.ts`). Where the object is known to be no proxy, as
- * everywhere in a program that holds none, the site calls the realm body itself.
+ * (#8541) [[Get]], [[HasProperty]], [[Set]] and [[Delete]], and (#9082) the internal methods that read an object without
+ * its values, of an object that may be a proxy. An ordinary object answers them by its realm body; a proxy by its trap
+ * (`proxy-operations.ts`), whose steps are too many to write at every site. A site calls the operation's helper symbol,
+ * and the program holds one function per operation its sites call, lifted like the shared conversions
+ * (`src/ir/objects/shared-functions.ts`). Where the object is known to be no proxy, as everywhere in a program that
+ * holds none, the site calls the realm body itself.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -13,20 +14,36 @@ import { namedKey, realmCall, type NamedGet } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
 import { sharedCall, sharedFunctionFamily } from "./shared-function-family.js";
 
-/** The operands of each operation, by name. */
+/** The operands of each operation, by name; the operation is named like its realm body. */
 const PARAMETERS = {
   get: ["object", "key", "receiver"],
   has: ["object", "key"],
   set: ["object", "key", "value", "receiver"],
   delete: ["object", "key"],
+  "get-prototype-of": ["object"],
+  "is-extensible": ["object"],
+  "own-descriptor": ["object", "key"],
+  "own-keys": ["object"],
+  inherits: ["object", "prototype"],
+  "for-in-keys": ["object"],
+  "for-in-visits": ["object", "key"],
 } as const;
 
 export type ObjectOperation = keyof typeof PARAMETERS;
 type ValuesOf<P extends readonly string[]> = { readonly [I in keyof P]: IrValueId };
 export type ObjectOperands<O extends ObjectOperation> = ValuesOf<(typeof PARAMETERS)[O]>;
 
-/** The type of the operation's answer: the property's value, or a Boolean. */
-export const objectOperationType = (operation: ObjectOperation): IrType => (operation === "get" ? CARRIER : BOOLEAN);
+/** The operations that answer a value; the others answer a Boolean. */
+const ANSWERS_VALUE: readonly ObjectOperation[] = [
+  "get",
+  "get-prototype-of",
+  "own-descriptor",
+  "own-keys",
+  "for-in-keys",
+];
+
+export const objectOperationType = (operation: ObjectOperation): IrType =>
+  ANSWERS_VALUE.includes(operation) ? CARRIER : BOOLEAN;
 
 /** The operations' shared functions. */
 export const SHARED_OBJECT_OPERATION = sharedFunctionFamily("object", PARAMETERS, objectOperationType);
@@ -39,6 +56,10 @@ export const sharedObjectOperation = <O extends ObjectOperation>(
 ): IrInstr =>
   sharedCall({}, SHARED_OBJECT_OPERATION.helperOf(operation), operands, result, objectOperationType(operation));
 
+/** The realm's body of `operation`, which is named like it; a for-in's visit asks whether the key is still there. */
+export const realmBodyOf = (operation: ObjectOperation) =>
+  operation === "for-in-visits" ? "js.object.has" : (`js.object.${operation}` as const);
+
 /** `operation` of its operands (the object first) into `result`. */
 export const objectOperation = <O extends ObjectOperation>(
   b: Pick<ChainBuilders, "kinds">,
@@ -48,7 +69,7 @@ export const objectOperation = <O extends ObjectOperation>(
 ): IrInstr =>
   b.kinds.kindsOf(operands[0]!).includes("proxy")
     ? sharedObjectOperation(operation, operands, result)
-    : realmCall(`js.object.${operation}`, operands, result);
+    : realmCall(realmBodyOf(operation), operands, result);
 
 /** Get(`object`, `name`) into `result`, and the key it reads: `getNamed` of an object that may be a proxy. */
 export function getNamedOf(

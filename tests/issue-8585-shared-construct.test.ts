@@ -180,11 +180,11 @@ var out = "" + use([own(1), { valueOf: function () { return 2; } }]);`,
   );
 
   it.each([
-    ["by the shared function", `new C([1, 2])[1]`, "[Uint8Array][0]", 2, [`${SHARED}1`]],
-    ["at the site in a program that shares no functions", `new C(4).x`, "Point", 4, []],
+    ["a built-in constructor", `new C([1, 2])[1]`, "[Uint8Array][0]", 2],
+    ["a constructor of the program", `new C(4).x`, "Point", 4],
   ])(
-    "works in a module whose importing entry has no top-level code, %s",
-    async (_name, expression, callee, answer, functions) => {
+    "works by the shared function in a module whose importing entry has no top-level code, %s",
+    async (_name, expression, callee, answer) => {
       const run = async (expected: number) => {
         const files = {
           "./entry.js": 'export { v } from "./lib.js";',
@@ -198,7 +198,7 @@ if (v !== 1) throw new Error("other answer");`,
           emitWat: true,
         });
         expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-        expect(watFunctionNames(result.wat!).filter((name) => name.startsWith(SHARED))).toEqual(functions);
+        expect(watFunctionNames(result.wat!).filter((name) => name.startsWith(SHARED))).toEqual([`${SHARED}1`]);
         return () => instantiatePreparedArtifact(result);
       };
       expect(await run(answer)).not.toThrow();

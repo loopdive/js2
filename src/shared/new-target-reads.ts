@@ -5,6 +5,7 @@
  */
 import { forEachChild, ts } from "../ts-api.js";
 import { forEachOwnScopeUse } from "./body-references-own-this.js";
+import { isClassConstructor } from "./class-syntax.js";
 
 /** (#7844) The scope binding of a function's `new.target`, which an arrow inside it captures. */
 export const NEW_TARGET = "new.target";
@@ -64,5 +65,5 @@ export function isFunctionConstructor(fn: ts.Node): fn is ts.FunctionDeclaration
 export function isNewTargetObserver(
   fn: ts.Node,
 ): fn is ts.FunctionDeclaration | ts.FunctionExpression | ts.ConstructorDeclaration {
-  return (isFunctionConstructor(fn) || ts.isConstructorDeclaration(fn)) && referencesOwnNewTarget(fn);
+  return (isFunctionConstructor(fn) || isClassConstructor(fn)) && referencesOwnNewTarget(fn);
 }
