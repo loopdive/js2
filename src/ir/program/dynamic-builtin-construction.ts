@@ -16,6 +16,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   OBJECT_PROTOTYPE_ID,
+  isTypedArrayFamily,
   realmConstructorId,
   type HeritageConstructor,
   type RealmConstructor,
@@ -119,9 +120,10 @@ export const constructBuiltin =
       typedArrayConstructorTest(b, instr, callee, (construct) =>
         withArguments(b, list, 3, (args) => construct(args, beforeAll(prototype))),
       );
-    const mayBeTypedArray = holdsFamily(b.program, "typedArray") && (known?.family ?? "typedArray") === "typedArray";
+    const mayBeTypedArray =
+      holdsFamily(b.program, "typedArray") && (known === undefined || isTypedArrayFamily(known.family));
     const named = namedConstructors(b)
-      .filter((ctor) => ctor.family !== "typedArray" && ctor.family !== "regexp" && (known ?? ctor).id === ctor.id)
+      .filter((ctor) => !isTypedArrayFamily(ctor.family) && ctor.family !== "regexp" && (known ?? ctor).id === ctor.id)
       .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
     return builtinMethodChain(
       b,
@@ -225,6 +227,7 @@ function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: Heritage
     case "buffer":
     case "sharedBuffer":
     case "typedArray":
+    case "bigintArray":
     case "collection":
     case "promise":
       return over(3, first);

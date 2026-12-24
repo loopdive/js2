@@ -8,6 +8,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { taggedArity } from "../core/closure-invocation-callables.js";
+import { isTypedArrayFamily } from "./builtin-prototype-keys.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
 import { constructValue, whereSourceClosure, type Construct } from "./dynamic-function-operations.js";
 import { constructHeldThroughValue, constructsByIdentity } from "./dynamic-held-constructors.js";
@@ -41,7 +42,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   const { callee, args } = instr;
   const result = instr.result!;
   const ctor = realmConstructorOf(callee, b.definitions);
-  if (ctor !== undefined && !(ctor.family === "typedArray" && callsShared(b, args, true)))
+  if (ctor !== undefined && !(isTypedArrayFamily(ctor.family) && callsShared(b, args, true)))
     return dynamicRealmConstruction(b, instr, ctor, args);
   b.kinds.learn(result, b.functionOperations.objects);
   const ofSource = constructValue(b.functionOperations, instr, callee, args, candidate);

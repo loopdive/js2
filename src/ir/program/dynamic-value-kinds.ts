@@ -266,6 +266,11 @@ export interface ProgramObjects {
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;
   readonly globalObject: boolean;
+  /**
+   * (#8551) The source reads the global object by a key it does not spell (`globalThis[name]`), so a value may be any
+   * built-in a global names; {@link realmFamilies} then has the family of each.
+   */
+  readonly globalNames?: true;
   readonly argumentsObjects?: true;
   /**
    * The program may build a dispatcher argument list from an array-like, which the built-in caller's element read

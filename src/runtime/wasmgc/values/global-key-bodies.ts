@@ -23,6 +23,8 @@ const ENUMERABLE = 2;
 const STORED = 4;
 /** Nothing is known of the key: no other flag is set. */
 const UNDETERMINED = 8;
+/** (#8551) The storage holds a built-in the bare name reads without asking it. */
+const HELD = 16;
 const STATE: Readonly<Record<DeclaredGlobalKey["state"], number>> = {
   stored: PRESENT | ENUMERABLE | STORED,
   declared: PRESENT | ENUMERABLE,
@@ -41,6 +43,8 @@ export interface GlobalObjectOperands {
   readonly keys: number;
   /** {@link buildGlobalKeyStateDefinition}. */
   readonly keyState: FuncHandle;
+  /** (#8551) Whether its storage holds the built-ins by name (`GlobalObjectKeys.holdsNames`). */
+  readonly holdsNames: boolean;
 }
 type TableOperands = ArgumentVectorTypes & { readonly globalObject?: GlobalObjectOperands };
 type StateOperands = TableOperands & { readonly sameValue: FuncHandle };
@@ -53,11 +57,12 @@ const has = (state: NeutralInstr[], flag: number): NeutralInstr[] => [...state, 
 /**
  * The table of the global object's keys that the storage may lack, a constant expression: the declared ones, then the
  * realm's. An entry without a name stands for every other key; where the realm's names are not given, nothing is known
- * of those.
+ * of those. `held`: (#8551) the names of the built-ins the storage holds, where no write may replace one.
  */
 export function globalKeyTable(
   layout: ArgumentVectorLayout,
   { declared, realm }: GlobalObjectKeys,
+  held: readonly string[],
   text: (name: string) => NeutralInstr[],
 ): NeutralInstr[] {
   const entry = (name: NeutralInstr[], state: number): NeutralInstr[][] => [
@@ -66,6 +71,7 @@ export function globalKeyTable(
   ];
   const entries = [
     ...declared.map(({ name, state }) => entry(text(name), STATE[state])),
+    ...held.map((name) => entry(text(name), PRESENT | HELD)),
     ...(realm?.map((name) => entry(text(name), PRESENT)) ?? [entry([{ op: "value.null" }], UNDETERMINED)]),
   ];
   const parts = Array.from({ length: Math.ceil(entries.length / KEYS_PER_PART) }, (_, index) =>
@@ -160,6 +166,10 @@ export const mayHaveUnstoredKey = ({ keyState }: GlobalObjectOperands, key: numb
   get(key),
   { op: "call", funcIdx: keyState },
 ];
+
+/** (#8551) Whether the key in the local `key` names a built-in the global object holds for a read by a computed name. */
+export const isHeldGlobalKey = (d: GlobalObjectOperands, key: number): NeutralInstr[] =>
+  has(mayHaveUnstoredKey(d, key), HELD);
 
 /**
  * (#8414) `then` where the object in local 0 is the global object and has the key in local 1 whatever its storage

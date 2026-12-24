@@ -31,7 +31,7 @@ import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import type { DenseArrayTypes } from "./dense-array-bodies.js";
 import { counterLoopInstrs } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { mayHaveUnstoredKey } from "./global-key-bodies.js";
+import { isHeldGlobalKey, mayHaveUnstoredKey } from "./global-key-bodies.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly mappedArguments?: boolean;
@@ -112,17 +112,19 @@ export const abortWhereMarked = (
   { op: "i32.and" },
   { op: "if", blockType: empty, then: onMarked },
 ];
+type EffectiveWriteOperands = Pick<
+  BuiltinFunctionPropertyOperands,
+  "entries" | "objects" | "objectTypeIdx" | "unmodelled" | "globalObject"
+>;
 /**
  * (#7580) The step before a write about to take effect on the storage `storage` pushes (a `$Object`): a function's
  * bag or (#7826) a plain object. On fixed storage (`BUILTIN_FIXED_FLAG`) it aborts: the Prepared path answers its
  * fixed properties without reading them, so no define, [[Set]] or delete may change one, whatever route reached the
  * object. (#8150) It clears the guard mark (`BUILTIN_GUARDED_FLAG`), so the RegExp VM's gate sees the change. Each
- * emitted only where the realm holds such a row.
+ * emitted only where the realm holds such a row. The written key is local 1 in every caller.
  */
-export const beforeEffectiveWrite = (
-  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects" | "objectTypeIdx" | "unmodelled">,
-  storage: readonly NeutralInstr[],
-): NeutralInstr[] => [
+export const beforeEffectiveWrite = (d: EffectiveWriteOperands, storage: readonly NeutralInstr[]): NeutralInstr[] => [
+  ...abortOnHeldGlobalWrite(d, storage),
   ...(holdsMarked(d, "fixed")
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : []),
@@ -130,6 +132,31 @@ export const beforeEffectiveWrite = (
     ? clearObjectFlag(d.objectTypeIdx, [...storage, { op: "value.from_object" }], BUILTIN_GUARDED_FLAG)
     : []),
 ];
+/** `then` where the object `object` pushes (a `$Object`) is the held object in `global`. */
+const whereObjectIs = (
+  { objectTypeIdx }: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx">,
+  object: readonly NeutralInstr[],
+  global: number,
+  then: NeutralInstr[],
+): NeutralInstr[] => [
+  ...object,
+  { op: "global.get", index: global },
+  { op: "value.to_object" },
+  { op: "object.as", type: objectTypeIdx },
+  { op: "object.same" },
+  { op: "if", blockType: empty, then },
+];
+/**
+ * (#8551) The abort of a write that would replace a built-in the global object holds for a read by a computed name:
+ * the front end reads the bare name (`Map`) as the realm's built-in without asking the object.
+ */
+const abortOnHeldGlobalWrite = (d: EffectiveWriteOperands, storage: readonly NeutralInstr[]): NeutralInstr[] =>
+  d.globalObject?.holdsNames
+    ? whereObjectIs(d, storage, d.globalObject.object, [
+        ...isHeldGlobalKey(d.globalObject, 1),
+        { op: "if", blockType: empty, then: abortUnmodelledRow(d, storage) },
+      ])
+    : [];
 /**
  * The named abort of the held identity-only object that `object` leaves, if it is one. (#7923) Its identity, not its
  * mark: an identity-only constructor's bag carries the mark too, but its extensibility and link are modelled, and the
@@ -140,16 +167,7 @@ const abortIfIdentityOnlyObject = (
   object: readonly NeutralInstr[],
 ): NeutralInstr[] =>
   d.objects.flatMap(({ identityOnly, global, unmodelledAbort }): NeutralInstr[] =>
-    identityOnly
-      ? [
-          ...object,
-          { op: "global.get", index: global },
-          { op: "value.to_object" },
-          { op: "object.as", type: d.objectTypeIdx },
-          { op: "object.same" },
-          { op: "if", blockType: empty, then: [call(unmodelledAbort!), { op: "unreachable" }] },
-        ]
-      : [],
+    identityOnly ? whereObjectIs(d, object, global, [call(unmodelledAbort!), { op: "unreachable" }]) : [],
   );
 /**
  * (#7609) The seal of what the realm does not model of the ordinary object `object` leaves, beyond its own
