@@ -524,6 +524,7 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
   );
   it.each([
     ["an increment", "Number.isNaN++;"],
+    ["a for-in target (#9046)", "for (Number.isNaN in {a: 1});"],
     ["__defineGetter__", `Number.__defineGetter__("isNaN", ${F});`],
   ])(
     "observes a non-callable after %s",
@@ -536,13 +537,6 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
       ),
     300000,
   );
-  it.each([["a for-in target", "for (Number.isNaN in {a: 1});", "for-in head is not an identifier"]])(
-    "Number.isNaN(1) after %s refuses",
-    async (_label, write, expected) => {
-      expect(await refusal(`${write}\nvar out = Number.isNaN(1);${CALLS}`, runnerOptions())).toContain(expected);
-    },
-  );
-
   it.each([
     ["an alias write of eval", "var e = eval; e.k = 1;", 'identifier "eval" is not in scope'],
     ["eval.k = v", 'eval.k = 1; var out = eval("1");', 'identifier "eval" is not in scope'],
