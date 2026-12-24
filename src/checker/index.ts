@@ -18,7 +18,7 @@ import { withDeclaredNumbers } from "./declared-numbers.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
-import { parseUserSource } from "./parse-user-source.js";
+import { asScript, parseUserSource } from "./parse-user-source.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
 // This module no longer probes `typeof window` / `typeof process` directly
@@ -491,6 +491,8 @@ export interface AnalyzeOptions {
    * Only consumed by `analyzeMultiSource`.
    */
   moduleGoal?: boolean;
+  /** (#8945) The entry is a Script (§16.1), and its `export`s only mark what the host calls: `analyzeMultiSource`'s. */
+  exportingScript?: boolean;
 }
 
 /**
@@ -1194,7 +1196,9 @@ export function analyzeMultiSource(
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
-        return parseUserSource(name, userContent, languageVersion, true, multiFileScriptKind(name));
+        const goal =
+          analyzeOptions?.exportingScript && name === normalizedEntry ? asScript(languageVersion) : languageVersion;
+        return parseUserSource(name, userContent, goal, true, multiFileScriptKind(name));
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;

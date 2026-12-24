@@ -18,3 +18,9 @@ export function parseUserSource(...args: Parameters<typeof ts.createSourceFile>)
     Object.assign(source, { statements: ts.setTextRange(ts.factory.createNodeArray(statements), source.statements) });
   return source;
 }
+
+/** (#8945) The options that parse a source as `version`, where an `export` makes no Module of it. */
+export const asScript = (version: ts.ScriptTarget | ts.CreateSourceFileOptions): ts.CreateSourceFileOptions => ({
+  ...(typeof version === "object" ? version : { languageVersion: version }),
+  setExternalModuleIndicator: () => {},
+});

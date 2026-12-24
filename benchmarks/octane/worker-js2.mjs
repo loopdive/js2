@@ -55,6 +55,8 @@ const LANE_OPTIONS = {
   ir: {
     target: "standalone",
     wholeProgram: { kind: "prepared-program-required", version: 1 },
+    // (#8945) The driver is a classic Script: its two `export`s mark what this host calls and make no Module of it.
+    exportingScript: true,
     ...SCRIPT_GOAL,
   },
 };

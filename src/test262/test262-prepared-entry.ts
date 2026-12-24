@@ -10,6 +10,7 @@ import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { numberParameters } from "../ir/functions/number-parameters.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
+import { asScript } from "../checker/parse-user-source.js";
 import {
   multiFileScriptKind,
   normalizeMultiFileName,
@@ -55,6 +56,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly realmLibraries?: readonly RealmLibrarySupply[];
   /** (#8722) The sources have the Module goal by their metadata, even those that import and export nothing. */
   readonly moduleGoal?: boolean;
+  /** (#8945) The entry is a Script whose `export` modifiers only mark what the host calls. */
+  readonly exportingScript?: boolean;
 }
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";
@@ -538,6 +541,7 @@ function present(
         // (#8886) An unannotated parameter is the dynamic value there, unless every call passes a number.
         numberParameters: standalone ? numberParameters : undefined,
         moduleGoal: options.moduleGoal,
+        exportingScript: options.exportingScript,
         // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
         platform: options.platform ?? (standalone ? "none" : undefined),
       },
@@ -572,7 +576,12 @@ function present(
   const codeTexts =
     options.inferModuleStrictArguments === true || options.allowJs !== true
       ? []
-      : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!, isolatedEval);
+      : literalDynamicCodeTexts(
+          entryKey,
+          analyzedFiles[entryKey]!,
+          isolatedEval,
+          options.exportingScript ? asScript(ts.ScriptTarget.Latest) : undefined,
+        );
   // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
   if (
     codeTexts.some(({ kind }) => kind === "function") &&

@@ -254,14 +254,15 @@ export function literalDynamicCodeFileName(kind: LiteralDynamicCodeKind, index: 
   return `<${kind}:${index}>.js`;
 }
 
-/** The scripts of the entry's qualifying sites, in source order, read from a parse of its text alone. */
+/** The scripts of the entry's qualifying sites, in source order, read from a parse of its text alone, as `version`. */
 export function literalDynamicCodeTexts(
   fileName: string,
   text: string,
   allowActivation = false,
+  version: ts.ScriptTarget | ts.CreateSourceFileOptions = ts.ScriptTarget.Latest,
 ): readonly LiteralDynamicCodeText[] {
   if (!text.includes("eval") && !text.includes("Function")) return [];
-  return qualifyingSites(ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true), allowActivation).map(
+  return qualifyingSites(ts.createSourceFile(fileName, text, version, true), allowActivation).map(
     ({ kind, name, text }) => ({ kind, name, text }),
   );
 }
