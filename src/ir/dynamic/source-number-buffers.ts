@@ -92,8 +92,8 @@ export interface SourceNumberBuffers {
   readonly hasElement: (access: ts.ElementAccessExpression) => boolean;
   /** The element may be missing, for a user that sees it is. */
   readonly answersUndefined: (access: ts.ElementAccessExpression) => boolean;
-  /** (#8993) An element or that property may be NaN. */
-  readonly holdsNaN: (array: ts.Expression) => boolean;
+  /** (#8993, #9049) An element may be NaN or infinite, or that property NaN. */
+  readonly mayHoldNonFinite: (array: ts.Expression) => boolean;
   /** Both operands of the equality are elements that differ from a missing one. */
   readonly tellsMissingApart: (equality: ts.BinaryExpression) => boolean;
   /** How a member of a buffer is read or stored. */
@@ -110,7 +110,7 @@ export const NO_NUMBER_BUFFERS: SourceNumberBuffers = {
   mayBeMemory: () => false,
   hasElement: () => false,
   answersUndefined: () => false,
-  holdsNaN: () => true,
+  mayHoldNonFinite: () => true,
   tellsMissingApart: () => false,
   accessOf: () => undefined,
   fillOf: () => undefined,
@@ -264,10 +264,12 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     if (mayBeNaN(access.argumentExpression) || answersUndefined(access)) return false;
     return !isPlainAssignmentTarget(access) || isNumber(storedValue(access)!);
   };
-  const holdsNaN = (array: ts.Expression): boolean => {
+  const mayHoldNonFinite = (array: ts.Expression): boolean => {
     const memory = knownMemory(array);
+    if (!memory || property.mayBeNaN(memory)) return true;
+    if (holdsIntegers(memory)) return false;
     // Nothing stores into a table.
-    return !memory || property.mayBeNaN(memory) || (!holdsIntegers(memory) && memory.allocator !== undefined);
+    return memory.allocator !== undefined || !memory.buffer!.contents!.every(Number.isFinite);
   };
   const isProvenMember = (member: ts.PropertyAccessExpression, allocator: ts.Identifier | undefined): boolean => {
     if (!keepsMembers(allocator)) return false;
@@ -333,7 +335,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     mayBeMemory: (array) => knownMemory(array) !== undefined,
     hasElement,
     answersUndefined,
-    holdsNaN,
+    mayHoldNonFinite,
     tellsMissingApart,
     accessOf: (member) => {
       const memory = memoryOf(member.expression);

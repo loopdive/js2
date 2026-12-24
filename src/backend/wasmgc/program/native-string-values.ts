@@ -5,6 +5,7 @@ import type { IrStringEncoding } from "../../../ir/core/string-types.js";
 import type { IrFuncRef, IrGlobalRef } from "../../../ir/core/value-references.js";
 import type { IrBindingId, IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import type { NativeNumberFormatStringLayoutPlan } from "./native-number-format.js";
+import { declareNativeDecimalResources } from "../resources/native-decimal-binary64.js";
 import { preparedStringLenProvider } from "../../../ir/runtime/intrinsic-preparation.js";
 import type { NativeInvocationRequirements } from "../../../ir/program/native-invocation-requirements.js";
 import type { NativeRealmRequirements } from "../../../ir/program/native-realm-requirements.js";
@@ -419,7 +420,7 @@ export function planNativeStringValuePhysical(
       ? [declareNativeStringFlattenResources(key + ":flatten", key, options.utf8Storage)]
       : []),
     ...(equality ? [declareNativeStringEqualityResources(key + ":equality", key)] : []),
-    ...(values ? [declareNativeStringNumberResources(), values] : []),
+    ...(values ? [declareNativeStringNumberResources(), declareNativeDecimalResources(key), values] : []),
     ...(booleans && booleanType ? [declareNativeBooleanResources(key + ":booleans", booleanType.key, booleans)] : []),
     ...(dynamicValues ? [declareNativeDynamicValueResources(key + ":dynamic", dynamicValues, key)] : []),
     ...(output ? [output] : []),
@@ -650,8 +651,10 @@ export function reserveNativeStringValueResources(
   if (equality) fn(equality.equals);
   if (number) {
     fn(number.scanner.toNumber);
-    type(number.scanner.powerArray);
-    global(number.scanner.powerGlobal);
+    const { types, powers, functions } = number.scanner.decimal;
+    Object.values(types).forEach(type);
+    global(powers);
+    Object.values(functions).forEach(fn);
     type(number.values.types.anyValue);
     global(number.values.globals.undefined);
     type(number.values.types.boxedNumber);
