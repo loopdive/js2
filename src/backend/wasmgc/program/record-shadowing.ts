@@ -4,13 +4,15 @@ import {
   i32Const as n,
   localGet as get,
   localTee as tee,
+  recordGet as field,
+  nullableRef as nullable,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { guardOrdinaryObject } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import { OBJECT_FIELD as O, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import { field, nullable, type RecordLayout } from "./compact-record-storage.js";
+import type { RecordLayout } from "./compact-record-storage.js";
 
 /** Prototypes to search. A longer way takes the ordinary Set. */
 const LEVELS = 4;

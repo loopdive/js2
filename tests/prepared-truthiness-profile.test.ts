@@ -1,0 +1,334 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  applyTruthinessProfile,
+  recordTruthinessCarrier,
+  registerTruthinessProfile,
+  type TruthinessProfileSite,
+  type TruthinessProfile,
+} from "../src/backend/wasmgc/program/truthiness-profile.js";
+import { type ValType } from "../src/ir/types.js";
+import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { keepStartCode } from "./helpers/local-types.js";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+it("maps a Prepared truth use and guards trained carriers without projecting escaping values", async () => {
+  // The start calls nothing, and `inspect` is inlined where it is called: its own body is what this test reads.
+  keepStartCode();
+  const subject = `
+    var saved: any = null;
+    var reads = 0;
+    function inspect(value: any): number { saved = value; return value ? 1 : 0; }
+    function select(row: any): any {
+      ++reads;
+      if (row === 0) return true;
+      if (row === 1) return false;
+      if (row === 2) return 0;
+      if (row === 3) return "";
+      if (row === 4) return "value";
+      if (row === 5) return null;
+      if (row === 6) return {};
+      if (row === 7) return -7;
+      if (row === 8) return 8;
+      if (row === 9) return 0.5;
+      if (row === 10) return undefined;
+      if (row === 11) return -0;
+      return 0 / 0;
+    }
+    export function probe(row: number): number {
+      reads = 0;
+      var value: any = select(row);
+      return inspect(value) + reads * 10 + (saved === value ? 100 : 0);
+    }
+  `;
+  const options = {
+    backend: "wasmgc",
+    target: "standalone",
+    fileName: "main.ts",
+    wholeProgram: { kind: "prepared-program-required", version: 1 },
+    optimize: false,
+    emitWat: true,
+    sourceMap: false,
+  } as const;
+  const baseline = await compileAfterRpc(subject, options);
+  const mapped = await compileAfterRpc(subject, { ...options, truthinessProfiling: { mode: "map" } });
+  for (const result of [baseline, mapped]) {
+    expect(result.errors.map((error) => error.message)).toEqual([]);
+    expect(requiredPreparedEmission(result)?.target).toBe("standalone");
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+  }
+  expect(baseline.wat).not.toContain("__truth_pgo_");
+  const functions = mapped.wat!.split(/^ {2}\(func /m).slice(1);
+  const inspect = functions.find((fn) => fn.startsWith("$inspect "))!;
+  const siteIndex = functions.findIndex(
+    (fn, i) => fn.startsWith("$__truth_pgo_") && new RegExp(`call ${i}\\s*$`, "m").test(inspect),
+  );
+  expect(siteIndex).toBeGreaterThanOrEqual(0);
+  const hex = functions[siteIndex]!.match(/^\$__truth_pgo_([a-f0-9]+)/)![1]!;
+  const [sourceId, sourceSha256, unitId, value] = JSON.parse(Buffer.from(hex, "hex").toString("utf8")) as [
+    TruthinessProfileSite["sourceId"],
+    TruthinessProfileSite["sourceSha256"],
+    TruthinessProfileSite["unitId"],
+    number,
+  ];
+  expect(sourceId).toMatch(/^ir-source:v1:/);
+  expect(sourceSha256).toMatch(/^[a-f0-9]{64}$/);
+  expect(unitId).toMatch(/^ir-unit:v1:/);
+  expect(Number.isInteger(value)).toBe(true);
+  type Counts = Omit<TruthinessProfile["sites"][number], keyof TruthinessProfileSite>;
+  const use = (digest: string, counts: Counts = { samples: 100, booleanSamples: 100 }) =>
+    compileAfterRpc(subject, {
+      ...options,
+      truthinessProfiling: {
+        mode: "use",
+        profile: {
+          schema: "prepared-truthiness-v1",
+          sites: [
+            ...Array.from({ length: 64 }, (_, index) => ({
+              sourceId,
+              sourceSha256: digest,
+              unitId,
+              value: value + 1000 + index,
+              samples: 1000,
+              booleanSamples: 1000,
+            })),
+            { sourceId, sourceSha256: digest, unitId, value, ...counts },
+          ],
+        },
+      },
+    });
+  const hot = await use(sourceSha256);
+  const stale = await use("0".repeat(64));
+  const ordinary = await use(sourceSha256, {
+    samples: 100,
+    booleanSamples: 1,
+    ordinarySamples: 86,
+    nullSamples: 12,
+  });
+  const integers = await use(sourceSha256, { samples: 100, booleanSamples: 0, i31Samples: 98 });
+  expect(hot.errors.map((error) => error.message)).toEqual([]);
+  expect(requiredPreparedAbortBodies(hot)).toEqual([]);
+  const hotFunctions = hot.wat!.split(/^ {2}\(func /m).slice(1);
+  const fast = hotFunctions.find((fn) => fn.startsWith("$inspect "));
+  const fallback = hotFunctions.findIndex((fn) => fn.startsWith("$__is_truthy "));
+  expect(fallback).toBeGreaterThanOrEqual(0);
+  expect(fast).toContain("ref.test");
+  expect(fast).toContain("struct.get");
+  expect(fast).toMatch(new RegExp(`call ${fallback}\\s*$`, "m"));
+  expect(fast).not.toContain("truthProfileOperand"); // The immediately preceding local.get can be reused.
+  expect(hot.wat).not.toContain("__truth_pgo_");
+  // Bound the byte cost of this one inline site and prevent a hidden callee.
+  expect(hotFunctions).toHaveLength(baseline.wat!.split(/^ {2}\(func /m).length - 1);
+  expect(hot.binary.length - baseline.binary.length).toBeLessThan(64);
+  expect(stale.binary).toEqual(baseline.binary);
+  const inspectBody = (result: typeof hot) =>
+    result.wat!.split(/^ {2}\(func /m).find((fn) => fn.startsWith("$inspect "))!;
+  const ordinaryBody = inspectBody(ordinary);
+  const integerBody = inspectBody(integers);
+  expect(ordinaryBody.match(/ref.test/g)).toHaveLength(1);
+  expect(ordinaryBody).not.toContain("ref.is_null");
+  expect(integerBody.match(/ref.test/g)).toHaveLength(1);
+  expect(integerBody).toContain("i31.get_s");
+  for (const body of [ordinaryBody, integerBody]) expect(body).toMatch(new RegExp(`call ${fallback}\\s*$`, "m"));
+  for (const result of [baseline, mapped, hot, ordinary, integers]) {
+    expect(result.errors.map((error) => error.message)).toEqual([]);
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(result.binary)));
+    (exports.__module_init as (() => void) | undefined)?.();
+    expect(Array.from({ length: 13 }, (_, row) => (exports.probe as (row: number) => number)(row))).toEqual([
+      111, 110, 110, 110, 111, 110, 111, 111, 111, 111, 110, 110, 10,
+    ]);
+  }
+}, 60_000);
+
+it("reuses one scratch for multiple evaluated stack operands in the inline Boolean path", () => {
+  const mod = neutralModule();
+  const i32: ValType = { kind: "i32" };
+  const eq: ValType = { kind: "eqref" };
+  const get = { op: "local.get", index: 0 } as const;
+  const call = (funcIdx: number) => ({ op: "call", funcIdx }) as const;
+  const unitId = "unit";
+  const source = { sourceId: "source", sourceSha256: "1".repeat(64) };
+  mod.types.push(
+    { kind: "struct", fields: [{ name: "value", type: i32, mutable: false }] },
+    { kind: "func", params: [eq], results: [i32] },
+    { kind: "func", params: [i32], results: [eq] },
+    { kind: "func", params: [i32], results: [i32] },
+  );
+  mod.globals.push({ name: "count", type: i32, mutable: true, init: [{ op: "i32.const", value: 0 }] });
+  mod.functions.push(
+    {
+      name: "check",
+      typeIdx: 1,
+      exported: false,
+      locals: [],
+      body: [
+        get,
+        { op: "object.is", type: 0 },
+        {
+          op: "if",
+          blockType: { kind: "val", type: i32 },
+          then: [get, { op: "object.as", type: 0 }, { op: "record.get", type: 0, field: 0 }],
+          else: [get, { op: "object.is_null" }, { op: "i32.eqz" }],
+        },
+      ],
+    },
+    {
+      name: "produce",
+      typeIdx: 2,
+      exported: false,
+      locals: [],
+      body: [
+        { op: "global.get", index: 0 },
+        { op: "i32.const", value: 1 },
+        { op: "i32.add" },
+        { op: "global.set", index: 0 },
+        get,
+        {
+          op: "if",
+          blockType: { kind: "val", type: eq },
+          then: [
+            { op: "i32.const", value: 0 },
+            { op: "record.new", type: 0 },
+          ],
+          else: [{ op: "i32.const", value: 7 }, { op: "integer.box" }],
+        },
+      ],
+    },
+    {
+      name: "test",
+      typeIdx: 3,
+      exported: true,
+      locals: [],
+      body: [
+        ...[0, 1].flatMap((value) => [get, call(1), { ...call(0), truthProfile: { unitId, value } }]),
+        { op: "i32.add" },
+      ],
+    },
+  );
+  mod.exports.push(
+    { name: "test", desc: { kind: "func", index: 2 } },
+    { name: "count", desc: { kind: "global", index: 0 } },
+  );
+  recordTruthinessCarrier(mod.types, { check: 0, boxedBoolean: 0 });
+  registerTruthinessProfile(
+    mod.types,
+    {
+      mode: "use",
+      profile: {
+        schema: "prepared-truthiness-v1",
+        sites: [0, 1].map((value) => ({ ...source, unitId, value, samples: 100, booleanSamples: 100 })),
+      },
+    },
+    new Map([[unitId, source]]),
+  );
+  const optimized = applyTruthinessProfile(mod, mod);
+  const target = optimized.functions[2]!;
+  expect(optimized.functions).toHaveLength(mod.functions.length);
+  expect(target.locals).toEqual([{ name: "truthProfileOperand", type: eq }]);
+  expect(target.body.filter((op) => op.op === "local.tee")).toEqual([
+    { op: "local.tee", index: 1 },
+    { op: "local.tee", index: 1 },
+  ]);
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(optimized))));
+  const run = exports.test as (flag: number) => number;
+  expect(run(1)).toBe(0);
+  expect((exports.count as WebAssembly.Global).value).toBe(2);
+  expect(run(0)).toBe(2);
+  expect((exports.count as WebAssembly.Global).value).toBe(4);
+});
+
+it("keeps the existing Boolean budget and separately bounds profiled Ordinary and i31 sites", () => {
+  const mod = neutralModule();
+  const i32 = { kind: "i32" } as const;
+  const eq = { kind: "eqref" } as const;
+  const unitId = "unit";
+  const source = { sourceId: "source", sourceSha256: "1".repeat(64) };
+  mod.types.push(
+    { kind: "struct", fields: [{ name: "boolean", type: i32, mutable: false }] },
+    { kind: "struct", fields: [] },
+    { kind: "func", params: [eq], results: [i32] },
+  );
+  const rows = Array.from({ length: 90 }, (_, value) => ({
+    ...source,
+    unitId,
+    value,
+    samples: 100,
+    booleanSamples: value < 70 ? 100 : 0,
+    ...(value >= 70 && (value % 2 ? { ordinarySamples: 80, nullSamples: 18 } : { i31Samples: 98 })),
+  }));
+  mod.functions.push(
+    { name: "check", typeIdx: 2, exported: false, locals: [], body: [{ op: "i32.const", value: 1 }] },
+    {
+      name: "test",
+      typeIdx: 2,
+      exported: false,
+      locals: [],
+      body: [
+        ...rows.flatMap(({ value }): NeutralInstr[] => [
+          { op: "local.get", index: 0 },
+          { op: "call", funcIdx: 0, truthProfile: { unitId, value } },
+          { op: "drop" },
+        ]),
+        { op: "i32.const", value: 0 },
+      ],
+    },
+  );
+  recordTruthinessCarrier(mod.types, { check: 0, boxedBoolean: 0, ordinaryObject: 1 });
+  registerTruthinessProfile(
+    mod.types,
+    { mode: "use", profile: { schema: "prepared-truthiness-v1", sites: rows } },
+    new Map([[unitId, source]]),
+  );
+  const { body } = applyTruthinessProfile(mod, mod).functions[1]!;
+  const guards = body.flatMap((op) => (op.op === "object.is" ? [op.type] : []));
+  expect(guards.filter((type) => type === 0)).toHaveLength(64);
+  expect(guards.filter((type) => type === 1)).toHaveLength(6);
+  expect(guards.filter((type) => type === -20)).toHaveLength(10);
+  expect(body.filter((op) => op.op === "call")).toHaveLength(10);
+
+  const useRows = (sites: TruthinessProfile["sites"]) =>
+    registerTruthinessProfile(
+      mod.types,
+      { mode: "use", profile: { schema: "prepared-truthiness-v1", sites } },
+      new Map([[unitId, source]]),
+    );
+  const site = (value: number) => ({ ...source, unitId, value, samples: 100, booleanSamples: 0 });
+  useRows([
+    { ...site(70), i31Samples: 97 },
+    { ...site(71), ordinarySamples: 97 },
+    { ...site(73), ordinarySamples: 50, nullSamples: 48 },
+  ]);
+  expect(applyTruthinessProfile(mod, mod)).toBe(mod);
+
+  recordTruthinessCarrier(mod.types, { check: 0, boxedBoolean: 0 });
+  useRows([{ ...site(71), ordinarySamples: 98 }]);
+  expect(applyTruthinessProfile(mod, mod)).toBe(mod);
+});
+
+it.each([
+  { ordinarySamples: -1 },
+  { nullSamples: 0.5 },
+  { i31Samples: Number.MAX_SAFE_INTEGER + 1 },
+  { ordinarySamples: 81, nullSamples: 20 },
+  { ordinarySamples: 99, i31Samples: 2 },
+  { booleanSamples: 98, i31Samples: 98 },
+  { samples: -1 },
+])("rejects malformed or overlapping truthiness sample counts (%j)", (counts) => {
+  const mod = neutralModule();
+  const unitId = "unit";
+  const source = { sourceId: "source", sourceSha256: "1".repeat(64) };
+  const row = { ...source, unitId, value: 0, samples: 100, booleanSamples: 0, ...counts };
+  expect(() =>
+    registerTruthinessProfile(
+      mod.types,
+      { mode: "use", profile: { schema: "prepared-truthiness-v1", sites: [row] } },
+      new Map([[unitId, source]]),
+    ),
+  ).toThrow("Invalid Prepared truthiness sample");
+});
