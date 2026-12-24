@@ -26,6 +26,12 @@ export const IR_ARTIFACTS = {
 };
 const PRODUCER_JOB = "merge complete IR standalone measurement";
 const RESULTS = "benchmarks/results";
+/**
+ * What earlier deploys read from the retained artifacts, by artifact id (#9060). An artifact never
+ * changes, and reading one takes seconds. deploy-pages.yml keeps this file between deploys, under a
+ * key that changes with this script.
+ */
+const KNOWN_MEASUREMENTS = ".ir-measurements-known.json";
 
 /** @param {string[]} args */
 const gitOutput = (args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -128,7 +134,7 @@ function readFull({ fs }, directory, execution) {
     runId: row.runId,
     sourceSha: row.sourceSha,
   }));
-  return { directory, report, status, row, snapshots };
+  return { files: { directory, report, status }, summary: { row, snapshots } };
 }
 
 /**
@@ -165,7 +171,7 @@ function readEdition({ fs, git }, directory, execution, artifact) {
   for (const file of files) counts[editionBucket(records.get(file), true)]++;
   const total = files.length;
   const provenance = { sourceSha: sha, measuredAt: artifact.created_at, runId: String(execution.id) };
-  return {
+  const summary = {
     row: { edition: scope.edition, ...counts, total, pct: Math.round((counts.pass / total) * 100), ...provenance },
     snapshot: {
       timestamp: artifact.created_at,
@@ -176,6 +182,7 @@ function readEdition({ fs, git }, directory, execution, artifact) {
       ...provenance,
     },
   };
+  return { summary };
 }
 
 /**
@@ -199,9 +206,12 @@ const KINDS = {
   },
 };
 
-/** The newest valid measurement of each day of one kind, newest commit first. */
+/**
+ * The newest valid measurement of each day of one kind, newest commit first. The newest full one is
+ * always downloaded, because its files are published.
+ */
 function dailyMeasurements(context, kind) {
-  const { api, gh, fs, repository, line } = context;
+  const { api, gh, fs, repository, line, known, seen } = context;
   const artifacts = listAll(api, `repos/${repository}/actions/artifacts?name=${kind.name}`, "artifacts")
     .filter((artifact) => !artifact.expired && line.has(artifact.workflow_run?.head_sha))
     .filter((artifact) => kind.admits(context, artifact.workflow_run.head_sha))
@@ -211,11 +221,19 @@ function dailyMeasurements(context, kind) {
   for (const artifact of artifacts) {
     const day = artifact.created_at?.slice(0, 10) ?? artifact.id;
     if (days.has(day)) continue;
+    const position = line.get(artifact.workflow_run.head_sha);
+    const needsFiles = kind === KINDS.full && measurements.length === 0;
+    const summary = known[artifact.id];
+    if (summary && !needsFiles) {
+      days.add(day);
+      seen[artifact.id] = summary;
+      measurements.push({ ...summary, position });
+      continue;
+    }
     const directory = `.ir-measurement-download/${artifact.id}`;
-    let execution;
     let measurement;
     try {
-      execution = producingRun(api, repository, artifact.workflow_run.id);
+      const execution = producingRun(api, repository, artifact.workflow_run.id);
       if (!execution) continue;
       fs.mkdirSync(directory, { recursive: true });
       gh(["run", "download", String(execution.id), "--repo", repository, "--name", kind.name, "--dir", directory]);
@@ -228,7 +246,8 @@ function dailyMeasurements(context, kind) {
       continue;
     }
     days.add(day);
-    measurements.push({ ...measurement, position: line.get(execution.head_sha) });
+    seen[artifact.id] = measurement.summary;
+    measurements.push({ ...measurement.files, ...measurement.summary, position });
   }
   return measurements;
 }
@@ -253,9 +272,13 @@ export function publishIrMeasurements({
   warn = (message) => console.log(`::warning::${message}`),
 }) {
   const api = (path) => JSON.parse(gh(["api", path]));
-  const context = { api, gh, git, fs, warn, repository, line: mainLine(git) };
+  const known = optional(fs, KNOWN_MEASUREMENTS) ?? {};
+  const seen = {};
+  const context = { api, gh, git, fs, warn, repository, line: mainLine(git), known, seen };
   const full = dailyMeasurements(context, KINDS.full);
   const editions = dailyMeasurements(context, KINDS.edition);
+  // Only what this deploy used: expired artifacts drop out.
+  fs.writeFileSync(KNOWN_MEASUREMENTS, JSON.stringify(seen));
   const write = (path, data) => fs.writeFileSync(`${RESULTS}/${path}`, JSON.stringify(data));
   fs.mkdirSync(`${RESULTS}/ir/runs`, { recursive: true });
   const latest = full[0];
@@ -270,7 +293,7 @@ export function publishIrMeasurements({
     fs.rmSync(`${RESULTS}/test262-standalone-ir-report.json`, { force: true });
     return;
   }
-  const measured = full.filter((measurement) => measurement.report.measurementState === "measured");
+  const measured = full.filter(({ row }) => row.measurementState === "measured");
   write("test262-standalone-ir-report.json", latest.report);
   write("ir/test262-standalone-categories.json", json(fs, `${latest.directory}/ir/test262-standalone-categories.json`));
   write("ir/runs/standalone-index.json", { ...latest.row, runs: measured.map((measurement) => measurement.row) });
