@@ -45,7 +45,12 @@ import { asVal, irDynamic, irVal, type IrClosureSignature, type IrType, type IrV
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { type IdentifierRead, readsGlobalFunction, realmIntrinsicRead } from "../bindings/identifier-read.js";
+import {
+  type IdentifierRead,
+  readsGlobalFunction,
+  readsInheritedGlobal,
+  realmIntrinsicRead,
+} from "../bindings/identifier-read.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
@@ -168,8 +173,9 @@ function functionCodeStrict(
 }
 
 /**
- * A source function a function object is made of: a function, a method or an accessor, or (#7840) a class, whose
- * constructor it is (its `constructor` member's code, or none).
+ * A source function a function object is made of: a function, a method ((#9088) also `static constructor() {}`, a
+ * constructor declaration TypeScript parses with no name node) or an accessor, or (#7840) a class, whose constructor it
+ * is (its `constructor` member's code, or none).
  */
 export type FunctionObjectSource =
   | ts.FunctionDeclaration
@@ -177,6 +183,7 @@ export type FunctionObjectSource =
   | ts.ArrowFunction
   | ts.MethodDeclaration
   | ts.AccessorDeclaration
+  | ts.ConstructorDeclaration
   | ts.ClassLikeDeclaration;
 
 /**
@@ -204,7 +211,11 @@ function functionParameters(fn: FunctionObjectSource): readonly ts.ParameterDecl
  */
 function ownFunctionName(fn: FunctionObjectSource): string {
   const key =
-    ts.isMethodDeclaration(fn) || ts.isAccessor(fn) ? propertyKeyFunctionName(fn.name) : functionInstanceName(fn);
+    ts.isMethodDeclaration(fn) || ts.isAccessor(fn)
+      ? propertyKeyFunctionName(fn.name)
+      : ts.isConstructorDeclaration(fn)
+        ? "constructor"
+        : functionInstanceName(fn);
   if (key === undefined)
     throw new IrUnsupportedError(
       "type-resolution-unsupported",
@@ -694,7 +705,8 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
     readsGlobalFunction(node, resolver) ||
     realmIntrinsicRead(node, resolver) !== undefined ||
     resolver?.readsScriptVarProperty?.(node) === true ||
-    resolver?.unboundGlobalName?.(node) === "global-object"
+    resolver?.unboundGlobalName?.(node) === "global-object" ||
+    readsInheritedGlobal(node, resolver)
   );
 }
 

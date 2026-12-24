@@ -27,7 +27,13 @@ export type {
 
 import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
-import { isErasedField, isStaticElement, runsInitializer, type ClassPlacement } from "../shared/class-syntax.js";
+import {
+  isClassConstructor,
+  isErasedField,
+  isStaticElement,
+  runsInitializer,
+  type ClassPlacement,
+} from "../shared/class-syntax.js";
 import {
   createDerivedIrUnitId,
   canonicalIrIdentityNumber as canonicalNumber,
@@ -57,7 +63,7 @@ import {
 import { moduleEvaluationOrder } from "./modules/module-evaluation-order.js";
 import type { RequestsModule } from "./modules/module-requests.js";
 export { privateMemberMangledName } from "./classes/class-method-names.js";
-import { classDefinitionExpressions, directFunctionKey } from "./classes/class-definition-expressions.js";
+import { classDefinitionExpressions } from "./classes/class-definition-expressions.js";
 import { isLibrarySource } from "./realm-library/program-parts.js";
 import type { IrPreparationFailure } from "./outcomes.js";
 import type {
@@ -714,14 +720,7 @@ class SourceInventoryBuilder {
         continue;
       }
       if (ts.isClassDeclaration(statement)) {
-        const result = this.processClass(
-          statement,
-          null,
-          null,
-          true,
-          this.compilerOrigin(statement),
-          startup !== undefined,
-        );
+        const result = this.processClass(statement, null, null, true, this.compilerOrigin(statement));
         if (result.firstStaticInitialization && firstStaticInitialization === undefined) {
           firstStaticInitialization = result.firstStaticInitialization;
         }
@@ -982,7 +981,6 @@ class SourceInventoryBuilder {
     inheritedTerminalOwnerId: IrUnitId | null,
     topLevelDeclaration: boolean,
     compilerOrigin?: CompilerSourceOrigin,
-    hasStartup = false,
   ): {
     firstStaticInitialization?: ts.Node;
     deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[];
@@ -1040,12 +1038,12 @@ class SourceInventoryBuilder {
       else scan(inheritedTerminalOwnerId);
     };
     const definitionExpressions = classDefinitionExpressions(node).map((entry) => entry.expression);
+    // Where classes are values, the code around the class evaluates them, so it owns the functions they make.
     const scanDefinitionExpressions = (terminalOwnerId: IrUnitId | null): void => {
       for (const expression of definitionExpressions) {
-        if (classValues && (hasStartup || terminalOwnerId !== null) && directFunctionKey(expression)) {
-          if (topLevelDeclaration) deferredModuleInitScans.push((owner) => this.scanNode(expression, owner, owner));
-          else this.scanNode(expression, lexicalOwnerId ?? classRecord.id, terminalOwnerId);
-        } else this.scanNode(expression, classRecord.id, terminalOwnerId);
+        if (!classValues) this.scanNode(expression, classRecord.id, terminalOwnerId);
+        else if (topLevelDeclaration) deferredModuleInitScans.push((owner) => this.scanNode(expression, owner, owner));
+        else this.scanNode(expression, lexicalOwnerId ?? classRecord.id, terminalOwnerId);
       }
     };
     if (topLevelDeclaration) scanDefinitionExpressions(null);
@@ -1109,17 +1107,11 @@ class SourceInventoryBuilder {
         | ts.GetAccessorDeclaration
         | ts.SetAccessorDeclaration;
       if (!functionalMember.body) continue;
-      // (#5195 r3-4, r3 review F2) `static constructor(){}` parses as a
-      // ConstructorDeclaration but is an ordinary static METHOD whose PropName
-      // is "constructor" (§15.7), NOT the class's [[Construct]] body. Codegen
-      // (`ast-modifiers.ts::findConstructorImplementation`) does not select it
-      // and never compiles its body, so the inventory must not record it as a
-      // constructor either — doing so left the class with no
-      // `class-implicit-constructor` unit while codegen still emitted
-      // `<Class>_init`, and the ABI planner rejected the mismatch outright
-      // ("no consistent exact class-implicit-constructor inventory owner").
-      const staticCtorMethod = isStatic && ts.isConstructorDeclaration(functionalMember);
-      if (ts.isConstructorDeclaration(functionalMember) && !staticCtorMethod) hasExecutableConstructor = true;
+      // (#5195 r3-4, r3 review F2) `static constructor(){}` is a static method, not the class's [[Construct]] body:
+      // recording it as the constructor left the class without its `class-implicit-constructor` unit while codegen
+      // still emitted `<Class>_init`, and the ABI planner rejected the mismatch.
+      const classConstructor = isClassConstructor(functionalMember);
+      if (classConstructor) hasExecutableConstructor = true;
       const promoteNestedMember = promoteClassMember(functionalMember, directNestedClass, liftMethods);
 
       const unit =
@@ -1146,7 +1138,7 @@ class SourceInventoryBuilder {
               legacyName,
               memberSyntheticRole,
             );
-      if (ts.isConstructorDeclaration(functionalMember) && !staticCtorMethod) {
+      if (classConstructor) {
         explicitConstructor = unit;
         explicitConstructorDeclaration = functionalMember;
       }
