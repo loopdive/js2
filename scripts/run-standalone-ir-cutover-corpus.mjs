@@ -133,6 +133,8 @@ export async function runCorpus(options = {}) {
       result = await compileCase(sourceText, {
         fileName: source.path,
         target: "standalone",
+        // The audit covers the program's own functions, not the value bridge (#8932) that `compile` adds.
+        hostBridge: "off",
         trackIrOutcomes: true,
       });
     } catch (cause) {

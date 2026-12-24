@@ -13,6 +13,7 @@ import {
   GENERATOR_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_PROTOTYPE_ID,
+  TYPED_ARRAY_PROTOTYPE_ID,
   type RaisedErrorName,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
@@ -60,6 +61,7 @@ import {
   seedsAccessors,
   unheldKeysOf,
   type NativeRealmRequirements,
+  OWN_KEY_WALKS,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
 import {
@@ -626,11 +628,12 @@ function reserveKernelLayouts(
   const { key } = pack.requirements.description,
     strings = pack.strings.strings;
   const takesIndices = features.some(takesIndex);
-  // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices, and
-  // (#8552) every operation that takes an index.
+  // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices, (#8902)
+  // every walk over a TypedArray's own keys, and (#8552) every operation that takes an index.
   const indexKeys =
     holdsArrays ||
     takesIndices ||
+    (heldIds.has(TYPED_ARRAY_PROTOTYPE_ID) && features.some((feature) => OWN_KEY_WALKS.has(feature))) ||
     (features.includes("js.object.for-in-keys") && wrapperKinds.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")))
       ? reserveNativeIndexKeys(tx, key, strings.layout.nativeStrTypeIdx, takesIndices)
       : undefined;
@@ -797,7 +800,7 @@ function reserveKernelObjectModel(
   { number, valuePlan, population }: KernelInputs,
   { features }: HeldFamilies,
   { equality, booleans, bigints, bigintPlan, symbols }: KernelValues,
-  { arrays, layouts, layoutPlan }: KernelLayouts,
+  { arrays, layouts, layoutPlan, buffers }: KernelLayouts,
   { proxies }: KernelFamilies,
 ) {
   const { key } = pack.requirements.description,
@@ -858,6 +861,9 @@ function reserveKernelObjectModel(
     errorDependencies: pack.substrate.errorDependencies,
     closures: population.closures,
     ...(arrays ? { arrayDefine: arrays.define } : {}),
+    ...(buffers?.typedArrays
+      ? { elementDefine: { carrier: buffers.carrier, define: buffers.typedArrays.define } }
+      : {}),
     ...(proxies ? { proxies } : {}),
   };
   const descriptors = reserveNativeObjectDescriptorResources(
@@ -911,6 +917,7 @@ function reserveKernelResources(
     ...(regexp ? { regexp: regexp.carrier } : {}),
     ...(collections ? { collection: collections.carrier } : {}),
     ...(buffers ? { buffer: buffers.carrier } : {}),
+    ...(buffers?.typedArrays ? { ownElements: buffers.typedArrays.ownElements } : {}),
     ...(generators ? { generator: generators.carrier } : {}),
     ...(sourceBag ? { sourceBag } : {}),
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
