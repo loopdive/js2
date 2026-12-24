@@ -25,9 +25,7 @@ import { dynamicNamedPropertyRead } from "../dynamic/dynamic-member-keys.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-
-/** Suspend the frame until `value` settles; the result is what it is resumed with. */
-export type EmitAwait = (value: IrValueId) => IrValueId;
+import { eitherIn, flagIn, type EmitAwait } from "./frame-steps.js";
 
 const I32 = irVal({ kind: "i32" });
 
@@ -64,12 +62,7 @@ function iterationParts(builder: IrFunctionBuilder, record: IrValueId, emitAwait
     is: (symbol: string): IrValueId => builder.emitCall(irRuntimeFuncRef(symbol), [record], irBool())!,
     ask: (symbol: string, { mode, received }: MethodCall): IrValueId =>
       builder.emitCall(irRuntimeFuncRef(symbol), [record, mode(), ...(received ? [received()] : [])], irDynamic())!,
-    either: (cond: IrValueId, then: () => void, otherwise: () => void = () => {}): void =>
-      builder.emitIfStmt({
-        cond,
-        then: builder.collectBodyInstrs(then),
-        else: builder.collectBodyInstrs(otherwise),
-      }),
+    either: eitherIn(builder),
     not: (value: IrValueId): IrValueId => builder.emitUnary("i32.eqz", value, I32),
     done: (): IrValueId => builder.emitSlotRead(doneSlot),
     value: (): IrValueId => builder.emitSlotReadAs(valueSlot, irDynamic()),
@@ -182,38 +175,32 @@ export function runAsyncIteration(
   iteration: AsyncIteration,
   steps: (iteration: DynamicIteration) => void,
 ): void {
-  const slot = (name: string): number => builder.declareSlot(name, { kind: "i32" });
-  const openSlot = slot("__async_iteration_open");
-  const threwSlot = slot("__async_iteration_threw");
+  const either = eitherIn(builder);
+  const open = flagIn(builder, "__async_iteration_open");
+  const threw = flagIn(builder, "__async_iteration_threw");
   const errorSlot = builder.declareSlot("__iteration_error", { kind: "externref" });
   const closeErrorSlot = builder.declareSlot("__async_close_error", { kind: "externref" });
-  const set = (flag: number, value: 0 | 1): void =>
-    builder.emitSlotWrite(flag, builder.emitConst({ kind: "i32", value }, I32));
   const rethrow = (payload: number): void => builder.emitThrow(builder.emitSlotReadAs(payload, irDynamic()));
-  set(openSlot, 0);
-  set(threwSlot, 0);
+  open.set(0);
+  threw.set(0);
   const step = (): IrValueId => {
-    set(openSlot, 0);
+    open.set(0);
     iteration.step({ mode: () => modeOf(builder, "next") }, false);
-    builder.emitSlotWrite(openSlot, builder.emitUnary("i32.eqz", iteration.done(), I32));
-    return builder.emitSlotReadAs(openSlot, irBool());
+    open.write(builder.emitUnary("i32.eqz", iteration.done(), I32));
+    return open.read();
   };
   const body = builder.collectBodyInstrs(() => steps({ step, value: iteration.value }));
   const caught = builder.collectBodyInstrs(() => {
-    set(threwSlot, 1);
+    threw.set(1);
     rethrow(errorSlot);
   });
   const closing = builder.collectBodyInstrs(iteration.close);
-  const closeThrew = builder.collectBodyInstrs(() => {
-    const first = builder.emitUnary("i32.eqz", builder.emitSlotRead(threwSlot), I32);
-    builder.emitIfStmt({ cond: first, then: builder.collectBodyInstrs(() => rethrow(closeErrorSlot)), else: [] });
-  });
-  const finallyBody = builder.collectBodyInstrs(() => {
-    const close = builder.collectBodyInstrs(() =>
+  const closeThrew = builder.collectBodyInstrs(() => either(threw.isClear(), () => rethrow(closeErrorSlot)));
+  const finallyBody = builder.collectBodyInstrs(() =>
+    either(open.read(), () =>
       builder.emitTry({ body: closing, catchClause: { payloadSlot: closeErrorSlot, body: closeThrew } }),
-    );
-    builder.emitIfStmt({ cond: builder.emitSlotRead(openSlot), then: close, else: [] });
-  });
+    ),
+  );
   builder.emitTry({ body, catchClause: { payloadSlot: errorSlot, body: caught }, finallyBody });
 }
 

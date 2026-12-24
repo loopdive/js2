@@ -21,9 +21,10 @@ import {
   BUFFER_TRANSFER_CONTRACTS,
   BUFFER_TRANSFER_IDS,
   NAMED_BUFFER_ACCESSORS,
-  RESIZABLE_BUFFER_CONTRACT,
+  VARYING_BUFFER_CREATION,
   SHARED_ARRAY_BUFFER_PROTOTYPE_ID,
   SHARED_BUFFER_CONTRACTS,
+  SHARED_BUFFER_RESIZE_CONTRACTS,
   TYPED_ARRAY_PROTOTYPE_ID,
   UINT8_ARRAY_FUNCTION_IDS,
   TYPED_ARRAY_CONTRACTS,
@@ -37,6 +38,7 @@ import {
   type BufferContract,
   type BufferFamilyContract,
   type BufferResizeContract,
+  type SharedBufferResizeContract,
   type BufferTransferContract,
   type SharedBufferContract,
   type TypedArrayContract,
@@ -72,7 +74,8 @@ import {
 import {
   buildBufferResizeDefinition,
   buildRequireResizableDefinition,
-  buildResizableBufferCreateDefinition,
+  buildVaryingBufferCreateDefinition,
+  buildSharedBufferGrowDefinition,
   buildViewByteLengthDefinition,
   buildViewFixedLengthDefinition,
   buildViewTracksLengthDefinition,
@@ -127,7 +130,7 @@ const F64: ValType = { kind: "f64" };
 /** The body of each of the buffers' contracts; its signature is the one the IR declares for it. */
 const BUFFER_BODIES: Readonly<
   Record<
-    BufferContract | SharedBufferContract | BufferTransferContract | BufferResizeContract,
+    BufferContract | SharedBufferContract | BufferTransferContract | BufferResizeContract | SharedBufferResizeContract,
     (d: RealmBufferOperands) => ReturnType<typeof buildToIndexDefinition>
   >
 > = {
@@ -142,11 +145,13 @@ const BUFFER_BODIES: Readonly<
   "js.object.detach-array-buffer": buildArrayBufferDetachDefinition,
   "js.object.create-shared-array-buffer": (d) => buildByteBufferCreateDefinition(d, "sharedArrayBuffer"),
   "js.object.transfer-array-buffer": buildArrayBufferTransferDefinition,
-  "js.object.create-resizable-array-buffer": buildResizableBufferCreateDefinition,
+  "js.object.create-resizable-array-buffer": (d) => buildVaryingBufferCreateDefinition(d, "arrayBuffer"),
   "js.object.require-resizable-array-buffer": buildRequireResizableDefinition,
   "js.object.resize-array-buffer": buildBufferResizeDefinition,
   "js.object.view-tracks-length": buildViewTracksLengthDefinition,
   "js.object.view-fixed-length": buildViewFixedLengthDefinition,
+  "js.object.create-growable-shared-array-buffer": (d) => buildVaryingBufferCreateDefinition(d, "sharedArrayBuffer"),
+  "js.object.grow-shared-array-buffer": buildSharedBufferGrowDefinition,
 };
 const BIGINT_BODIES: Readonly<
   Record<
@@ -258,7 +263,7 @@ export function reserveNativeRealmBuffers(
   bigints: NativeBigIntReservations,
 ): NativeRealmBuffers {
   const holds = (...ids: readonly string[]) => ids.some((id) => held.has(id));
-  const varies = features.includes(RESIZABLE_BUFFER_CONTRACT);
+  const varies = Object.values(VARYING_BUFFER_CREATION).some((name) => features.includes(name));
   const holdsTypedArrays = holds(TYPED_ARRAY_PROTOTYPE_ID);
   const holdsBigIntArrays = holds(BIGINT_ARRAY_PROTOTYPE_ID);
   const uint8ArrayText = holds(...UINT8_ARRAY_FUNCTION_IDS);
@@ -289,7 +294,9 @@ export function reserveNativeRealmBuffers(
     ...(holds(SHARED_ARRAY_BUFFER_PROTOTYPE_ID) ? SHARED_BUFFER_CONTRACTS : []),
     ...(holds(...BUFFER_TRANSFER_IDS) ? BUFFER_TRANSFER_CONTRACTS : []),
     ...(holdsBigIntArrays ? BIGINT_ARRAY_CONTRACTS : []),
-    ...[...BUFFER_BIGINT_CONTRACTS, ...BUFFER_RESIZE_CONTRACTS].filter((name) => features.includes(name)),
+    ...[...BUFFER_BIGINT_CONTRACTS, ...BUFFER_RESIZE_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS].filter((name) =>
+      features.includes(name),
+    ),
   ];
   const abort = (name: string) => reserve(name, [], []);
   return Object.freeze({
@@ -381,6 +388,7 @@ export function fillNativeRealmBuffers(
     ...SHARED_BUFFER_CONTRACTS,
     ...BUFFER_TRANSFER_CONTRACTS,
     ...BUFFER_RESIZE_CONTRACTS,
+    ...SHARED_BUFFER_RESIZE_CONTRACTS,
   ])
     if (buffers.contracts[name]) fill(buffers.contracts[name], BUFFER_BODIES[name](operands));
   if (buffers.viewByteLength) fill(buffers.viewByteLength, buildViewByteLengthDefinition(operands));
