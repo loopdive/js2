@@ -7,8 +7,8 @@ import { type DurationRecord, ZERO_DURATION, createDateDuration, durationSign } 
 import { type EpochNanoseconds, getUTCEpochNanoseconds } from "./epoch.js";
 import { type ISODate, addDaysToISODate, compareISODate } from "./iso-calendar.js";
 import { compareISODateTime, requireISODateTimeWithinLimits } from "./iso-date-time.js";
-import { indexOf } from "./lists.js";
-import { abs, sign, truncate } from "./mathematical.js";
+import { indexOf } from "../shared/lists.js";
+import { abs, sign, truncate } from "../shared/mathematical.js";
 import type { DifferenceSettings, RoundSettings } from "./options.js";
 import { type RoundingMode, getUnsignedRoundingMode, roundNumberToIncrement, roundsToUpper } from "./rounding.js";
 import type { PlainDateTimeSlots } from "./slots.js";

@@ -27,8 +27,9 @@ import {
   roundTemporalInstant,
   toEpochNanoseconds,
 } from "./epoch.js";
+import { getOptionsObject } from "../shared/get-option.js";
 import type { Instant } from "./instant.js";
-import { requireSlots, setSlots, typeError } from "./intrinsics.js";
+import { requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
 import {
   type ISODate,
   addDaysToISODate,
@@ -45,7 +46,6 @@ import {
   type RoundSettings,
   checkDirectionOption,
   getDateTimeRoundSettings,
-  getOptionsObject,
   getRoundingModeOption,
   getTemporalFractionalSecondDigitsOption,
   getTemporalOverflowOption,
@@ -79,7 +79,7 @@ import { SHOW_EVERYTHING, temporalZonedDateTimeToString } from "./zoned-format.j
 
 /** RequireInternalSlot(value, [[InitializedTemporalZonedDateTime]]). */
 function requireZonedDateTime(value: object): ZonedDateTimeSlots {
-  return requireSlots(zonedDateTimeSlots, value, "ZonedDateTime");
+  return requireSlots(zonedDateTimeSlots, value, "Temporal.ZonedDateTime");
 }
 
 function getLocalDateTime(zoned: ZonedDateTimeSlots): ISODateTime {
