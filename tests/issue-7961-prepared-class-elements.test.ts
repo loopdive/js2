@@ -188,7 +188,7 @@ it.each([
   SLOW,
 );
 
-// A class generator method passes select on main 49481f2a5a; its arguments object is refused when its body is lowered.
+// #9130: the arguments object is refused when the body is lowered, not at select as it should be.
 it(
   "refuses a generator returning its arguments object",
   async () =>

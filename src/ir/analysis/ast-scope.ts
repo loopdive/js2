@@ -38,6 +38,7 @@ import {
   isScriptVarFunction,
 } from "../../shared/annexb-block-functions.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isClassConstructor, isStaticCtorMethod } from "../../shared/class-syntax.js";
 import {
   hasDynamicScope,
   identifierWritesOf,
@@ -678,9 +679,9 @@ export function hasArgumentsFrame(fn: ts.Node): fn is ArgumentsFrameOwner {
  * expression's does. Class code is strict: no index aliases a parameter.
  */
 export function hasClassArgumentsFrame(fn: ts.Node): boolean {
-  if (ts.isConstructorDeclaration(fn)) return true;
+  if (isClassConstructor(fn)) return true;
   return (
-    (ts.isAccessor(fn) || (ts.isMethodDeclaration(fn) && !fn.asteriskToken)) &&
+    (ts.isAccessor(fn) || ((ts.isMethodDeclaration(fn) || isStaticCtorMethod(fn)) && !fn.asteriskToken)) &&
     ts.isClassLike(fn.parent) &&
     !(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async)
   );

@@ -171,7 +171,6 @@ export function findConstructorImplementation(
   declaration: ts.ClassDeclaration | ts.ClassExpression,
 ): ts.ConstructorDeclaration | undefined {
   return declaration.members.find(
-    (member): member is ts.ConstructorDeclaration =>
-      ts.isConstructorDeclaration(member) && member.body !== undefined && !isStaticCtorMethod(member),
+    (member): member is ts.ConstructorDeclaration => isClassConstructor(member) && member.body !== undefined,
   );
 }

@@ -13,7 +13,7 @@ area: ir
 language_feature: class, async-functions
 goal: ir-full-coverage
 sprint: current
-related: [7840, 7961, 8336, 8364, 8812, 5195]
+related: [7840, 7961, 8336, 8364, 8812, 5195, 9130, 9131]
 ---
 
 # #9088 — `static constructor() {}` is a static method on the Prepared path
@@ -60,6 +60,12 @@ Modules and reuse:
 - `src/ir/program/dynamic-member-access.ts`: the existing `ownFirst("function")` arm (#8812, so far for a named realm
   constructor) applies to every function receiver whose key the realm's Function.prototype lacks: an own property is
   read, anything else still aborts by name.
+- Review follow-up: `findConstructorImplementation`, the class inventory (`src/ir/identity.ts`),
+  `hasClassArgumentsFrame` (`src/ir/analysis/ast-scope.ts`) and `hasTailCall` (`src/ir/functions/function-returns.ts`)
+  also use `isClassConstructor`. The static method takes the method arm of `hasClassArgumentsFrame`, so a
+  `static async constructor` that uses `arguments` is refused at select, as any class async method is.
+- Not in scope: a static accessor `constructor` inherited through a class heritage still aborts on read
+  ([#9131](9131-prepared-inherited-function-own-accessor-read.md)).
 
 No new module, IR instruction kind or realm row.
 
@@ -90,5 +96,5 @@ abort before.
 `tests/issue-7961-prepared-class-elements.test.ts` loses its row that pinned the old refusal. Its row "refuses a
 generator returning its arguments object at select" was already red on main `49481f2a5a` and `009190de2f`: the
 program is refused when the body is lowered ("arguments object beyond arguments.length"), not at select. The row now
-states that, apart from the select table, so the file is green; the select-stage refusal belongs to the `arguments`
-lane.
+states that, apart from the select table, so the file is green; the select-stage refusal is
+[#9130](9130-prepared-arguments-refused-at-select-again.md).
