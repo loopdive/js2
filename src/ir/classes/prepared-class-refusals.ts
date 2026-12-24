@@ -130,9 +130,11 @@ function classRefusal(
   const definition = classDefinitionRefusal(node);
   if (definition) return definition;
   if (!program.functionObjects) return unsupported("is a value only where functions are objects (standalone)");
-  if (sources.some((source) => program.dynamicTexts.has(source)))
-    return unsupported("is in a program with dynamic code, whose text may read it (#7842)");
   const topLevel = ts.isSourceFile(node.parent);
+  // Any text may name a top-level declaration. A nested one is in the scope of direct evals alone, whose own
+  // admission refuses the class as a binding it cannot read.
+  if (topLevel && sources.some((source) => program.dynamicTexts.has(source)))
+    return unsupported("is in a program with dynamic code, whose text may read it (#7842)");
   // Only a sole Script or a module graph gives a declaration a home (`declarationsReadAsValues`).
   if (topLevel && sources.length > 1 && !sources.every(ts.isExternalModule))
     return unsupported("is a Script's in a program of more than one source (#7842)");
