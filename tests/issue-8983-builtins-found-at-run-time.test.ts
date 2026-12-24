@@ -32,6 +32,11 @@ describe("#8983: built-ins found at run time", () => {
       })(p);`,
     ],
     [
+      "a wrapper constructor whose name the source does not spell is called",
+      `var read = (a, b) => globalThis[a + b];
+      var out = [read("Num", "ber")("12") + 1, read("Str", "ing")(12) + 1, read("Boo", "lean")("")].join();`,
+    ],
+    [
       "the next method of a String iterator as a value",
       `var next = Object.getPrototypeOf(""[Symbol.iterator]()).next;
       var it = "ab"[Symbol.iterator]();

@@ -876,7 +876,7 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  reserveGlobalNames(readsGlobal, realmFamilies, wrappers);
+  reserveGlobalNames(readsGlobal, realmFamilies, wrappers, methodValues);
   for (const { name } of globalConstructors) methodValues.add(name);
   if (listsOwnKeys) {
     realmFamilies.add("array").add("symbol");
@@ -1128,7 +1128,8 @@ function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet
 
 /**
  * (#8983) The constructors a read of the global object by a computed name may answer to a call or a `new`. Each costs its
- * algorithm, so only those whose names the source spells, as a word or a string; calling any other aborts by name.
+ * algorithm, so only those whose names the source spells, as a word or a string; calling any other aborts by name, but
+ * for the wrapper constructors ({@link reserveGlobalNames}).
  */
 function constructorsReadByName(
   sourceFiles: readonly ts.SourceFile[],
@@ -1150,9 +1151,14 @@ function reserveGlobalNames(
   readsGlobal: (name: string) => boolean,
   realmFamilies: Set<RealmFamily>,
   wrappers: Set<PrimitiveObjectConstructor>,
+  methodValues: Set<string>,
 ): void {
   for (const { name, family } of HELD_GLOBALS.values()) if (readsGlobal(name)) realmFamilies.add(family);
-  for (const wrapper of Object.values(OBJECT_OF_PRIMITIVE)) if (readsGlobal(wrapper)) wrappers.add(wrapper);
+  for (const wrapper of Object.values(OBJECT_OF_PRIMITIVE)) {
+    if (!readsGlobal(wrapper)) continue;
+    wrappers.add(wrapper);
+    if (VALUE_CONSTRUCTORS.some(({ name }) => name === wrapper)) methodValues.add(wrapper);
+  }
 }
 
 /**
