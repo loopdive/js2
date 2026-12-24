@@ -5,9 +5,14 @@
 // - A shadowed or written name is no longer the realm's constructor: the existing rules refuse it.
 // - The premise re-proof (`dynamic-error-constructors.ts`): a function's [[Prototype]] chain answers `false` to
 //   `instanceof` / `isPrototypeOf`, but `%Error%` (a NativeError constructor's [[Prototype]]) is the abort.
-// - Unproven global reads still refuse by name. A certified absent name throws at GetValue.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  refusal,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -26,17 +31,6 @@ describe("#7354 G1 — refusals by name", () => {
       "TypeError = 1; var t = TypeError;",
       'ir/from-ast: assignment to undeclared identifier "TypeError" in <module-init>',
     ],
-    [
-      // The write is lowered; the name it wrote is not pristine.
-      "a write through the global object",
-      "globalThis.TypeError = 1; var t = TypeError;",
-      'ir/from-ast: identifier "TypeError" is not in scope in <module-init>',
-    ],
-    [
-      "an unproven global read",
-      "var x = Iterator;",
-      'ir/from-ast: identifier "Iterator" is not in scope in <module-init>',
-    ],
   ])(
     "refuses %s",
     async (_label, source, text) => {
@@ -49,6 +43,16 @@ describe("#7354 G1 — refusals by name", () => {
 it(
   "#7354 G1 — answers a second argument (options.cause)",
   () => agreesWithNode("var e = new Error('m', { cause: 1 }); var out = e.message + e.cause + Object.keys(e).length;"),
+  SLOW,
+);
+
+it.each([
+  // The name is read off the global object, which holds the written value.
+  ["a write through the global object", "globalThis.TypeError = 1; var out = String(TypeError);"],
+  ["a read of a global constructor", "var out = typeof Iterator;"],
+])(
+  "#7354 G1 — answers %s",
+  (_label, source) => agreesWithNode(source + CALLS, true, runnerOptions(), freshRealmOut),
   SLOW,
 );
 
