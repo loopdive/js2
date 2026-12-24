@@ -16,6 +16,8 @@ const SLOW = 600_000;
 const NEWER = [
   // (#9039) %IteratorPrototype%'s, of the proposals on searching, joining and chunking an iterator.
   ...["chunks", "includes", "join", "windows"],
+  // (#9054) %Iterator%'s, of the joint iteration proposal.
+  ...["zip", "zipKeyed"],
   ...["escape", "f16round", "fromBase64", "fromHex", "getFloat16", "getOrInsert", "getOrInsertComputed", "setFloat16"],
   ...[
     "setFromBase64",
