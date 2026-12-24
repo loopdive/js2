@@ -1,9 +1,10 @@
 ---
 id: 8944
 title: "Object flow in the compiler: which constructors have fixed fields, and of which type"
-status: in-progress
+status: done
 created: 2026-12-24
 updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: m
 feasibility: hard
@@ -83,6 +84,8 @@ What it took besides the plan, each in a module of its own:
 **For the backend:** an object with fixed fields can still be converted to text or a number, which reads `toString`
 and `valueOf` by name. A type says what a read of the field gives after the constructor is done. `target` says which
 function runs if the call runs one; the object before the dot can still be null or undefined.
+
+**Tests:** `tests/issue-8944-object-flow-in-compiler.test.ts` and `tests/issue-8869-object-flow.test.ts`.
 
 **Checks:** every program in `tests/fixtures/type-view/programs` runs with each value compared to its type, each object
 to its layout and each call to its one target. The same check on 1,453 programs of test262, on five Octane benchmarks
