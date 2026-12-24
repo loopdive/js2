@@ -14,17 +14,7 @@ afterEach(() => vi.restoreAllMocks());
 const SLOW = 600_000;
 /** Members of ECMA-262 2026 (and Temporal's `toTemporalInstant`) that a supported Node may not have. */
 const NEWER = [
-  ...[
-    "escape",
-    "f16round",
-    "fromBase64",
-    "fromHex",
-    "getFloat16",
-    "getOrInsert",
-    "getOrInsertComputed",
-    "setFloat16",
-    "pause",
-  ],
+  ...["escape", "f16round", "fromBase64", "fromHex", "getFloat16", "getOrInsert", "getOrInsertComputed", "setFloat16"],
   ...[
     "setFromBase64",
     "setFromHex",
@@ -95,7 +85,7 @@ it.each([
   ["collections", listed(["Map", "Map.prototype", "WeakSet", "WeakSet.prototype"])],
   ["arrays and buffers", listed(["Array", "Array.prototype", "ArrayBuffer.prototype", "DataView.prototype"])],
   ["wrappers", listed(["Number", "String", "String.prototype", "Boolean", "BigInt", "Symbol", "Symbol.prototype"])],
-  ["namespaces", listed(["Math", "JSON", "Reflect", "Atomics"])],
+  ["namespaces", listed(["Math", "JSON", "Reflect"])],
   [
     "weak references",
     listed(["WeakRef", "WeakRef.prototype", "FinalizationRegistry", "FinalizationRegistry.prototype"]),

@@ -54,7 +54,6 @@ const globalFunction = (name: string, length: number): UnlistedMembers => ({
 });
 
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
-  "%Atomics%": [method("Atomics")(["pause", 0, []]), method("Atomics")(["waitAsync", 4, ["DoWait"]])],
   "%AsyncIteratorPrototype%": [symbolMethod("AsyncIteratorPrototype")("asyncDispose", 0, ["GetMethod", "Call"])],
   "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
   // V8's additions, not the specification's: Node's and Deno's primordials copy them, and a missing key would be silent.
@@ -89,7 +88,7 @@ const COMPLETE_CONSTRUCTORS = [
 export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([
   ...COMPLETE_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
   // Proxy has no `prototype`.
-  ...["%Math%", "%JSON%", "%Reflect%", "%Proxy%", "%Error%", "%Atomics%"],
+  ...["%Math%", "%JSON%", "%Reflect%", "%Proxy%", "%Error%"],
   ...["%IteratorPrototype%", "%GeneratorPrototype%", "%GeneratorFunction.prototype%"],
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
   ...LAZY_ITERATOR_KINDS.map(lazyIteratorPrototypeId),
