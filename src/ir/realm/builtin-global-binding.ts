@@ -154,7 +154,6 @@ function bindingFacts(
       if (createCallee) createCallees.push(createCallee);
       if (ts.isFunctionLike(node) && !ts.isArrowFunction(node) && "body" in node && node.body) {
         bind("arguments", ANY);
-        declared.add("arguments");
       }
       for (const { name, binding, creates } of nameWrites(node)) {
         bind(name.text, binding);

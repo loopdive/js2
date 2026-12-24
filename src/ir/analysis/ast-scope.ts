@@ -254,12 +254,12 @@ export function collectReferencedIdentifiers(node: ts.Node, names: Set<string>, 
  * Script bindings follow Annex B.3.2 eligibility. Inside functions the answer conservatively includes block functions.
  */
 export function resolvesToSourceBinding(identifier: ts.Identifier): boolean {
-  return bindingScope(identifier, false) !== undefined;
+  return bindingScope(identifier) !== undefined;
 }
 
 /** Whether `identifier` resolves to a binding its own source declares outside a script's global scope. */
 export function resolvesToNonGlobalBinding(identifier: ts.Identifier): boolean {
-  const scope = bindingScope(identifier, false);
+  const scope = bindingScope(identifier);
   return scope !== undefined && (!ts.isSourceFile(scope) || isModuleSourceFile(scope));
 }
 
@@ -267,7 +267,7 @@ const lexicalDeclarators = new WeakMap<ts.Node, ReadonlyMap<string, ts.VariableD
 
 /** The `let` or `const` declaration `identifier` names, when a declarator binds that name by itself. */
 export function lexicalVariableDeclarationOf(identifier: ts.Identifier): ts.VariableDeclaration | undefined {
-  const scope = bindingScope(identifier, false);
+  const scope = bindingScope(identifier);
   if (!scope) return undefined;
   let declarators = lexicalDeclarators.get(scope);
   if (!declarators) lexicalDeclarators.set(scope, (declarators = lexicalDeclaratorsIn(scope)));
@@ -297,7 +297,7 @@ interface StoredBinding {
 const storedBindings = new WeakMap<ts.Node, Map<string, StoredBinding | undefined>>();
 
 function storedBindingOf(identifier: ts.Identifier): StoredBinding | undefined {
-  const scope = bindingScope(identifier, false);
+  const scope = bindingScope(identifier);
   if (!scope) return undefined;
   const { text } = identifier;
   const answers = storedBindings.get(scope) ?? new Map<string, StoredBinding | undefined>();
@@ -448,8 +448,7 @@ export const bindsBelow = (identifier: ts.Identifier, boundary: ts.Node): boolea
 
 /** {@link bindsBelow} of a name that code at `node` would use. */
 export function nameBoundBelow(node: ts.Node, name: string, boundary: ts.Node): boolean {
-  for (let scope = node.parent; scope !== boundary; scope = scope.parent)
-    if (scopeNames(scope, false).has(name)) return true;
+  for (let scope = node.parent; scope !== boundary; scope = scope.parent) if (scopeNames(scope).has(name)) return true;
   return false;
 }
 
@@ -459,7 +458,7 @@ export function namesBeforeScript(site: ts.Node): ReadonlySet<string> {
   for (let scope = site.parent; scope && !ts.isSourceFile(scope); scope = scope.parent) {
     const clauseFunction = ifClauseFunctionName(scope);
     if (clauseFunction !== undefined) names.add(clauseFunction);
-    for (const name of scopeNames(scope, false)) names.add(name);
+    for (const name of scopeNames(scope)) names.add(name);
   }
   return names;
 }
@@ -480,17 +479,18 @@ export function functionBodyBinds(scope: ts.Node, child: ts.Node, name: string):
 /**
  * (#7980) Whether `identifier` names a binding a scope below its script declares: a block's, switch's, loop head's,
  * catch's or static block's own declaration, the implicit block of an `if` clause's function (B.3.4), or an enclosing
- * function's variable environment ({@link functionBodyBinds}; a parameter initializer does not see body declarations).
- * Unlike {@link resolvesToSourceBinding} it never over-approximates, so a store it
- * rejects may reach the script's binding or the global object.
+ * function's variable environment ({@link functionBodyBinds}; a parameter initializer does not see body declarations)
+ * or its arguments object. Unlike {@link resolvesToSourceBinding} it never over-approximates, so a store it rejects may
+ * reach the script's binding or the global object.
  */
 export function resolvesBelowScript(identifier: ts.Identifier): boolean {
   const { text } = identifier;
   for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent) {
     if (ts.isSourceFile(scope)) return false;
-    if (functionBodyBinds(scope, child, text) || ifClauseFunctionName(scope) === text) return true;
+    if (functionBodyBinds(scope, child, text) || bindsArgumentsObject(scope, child, text)) return true;
+    if (ifClauseFunctionName(scope) === text) return true;
     // The `scopeNames` of a function or static block over-approximate its variable environment.
-    if (!opensVarScope(scope) && scopeNames(scope, false).has(text)) return true;
+    if (!opensVarScope(scope) && scopeNames(scope).has(text)) return true;
   }
   return false;
 }
@@ -524,7 +524,7 @@ function moduleEnvironment(module: ts.SourceFile): ReadonlySet<string> {
 
 /** The names the body of `scope` binds itself, by its variable environment or a lexical declaration at its top. */
 export const namesBoundInBody = (scope: VarScope): readonly string[] =>
-  scope.body ? [...functionVarEnvironment(scope), ...scopeNames(scope.body, false)] : [];
+  scope.body ? [...functionVarEnvironment(scope), ...scopeNames(scope.body)] : [];
 
 const functionVarEnvironments = new WeakMap<VarScope, ReadonlySet<string>>();
 
@@ -540,55 +540,54 @@ function functionVarEnvironment(fn: VarScope): ReadonlySet<string> {
 }
 
 /**
- * (#7562) The function whose own arguments object the `arguments` identifier `reference` names, or `undefined` when
- * a declaration binds the name first or none does (a global read). The walk ends at a declaring scope or at the
- * first non-arrow function, which owns the object unless its parameters or function declarations bind the name.
+ * (#7562) The function whose own arguments object the `arguments` identifier `reference` names. `undefined` when a
+ * declaration binds the name first, or when nothing does (a global read).
+ *
+ * (#9100) Of the function's own declarations, only a parameter named `arguments` replaces the object everywhere. A
+ * function declaration of that name replaces it in the body alone, where the walk meets the body's block first.
  */
 export function argumentsObjectOwner(reference: ts.Identifier): ts.SignatureDeclaration | undefined {
-  const scope = bindingScope(reference, true);
-  return scope && !scopeNames(scope, true).has("arguments") ? (scope as ts.SignatureDeclaration) : undefined;
+  const scope = bindingScope(reference);
+  if (!scope || !hasArgumentsFrame(scope)) return undefined;
+  const bindsName = ({ name }: ts.ParameterDeclaration) => [...collectPatternBindingNames(name)].includes("arguments");
+  return scope.parameters.some(bindsName) ? undefined : scope;
 }
 
 /**
- * The nearest scope around `identifier` that binds its name, or `undefined` for none. With `argumentsObject` the
- * name is `arguments`, which every non-arrow function binds itself (§10.2.11): the walk ends there.
+ * The nearest scope around `identifier` that binds its name, or `undefined` for none. Every non-arrow function binds
+ * `arguments` itself (§10.2.11): the walk for that name ends there.
  */
-function bindingScope(identifier: ts.Identifier, argumentsObject: boolean): ts.Node | undefined {
-  for (let scope = identifier.parent; scope; scope = scope.parent) {
-    if (argumentsObject && ownsArgumentsObject(scope)) return scope;
-    if (scopeNames(scope, argumentsObject).has(identifier.text)) return scope;
-  }
+function bindingScope(identifier: ts.Identifier): ts.Node | undefined {
+  for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent)
+    if (bindsArgumentsObject(scope, child, identifier.text) || scopeNames(scope).has(identifier.text)) return scope;
   return undefined;
 }
 
-function ownsArgumentsObject(scope: ts.Node): boolean {
-  return isFunctionScopeBoundary(scope) && !ts.isArrowFunction(scope);
-}
+/** Whether `name` is `arguments` and `scope` a function that binds it for the code in `child`. */
+const bindsArgumentsObject = (scope: ts.Node, child: ts.Node, name: string): scope is ArgumentsFrameOwner =>
+  name === "arguments" && isArgumentsObjectScope(scope, child);
+
+/** Whether `child` of `scope` is code of a function with an arguments object: not a method's computed name (§13.2.5.4). */
+const isArgumentsObjectScope = (scope: ts.Node, child: ts.Node): scope is ArgumentsFrameOwner =>
+  hasArgumentsFrame(scope) && !ts.isComputedPropertyName(child);
 
 /**
  * The names `scope` binds itself; empty for a node that opens no scope. A function, a class static block or the file
  * binds its `var`s and function declarations (`declaredFunctionNames` adds block-nested ones by name); a block,
- * switch, loop head or catch binds its lexical declarations. With `argumentsObject`, a function that owns an
- * arguments object leaves out its `var`s and its own name: neither keeps the object from being created.
+ * switch, loop head or catch binds its lexical declarations.
  */
-function scopeNames(scope: ts.Node, argumentsObject: boolean): ReadonlySet<string> {
-  const cache = argumentsObject ? argumentsObjectScopeNames : ownScopeNames;
-  let names = cache.get(scope);
-  if (!names) cache.set(scope, (names = collectScopeNames(scope, argumentsObject)));
+function scopeNames(scope: ts.Node): ReadonlySet<string> {
+  let names = ownScopeNames.get(scope);
+  if (!names) ownScopeNames.set(scope, (names = collectScopeNames(scope)));
   return names;
 }
 
 const ownScopeNames = new WeakMap<ts.Node, ReadonlySet<string>>();
-const argumentsObjectScopeNames = new WeakMap<ts.Node, ReadonlySet<string>>();
 
-function collectScopeNames(scope: ts.Node, argumentsObject: boolean): ReadonlySet<string> {
+function collectScopeNames(scope: ts.Node): ReadonlySet<string> {
   const names = new Set<string>();
-  if (argumentsObject && ownsArgumentsObject(scope)) {
-    for (const parameter of (scope as ts.SignatureDeclaration).parameters) addBindingNames(parameter.name, names);
-  } else {
-    collectFunctionOwnLocals(scope, names);
-    if ((ts.isFunctionExpression(scope) || ts.isClassExpression(scope)) && scope.name) names.add(scope.name.text);
-  }
+  collectFunctionOwnLocals(scope, names);
+  if ((ts.isFunctionExpression(scope) || ts.isClassExpression(scope)) && scope.name) names.add(scope.name.text);
   if (ts.isSourceFile(scope))
     for (const statement of scope.statements) collectVarAndTopLevelDecls(statement, names, true);
   for (const name of lexicalNamesOf(scope)) names.add(name);
@@ -623,6 +622,8 @@ function addLexicalNames(declaration: ts.Node, names: Set<string>): void {
   } else if (ts.isVariableDeclaration(declaration)) addBindingNames(declaration.name, names);
   else if ((ts.isClassDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) && declaration.name)
     names.add(declaration.name.text);
+  // (#9100) `l: function f() {}` binds as `f` alone does.
+  else if (ts.isLabeledStatement(declaration)) addLexicalNames(declaration.statement, names);
   else if (ts.isImportDeclaration(declaration)) for (const name of importedNames(declaration)) names.add(name);
 }
 
@@ -663,39 +664,19 @@ const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePla
 const argumentObjectShapes = new WeakMap<ArgumentsFrameOwner, false | ReadonlySet<string>>();
 
 /**
- * (#8464) A function whose Prepared entry can take its invocation's arguments: a declaration, an expression, and an
- * object literal's method or accessor, a synchronous generator method (#8314), or (#8229) a class constructor,
- * ordinary method or accessor.
+ * (#8464) A function that has an arguments object, every one but an arrow. Its Prepared entry can take its invocation's
+ * arguments.
  */
-export type ArgumentsFrameOwner =
-  | ts.FunctionDeclaration
-  | ts.FunctionExpression
-  | ts.MethodDeclaration
-  | ts.AccessorDeclaration
-  | ts.ConstructorDeclaration;
+export type ArgumentsFrameOwner = Exclude<ts.FunctionLikeDeclaration, ts.ArrowFunction>;
 
-export function hasArgumentsFrame(fn: ts.Node): fn is ArgumentsFrameOwner {
-  return (
-    ts.isFunctionDeclaration(fn) ||
-    ts.isFunctionExpression(fn) ||
-    (ts.isMethodDeclaration(fn) && generatorArgumentsMethod(fn)) ||
-    hasClassArgumentsFrame(fn) ||
-    ((ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) && ts.isObjectLiteralExpression(fn.parent))
-  );
-}
+export const hasArgumentsFrame = (fn: ts.Node): fn is ArgumentsFrameOwner =>
+  isFunctionScopeBoundary(fn) && !ts.isArrowFunction(fn);
 
 /**
- * (#8229) A class constructor, ordinary method or (#8885) accessor, whose entry takes its arguments as a function
+ * (#8229, #8885, #9100) A class's constructor, method or accessor, whose entry takes its arguments as a function
  * expression's does. Class code is strict: no index aliases a parameter.
  */
-export function hasClassArgumentsFrame(fn: ts.Node): boolean {
-  if (ts.isConstructorDeclaration(fn)) return true;
-  return (
-    (ts.isAccessor(fn) || (ts.isMethodDeclaration(fn) && !fn.asteriskToken)) &&
-    ts.isClassLike(fn.parent) &&
-    !(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async)
-  );
-}
+export const hasClassArgumentsFrame = (fn: ts.Node): boolean => hasArgumentsFrame(fn) && ts.isClassLike(fn.parent);
 
 /**
  * (#8151) Whether `fn`'s entry must build its arguments object as a value: a use no entry frame serves, (#8900) one in an
@@ -753,23 +734,22 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
     if (ts.isIdentifier(node) && formals.has(node.text)) {
       const bodyFunction =
         ts.isFunctionDeclaration(node.parent) && node.parent.name === node && node.parent.parent === fn.body;
-      if (bodyFunction || (namesBinding(node) && bindingScope(node, false) === fn)) observed.add(node.text);
+      if (bodyFunction || (namesBinding(node) && bindingScope(node) === fn)) observed.add(node.text);
     }
-    if (!nestedArguments) {
-      if (ts.isWithStatement(node)) return true;
-      if (
-        ts.isIdentifier(node) &&
-        node.text === "arguments" &&
-        namesBinding(node) &&
-        argumentsObjectOwner(node) === fn &&
-        argumentsBindingWrite(node) === "other"
-      )
-        return true;
-    }
-    const nested = nestedArguments || (isFunctionScopeBoundary(node) && !ts.isArrowFunction(node));
-    // With no formals, a nested function has neither the arguments object nor a parameter binding to inspect.
-    if (nested && !formals.size) return;
-    return forEachChild(node, (child) => visit(child, nested));
+    if (
+      !nestedArguments &&
+      ts.isIdentifier(node) &&
+      node.text === "arguments" &&
+      namesBinding(node) &&
+      argumentsObjectOwner(node) === fn &&
+      argumentsBindingWrite(node) === "other"
+    )
+      return true;
+    return forEachChild(node, (child) => {
+      const nested = nestedArguments || isArgumentsObjectScope(node, child);
+      // With no formals, a nested function has neither the arguments object nor a parameter binding to inspect.
+      return nested && !formals.size ? undefined : visit(child, nested);
+    });
   };
   const names = [...fn.parameters, fn.body].some((part) => visit(part, false)) ? false : observed;
   argumentObjectShapes.set(fn, names);
@@ -812,10 +792,10 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   const writes = new Set<number>();
   const deletes = new Set<number>();
   const extras = new Set<number>();
-  const visit = (node: ts.Node): void => {
+  const visit = (node: ts.Node, arrowCode: boolean): void => {
     if (ts.isIdentifier(node) && node.text === "arguments") {
       if (!namesBinding(node) || argumentsObjectOwner(node) !== fn) return;
-      inArrow ||= ts.findAncestor(node, isFunctionScopeBoundary) !== fn;
+      inArrow ||= arrowCode;
       const rebinding = argumentsBindingWrite(node) === "rebind";
       rebinds ||= rebinding;
       const decl = node.parent;
@@ -847,9 +827,12 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
           use = "indexed";
         } else use = "other";
       }
-    } else if (!isFunctionScopeBoundary(node) || ts.isArrowFunction(node)) forEachChild(node, visit);
+    } else
+      forEachChild(node, (child) =>
+        isArgumentsObjectScope(node, child) ? undefined : visit(child, arrowCode || ts.isArrowFunction(node)),
+      );
   };
-  forEachChild(fn, visit);
+  forEachChild(fn, (child) => visit(child, false));
   // (#7717) Positions are tracked for literal keys only, and only a declaration maps a written position to its
   // parameter; (#8229) a class member's frame maps none and keeps the written position to itself. A nested declaration
   // is lifted as a closure that builds no arguments frame, so no indexed read in it is served. Its literal reads stay
@@ -868,15 +851,6 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   const plan = { use, writes, deletes, extras, computedReads, rebinds, inArrow };
   argumentsObjectUses.set(fn, plan);
   return plan;
-}
-
-/** Sync generator methods can carry their entry values into a suspended body. */
-export function generatorArgumentsMethod(fn: ts.SignatureDeclaration): boolean {
-  return (
-    ts.isMethodDeclaration(fn) &&
-    !!fn.asteriskToken &&
-    !fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
-  );
 }
 
 /**
@@ -972,7 +946,8 @@ export function readsArgumentsEntryLength(access: ts.Expression, owner: ts.Signa
   );
 }
 
-function withinWith(node: ts.Node, fn: ts.Node): boolean {
+/** Whether a `with` statement of `fn` holds `node`, so that its object may bind the name first. */
+export function withinWith(node: ts.Node, fn: ts.Node): boolean {
   for (let current = node.parent; current !== fn; current = current.parent)
     if (ts.isWithStatement(current)) return true;
   return false;
