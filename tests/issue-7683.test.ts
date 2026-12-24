@@ -338,18 +338,18 @@ describe("#7683 counter proof", () => {
     ["a lower bound the step can cross", { init: 0, relation: "f64.ge", bound: -2147483648, step: "f64.sub" }],
     ["a step away from the bound", { relation: "f64.lt", step: "f64.sub" }],
     ["a condition that is not an ordering", { relation: "f64.ne" }],
-    ["a post-test loop", { postCond: true }],
     ["a step inside an instruction the view does not model", { wrapStep: inTry }],
-    ["a sum that is neither an int32 nor a uint32", { init: -5, bound: 6, step: "f64.sub", delta: -2147483648 }],
+    ["a sum that is neither an int32 nor a uint32", { init: -5, bound: 6, step: "f64.sub", delta: -2147483653 }],
     ["a slot another instruction keeps its state in", { after: [switchOn(0, [])] }],
     ["another write that is not a constant", { after: [write(90), read(20), bin(21, "f64.lt", 20, 20)] }],
   ])("refuses %s", (_name, shape) => {
     expect(isCounter(counted(shape))).toBe(false);
   });
 
-  // (#8891) The range of every value decides, not the shape of the loop.
+  // (#8891, #8892) The range of every value decides, not the shape of the loop.
   it.each<[string, LoopShape]>([
     ["a zero step", { delta: 0 }],
+    ["a post-test loop", { postCond: true }],
     ["a last step past int32, to a uint32", { relation: "f64.le", bound: 2147483647 }],
     ["a sum that is a uint32", { init: 5, bound: 6, step: "f64.sub", delta: -2147483648 }],
     [

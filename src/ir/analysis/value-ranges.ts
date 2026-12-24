@@ -10,13 +10,9 @@
 // function from its start to its end, and only the way back of a loop needs
 // another one.
 //
-// Where a loop's condition let a read through in the same iteration, the
-// condition bounds it. "The same read" is what the SSA view provides: the
-// read and the condition's operand both have the loop's header merge as
-// reaching definition, so no write lies between the header and either of them.
+// Behind a branch, its condition bounds the slots that it compared.
 
 import {
-  forEachInstrDeep,
   forEachNestedBuffer,
   type IrFunction,
   type IrInstr,
@@ -25,11 +21,13 @@ import {
   type IrInstrGlobalGet,
   type IrValueId,
 } from "../core/nodes.js";
-import { counterRelationOf, I32_MAX, lastCounterValue, mirroredRelation } from "./counter-bounds.js";
-import { exactRange, int32Range, type IntegerRange } from "./integer-range.js";
+import { I32_MAX, lastCounterValue } from "./counter-bounds.js";
+import { int32Range, rangeBetween, type IntegerRange } from "./integer-range.js";
 import { binaryRange, HOLDS, INT32, intrinsicRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
-import { slotSsaOf, type IrLoop, type SlotDef, type SlotSsa } from "./slot-ssa.js";
+import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
+import { slotSsaOf, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
+import type { SlotTest } from "./slot-tests.js";
 
 export type IrDefinitions = ReadonlyMap<IrValueId, IrInstr>;
 
@@ -46,18 +44,23 @@ export function definitionsOf(fn: IrFunction): IrDefinitions {
   return defs;
 }
 
-type SlotMerge = Extract<SlotDef, { kind: "merge" }>;
+/** Where a slot gets a range of its own. */
+type SlotPlace = SlotMerge | SlotGuard;
+
+const isPlace = (def: SlotDef | IrInstr): def is SlotPlace => def.kind === "merge" || def.kind === "guarded";
+
+/** A variable that another one is added to needs the bound of that one first, which may take a round of its own. */
+const NARROWING_ROUNDS = 4;
 
 /** The ranges of the values of one function. */
 export class IntegerRanges {
   readonly defs: IrDefinitions;
-  private readonly ssa: SlotSsa | undefined;
+  private readonly reaching: SlotSsa["reaching"];
   /** A value that is not in it has not been reached: it never runs, or its round is still to come. */
   private readonly values = new Map<IrValueId, Found>();
-  private readonly merges = new Map<SlotMerge, RangeJoin>();
-  /** What a round goes through: each value and each merge behind what flows to it, but for the way back of a loop. */
-  private readonly steps: (IrInstr | SlotMerge)[] = [];
-  private readonly guarded = new Map<IrLoop, ReadonlySet<IrValueId>>();
+  private readonly places = new Map<SlotPlace, RangeJoin>();
+  /** What a round goes through: each value and each place behind what flows to it, but for the way back of a loop. */
+  private readonly steps: (IrInstr | SlotPlace)[] = [];
 
   constructor(
     fn: IrFunction,
@@ -65,23 +68,37 @@ export class IntegerRanges {
     private readonly held: (read: IrInstrGlobalGet | IrInstrBufferGet) => Found | undefined,
   ) {
     this.defs = definitionsOf(fn);
-    this.ssa = slotSsaOf(fn);
+    this.reaching = slotSsaOf(fn, this.defs)?.reaching ?? new Map();
     for (const [value, def] of this.defs) {
-      this.addMerges(this.ssa?.reaching.get(value));
+      this.addPlaces(this.reaching.get(value));
       this.steps.push(def);
     }
     // The map grows while it is walked.
-    for (const { inputs } of this.merges.keys()) for (const input of inputs) this.addMerges(input);
+    for (const place of this.places.keys()) if (place.kind === "merge") place.inputs.forEach(this.addPlaces, this);
   }
 
   /** Adds what the ranges found so far let through, until nothing new comes. */
   grow(): void {
-    while (this.runRound(true));
+    while (this.runRound());
   }
 
   /** Takes back some of what the widening of a merge added too much, once nothing grows any more. */
   narrow(): void {
-    this.runRound(false);
+    const headers = new Map<IrLoop, SlotMerge[]>();
+    for (const place of this.places.keys()) {
+      if (place.kind !== "merge" || !place.loop) continue;
+      const ofLoop = headers.get(place.loop);
+      if (ofLoop) ofLoop.push(place);
+      else headers.set(place.loop, [place]);
+    }
+    const known: KnownRanges = {
+      defs: this.defs,
+      headers,
+      reaching: this.reaching,
+      rangeOf: (value) => this.rangeOf(value),
+      rangeOfDef: (def) => this.arriving(def) ?? undefined,
+    };
+    for (let round = 0; round < NARROWING_ROUNDS && this.runRound(new LoopGrowth(known)); round++);
   }
 
   /** The integers `value` can be, or `undefined` when it may be anything else. */
@@ -95,28 +112,28 @@ export class IntegerRanges {
     return range && range.min === range.max ? range.min : undefined;
   }
 
-  /** Adds `def` and the merges in front of it. A recursion would use up the stack in a long function. */
-  private addMerges(def: SlotDef | undefined): void {
-    const isNew = (each: SlotDef | undefined): each is SlotMerge => each?.kind === "merge" && !this.merges.has(each);
-    const waiting = [def].filter(isNew);
+  /** Adds `def` and the places in front of it. A recursion would use up the stack in a long function. */
+  private addPlaces(def: SlotDef | undefined): void {
+    const isNew = (each: SlotDef): each is SlotPlace => isPlace(each) && !this.places.has(each);
+    const waiting = (def ? [def] : []).filter(isNew);
     for (let next = waiting.at(-1); next; next = waiting.at(-1)) {
-      const inFront = next.inputs.slice(0, next.loop ? 1 : undefined).filter(isNew);
+      const flowing = next.kind === "guarded" ? [next.def] : next.inputs.slice(0, next.loop ? 1 : undefined);
+      const inFront = flowing.filter(isNew);
       waiting.push(...inFront);
       if (inFront.length > 0) continue;
       waiting.pop();
       if (!isNew(next)) continue;
-      this.merges.set(next, new RangeJoin());
+      this.places.set(next, new RangeJoin());
       this.steps.push(next);
     }
   }
 
-  /** Answers whether a range changed. */
-  private runRound(grows: boolean): boolean {
+  /** One that narrows is told what the loops can add up to. Answers whether a range changed. */
+  private runRound(growth?: LoopGrowth): boolean {
     let changed = false;
     for (const step of this.steps) {
-      if (step.kind === "merge") {
-        const flowing = unionOfFound(step.inputs.map((input) => this.arriving(input)));
-        if (this.merges.get(step)!.update(flowing, grows)) changed = true;
+      if (isPlace(step)) {
+        if (this.updatePlace(step, growth)) changed = true;
         continue;
       }
       const next = this.rangeOfDefinition(step);
@@ -127,8 +144,21 @@ export class IntegerRanges {
     return changed;
   }
 
+  private updatePlace(place: SlotPlace, growth: LoopGrowth | undefined): boolean {
+    const join = this.places.get(place)!;
+    if (place.kind === "guarded") return join.update(this.letThrough(place), false);
+    const flowing = unionOfFound(place.inputs.map((input) => this.arriving(input)));
+    return growth ? join.update(this.withinGrowth(place, flowing, growth), false) : join.update(flowing, true);
+  }
+
+  /** `flowing`, as far as the passes of its loop can have moved the slot. */
+  private withinGrowth(header: SlotMerge, flowing: Found | undefined, growth: LoopGrowth): Found | undefined {
+    const grown = flowing && header.loop && !int32Range(flowing) ? growth.rangeOf(header) : undefined;
+    return grown ? { min: Math.max(flowing!.min, grown.min), max: Math.min(flowing!.max, grown.max) } : flowing;
+  }
+
   private arriving(def: SlotDef): Found | undefined {
-    if (def.kind === "merge") return this.merges.get(def)!.found;
+    if (isPlace(def)) return this.places.get(def)!.found;
     return def.kind === "write" ? this.found(def.write.value) : null;
   }
 
@@ -142,7 +172,7 @@ export class IntegerRanges {
       case "const": {
         if (def.value.kind !== "i32" && def.value.kind !== "f64") return null;
         const { value } = def.value;
-        return (Object.is(value, -0) ? undefined : exactRange(value, value)) ?? null;
+        return Number.isSafeInteger(value) && !Object.is(value, -0) ? { min: value, max: value } : null;
       }
       case "vec.len":
       case "string.len":
@@ -158,7 +188,7 @@ export class IntegerRanges {
         const left = this.found(def.lhs);
         const right = this.found(def.rhs);
         if (left === undefined || right === undefined) return undefined;
-        if (right && int32Range(right) && this.isExactTest(def)) return HOLDS;
+        if (right && this.isExactTest(def, right)) return HOLDS;
         return binaryRange(def, left ?? undefined, right ?? undefined) ?? null;
       }
       case "intrinsic": {
@@ -186,99 +216,50 @@ export class IntegerRanges {
     }
   }
 
-  /** `f64(i32(x)) == x`, which holds for an `x` that is an int32: an index is tested that way. */
-  private isExactTest({ op, lhs, rhs }: IrInstrBinary): boolean {
-    const widened = this.defs.get(lhs);
-    if (op !== "f64.eq" || widened?.kind !== "unary" || widened.op !== "f64.convert_i32_s") return false;
-    const converted = this.defs.get(widened.rand);
+  /** The two tests of an index: `trunc(x) == x` holds for an integer, and `f64(i32(x)) == x` for an int32. */
+  private isExactTest({ op, lhs, rhs }: IrInstrBinary, tested: IntegerRange): boolean {
+    const whole = this.defs.get(lhs);
+    if (op !== "f64.eq" || whole?.kind !== "unary") return false;
+    if (whole.op === "f64.trunc") return whole.rand === rhs;
+    if (whole.op !== "f64.convert_i32_s" || !int32Range(tested)) return false;
+    const converted = this.defs.get(whole.rand);
     return converted?.kind === "unary" && converted.op === "i32.trunc_sat_f64_s" && converted.rand === rhs;
   }
 
   private rangeOfRead(read: IrValueId): Found | undefined {
-    const def = this.ssa?.reaching.get(read);
-    const range = def ? this.arriving(def) : null;
+    const def = this.reaching.get(read);
+    return def ? this.arriving(def) : null;
+  }
+
+  /** The integers of `def` that its test lets through. */
+  private letThrough({ def, test }: SlotGuard): Found | undefined {
+    const range = this.arriving(def);
     if (!range) return range;
-    let { min, max } = range;
-    for (const compare of this.conditionsBefore(read)) {
-      min = Math.max(min, this.lastLetThrough(read, compare, -1) ?? min);
-      max = Math.min(max, this.lastLetThrough(read, compare, 1) ?? max);
-    }
-    // The condition cannot have held for any of them.
-    return min <= max ? exactRange(min, max) : undefined;
+    const bound = this.found(test.bound);
+    if (bound === undefined) return undefined;
+    const min = Math.max(range.min, lastLetThrough(test, this.limitOf(test, -1), -1) ?? range.min);
+    const max = Math.min(range.max, lastLetThrough(test, this.limitOf(test, 1), 1) ?? range.max);
+    // The test cannot have held for any of them.
+    return min <= max ? rangeBetween(min, max) : undefined;
   }
 
-  /**
-   * The last value of `read` on the way `direction` that `compare` lets through, or `undefined` where it does not bound
-   * the read on that way.
-   */
-  private lastLetThrough(read: IrValueId, compare: IrInstrBinary, direction: 1 | -1): number | undefined {
-    const relation = counterRelationOf(compare.op);
-    if (!relation) return undefined;
-    const header = this.ssa!.reaching.get(read)!;
-    const powerOnLeft = this.powerOf(compare.lhs, header);
-    const power = powerOnLeft || this.powerOf(compare.rhs, header);
-    if (power === 0) return undefined;
-    // A square that is bounded from above bounds the counter on both ways.
-    const way = power === 2 ? 1 : direction;
-    const limit = this.limitOf(powerOnLeft ? compare.rhs : compare.lhs, way);
-    if (limit === undefined) return undefined;
-    const last = lastCounterValue(powerOnLeft ? relation : mirroredRelation(relation), limit, way);
-    if (last === undefined || power === 1) return last;
-    // The square may be rounded: that keeps the order of two squares, and the root of a rounded one is still its number.
-    return last < 0 ? undefined : direction * Math.floor(Math.sqrt(last));
-  }
-
-  /** The comparisons that let the value of `read` through in the same iteration. */
-  private conditionsBefore(read: IrValueId): readonly IrInstrBinary[] {
-    const header = this.ssa!.reaching.get(read)!;
-    if (header.kind !== "merge" || !header.loop || !this.guardedReads(header.loop).has(read)) return [];
-    const conditions: IrInstrBinary[] = [];
-    const held = [header.loop.condValue];
-    for (const condition of held) {
-      const def = this.defs.get(condition);
-      if (def?.kind === "binary") conditions.push(def);
-      // `a && b` holds where both do.
-      else if (def?.kind === "if" && def.elseValue === def.cond) held.push(def.cond, def.thenValue);
-    }
-    return conditions;
-  }
-
-  /** The reads in the part of `loop` that only runs after its condition held. A read behind the loop is not one. */
-  private guardedReads(loop: IrLoop): ReadonlySet<IrValueId> {
-    const known = this.guarded.get(loop);
-    if (known) return known;
-    const reads = new Set<IrValueId>();
-    const update = loop.kind === "for.loop" ? loop.update : [];
-    const runsFirst = loop.kind === "while.loop" && loop.postCond;
-    for (const instr of runsFirst ? [] : [...loop.body, ...update]) {
-      forEachInstrDeep(instr, (nested) => {
-        if (nested.kind === "slot.read") reads.add(nested.result!);
-      });
-    }
-    this.guarded.set(loop, reads);
-    return reads;
-  }
-
-  /** 1 when `value` is the counter as `header` hands it out, 2 when it is its square, 0 when it is neither. */
-  private powerOf(value: IrValueId, header: SlotDef): 0 | 1 | 2 {
-    const isCounter = (operand: IrValueId): boolean => {
-      const def = this.defs.get(operand);
-      const read = def?.kind === "unary" && def.op === "f64.convert_i32_s" ? def.rand : operand;
-      return this.ssa!.reaching.get(read) === header;
-    };
-    if (isCounter(value)) return 1;
-    const product = this.defs.get(value);
-    const isSquare =
-      product?.kind === "binary" && product.op === "f64.mul" && [product.lhs, product.rhs].every(isCounter);
-    return isSquare ? 2 : 0;
-  }
-
-  /** The farthest a loop's bound can be on the way `direction`. A constant one may be a fraction. */
-  private limitOf(bound: IrValueId, direction: 1 | -1): number | undefined {
+  /** The farthest the bound of a test can be on the way `direction`. A constant one may be a fraction. */
+  private limitOf({ bound, power }: SlotTest, direction: 1 | -1): number | undefined {
     const range = this.rangeOf(bound);
-    if (range) return direction > 0 ? range.max : range.min;
+    // A square that is bounded from above bounds the slot on both ways.
+    if (range) return direction > 0 || power === 2 ? range.max : range.min;
     const def = this.defs.get(bound);
     if (def?.kind !== "const" || def.value.kind !== "f64" || !Number.isFinite(def.value.value)) return undefined;
     return def.value.value;
   }
+}
+
+/** The last value of the slot on the way `direction` that `test` lets through, or `undefined` where it does not bound it. */
+function lastLetThrough({ relation, power }: SlotTest, limit: number | undefined, direction: 1 | -1) {
+  if (limit === undefined) return undefined;
+  if (power === 1) return lastCounterValue(relation, limit, direction);
+  const last = lastCounterValue(relation, limit, 1);
+  // The square may be rounded: that keeps the order of two squares, and the root of a rounded one is still its number.
+  // Below zero the root is NaN, and a range that ends there has no number, as no square is below zero.
+  return last === undefined ? undefined : direction * Math.floor(Math.sqrt(last));
 }

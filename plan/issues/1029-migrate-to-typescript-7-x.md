@@ -3,15 +3,21 @@ id: 1029
 title: "Migrate to TypeScript 7.x (Go rewrite / typescript-go) when compiler API stabilizes"
 status: backlog
 created: 2026-04-11
-updated: 2026-08-13
+updated: 2026-12-24
 priority: low
 feasibility: hard
 reasoning_effort: high
 goal: platform
 sprint: Backlog
-related: [1288, 4218]
+related: [1288, 4218, 8939]
 ---
 # #1029 — Migrate to TypeScript 7.x (Go rewrite / `typescript-go`)
+
+## TypeScript 7.1 (2026-12-24)
+
+Installed and compared with TypeScript 5 in #8939: results, times and the steps the switch needs. The API is no longer
+below `unstable/`. The browser stays on TypeScript 5 (project lead, 2026-12-24), and the switch in Node follows the
+removal of the direct codegen.
 
 ## GA re-audit (2026-08-13) — the external blocker is GONE
 
