@@ -93,3 +93,20 @@ Checked besides: the 42 programs by hand and 719 random ones that #9008 lists, w
 calls with none to four arguments, strict and sloppy `this`, primitives as receivers, getters, own properties and `null` or a
 number in place of the method, `RangeError`s thrown inside, and one function under several names. The order of receiver,
 callee and arguments is node's, also where an argument replaces the method.
+
+## On top of PR 8393 (2026-12-24)
+
+CPU time per run (thread time), 2026-12-24, node 22.24, box at load 11 to 18. The base is PR 8393 (`1ac3cbc587`) with main
+`6e2e6a5932`. The variants alternate inside one process, 5 processes; "Ratio" is the median of the ratios of medians. The base
+against a copy of itself gives 0.996 to 1.026.
+
+| Bench | #9008 alone, ratio | With this change, ratio | #9008 alone, O4 | With this change, O4 |
+|---|--:|--:|--:|--:|
+| deltablue | 1.000 | 0.904 | 0.961 | 0.923 |
+| richards | 1.017 | 0.982 | 0.958 | 0.947 |
+
+deltablue against #9008 directly: 0.930. For richards the difference is within the noise. Acorn: 1,814,864 → 1,815,112
+bytes, self-parse 1.012 (9 processes, a copy of the base 1.020).
+
+PR 8393 gives a guarded predicate a second private entry for its truth value. A call with several candidates still gets a
+JavaScript value: only a site with one candidate takes part (`soleCall`).
