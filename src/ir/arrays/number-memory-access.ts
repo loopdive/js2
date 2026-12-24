@@ -20,8 +20,9 @@ export interface NumberMemoryAccess {
 
 export interface NumberMemoryHost {
   readonly builder: IrFunctionBuilder;
-  /** Reads the buffer's name: it throws before the declaration is evaluated. */
+  /** Reads the name of a buffer: it throws before the declaration is evaluated. */
   readonly checkInitialized: (name: ts.Expression) => void;
+  /** The typed array that is a value. */
   readonly lowerArray: (array: ts.Expression) => IrValueId;
 }
 

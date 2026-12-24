@@ -19,6 +19,7 @@ import { type KnownTypes, knownTypes } from "../analysis/object-flow/known-types
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
+import { enclosingFunction } from "./function-declaration-values.js";
 import { type CallsInSight, callsInSight, type NamedFunction, passedArguments } from "./calls-in-sight.js";
 import { isDeclaredNumber, numberParameters, takesProvenType } from "./number-parameters.js";
 import { type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
@@ -41,13 +42,14 @@ export function provenTypes(
     isBuiltinConstructor: pristineBuiltinGlobal(checker, sources),
     keepsInitializer: (variable) =>
       isLetOrConstDeclarationList(variable.parent as ts.VariableDeclarationList) &&
+      enclosingFunction(variable) !== undefined &&
       ts.isIdentifier(variable.name) &&
       preparedOtherWrites(checker, variable.name)?.length === 0,
   });
   const parameters = numberParameters(checker, sources, calls, typedArrays);
   const proven: ProvenDeclaration[] = [
     ...parameters.map((declaration): ProvenDeclaration => ({ declaration, type: "number" })),
-    ...typedArrays.groups.flatMap(declaredByGroup),
+    ...typedArrays.groups.flatMap((group) => declaredByGroup(group, checker)),
   ];
   const numbers: ReadonlySet<ts.Node> = new Set(parameters);
   const declared: ReadonlySet<ts.Node> = new Set(proven.map(({ declaration }) => declaration));
@@ -63,10 +65,16 @@ export function provenTypes(
   return proven;
 }
 
-const declaredByGroup = ({ type, places }: TypedArrayGroup): readonly ProvenDeclaration[] =>
-  [...places].flatMap((declaration) =>
-    ts.isVariableDeclaration(declaration) || declaration.type ? [] : [{ declaration, type: { typedArray: type } }],
+function declaredByGroup({ type, places }: TypedArrayGroup, checker: ts.TypeChecker): readonly ProvenDeclaration[] {
+  const named = (place?: ts.Node) => checker.resolveName(type, place, ts.SymbolFlags.Type, false);
+  // The module of a helper may have a class of that name.
+  const isOwnType = (place: ts.Node): boolean => named(place) !== named();
+  return [...places].flatMap((declaration) =>
+    ts.isVariableDeclaration(declaration) || declaration.type || isOwnType(declaration)
+      ? []
+      : [{ declaration, type: { typedArray: type } }],
   );
+}
 
 const PASSES_VALUES: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.FunctionDeclaration,

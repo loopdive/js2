@@ -4,9 +4,9 @@
  * value, into parameters of functions all of whose calls are in sight, and out of such functions as their result.
  *
  * What reaches a common place belongs to one group, so that all places of a group hold a typed array of the same type
- * and nothing else, which is only read and stored as memory is. Purely syntactic, on which binding a name reads: the checker's types come from here
- * (`proven-types.ts`), and so does the representation (`dynamic/source-number-buffers.ts`), which adds the proof that
- * nothing else is done with the array.
+ * and nothing else. No use of a group is of a kind that memory has not, such as a loop over the elements; whether the
+ * keys and values are right too is proven on the typed program (`dynamic/source-number-buffers.ts`). Purely syntactic,
+ * on which binding a name reads: the checker's types come from here (`proven-types.ts`).
  */
 import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { identifierIndex } from "../../shared/callee-name-index.js";
@@ -51,16 +51,87 @@ export interface TypedArrayProgram {
 const CONSTRUCTORS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 
 /** The object of an element, of `length` or of `fill`. */
-function isReadAsMemory(value: ts.Expression): boolean {
+export function isReadAsMemory(value: ts.Expression): boolean {
   const { parent: member } = value;
   if (ts.isPropertyAccessExpression(member)) return member.name.text === "length" || member.name.text === "fill";
   return ts.isElementAccessExpression(member) && member.expression === value;
 }
 
 export function typedArrayFlow(program: TypedArrayProgram): TypedArrayFlow {
-  const { sources, declarationOf, isBuiltinConstructor, keepsInitializer } = program;
+  const steps = flowSteps(program);
+  const { isAllocation, originOf, receiverOf, storedInto, valuesHeldBy } = steps;
+  const groups: TypedArrayGroup[] = [];
+  const groupOfNode = new Map<ts.Node, TypedArrayGroup>();
+  const seen = new Set<ts.Node>();
+  const visit = (node: ts.Node): void => {
+    if (isAllocation(node) && !seen.has(node)) {
+      const { allocations, group } = connectedWith(node, steps);
+      allocations.forEach((allocation) => seen.add(allocation));
+      if (group) {
+        groups.push(group);
+        [...allocations, ...group.places].forEach((member) => groupOfNode.set(member, group));
+      }
+    }
+    forEachChild(node, visit);
+  };
+  program.sources.forEach((source) => visit(source));
+  return {
+    groups,
+    groupOf: (node) => {
+      const origin = groups.length > 0 && ts.isExpression(node) ? originOf(node) : node;
+      return origin && groupOfNode.get(origin);
+    },
+    valuesOf: ({ allocations, places }) => [...allocations, ...[...places].flatMap(valuesHeldBy)],
+    isPassedOn: (value) => receiverOf(value) !== undefined,
+  };
+}
+
+/** All allocations connected with `start`, and their group if its places hold one type of array and nothing else. */
+function connectedWith(
+  start: TypedArrayAllocation,
+  { isAllocation, originOf, receiverOf, storedInto, valuesHeldBy }: FlowSteps,
+): { readonly allocations: readonly TypedArrayAllocation[]; readonly group?: TypedArrayGroup } {
+  const type = start.expression.text;
+  const reached = new Set<TypedArrayAllocation | TypedArrayPlace>([start]);
+  let isGroup = true;
+  for (const node of reached) {
+    const isPlace = !ts.isNewExpression(node);
+    for (const value of isPlace ? valuesHeldBy(node) : [node]) {
+      const receiver = receiverOf(value);
+      if (receiver) reached.add(receiver);
+      // An element that anything else reads is a dynamic value, whatever the checker makes of the array's type.
+      if (receiver === undefined && !isReadAsMemory(value)) isGroup = false;
+    }
+    if (!isPlace) {
+      if (node.expression.text !== type) isGroup = false;
+      continue;
+    }
+    const stored = isAnnotatedOtherwise(node, type) ? undefined : storedInto(node);
+    const origins = stored?.map(originOf);
+    if (!origins?.every((origin) => origin !== undefined)) isGroup = false;
+    origins?.forEach((origin) => origin && reached.add(origin));
+  }
+  const allocations = [...reached].filter(isAllocation);
+  if (!isGroup) return { allocations };
+  const places = new Set([...reached].filter((node): node is TypedArrayPlace => !ts.isNewExpression(node)));
+  return { allocations, group: { type, allocations, places } };
+}
+
+/** The source says that the place holds something else. */
+const isAnnotatedOtherwise = ({ type }: TypedArrayPlace, allocator: string): boolean =>
+  type !== undefined &&
+  !(ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && type.typeName.text === allocator);
+
+type FlowSteps = ReturnType<typeof flowSteps>;
+
+/** The single steps of the flow: where a value comes from and goes to, and what a place takes and hands out. */
+function flowSteps(program: TypedArrayProgram) {
+  const { declarationOf, isBuiltinConstructor, keepsInitializer } = program;
   let callsOf: CallsInSight | undefined;
   const inSight = (): CallsInSight => (callsOf ??= program.calls());
+  const readsOf = new Map<ts.Declaration, ts.Identifier[]>();
+  const sortedNames = new Map<ts.SourceFile, Set<string>>();
+
   const isAllocation = (node: ts.Node): node is TypedArrayAllocation =>
     ts.isNewExpression(node) &&
     ts.isIdentifier(node.expression) &&
@@ -102,66 +173,26 @@ export function typedArrayFlow(program: TypedArrayProgram): TypedArrayFlow {
     if (ts.isParameter(place)) return parameterIsWritten(place) ? undefined : passedArguments(place, inSight());
     return place.initializer && keepsInitializer(place) ? [place.initializer] : undefined;
   };
-  const valuesOfPlace = (place: TypedArrayPlace): readonly ts.Expression[] => {
+  const valuesHeldBy = (place: TypedArrayPlace): readonly ts.Expression[] => {
     if (ts.isFunctionDeclaration(place)) return inSight().get(place)!;
-    const { name } = place;
-    if (!ts.isIdentifier(name)) return [];
-    return (identifierIndex(name.getSourceFile()).get(name.text) ?? []).filter(
-      (use) => use !== name && !isNonReferenceName(use) && declarationOf(use) === place,
-    );
+    return ts.isIdentifier(place.name) ? readsOfName(place.name, place) : [];
   };
-
-  /** All that is connected with `start`, if it holds one type of array and nothing else. */
-  const collect = (start: TypedArrayAllocation): TypedArrayGroup | readonly TypedArrayAllocation[] => {
-    const reached = new Set<TypedArrayAllocation | TypedArrayPlace>([start]);
-    let holdsOther = false;
-    for (const node of reached) {
-      const isPlace = !ts.isNewExpression(node);
-      for (const value of isPlace ? valuesOfPlace(node) : [node]) {
-        const receiver = receiverOf(value);
-        if (receiver) reached.add(receiver);
-        // An element that anything else reads is a dynamic value, whatever the checker makes of the array's type.
-        if (receiver === undefined && !isReadAsMemory(value)) holdsOther = true;
-      }
-      if (!isPlace) continue;
-      const stored = storedInto(node);
-      if (!stored) holdsOther = true;
-      for (const value of stored ?? []) {
-        const origin = originOf(value);
-        if (origin) reached.add(origin);
-        else holdsOther = true;
+  /** Every name in the file is resolved once: helpers call their parameters alike. */
+  const readsOfName = (name: ts.Identifier, declaration: ts.Declaration): readonly ts.Identifier[] => {
+    const file = name.getSourceFile();
+    let sorted = sortedNames.get(file);
+    if (!sorted) sortedNames.set(file, (sorted = new Set()));
+    if (!sorted.has(name.text)) {
+      sorted.add(name.text);
+      for (const use of identifierIndex(file).get(name.text) ?? []) {
+        const read = isNonReferenceName(use) ? undefined : declarationOf(use);
+        if (!read || use.parent === read) continue;
+        const reads = readsOf.get(read);
+        if (reads) reads.push(use);
+        else readsOf.set(read, [use]);
       }
     }
-    const allocations = [...reached].filter(isAllocation);
-    const type = start.expression.text;
-    if (holdsOther || allocations.some(({ expression }) => expression.text !== type)) return allocations;
-    const places = new Set([...reached].filter((node): node is TypedArrayPlace => !ts.isNewExpression(node)));
-    return { type, allocations, places };
+    return readsOf.get(declaration) ?? [];
   };
-
-  const groups: TypedArrayGroup[] = [];
-  const groupOfNode = new Map<ts.Node, TypedArrayGroup>();
-  const seen = new Set<ts.Node>();
-  const visit = (node: ts.Node): void => {
-    if (isAllocation(node) && !seen.has(node)) {
-      const found = collect(node);
-      const isGroup = "places" in found;
-      (isGroup ? found.allocations : found).forEach((allocation) => seen.add(allocation));
-      if (isGroup) {
-        groups.push(found);
-        [...found.allocations, ...found.places].forEach((member) => groupOfNode.set(member, found));
-      }
-    }
-    forEachChild(node, visit);
-  };
-  sources.forEach((source) => visit(source));
-  return {
-    groups,
-    groupOf: (node) => {
-      const origin = ts.isExpression(node) ? originOf(node) : node;
-      return origin && groupOfNode.get(origin);
-    },
-    valuesOf: ({ allocations, places }) => [...allocations, ...[...places].flatMap(valuesOfPlace)],
-    isPassedOn: (value) => receiverOf(value) !== undefined,
-  };
+  return { isAllocation, originOf, receiverOf, storedInto, valuesHeldBy };
 }

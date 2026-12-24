@@ -15720,16 +15720,15 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const t = cx.builder.typeOf(v);
   // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof. (#8269) On the Prepared lane any
   // read off the carrier does; elsewhere only a name's, so the ordinary pipeline compiles as before.
+  const onDynamicLane = functionObjects.onPreparedDynamicLane(cx.resolver);
   if (
     ts.isElementAccessExpression(other) &&
-    !(functionObjects.onPreparedDynamicLane(cx.resolver) && cx.builder.isLastDynamicMemberRead(v)) &&
+    !(onDynamicLane && cx.builder.isLastDynamicMemberRead(v)) &&
     argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
-    !(
-      (functionObjects.onPreparedDynamicLane(cx.resolver) || ts.isIdentifier(other.expression)) &&
-      expressionProducesDynamic(other.expression, cx)
-    )
+    cx.resolver?.numberVectors?.isDynamic(other) === undefined &&
+    !((onDynamicLane || ts.isIdentifier(other.expression)) && expressionProducesDynamic(other.expression, cx))
   ) {
     throw new IrUnsupportedError(
       "nullish-value-unsupported",

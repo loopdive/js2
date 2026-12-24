@@ -37,6 +37,7 @@ import {
   type IrNumberBuffer,
   type NumberBufferElement,
 } from "../core/number-buffers.js";
+import { countedLoopProvesElementRead } from "../control-flow/fixed-literal-loop-proof.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
 import type { TypedArrayFlow, TypedArrayGroup, TypedArrayPlace } from "../functions/typed-array-flow.js";
 import type { MissingNumbers } from "./missing-numbers.js";
@@ -81,6 +82,10 @@ export interface NumberBufferFill {
 export interface SourceNumberBuffers {
   /** The memory `array` names or (#9091) evaluates to, or that a parameter or a result of the program holds. */
   readonly memoryOf: (array: ts.Expression | TypedArrayPlace) => NumberMemory | undefined;
+  /** (#9091) The memory a typed array that is a value has from its allocation, and the length or the literal it is made of. */
+  readonly allocationOf: (
+    allocation: ts.NewExpression,
+  ) => { readonly memory: NumberMemory; readonly source: ts.Expression } | undefined;
   /** `array` is some if its uses turn out to be proven. */
   readonly mayBeMemory: (array: ts.Expression) => boolean;
   /** The index is surely in range. */
@@ -101,6 +106,7 @@ export interface SourceNumberBuffers {
 
 export const NO_NUMBER_BUFFERS: SourceNumberBuffers = {
   memoryOf: () => undefined,
+  allocationOf: () => undefined,
   mayBeMemory: () => false,
   hasElement: () => false,
   answersUndefined: () => false,
@@ -158,8 +164,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
       element: elements[0],
       ...(lengths.size === 1 && length !== undefined && { length }),
       allocator: group.allocations[0]!.expression,
-      isUsedOtherwise: () =>
-        !group.allocations.every(allocatesNumbers) || !typedArrays.valuesOf(group).every(isProvenValue),
+      isUsedOtherwise: () => !group.allocations.every(numbersFor) || !typedArrays.valuesOf(group).every(isProvenValue),
       accesses: () => typedArrays.valuesOf(group).map(({ parent }) => parent),
     };
   };
@@ -167,12 +172,14 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     if (!source || isView(source)) return undefined;
     return isTable(source) ? source.elements.length : constantInteger(source);
   };
-  /** (#9091) What the constructor gets is a length, or a literal of numbers. */
-  const allocatesNumbers = (allocation: ts.NewExpression): boolean => {
+  /** (#9091) What the constructor gets, if it is a length or a literal of numbers. */
+  const numbersFor = (allocation: ts.NewExpression): ts.Expression | undefined => {
     const source = allocationIn(allocation)?.source;
-    if (!source || isView(source)) return false;
-    if (!isTable(source)) return isNumber(source);
-    return source.elements.length <= MAX_TABLE_LENGTH && source.elements.every(isNumber) && prototypesArePristine();
+    if (!source || isView(source)) return undefined;
+    const isProven = isTable(source)
+      ? source.elements.length <= MAX_TABLE_LENGTH && source.elements.every(isNumber) && prototypesArePristine()
+      : isNumber(source);
+    return isProven ? source : undefined;
   };
   const describe = (declaration: ts.VariableDeclaration): KnownMemory | undefined => {
     const buffer = bufferIn(declaration);
@@ -232,8 +239,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   const isProvenValue = (value: ts.Expression): boolean => {
     const memory = knownMemory(value)!;
     const declaration = ts.isIdentifier(value) ? oracle.valueDeclarationOf(value) : undefined;
-    // A closure does not hold it yet.
-    if (declaration && enclosingFunction(declaration) !== enclosingFunction(value)) return false;
+    if (declaration && !isInitializedFor(value, declaration)) return false;
     return (typedArrays.isPassedOn(value) && !isInSuspension(value)) || isProvenUse(value, memory);
   };
   const isInSuspension = (node: ts.Node): boolean => {
@@ -306,7 +312,9 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     const memory = knownMemory(array);
     return memory && !isUsedOtherwise(memory) ? memory : undefined;
   };
-  const hasElement = ({ expression, argumentExpression }: ts.ElementAccessExpression): boolean => {
+  const hasElement = (element: ts.ElementAccessExpression): boolean => {
+    const { expression, argumentExpression } = element;
+    if (typedArrays.groupOf(expression) && countedLoopProvesElementRead(element)) return true;
     const length = knownMemory(expression)?.length;
     const range = length === undefined ? undefined : staticIntegerRange({ oracle }, argumentExpression);
     return range !== undefined && range.min >= 0 && range.max < length!;
@@ -317,6 +325,11 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   );
   return {
     memoryOf,
+    allocationOf: (allocation) => {
+      const memory = memoryOf(allocation);
+      const source = memory && numbersFor(allocation);
+      return source && { memory, source };
+    },
     mayBeMemory: (array) => knownMemory(array) !== undefined,
     hasElement,
     answersUndefined,
@@ -343,6 +356,14 @@ function comparedReads({ left, right }: ts.BinaryExpression): readonly (ts.Eleme
     const read = skipOuterExpressions(side);
     return ts.isElementAccessExpression(read) ? read : undefined;
   });
+}
+
+/** (#9091) The declaration ran before `use` does, in the same call: a closure or an earlier use may come first. */
+function isInitializedFor(use: ts.Expression, declaration: ts.Declaration): boolean {
+  if (enclosingFunction(declaration) !== enclosingFunction(use)) return false;
+  if (ts.isParameter(declaration)) return true;
+  const block = ts.findAncestor(declaration, ts.isVariableStatement)?.parent;
+  return use.pos >= declaration.end && !(block && ts.isCaseOrDefaultClause(block));
 }
 
 /** `array.fill(value);` */

@@ -14,12 +14,12 @@ import type { SourceNumberVectors } from "../dynamic/source-number-vectors.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { emitF64IsIntegral } from "../numeric/numeric-slot-coercion.js";
 import { accessMemory, type NumberMemoryHost } from "./number-memory-access.js";
-import { I32, i32, placeLoop } from "./place-loops.js";
+import { I32, i32, placeLoop, when } from "./place-loops.js";
 import { asVal, irDynamic, type IrType, irVal, type IrValueId } from "../nodes.js";
 
 /** The resolver's number buffers, on the lane that has them. */
 export interface NumberBufferResolver {
-  readonly numberVectors?: Pick<SourceNumberVectors, "buffers" | "equatesMissing">;
+  readonly numberVectors?: Pick<SourceNumberVectors, "buffers" | "equatesMissing" | "isDynamic">;
 }
 
 /** A read of an integer out of a buffer, whose ToInt32 needs no conversion: a missing element is 0. */
@@ -176,9 +176,13 @@ export function lowerStoredValue(
 
 /** What an element of `memory` takes for `value`, a number or the dynamic value. */
 export function asStored(value: IrValueId, memory: NumberMemory, builder: IrFunctionBuilder): IrValueId {
-  const number = builder.typeOf(value).kind === "dynamic" ? builder.emitDynToNumber(value) : value;
+  const number = toNumber(value, builder);
   return holdsIntegers(memory) ? toInt32(number, builder) : toF64(number, builder);
 }
+
+/** An i32 or an f64. */
+export const toNumber = (value: IrValueId, builder: IrFunctionBuilder): IrValueId =>
+  builder.typeOf(value).kind === "dynamic" ? builder.emitDynToNumber(value) : value;
 
 const isI32 = (value: IrValueId, builder: IrFunctionBuilder): boolean => asVal(builder.typeOf(value))?.kind === "i32";
 const toInt32 = (number: IrValueId, builder: IrFunctionBuilder): IrValueId =>
@@ -201,17 +205,10 @@ function missingOf(property: IrNumberBuffer | undefined, key: IrValueId, builder
       ),
     store: (value: IrValueId): void => {
       const number = asStored(value, property, builder);
-      emitWhen(builder, isMissing(builder, key), () => builder.emitBufferSet(property, place(), number));
+      when(builder, isMissing(builder, key), () => builder.emitBufferSet(property, place(), number));
     },
   };
 }
-
-const emitWhen = (builder: IrFunctionBuilder, cond: IrValueId, then: () => void, otherwise?: () => void): void =>
-  builder.emitIfStmt({
-    cond,
-    then: builder.collectBodyInstrs(then),
-    else: otherwise ? builder.collectBodyInstrs(otherwise) : [],
-  });
 
 /** The element an access names, its index evaluated once. */
 function elementOf(
@@ -264,7 +261,7 @@ function elementOf(
       const number = asStored(value, memory, builder);
       const store = (): void => elements.set(index, number);
       if (inRange === undefined) store();
-      else emitWhen(builder, inRange, store, missing.store && (() => missing.store(value)));
+      else when(builder, inRange, store, missing.store && (() => missing.store(value)));
     },
   };
 }

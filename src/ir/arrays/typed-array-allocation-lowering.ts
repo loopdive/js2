@@ -5,12 +5,18 @@ import type { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { BUFFER_LAYOUTS } from "../core/number-buffers.js";
-import { allocationIn, isTable } from "../dynamic/number-memory-allocations.js";
+import { isTable } from "../dynamic/number-memory-allocations.js";
 import type { NumberMemory } from "../dynamic/source-number-buffers.js";
 import { irVal, type IrValueId } from "../nodes.js";
 import { emitThrowRangeErrorIf } from "../realm/throw-type-error.js";
 import { irTypedArrayNewSymbol } from "../vector-runtime.js";
-import { asStored, lowerStoredValue, type NumberBufferLoweringHost, toF64 } from "./number-buffer-lowering.js";
+import {
+  asStored,
+  lowerStoredValue,
+  type NumberBufferLoweringHost,
+  toF64,
+  toNumber,
+} from "./number-buffer-lowering.js";
 import { typedArrayAccess, typedArrayType } from "./number-memory-access.js";
 import { I32, i32 } from "./place-loops.js";
 
@@ -21,11 +27,10 @@ export function lowerTypedArrayAllocation(
   allocation: ts.NewExpression,
   host: NumberBufferLoweringHost,
 ): IrValueId | undefined {
-  const memory = host.resolver?.numberVectors?.buffers.memoryOf(allocation);
-  if (!memory || memory.buffer) return undefined;
+  const found = host.resolver?.numberVectors?.buffers.allocationOf(allocation);
+  if (!found) return undefined;
   const { builder } = host;
-  // The proof of the value admits these two sources (`allocatesNumbers`).
-  const source = allocationIn(allocation)!.source as ts.Expression;
+  const { memory, source } = found;
   if (!isTable(source)) return allocate(memory, lowerLength(source, memory, host), builder);
   const values = source.elements.map((value) => asStored(lowerStoredValue(value, memory, host), memory, builder));
   const array = allocate(memory, i32(builder, values.length), builder);
@@ -46,7 +51,7 @@ function lowerLength(source: ts.Expression, memory: NumberMemory, host: NumberBu
   const { builder } = host;
   const longest = Math.floor(MAX_BYTE_LENGTH / BUFFER_LAYOUTS[memory.element].bytes);
   if (memory.length !== undefined && memory.length >= 0 && memory.length <= longest) return i32(builder, memory.length);
-  const length = builder.emitUnary("f64.trunc", toF64(host.lowerValue(source), builder), F64);
+  const length = builder.emitUnary("f64.trunc", toF64(toNumber(host.lowerValue(source), builder), builder), F64);
   const bound = (value: number): IrValueId => builder.emitConst({ kind: "f64", value }, F64);
   const isInvalid = builder.emitBinary(
     "i32.or",

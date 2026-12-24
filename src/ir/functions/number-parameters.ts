@@ -41,7 +41,7 @@ import { prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { type CallsInSight, type NamedFunction, passedArguments } from "./calls-in-sight.js";
 import { returnedExpressions } from "./function-body-shape.js";
 import { SUMS, missingShown } from "./missing-element-uses.js";
-import type { TypedArrayFlow } from "./typed-array-flow.js";
+import { isReadAsMemory, type TypedArrayFlow } from "./typed-array-flow.js";
 
 /**
  * An element or a conversion method is read off `name`. The realm answers it, and a program holds what that takes only
@@ -144,8 +144,8 @@ export function numberParameters(
     const { name } = declaration;
     const holdsNumber = (use: ts.Identifier): boolean => {
       const member = use.parent;
-      if (ts.isPropertyAccessExpression(member)) return ["length", "fill"].includes(member.name.text);
-      if (!ts.isElementAccessExpression(member) || member.expression !== use) return use === name;
+      if (!isReadAsMemory(use)) return use === name;
+      if (!ts.isElementAccessExpression(member)) return true;
       const stored = storedValue(member);
       return stored ? isNumberOrMissing(stored) : !isStoreTarget(member);
     };

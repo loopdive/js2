@@ -65,8 +65,11 @@ export interface SourceNumberVectors {
   readonly isVector: (expression: ts.Expression) => boolean;
   /** The array is one, or (#8886) a number buffer. */
   readonly holdsNumbers: (array: ts.Expression) => boolean;
-  /** `expression` is an array of numbers, or (#9091) a typed array, that is a value, or reads a number or a boolean. */
-  readonly isUnboxed: (expression: ts.Expression) => boolean;
+  /**
+   * Whether `expression` is a dynamic value, where it is known here: an array of numbers, (#9091) a typed array that is
+   * a value, and the numbers and booleans read from either are none; an element that may answer `undefined` is one.
+   */
+  readonly isDynamic: (expression: ts.Expression) => boolean | undefined;
   /** (#8886) The arrays that are memory of numbers. */
   readonly buffers: SourceNumberBuffers;
   /** (#8993) Both operands are numbers that are NaN only where an element is missing, and may be: then they are equal. */
@@ -106,7 +109,7 @@ type VectorFunction = Parameters<typeof inferArrayElementTypes>[0];
 const NO_NUMBER_VECTORS: SourceNumberVectors = {
   isVector: () => false,
   holdsNumbers: () => false,
-  isUnboxed: () => false,
+  isDynamic: () => undefined,
   buffers: NO_NUMBER_BUFFERS,
   equatesMissing: () => false,
   readsNumber: () => false,
@@ -326,8 +329,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   return {
     isVector,
     holdsNumbers,
-    isUnboxed: (expression) =>
-      isVector(expression) || readsNumber(expression) || readsBoolean(expression) || isTypedArray(expression),
+    isDynamic: (expression) => {
+      if (isVector(expression) || readsNumber(expression) || readsBoolean(expression) || isTypedArray(expression))
+        return false;
+      return ts.isElementAccessExpression(expression) && buffers.memoryOf(expression.expression) ? true : undefined;
+    },
     buffers,
     equatesMissing: (operation) =>
       isEqualityOperator(operation.operatorToken.kind) &&

@@ -100,6 +100,18 @@ const VALUES: Record<string, Program> = {
     `function add(a) { return (a[0] + a[1] + a[2]) | 0; } function whole(a) { return a[0] + a[1]; }`,
     `const a = new Uint32Array([4294967295, 4294967295, 9]); return add(a) + whole(a);`,
   ],
+  "a length out of other lengths": [
+    `function joined(a, b) { const r = new Uint8Array(a.length + b.length); for (let i = 0; i < a.length; i++) r[i] = a[i]; for (let i = 0; i < b.length; i++) r[a.length + i] = b[i]; return r; } ${SUM}`,
+    `const r = joined(new Uint8Array([1, 2]), new Uint8Array([3])); return sum(r) * 10 + r.length;`,
+  ],
+  "a length counted in a variable": [
+    `function longer(a) { let n = a.length; n += 1; const r = new Int16Array(n); return r.length; }`,
+    `return longer(new Uint8Array(6));`,
+  ],
+  "the least element": [
+    `function min(a) { let m = Infinity; for (let i = 0; i < a.length; i++) if (a[i] < m) m = a[i]; return m; }`,
+    `return min(new Float64Array([3, -4, 5]));`,
+  ],
 };
 
 /** The realm makes the error. */
@@ -115,6 +127,22 @@ const THROWS: Record<string, Program> = {
 };
 
 const REALM: Record<string, Program> = {
+  "an element compared with undefined": [
+    `function count(a) { let i = 0; while (a[i] !== undefined) i++; return i; }`,
+    `return count(new Uint8Array(4));`,
+  ],
+  "an element or something else": [
+    `function sum(a, n) { let s = 0; for (let i = 0; i < n; i++) s += a[i] || 3; for (let i = 0; i < n; i++) s += a[i] ?? 5; return s; }`,
+    `return sum(new Uint8Array([1, 0]), 3);`,
+  ],
+  "a use before the declaration": [
+    `function size(a) { return a.length; }`,
+    `try { size(a); const a = new Uint8Array(2); return a[0]; } catch (e) { return e instanceof ReferenceError ? 5 : 6; }`,
+  ],
+  "a use in another case": [
+    ``,
+    `let s = 0; for (const k of [1, 2]) switch (k) { case 1: const a = new Uint8Array(2); s += a.length; break; case 2: try { a[0] = 1; } catch (e) { s += 10; } } return s;`,
+  ],
   "a loop over its elements": [
     `function sum(a) { let s = 0; for (const v of a) s += v; return s; }`,
     `const a = new Int32Array([1, 2]); return sum(a);`,
