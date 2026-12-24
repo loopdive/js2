@@ -36,12 +36,12 @@ value of a built-in the realm cannot call", the fourth an unmodelled built-in, t
 
 ## Implementation Plan
 
-- `source-plain-objects.ts`: `reserveGlobalNames` holds every one of `VALUE_CONSTRUCTORS` it reads, which replaces its
-  case for the wrappers; the String iterator's family is reserved before `methods.reserve`.
+- `source-plain-objects.ts`: `constructorsReadByName` answers which constructors to hold as callable: those a computed
+  read may answer and the source spells. It replaces the case `reserveGlobalNames` had for the wrappers; the String iterator's family is reserved before `methods.reserve`.
   A heritage spelled like a constructor the source reads by name counts as that one (`newTargetConstructor`, which takes
   in `takesNewTarget`).
 - `renamed-builtin-names.ts`: the methods a program that lists own keys may call unspelled become one question,
-  `listedBuiltinNames`: those spelled behind a prefix (#8805), and, where it names `Map` or `Set`, their methods without
+  `listedBuiltinNames`: those spelled behind a prefix (#8805), and, where it names `Map` or `Set` and reads a `prototype`, their methods without
   parameters. The table of the collections answers which these are.
 - `realm-unlisted-members.ts`: the four async rows already list every key, so they join `COMPLETE_ROW_IDS`.
 

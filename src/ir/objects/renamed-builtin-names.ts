@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8805) The built-in methods a Prepared program may reach under a name it builds. `primordials.js` of Node and Deno
+ * (#8805) The built-in methods a Prepared program may reach under a name it builds, or (#8983) out of a key list. `primordials.js` of Node and Deno
  * copies `Object.freeze` to `primordials.ObjectFreeze` in a loop over `Reflect.ownKeys(Object)`: no source text spells
  * `freeze`, but a use of the copy spells it behind a prefix. A copy this misses (`primordials[k]`) gives no wrong
  * answer: the realm's built-in caller aborts by name on a built-in the program does not hold.
@@ -49,14 +49,14 @@ function namesProperty(node: ts.Node): node is ts.Identifier | ts.StringLiteralL
 
 /**
  * The methods a program that lists own keys may call without spelling their names: those whose names `sourceFiles`
- * spell behind a prefix as the name of a property, and (#PEND) where it names an iterable collection, that collection's
- * without parameters. `makeSafe` of Node and Deno calls each of these to find the ones that return an iterator.
+ * spell behind a prefix as the name of a property, and (#8983) where it `readsCollectionPrototype`, the
+ * methods of Map and Set without parameters. `makeSafe` of Node and Deno calls each of these to find the ones that return an iterator.
  */
 export function listedBuiltinNames(
   sourceFiles: readonly ts.SourceFile[],
-  namesIterableCollection: boolean,
+  readsCollectionPrototype: boolean,
 ): ReadonlySet<string> {
-  const names = new Set<string>(namesIterableCollection ? PARAMETERLESS_COLLECTION_METHODS : []);
+  const names = new Set<string>(readsCollectionPrototype ? PARAMETERLESS_COLLECTION_METHODS : []);
   const visit = (node: ts.Node): void => {
     const name = namesProperty(node) && !isBuiltinName(node.text) ? prefixedMethodName(node.text) : undefined;
     if (name !== undefined) names.add(name);

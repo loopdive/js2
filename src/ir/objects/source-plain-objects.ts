@@ -683,7 +683,8 @@ export function programObjects(
   const lazyIteratorNames = new Set<string>();
   let namesArrayIterationKind = false;
   let namesIterableCollection = COLLECTION_ITERATOR_KINDS.some(readsGlobal);
-  let iterates = VALUE_CONSTRUCTORS.some((ctor) => readsGlobal(ctor.name) && iteratesArgument(ctor));
+  const globalConstructors = constructorsReadByName(sourceFiles, readsGlobal);
+  let iterates = globalConstructors.some(iteratesArgument);
   let syncGenerators = false;
   let iteratesString = false;
   let readsString = readsGlobal("String");
@@ -837,10 +838,13 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  reserveGlobalNames(readsGlobal, realmFamilies, wrappers, methodValues);
+  reserveGlobalNames(readsGlobal, realmFamilies, wrappers);
+  for (const { name } of globalConstructors) methodValues.add(name);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
   // (#8805) A method the program may have copied under a name of its own is read as a value.
-  const copiedNames = listsOwnKeys ? listedBuiltinNames(sourceFiles, namesIterableCollection) : [];
+  const copiedNames = listsOwnKeys
+    ? listedBuiltinNames(sourceFiles, namesIterableCollection && memberNames.has("prototype"))
+    : [];
   for (const name of copiedNames) {
     methodNames.note(name);
     memberNames.add(name);
@@ -858,20 +862,15 @@ export function programObjects(
     held: namesIterableCollection,
     iterated: iterates || memberNames.has("from") || memberNames.has("fromAsync"),
   });
-  // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though
-  // the source has no literal or constructor of that family. Its reviver is a function value, called with three
-  // arguments through the built-in caller's dispatcher, which `parse` held as a value brings (`reviverCall`).
-  if (parsesJson) {
-    realmFamilies.add("array").add("object");
-    methodValues.add("parse");
-    present = true;
-  }
+  if (parsesJson) reserveParsedJson(realmFamilies, methodValues);
+  present ||= parsesJson;
   // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
   functions ||= parsesJson || realmFamilies.has("disposableStack");
   // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
     methodValues.add("Object");
+  // (#8983) Reserved first, for its `next` read as a value.
   if (iteratesString) realmFamilies.add("stringIterator");
   methods.reserve(methodValues, realmFamilies, computedRead || withEnvironment);
   if (readsString) methodNames.stringStatics.forEach((name) => methodValues.add(name));
@@ -895,13 +894,13 @@ export function programObjects(
   // no search value is a RegExp.
   if (replacesWithFunction && realmFamilies.has("regexp")) argumentLists = true;
   reserveArrayWrappers(realmFamilies, wrappers, memberNames, methodValues);
-  // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
-  // read its @@iterator), needs String.prototype held, but makes no String object.
   const holdsIterator = iteratorKey || namesArrayIterationKind || syncGenerators;
   const readsConstructor = memberNames.has("constructor") || computedRead || readsDescriptors;
   const iterators = iteratorReach(realmFamilies, methodValues, holdsIterator, readsConstructor);
   const mayHoldStringObjects = wrappers.has("String");
   holdLazyIterators(realmFamilies, lazyIteratorNames, iterators, mayHoldStringObjects);
+  // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
+  // read its @@iterator), needs String.prototype held, but makes no String object.
   if (callsStringMethods || iteratesString) holdWrapper(wrappers, realmFamilies, "String");
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
   if (readsNumberFormat) holdWrapper(wrappers, realmFamilies, "Number");
@@ -1085,16 +1084,43 @@ function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet
   return handedOn ? names : spelled;
 }
 
+/**
+ * (#8983) The constructors a read of the global object by a computed name may answer to a call or a `new`. Each costs its
+ * algorithm, so only those whose names the source spells, as a word or a string; calling any other aborts by name.
+ */
+function constructorsReadByName(
+  sourceFiles: readonly ts.SourceFile[],
+  readsGlobal: (name: string) => boolean,
+): readonly RealmConstructor[] {
+  const read = VALUE_CONSTRUCTORS.filter(({ name }) => readsGlobal(name));
+  if (read.length === 0) return read;
+  const spelled = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) spelled.add(node.text);
+    ts.forEachChild(node, visit);
+  };
+  sourceFiles.forEach(visit);
+  return read.filter(({ name }) => spelled.has(name));
+}
+
 /** (#8551) What a program holds that may read each built-in `readsGlobal` answers for from the global object. */
 function reserveGlobalNames(
   readsGlobal: (name: string) => boolean,
   realmFamilies: Set<RealmFamily>,
   wrappers: Set<PrimitiveObjectConstructor>,
-  methodValues: Set<string>,
 ): void {
   for (const { name, family } of HELD_GLOBALS.values()) if (readsGlobal(name)) realmFamilies.add(family);
-  for (const { name } of VALUE_CONSTRUCTORS) if (readsGlobal(name)) methodValues.add(name);
   for (const wrapper of Object.values(OBJECT_OF_PRIMITIVE)) if (readsGlobal(wrapper)) wrappers.add(wrapper);
+}
+
+/**
+ * (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though the
+ * source has no literal or constructor of that family. Its reviver is a function value, called with three arguments
+ * through the built-in caller's dispatcher, which `parse` held as a value brings (`reviverCall`).
+ */
+function reserveParsedJson(realmFamilies: Set<RealmFamily>, methodValues: Set<string>): void {
+  realmFamilies.add("array").add("object");
+  methodValues.add("parse");
 }
 
 /** Whether one of `names` makes a RegExp of its argument: a String method, not `exec`. */
