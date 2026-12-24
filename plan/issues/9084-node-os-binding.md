@@ -38,4 +38,5 @@ related: [8802, 9079]
 
 - `os.type()`, `platform()`, `arch()`, `machine()`, `endianness()`, `EOL`, `tmpdir()`, `devNull` and `constants` are Node's on
   Linux x64; `os.hostname()` throws with the name of what is missing.
+- `tests/issue-8802-node-lib-modules.test.ts` checks the answers and the names of what is missing.
 - Quality: two files of constants beside their siblings; no file of Node is replaced.
