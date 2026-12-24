@@ -66,6 +66,8 @@ export interface DeferredModule {
 /** The `import()` calls of one source. */
 export interface SourceImports {
   readonly modules: readonly ImportedModule[];
+  /** The specifiers of modules the program holds and does not prepare for an `import()`: to name one is an abort. */
+  readonly unloadable: readonly string[];
   readonly takeOptions: boolean;
 }
 
@@ -98,9 +100,9 @@ const REQUEST = [
   ["type", STRING],
 ] as const;
 
-function liftImportCall(host: LiftedFunctionHost, { modules, takeOptions }: SourceImports): IrFuncRef {
+function liftImportCall(host: LiftedFunctionHost, { modules, unloadable, takeOptions }: SourceImports): IrFuncRef {
   const load = liftFunction(host, "__load_module", REQUEST, [DYNAMIC], (builder, [specifier, type]) => [
-    loadModule(builder, specifier!, type!, modules),
+    loadModule(builder, specifier!, type!, modules, unloadable),
   ]);
   const steps = liftFunction(host, "__import_module", PARAMETERS, [DYNAMIC], (builder, [specifier, options]) => {
     builder.setFuncKind("generator");
@@ -121,6 +123,7 @@ function loadModule(
   specifier: IrValueId,
   requestedType: IrValueId,
   modules: readonly ImportedModule[],
+  unloadable: readonly string[],
 ): IrValueId {
   for (const { specifiers, type = "", evaluates, namespace } of modules)
     for (const text of specifiers) {
@@ -136,6 +139,10 @@ function loadModule(
       });
       builder.emitIfStmt({ cond, then, else: [] });
     }
+  for (const text of unloadable) {
+    const then = builder.collectBodyInstrs(() => void builder.emitIntrinsic("js.value.unsupported", []));
+    builder.emitIfStmt({ cond: isText(builder, specifier, text), then, else: [] });
+  }
   emitThrowTypeErrorAlways(builder, "Cannot find module", REALM_TYPE_ERROR);
   return builder.emitDynUndefined();
 }

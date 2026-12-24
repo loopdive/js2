@@ -537,14 +537,14 @@ function importCallPlan({ identity, imports, globalByDeclaration }: SourceUnitLo
   const namespaceOf = (module: ts.SourceFile) => globalByDeclaration.get(module)!.binding;
   return {
     importsOf: (source) => {
-      const { targets, takeOptions } = imports.sitesOf.get(sourceAt(source))!;
+      const { targets, ...sites } = imports.sitesOf.get(sourceAt(source))!;
       const modules = targets.map(({ module, specifiers }) => ({
         specifiers,
         type: moduleTypeOf(module.fileName),
         namespace: namespaceOf(module),
         evaluates: imports.evaluationOrder(module).map((evaluated) => sourceIndex(identity, evaluated)),
       }));
-      return { modules, takeOptions };
+      return { ...sites, modules };
     },
     deferredModule: (source) => {
       const module = sourceAt(source);

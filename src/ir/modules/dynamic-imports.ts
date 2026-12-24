@@ -28,6 +28,8 @@ export interface ImportTarget {
 /** The `import()` calls of one source. */
 export interface ImportSites {
   readonly targets: readonly ImportTarget[];
+  /** (#9089) How a computed specifier spells the modules it may name and cannot load: those of other packages. */
+  readonly unloadable: readonly string[];
   /** Some call has a second argument. */
   readonly takeOptions: boolean;
 }
@@ -77,7 +79,7 @@ export function programDynamicImports({
   for (const [source, held] of calls)
     if (held.length > 0)
       sitesOf.set(source, {
-        targets: targets(source, held, modules, moduleOf),
+        ...importSites(source, held, modules, moduleOf),
         takeOptions: held.some(({ arguments: { length } }) => length > 1),
       });
 
@@ -121,18 +123,22 @@ function importCalls(source: ts.SourceFile): readonly ImportCall[] {
 }
 
 /**
- * The modules `held`, the import calls of `source`, name; every module where a specifier is computed, and its file under
- * every type where the attributes are.
+ * The modules `held`, the import calls of `source`, name; its package's modules where a specifier is computed, and a
+ * file under every type where the attributes are.
+ *
+ * (#9089) A computed specifier in a package spells its own files, a file the user names or a URL. To load any module of
+ * the program for it would prepare the exports of every other package, and refuse the program where one has no value.
  */
-function targets(
+function importSites(
   source: ts.SourceFile,
   held: readonly ImportCall[],
   modules: readonly ts.SourceFile[],
   moduleOf: ModuleOf,
-): readonly ImportTarget[] {
+): Pick<ImportSites, "targets" | "unloadable"> {
   const specifiers = new Map<ts.SourceFile, Set<string>>();
   const add = (module: ts.SourceFile, specifier: string) =>
     void specifiers.set(module, (specifiers.get(module) ?? new Set()).add(specifier));
+  const unloadable: string[] = [];
   let computed = false;
   for (const {
     arguments: [specifier],
@@ -147,9 +153,17 @@ function targets(
     }
   }
   if (computed)
-    for (const module of modules) add(module, relativeSpecifier(source.fileName, moduleFile(module.fileName)));
-  return [...specifiers].map(([module, names]) => ({ module, specifiers: [...names] }));
+    for (const module of modules) {
+      const spelled = relativeSpecifier(source.fileName, moduleFile(module.fileName));
+      if (specifiers.has(module) || packageDirectory(module.fileName) === packageDirectory(source.fileName))
+        add(module, spelled);
+      else unloadable.push(spelled);
+    }
+  return { targets: [...specifiers].map(([module, names]) => ({ module, specifiers: [...names] })), unloadable };
 }
+
+/** The directory of the installed package that holds `file`; empty for the program's own files. */
+const packageDirectory = (file: string): string => /^.*\bnode_modules\/(?:@[^/]+\/)?[^/]+\//.exec(file)?.[0] ?? "";
 
 /** How a specifier in the file `from` spells the file `to`: `./name` or `../name`. */
 function relativeSpecifier(from: string, to: string): string {
