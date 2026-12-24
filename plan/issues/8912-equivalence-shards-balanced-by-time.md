@@ -35,6 +35,8 @@ in shard 4 and 203 s in shard 7, but 60 s in shard 8 (medians of the same runs).
   `scripts/equivalence-times.json`, written by a full run with `--record-times`. A file without a time counts as short,
   so a new file needs no entry, and an outdated entry only costs balance.
 - The two long files are split by their `describe` blocks, without a change to a test.
+- `ci.yml`: the merge job checks out all of `scripts/`. It listed two files, so the new module was missing there and
+  the first merge group failed (run 51539646857, after all eight shards had passed).
 
 Every check stays: the merged gate still fails when a file on disk is missing from the reports, and the passing floor and
 the file count are the same.

@@ -195,6 +195,12 @@ describe("#6785 equivalence gate — sharded CI layout", () => {
 });
 
 describe("#7565 forked shards — partition and per-file times", () => {
+  it("the merge job checks out the modules and data the gate loads", () => {
+    const yml = readFileSync(join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8");
+    const job = yml.slice(yml.indexOf("\n  equivalence-gate:\n"));
+    expect(job).toMatch(/sparse-checkout: \|\n\s+\/scripts\/\n\s+\/tests\/equivalence\/\n/);
+  });
+
   /** The shard count ci.yml's `equivalence-shard` matrix passes as `SHARD=i/N`. */
   function ciShardCount(): number {
     const yml = readFileSync(join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8");
