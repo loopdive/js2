@@ -202,6 +202,8 @@ type InstrBase =
   | { op: "array.new"; typeIdx: TypeHandle }
   | { op: "array.new_fixed"; typeIdx: TypeHandle; length: number }
   | { op: "array.new_default"; typeIdx: TypeHandle }
+  /** Elements from a passive data segment. Stack: [src_offset:i32, len:i32] -> [array] */
+  | { op: "array.new_data"; typeIdx: TypeHandle; dataIdx: number }
   | { op: "array.get"; typeIdx: TypeHandle }
   | { op: "array.get_s"; typeIdx: TypeHandle }
   | { op: "array.get_u"; typeIdx: TypeHandle }
