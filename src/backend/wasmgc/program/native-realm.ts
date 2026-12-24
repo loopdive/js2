@@ -849,7 +849,6 @@ function reserveKernelResources(
   owner: Owner,
   exception: TagReservation | TagImportReservation,
   accessorCalls: NativeBuiltinFunctionDependencies["accessorCalls"],
-  reviverCall: FunctionReservation | undefined,
 ) {
   const number = pack.strings.number,
     valuePlan = owner.input.valueRequirements,
@@ -916,7 +915,6 @@ function reserveKernelResources(
     kernel,
     flatten: number.flatten,
     scanner: number.scanner,
-    ...(features.includes("js.object.json-parse") && reviverCall ? { reviverCall } : {}),
     errors: pack.substrate.errors,
     bigints: values.bigints,
     ...(wrappers ? { wrappers } : {}),
@@ -969,14 +967,7 @@ export function reserveNativeRealmKernel(
   owner.phase = "reserving-kernel";
   try {
     const accessorCalls = invocation && nativeInvocationAccessorCalls(tx, invocation);
-    owner.kernel = reserveKernelResources(
-      tx,
-      pack,
-      owner,
-      exception,
-      accessorCalls,
-      invocation?.methods.find((row) => row.arity === 3)?.function,
-    );
+    owner.kernel = reserveKernelResources(tx, pack, owner, exception, accessorCalls);
     owner.phase = "reserved";
     return owner.kernel.kernel;
   } catch (error) {

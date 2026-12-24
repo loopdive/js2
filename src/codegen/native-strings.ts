@@ -1980,10 +1980,7 @@ export function emitStandaloneStdoutAppendValue(
     return;
   }
   if (valType === null) return; // void arg — nothing was pushed
-  if (valType.kind === "externref") {
-    // externref is a separate hierarchy from anyref — convert first.
-    fctx.body.push({ op: "any.convert_extern" });
-  } else if (valType.kind !== "ref" && valType.kind !== "ref_null") {
+  if (valType.kind !== "externref" && valType.kind !== "ref" && valType.kind !== "ref_null") {
     // (#7157) A number/boolean argument the legacy path compiled to a scalar
     // (multi-argument calls, or any function the IR does not claim) used to be
     // dropped here, printing an empty line.
@@ -1991,20 +1988,22 @@ export function emitStandaloneStdoutAppendValue(
       fctx.body.push({ op: "drop" });
       return;
     }
-    const appendIdx = ctx.funcMap.get("__stdout_append");
-    if (appendIdx !== undefined) fctx.body.push({ op: "call", funcIdx: appendIdx });
-    return;
+  } else {
+    emitAnyToNativeString(ctx, fctx, valType);
   }
-  // Native `$AnyString` (literal/concat/template) or struct ref — both `anyref`
-  // subtypes, rendered directly (strings pass through; objects → "[object Object]").
-  const anyToStrIdx = ensureAnyToStringHelper(ctx);
-  flushLateImportShifts(ctx, fctx);
-  const toStrIdx = ctx.funcMap.get("__any_to_string") ?? anyToStrIdx;
-  fctx.body.push({ op: "call", funcIdx: toStrIdx });
-  // Re-read `__stdout_append` by name — `ensureAnyToStringHelper` above may have
+  // Re-read `__stdout_append` by name — the conversion above may have
   // inserted a late import that shifted every function index (#2642).
   const appendIdx = ctx.funcMap.get("__stdout_append");
   if (appendIdx !== undefined) fctx.body.push({ op: "call", funcIdx: appendIdx });
+}
+
+/** Turns the reference on the stack into its native string: a string passes through, an object is "[object Object]". */
+export function emitAnyToNativeString(ctx: CodegenContext, fctx: FunctionContext, valType: ValType): void {
+  // externref is a separate hierarchy from anyref.
+  if (valType.kind === "externref") fctx.body.push({ op: "any.convert_extern" });
+  const anyToStrIdx = ensureAnyToStringHelper(ctx);
+  flushLateImportShifts(ctx, fctx);
+  fctx.body.push({ op: "call", funcIdx: ctx.funcMap.get("__any_to_string") ?? anyToStrIdx });
 }
 
 /**

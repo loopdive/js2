@@ -11,6 +11,9 @@ import {
 } from "../src/codegen/helpers/ir-native-console.js";
 import { IR_CONSOLE_FORMAT_VALUE_FN, IR_CONSOLE_SINK_APPEND_FN } from "../src/shared/contracts/console-output.js";
 
+/** A program with a `Map` of its own prints without the console library (#7172), by the calls that are tested here. */
+const OWN_MAP = "const Map = 0; ";
+
 async function execute(
   source: string,
   target: "standalone" | "wasi",
@@ -136,7 +139,7 @@ for (const target of ["standalone", "wasi"] as const) {
       ["symbol", 'Symbol("token")', "Symbol(token)"],
     ] as const) {
       it(`renders ${name} from a real dynamic carrier in an IR body`, async () => {
-        const source = `export function make(): any { return ${value}; }
+        const source = `${OWN_MAP}export function make(): any { return ${value}; }
           export function out(value: any): void { console.log(value); }`;
         const { result, stdout, stderr } = await execute(source, target, true);
         expect(stdout).toBe(expected + "\n");
@@ -193,7 +196,7 @@ for (const target of ["standalone", "wasi"] as const) {
     });
 
     it("evaluates the dynamic source expression once", async () => {
-      const source = `var count = 0;
+      const source = `${OWN_MAP}var count = 0;
         function take(value: any): any { count = count + 1; return value; }
         export function calls(): number { return count; }
         export function make(): any { return "once"; }
@@ -242,7 +245,7 @@ for (const target of ["standalone", "wasi"] as const) {
 
     for (const method of ["log", "warn", "error", "info", "debug"] as const) {
       it(`routes console.${method} to its native output channel`, async () => {
-        const source = `export function make(): any { return "line"; }
+        const source = `${OWN_MAP}export function make(): any { return "line"; }
           export function out(value: any): void { console.${method}(value); }`;
         const { result, stdout, stderr } = await execute(source, target, true);
         const stderrMethod = target === "wasi" && (method === "warn" || method === "error");
