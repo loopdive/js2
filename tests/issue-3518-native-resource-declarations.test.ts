@@ -1,4 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import {
+  declareNativeDecimalResources,
+  nativeDecimalReservations,
+} from "../src/backend/wasmgc/resources/native-decimal-binary64.js";
 import { expect, it, vi } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
@@ -226,8 +230,7 @@ it("actual issued-plan scanner/value producers match their complete recipes", ()
   });
   const tokens = [
     scanner.toNumber,
-    scanner.powerArray,
-    scanner.powerGlobal,
+    ...nativeDecimalReservations(scanner.decimal),
     values.types.anyValue,
     values.globals.undefined,
     values.types.boxedNumber,
@@ -239,10 +242,13 @@ it("actual issued-plan scanner/value producers match their complete recipes", ()
   ];
   const declarations = [
     ...declareNativeStringNumberResources().declarations,
+    ...declareNativeDecimalResources("s").declarations,
     ...declareNativeValueResources().declarations,
   ];
   expect(tokens.map((token) => token.key)).toStrictEqual(declarations.map((row) => row.key));
-  const types = new Map(tokens.filter((token) => token.kind === "type").map((token) => [token.key, token]));
+  const types = new Map(
+    [...strings.types, ...tokens.filter((token) => token.kind === "type")].map((token) => [token.key, token]),
+  );
   declarations.forEach((row, i) => {
     const token = tokens[i]!;
     if (token.kind === "type")
@@ -367,12 +373,16 @@ it.each([false, true])(
   },
 );
 
-it("retains scanner function/type/global order and values explicit intern cache hits", () => {
+it("retains the scanner and decimal order and values explicit intern cache hits", () => {
   const { tx, module } = fixture();
+  const strings = reserveNativeStringLiteralTypes(tx, "s", false);
   const scanner = declareNativeStringNumberResources();
-  expect(scanner.declarations.map((row) => row.space)).toStrictEqual(["function", "type", "global"]);
+  const decimal = declareNativeDecimalResources("s");
+  expect(decimal.declarations.slice(0, 3).map((row) => row.space)).toStrictEqual(["type", "type", "global"]);
   const records = executeNativeResourceRecipe(tx, scanner);
   expect([...records.keys()]).toStrictEqual(scanner.declarations.map((row) => row.key));
+  const decimals = executeNativeResourceRecipe(tx, decimal, new Map(strings.types.map((token) => [token.key, token])));
+  expect([...decimals.keys()]).toStrictEqual(decimal.declarations.map((row) => row.key));
   const values = declareNativeValueResources();
   expect(values.reservationSteps.map((step) => step.kind)).toStrictEqual([
     "reserve",
