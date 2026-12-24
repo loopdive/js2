@@ -127,19 +127,29 @@ export const eachStoredGlobalKey = (
   body: (name: NeutralInstr[]) => readonly NeutralInstr[],
 ): NeutralInstr[] => eachGlobalKey(d, locals, (name, state) => [...has(state, STORED), when([...body(name)])]);
 
-/** `body` for each enumerable key, in creation order; `undetermined` where a key may be no property. */
-export const eachEnumerableGlobalKey = (
-  d: TableOperands,
-  locals: TableWalkLocals,
-  undetermined: NeutralInstr[],
-  body: (name: NeutralInstr[]) => readonly NeutralInstr[],
-): NeutralInstr[] =>
-  eachGlobalKey(d, locals, (name, state) => [
-    ...has(state, UNDETERMINED),
-    when(undetermined),
-    ...has(state, ENUMERABLE),
-    when([...body(name)]),
-  ]);
+/** `body` for each key whose state passes `test`, in creation order; `undetermined` where a key may be no property. */
+const eachDeterminedGlobalKey =
+  (test: (state: NeutralInstr[]) => readonly NeutralInstr[]) =>
+  (
+    d: TableOperands,
+    locals: TableWalkLocals,
+    undetermined: NeutralInstr[],
+    body: (name: NeutralInstr[]) => readonly NeutralInstr[],
+  ): NeutralInstr[] =>
+    eachGlobalKey(d, locals, (name, state) => [
+      ...has(state, UNDETERMINED),
+      when(undetermined),
+      ...test(state),
+      when([...body(name)]),
+    ]);
+/** The enumerable keys: what the program declares. */
+export const eachEnumerableGlobalKey = eachDeterminedGlobalKey((state) => has(state, ENUMERABLE));
+/** (#9011) The keys that are present and not enumerable: the realm's globals. */
+export const eachRealmGlobalKey = eachDeterminedGlobalKey((state) => [
+  ...has(state, PRESENT | ENUMERABLE),
+  n(PRESENT),
+  { op: "i32.eq" },
+]);
 
 /** `(key) -> state`: 0 for a key the global object has only if its storage holds it. */
 export function buildGlobalKeyStateDefinition(d: StateOperands): { locals: LocalDef[]; body: NeutralInstr[] } {

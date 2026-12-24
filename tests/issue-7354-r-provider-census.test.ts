@@ -254,7 +254,7 @@ describe("#7354 R — the census refuses what joins nothing", () => {
 
   // (#7354 O1) The realm's functions are support receipts like any other: each joins the realm's own completed slot,
   // by index and key, exactly once. (The unaltered realm program presents: `issue-7354-o-objects.test.ts`.)
-  const realmProgram = "function f(k){ var o = { a: 1 }; o[k] = 2; return o.b; } if (f('b') !== 2) throw 1;";
+  const realmProgram = "function f(o, k){ return o[k]; } if (f({ a: 1 }, 'a') !== 1) throw 1;";
   const realmFunctions = (emitted: EmittedPreparedIrProgram) => emittedNativeRealmSlots(emitted)!.functions;
   it.each([
     [
@@ -334,11 +334,11 @@ describe("#7354 R — the census refuses what joins nothing", () => {
     ],
     [
       "a native global's declared type",
-      named("__pow10_f64", (row) => (row.space === "global" ? { ...row, valueType: f64 } : row)),
+      named("__decimal_powers", (row) => (row.space === "global" ? { ...row, valueType: f64 } : row)),
     ],
     [
       "a native global's declared mutability",
-      named("__pow10_f64", (row) => (row.space === "global" ? { ...row, mutable: !row.mutable } : row)),
+      named("__decimal_powers", (row) => (row.space === "global" ? { ...row, mutable: !row.mutable } : row)),
     ],
     [
       "the runtime-bound function's declared name",

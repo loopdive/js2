@@ -3,7 +3,7 @@ import type { LazyIteratorKind, LazyIteratorMethod } from "../../runtime/contrac
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
-import { DISPOSABLE_STACK_METHODS, DISPOSABLE_STACK_PROTOTYPE } from "../../shared/contracts/disposable-stacks.js";
+import { DISPOSABLE_STACKS, DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
@@ -16,7 +16,8 @@ import { iteratorConcat } from "./dynamic-iterator-concat.js";
 import { HELPER_METHODS } from "./dynamic-lazy-iterators.js";
 import { WRAPPER_METHODS, iteratorFrom } from "./dynamic-iterator-from.js";
 import { iteratorHelper, type Helper } from "./dynamic-iterator-helper-calls.js";
-import { helperKinds, reachesLazyIterator } from "./dynamic-iterator-helper-object.js";
+import { helperKinds, reachesIteratorMethod } from "./dynamic-iterator-helper-object.js";
+import { ARRAY_NAMED_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
 import { LAZY_HELPERS } from "./dynamic-lazy-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
@@ -254,7 +255,7 @@ const iteratorHelperRung = (name: string, helper: Helper, named: Pick<BuiltinRun
  * often an Array's, whose sites would each hold one.
  */
 function lazyIteratorRungs(objects: ProgramObjects): BuiltinRung[] {
-  const [kinds, wraps] = [helperKinds(objects), reachesLazyIterator(objects, "from")];
+  const [kinds, wraps] = [helperKinds(objects), reachesIteratorMethod(objects, "from")];
   const methodsOf = (kind: LazyIteratorKind, algorithms: Readonly<Record<LazyIteratorMethod, Algorithm>>) =>
     LAZY_ITERATOR_METHODS.map((name) => identityRung(lazyIteratorMethodId(kind, name), algorithms[name], {}));
   return [
@@ -640,7 +641,14 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "lazyIterator") ? lazyIteratorRungs(objects) : []),
     // (#8358) %IteratorPrototype%'s helpers.
     ...(reachesIteratorPrototype(program)
-      ? Object.entries(EAGER_HELPERS).map(([name, helper]) => iteratorHelperRung(name, helper, { name }))
+      ? Object.entries(EAGER_HELPERS).flatMap(([name, helper]) =>
+          // (#9039) Without a name, like the lazy ones: an Array's sites would each hold the body.
+          !ARRAY_NAMED_HELPERS.has(name)
+            ? [iteratorHelperRung(name, helper, { name })]
+            : reachesIteratorMethod(objects, name)
+              ? [iteratorHelperRung(name, helper, {})]
+              : [],
+        )
       : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
@@ -664,16 +672,16 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "promise")
       ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))
       : []),
-    // (#8565) A stack's disposal calls `dispose` of a resource that is another stack.
-    ...(holdsFamily(program, "disposableStack")
-      ? DISPOSABLE_STACK_METHODS.map((name) =>
-          identityRung(
-            realmMethodId(DISPOSABLE_STACK_PROTOTYPE, name),
-            (b, call, r) => disposableStackMethod(b, name, call, r),
-            { name, realmCalls: name === "dispose" },
-          ),
-        )
-      : []),
+    // (#8565) A stack's disposal calls the disposer of a resource that is another stack.
+    ...DISPOSABLE_STACK_FAMILIES.filter((family) => holdsFamily(program, family)).flatMap((family) => {
+      const { prototype, methods, disposer } = DISPOSABLE_STACKS[family];
+      return methods.map((name) =>
+        identityRung(realmMethodId(prototype, name), (b, call, r) => disposableStackMethod(b, family, name, call, r), {
+          name,
+          realmCalls: name === disposer,
+        }),
+      );
+    }),
     // (#8333) Await's closures, which the start of an async function creates.
     ...(holdsFamily(program, "asyncFunction")
       ? AWAIT_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {}))
