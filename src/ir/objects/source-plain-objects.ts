@@ -51,6 +51,7 @@ import {
   type ProgramObjects,
   type RegExpMatchPart,
 } from "../program/dynamic-value-kinds.js";
+import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
 import { parseRegExpLiteralText } from "../../shared/regexp-static.js";
 import {
   nativeObjectStaticCall,
@@ -886,8 +887,8 @@ export function programObjects(
   if (iteratesString) realmFamilies.add("stringIterator");
   const holdsIterators = iteratorKey || namesArrayIterationKind || holdsNamedIterators(syncGenerators, methodValues);
   const mayHoldStringObjects = wrappers.has("String");
-  const readsConstructor = memberNames.has("constructor") || computedRead || readsDescriptors;
-  if (holdsIterators && readsConstructor) holdLazyIterators(realmFamilies, lazyIteratorNames, mayHoldStringObjects);
+  const reachesIterator = holdsIterators && (memberNames.has("constructor") || computedRead || readsDescriptors);
+  if (holdsIterators) holdLazyIterators(realmFamilies, lazyIteratorNames, reachesIterator, mayHoldStringObjects);
   if (callsStringMethods || iteratesString) holdWrapper(wrappers, realmFamilies, "String");
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
   if (readsNumberFormat) holdWrapper(wrappers, realmFamilies, "Number");
@@ -900,7 +901,7 @@ export function programObjects(
   return {
     ...whereTrue({ argumentsObjects, argumentLists, listsOwnKeys, iteratorKey, holdsIterators, delegatesYield }),
     ...whereTrue({ resizableBuffers, derivedClasses, readsDescriptors, globalNames: globalNames === "all" }),
-    ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp() }),
+    ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp(), reachesIterator }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
     ...(newTargetConstructors.size > 0 ? { newTargetConstructors } : {}),
@@ -961,13 +962,22 @@ function reserveImplicitFamilies(
 }
 
 /**
- * (#8361) Iterator.concat makes an iterator over objects, which an array answers with an array iterator and a String
- * object with a string iterator. The one way to it is %IteratorPrototype%'s `constructor`.
+ * (#8361, #8371) A lazy iterator helper or a static of %Iterator% makes an iterator over one the source holds. The
+ * statics and `flatMap` iterate objects, which an array answers with an array iterator and a String object with a string
+ * iterator; Iterator.from takes a string too. `names` keeps the statics only where the source reaches %Iterator%.
  */
-function holdLazyIterators(realmFamilies: Set<RealmFamily>, names: ReadonlySet<string>, stringObjects: boolean): void {
+function holdLazyIterators(
+  realmFamilies: Set<RealmFamily>,
+  names: Set<string>,
+  reachesIterator: boolean,
+  stringObjects: boolean,
+): void {
+  if (!reachesIterator) ITERATOR_STATICS.forEach(([name]) => names.delete(name));
   if (names.size === 0 || !holdsIteratorFamily(realmFamilies)) return;
-  realmFamilies.add("lazyIterator").add("array").add("arrayIterator");
-  if (stringObjects) realmFamilies.add("stringIterator");
+  realmFamilies.add("lazyIterator");
+  if (![...ITERATOR_STATICS.map(([name]) => name), "flatMap"].some((name) => names.has(name))) return;
+  realmFamilies.add("array").add("arrayIterator");
+  if (stringObjects || names.has("from")) realmFamilies.add("stringIterator");
 }
 
 /**
