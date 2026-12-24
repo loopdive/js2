@@ -56,11 +56,10 @@ describe("#8631 — the source text of a built-in function", () => {
     expect(await runPrepared(source, runnerOptions())).toBe("returned");
   });
 
-  it.each([
-    // (#8327) A source function answers its own text; a bound one has the same layout and keeps none.
-    ["of a bound function", `var f = function () {}.bind(null); var out = "" + f;`],
-  ])("keeps the abort %s", async (_name, source) => {
-    await abortsAtRunTime(source, runnerOptions(), UNKNOWN_TEXT, freshRealmOut);
+  // (#8327, #8950) Every function of a JavaScript source and a bound one keep a text; TypeScript's types are erased.
+  it("keeps the abort of a function of a TypeScript source", async () => {
+    const options = { ...runnerOptions(), fileName: "test.ts" };
+    await abortsAtRunTime(`var f = function () {}; var out = "" + f;`, options, UNKNOWN_TEXT);
   });
 
   it("names the abort of a constructor whose own properties the realm does not all know", async () => {
