@@ -1,7 +1,8 @@
 ---
 id: 9130
 title: "IR Prepared: a class generator's arguments object is withdrawn at lowering instead of refused at select"
-status: ready
+status: done
+completed: 2026-12-24
 created: 2026-12-24
 updated: 2026-12-24
 priority: medium
@@ -29,8 +30,11 @@ lowering message, not the select message "has an `arguments` use".
 Cause: #8886 (`aff4a10414`) removed the select-stage refusal of an `arguments` use for this shape. #9088 re-pinned
 the row to the lowering message so the file is green, and links this issue.
 
-Open PR 8979 (#9100, arguments in suspending class members, 2026-12-24) gives class generators an arguments frame and
-replaces this row. If it lands, re-check the row and close this issue with it.
+## Resolution
+
+PR 8979 (#9100, arguments in suspending class members) landed on main `542c177736` (2026-12-24) and gives class
+generators an arguments frame: the program now compiles, so nothing is withdrawn. #9088 drops its re-pinned row on
+merging that main; #9100's tests cover the shape.
 
 ## Implementation Plan
 

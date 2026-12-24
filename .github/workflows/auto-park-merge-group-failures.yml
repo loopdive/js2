@@ -48,7 +48,8 @@ concurrency:
 jobs:
   park:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Up to six minutes of it wait for the CI run of the entry ahead (#9112).
+    timeout-minutes: 10
     # GitHub can cancel a run after an individual check has failed.
     # The helper verifies the failed steps and queue ancestry before parking.
     if: >-

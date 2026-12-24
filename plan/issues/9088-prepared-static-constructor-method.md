@@ -61,8 +61,8 @@ Modules and reuse:
   constructor) applies to every function receiver whose key the realm's Function.prototype lacks: an own property is
   read, anything else still aborts by name.
 - Review follow-up: `findConstructorImplementation`, the class inventory (`src/ir/identity.ts`) and `hasTailCall`
-  (`src/ir/functions/function-returns.ts`) also use `isClassConstructor`. `hasClassArgumentsFrame` stays: PR 8979
-  (#9100) makes every class function an arguments-frame owner, which settles the static async one too.
+  (`src/ir/functions/function-returns.ts`) also use `isClassConstructor`. `hasClassArgumentsFrame` stays: #9100
+  (PR 8979) makes every class function an arguments-frame owner, which settles the static async one too.
 - Not in scope: a static accessor `constructor` inherited through a class heritage still aborts on read
   ([#9131](9131-prepared-inherited-function-own-accessor-read.md)).
 
@@ -95,5 +95,6 @@ abort before.
 `tests/issue-7961-prepared-class-elements.test.ts` loses its row that pinned the old refusal. Its row "refuses a
 generator returning its arguments object at select" was already red on main `49481f2a5a` and `009190de2f`: the
 program is refused when the body is lowered ("arguments object beyond arguments.length"), not at select. The row now
-states that, apart from the select table, so the file is green; the select-stage refusal is
-[#9130](9130-prepared-arguments-refused-at-select-again.md).
+states that, apart from the select table, so the file is green; the withdrawal was filed as
+[#9130](9130-prepared-arguments-refused-at-select-again.md), and #9100 (merged with main `542c177736`) resolved it,
+so the row is gone.

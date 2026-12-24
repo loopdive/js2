@@ -182,18 +182,13 @@ it.each([
     "class C { m(a = 1) { function a() {} return typeof a; } }\nnew C().m();",
     "has a function declaration named as a parameter of a list that is not simple",
   ],
+  [
+    "an arguments object beside a direct eval",
+    "class C { m(a = 1) { eval('a'); return arguments; } }\nnew C().m();",
+    "has an `arguments` use",
+  ],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
-  SLOW,
-);
-
-// #9130: the arguments object is refused when the body is lowered, not at select as it should be.
-it(
-  "refuses a generator returning its arguments object",
-  async () =>
-    expect(await refusal("class C { *m(a = 1) { return arguments; } }\nnew C().m();", runnerOptions())).toContain(
-      "arguments object beyond arguments.length",
-    ),
   SLOW,
 );

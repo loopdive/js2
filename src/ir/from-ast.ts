@@ -295,6 +295,7 @@ import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./numeric/remainder-fast-path.js";
 import { lowerImportCall } from "./modules/import-call-lowering.js";
 import { makeUnitSynthetic } from "./modules/module-init.js";
+import { lowerImportMeta } from "./modules/import-meta.js";
 import { lowerModuleInitBody, type ModuleInitResolver } from "./modules/module-init-chunk-lowering.js";
 import { lowerRunRealmJobs } from "./realm/run-realm-jobs.js";
 import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
@@ -358,6 +359,7 @@ import {
   captureParameterType,
   isCapturedByOrdinaryDescriptor,
   lowerClosureCaptureBindings,
+  onlyNamesakesWritten,
   sharedStorageOf,
   type NestedCapture,
 } from "./functions/closure-captures.js";
@@ -670,7 +672,7 @@ import {
   unboundIdentifierDetail,
 } from "./bindings/identifier-read.js";
 import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
-import { switchDiscriminant } from "./control-flow/switch-dispatch.js";
+import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.js";
 import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./functions/direct-call-arity.js";
 import {
@@ -707,7 +709,6 @@ import {
 } from "./async/generator-selection.js";
 import * as generatorClosures from "./async/generator-closures.js";
 import { parametersOf, type VarScope } from "../shared/var-scopes.js";
-import type { FrameKind } from "./async/generator-closures.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -2651,7 +2652,7 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
 
 /** The entry of a block or a case block: the bindings of function code, then a script's block functions. */
 function enterBlock(block: ts.Block | ts.CaseBlock, cx: LowerCtx): LowerCtx {
-  const own = ts.isBlock(block) ? hideShadowed(block, cx) : cx;
+  const own = hideShadowed(block, cx);
   hoistBlockFunctions(blockScopeStatements(block), own);
   annexB.instantiateBlockFunctions(block, annexBHost(own));
   return own;
@@ -3153,7 +3154,7 @@ function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
   //     instruction after the ladder is unreachable (same terminator the
   //     throw-tail arm uses).
   if (ts.isSwitchStatement(stmt)) {
-    lowerSwitchStatement(stmt, { ...cx, scope: new Map(cx.scope) });
+    lowerSwitchStatement(stmt, cx);
     terminateTailFallOut(cx);
     return;
   }
@@ -4896,12 +4897,9 @@ function bindLocalName(
   // (#8489) A local the functions inside share is bound as they need it, in a loop body once per iteration.
   if (bindSharedLocal(declaration, name, () => value, cx, stringEncoding)) return;
   if (bindOrdinaryDescriptorCapture(declaration, name, value, inferred, cx)) return;
-  // Slice 6 part 2 (#1181): mutable `let` bindings whose name is
-  // reassigned anywhere in the function body bind as a `slot`
-  // ScopeBinding instead of `local`. The slot is a Wasm-local that
-  // survives across for-of iterations, and reads/writes go through
-  // `slot.read` / `slot.write` instead of carrying the SSA value
-  // through the scope.
+  // Slice 6 part 2 (#1181): mutable `let` bindings whose name is reassigned anywhere in the function body bind as a
+  // `slot` ScopeBinding instead of `local`. The slot is a Wasm-local that survives across for-of iterations, and
+  // reads/writes go through `slot.read` / `slot.write` instead of carrying the SSA value through the scope.
   //
   // Logical string, dynamic, and vector values use resolver-selected
   // backend storage while identifier reads retain their logical IR type.
@@ -4932,11 +4930,13 @@ function bindLocalName(
     }
     // (#7014) No slot representation (`let a = { x: 1 }; a = { x: 2 }`): an
     // SSA `local` here made the later write an untyped invariant that failed
-    // the compile once #5163 (7e0180ea63) claimed mutating statements. Demote.
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: mutable binding '${name}' (${describeIrType(inferred)}) has no slot representation in ${cx.funcName}`,
-    );
+    // the compile once #5163 (7e0180ea63) claimed mutating statements. Demote,
+    // (#9113) unless the name's writes all reach namesakes: that is an SSA local.
+    if (!onlyNamesakesWritten(declaration.name, cx))
+      demoteToLegacy(
+        "body-shape-rejected",
+        `ir/from-ast: mutable binding '${name}' (${describeIrType(inferred)}) has no slot representation in ${cx.funcName}`,
+      );
   }
   cx.scope.set(name, { kind: "local", value, type: inferred, ...(stringEncoding ? { stringEncoding } : {}) });
 }
@@ -5412,7 +5412,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     emitBindingReferenceError(cx.builder, expr.text, true);
     return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
   }
-  const environment = environmentRead(expr, cx);
+  const environment = environmentRead(expr, cx) ?? lowerImportMeta(expr, cx.builder, cx.resolver?.importMetaHome);
   if (environment !== undefined) return environment;
   if (ts.isIdentifier(expr)) {
     const read = classifyIdentifierRead(expr, cx);
@@ -13108,22 +13108,17 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
   // A labeled switch (`lbl: switch (...)`) adopts the pre-allocated label
   // as its break target, so `break lbl` and unlabeled `break` coincide.
   const breakLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
-  const switchCx: LowerCtx = {
+  const host = functionObjectLoweringHost(cx);
+  const caseTests = switchTests(stmt, host);
+  const value = lowerExpr(stmt.expression, cx, caseTests.hint);
+  const switchCx = enterBlock(stmt.caseBlock, {
     ...cx,
-    scope: new Map(),
+    scope: new Map(cx.scope),
     breakTargetLabel: breakLabel,
     pendingLoopLabel: undefined,
-  };
-  const enterCaseBlock = (): void => {
-    for (const [name, binding] of cx.scope) switchCx.scope.set(name, binding);
-    enterBlock(stmt.caseBlock, switchCx);
-  };
-  const { disc: discRaw, byIndex } = switchDiscriminant(
-    stmt,
-    functionObjectLoweringHost(switchCx),
-    (hint) => lowerExpr(stmt.expression, cx, hint),
-    enterCaseBlock,
-  );
+  });
+  const caseBlock = functionObjectLoweringHost(switchCx);
+  const { disc: discRaw, byIndex } = switchDiscriminant(stmt, caseTests, value, host, caseBlock);
   const discSlot = cx.builder.declareSlot("__switch_disc", asVal(cx.builder.typeOf(discRaw))!);
   const tests: (number | null)[] = [];
   const bodies: (readonly IrInstr[])[] = [];
@@ -16860,7 +16855,7 @@ function lowerGeneratorClosureStart(
   self: IrValueId | undefined,
   functionObject: IrValueId,
   cx: LowerCtx,
-  kind: FrameKind,
+  kind: generatorClosures.FrameKind,
 ): void {
   generatorClosures.lowerGeneratorClosureStart(self, functionObject, cx, generatorBodyLowering(lowerBody, cx, kind));
 }
@@ -16885,7 +16880,7 @@ const MODULE_INIT_LOWERING = { lowerStatement: lowerStmt, startCoroutine: startM
 function generatorBodyLowering(
   lowerBody: (cx: LowerCtx) => void,
   cx: LowerCtx,
-  kind: FrameKind,
+  kind: generatorClosures.FrameKind,
 ): generatorClosures.GeneratorBodyLowering<LowerCtx> {
   return {
     bodyContext: (builder, scope, funcName, argumentsFrame): LowerCtx => ({
