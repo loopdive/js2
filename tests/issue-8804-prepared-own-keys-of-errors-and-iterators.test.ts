@@ -95,9 +95,10 @@ it.each([
 var out = [p, p.prototype, p.constructor].map((o) => Reflect.ownKeys(o).map(String).join()).join("|");`,
   ],
   [
-    "of %IteratorPrototype%, whose @@dispose Node 22 lacks",
-    `var names = Reflect.ownKeys(${ITERATOR_PROTOTYPE}).map(String).sort();
-var out = names.filter((name) => name !== "Symbol(Symbol.dispose)").join();`,
+    "of %IteratorPrototype%, but for those that Node 22 lacks",
+    `var newer = ["Symbol(Symbol.dispose)", "chunks", "windows", "includes", "join"];
+var names = Reflect.ownKeys(${ITERATOR_PROTOTYPE}).map(String).sort();
+var out = names.filter((name) => !newer.includes(name)).join();`,
   ],
   [
     "of a spelled constructor, as names",

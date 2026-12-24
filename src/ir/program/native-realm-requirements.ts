@@ -111,12 +111,14 @@ import {
   type NativeRealmProperty,
   type UnheldKeys,
   intrinsicId,
+  UNHELD_ACCESS,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_CAPTURE_STACK_TRACE_ID,
   ERROR_STACK,
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
+  ERROR_PREPARE_STACK_TRACE,
 } from "../../runtime/contracts/realm-error-family.js";
 import { withErrorExtensions } from "../../runtime/contracts/realm-error-stack.js";
 import {
@@ -183,6 +185,8 @@ export interface NativeRealmDescription {
   readonly completeRows?: readonly string[];
   /** (#8812) The string keys the program names on a constructor held in part that it does not own, by catalog id. */
   readonly ownMisses?: Readonly<Record<string, readonly string[]>>;
+  /** (#9105) Whether the program spells V8's hook `Error.prepareStackTrace`: the realm then runs what it sets. */
+  readonly preparesStackTrace?: true;
   /** (#8718) The held global object's own keys at the start. */
   readonly globalKeys?: GlobalObjectKeys;
   readonly unavailable: readonly { readonly id: string; readonly role: string }[];
@@ -1097,8 +1101,9 @@ export const refersWithin = (ids: ReadonlySet<string>, property: NativeRealmProp
  * data property is left out where its value is a row the realm does not hold, or (Math held as an identity) is no
  * function, an accessor unless the kernel seeds it (`familyProperties`: (#7489) where the program can reach one and the
  * realm holds both its functions), and (#7354 G1) of the Error constructor those of `V8_ERROR_KEYS`, writable data
- * properties, that its row lacks ((#8804, #8927) the complete one and one whose program names a key have two). An identity-only row is omitted: an own miss in one
- * aborts in the kernel. A key stops an inherited write where OrdinarySet would not create the receiver's own property
+ * properties, that its row lacks: (#8804, #8927) the complete row and that of a program which names a key have the two
+ * V8 holds, and (#9105) the hook is no missing key where the program spells it.
+ * An identity-only row is omitted: an own miss in one aborts in the kernel. A key stops an inherited write where OrdinarySet would not create the receiver's own property
  * (§10.1.9.2): an accessor's or a read-only data property's. (#8827) A read of a bound function may inherit every key of
  * `V8_ERROR_KEYS`, a held one too: the realm gives it Function.prototype, not its target's [[Prototype]] (#8133).
  */
@@ -1116,7 +1121,9 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
     const keys = [
       ...[...blocking, ...unheld.filter((property) => !blocksWrite(property))].map(({ key }) => key.value),
       ...(id === ERROR_ID
-        ? [...V8_ERROR_KEYS].filter((name) => !properties.some(({ key }) => key.value === name))
+        ? [...(description.preparesStackTrace ? HELD_V8_ERROR_KEYS : V8_ERROR_KEYS)].filter(
+            (name) => !properties.some(({ key }) => key.value === name),
+          )
         : []),
     ];
     if (keys.length === 0) return [];
@@ -1215,6 +1222,18 @@ function globalObjectKeys(
     unseeded,
   };
 }
+/**
+ * (#9105) Whether the program names V8's hook where the source survey sees it, which then has the reads of `stack` call it
+ * (`dynamic-error-stack.ts`). A write under a name the compiler put together (`"prepare" + "StackTrace"`) asks for an
+ * unheld key, unlike one of a spelled name.
+ */
+const spellsPrepareStackTrace = (uses: readonly Use[]): boolean => {
+  const named = uses.filter(({ constantKey }) => constantKey === ERROR_PREPARE_STACK_TRACE);
+  return (
+    named.length > 0 &&
+    !named.some(({ feature, selector }) => feature === "js.object.unheld" && selector === UNHELD_ACCESS.write)
+  );
+};
 function calculate(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
@@ -1255,6 +1274,7 @@ function calculate(
     ...(Object.keys(ownMisses).length ? { ownMisses } : {}),
     restrictedFunctionAccessors:
       access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
+    ...(spellsPrepareStackTrace(access.uses) ? { preparesStackTrace: true as const } : {}),
     ...(globalKeys ? { globalKeys } : {}),
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>

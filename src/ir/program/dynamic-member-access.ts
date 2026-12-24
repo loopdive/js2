@@ -25,7 +25,6 @@ import {
   nativeObjectPrototypeMethod,
   NATIVE_STRING_METHOD_NAMES,
   UNHELD_ACCESS,
-  HELD_V8_ERROR_KEYS,
   V8_ERROR_KEYS,
   isFamilyPrimitive,
   primitivePrototypeName,
@@ -436,8 +435,6 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   // (#8565) The global object is no error: a Script's `var stackTraceLimit` is its own property.
   const readsGlobal = b.definitions.get(instr.recv)?.kind === "dyn.global_object";
   const errorStatic = b.errors && !readsGlobal && V8_ERROR_KEYS.has(name);
-  if (errorStatic && ctor?.family === "error" && !HELD_V8_ERROR_KEYS.has(name))
-    gap(`member read '${name}' of an Error constructor (V8's own property)`);
   const inheritsFromRoot = b.root && FUNCTION_INHERITED_ROOT_KEYS.has(name);
   const plain: Access = {
     operation: `member read '${name}'`,
@@ -550,9 +547,9 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
 }
 
 /**
- * (#8827) `plain`, the read of one of `V8_ERROR_KEYS`. V8 gives them to the Error constructor alone, so the read is the
- * realm's own for every receiver but one whose chain reaches that constructor before an own property of the program's
- * (an Error constructor, a class that extends one), where it is the run-time abort.
+ * (#8827) `plain`, the read of one of `V8_ERROR_KEYS`. They are the Error constructor's alone, which the realm answers
+ * as V8 does (#8927, #9105), so the read is the realm's own for every receiver but a bound function, which lacks its
+ * target's [[Prototype]] here (#8133): there it is the run-time abort.
  */
 function errorStaticRead(b: MemberAccessBuilders, site: MemberSite, plain: Access): Access {
   const reason = `${plain.operation} of a value that inherits V8's own property of Error`;
