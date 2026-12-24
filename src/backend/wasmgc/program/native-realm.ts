@@ -754,7 +754,9 @@ function reserveKernelFamilies(
     : undefined;
   const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
   const proxies = holdsProxies ? reserveNativeRealmProxies(tx, key + ":proxies", layouts) : undefined;
-  const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
+  const promises = holdsPromises
+    ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object, features)
+    : undefined;
   const disposables = holdsDisposables
     ? reserveNativeRealmDisposables(tx, key + ":disposables", layouts.object)
     : undefined;
@@ -1086,7 +1088,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(indexKeys?.globals ?? []),
     ...(k.arrays ? [k.arrays.dense.checkedKeys] : []),
     ...(k.regexpMatch?.globals ?? []),
-    ...(k.promises ? [k.promises.queue] : []),
+    ...(k.promises?.globals ?? []),
     ...(k.collections?.globals ?? []),
   ];
   requireNativeBooleanReservations(

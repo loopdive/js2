@@ -2,8 +2,8 @@
 //
 // #8375 — wall-clock times. A day has 8.64e13 nanoseconds, so a time is also one exact number, its nanoseconds since
 // midnight, and the arithmetic below works on that number.
-import { rangeError } from "./intrinsics.js";
-import { floor, max, min, modulo } from "./mathematical.js";
+import { rangeError } from "../shared/intrinsics.js";
+import { floor, max, min, modulo } from "../shared/mathematical.js";
 import type { Overflow } from "./options.js";
 import { type RoundingMode, roundNumberToIncrement } from "./rounding.js";
 import { type TimeDuration, createTimeDuration } from "./time-duration.js";

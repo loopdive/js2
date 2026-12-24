@@ -88,7 +88,7 @@ import {
   MAX_BYTE_LENGTH_KEY,
 } from "../program/builtin-prototype-keys.js";
 import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
-import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
+import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import {
@@ -145,12 +145,14 @@ function retainSuperMethods(
 
 /**
  * (#8686) Whether `node` names a `stack` property: a read, a write or a query of an error's reaches Error.prototype's
- * accessor. A variable of that name (`var stack = new DisposableStack()`) does so only in a `with`.
+ * accessor. A variable of that name (`var stack = new DisposableStack()`) does so only in a `with`. (#8927) Or names
+ * `captureStackTrace`, called or read.
  */
-const spellsErrorStack = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
-  node.text === ERROR_STACK &&
+const spellsErrorFunction = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
+  (node.text === ERROR_STACK || node.text === ERROR_CAPTURE_STACK_TRACE) &&
   (ts.isStringLiteralLike(node) ||
     ts.isShorthandPropertyAssignment(node.parent) ||
+    (ts.isBindingElement(node.parent) && node.parent.propertyName === node) ||
     (isNonReferenceName(node) && !ts.isVariableDeclaration(node.parent)) ||
     ts.findAncestor(node, ts.isWithStatement) !== undefined);
 
@@ -204,6 +206,7 @@ function methodNameSurvey(families: Set<RealmFamily>) {
       if (name === "split") families.add("array"); // (#8500) its answer
       if (accessesBigIntElement(name)) families.add("bigint");
       if (name === "getPrototypeOf") families.add("object"); // (#8523) its answer may be the root
+      if (name === "waitAsync") families.add("promise"); // (#8846) its answer's `value`
     },
   };
 }
@@ -219,7 +222,7 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
   let reflective = false;
   return {
     note(node: ts.Identifier | ts.StringLiteralLike) {
-      if (spellsErrorStack(node)) reads.add(node.text);
+      if (spellsErrorFunction(node)) reads.add(node.text);
       const { text, parent } = node;
       reflective ||= text === "Reflect" || isDescriptorRead(text);
       if (!VALUE_BUILTIN_NAMES.has(text) || isCalledOrDefinedMember(node)) return;
