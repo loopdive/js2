@@ -10,7 +10,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, I32, carried, numberConst, numberOf, statementIf } from "./dynamic-value-types.js";
 import { stringLength, positions, type Positions } from "./string-positions.js";
-import { codeUnitAt } from "./string-operands.js";
+import { LEADING_SURROGATE, SURROGATE_COUNT, TRAILING_SURROGATE, codeUnitAt } from "./string-operands.js";
 
 const [PLAIN, HEX] = [" ", "x"];
 /**
@@ -41,7 +41,6 @@ const LEADING: readonly (readonly [string, number])[] = [
   ["A", 26],
   ["a", 26],
 ];
-const [LEAD, TRAIL, SURROGATES] = [0xd800, 0xdc00, 0x400];
 const LONGEST_ESCAPE = "\\uHHHH".length;
 const codeOf = (char: string): number => char.charCodeAt(0);
 
@@ -143,8 +142,11 @@ function escapedUnit(
   const after = codeUnitAt(b, body, text, p.add(at, p.constant(1)));
   // `below(a, b)` of two truth values: b holds and a does not.
   const lone = [
-    p.below(p.inRange(after, TRAIL, SURROGATES), p.inRange(unit, LEAD, SURROGATES)),
-    p.below(p.inRange(before, LEAD, SURROGATES), p.inRange(unit, TRAIL, SURROGATES)),
+    p.below(p.inRange(after, TRAILING_SURROGATE, SURROGATE_COUNT), p.inRange(unit, LEADING_SURROGATE, SURROGATE_COUNT)),
+    p.below(
+      p.inRange(before, LEADING_SURROGATE, SURROGATE_COUNT),
+      p.inRange(unit, TRAILING_SURROGATE, SURROGATE_COUNT),
+    ),
   ];
   const leading = p.both(
     p.below(at, p.constant(1)),
