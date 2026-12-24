@@ -36,6 +36,8 @@
  * the try_table exactly as before. Semantics are identical.
  */
 
+import { HOLE_F64_BITS, UNDEF_F64_BITS } from "./shared/contracts/f64-value-markers.js";
+
 /** Unsigned LEB128 at `p` (at most 5 bytes): `[value, next]`, or null if malformed / past `end`. */
 function readU32(b: Uint8Array, p: number, end: number): [number, number] | null {
   let value = 0;
@@ -221,6 +223,21 @@ function parseUnsafeHeader(text: string, open: number): TryTableHeader | null {
   return { label, result, catches, bodyStart: i };
 }
 
+const QUIET_BIT = 1n << 51n;
+const PAYLOAD_MASK = (1n << 52n) - 1n;
+
+/**
+ * (#8932) Binaryen prints a signaling NaN with its quiet bit set. The f64 value
+ * markers are signaling, so an optional number read as NaN instead of
+ * `undefined` once the module had been printed and assembled again.
+ */
+function restoreF64Markers(wat: string): string {
+  return [UNDEF_F64_BITS, HOLE_F64_BITS].reduce((text, bits) => {
+    const payload = bits & PAYLOAD_MASK;
+    return text.replaceAll(`nan:0x${(payload | QUIET_BIT).toString(16)}`, `nan:0x${payload.toString(16)}`);
+  }, wat);
+}
+
 /**
  * Rewrite every unsafe result-typed `try_table` in Binaryen-printed WAT.
  * Returns null when the module has none (the caller keeps its binary as-is).
@@ -275,7 +292,7 @@ export function reshapeUnsafeTryTables(wat: string): string | null {
   }
   if (counter === 0) return null;
   out.push(wat.slice(copied));
-  return out.join("");
+  return restoreF64Markers(out.join(""));
 }
 
 /** Read the custom sections (id 0) of a Wasm binary, as raw section bytes keyed by name. */
