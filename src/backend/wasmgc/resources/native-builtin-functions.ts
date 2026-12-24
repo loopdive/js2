@@ -907,7 +907,7 @@ const globalObjectProperties = ({ objects = [] }: NativeBuiltinFunctionRequireme
 /** The built-ins on the global object the front end reads by their bare name without asking it: all but the live ones (#8679). */
 const heldGlobalNames = (requirements: NativeBuiltinFunctionRequirements): readonly string[] =>
   globalObjectProperties(requirements).flatMap(({ key, writable }) =>
-    writable && typeof key === "string" && !requirements.globalKeys?.live?.includes(key) ? [key] : [],
+    writable && typeof key === "string" && !requirements.globalKeys!.live.includes(key) ? [key] : [],
   );
 function fillGlobalKeys(
   tx: PhysicalModuleReservations,

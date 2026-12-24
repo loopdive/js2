@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8679) The built-in globals a program may reach as properties of the global object by a name it spells beside that
- * object: `verify(this, "Map")`, `Object.getOwnPropertyDescriptor(globalThis, "Map")`, `"Map" in this`. A member read
- * (`globalThis.Map`) stores none and aborts: a table of such reads would make the realm hold a family for each.
+ * object: `verify(this, "Map")`, `Object.getOwnPropertyDescriptor(globalThis, "Map")`. A member read (`globalThis.Map`)
+ * stores none and aborts: a table of such reads would make the realm hold a family for each. Nor does a presence test
+ * (`"Map" in this`), which needs no value: (#8414) the object's key table answers it.
  *
  * The realm stores exactly these on its global object. The set decides coverage, not correctness: a name it misses (an
  * alias of the object, a composed name) is not stored, so an access of it still aborts by name. Which of them a bare
@@ -22,16 +23,10 @@ function spellsGlobalObject(node: ts.Expression): boolean {
   return (ts.isIdentifier(object) && object.text === "globalThis") || topLevelThis(object) === "script";
 }
 
-/** The literal keys `node` spells beside the global object. */
+/** The literal keys `node`, a call, passes beside the global object. */
 function keysBesideGlobalObject(node: ts.Node): readonly string[] {
-  const operands =
-    ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword
-      ? [node.left, node.right]
-      : ts.isCallExpression(node)
-        ? node.arguments
-        : [];
-  if (!operands.some(spellsGlobalObject)) return [];
-  return operands.map(skipOuterExpressions).flatMap((key) => (ts.isStringLiteralLike(key) ? [key.text] : []));
+  if (!ts.isCallExpression(node) || !node.arguments.some(spellsGlobalObject)) return [];
+  return node.arguments.map(skipOuterExpressions).flatMap((key) => (ts.isStringLiteralLike(key) ? [key.text] : []));
 }
 
 export function globalNamesByKey(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {

@@ -983,8 +983,11 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
   const mutableObject = description.intrinsicSelectors.includes(MUTABLE_OBJECT_SELECTOR);
   return heldRows(description).map((row) => {
     const properties = row.properties.filter(holdsValue(values));
-    if (row.id === GLOBAL_OBJECT_ID)
-      return { ...row, properties: [...properties, ...builtinProperties(description).filter(holdsValue(values))] };
+    if (row.id === GLOBAL_OBJECT_ID && description.globalKeys)
+      return {
+        ...row,
+        properties: [...properties, ...builtinProperties(description.globalKeys).filter(holdsValue(values))],
+      };
     if (row.id === "%Object%" && mutableObject) {
       const { fixed: _fixed, identityOnly, ...ordinary } = row;
       return { ...ordinary, ...(properties.length === row.properties.length ? {} : { identityOnly }), properties };
@@ -1005,7 +1008,7 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
   });
 }
 /** The built-ins the global object stores beside those of its row (`GlobalObjectKeys.builtins`). */
-const builtinProperties = ({ globalKeys: { builtins = [] } = { declared: [] } }: NativeRealmDescription) =>
+const builtinProperties = ({ builtins }: GlobalObjectKeys) =>
   builtins === "all"
     ? GLOBAL_NAME_PROPERTIES
     : GLOBAL_NAME_PROPERTIES.filter(({ key }) => builtins.includes(key.value));

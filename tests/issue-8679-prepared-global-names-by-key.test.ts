@@ -70,6 +70,15 @@ out += own(this, "String").value(5) + String(6);`),
       `var d = Object.getOwnPropertyDescriptor(this, "Math"); d.value.max = 5; var out = typeof Math.max;`,
     ],
     [
+      "a presence test beside a computed write",
+      `var out = "", q = {}; q["a" + out] = 1; out += "Map" in this; out += new Map([[1, 2]]).get(1);
+out += ("Object" in globalThis) + Object.keys(q).join();`,
+    ],
+    [
+      "a valueless var of a stored name",
+      `var Math; var out = typeof Object.getOwnPropertyDescriptor(this, "Math").value + Math.max(1, 2);`,
+    ],
+    [
       "a construction",
       `var out = typeof Object.getOwnPropertyDescriptor(this, "Map").value; out += new Map([[1, 2]]).get(1);`,
     ],

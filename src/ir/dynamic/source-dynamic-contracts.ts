@@ -1149,7 +1149,7 @@ function landsInCarrier(
  * Refuses by the name of a script `var` that binds a global of the realm: (#7354 G1) a bare one the realm serves, which
  * the top level owns, or (#8718) the early read of any, which its function owns. (#8373) And a `var` of a name in
  * `unbacked`, the libraries' globals where no script variable is a property, (#8679) or of a built-in the global object
- * stores for a key: the `var`'s home and the property are one binding.
+ * stores for a key: the `var`'s home and the property are one binding, unless the `var` leaves a value no code writes.
  */
 function varOfRealmGlobalRefusal(
   startupSources: readonly ts.SourceFile[],
@@ -1157,13 +1157,15 @@ function varOfRealmGlobalRefusal(
   sources: readonly ts.SourceFile[],
   repeated: RepeatedGlobals,
   unbacked: readonly string[],
-  { stored }: GlobalNamesByKey,
+  { stored, live }: GlobalNamesByKey,
 ): (...unit: Parameters<ReturnType<typeof earlyGlobalVarReads>>) => void {
   const scripts = startupSources.filter((source) => goalOf(source) !== "module");
   const earlyRead = earlyGlobalVarReads(scripts, sources, repeated);
+  const bindsStored = ({ text, parent }: ts.Identifier): boolean =>
+    stored.has(text) && (live.has(text) || !repeated.has(parent));
   const propertyVar = scripts
     .flatMap(scriptVarEntries)
-    .find(({ name: { text } }) => unbacked.includes(text) || stored.has(text));
+    .find(({ name }) => unbacked.includes(name.text) || bindsStored(name));
   return (declaration, aborted) => {
     const bare = declaration ? undefined : (scriptVarOfRealmGlobal(sources, repeated) ?? propertyVar)?.name;
     const name = bare ?? earlyRead(declaration, aborted);

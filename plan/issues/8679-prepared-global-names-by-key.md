@@ -49,7 +49,7 @@ and a write or delete by a computed key through an alias was not seen: `typeof J
 ### Design
 
 1. **Which names are stored:** `src/ir/realm/global-names-by-key.ts` scans the source for a built-in's name written as a
-   literal in the same argument list as the global object, or as the operand of `in`. The set decides coverage, not
+   literal in the same argument list as the global object, or as the operand of `in` (dropped by the port below). The set decides coverage, not
    correctness: a name it misses still aborts. A member read (`globalThis.Map`) is left out: the test262 runner's
    `$262.createRealm` lists 21 of them in every test, and holding a family for each is the cost of #8551's mode.
 2. **Which names are read live:** those of them the program may also write (`mayWriteKey`, the rule the static folds
@@ -149,3 +149,14 @@ planned by `globalKeyPlans`. So the design keeps its rules and moves:
 - The refusal of a script-level `var` of a stored name is one condition in `varOfRealmGlobalRefusal`, which already
   walks the Script's `var`s. A `var JSON` beside `globalThis[k]` aborts at run time, as on main (#8551).
 - A bare read of a live name always asks the object, also where only literal dynamic code could write it.
+- `"Map" in this` stores nothing any more: the key table answers it, and storing made programs refuse that main runs.
+
+**Cost, found by the review of the port:** a program that passes the global object and a built-in's name to one call, and
+has a write by a computed key anywhere, reads that name live. A form listed under "Not covered" then stops
+(`f(this, "Date"); q[k] = 1; new Date()`), also where the write never reaches the global object, which main answers.
+`var Map = 5; f(this, "Map")` is refused even if `f` does not use the object. Each stop is by name, none a wrong answer.
+
+**After the port** (2026-12-24, `TEST262_COMPILER_PATH=ir`, standalone, both sides on main `02a5f47f6e`), 175 files: all
+45 that pass the global object and a built-in's name to one call, and every second one of `identifier-resolution`,
+`statements/variable`, `global-code` and `built-ins/global`. Main passes 116, this change 151; none is lost.
+`scripts/prepared-byte-identity.mts`: 805 of 805 programs identical.
