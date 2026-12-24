@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
 import { librariesFirst, ownSources } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
@@ -1299,10 +1300,12 @@ function finishSourceMapCatalog(
 function sourceInventoryOptions(
   input: IrProgramSourceInput,
   siteDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>,
+  { importable }: DynamicImports,
 ): BuildIrUnitInventoryOptions {
   return {
     ...input.inventoryOptions,
     requestsModule: moduleRequests(input.checker),
+    importable,
     entrySource: input.entrySource,
     checker: input.checker,
     classValues: createsFunctionObjects(input.policy),
@@ -1323,7 +1326,8 @@ export function prepareIrProgramSources(
   const nativeStringValues = selectNativeStringValueProjection(input);
   const nativeStringOutput = selectNativeStringOutputProjection(input);
   const code = programLiteralDynamicCode(input);
-  const inventoryOptions = sourceInventoryOptions(input, code.dependencies);
+  const imports = programDynamicImports(input);
+  const inventoryOptions = sourceInventoryOptions(input, code.dependencies, imports);
   const inventory = buildIrUnitInventory(input.sourceFiles, inventoryOptions);
   if (sourceMapRequest !== undefined) sourceMapPreflightScannerTree(inventory);
   const identity = buildIrPlanningIdentityContext(inventory);
@@ -1333,6 +1337,7 @@ export function prepareIrProgramSources(
     identity,
     functionObjects: createsFunctionObjects(input.policy),
     dynamicTexts: code.sources,
+    imports,
     carrierExports: input,
     scriptEntry: input.entrySourceGoal === "script" ? input.entrySource : undefined,
   });
@@ -1365,7 +1370,7 @@ export function prepareIrProgramSources(
       identityContext: identity,
       moduleExports,
     });
-    const startupSources = sourceFiles.filter((source) => !code.sources.has(source));
+    const startupSources = sourceFiles.filter((source) => !code.sources.has(source) && !imports.deferred.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const readBaseOrigin =
@@ -1373,6 +1378,7 @@ export function prepareIrProgramSources(
     const readBase = readBaseOrigin && { unitId: createDerivedIrUnitId(readBaseOrigin), name: "__property_read_base" };
     const contractOptions = {
       literalCode: code,
+      imports,
       numberFormatOwner: entryId,
       sharedFunctionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
       identity,
@@ -1423,8 +1429,12 @@ export function prepareIrProgramSources(
           declarationValues: dynamicContracts.declarationValues.filter((node) => node.getSourceFile() === sourceFile),
           carrierExports: input,
           evaluatedClass: inventoryOptions.evaluatedClass,
-          readBeforeDefinition: (declaration) => readBeforeDefinition(input.checker, moduleExports, declaration),
-          called: code.calledSources.has(sourceFile),
+          needsTdzSlot: (declaration) =>
+            ts.isSourceFile(declaration)
+              ? imports.deferred.has(declaration)
+              : readBeforeDefinition(input.checker, moduleExports, declaration),
+          called: code.calledSources.has(sourceFile) || imports.deferred.has(sourceFile),
+          importable: imports.importable.has(sourceFile),
           scriptEntry: input.entrySourceGoal === "script" && sourceFile === input.entrySource,
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
@@ -1546,6 +1556,7 @@ export function prepareIrProgramSources(
           })),
       abortBodies: input.unlowerableBodies,
       literalCode: code,
+      imports,
     };
     refuseUnloweredImports(units, diagnostic);
     refuseEarlyModuleReads(units, diagnostic);
