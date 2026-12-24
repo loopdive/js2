@@ -207,7 +207,6 @@ import {
   isArrayLiteralCall,
   realmConstructorOf,
   sourceRealmSelector,
-  vectorOf,
   globalObjectSelector,
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
@@ -244,8 +243,8 @@ import {
   type ChainBuilders,
   conversionBuilders,
   knownKinds,
+  valueDefinitions,
   type AbortSite,
-  type Arm,
 } from "./dynamic-value-chains.js";
 import {
   NO_OBJECTS,
@@ -263,17 +262,6 @@ import { IR_CLOSURE_ARGUMENT_LIST, closureMethodArity } from "../core/closure-in
 import { containsDynamic, inCarrierForm, inCarrierTypes, needsDynamicLegalization } from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
-
-/** Each value's defining instruction, nested buffers included. */
-function valueDefinitions(fn: IrFunction): Map<IrValueId, IrInstr> {
-  const definitions = new Map<IrValueId, IrInstr>();
-  for (const block of fn.blocks)
-    for (const root of block.instrs)
-      forEachInstrDeep(root, (i) => {
-        if (i.result !== null && i.result !== undefined) definitions.set(i.result, i);
-      });
-  return definitions;
-}
 
 /** A value {@link carrierKindOf} has no kind for (through its coercions), as a refusal names it. */
 function unadmittedValue(
@@ -486,15 +474,18 @@ export function legalizeDynamicValues(
   const types = irValueTypes(fn);
   const definitions = valueDefinitions(fn);
   const admitted = admittedKinds(program);
-  const kinds = knownKinds(fn, types, definitions, admitted);
+  const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
+  const uses = valueUses(fn, definitions, program, boxedNumber);
+  const { useCounts, sourceEntries, guardSourceEntries, isLoopIndex } = uses;
+  const typeofs = typeofComparisons(fn, useCounts);
+  const kinds = knownKinds(fn, types, definitions, admitted, typeofs.comparisons);
   const builders = chainBuilders(fn, allocations, kinds, admitted, abortSite);
   const { intrinsic, fresh, kindTest, anyKind, text, kindChain } = builders;
   const errors = holdsFamily(program, "error");
   // The conversions' built-in methods are written with the whole function's builders (`objectStatics`, below).
   const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
-  const { stringOf, keyTextOf, toNumber, primitiveOf } = conversions;
+  const { stringOf, propertyKeyOf, toNumber, primitiveOf } = conversions;
   const addition = additionBuilder(builders, conversions, program);
-  const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
   const comparisons = comparisonBuilders(builders, conversions, boxedNumber, program);
   const numerics = numericOperatorBuilders(builders, conversions, program);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
@@ -510,7 +501,7 @@ export function legalizeDynamicValues(
     errors,
     objects: program.objects,
     stringOf,
-    keyTextOf,
+    propertyKeyOf,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
     unheldSymbolKeys: unheldSymbolKeyOwners(program, admitted),
@@ -542,7 +533,7 @@ export function legalizeDynamicValues(
   const objectStatics = {
     ...builders,
     stringOf,
-    keyTextOf,
+    propertyKeyOf,
     primitivesOf: conversions.primitivesOf,
     toNumber,
     primitiveOf,
@@ -555,13 +546,6 @@ export function legalizeDynamicValues(
     memberAccess,
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
-  const { useCounts, sourceEntries, guardSourceEntries, isLoopIndex } = valueUses(
-    fn,
-    definitions,
-    program,
-    boxedNumber,
-  );
-  const typeofs = typeofComparisons(fn, useCounts);
   const intoCarrier = carrierEntry(builders, types, definitions);
   const expand = (instr: IrInstr): readonly IrInstr[] => {
     switch (instr.kind) {
@@ -588,12 +572,14 @@ export function legalizeDynamicValues(
       case "string.eq": {
         const comparison = typeofs.comparisons.get(instr.result!);
         if (comparison === undefined) return [instr];
-        const kinds = KINDS_OF_TYPEOF.get(comparison.literal)?.filter((kind) => admitted.includes(kind));
-        if (kinds === undefined || kinds.length === 0)
+        const held = kinds.kindsOf(comparison.operand);
+        const tested = KINDS_OF_TYPEOF.get(comparison.literal) ?? [];
+        const possible = held.filter((kind) => tested.includes(kind));
+        if (!held.includes("proxy") && (possible.length === 0 || possible.length === held.length))
           return [
             {
               kind: "const",
-              value: { kind: "bool", value: comparison.negate },
+              value: { kind: "bool", value: (possible.length !== 0) !== comparison.negate },
               result: instr.result,
               resultType: instr.resultType,
             },
@@ -601,7 +587,9 @@ export function legalizeDynamicValues(
         const checked = throughProxies(objectStatics, instr, comparison.operand);
         return [
           ...checked.instrs,
-          ...withSense(fresh, instr, comparison.negate, (result) => anyKind(instr, kinds, checked.base, result)),
+          ...withSense(fresh, instr, comparison.negate, (result) =>
+            anyKind(instr, held.includes("proxy") ? tested : possible, checked.base, result),
+          ),
         ];
       }
       // (#7354 Str2) A `typeof` read other than by a literal comparison is its answer string.
@@ -623,6 +611,8 @@ export function legalizeDynamicValues(
         return [intrinsic(instr, "js.value.undefined", [])];
       case "dyn.to_string":
         return stringOf(instr, instr.value, instr.result!);
+      case "dyn.string_carrier":
+        return [intrinsic(instr, "js.value.as_string", [instr.value])];
       case "dyn.truthy":
         return [intrinsic(instr, "js.value.to_boolean", [instr.value])];
       case "dyn.to_number":

@@ -62,3 +62,19 @@ CPU time per run, node 22.24, both variants interleaved in one process, median o
   return as before.
 
 Next: #8835 (`==` of dynamic values, not merged) removes most of the remaining calls of `typeof` helpers.
+
+## Merged with #7682 (2026-12-24)
+
+#7682 had built the same retyping as `closed-eqref.ts`, which also drops the tests that always hold on an `eqref`. One
+pass stays: `closed-eqref.ts`, on the walk of `retype-module.ts` and the check of `type-identities.ts`.
+`comparable-carriers.ts` is gone. `internalGcCarriers` and `liveDataKeys` ask the same check, and the comparison with a
+string literal has its own module, `literal-string-equality.ts`.
+
+A program keeps one kind of record sites. Without receiver layouts these are the site caches of #8857; the appends and
+slot readers of #7682 stay with the receiver layouts. Both together made Octane's richards a fifth slower than main.
+CPU time against main `a55b4a82d`, module as emitted, node 25.9, x64, three groups of six interleaved blocks:
+
+| Bench | Both kinds of sites | One kind |
+|---|--:|--:|
+| richards | +19 % | −3 % (−8 to +7) |
+| deltablue | +1 % | −8 % (−14 to +3) |

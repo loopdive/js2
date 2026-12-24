@@ -46,6 +46,27 @@ out += "," + "a b c".replace(/ /g, "|") + "," + "0x_ff".replace(/_/g, "") + "," 
 );
 
 it(
+  "honours or refuses a RegExp prototype that was changed before a literal no-match",
+  async () => {
+    const source = `function clean(s) { return s.replace(/_/g, ""); }
+var out = clean("ab");`;
+    await abortsAtRunTime(
+      source + ' RegExp.prototype.exec = function () { return null; }; out = clean("ab");',
+      deferred(),
+      "String.prototype.replace on a RegExp with an own property besides lastIndex",
+      freshRealmOut,
+    );
+    await agreesWithNode(
+      source + ' RegExp.prototype[Symbol.replace] = function () { return "changed"; }; out = clean("ab");',
+      true,
+      deferred(),
+      freshRealmOut,
+    );
+  },
+  SLOW,
+);
+
+it(
   "non-global, empty matches, sticky, no match and lastIndex after the call agree with node",
   async () =>
     agreesWithNode(`function r(s, re, t) { return s.replace(re, t); }

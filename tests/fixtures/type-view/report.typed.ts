@@ -7,15 +7,13 @@ export function area(width: number, height: number): number { //| area(): from T
   return size;
 }
 
-function pad(text: string, width: number): string {   //| pad(): known, but held as any
-                                                      //| text: known, but held as any
+function pad(text: string, width: number): string {
   let out: string = text;                             //| out: known, but held as any
   while (out.length < width) out = " " + out;
   return out;
 }
 
 function parse(value: string): number | string {      //| parse(): one of these, held as any
-                                                      //| value: known, but held as any
   if (value === "-") return "none";
   return 0;
 }

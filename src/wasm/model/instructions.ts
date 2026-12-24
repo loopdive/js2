@@ -182,6 +182,7 @@ type InstrBase =
   | { op: "if"; blockType: BlockType; then: Instr[]; else?: Instr[] }
   | { op: "br"; depth: number }
   | { op: "br_if"; depth: number }
+  | { op: "br_on_non_null"; depth: number }
   // #2952 slice 4 — full payload (was a stub the encoder rejected, #1939):
   // pops an i32 selector; branches to targets[selector], or defaultDepth
   // when the selector is out of range. Field names match the depth-bump
@@ -191,7 +192,14 @@ type InstrBase =
   | { op: "return"; properTail?: true }
   | { op: "end" }
   // (#9133) `keptByArgument`: the argument keeps the result, and a second call with it allocates nothing.
-  | { op: "call"; funcIdx: FuncHandle; prototypeMethod?: string; keptByArgument?: true }
+  | {
+      op: "call";
+      funcIdx: FuncHandle;
+      prototypeMethod?: string;
+      keptByArgument?: true;
+      truthProfile?: { unitId: string; value: number };
+      callTargetProfile?: { unitId: string; value: number };
+    }
   | { op: "return_call"; funcIdx: FuncHandle }
   | { op: "call_indirect" | "return_call_indirect"; typeIdx: TypeHandle; tableIdx: number }
   | { op: "drop" }
@@ -222,6 +230,7 @@ type InstrBase =
   | { op: "ref.cast"; typeIdx: TypeHandle }
   | { op: "ref.cast_null"; typeIdx: TypeHandle }
   | { op: "ref.test"; typeIdx: TypeHandle }
+  | { op: "ref.test_null.eq" }
   | { op: "ref.eq" }
   | { op: "ref.func"; funcIdx: FuncHandle }
   | { op: "call_ref"; typeIdx: TypeHandle }
