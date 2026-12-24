@@ -64,7 +64,7 @@ export const globalKeyPlans =
                 globalNames: Object.freeze({
                   stored: Object.freeze([...stored]),
                   live: Object.freeze([...live]),
-                  unseeded,
+                  unseeded: Object.freeze([...unseeded]),
                 }),
               }
             : {}),

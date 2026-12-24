@@ -43,6 +43,7 @@ const [ArrayIteratorPrototype, MapIteratorPrototype, SetIteratorPrototype, Strin
 const IteratorPrototype = getPrototypeOf(GeneratorPrototype);
 const RegExpStringIteratorPrototype = getPrototypeOf("".matchAll(/x/g));
 const IteratorHelperPrototype = getPrototypeOf([].values().map(String));
+const WrapForValidIteratorPrototype = getPrototypeOf(Iterator.from({ next() {} }));
 ${id.slice(1, -1)};`);
 
 it("the complete rows list the own keys of the engine, and beyond them only newer members", () => {
