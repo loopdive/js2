@@ -22,7 +22,6 @@
  * anywhere widens all of it.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { callsInSight } from "../functions/calls-in-sight.js";
 import {
   prepareOrdinaryObjectAccessResolver,
   type OrdinaryObjectAccess,
@@ -33,6 +32,7 @@ import { isTypedArrayFamily, realmConstructorId } from "../program/builtin-proto
 import { aliasedSymbolAt } from "../../shared/aliased-symbol.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
+import { lazyCallsInSight } from "../functions/calls-in-sight.js";
 import { hasCountedArguments, hasSpreadArgument } from "../functions/counted-arguments.js";
 import { someReturnedValue } from "../functions/function-returns.js";
 import { callReadsBinding, preparedOtherWrites, scriptVarWrites } from "../modules/module-binding-script-var.js";
@@ -231,7 +231,6 @@ function provenanceWith(
     return homes.get(declaration);
   };
 
-  const asksProgram = (question: Question): boolean => question === "may-carry" || holdsBigInts;
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
     if (readsScriptVarProperty?.(node)) return true;
     // A pristine TypedArray constructor is a realm function value. Preserve its carrier through local aliases
@@ -397,9 +396,9 @@ function provenanceWith(
             solved,
             carries: (expression) => valueCarries(expression, "may-carry"),
             otherWrites,
+            calls: lazyCallsInSight(checker, sourceFiles, entrySource),
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
             isPristineGlobal: pristine,
-            calls: () => callsInSight(checker, sourceFiles, entrySource),
           }
         : undefined,
     );

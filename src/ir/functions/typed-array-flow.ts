@@ -13,7 +13,7 @@ import { identifierIndex } from "../../shared/callee-name-index.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { TYPED_ARRAY_CONSTRUCTORS } from "../program/builtin-prototype-keys.js";
-import { type CallsInSight, type NamedFunction, passedArguments } from "./calls-in-sight.js";
+import { type CallsInSight, type NamedFunction, calledFunction, passedArguments } from "./calls-in-sight.js";
 import { returnedExpressions } from "./function-body-shape.js";
 
 /** What holds a value: a variable, a parameter, or a function for its result. */
@@ -126,9 +126,7 @@ type FlowSteps = ReturnType<typeof flowSteps>;
 
 /** The single steps of the flow: where a value comes from and goes to, and what a place takes and hands out. */
 function flowSteps(program: TypedArrayProgram) {
-  const { declarationOf, isBuiltinConstructor, keepsInitializer } = program;
-  let callsOf: CallsInSight | undefined;
-  const inSight = (): CallsInSight => (callsOf ??= program.calls());
+  const { calls: inSight, declarationOf, isBuiltinConstructor, keepsInitializer } = program;
   const readsOf = new Map<ts.Declaration, ts.Identifier[]>();
   const sortedNames = new Map<ts.SourceFile, Set<string>>();
 
@@ -147,10 +145,8 @@ function flowSteps(program: TypedArrayProgram) {
       ? declaration
       : undefined;
   };
-  const calleeOf = ({ expression, questionDotToken }: ts.CallExpression): NamedFunction | undefined => {
-    const callee = ts.isIdentifier(expression) && !questionDotToken ? declarationOf(expression) : undefined;
-    return callee && inSight().has(callee) ? (callee as NamedFunction) : undefined;
-  };
+  const calleeOf = (call: ts.CallExpression): NamedFunction | undefined =>
+    calledFunction(call, inSight(), declarationOf);
   /** The place the value goes to; `null` where it is dropped, and `undefined` where something else is done with it. */
   const receiverOf = (value: ts.Expression): TypedArrayPlace | null | undefined => {
     const passed = outermostParenthesized(value);
