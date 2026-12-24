@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
-import { LINE_TERMINATOR } from "./predicates.js";
+import { isInsideAsyncFunction, LINE_TERMINATOR } from "./predicates.js";
 
 export type RegisterCheck = (
   kinds: readonly ts.SyntaxKind[],
@@ -89,8 +89,10 @@ export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
   });
 
   // (#8972) `await: 1` in a module parses as an `await` without its operand, followed by a label without its name.
+  // In a script outside an async function, `await` is a name, which the parser does not always see.
   const { DeleteExpression, TypeOfExpression, VoidExpression, AwaitExpression } = ts.SyntaxKind;
   on([DeleteExpression, TypeOfExpression, VoidExpression, AwaitExpression], (ctx, node) => {
+    if (node.kind === AwaitExpression && ctx.scriptGoal && !isInsideAsyncFunction(node)) return;
     const { expression } = node as ts.DeleteExpression | ts.TypeOfExpression | ts.VoidExpression | ts.AwaitExpression;
     if (nodeIsParserSynthesizedMissing(expression)) ctx.addError(node, "Expression expected after unary operator");
   });

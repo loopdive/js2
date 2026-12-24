@@ -24,6 +24,7 @@ import {
 import { returnedExpressions } from "../functions/function-body-shape.js";
 import { TYPED_ARRAY_CONSTRUCTORS } from "../program/builtin-prototype-keys.js";
 import { numberMathCallee } from "./math-method-table.js";
+import { numberKeys } from "./number-names.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
 import {
   exactKey,
@@ -41,6 +42,8 @@ import {
 interface MemberStore {
   readonly receiver: ts.Expression | undefined;
   readonly key: string | undefined;
+  /** The key of `o[k] = v`. */
+  readonly computedStoreKey?: ts.Expression;
   readonly value?: ts.Expression;
 }
 
@@ -261,6 +264,7 @@ export function memberWrites(node: ts.Node, write: (write: MemberWrite) => void)
     write({
       receiver: node.expression,
       key: ts.isPropertyAccessExpression(node) ? node.name.text : exactKey(keyValues(node.argumentExpression)),
+      computedStoreKey: ts.isElementAccessExpression(node) ? node.argumentExpression : undefined,
       value: storedValue(node),
     });
   else if (ts.isWithStatement(node)) write(EVERY_KEY);
@@ -282,7 +286,7 @@ export function memberWrites(node: ts.Node, write: (write: MemberWrite) => void)
 
 /**
  * No identifier: what a typed array holds beside its elements, under the key `undefined` (`X[k]` with a missing `k`). An
- * element takes only a number, so a store by a key the source does not spell counts as one of that property.
+ * element takes only a number, so a store counts as one of that property unless its key is a number (`numberKeys`).
  */
 const MISSING_ELEMENT = "";
 
@@ -501,14 +505,15 @@ export function realmMemberFacts(
         ({ receiver, key }) =>
           key === undefined && makersOf(receiver!)!.some((maker) => maker !== undefined && maker !== CREATE),
       );
-      const isTypedArrayStore = ({ receiver, key }: MemberStore): boolean =>
-        (key === undefined || key === "undefined") &&
+      const isNumberKey = numberKeys(bindings);
+      const mayStoreMissing = ({ receiver, key, computedStoreKey }: MemberStore): boolean =>
+        (key === "undefined" || (key === undefined && !(computedStoreKey && isNumberKey(computedStoreKey)))) &&
         receiver !== undefined &&
         makersOf(receiver)?.some((maker) => maker !== undefined && TYPED_ARRAYS.has(maker)) === true;
       const inheritsUnseen =
         keys.has("undefined") ||
         writes.some((write) => "replacesPrototype" in write || ("key" in write && write.key === "__proto__"));
-      const missing = inheritsUnseen ? undefined : storedValues(stores.filter(isTypedArrayStore));
+      const missing = inheritsUnseen ? undefined : storedValues(stores.filter(mayStoreMissing));
       return { ...computedReadFacts(computedKeys, bindings, keys, isTypedArray, missing), writesArraysByKey };
     }
     rebound.forEach((name) => fresh.delete(name));

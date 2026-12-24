@@ -63,7 +63,7 @@ const BASE_KEYWORDS = { number: ts.SyntaxKind.NumberKeyword, bigint: ts.SyntaxKi
 /** No code of TypeScript's own. */
 const REFUSAL_CODE = 8930000;
 /** A file without an alias of one of the names has nothing to do. */
-const DECLARES_ALIAS = /\btype\s+[iuf]\d{1,2}\s*=/;
+export const DECLARES_ALIAS = /\btype\s+[iuf]\d{1,2}\s*=/;
 
 /**
  * `program` with the conversions of its fixed-width types, and an error at each place that cannot be given its type.

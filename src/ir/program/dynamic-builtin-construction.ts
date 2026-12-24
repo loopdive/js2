@@ -66,12 +66,13 @@ interface Operands {
   readonly object: (intrinsic: Arm) => Arm;
 }
 
-const OBJECT = realmConstructorId("Object") as HeritageConstructor;
+const OBJECT = realmConstructorId("Object") as ConcreteConstructor;
 
+/** A constructor whose own construction makes the object. %Iterator%'s makes none for itself (`iteratorConstruct`). */
+type ConcreteConstructor = Exclude<HeritageConstructor, { readonly family: "iterator" }>;
 /** The realm constructors the program names as a class heritage or as the target of a `Reflect.construct`. */
-const namedConstructors = (b: ObjectStaticBuilders): HeritageConstructor[] => [
-  ...(b.program.objects.newTargetConstructors ?? []),
-];
+const namedConstructors = (b: ObjectStaticBuilders): ConcreteConstructor[] =>
+  [...(b.program.objects.newTargetConstructors ?? [])].filter((ctor) => ctor.family !== "iterator");
 
 /** The parents' identity tests of a `super(…)`. */
 export function builtinSuperTests(
@@ -144,7 +145,7 @@ export const constructBuiltin =
       .filter((ctor) => !isTypedArrayFamily(ctor.family) && ctor.family !== "regexp" && (known ?? ctor).id === ctor.id)
       .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
     const iterator =
-      known === undefined && reachesIteratorConstructor(b.program)
+      (known === undefined || known.family === "iterator") && reachesIteratorConstructor(b.program)
         ? [() => identityTest(b, instr, ITERATOR_ID, callee, iteratorConstruct(b, instr, newTarget))]
         : [];
     return builtinMethodChain(
@@ -203,7 +204,7 @@ const withArguments =
   };
 
 /** `ctor`'s object with the [[Prototype]] of newTarget, read at the step its specification reads it. */
-function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: HeritageConstructor): Arm {
+function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: ConcreteConstructor): Arm {
   const { instr, callee, list, prototype } = operands;
   const construction = (result: IrValueId): RealmConstruction => ({
     kind: "dyn.construct",
