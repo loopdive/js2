@@ -10,6 +10,7 @@
  * certain, because it does not see a store or takes a path for impossible that is not.
  */
 import { ts, forEachChild } from "../ts-api.js";
+import { programWith } from "./edited-program.js";
 import type { TypedAST } from "./index.js";
 import { checkerOracleOf, identifierWriteFact, type TypeFact, type TypeOracle } from "./oracle.js";
 import {
@@ -406,23 +407,6 @@ function splitOf(
   return { names, variables };
 }
 
-/** The program `program` is, with `file` in the place of its file of that name. */
-function programWith(program: ts.Program, file: ts.SourceFile): ts.Program {
-  const fileOf = (name: string) => (name === file.fileName ? file : program.getSourceFile(name));
-  const library = program.getSourceFiles().find((source) => program.isSourceFileDefaultLibrary(source));
-  return ts.createProgram(program.getRootFileNames(), program.getCompilerOptions(), {
-    getSourceFile: fileOf,
-    fileExists: (name) => fileOf(name) !== undefined,
-    readFile: (name) => fileOf(name)?.text,
-    getDefaultLibFileName: () => library?.fileName ?? "lib.d.ts",
-    writeFile: () => {},
-    getCurrentDirectory: () => program.getCurrentDirectory(),
-    getCanonicalFileName: (name) => name,
-    useCaseSensitiveFileNames: () => true,
-    getNewLine: () => "\n",
-  });
-}
-
 /**
  * The rejected `ast`, or, if `isAccepted`, what it is with the retyped variables of its JavaScript file split. Two
  * splits must be accepted. The one with every type declared shows the errors that a missing type hides at another
@@ -439,7 +423,7 @@ export function withSplitVariables(ast: TypedAST, isAccepted: (ast: TypedAST) =>
   const astWith = (declaresUnproven: boolean): TypedAST => {
     const sourceFile = parse();
     splitVariables(sourceFile, split, declaresUnproven);
-    const program = programWith(ast.program, sourceFile);
+    const program = programWith(ast.program, [sourceFile]);
     const checker = traceTs5Checker(programTypeChecker(program));
     const syntacticDiagnostics = program.getSyntacticDiagnostics(sourceFile);
     const diagnostics = [...syntacticDiagnostics, ...program.getSemanticDiagnostics(sourceFile)];
@@ -454,7 +438,7 @@ export function withSplitVariables(ast: TypedAST, isAccepted: (ast: TypedAST) =>
 function findSplit(original: ts.Program, file: ts.SourceFile): Split {
   const declared: Declared = new Map();
   for (;;) {
-    const checker = programTypeChecker(programWith(original, file));
+    const checker = programTypeChecker(programWith(original, [file]));
     const retyped = retypedVariables(file, checker, declared);
     const { types, uncertain, unproven } = typesOfNames(file, checker, declared);
     // The types are certain only once every store is known to the declarations.

@@ -21,10 +21,11 @@ import {
   isNumericReaderOperator,
 } from "../analysis/operand-admissibility.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
+import type { CallsInSight } from "../functions/calls-in-sight.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import type { MissingNumbers } from "./missing-numbers.js";
 import { type InitializedLocal, isNumberFact } from "./proven-numbers.js";
-import type { VectorMethodCalls } from "./vector-method-calls.js";
+import { answeringFunction, type VectorMethodCalls } from "./vector-method-calls.js";
 
 export interface NumberConsumption
   extends MissingNumbers, Pick<VectorMethodCalls, "answeredTo" | "argumentOf" | "isDiscarded"> {
@@ -37,22 +38,24 @@ export interface NumberConsumption
   readonly holdsNumbers: (array: ts.Expression) => boolean;
   /** The array is one that keeps apart what a store under a missing key would make a property of it. */
   readonly isBuffer: (array: ts.Expression) => boolean;
+  readonly calls: () => CallsInSight;
   /** Both operands of the equality are elements that differ from a missing one. */
   readonly tellsMissingApart: (equality: ts.BinaryExpression) => boolean;
 }
 
 /**
  * Whether ToNumber is all the user of a value applies to it, or its truth: `undefined` and NaN agree. (#8993) A local
- * that takes the value is such a user if all of its own are.
+ * that takes the value is such a user if all of its own are, (#9121) and so is a function that answers it if every call
+ * of it is.
  */
 export function numberConsumers(program: NumberConsumption): (value: ts.Expression) => boolean {
   const { oracle, solved, isNumber, holdsNumbers, mayBeMissing, mayBeNaN, tellsMissingApart } = program;
-  const { answeredTo, argumentOf, isDiscarded, isBuffer, isInitializedLocal, onlyHoldsNumbers } = program;
+  const { answeredTo, argumentOf, isDiscarded, isBuffer, isInitializedLocal, onlyHoldsNumbers, calls } = program;
 
   const isConsumedAsNumber = (consumed: ts.Expression): boolean => {
     const value = outermostParenthesized(consumed);
     const user = value.parent;
-    // What a method answers for no element is `undefined` in its type too.
+    // What a call answers may be `undefined` in its type too.
     if (!ts.isCallExpression(consumed) && !isNumberFact(oracle.typeFactOf(consumed))) return false;
     const local = localTaking(value);
     if (local) return onlyHoldsNumbers(local) && !hasOtherUser(local);
@@ -61,6 +64,8 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
     const answered = answeredTo(value);
     if (answered !== undefined) return answered !== "number";
     if (isCondition(value)) return true;
+    const fn = answeringFunction(value);
+    if (fn) return !answersOtherUser(fn);
     // A value stored into such an array: it reads it back as a number.
     if (ts.isCallExpression(user))
       return ["stored", "converted"].includes(argumentOf(value) as string) || isPassedAsNumber(value, oracle);
@@ -106,6 +111,12 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
       forEachChild(node, isOtherUse) === true;
     return isOtherUse(enclosingFunctionBody(local)!);
   });
+  const answersOtherUser = solved(
+    (fn: ts.Declaration): boolean =>
+      calls()
+        .get(fn)
+        ?.every((call) => isDiscarded(call) || isConsumedAsNumber(call)) !== true,
+  );
   /** The use stores into the local, and reads no more than ToNumber of it. */
   const isUpdateOf = (name: ts.Identifier): boolean => {
     const user = name.parent;
@@ -122,7 +133,7 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
 }
 
 /** `v++`, `--v`. */
-export function isUpdate(node: ts.Node): boolean {
+export function isUpdate(node: ts.Node): node is ts.PrefixUnaryExpression | ts.PostfixUnaryExpression {
   return (
     ts.isPostfixUnaryExpression(node) ||
     (ts.isPrefixUnaryExpression(node) &&

@@ -38,8 +38,10 @@ import {
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, functionMethodTest, tagAnswer } from "./dynamic-builtin-methods.js";
+import { functionToString } from "./dynamic-function-methods.js";
 import { functionSourceText } from "./dynamic-function-operations.js";
 import { unmodelledKeyPath } from "./dynamic-member-access.js";
+import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BIGINT_TO_NUMBER, bigintText } from "./dynamic-bigint.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
@@ -529,7 +531,8 @@ export function conversionBuilders(
   program: LegalizationProgram,
   statics: () => ObjectStaticBuilders,
 ) {
-  const { kinds, admitted, intrinsic, fresh, anyKind, text, branch, kindChain } = builders;
+  const { kinds, admitted, intrinsic, fresh, anyKind, text, branch, answeringProxies } = builders;
+  const { kindChain } = answeringProxies;
   const boxedNaN = (instr: IrInstr, result: IrValueId): IrInstr[] => {
     const nan = fresh();
     return [numberConst(NaN, nan), intrinsic(instr, "js.number.box", [nan], result)];
@@ -566,11 +569,12 @@ export function conversionBuilders(
   const toPrimitiveBody = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     const { hint } = variant;
     const unknownText: Arm = (r) => builders.abort(instr, SOURCE_TEXT[hint === "number" ? "default" : hint], r);
-    // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
-    const sourceText: Arm = (r) =>
-      hint === "number"
-        ? boxedNaN(instr, r)
-        : functionSourceText({ fresh, branch, text, program }, value, unknownText)(r);
+    // A function's own text is NaN to ToNumber; ToString and `+` need the text itself. A proxy's `this` may be no function.
+    const sourceText: Arm = (r) => {
+      if (variant.receiver === "proxy") return functionToString(statics(), { instr, receiver: value }, r);
+      if (hint === "number") return boxedNaN(instr, r);
+      return functionSourceText({ fresh, branch, text, program }, value, unknownText)(r);
+    };
     const b = {
       carrier: CARRIER,
       fresh,
@@ -578,12 +582,16 @@ export function conversionBuilders(
       branch,
       isCallable: admitted.includes("function") ? (method: IrValueId) => builders.callable(instr, method) : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
+      get: (key: IrValueId, method: IrValueId) =>
+        variant.receiver === "proxy"
+          ? sharedObjectOperation("get", [value, key, value], method)
+          : realmCall("js.object.get", [value, key, value], method),
       // ToNumber reads the root's "[object Function]" as NaN too.
       functionWithoutToString: (r: IrValueId) =>
         hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, FUNCTION_WITHOUT_TO_STRING, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) => [
         // (#8338) Function.prototype.toString, which the realm holds wherever a conversion reads the key.
-        ...(name === "toString" && variant.receiver === "function"
+        ...(name === "toString" && variant.receiver !== "object"
           ? [() => functionMethodTest(statics(), instr, name, method, sourceText)]
           : []),
         ...conversionMethodTests(statics(), program, name, {
