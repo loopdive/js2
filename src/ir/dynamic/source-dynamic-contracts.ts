@@ -612,18 +612,14 @@ const makesLiteralCodeFunctions = (code: LiteralDynamicCodeSites): boolean =>
 const takesDynamicValues = (checker: ts.TypeChecker, policy: LanePolicy, fn: ts.FunctionDeclaration): boolean =>
   fn.parameters.every((parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic");
 
-/**
- * The calls by name of each part of the program. (#8894) A module an `import()` runs has bindings of its own and reaches
- * the Script's names through its global object.
- */
+/** The calls by name of each part of the program, whose sources but the modules an `import()` runs are `beside`. */
 function callsByNameOf(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
-  own: readonly ts.SourceFile[],
+  beside: readonly ts.SourceFile[],
   imports: DynamicImports,
 ): readonly CallsByName[] {
   const [ownStartup, ...libraries] = programParts(startupSources);
-  const beside = own.filter((source) => !imports.deferred.has(source));
   return programCallsByName(checker, [...importingParts(ownStartup, imports), ...libraries], beside);
 }
 
@@ -677,9 +673,11 @@ export function programDynamicContracts(
   const own = ownSources(sourceFiles);
   const ownStartup = ownSources(startupSources);
   const isStrict = (code: ts.Node): boolean => input.codeStrictness?.(code) === true;
-  const callsByName = callsByNameOf(checker, startupSources, own, imports);
+  // (#8894) A module an `import()` runs has bindings of its own and reaches the Script's names through its global object.
+  const beside = own.filter((source) => !imports.deferred.has(source));
+  const calls = callsByNameOf(checker, startupSources, beside, imports);
   const declarationValues = functionObjects
-    ? callsByName.flatMap(({ part, calledByName }) =>
+    ? calls.flatMap(({ part, calledByName }) =>
         declarationsReadAsValues(checker, part, {
           calledByName,
           moduleExports,
@@ -692,8 +690,7 @@ export function programDynamicContracts(
       )
     : [];
   const undefinedReceiver = undefinedReceivers(functionObjects, declarationValues, isStrict);
-  const receiverFree = (code: ts.Node): boolean =>
-    literalCode.isolatedEvalOwners?.has(code) === true || undefinedReceiver(code);
+  const receiverFree = (code: ts.Node) => literalCode.isolatedEvalOwners?.has(code) === true || undefinedReceiver(code);
   const blockFunctions = functionObjects ? scriptBlockFunctions(ownStartup) : [];
   const sourceGoal = planSourceGoal(input.entrySource ?? ownStartup[0], input.entrySourceGoal, ownStartup);
   // Every verified global eval text executes against the entry's global object. Only the
@@ -726,8 +723,7 @@ export function programDynamicContracts(
         scriptGoal: isScript,
         evalGlobalNames,
         libraryNames: libraryGlobals(sourceFiles),
-        receivesGlobalObject: (fn) =>
-          !isStrict(fn) && isCalledWithoutReceiver(checker, callsByName[0]!.calledByName, fn),
+        receivesGlobalObject: (fn) => !isStrict(fn) && isCalledWithoutReceiver(checker, calls[0]!.calledByName, fn),
       })
     : undefined;
   const closureIsDynamic = closureContract(policy);
