@@ -2,6 +2,7 @@
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { DISPOSABLE_STACK_METHODS, DISPOSABLE_STACK_PROTOTYPE } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import {
   EAGER_ITERATOR_HELPERS,
@@ -25,7 +26,7 @@ import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
 import { ASYNC_GENERATOR_ALGORITHMS, asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
-import { dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
+import { bufferResize, bufferTransfer, dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
 import { UINT8_ARRAY_METHOD_ALGORITHMS, UINT8_ARRAY_STATIC_ALGORITHMS } from "./dynamic-uint8-array-text.js";
@@ -58,16 +59,22 @@ import {
   STRING_ITERATOR_ID,
   BIGINT_ID,
   BIGINT_STATICS,
+  DATA_VIEW_ACCESSES,
   SYMBOL_ID,
   SYMBOL_STATICS,
   ERROR_IS_ERROR_ID,
   FUNCTION_PROTOTYPE_ID,
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
+  BUFFER_RESIZE_METHOD,
+  BUFFER_TRANSFER_METHODS,
+  NAMED_BUFFER_GETTERS,
   NATIVE_GETTER_IDS,
   ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_METHODS,
   REGEXP_EXEC_ID,
+  REGEXP_COMPILE_ID,
+  REGEXP_COMPILE_METHOD,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
   REGEXP_TEST_METHOD,
@@ -154,10 +161,12 @@ import { rawJson } from "./dynamic-raw-json.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { arrayToReversed, arrayToSpliced, arrayWith } from "./dynamic-array-copies.js";
 import { regexpSymbolSplit } from "./dynamic-regexp-split.js";
+import { regexpSymbolMatchAll } from "./regexp-match-all.js";
+import { arrayCopyWithin, arrayFill } from "./dynamic-array-fill.js";
 import { regexpSymbolReplace } from "./regexp-symbol-replace.js";
 import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
+import { regexpCompile } from "./regexp-compile.js";
 import { regexpExec, regexpSymbolMatchOrSearch, regexpTest } from "./dynamic-regexp-test.js";
-import { arrayCopyWithin, arrayFill } from "./dynamic-array-fill.js";
 import { arrayAt } from "./dynamic-array-at.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
@@ -166,6 +175,7 @@ import { arrayShift, arrayUnshift } from "./dynamic-array-shift.js";
 import { arrayFlat, arrayFlatMap } from "./dynamic-array-flat.js";
 import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort, arrayToSorted } from "./dynamic-array-sort.js";
+import { disposableStackMethod } from "./dynamic-disposable-stacks.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
 import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
 import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
@@ -187,6 +197,8 @@ export interface BuiltinRung {
   readonly thisless?: boolean;
   /** (#8071) The realm itself calls it through a value (a job calls a thenable's `then`), whatever the source reads. */
   readonly realmCalls?: boolean;
+  /** (#8624) No receiver but a string or a String object finds it under its name. */
+  readonly ofString?: true;
   /** (#8142) It has a [[Construct]], which `new` through a value answers (`dynamic-held-constructors.ts`). */
   readonly constructible?: true;
   readonly ids: readonly string[];
@@ -248,6 +260,7 @@ const REGEXP_SYMBOL_ALGORITHMS: Readonly<Record<RegExpSymbolMethod["name"], Algo
   match: regexpSymbolMatchOrSearch("match"),
   search: regexpSymbolMatchOrSearch("search"),
   replace: regexpSymbolReplace,
+  matchAll: regexpSymbolMatchAll,
 };
 /**
  * Whether a value of the program may be `rung`'s built-in: the source reads its name as a value
@@ -257,13 +270,13 @@ const REGEXP_SYMBOL_ALGORITHMS: Readonly<Record<RegExpSymbolMethod["name"], Algo
 export const heldAsValue = (program: LegalizationProgram, rung: Pick<BuiltinRung, "name" | "realmCalls">): boolean =>
   rung.name === undefined || rung.realmCalls === true || program.objects.methodValues.has(rung.name);
 
-function uncoerced(value: IrValueId, definitions: ReadonlyMap<IrValueId, IrInstr>): IrValueId {
+export function uncoerced(value: IrValueId, definitions: ReadonlyMap<IrValueId, IrInstr>): IrValueId {
   const definition = definitions.get(value);
   return definition?.kind === "coerce.to_externref" ? definition.value : value;
 }
 
 /** The name `call` calls, when it is `o.m(…)`: the dispatcher's call of a [[Get]] of a constant key on its receiver. */
-function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInstr>): string | undefined {
+export function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInstr>): string | undefined {
   const callee = definitions.get(uncoerced(call.args[1]!, definitions));
   if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(call.args[0]!, definitions)) return undefined;
   return constantKeyOf(definitions, callee.key);
@@ -274,10 +287,16 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
   realmCall("js.object.call-getter", [callee, receiver], result),
 ];
 
-/** (#8157) One rung for every native getter of the program's families: one membership test, one call. */
+/**
+ * (#8157) One rung for every native getter of the program's families, (#8571) one held by name where the source spells
+ * it: one membership test, one call.
+ */
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   const ids = [
     ...NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held),
+    ...(holdsFamily(program, "buffer")
+      ? NAMED_BUFFER_GETTERS.filter(([name]) => heldAsValue(program, { name })).map(([, id]) => id)
+      : []),
     ...(reachesIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
   ];
   // A descriptor can expose any held @@species getter. TypedArray is reached
@@ -350,6 +369,31 @@ const ARRAY_ALGORITHMS = {
   entries: arrayIteratorMethod("entries", arrayLikeElements),
 };
 
+/** The methods of an ArrayBuffer and a DataView. */
+const bufferRungs = (program: LegalizationProgram): BuiltinRung[] => [
+  bufferSliceRung("ArrayBuffer"),
+  identityRung(realmMethodId("ArrayBuffer.prototype", BUFFER_RESIZE_METHOD), bufferResize, {
+    name: BUFFER_RESIZE_METHOD,
+  }),
+  ...BUFFER_TRANSFER_METHODS.map((name) =>
+    identityRung(realmMethodId("ArrayBuffer.prototype", name), (b, call, r) => bufferTransfer(b, call, name, r), {
+      name,
+    }),
+  ),
+  identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
+    name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
+    thisless: true,
+  }),
+  // A BigInt element's accessor is a rung where the program holds BigInts, which its name brings.
+  ...BUILTIN_RUNG_NAMES.dataView
+    .filter((name) => !DATA_VIEW_ACCESSES[name].bigint || holdsFamily(program, "bigint"))
+    .map((name) =>
+      identityRung(realmMethodId("DataView.prototype", name), (b, call, r) => dataViewMethod(b, call, name, r), {
+        name,
+      }),
+    ),
+];
+
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
@@ -378,7 +422,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(objects.wrappers.has("String")
       ? BUILTIN_RUNG_NAMES.string.map((name) =>
-          identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), { name }),
+          identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), {
+            name,
+            ofString: true,
+          }),
         )
       : []),
     ...(holdsFamily(program, "date")
@@ -408,20 +455,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             : []),
         ]
       : []),
-    ...(holdsFamily(program, "buffer")
-      ? [
-          bufferSliceRung("ArrayBuffer"),
-          identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
-            name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
-            thisless: true,
-          }),
-          ...BUILTIN_RUNG_NAMES.dataView.map((name) =>
-            identityRung(realmMethodId("DataView.prototype", name), (b, call, r) => dataViewMethod(b, call, name, r), {
-              name,
-            }),
-          ),
-        ]
-      : []),
+    ...(holdsFamily(program, "buffer") ? bufferRungs(program) : []),
     ...(holdsFamily(program, "sharedBuffer") ? [bufferSliceRung("SharedArrayBuffer")] : []),
     ...(holdsFamily(program, "typedArray")
       ? [
@@ -525,6 +559,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ...REGEXP_SYMBOL_METHODS.filter(({ name }) => mayReplaceSymbolMethod(objects, name)).map(({ name, id }) =>
             identityRung(id, REGEXP_SYMBOL_ALGORITHMS[name], {}),
           ),
+          identityRung(REGEXP_COMPILE_ID, regexpCompile, { name: REGEXP_COMPILE_METHOD }),
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
           ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
         ]
@@ -605,6 +640,16 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "promise")
       ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))
       : []),
+    // (#8565) A stack's disposal calls `dispose` of a resource that is another stack.
+    ...(holdsFamily(program, "disposableStack")
+      ? DISPOSABLE_STACK_METHODS.map((name) =>
+          identityRung(
+            realmMethodId(DISPOSABLE_STACK_PROTOTYPE, name),
+            (b, call, r) => disposableStackMethod(b, name, call, r),
+            { name, realmCalls: name === "dispose" },
+          ),
+        )
+      : []),
     // (#8333) Await's closures, which the start of an async function creates.
     ...(holdsFamily(program, "asyncFunction")
       ? AWAIT_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {}))
@@ -654,8 +699,14 @@ export function dynamicPrototypeMethodCall(
   const call: BuiltinCall = { instr, callee, receiver, args, radix, detached: name === undefined };
   const atSite = (rung: BuiltinRung): boolean =>
     call.detached ? rung.thisless === true && heldAsValue(b.program, rung) : rung.name === name;
-  const tests = heldBuiltinRungs(b.program)
-    .filter(atSite)
+  // (#8624) A direct string call leaves the site to the receivers that are no string.
+  const readsStringMethod =
+    b.program.stringMethodsArePristine !== true ||
+    b.kinds.kindsOf(receiver).includes("string") ||
+    b.program.objects.mayHoldStringObjects;
+  const held = heldBuiltinRungs(b.program).filter(atSite);
+  const tests = held
+    .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
     .map((rung) => () => rung.test(b, call));
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
@@ -681,7 +732,8 @@ export function dynamicPrototypeMethodCall(
   if (
     tests.length === 0 &&
     (b.program.objects.functions ||
-      ![...b.program.objects.staticValues].some((value) => nativeObjectStatic(value) === undefined))
+      (held.length === 0 &&
+        ![...b.program.objects.staticValues].some((value) => nativeObjectStatic(value) === undefined)))
   )
     return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {

@@ -7,6 +7,7 @@
 // importing the shared predicate / rule helpers, so behaviour is identical.
 import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { ts, forEachChild } from "../../ts-api.js";
+import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
 import { registerRequiredSyntaxChecks } from "./required-syntax.js";
 import {
@@ -610,7 +611,7 @@ on([ts.SyntaxKind.ForInStatement], (ctx, node) => {
   if (ts.isForInStatement(node)) {
     const init = node.initializer;
     if (ts.isVariableDeclarationList(init)) {
-      const isLexical = (init.flags & ts.NodeFlags.Let) !== 0 || (init.flags & ts.NodeFlags.Const) !== 0;
+      const isLexical = !isVarDeclarationList(init);
       // ES spec: 'using' declarations are not allowed in for-in (only for-of)
       const isUsing = (init.flags & ts.NodeFlags.Using) !== 0;
       if (isUsing) {
@@ -654,8 +655,7 @@ on([ts.SyntaxKind.ForOfStatement], (ctx, node) => {
   if (ts.isForOfStatement(node)) {
     const init = node.initializer;
     if (ts.isVariableDeclarationList(init)) {
-      const isLexical = (init.flags & ts.NodeFlags.Let) !== 0 || (init.flags & ts.NodeFlags.Const) !== 0;
-      const isUsing = (init.flags & ts.NodeFlags.Using) !== 0;
+      const isLexical = !isVarDeclarationList(init);
       // Both var and lexical: no initializers allowed
       for (const decl of init.declarations) {
         if (decl.initializer) {
@@ -675,22 +675,6 @@ on([ts.SyntaxKind.ForOfStatement], (ctx, node) => {
         }
         for (const name of dupes) {
           ctx.addError(node, `Duplicate binding '${name}' in for-of declaration`);
-        }
-      }
-      // ES spec: BoundNames of using ForDeclaration may not contain "let"
-      if (isUsing) {
-        for (const decl of init.declarations) {
-          if (ts.isIdentifier(decl.name) && decl.name.text === "let") {
-            ctx.addError(decl.name, "Using declarations may not bind 'let'");
-          }
-        }
-        // ES spec: BoundNames of using must not conflict with body var declarations
-        const boundNames = new Set<string>();
-        for (const decl of init.declarations) {
-          if (ts.isIdentifier(decl.name)) boundNames.add(decl.name.text);
-        }
-        if (boundNames.size > 0 && ts.isBlock(node.statement)) {
-          collectVarDeclaredNamesInBlock(ctx, node.statement, boundNames);
         }
       }
     }
@@ -961,8 +945,7 @@ on(
       if (paramNames.size > 0) {
         for (const stmt of node.body.statements) {
           if (ts.isVariableStatement(stmt)) {
-            const flags = stmt.declarationList.flags;
-            if ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) {
+            if (!isVarDeclarationList(stmt.declarationList)) {
               for (const decl of stmt.declarationList.declarations) {
                 if (ts.isIdentifier(decl.name) && paramNames.has(decl.name.text)) {
                   ctx.addError(
@@ -989,10 +972,7 @@ on([ts.SyntaxKind.LabeledStatement], (ctx, node) => {
     // label: let x; or label: const x;
     if (ts.isVariableStatement(stmt)) {
       const flags = stmt.declarationList.flags;
-      if (
-        ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) &&
-        !isAsiLetExpressionStatement(ctx.sourceFile, stmt, flags)
-      ) {
+      if (!isVarDeclarationList(stmt.declarationList) && !isAsiLetExpressionStatement(ctx.sourceFile, stmt, flags)) {
         ctx.addError(node, "Lexical declaration (let/const) cannot appear in a labeled statement");
       }
     }
@@ -1003,13 +983,13 @@ on([ts.SyntaxKind.LabeledStatement], (ctx, node) => {
   }
 });
 
-// ── let/const in single-statement positions ──────────────────────
+// ── let/const/using in single-statement positions ──────────────────────
 // ES spec: LetOrConst is not allowed in the Statement position of
 // if, else, while, do-while, for bodies.
 on([ts.SyntaxKind.VariableStatement], (ctx, node) => {
   if (ts.isVariableStatement(node)) {
     const flags = node.declarationList.flags;
-    if ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) {
+    if (!isVarDeclarationList(node.declarationList)) {
       const parent = node.parent;
       if (parent && isStatementPosition(parent, node) && !isAsiLetExpressionStatement(ctx.sourceFile, node, flags)) {
         ctx.addError(node, "Lexical declaration cannot appear in a single-statement context");
@@ -1048,7 +1028,7 @@ on([ts.SyntaxKind.VariableDeclaration], (ctx, node) => {
   if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "let") {
     const declList = node.parent;
     if (ts.isVariableDeclarationList(declList)) {
-      if ((declList.flags & ts.NodeFlags.Let) !== 0 || (declList.flags & ts.NodeFlags.Const) !== 0) {
+      if (!isVarDeclarationList(declList)) {
         ctx.addError(node.name, "'let' is disallowed as a lexically bound name");
       }
     }
@@ -1061,7 +1041,7 @@ on([ts.SyntaxKind.ForStatement, ts.SyntaxKind.ForInStatement, ts.SyntaxKind.ForO
   if (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)) {
     const init = ts.isForStatement(node) ? node.initializer : node.initializer;
     if (init && ts.isVariableDeclarationList(init)) {
-      const isLexical = (init.flags & ts.NodeFlags.Let) !== 0 || (init.flags & ts.NodeFlags.Const) !== 0;
+      const isLexical = !isVarDeclarationList(init);
       if (isLexical) {
         const lexNames = new Set<string>();
         for (const decl of init.declarations) {
@@ -1486,8 +1466,7 @@ on([ts.SyntaxKind.CatchClause], (ctx, node) => {
     if (node.block && catchNames.size > 0) {
       for (const stmt of node.block.statements) {
         if (ts.isVariableStatement(stmt)) {
-          const flags = stmt.declarationList.flags;
-          if ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) {
+          if (!isVarDeclarationList(stmt.declarationList)) {
             for (const decl of stmt.declarationList.declarations) {
               if (ts.isIdentifier(decl.name) && catchNames.has(decl.name.text)) {
                 ctx.addError(decl.name, `Cannot redeclare catch variable '${decl.name.text}' with lexical declaration`);
@@ -2195,9 +2174,6 @@ on([ts.SyntaxKind.VariableStatement], (ctx, node) => {
     if (parent && (ts.isCaseClause(parent) || ts.isDefaultClause(parent))) {
       ctx.addError(node, "Using declarations cannot appear directly in switch case/default statement lists");
     }
-    if (parent && isStatementPosition(parent, node)) {
-      ctx.addError(node, "Using declarations cannot appear in a single-statement context");
-    }
     if (ts.isSourceFile(parent) && !ts.isExternalModule(parent)) {
       const isAwaitUsing = (node.declarationList.flags & ts.NodeFlags.AwaitUsing) === ts.NodeFlags.AwaitUsing;
       ctx.addError(
@@ -2207,16 +2183,21 @@ on([ts.SyntaxKind.VariableStatement], (ctx, node) => {
           : "'using' declarations are not allowed at the top level of scripts",
       );
     }
-    // ── 'using' binding restrictions ──────────────────────────────
-    // ES spec: UsingDeclaration only allows BindingIdentifier, not patterns.
-    // `using {} = x` and `using [] = x` are SyntaxErrors.
-    // Each binding must also have an initializer (using is always IsConstantDeclaration).
-    for (const decl of node.declarationList.declarations) {
-      if (!ts.isIdentifier(decl.name)) {
-        ctx.addError(decl.name, "Using declarations require a binding identifier, not a destructuring pattern");
-      } else if (!decl.initializer) {
-        ctx.addError(decl, "Using declarations require an initializer");
-      }
+  }
+});
+
+// ── 'using' binding restrictions, of a statement and of a loop head ──
+// ES spec: UsingDeclaration only allows BindingIdentifier, not patterns.
+// `using {} = x` and `using [] = x` are SyntaxErrors.
+// Each binding must also have an initializer (using is always IsConstantDeclaration), which a for-of head has none of.
+on([ts.SyntaxKind.VariableDeclarationList], (ctx, node) => {
+  if (!ts.isVariableDeclarationList(node) || !isResourceDeclarationList(node)) return;
+  const bindsElements = ts.isForOfStatement(node.parent) || ts.isForInStatement(node.parent);
+  for (const decl of node.declarations) {
+    if (!ts.isIdentifier(decl.name)) {
+      ctx.addError(decl.name, "Using declarations require a binding identifier, not a destructuring pattern");
+    } else if (!decl.initializer && !bindsElements) {
+      ctx.addError(decl, "Using declarations require an initializer");
     }
   }
 });

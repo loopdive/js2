@@ -68,8 +68,11 @@ interface PropertyGet {
   readonly prototype?: string;
 }
 
-/** An own property shadows a root accessor. Only [[Get]] invokes a user-defined getter. */
-export function readOwnBeforeAccessor(
+/**
+ * A [[Get]] of `key` for `recv`'s own property, which shadows an inherited one the realm lacks (`Object.prototype`'s
+ * accessor, (#8812) `Function.prototype`'s `valueOf`); `missing` without one. [[Get]] invokes a user-defined getter.
+ */
+export function readOwnBeforeInherited(
   b: MemberAccessBuilders,
   recv: IrValueId,
   key: IrValueId,

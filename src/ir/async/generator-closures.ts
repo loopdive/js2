@@ -77,8 +77,9 @@ export type FrameKind = "generator" | "async-function" | "async-generator";
  * End the closure or unit of a generator expression, (#8125) declaration or (#8124) method, whose entry `cx` has bound,
  * with `return body(F, ...entry, ...argumentsFrame)`: `F` is the function object, `entry` the value of every entry
  * binding, followed by the argument values captured before suspension. A binding that holds `self` (a named expression's
- * own name; a declaration or class method has none) is `F` in the body. (#8333, #8386) `lowering.kind` says what a
- * coroutine's closure returns instead ({@link FrameKind}).
+ * own name; a declaration or class method has none) is `F` in the body. (#8722) A module's binding stays in its home,
+ * which the body unit reaches too. (#8333, #8386) `lowering.kind` says what a coroutine's closure returns instead
+ * ({@link FrameKind}).
  */
 export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   self: IrValueId | undefined,
@@ -86,9 +87,21 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   cx: C,
   lowering: GeneratorBodyLowering<C>,
 ): void {
+  const values = [startGeneratorBody(self, functionObject, cx, lowering)];
+  cx.builder.terminate({ kind: "return", values });
+}
+
+/** Lift the body unit of {@link lowerGeneratorClosureStart} and start it: its generator object or coroutine's promise. */
+export function startGeneratorBody<C extends GeneratorClosureContext>(
+  self: IrValueId | undefined,
+  functionObject: IrValueId,
+  cx: C,
+  lowering: GeneratorBodyLowering<C>,
+): IrValueId {
   const transfer = generatorArguments(cx);
   const selfNames: string[] = [];
   const entry: EntryValue[] = [];
+  const homes: [string, ScopeBinding][] = [];
   for (const [name, binding] of cx.scope) {
     if (binding.kind === "local" && binding.value === self) selfNames.push(name);
     else if (binding.kind === "local" && isFrameViewed(binding.type)) {
@@ -98,7 +111,8 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
     else if (binding.kind === "slot") {
       const type = heldType(binding)!;
       entry.push({ name, type, value: cx.builder.emitSlotReadAs(binding.slotIndex, type), slot: true });
-    } else
+    } else if (binding.kind === "moduleGlobal") homes.push([name, binding]);
+    else
       demoteToLegacy(
         "body-shape-rejected",
         `ir/from-ast: a generator's frame cannot hold its ${binding.kind} "${name}" (${cx.funcName})`,
@@ -120,9 +134,8 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
     (builder, args) => {
       const [fn, ...values] = args as [IrValueId, ...IrValueId[]];
       builder.setFuncKind("generator");
-      const scope = new Map<string, ScopeBinding>(
-        selfNames.map((own) => [own, { kind: "local", value: fn, type: irDynamic() }]),
-      );
+      const scope = new Map<string, ScopeBinding>(homes);
+      for (const own of selfNames) scope.set(own, { kind: "local", value: fn, type: irDynamic() });
       const frame = transfer.restore(values.slice(entry.length));
       const bodyCx = lowering.bodyContext(builder, scope, name, frame);
       entry.forEach((binding, index) => {
@@ -144,13 +157,10 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   const generator = cx.builder.emitCall(irUnitFuncRef(body), call, irDynamic())!;
   const start = (helper: string, args: readonly IrValueId[]) =>
     cx.builder.emitCall(irRuntimeFuncRef(helper), args, irDynamic())!;
-  const result =
-    lowering.kind === "generator"
-      ? generator
-      : lowering.kind === "async-function"
-        ? start(IR_DYN_ASYNC_START, [generator])
-        : start(IR_DYN_ASYNC_GENERATOR_START, [functionObject, generator]);
-  cx.builder.terminate({ kind: "return", values: [result] });
+  if (lowering.kind === "generator") return generator;
+  return lowering.kind === "async-function"
+    ? start(IR_DYN_ASYNC_START, [generator])
+    : start(IR_DYN_ASYNC_GENERATOR_START, [functionObject, generator]);
 }
 
 /**

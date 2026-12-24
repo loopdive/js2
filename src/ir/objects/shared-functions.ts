@@ -2,14 +2,15 @@
 /**
  * (#7777, #8455) A program's shared functions: one derived function of the entry's initializer per helper symbol a
  * site calls (a conversion of `program/to-primitive-variants.ts`, a built-in of `program/dynamic-builtin-call.ts`,
- * (#8474) an operator of `program/dynamic-addition.ts`), whose body the dynamic-value legalization writes as the
- * algorithm. The functions are lifted once every unit is lowered, from the calls the units hold: a symbol no site calls
- * has no function, so it asks nothing of the program (its algorithm may call through the dispatcher, which a program
- * with a closure that is not dispatchable cannot hold).
+ * (#8474, #8835) the `+` of `program/dynamic-addition.ts` and the `==` of `program/dynamic-comparisons.ts`), whose body
+ * the dynamic-value legalization writes as the algorithm. The functions are lifted once every unit is lowered, from the
+ * calls the units hold: a symbol no site calls has no function, so it asks nothing of the program (its algorithm may
+ * call through the dispatcher, which a program with a closure that is not dispatchable cannot hold).
  *
- * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too, (#8853) a property access's TypeError
- * (`program/dynamic-property-errors.ts`), and (#8415) the coroutine of Array.fromAsync, which the built-in's algorithm
- * calls.
+ * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too, and so are (#8853) a property
+ * access's TypeError (`program/dynamic-property-errors.ts`), (#8863) a member access with a computed key
+ * (`program/dynamic-shared-member-access.ts`) and (#8415) the coroutine of Array.fromAsync, which the built-in's
+ * algorithm calls.
  */
 import { IR_DYN_ARRAY_FROM_ASYNC } from "../../shared/contracts/array-from-async-helper.js";
 import { liftArrayFromAsync } from "../async/array-from-async.js";

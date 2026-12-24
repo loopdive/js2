@@ -20,7 +20,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import { elementAt, iteratedLength, type IndexedFamily } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
+import { iteratedLength, type IndexedFamily } from "./dynamic-array-like.js";
 import { getIterator, type Iterated, type IteratedFamily } from "./dynamic-for-of.js";
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import {
@@ -173,7 +174,7 @@ function indexedStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSl
     ...iteratedLength(b, instr, family)(object, end),
     booleanOf("f64.lt", index, end, below),
     statementIf(below, [
-      ...elementAt(b, object, index, value),
+      ...getIndex(b, object, index, value),
       writeSlot(slots.value, value),
       ...successor(b, index, following),
       writeSlot(slots.index, following),

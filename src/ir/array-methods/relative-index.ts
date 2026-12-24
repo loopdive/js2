@@ -1,0 +1,38 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#7313) The position a relative index names, as the array methods read one (§23.1.3.17 steps 4-9): ToIntegerOrInfinity,
+ * and a negative one counts from the end.
+ */
+import type { IrFunctionBuilder } from "../builder.js";
+import { irVal, type IrType, type IrValueId } from "../nodes.js";
+
+const I32: IrType = irVal({ kind: "i32" });
+const F64: IrType = irVal({ kind: "f64" });
+
+/**
+ * The first index a scan visits from the f64 `index` of an array of the i32 `length`, saturated to i32: upward it is not
+ * negative and may lie past the end; `downward` (§23.1.3.20 steps 4-7) it is below the length and may be negative.
+ */
+export function emitRelativeIndex(
+  b: IrFunctionBuilder,
+  index: IrValueId,
+  length: IrValueId,
+  downward = false,
+): IrValueId {
+  const zero = b.emitConst({ kind: "f64", value: 0 }, F64);
+  const notANumber = b.emitBinary("f64.ne", index, index, I32);
+  const n = b.emitSelect(notANumber, zero, b.emitUnary("f64.trunc", index, F64), F64);
+  const end = b.emitUnary("f64.convert_i32_s", length, F64);
+  const fromEnd = b.emitBinary("f64.add", end, n, F64);
+  const nonNegative = b.emitBinary("f64.ge", n, zero, I32);
+  let start: IrValueId;
+  if (downward) {
+    const last = b.emitBinary("f64.sub", end, b.emitConst({ kind: "f64", value: 1 }, F64), F64);
+    const clamped = b.emitSelect(b.emitBinary("f64.lt", n, last, I32), n, last, F64);
+    start = b.emitSelect(nonNegative, clamped, fromEnd, F64);
+  } else {
+    const clamped = b.emitSelect(b.emitBinary("f64.lt", fromEnd, zero, I32), zero, fromEnd, F64);
+    start = b.emitSelect(nonNegative, n, clamped, F64);
+  }
+  return b.emitUnary("i32.trunc_sat_f64_s", start, I32);
+}
