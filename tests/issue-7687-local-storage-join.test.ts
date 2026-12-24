@@ -130,7 +130,7 @@ out += len() + "," + bools(NaN) + "," + bools(2) + "," + post();`;
 async function slots(body: string, names: readonly string[], options = script()): Promise<string[]> {
   vi.spyOn(sharedLocals, "shareLocals").mockImplementation((mod) => mod);
   await yieldToRpc();
-  const result = await compile(body, { ...options, emitWat: true } as Test262CompileOptions);
+  const result = await compile(body, { ...options, emitWat: true, deferTopLevelInit: true } as Test262CompileOptions);
   const found = [...(result.wat ?? "").matchAll(/\(local \$\$slot_(\w+) (\w+)\)/g)];
   return found.filter(([, slot]) => names.includes(slot!)).map(([, slot, type]) => `${slot}:${type}`);
 }
