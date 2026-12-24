@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { unboundProgramGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/ts-api.js";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
 const PUT = `function put(o, k, v) { o[k] = v; return o; }\n`;
@@ -29,17 +29,22 @@ it.each([
     "beside a store under a computed key",
     `${PUT}var out = toString.call(put({}, "a", 1)) + hasOwnProperty.call(put({}, "a", 1), "a");`,
   ],
+  // Both rows put the method back: node runs them in this worker's realm, since a `vm` realm's global inherits this one's.
   [
     "replaced on Object.prototype",
-    `${PUT}put(Object.prototype, "to" + "String", function () { return "new"; }); var out = toString() + typeof valueOf;`,
+    `${PUT}var saved = Object.prototype.toString;
+put(Object.prototype, "to" + "String", function () { return "new"; });
+var out = toString() + typeof valueOf; put(Object.prototype, "to" + "String", saved);`,
   ],
   [
     "deleted from Object.prototype",
-    `function drop(o, k) { delete o[k]; } drop(Object.prototype, "to" + "String");
-var out = typeof toString; try { toString; } catch (e) { out += e instanceof ReferenceError; }`,
+    `var saved = Object.getOwnPropertyDescriptor(Object.prototype, "toString");
+function drop(o, k) { delete o[k]; } drop(Object.prototype, "to" + "String");
+var out = typeof toString; try { toString; } catch (e) { out += e instanceof ReferenceError; }
+Object.defineProperty(Object.prototype, "to" + "String", saved);`,
   ],
   ["shadowed", `function f(toString) { return typeof toString; } var out = f(1);`],
-])("%s agrees with node", async (_, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut), SLOW);
+])("%s agrees with node", async (_, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
 
 it("a name another module declares is not bound here, but one a direct eval may see is", () => {
   const read = (other: string) => {
