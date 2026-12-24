@@ -4,9 +4,9 @@
  * pipeline links (`stdlib/console`, with the modules of `stdlib/console/ordinary`) stands in front of the program, and
  * each call of a console method prints the one text that the library makes of its arguments.
  */
-import { isTested, mayPrintObjects } from "./compiler/console-uses.js";
-import type { CompilerSourceOriginSpan } from "./position-map.js";
-import { CONSOLE_METHOD_NAMES } from "./shared/contracts/console-output.js";
+import { isTested, mayPrintObjects } from "./console-uses.js";
+import type { CompilerSourceOriginSpan } from "../position-map.js";
+import { CONSOLE_METHOD_NAMES } from "../shared/contracts/console-output.js";
 import {
   type PreludeResult,
   type Replacement,
@@ -14,10 +14,10 @@ import {
   parseSource,
   withPrelude,
   withoutPrelude,
-} from "./source-prelude.js";
-import { ORDINARY_CONSOLE } from "./stdlib/generated/console-library.js";
-import type { CompileTargetProfile } from "./target-profile.js";
-import { ts } from "./ts-api.js";
+} from "../source-prelude.js";
+import { ORDINARY_CONSOLE } from "../stdlib/generated/console-library.js";
+import type { CompileTargetProfile } from "../target-profile.js";
+import { ts } from "../ts-api.js";
 
 const FORMAT = "__js2wasm_console_format";
 const PRELUDE = `\nconst ${FORMAT} = (() => {\n${ORDINARY_CONSOLE}return format;\n})();\n`;

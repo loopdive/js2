@@ -1,7 +1,7 @@
 ---
 id: 8917
 title: "WASI: a promise resolved directly by setTimeout never settles, and the program exits with 0"
-status: ready
+status: in-progress
 sprint: current
 created: 2026-12-24
 updated: 2026-12-24
@@ -15,6 +15,8 @@ language_feature: promise
 goal: correctness
 related: [2632, 8104, 8915]
 origin: "Project lead, 2026-12-24: try compiled programs on Wasmtime and edge platforms and write down what works and what is missing (#8915)"
+import-cycles-allow:
+  - largestSccSize: 694 # 2026-12-24 (#8917): `src/codegen/event-loop.ts`, split from `async-scheduler.ts`
 ---
 
 # #8917 — WASI: a promise resolved directly by setTimeout never settles, and the program exits with 0

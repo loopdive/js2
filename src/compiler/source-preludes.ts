@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The source preludes of a single-file compile, in the order in which each may use the ones before it. */
-import { applyConsolePrelude } from "../console-prelude.js";
+import { applyConsolePrelude } from "./console-prelude.js";
 import { applyIntlListFormatPrelude, applyIntlListFormatPreludeToFiles } from "../intl-listformat-prelude.js";
 import { injectIteratorStaticsPrelude } from "../iterator-statics-prelude.js";
 import type { PositionMap } from "../position-map.js";
