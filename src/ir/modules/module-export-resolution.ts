@@ -7,7 +7,9 @@ import { requestedType } from "../../shared/requested-module.js";
 import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { callReadsBinding } from "./module-binding-script-var.js";
 import { bindingsReadEarly } from "./early-binding-reads.js";
+import { isResolvedBinding, type ExportResolution } from "./export-resolution.js";
 import { moduleRequests, type RequestsModule } from "./module-requests.js";
+export { isResolvedBinding, type ExportResolution };
 
 /**
  * (#8093) Export resolution over the program's own modules (§16.2.1.6.3 ResolveExport), the one answer the call graph,
@@ -16,18 +18,6 @@ import { moduleRequests, type RequestsModule } from "./module-requests.js";
  * where the spec answers "ambiguous". #8164 folds the call graph's own export choice and the checker-alias reads of
  * named and default imports into it.
  */
-
-/**
- * What a name resolves to: the declaration of the one binding it names (for `export default <expression>` its
- * statement, which holds the `*default*` binding; (#8162) for a module's namespace (`export * as ns`) the module's
- * source file, which holds its `*namespace*` binding), or why it names none. `unmodelled`: a module outside the
- * program, a type (which TypeScript lets an ordinary import name), or a declaration this resolution does not read.
- */
-export type ExportResolution = ts.Declaration | "missing" | "ambiguous" | "unmodelled";
-
-export function isResolvedBinding(resolution: ExportResolution): resolution is ts.Declaration {
-  return typeof resolution !== "string";
-}
 
 /** One program's export resolution, built once per program and memoized per (module, name). */
 export interface ModuleExports {
@@ -59,8 +49,8 @@ export interface ModuleExports {
    */
   mayRunBeforeItsImports(module: ts.SourceFile): boolean;
   /**
-   * Whether an import may read a binding of `module` (no: a source outside the program) before the module's code initialized it: from another module
-   * (`mayRunBeforeItsImports`), or from `module`, where it imports itself.
+   * Whether an import may read a binding of `module` before the module's code initialized it: from another module
+   * (`mayRunBeforeItsImports`), or from `module`, where it imports itself. No for a source outside the program.
    */
   importsMayReadEarly(module: ts.SourceFile): boolean;
   /** (#9042) Whether code may read the binding `declaration` declares before its module has run (`bindingsReadEarly`). */

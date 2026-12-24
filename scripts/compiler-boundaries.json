@@ -14858,6 +14858,14 @@
       "nextBoundary": "Frontend analysis of the bindings that code may read before their module has run (#9042); needs the checker, and moves with the export resolution it reads."
     },
     {
+      "path": "src/ir/modules/export-resolution.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9042",
+      "nextBoundary": "What an export name resolves to (#9042); names ts.Declaration, and moves with the export resolution that answers it."
+    },
+    {
       "path": "src/ir/modules/heterogeneous-module-bindings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

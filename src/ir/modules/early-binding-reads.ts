@@ -12,7 +12,8 @@
 import { ts } from "../../ts-api.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
-import { isResolvedBinding, type ModuleExports } from "./module-export-resolution.js";
+import { isResolvedBinding } from "./export-resolution.js";
+import type { ModuleExports } from "./module-export-resolution.js";
 
 type Exports = Pick<ModuleExports, "namespaceMember" | "readsNamespaceObject" | "exportedNames" | "resolve">;
 
