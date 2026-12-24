@@ -156,11 +156,13 @@
         "src/ir/analysis/backend-legality.ts",
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/slot-ssa.ts",
+        "src/ir/analysis/slot-tests.ts",
         "src/ir/analysis/integer-range.ts",
         "src/ir/analysis/counter-bounds.ts",
         "src/ir/analysis/value-ranges.ts",
         "src/ir/analysis/operator-ranges.ts",
         "src/ir/analysis/range-join.ts",
+        "src/ir/analysis/loop-growth.ts",
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/word-operations.ts",
@@ -21382,6 +21384,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-code-point.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-repeat.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21571,6 +21578,11 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/ir/analysis/slot-tests.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/integer-range.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -21592,6 +21604,11 @@
     },
     {
       "path": "src/ir/analysis/range-join.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/loop-growth.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
