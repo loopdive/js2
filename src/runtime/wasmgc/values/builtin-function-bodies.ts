@@ -193,9 +193,9 @@ export function isGeneratorFunction(
   return testBrand(bagFlags, REALM_BRAND.generatorFunction);
 }
 /**
- * (#7354 C) The [[Prototype]] of the source closure `closure` leaves, fixed at its creation: the realm's
- * Function.prototype, or (#8130) %GeneratorFunction.prototype% for a generator function, or (#8167) for a derived
- * class's constructor, its heritage, which its bag holds.
+ * (#7354 C) The [[Prototype]] of the source closure `closure` leaves: the realm's Function.prototype, or (#8130)
+ * %GeneratorFunction.prototype% for a generator function, or the one its bag holds: (#8167) the heritage of a derived
+ * class's constructor, (#9020) what `Object.setPrototypeOf` gave a function.
  */
 export function sourceClosurePrototype(
   d: Pick<
