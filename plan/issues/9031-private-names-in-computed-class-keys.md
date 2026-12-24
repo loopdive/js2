@@ -31,6 +31,7 @@ step 25), but no scope binds it. `defineClass` gets a scope for the keys that bi
 `keyRefusal` loses the refusal.
 
 Acceptance: the forms agree with node; no test262 file is lost; programs without these forms keep their bytes.
+One rule binds a class record, for elements and keys alike.
 
 ## Result
 
