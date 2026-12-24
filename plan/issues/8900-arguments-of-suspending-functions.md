@@ -1,10 +1,11 @@
 ---
 id: 8900
 title: "Prepared IR path: the arguments object of async functions and generators, and of arrows"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-24
 updated: 2026-12-24
+completed: 2026-12-24
 priority: medium
 horizon: s
 complexity: M
@@ -67,3 +68,33 @@ object), and so do the refusal of a generator's arguments object, the refusal of
 
 **Acceptance.** `tests/issue-8900-arguments-of-suspending-functions.test.ts` prints as node does; no guard file is lost; a
 program without these forms keeps its bytes.
+
+## Result
+
+Measured 2026-12-24 with the test262 runner on the IR path, standalone, on frozen copies of main 93444e9a1 and of this
+change; files that timed out on the loaded machine were run again on both.
+
+| Files | Main | This change | Lost |
+|---|---|---|---|
+| the lane's gap (97) | 91 | 94 | 0 |
+| the lane's guard (120) | 120 | 120 | 0 |
+| 306 more with `arguments` next to async functions, generators or arrows, or with block functions (all outside `for-await-of` and `dstr`, one in 15 there) | 215 | 228 | 0 |
+
+All 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes.
+
+**What is left of the gap.** Two `unscopables-with` files get past the block function and stop at `globalThis` read in
+the script's own code with `with`. One needs `super` in a class method's parameter.
+
+**Limits, all refused by name or as the run-time abort.** A class's async or generator method (another lane has
+`arguments` in classes), a binding that is written and that an arrow names, `arguments` beside a direct `eval`, a body that declares
+`arguments` beside a default that reads it, `yield*` of an arguments object in an **async** generator (its
+iterator method is not among the built-ins that call reaches), and a read, outside its block but inside the same sloppy
+function, of a block's async function or generator.
+
+## Tests
+
+- `tests/issue-8900-arguments-of-suspending-functions.test.ts` (node's answers, with the microtask of each settlement).
+- `tests/issue-7833-prepared-export-function-carrier.test.ts`: exported async functions and async generators as values. The
+  row on generators had failed on main since #8125, because it pinned abort bodies that no longer exist.
+- Rows of #7562, #7717, #7874, #8123 and #8125 pinned these refusals. They ask for node's answer now, or pin a form that is
+  still refused.
