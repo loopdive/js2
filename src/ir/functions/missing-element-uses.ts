@@ -43,8 +43,7 @@ export function missingShown(program: MissingElementProgram): (parameter: ts.Par
     if (ts.isPrefixUnaryExpression(user) || ts.isPostfixUnaryExpression(user) || isCondition(use)) return true;
     if (ts.isCallExpression(user)) return isConvertedArgument(user, use);
     // (#9107) Neither key names an element. A store makes the property `undefined` names.
-    if (ts.isElementAccessExpression(user))
-      return user.argumentExpression === use && !isStoreTarget(user) && lacksUndefinedProperty(user.expression);
+    if (ts.isElementAccessExpression(user)) return !isStoreTarget(user) && lacksUndefinedProperty(user.expression);
     if (!ts.isBinaryExpression(user)) return false;
     const { kind } = user.operatorToken;
     if (kind === ts.SyntaxKind.EqualsToken) return user.left === use;

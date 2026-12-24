@@ -21261,6 +21261,14 @@
       "nextBoundary": "Checker-and-source proof of the least length of a local array before a node (#8369); moves with source-number-vectors.ts under frontend/ts."
     },
     {
+      "path": "src/ir/arrays/typed-array-uses.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rules for the uses of a typed array and its constructor (#9107), asked by number-parameters.ts and source-number-buffers.ts; moves with them under frontend/ts."
+    },
+    {
       "path": "src/ir/arrays/vector-method-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
