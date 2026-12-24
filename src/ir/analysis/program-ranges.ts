@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Which integers the globals and the number buffers of a program can hold.
+ * Which integers the globals, the number buffers, the parameters and the results of a program can hold.
  *
- * Every write to either is an instruction of some function, so a place holds the union of what is written to it, and
- * what it starts with. A value that is written may rest on the place itself, or on another one: the fixpoint of
- * `IntegerRanges` goes on through the whole program. A function runs again when a place it reads has grown.
+ * Every write to a global or a buffer is an instruction of some function, so a place holds the union of what is written
+ * to it, and what it starts with. A parameter gets the arguments of the calls, and a result what the function returns
+ * (#8963), as far as all callers are known. A value that is written may rest on the place itself, or on another one: the
+ * fixpoint of `IntegerRanges` goes on through the whole program. A function runs again when a place it reads has grown.
  */
+import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irGlobalBindingKey } from "../core/global-binding-keys.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import {
@@ -13,45 +15,76 @@ import {
   type IrInstr,
   type IrInstrBufferGet,
   type IrInstrBufferSet,
+  type IrInstrCall,
   type IrInstrGlobalGet,
   type IrInstrGlobalSet,
+  type IrType,
   type IrValueId,
 } from "../core/nodes.js";
 import { BUFFER_LAYOUTS, type IrNumberBuffer } from "../core/number-buffers.js";
+import { asVal } from "../core/types.js";
 import type { IntegerRange } from "./integer-range.js";
+import { functionsWithKnownCallers } from "./known-callers.js";
 import { INT32 } from "./operator-ranges.js";
 import { RangeJoin, unionOfFound, type Found } from "./range-join.js";
-import { IntegerRanges } from "./value-ranges.js";
+import { IntegerRanges, type ProgramPlaces } from "./value-ranges.js";
 
-type PlaceRead = IrInstrGlobalGet | IrInstrBufferGet;
-type PlaceWrite = IrInstrGlobalSet | IrInstrBufferSet;
+type StorageAccess = IrInstrGlobalGet | IrInstrGlobalSet | IrInstrBufferGet | IrInstrBufferSet;
 
 interface Place {
   readonly join: RangeJoin;
-  readonly initial: Found;
-  /** Absent for a global. */
+  /** Absent for a parameter and a result. */
+  readonly initial?: Found;
+  /** Present for a buffer. */
   readonly buffer?: IrNumberBuffer;
-  readonly writes: { readonly ranges: IntegerRanges; readonly value: IrValueId }[];
+  /** What each function writes to it. */
+  readonly writes: Map<IntegerRanges, IrValueId[]>;
   readonly readers: Set<IntegerRanges>;
 }
 
+/** The places of a function whose callers are all known, for each f64 that it gets or returns. */
+interface CallPlaces {
+  readonly parameters: readonly (Place | undefined)[];
+  readonly result: Place | undefined;
+}
+
+/** The integers of an f64 that a function gets or returns, if it is always one. */
+interface CallRanges {
+  readonly parameters: readonly (IntegerRange | undefined)[];
+  readonly result: IntegerRange | undefined;
+}
+
 export class ProgramRanges {
-  private readonly places = new Map<string, Place>();
+  private readonly storage = new Map<string, Place>();
+  private readonly calls: ReadonlyMap<IrUnitId, CallPlaces>;
   private readonly functions = new Map<IrFunction, IntegerRanges>();
   private readonly written = new Map<IntegerRanges, Set<Place>>();
 
   constructor(functions: readonly IrFunction[]) {
+    this.calls = new Map(
+      [...functionsWithKnownCallers(functions)].map(([unitId, { params, resultTypes }]) => [
+        unitId,
+        {
+          parameters: params.map(({ type }) => numberPlace([type])),
+          result: numberPlace(resultTypes),
+        },
+      ]),
+    );
     for (const fn of functions) this.addFunction(fn);
     const waiting = new Set(this.functions.values());
     for (const ranges of waiting) {
       waiting.delete(ranges);
       ranges.grow();
       for (const place of this.written.get(ranges)!)
-        if (place.join.update(this.flowingTo(place), true)) for (const reader of place.readers) waiting.add(reader);
+        if (place.join.update(writtenBy(ranges, place), true)) for (const reader of place.readers) waiting.add(reader);
     }
     // First the counters and what is computed from them, then the places that hold it, then their readers.
     for (const ranges of this.functions.values()) ranges.narrow();
-    for (const place of this.places.values()) place.join.update(this.flowingTo(place), false);
+    const places = new Set([...this.written.values()].flatMap((written) => [...written]));
+    for (const place of places) {
+      const written = [...place.writes.keys()].map((ranges) => writtenBy(ranges, place));
+      place.join.update(unionOfFound([place.initial, ...written]), false);
+    }
     for (const ranges of this.functions.values()) ranges.narrow();
   }
 
@@ -60,48 +93,89 @@ export class ProgramRanges {
     return this.functions.get(fn)!;
   }
 
+  /** The integers that a function gets and returns, if all its callers are known. */
+  callRangesOf(unitId: IrUnitId): CallRanges | undefined {
+    const places = this.calls.get(unitId);
+    const rangeOf = (place: Place | undefined): IntegerRange | undefined => place?.join.found ?? undefined;
+    return places && { parameters: places.parameters.map(rangeOf), result: rangeOf(places.result) };
+  }
+
+  private placesOf({ unitId }: IrFunction): ProgramPlaces {
+    const own = this.calls.get(unitId);
+    const heldBy = (place: Place | undefined): Found | undefined => (place ? place.join.found : null);
+    return {
+      stored: (read) => heldBy(this.storageOf(read)),
+      parameter: (index) => heldBy(own?.parameters[index]),
+      result: (call) => heldBy(this.calledBy(call)?.result),
+    };
+  }
+
   private addFunction(fn: IrFunction): void {
-    const ranges = new IntegerRanges(fn, (read) => this.held(read));
+    const own = this.calls.get(fn.unitId);
+    const ranges = new IntegerRanges(fn, this.placesOf(fn));
     const written = new Set<Place>();
-    const visit = (instr: IrInstr): void => {
-      if (instr.kind === "global.get" || instr.kind === "buffer.get") this.placeOf(instr)?.readers.add(ranges);
-      if (instr.kind !== "global.set" && instr.kind !== "buffer.set") return;
-      const place = this.placeOf(instr);
+    const write = (place: Place | undefined, value: IrValueId): void => {
       if (!place) return;
-      place.writes.push({ ranges, value: instr.kind === "global.set" ? instr.value : instr.newValue });
+      const values = place.writes.get(ranges);
+      if (values) values.push(value);
+      else place.writes.set(ranges, [value]);
       written.add(place);
     };
+    const visit = (instr: IrInstr): void => {
+      if (instr.kind === "global.get" || instr.kind === "buffer.get") {
+        this.storageOf(instr)?.readers.add(ranges);
+      } else if (instr.kind === "global.set") {
+        write(this.storageOf(instr), instr.value);
+      } else if (instr.kind === "buffer.set") {
+        write(this.storageOf(instr), instr.newValue);
+      } else if (instr.kind === "call") {
+        const callee = this.calledBy(instr);
+        callee?.result?.readers.add(ranges);
+        for (const [index, arg] of instr.args.entries()) write(callee?.parameters[index], arg);
+      } else if (instr.kind === "early.return" && instr.value !== null) {
+        write(own?.result, instr.value);
+      }
+    };
     forEachBodyInstruction(fn, visit);
+    for (const { terminator } of fn.blocks)
+      if (terminator.kind === "return") for (const value of terminator.values) write(own?.result, value);
+    for (const place of own?.parameters ?? []) place?.readers.add(ranges);
     this.functions.set(fn, ranges);
     this.written.set(ranges, written);
   }
 
-  private placeOf(access: PlaceRead | PlaceWrite): Place | undefined {
+  private calledBy({ target }: IrInstrCall): CallPlaces | undefined {
+    return target.binding.kind === "unit" ? this.calls.get(target.binding.unitId) : undefined;
+  }
+
+  private storageOf(access: StorageAccess): Place | undefined {
     const buffer = "buffer" in access ? access.buffer : undefined;
     if ("target" in access && access.target.binding.kind !== "source") return undefined;
     const key = "target" in access ? irGlobalBindingKey(access.target.binding) : `buffer|${access.buffer.id}`;
-    let place = this.places.get(key);
+    let place = this.storage.get(key);
     if (!place) {
       const initial = buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO;
-      place = { join: new RangeJoin(), initial, buffer, writes: [], readers: new Set() };
-      place.join.update(initial, true);
-      this.places.set(key, place);
+      place = newPlace(initial, buffer);
+      this.storage.set(key, place);
     }
     return place;
   }
+}
 
-  private held(read: PlaceRead): Found | undefined {
-    const place = this.placeOf(read);
-    return place ? place.join.found : null;
-  }
+function newPlace(initial?: Found, buffer?: IrNumberBuffer): Place {
+  const join = new RangeJoin();
+  join.update(initial, true);
+  return { join, initial, buffer, writes: new Map(), readers: new Set() };
+}
 
-  private flowingTo({ initial, writes, buffer }: Place): Found | undefined {
-    const written = writes.map(({ ranges, value }) => {
-      const found = ranges.found(value);
-      return buffer ? storedRange(buffer, found) : found;
-    });
-    return unionOfFound([initial, ...written]);
-  }
+/** A parameter or a result, unless it is something else than one f64. */
+const numberPlace = (types: readonly IrType[]): Place | undefined =>
+  types.length === 1 && asVal(types[0]!)?.kind === "f64" ? newPlace() : undefined;
+
+/** What the function of `ranges` writes to a place. */
+function writtenBy(ranges: IntegerRanges, { writes, buffer }: Place): Found | undefined {
+  const written = writes.get(ranges)!.map((value) => ranges.found(value));
+  return unionOfFound(buffer ? written.map((found) => storedRange(buffer, found)) : written);
 }
 
 const ZERO: Found = { min: 0, max: 0 };

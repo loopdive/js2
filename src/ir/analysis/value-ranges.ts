@@ -18,6 +18,7 @@ import {
   type IrInstr,
   type IrInstrBinary,
   type IrInstrBufferGet,
+  type IrInstrCall,
   type IrInstrGlobalGet,
   type IrInstrIf,
   type IrValueId,
@@ -53,9 +54,17 @@ const isPlace = (def: SlotDef | IrInstr): def is SlotPlace => def.kind === "merg
 /** A variable that another one is added to needs the bound of that one first, which may take a round of its own. */
 const NARROWING_ROUNDS = 4;
 
+/** What the program lets a function read. */
+export interface ProgramPlaces {
+  stored(read: IrInstrGlobalGet | IrInstrBufferGet): Found | undefined;
+  parameter(index: number): Found | undefined;
+  result(call: IrInstrCall): Found | undefined;
+}
+
 /** The ranges of the values of one function. */
 export class IntegerRanges {
   readonly defs: IrDefinitions;
+  private readonly parameters: ReadonlyMap<IrValueId, number>;
   private readonly reaching: SlotSsa["reaching"];
   /** A value that is not in it has not been reached: it never runs, or its round is still to come. */
   private readonly values = new Map<IrValueId, Found>();
@@ -65,10 +74,10 @@ export class IntegerRanges {
 
   constructor(
     fn: IrFunction,
-    /** What a global or a buffer holds. */
-    private readonly held: (read: IrInstrGlobalGet | IrInstrBufferGet) => Found | undefined,
+    private readonly program: ProgramPlaces,
   ) {
     this.defs = definitionsOf(fn);
+    this.parameters = new Map(fn.params.map(({ value }, index) => [value, index]));
     this.reaching = slotSsaOf(fn, this.defs)?.reaching ?? new Map();
     for (const [value, def] of this.defs) {
       this.addPlaces(this.reaching.get(value));
@@ -105,7 +114,7 @@ export class IntegerRanges {
 
   /** The integers `value` can be, or `undefined` when it may be anything else. */
   rangeOf(value: IrValueId): IntegerRange | undefined {
-    return this.values.get(value) ?? undefined;
+    return this.found(value) ?? undefined;
   }
 
   /** The one integer that `value` can be. */
@@ -172,7 +181,9 @@ export class IntegerRanges {
 
   /** What `value` can be, or `undefined` as long as it has not been reached. */
   found(value: IrValueId): Found | undefined {
-    return this.defs.has(value) ? this.values.get(value) : null;
+    if (this.defs.has(value)) return this.values.get(value);
+    const parameter = this.parameters.get(value);
+    return parameter === undefined ? null : this.program.parameter(parameter);
   }
 
   private rangeOfDefinition(def: IrInstr): Found | undefined {
@@ -187,7 +198,9 @@ export class IntegerRanges {
         return { min: 0, max: I32_MAX };
       case "buffer.get":
       case "global.get":
-        return this.held(def);
+        return this.program.stored(def);
+      case "call":
+        return this.program.result(def);
       case "unary": {
         const operand = this.found(def.rand);
         return operand === undefined ? undefined : (unaryRange(def.op, operand ?? undefined) ?? null);

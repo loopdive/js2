@@ -55,6 +55,11 @@ export function uint32Range(range: IntegerRange | undefined): IntegerRange | und
   return range && range.min >= 0 && range.max < 2 ** 32 ? range : undefined;
 }
 
+/** Every integer in `range` is an int32, or every one is a uint32: the low 32 bits of one tell it. */
+export function isWordRange(range: IntegerRange | undefined): boolean {
+  return int32Range(range) !== undefined || uint32Range(range) !== undefined;
+}
+
 /** The range of a value that is one of two. */
 export function unionRange(left: IntegerRange, right: IntegerRange): IntegerRange {
   return { min: Math.min(left.min, right.min), max: Math.max(left.max, right.max) };

@@ -8,6 +8,7 @@ import { I32_MAX } from "../analysis/counter-bounds.js";
 import { int32Range } from "../analysis/integer-range.js";
 import { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
+import { WordCalls } from "../analysis/word-calls.js";
 import { isWordOperator } from "../analysis/operator-ranges.js";
 import { WordValues } from "../analysis/word-values.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
@@ -21,6 +22,7 @@ import {
   type IrInstrConst,
   type IrInstrIf,
   type IrInstrUnary,
+  type IrTerminatorReturn,
   type IrValueId,
 } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
@@ -32,7 +34,8 @@ const F64 = irVal({ kind: "f64" });
 /** `functions` are all of a program: what its globals can hold follows from what they write. */
 export function narrowIntegers(functions: readonly IrFunction[]): readonly IrFunction[] {
   const program = new ProgramRanges(functions);
-  return functions.map((fn) => (fn.asyncPlan ? fn : new IntegerNarrowing(fn, program.rangesOf(fn)).apply()));
+  const calls = new WordCalls(functions, program);
+  return functions.map((fn) => (fn.asyncPlan ? fn : new IntegerNarrowing(fn, program.rangesOf(fn), calls).apply()));
 }
 
 /** An instruction, or one that has yet to get its answer. */
@@ -53,23 +56,41 @@ class IntegerNarrowing {
   constructor(
     private readonly fn: IrFunction,
     private readonly ranges: IntegerRanges,
+    private readonly calls: WordCalls,
   ) {
-    this.values = new WordValues(fn, ranges);
+    this.values = new WordValues(fn, ranges, calls);
     this.valueCount = fn.valueCount;
   }
 
   apply(): IrFunction {
     const { fn, values } = this;
-    const blocks = mapArray(fn.blocks, (block) => {
-      const instrs = this.rewrite(block.instrs);
-      const terminator = renameTerminatorOperands(block.terminator, this.rename);
-      return instrs === block.instrs && terminator === block.terminator ? block : { ...block, instrs, terminator };
+    const { signature } = values;
+    const entry: IrInstr[] = [];
+    const params = mapArray(fn.params, (param, index) => {
+      if (!signature.parameters[index]) return param;
+      const word = asValueId(this.valueCount++);
+      this.words.set(param.value, word);
+      if (values.isReadAsNumber(param.value)) this.widen(param.value, word, {}, entry);
+      return { ...param, value: word, type: I32 };
     });
-    if (blocks === fn.blocks) return fn;
+    const blocks = mapArray(fn.blocks, (block, index) => {
+      const instrs = this.rewrite(block.instrs);
+      const { terminator } = block;
+      const last: IrInstr[] = [];
+      const next =
+        terminator.kind === "return" && signature.result
+          ? { ...terminator, values: terminator.values.map((value) => this.wordOf(value, terminator, last)) }
+          : renameTerminatorOperands(terminator, this.rename);
+      const first = index === 0 ? entry : [];
+      if (instrs === block.instrs && next === terminator && first.length === 0) return block;
+      return { ...block, instrs: [...first, ...instrs, ...last], terminator: next };
+    });
+    if (blocks === fn.blocks && params === fn.params) return fn;
     const slots = fn.slots?.map((slot) =>
       values.isWordSlot(slot.index) ? { ...slot, type: { kind: "i32" as const } } : slot,
     );
-    return { ...fn, blocks, slots, valueCount: this.valueCount };
+    const resultTypes = signature.result ? [I32] : fn.resultTypes;
+    return { ...fn, params, resultTypes, blocks, slots, valueCount: this.valueCount };
   }
 
   private readonly rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
@@ -95,10 +116,12 @@ class IntegerNarrowing {
       this.convertWord(instr, toWord(instr.rand), out);
     } else if (instr.kind === "slot.write" && values.isWordSlot(instr.slotIndex)) {
       out.push(mapDirectUses(instr, toWord));
+    } else if (instr.kind === "early.return" && instr.value !== null && values.signature.result) {
+      out.push({ ...instr, value: toWord(instr.value) });
     } else if (instr.kind === "binary" && values.testedWord(instr) !== undefined) {
       const lhs = toWord(values.testedWord(instr)!);
       out.push({ ...instr, op: "i32.ne", lhs, rhs: this.constant(0, instr, out) });
-    } else if (instr.kind === "binary" && values.wordOperatorOf(instr)) {
+    } else if (instr.kind === "call" || (instr.kind === "binary" && values.wordOperatorOf(instr))) {
       out.push(this.withWords(instr, out));
     } else {
       out.push(renameDirectOperands(instr, rename));
@@ -136,12 +159,16 @@ class IntegerNarrowing {
     }
     const word = this.answer(this.withWords(instr, out), instr, out);
     this.words.set(number, word);
-    if (!this.values.isReadAsNumber(number)) return;
+    if (this.values.isReadAsNumber(number)) this.widen(number, word, instr, out);
+  }
+
+  /** Emits what computes `number` from its `word`. */
+  private widen(number: IrValueId, word: IrValueId, { site }: Pick<IrInstr, "site">, out: IrInstr[]): void {
     const isInt32 = int32Range(this.ranges.rangeOf(number)) !== undefined;
     const widened: Computation = isInt32
       ? { kind: "unary", op: "f64.convert_i32_s", rand: word }
-      : { kind: "binary", op: "js.shr_u", lhs: word, rhs: this.constant(0, instr, out) };
-    out.push({ ...widened, result: number, resultType: F64, site: instr.site });
+      : { kind: "binary", op: "js.shr_u", lhs: word, rhs: this.constant(0, { site }, out) };
+    out.push({ ...widened, result: number, resultType: F64, site });
   }
 
   /** `instr` on the words of its operands. */
@@ -150,6 +177,13 @@ class IntegerNarrowing {
       const [then, thenValue] = this.armWithWord(instr, instr.then, instr.thenValue);
       const [otherwise, elseValue] = this.armWithWord(instr, instr.else, instr.elseValue);
       return { ...instr, then, thenValue, else: otherwise, elseValue };
+    }
+    if (instr.kind === "call") {
+      const { parameters } = this.calls.calledBy(instr);
+      const args = mapArray(instr.args, (arg, index) =>
+        parameters[index] ? this.wordOf(arg, instr, out) : (this.rename.get(arg) ?? arg),
+      );
+      return args === instr.args ? instr : { ...instr, args };
     }
     const converted = mapDirectUses(instr, (value) => this.wordOf(value, instr, out));
     const op = instr.kind === "binary" ? this.values.wordOperatorOf(instr) : undefined;
@@ -163,7 +197,7 @@ class IntegerNarrowing {
   }
 
   /** An operand of `user` as a word. A number that is not computed as one is converted here. */
-  private wordOf(value: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId {
+  private wordOf(value: IrValueId, user: IrInstr | IrTerminatorReturn, out: IrInstr[]): IrValueId {
     if (!this.values.isF64(value)) return this.rename.get(value) ?? value;
     const word = this.words.get(value);
     if (word !== undefined) return word;

@@ -3,7 +3,7 @@
 import { numberComparisonOf, numberComparisonOperator } from "../../shared/contracts/number-comparisons.js";
 import type { IrBinop, IrInstr, IrInstrBinary, IrInstrUnary, IrValueId } from "../core/nodes.js";
 import { I32_MAX } from "./counter-bounds.js";
-import { int32Range, safeRange, uint32Range } from "./integer-range.js";
+import { int32Range, isWordRange, safeRange, uint32Range } from "./integer-range.js";
 import type { IntegerRanges } from "./value-ranges.js";
 
 export class WordOperations {
@@ -16,8 +16,7 @@ export class WordOperations {
 
   /** The number is an int32, or it is a uint32: its word says which one. */
   isInWord(value: IrValueId): boolean {
-    const range = this.ranges.rangeOf(value);
-    return int32Range(range) !== undefined || uint32Range(range) !== undefined;
+    return isWordRange(this.ranges.rangeOf(value));
   }
 
   /**

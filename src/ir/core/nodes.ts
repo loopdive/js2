@@ -2124,8 +2124,8 @@ export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): v
 }
 
 /** `values` with each one mapped; the same array when no value changed, so callers detect "no change" by `===`. */
-export function mapArray<T>(values: readonly T[], map: (value: T) => T): readonly T[] {
-  const mapped = values.map((value) => map(value));
+export function mapArray<T>(values: readonly T[], map: (value: T, index: number) => T): readonly T[] {
+  const mapped = values.map((value, index) => map(value, index));
   return mapped.every((value, index) => value === values[index]) ? values : mapped;
 }
 
