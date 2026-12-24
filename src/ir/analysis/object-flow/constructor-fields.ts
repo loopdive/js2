@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) Which fields a constructor always gives its object.
-import type ts from "typescript";
-import { ts as api } from "../../../../src/ts-api.ts";
+import { ts } from "../../../ts-api.js";
 
 /** What runs on a new object, in order, for a class without a parent or a constructor function. */
 export interface Start {
@@ -24,26 +23,26 @@ export function fieldsFromTheStart({ fields = [], parameters = [], body }: Start
   };
   /** False where `this` is handed out or the constructor can leave. */
   const scan = (node: ts.Node): boolean => {
-    if (node.kind === api.SyntaxKind.SuperKeyword || api.isReturnStatement(node)) return false;
+    if (node.kind === ts.SyntaxKind.SuperKeyword || ts.isReturnStatement(node)) return false;
     if (isFieldOfThis(node)) {
-      if (api.isCallExpression(node.parent) && node.parent.expression === node) return false;
+      if (ts.isCallExpression(node.parent) && node.parent.expression === node) return false;
       if (!stored.has(node.name.text)) early.add(node.name.text);
       return true;
     }
-    if (node.kind === api.SyntaxKind.ThisKeyword) return false;
-    if (api.isFunctionLike(node) && !api.isArrowFunction(node)) return true;
-    return api.forEachChild(node, (child) => !scan(child)) !== true;
+    if (node.kind === ts.SyntaxKind.ThisKeyword) return false;
+    if (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) return true;
+    return ts.forEachChild(node, (child) => !scan(child)) !== true;
   };
 
   for (const { name, initializer } of fields) {
     if (!scan(name) || (initializer && !scan(initializer))) return stored;
-    if (api.isIdentifier(name) || api.isStringLiteral(name) || api.isPrivateIdentifier(name)) store(name.text);
+    if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isPrivateIdentifier(name)) store(name.text);
   }
   if (!parameters.every(scan)) return stored;
   for (const statement of body?.statements ?? []) {
-    let value: ts.Node = api.isExpressionStatement(statement) ? statement.expression : statement;
+    let value: ts.Node = ts.isExpressionStatement(statement) ? statement.expression : statement;
     const targets: string[] = [];
-    while (api.isBinaryExpression(value) && value.operatorToken.kind === api.SyntaxKind.EqualsToken) {
+    while (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const { left } = value;
       if (isFieldOfThis(left)) targets.push(left.name.text);
       else if (!scan(left)) return stored;
@@ -56,4 +55,4 @@ export function fieldsFromTheStart({ fields = [], parameters = [], body }: Start
 }
 
 const isFieldOfThis = (node: ts.Node): node is ts.PropertyAccessExpression =>
-  api.isPropertyAccessExpression(node) && node.expression.kind === api.SyntaxKind.ThisKeyword;
+  ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword;

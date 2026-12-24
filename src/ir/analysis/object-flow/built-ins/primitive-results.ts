@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) The functions of the language that give one primitive type and store nothing.
-import { BOOLEAN, type Known, NUMBER, only, STRING, UNDEFINED } from "../known.mts";
+import { BOOLEAN, type Known, NUMBER, only, STRING, UNDEFINED } from "../known.js";
 
 /** By owner, the names of its functions. */
 export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [

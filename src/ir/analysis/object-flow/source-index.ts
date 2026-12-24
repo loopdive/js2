@@ -2,13 +2,12 @@
 //
 // (#8839) The names of a file: what is stored in them, and what code can reach them without spelling them. The file
 // counts as the whole program.
-import type ts from "typescript";
-import { isHoistedVar } from "../../../../src/ir/functions/function-hoisting.ts";
+import { isHoistedVar } from "../../functions/function-hoisting.js";
 import {
   type NamedVariableDeclaration,
   scriptVarReadsFollowInitializer,
-} from "../../../../src/ir/modules/module-binding-script-var.ts";
-import { annexBDeclaringRange, enclosingVarScope } from "../../../../src/shared/annexb-block-functions.ts";
+} from "../../modules/module-binding-script-var.js";
+import { annexBDeclaringRange, enclosingVarScope } from "../../../shared/annexb-block-functions.js";
 import {
   hasDynamicScope,
   type IdentifierWrite,
@@ -16,34 +15,34 @@ import {
   identifierWritesOf,
   isTypePosition,
   isStoreTarget,
-} from "../../../../src/shared/binding-writes.ts";
+} from "../../../shared/binding-writes.js";
 import {
   sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
   sourceRunsDynamicCode,
-} from "../../../../src/shared/intrinsic-prototype-writes.ts";
-import { isStrictContext } from "../../../../src/shared/is-strict-function.ts";
-import { isVarDeclarationList } from "../../../../src/shared/var-declaration-lists.ts";
-import { ts as api } from "../../../../src/ts-api.ts";
+} from "../../../shared/intrinsic-prototype-writes.js";
+import { isStrictContext } from "../../../shared/is-strict-function.js";
+import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { ts } from "../../../ts-api.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
 export type Binding = ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement;
 export type Solved = Binding | FunctionNode;
 
 export const isBinding = (node: ts.Node): node is Binding =>
-  api.isVariableDeclaration(node) || api.isParameter(node) || api.isBindingElement(node);
+  ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node);
 
 export const isFunction = (node: ts.Node | undefined): node is FunctionNode =>
-  node !== undefined && api.isFunctionLike(node) && "body" in node && node.body !== undefined;
+  node !== undefined && ts.isFunctionLike(node) && "body" in node && node.body !== undefined;
 
 /** The function or file that `node`, a parameter, a `var` or a function declaration, binds its name in. */
 function varScopeOf(node: ts.Node): ts.Node | null {
-  if (api.isFunctionDeclaration(node))
+  if (ts.isFunctionDeclaration(node))
     return isBlockFunction(node) && isStrictContext(node) ? node.parent : enclosingVarScope(node);
-  if (!isBinding(node) || !api.isIdentifier(node.name)) return null;
-  const root = api.isBindingElement(node) ? api.walkUpBindingElementsAndPatterns(node) : node;
-  if (api.isParameter(root)) return root.parent;
-  const isVar = api.isVariableDeclarationList(root.parent) && isVarDeclarationList(root.parent);
+  if (!isBinding(node) || !ts.isIdentifier(node.name)) return null;
+  const root = ts.isBindingElement(node) ? ts.walkUpBindingElementsAndPatterns(node) : node;
+  if (ts.isParameter(root)) return root.parent;
+  const isVar = ts.isVariableDeclarationList(root.parent) && isVarDeclarationList(root.parent);
   return isVar ? enclosingVarScope(root) : null;
 }
 
@@ -54,10 +53,10 @@ const isBlockFunction = (fn: ts.FunctionDeclaration): boolean => annexBDeclaring
  * function next to anything else, or two parameters. In sloppy code the function of a block is such a pair by itself.
  */
 function isAmbiguous(declarations: readonly ts.Declaration[]): boolean {
-  const functions = declarations.filter(api.isFunctionDeclaration);
+  const functions = declarations.filter(ts.isFunctionDeclaration);
   return (
     (functions.length > 0 && declarations.length > 1) ||
-    declarations.filter(api.isParameter).length > 1 ||
+    declarations.filter(ts.isParameter).length > 1 ||
     functions.some((fn) => isBlockFunction(fn) && !isStrictContext(fn))
   );
 }
@@ -81,10 +80,10 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker) {
   };
   const visit = (node: ts.Node, own: ts.Node | undefined): void => {
     if (isFunction(node) || (isBinding(node) && !isTypePosition(node))) nodes.push(node);
-    if (isBinding(node) || isFunction(node) || api.isClassLike(node)) declarations.push(node);
-    if (api.isPropertyAccessExpression(node)) members.add(node.name.text);
-    if (api.isStringLiteralLike(node)) members.add(node.text);
-    if (api.isExportSpecifier(node) || api.isExportAssignment(node) || isExported(node)) hasExports = true;
+    if (isBinding(node) || isFunction(node) || ts.isClassLike(node)) declarations.push(node);
+    if (ts.isPropertyAccessExpression(node)) members.add(node.name.text);
+    if (ts.isStringLiteralLike(node)) members.add(node.text);
+    if (ts.isExportSpecifier(node) || ts.isExportAssignment(node) || isExported(node)) hasExports = true;
     const scope = varScopeOf(node);
     const name = scope && (node as ts.FunctionDeclaration | Binding).name?.getText();
     if (scope && name) {
@@ -92,7 +91,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker) {
       push(shared.get(scope)!, name, node as ts.Declaration);
     }
     if (
-      api.isIdentifier(node) &&
+      ts.isIdentifier(node) &&
       node.text === "arguments" &&
       own &&
       !isStrictContext(own) &&
@@ -104,8 +103,8 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker) {
       const symbol = identifierValueSymbol(checker, write.target);
       if (symbol) push(stores, symbol, write);
     }
-    if (api.isFunctionLike(node) && !api.isArrowFunction(node)) own = node;
-    api.forEachChild(node, (child) => visit(child, own));
+    if (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) own = node;
+    ts.forEachChild(node, (child) => visit(child, own));
   };
   visit(source, undefined);
   const ambiguous = new Set([...shared.values()].flatMap((names) => [...names.values()].filter(isAmbiguous).flat()));
@@ -113,25 +112,25 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker) {
 }
 
 export const hasModifier = (node: ts.Node, flag: ts.ModifierFlags): boolean =>
-  api.canHaveModifiers(node) && (api.getCombinedModifierFlags(node as ts.Declaration) & flag) !== 0;
+  ts.canHaveModifiers(node) && (ts.getCombinedModifierFlags(node as ts.Declaration) & flag) !== 0;
 
-const isExported = (node: ts.Node): boolean => hasModifier(node, api.ModifierFlags.Export);
+const isExported = (node: ts.Node): boolean => hasModifier(node, ts.ModifierFlags.Export);
 
 const isScope = (node: ts.Node): boolean =>
-  api.isBlock(node) || api.isCaseBlock(node) || api.isFunctionLike(node) || api.isIterationStatement(node, false);
+  ts.isBlock(node) || ts.isCaseBlock(node) || ts.isFunctionLike(node) || ts.isIterationStatement(node, false);
 
 /** Anything but a read of `arguments`, or passing it on with `call` or `apply`. */
 function mayWriteArguments(node: ts.Identifier): boolean {
   const { parent } = node;
-  if (api.isPropertyAccessExpression(parent)) return isStoreTarget(parent);
-  if (api.isElementAccessExpression(parent) && parent.expression === node) return isStoreTarget(parent);
-  const callee = api.isCallExpression(parent) ? parent.expression : undefined;
-  return !(callee && api.isPropertyAccessExpression(callee) && /^(call|apply)$/.test(callee.name.text));
+  if (ts.isPropertyAccessExpression(parent)) return isStoreTarget(parent);
+  if (ts.isElementAccessExpression(parent) && parent.expression === node) return isStoreTarget(parent);
+  const callee = ts.isCallExpression(parent) ? parent.expression : undefined;
+  return !(callee && ts.isPropertyAccessExpression(callee) && /^(call|apply)$/.test(callee.name.text));
 }
 
 export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
   const { ambiguous, ...index } = collect(source, checker);
-  const isScript = !api.isExternalModule(source);
+  const isScript = !ts.isExternalModule(source);
   /** Code can reach a name, or run a function, that the file does not spell out there. */
   const isDynamic =
     hasDynamicScope(source) || (isScript && sourceRunsDynamicCode(source)) || index.members.has("caller");
@@ -141,7 +140,7 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
     if (ambiguous.has(declaration)) return "name that is declared twice";
     const reason = "name that code the file does not spell out can reach";
     if (hasDynamicScope(source)) return reason;
-    if (!isScript || api.findAncestor(declaration.parent, api.isFunctionLike)) return undefined;
+    if (!isScript || ts.findAncestor(declaration.parent, ts.isFunctionLike)) return undefined;
     if (sourceRunsDynamicCode(source)) return reason;
     // A `var` or a function of a script is also a property of the global object.
     const name = varScopeOf(declaration) === source && (declaration as ts.NamedDeclaration).name?.getText();
@@ -154,11 +153,11 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
   /** A `var` that code may read before its first store. */
   const startsUndefined = (declaration: ts.VariableDeclaration): boolean => {
     const list = declaration.parent;
-    if (!api.isVariableDeclarationList(list)) return false;
-    if (api.isForInStatement(list.parent) || api.isForOfStatement(list.parent)) return isVarDeclarationList(list);
+    if (!ts.isVariableDeclarationList(list)) return false;
+    if (ts.isForInStatement(list.parent) || ts.isForOfStatement(list.parent)) return isVarDeclarationList(list);
     if (!declaration.initializer) return true;
-    if (!isVarDeclarationList(list) || !api.isIdentifier(declaration.name)) return false;
-    return api.findAncestor(declaration, api.isFunctionLike)
+    if (!isVarDeclarationList(list) || !ts.isIdentifier(declaration.name)) return false;
+    return ts.findAncestor(declaration, ts.isFunctionLike)
       ? isHoistedVar(declaration, checker)
       : !scriptVarReadsFollowInitializer(checker, declaration as NamedVariableDeclaration);
   };
@@ -171,7 +170,7 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
       index.members.has((declaration as ts.NamedDeclaration).name!.getText()));
 
   const isAtTop = (declaration: ts.Declaration): boolean =>
-    varScopeOf(declaration) === source || !api.findAncestor(declaration.parent, isScope);
+    varScopeOf(declaration) === source || !ts.findAncestor(declaration.parent, isScope);
 
   return { ...index, isAtTop, isDynamic, hiddenName, startsUndefined, isReachedOutside };
 }

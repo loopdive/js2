@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the methods of Map, Set and iterators give, store and call.
-import { type Known, UNDEFINED } from "../known.mts";
-import { argument } from "../objects.mts";
-import { type Call, each, element, elementsOf, first, insert, type Row } from "./calls.mts";
+import { type Known, UNDEFINED } from "../known.js";
+import { argument } from "../objects.js";
+import { type Call, each, element, elementsOf, first, insert, type Row } from "./calls.js";
 
 /** The key of what a Map or WeakMap is asked for. */
 export const KEYS = "@@keys";

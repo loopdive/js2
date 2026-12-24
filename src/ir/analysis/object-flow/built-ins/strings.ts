@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of strings and regular expressions give and call.
-import { join, type Known, NUMBER, objectsOf, only, open, ownObjects, STRING, UNDEFINED } from "../known.mts";
-import { argument, SYMBOL } from "../objects.mts";
-import { type Call, first, type Row } from "./calls.mts";
+import { join, type Known, NUMBER, objectsOf, only, open, ownObjects, STRING, UNDEFINED } from "../known.js";
+import { argument, SYMBOL } from "../objects.js";
+import { type Call, first, type Row } from "./calls.js";
 
 /** What the method of a string gives, unless its argument brings a method of its own for it. */
 const unlessDelegated =

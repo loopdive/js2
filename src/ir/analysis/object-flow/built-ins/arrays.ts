@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of arrays give, store and call.
-import { BOOLEAN, join, keep, type Known, NONE, NUMBER, objectsOf, only, type Type, UNDEFINED } from "../known.mts";
-import { argument, argumentsFrom, INDEX } from "../objects.mts";
-import { type Call, each, element, elementsOf, first, insert, itself, type Row } from "./calls.mts";
+import { BOOLEAN, join, keep, type Known, NONE, NUMBER, objectsOf, only, type Type, UNDEFINED } from "../known.js";
+import { argument, argumentsFrom, INDEX } from "../objects.js";
+import { type Call, each, element, elementsOf, first, insert, itself, type Row } from "./calls.js";
 
 /** Adds to the array, or to the object like one, and sets its length. */
 function append(call: Call, added: Known): Known {

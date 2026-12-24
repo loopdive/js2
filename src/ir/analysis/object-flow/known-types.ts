@@ -3,13 +3,11 @@
 // (#8839, #8869) What a file itself shows about the types the compiler left open: a least fixpoint over the values
 // that reach its names, properties, parameters and results. It starts from the types the compiler proves and trusts no
 // annotation, so a binding it gives `number | string` never holds anything else. The file counts as the whole program.
-import type ts from "typescript";
-import { ts as api } from "../../../../src/ts-api.ts";
-import { Evaluation } from "./evaluation.mts";
-import { isPrimitive, type Known, NONE, only } from "./known.mts";
-import { Names } from "./names.mts";
-import { type Observation, typeIn } from "../observe.mts";
-import { indexSource, isBinding, isFunction, type Solved } from "./source-index.mts";
+import { ts } from "../../../ts-api.js";
+import { Evaluation } from "./evaluation.js";
+import { isPrimitive, type Known, NONE, only } from "./known.js";
+import { Names } from "./names.js";
+import { indexSource, isBinding, isFunction, type Solved } from "./source-index.js";
 
 interface KnownTypes {
   expression(node: ts.Expression): Known;
@@ -21,11 +19,15 @@ interface KnownTypes {
 export const contradicts = (type: string, { types, open }: Known): boolean =>
   !open && types.size > 0 && isPrimitive(type) && !types.has(type);
 
-/** `proven`: what the compiler proves without TypeScript's types and without annotations. */
-export function knownTypes(source: ts.SourceFile, checker: ts.TypeChecker, proven?: Observation): KnownTypes {
+/** `proven`: the type that the compiler proves for a node without TypeScript's types and without annotations. */
+export function knownTypes(
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  proven?: (node: ts.Node) => string | undefined,
+): KnownTypes {
   const index = indexSource(source, checker);
   const refine = (node: ts.Node, value: Known): Known => {
-    const type = proven && typeIn(proven, node);
+    const type = proven?.(node);
     if (type === undefined) return value;
     const held = type === "void" ? "undefined" : type;
     if (contradicts(held, value)) return value;
@@ -35,7 +37,7 @@ export function knownTypes(source: ts.SourceFile, checker: ts.TypeChecker, prove
   const evaluation = new Evaluation(source, checker, refine, (flow) => new Names(flow, checker, index, refine));
   const { flow, names } = evaluation;
   const functions = index.nodes.filter(isFunction);
-  const isLibrary = api.isExternalModule(source) && index.hasExports;
+  const isLibrary = ts.isExternalModule(source) && index.hasExports;
   const settle = (): void => {
     for (let before = -1; before !== flow.growth.count; ) {
       before = flow.growth.count;

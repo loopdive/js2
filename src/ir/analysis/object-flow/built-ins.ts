@@ -2,8 +2,7 @@
 //
 // (#8869) The objects and functions of the language. Which properties they have is read off the running engine; what
 // their functions do is in the tables of `built-ins/`.
-import { runInNewContext } from "node:vm";
-import type ts from "typescript";
+import type { ts } from "../../../ts-api.js";
 import {
   BOOLEAN,
   join,
@@ -18,7 +17,7 @@ import {
   ownObjects,
   STRING,
   UNDEFINED,
-} from "./known.mts";
+} from "./known.js";
 import {
   type AbstractObject,
   ANY,
@@ -32,16 +31,16 @@ import {
   type Key,
   type Shape,
   SYMBOL,
-} from "./objects.mts";
-import { ARRAYS } from "./built-ins/arrays.mts";
-import { type Call, PROMISE, type Row } from "./built-ins/calls.mts";
-import { COLLECTIONS } from "./built-ins/collections.mts";
-import { type Constructor, constructorAt } from "./built-ins/constructors.mts";
-import { OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.mts";
-import { RESULTS } from "./built-ins/primitive-results.mts";
-import { PROMISES } from "./built-ins/promises.mts";
-import { STRINGS } from "./built-ins/strings.mts";
-import type { Outside } from "./outside.mts";
+} from "./objects.js";
+import { ARRAYS } from "./built-ins/arrays.js";
+import { type Call, PROMISE, type Row } from "./built-ins/calls.js";
+import { COLLECTIONS } from "./built-ins/collections.js";
+import { type Constructor, constructorAt } from "./built-ins/constructors.js";
+import { OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
+import { RESULTS } from "./built-ins/primitive-results.js";
+import { PROMISES } from "./built-ins/promises.js";
+import { STRINGS } from "./built-ins/strings.js";
+import type { Outside } from "./outside.js";
 
 /** What the tables ask of the analysis. */
 export interface Machine {
@@ -73,21 +72,34 @@ export interface Machine {
 const MAKES_ANOTHER =
   /^Array\.(from|of)$|^Array\.prototype\.(concat|filter|flat|flatMap|map|slice|splice)$|^Promise\.(?!prototype\.catch)/;
 
-/** The language without what Node adds, so that nothing depends on where this runs. */
-const ENGINE = runInNewContext("globalThis") as Record<string, unknown>;
+/** The global names of a context of V8 alone: what a host adds is left out, so that nothing depends on where this runs. */
+const GLOBAL_NAMES =
+  "Object Function Array Number parseFloat parseInt Infinity NaN undefined Boolean String Symbol Date Promise RegExp " +
+  "Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError globalThis JSON Math Intl " +
+  "ArrayBuffer Atomics Uint8Array Int8Array Uint16Array Int16Array Uint32Array Int32Array Float32Array Float64Array " +
+  "Uint8ClampedArray BigUint64Array BigInt64Array DataView Map BigInt Set WeakMap WeakSet WeakRef Proxy Reflect " +
+  "FinalizationRegistry decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape eval isFinite isNaN " +
+  "console Iterator SharedArrayBuffer WebAssembly";
+
+const ENGINE = Object.fromEntries(
+  GLOBAL_NAMES.split(" ")
+    .filter((name) => name in globalThis)
+    .map((name) => [name, (globalThis as Record<string, unknown>)[name]]),
+);
 
 type WithPrototype = { readonly prototype: object };
 
+const above = (object: object): object => Object.getPrototypeOf(object) as object;
+const FUNCTION_KINDS = [function* () {}, async () => {}, async function* () {}].map(
+  (fn) => fn.constructor as Function & WithPrototype,
+);
+
 /** Constructors that no global name holds, or not in every engine. */
-const UNNAMED: Record<string, WithPrototype> = runInNewContext(`{
-  const above = (object) => Object.getPrototypeOf(object);
-  const kinds = [function* () {}, async () => {}, async function* () {}].map(({ constructor }) => constructor);
-  ({
-    ...Object.fromEntries(kinds.map((kind) => [kind.name, kind])),
-    Iterator: { prototype: above(above([].values())) },
-    AsyncIterator: { prototype: above(above((async function* () {}).prototype)) },
-  });
-}`) as Record<string, WithPrototype>;
+const UNNAMED: Record<string, WithPrototype> = {
+  ...Object.fromEntries(FUNCTION_KINDS.map((kind) => [kind.name, kind])),
+  Iterator: { prototype: above(above([].values())) },
+  AsyncIterator: { prototype: above(above(async function* () {}.prototype as object)) },
+};
 
 /** What nearly every value has: an unknown key is taken to mean none of these properties. */
 const NOTHING_OF_ITS_OWN = /^(Object|Number|Boolean|BigInt|Symbol)\.prototype$/;

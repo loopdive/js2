@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) Where an assignment or a declaration puts its value: into names, properties and the parts of patterns.
-import type ts from "typescript";
-import { skipOuterExpressions } from "../../../../src/shared/binding-writes.ts";
-import { ts as api } from "../../../../src/ts-api.ts";
-import type { Evaluation } from "./evaluation.mts";
-import { join, keep, type Known, only, UNDEFINED } from "./known.mts";
-import { Cell } from "./objects.mts";
+import { skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { ts } from "../../../ts-api.js";
+import type { Evaluation } from "./evaluation.js";
+import { join, keep, type Known, only, UNDEFINED } from "./known.js";
+import { Cell } from "./objects.js";
 
 export class Stores {
   /** The objects of every `with`. */
@@ -18,24 +17,23 @@ export class Stores {
   ) {}
 
   assign(target: ts.Expression | ts.BindingName, value: Known): void {
-    if (api.isObjectBindingPattern(target) || api.isArrayBindingPattern(target))
-      return this.#bindPattern(target, value);
-    if (!api.isExpression(target)) return;
+    if (ts.isObjectBindingPattern(target) || ts.isArrayBindingPattern(target)) this.#bindPattern(target, value);
+    if (!ts.isExpression(target)) return;
     const node = skipOuterExpressions(target);
-    if (api.isIdentifier(node)) this.bind(this.evaluation.symbolOf(node), node, value);
-    else if (api.isPropertyAccessExpression(node))
+    if (ts.isIdentifier(node)) this.bind(this.evaluation.symbolOf(node), node, value);
+    else if (ts.isPropertyAccessExpression(node))
       this.evaluation.flow.store(this.#storedIn(node), node.name.text, value);
-    else if (api.isElementAccessExpression(node)) {
+    else if (ts.isElementAccessExpression(node)) {
       const object = this.#storedIn(node);
       for (const key of this.evaluation.keysOf(node.argumentExpression)) this.evaluation.flow.store(object, key, value);
-    } else if (api.isObjectLiteralExpression(node)) this.#assignObject(node, value);
-    else if (api.isArrayLiteralExpression(node)) this.#assignArray(node, value);
-    else if (api.isBinaryExpression(node)) this.assign(node.left, this.orDefault(value, node.right));
+    } else if (ts.isObjectLiteralExpression(node)) this.#assignObject(node, value);
+    else if (ts.isArrayLiteralExpression(node)) this.#assignArray(node, value);
+    else if (ts.isBinaryExpression(node)) this.assign(node.left, this.orDefault(value, node.right));
   }
 
   /** A store through `super` goes into `this`. */
   #storedIn({ expression }: ts.PropertyAccessExpression | ts.ElementAccessExpression): Known {
-    return expression.kind === api.SyntaxKind.SuperKeyword
+    return expression.kind === ts.SyntaxKind.SuperKeyword
       ? this.evaluation.self(expression)
       : this.evaluation.expression(expression);
   }
@@ -48,12 +46,12 @@ export class Stores {
   }
 
   #bindPattern(pattern: ts.BindingPattern, value: Known): void {
-    if (api.isArrayBindingPattern(pattern) && pattern.elements.every(api.isOmittedExpression))
+    if (ts.isArrayBindingPattern(pattern) && pattern.elements.every(ts.isOmittedExpression))
       this.evaluation.flow.iterate(value, pattern);
     for (const element of pattern.elements) {
-      if (!api.isBindingElement(element)) continue;
+      if (!ts.isBindingElement(element)) continue;
       const { propertyName, name, dotDotDotToken, initializer } = element;
-      const part = api.isArrayBindingPattern(pattern)
+      const part = ts.isArrayBindingPattern(pattern)
         ? this.#elementPart(value, element, dotDotDotToken !== undefined)
         : this.#propertyPart(value, propertyName ?? (name as ts.Identifier), element, dotDotDotToken !== undefined);
       this.assign(name, this.orDefault(part, initializer));
@@ -61,26 +59,26 @@ export class Stores {
   }
 
   #assignArray({ elements }: ts.ArrayLiteralExpression, value: Known): void {
-    if (elements.every(api.isOmittedExpression)) this.evaluation.flow.iterate(value, this.source);
+    if (elements.every(ts.isOmittedExpression)) this.evaluation.flow.iterate(value, this.source);
     for (const element of elements) {
-      if (api.isOmittedExpression(element)) continue;
-      const isRest = api.isSpreadElement(element);
+      if (ts.isOmittedExpression(element)) continue;
+      const isRest = ts.isSpreadElement(element);
       this.assign(isRest ? element.expression : element, this.#elementPart(value, element, isRest));
     }
   }
 
   #assignObject({ properties }: ts.ObjectLiteralExpression, value: Known): void {
     for (const property of properties) {
-      if (api.isShorthandPropertyAssignment(property)) {
+      if (ts.isShorthandPropertyAssignment(property)) {
         const part = this.#propertyPart(value, property.name, property, false);
         this.bind(
           this.evaluation.symbolOf(property.name),
           property.name,
           this.orDefault(part, property.objectAssignmentInitializer),
         );
-      } else if (api.isPropertyAssignment(property))
+      } else if (ts.isPropertyAssignment(property))
         this.assign(property.initializer, this.#propertyPart(value, property.name, property, false));
-      else if (api.isSpreadAssignment(property))
+      else if (ts.isSpreadAssignment(property))
         this.assign(property.expression, this.#propertyPart(value, undefined, property, true));
     }
   }

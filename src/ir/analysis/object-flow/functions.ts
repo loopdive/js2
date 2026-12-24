@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) The functions and classes of a file as objects, and what reaches each of them over all its calls.
-import type ts from "typescript";
-import { isStrictContext } from "../../../../src/shared/is-strict-function.ts";
-import { ts as api } from "../../../../src/ts-api.ts";
-import { fieldsFromTheStart, type Start } from "./constructor-fields.mts";
+import { isStrictContext } from "../../../shared/is-strict-function.js";
+import { ts } from "../../../ts-api.js";
+import { fieldsFromTheStart, type Start } from "./constructor-fields.js";
 import {
   isPrimitive,
   join,
@@ -17,10 +16,10 @@ import {
   only,
   open,
   STRING,
-} from "./known.mts";
-import { type AbstractObject, argument, type Arguments, argumentsFrom, type Cell, type Shape } from "./objects.mts";
-import type { ProgramFlow } from "./program-flow.mts";
-import { type FunctionNode, hasModifier } from "./source-index.mts";
+} from "./known.js";
+import { type AbstractObject, argument, type Arguments, argumentsFrom, type Cell, type Shape } from "./objects.js";
+import type { ProgramFlow } from "./program-flow.js";
+import { type FunctionNode, hasModifier } from "./source-index.js";
 
 /** What reaches one function, over all its calls. */
 export interface Activation {
@@ -41,7 +40,7 @@ export class Functions {
   activation(fn: ts.Node): Activation {
     const known = this.#activations.get(fn);
     if (known) return known;
-    const parameters = api.isFunctionLike(fn) ? fn.parameters : [];
+    const parameters = ts.isFunctionLike(fn) ? fn.parameters : [];
     const made: Activation = {
       isReached: false,
       self: this.flow.cell(),
@@ -67,7 +66,7 @@ export class Functions {
     activation.isReached = true;
     activation.self.add(self);
     activation.parameters.forEach((cell, index) => {
-      const isRest = api.isFunctionLike(fn) && fn.parameters[index]!.dotDotDotToken;
+      const isRest = ts.isFunctionLike(fn) && fn.parameters[index]!.dotDotDotToken;
       if (isRest)
         return cell.add(this.flow.builtIns.array(fn.parameters[index]!, argumentsFrom({ listed, more }, index)));
       cell.add(argument({ listed, more }, index));
@@ -85,7 +84,7 @@ export class Functions {
   /** What a call of `fn` gives: the object that an async function or a generator makes, or what it returns. */
   resultOf(fn: FunctionNode): Known {
     const { result, yielded, sent } = this.activation(fn);
-    const isAsync = hasModifier(fn, api.ModifierFlags.Async);
+    const isAsync = hasModifier(fn, ts.ModifierFlags.Async);
     if (fn.asteriskToken)
       return this.flow.builtIns.iterator(fn, join(yielded, result), {
         prototype: only(this.#generatorPrototype(fn, isAsync)),
@@ -97,8 +96,8 @@ export class Functions {
   }
 
   functionObject(fn: FunctionNode, name: string): AbstractObject {
-    const kind = `${hasModifier(fn, api.ModifierFlags.Async) ? "Async" : ""}${fn.asteriskToken ? "Generator" : ""}Function`;
-    const isConstructor = kind === "Function" && (api.isFunctionExpression(fn) || api.isFunctionDeclaration(fn));
+    const kind = `${hasModifier(fn, ts.ModifierFlags.Async) ? "Async" : ""}${fn.asteriskToken ? "Generator" : ""}Function`;
+    const isConstructor = kind === "Function" && (ts.isFunctionExpression(fn) || ts.isFunctionDeclaration(fn));
     const call = (self: Known, args: Arguments): Known => this.#run(fn, self, args);
     const create = (): AbstractObject => {
       const { parameters, body } = fn as ts.FunctionDeclaration;
@@ -116,14 +115,13 @@ export class Functions {
   }
 
   classObject(node: ts.ClassLikeDeclaration, name: string, parent: Known | undefined): AbstractObject {
-    const constructor = node.members.find(
-      (member): member is ts.ConstructorDeclaration =>
-        api.isConstructorDeclaration(member) && member.body !== undefined,
+    const own = node.members.find(
+      (member): member is ts.ConstructorDeclaration => ts.isConstructorDeclaration(member) && member.body !== undefined,
     );
     const construct = (self: Known, args: Arguments, at: ts.Node): Known => {
       this.enter(node, self, { listed: [] });
-      if (!parent) return constructor ? this.#run(constructor, self, args) : NONE;
-      const made = constructor ? this.#run(constructor, self, args) : this.constructParent(node, self, args, at);
+      if (!parent) return own ? this.#run(own, self, args) : NONE;
+      const made = own ? this.#run(own, self, args) : this.constructParent(node, self, args, at);
       return join(made, this.activation(node).result);
     };
     const shape = this.#functionShape;
@@ -134,10 +132,10 @@ export class Functions {
         call: () => NONE,
         construct,
         create: () => {
-          const { parameters, body } = constructor ?? {};
+          const { parameters, body } = own ?? {};
           const fields = node.members.filter(
             (member): member is ts.PropertyDeclaration =>
-              api.isPropertyDeclaration(member) && !hasModifier(member, api.ModifierFlags.Static),
+              ts.isPropertyDeclaration(member) && !hasModifier(member, ts.ModifierFlags.Static),
           );
           return this.#instance(node, name, object, parent ? {} : { fields, parameters, body });
         },

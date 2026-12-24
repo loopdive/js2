@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) Walks the statements of the code that can run.
-import type ts from "typescript";
-import { ts as api } from "../../../../src/ts-api.ts";
-import type { Evaluation } from "./evaluation.mts";
-import { isPrimitive, join, type Known, STRING, UNDEFINED } from "./known.mts";
+import { ts } from "../../../ts-api.js";
+import type { Evaluation } from "./evaluation.js";
+import { isPrimitive, join, type Known, STRING, UNDEFINED } from "./known.js";
 
 /** Every key that `for … in` can give, with "0" for any index of a string, or undefined where the file does not spell them all. */
 function enumerated(value: Known): Set<string> | undefined {
@@ -34,42 +33,42 @@ export class Statements {
   ) {}
 
   readonly statement = (node: ts.Node): void => {
-    if (api.isFunctionDeclaration(node)) {
+    if (ts.isFunctionDeclaration(node)) {
       if (node.body)
         this.evaluation.names.bind(
           node.name && this.checker.getSymbolAtLocation(node.name),
           this.evaluation.definitions.function(node),
         );
       if (node.body && !node.name) this.evaluation.flow.outside.handOut(this.evaluation.definitions.function(node));
-    } else if (api.isClassDeclaration(node)) this.evaluation.definitions.class(node);
-    else if (api.isVariableDeclaration(node)) {
+    } else if (ts.isClassDeclaration(node)) this.evaluation.definitions.class(node);
+    else if (ts.isVariableDeclaration(node)) {
       if (node.initializer) this.evaluation.stores.assign(node.name, this.evaluation.expression(node.initializer));
-    } else if (api.isReturnStatement(node))
+    } else if (ts.isReturnStatement(node))
       this.evaluation.place.fn?.result.add(node.expression ? this.evaluation.expression(node.expression) : UNDEFINED);
-    else if (api.isThrowStatement(node)) this.evaluation.flow.thrown.add(this.evaluation.expression(node.expression));
-    else if (api.isForInStatement(node)) this.#forIn(node);
-    else if (api.isForOfStatement(node)) {
+    else if (ts.isThrowStatement(node)) this.evaluation.flow.thrown.add(this.evaluation.expression(node.expression));
+    else if (ts.isForInStatement(node)) this.#forIn(node);
+    else if (ts.isForOfStatement(node)) {
       const values = this.evaluation.expression(node.expression);
       this.#assignLoop(
         node.initializer,
         this.evaluation.flow.iterate(values, node, { isAwaited: node.awaitModifier !== undefined }),
       );
       this.statement(node.statement);
-    } else if (api.isWithStatement(node)) {
+    } else if (ts.isWithStatement(node)) {
       this.evaluation.stores.scopeObjects.add(this.evaluation.expression(node.expression));
       this.statement(node.statement);
-    } else if (api.isTryStatement(node)) this.#try(node);
-    else if (api.isLabeledStatement(node)) this.statement(node.statement);
-    else if (api.isExportDeclaration(node)) this.#exports(node);
-    else if (api.isExportAssignment(node))
+    } else if (ts.isTryStatement(node)) this.#try(node);
+    else if (ts.isLabeledStatement(node)) this.statement(node.statement);
+    else if (ts.isExportDeclaration(node)) this.#exports(node);
+    else if (ts.isExportAssignment(node))
       this.evaluation.flow.outside.handOut(this.evaluation.expression(node.expression));
-    else if (api.isBreakOrContinueStatement(node) || api.isImportDeclaration(node)) return;
-    else if (api.isExpression(node)) this.evaluation.expression(node);
-    else api.forEachChild(node, this.statement);
+    else if (ts.isBreakOrContinueStatement(node) || ts.isImportDeclaration(node)) return;
+    else if (ts.isExpression(node)) this.evaluation.expression(node);
+    else ts.forEachChild(node, this.statement);
   };
 
   #exports({ exportClause, moduleSpecifier }: ts.ExportDeclaration): void {
-    if (moduleSpecifier || !exportClause || !api.isNamedExports(exportClause)) return;
+    if (moduleSpecifier || !exportClause || !ts.isNamedExports(exportClause)) return;
     for (const { propertyName, name } of exportClause.elements) {
       const local = propertyName ?? name;
       const symbol = this.checker.getExportSpecifierLocalTargetSymbol(local.parent as ts.ExportSpecifier);
@@ -88,7 +87,7 @@ export class Statements {
   }
 
   #assignLoop(target: ts.ForInitializer, value: Known): void {
-    if (api.isVariableDeclarationList(target))
+    if (ts.isVariableDeclarationList(target))
       for (const { name } of target.declarations) this.evaluation.stores.assign(name, value);
     else this.evaluation.stores.assign(target, value);
   }
@@ -97,11 +96,11 @@ export class Statements {
     const from = this.evaluation.expression(node.expression);
     if (from.types.size === 0 && !from.open) return;
     this.#assignLoop(node.initializer, STRING);
-    const target = api.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0]?.name : undefined;
+    const target = ts.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0]?.name : undefined;
     const symbol = target && this.checker.getSymbolAtLocation(target);
     const keys = from.open || !symbol || !this.evaluation.names.isWrittenOnce(symbol) ? undefined : enumerated(from);
-    if (!keys) return this.statement(node.statement);
-    for (const key of keys) {
+    if (!keys) this.statement(node.statement);
+    for (const key of keys ?? []) {
       this.evaluation.constants.set(symbol!, key);
       this.statement(node.statement);
     }

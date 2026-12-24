@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) The values that the names of a file hold.
-import type ts from "typescript";
-import { ts as api } from "../../../../src/ts-api.ts";
-import { join, type Known, open, UNDEFINED } from "./known.mts";
-import type { Cell } from "./objects.mts";
-import type { ProgramFlow } from "./program-flow.mts";
-import { type indexSource, isBinding } from "./source-index.mts";
+import { ts } from "../../../ts-api.js";
+import { join, type Known, open, UNDEFINED } from "./known.js";
+import type { Cell } from "./objects.js";
+import type { ProgramFlow } from "./program-flow.js";
+import { type indexSource, isBinding } from "./source-index.js";
 
 export class Names {
   readonly #cells = new Map<ts.Symbol, Cell>();
@@ -23,7 +22,7 @@ export class Names {
   ) {
     for (const declaration of index.declarations) {
       const { name } = declaration;
-      const symbol = name && api.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
+      const symbol = name && ts.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
       if (!symbol) continue;
       if (index.isAtTop(declaration)) this.#atTop.set(symbol.name, symbol);
       const hidden = index.hiddenName(declaration);
@@ -31,7 +30,7 @@ export class Names {
         this.#hidden.add(symbol);
         this.#cell(symbol).add(open(hidden, declaration));
       } else if (index.isReachedOutside(declaration)) this.#hidden.add(symbol);
-      if (api.isVariableDeclaration(declaration) && index.startsUndefined(declaration)) this.bind(symbol, UNDEFINED);
+      if (ts.isVariableDeclaration(declaration) && index.startsUndefined(declaration)) this.bind(symbol, UNDEFINED);
     }
   }
 

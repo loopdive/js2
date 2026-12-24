@@ -1,19 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) The functions and classes of a file: what evaluating one creates, and what its body does.
-import type ts from "typescript";
-import { isStrictContext } from "../../../../src/shared/is-strict-function.ts";
-import { ts as api } from "../../../../src/ts-api.ts";
-import type { Evaluation, Place } from "./evaluation.mts";
-import { join, type Known, NONE, OBJECT, objectsOf, only, UNDEFINED } from "./known.mts";
-import type { Key } from "./objects.mts";
-import { type FunctionNode, hasModifier, isFunction } from "./source-index.mts";
+import { isStrictContext } from "../../../shared/is-strict-function.js";
+import { ts } from "../../../ts-api.js";
+import type { Evaluation, Place } from "./evaluation.js";
+import { join, type Known, NONE, OBJECT, objectsOf, only, UNDEFINED } from "./known.js";
+import type { Key } from "./objects.js";
+import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
 
 /** `new Token(…)` gives a Token, where `Token` is a function or a variable that holds one. */
 function instanceName(fn: FunctionNode | ts.ClassLikeDeclaration): string {
   const { parent } = fn;
-  const name = fn.name ?? (api.isVariableDeclaration(parent) ? parent.name : undefined);
-  return name && api.isIdentifier(name) ? name.text : OBJECT;
+  const name = fn.name ?? (ts.isVariableDeclaration(parent) ? parent.name : undefined);
+  return name && ts.isIdentifier(name) ? name.text : OBJECT;
 }
 
 export class Definitions {
@@ -32,7 +31,7 @@ export class Definitions {
   body(fn: FunctionNode): void {
     const activation = this.evaluation.flow.functions.activation(fn);
     const around = this.#places.get(fn) ?? {};
-    const own = api.isArrowFunction(fn) ? around.own : activation;
+    const own = ts.isArrowFunction(fn) ? around.own : activation;
     this.evaluation.within({ ...around, fn: activation, own }, () => {
       fn.parameters.forEach((parameter, index) => {
         const passed = activation.parameters[index]!;
@@ -45,29 +44,29 @@ export class Definitions {
         if (held) activation.all.elements.add(held);
       });
       if (!fn.body) return;
-      if (!api.isBlock(fn.body)) return activation.result.add(this.evaluation.expression(fn.body));
+      if (!ts.isBlock(fn.body)) return activation.result.add(this.evaluation.expression(fn.body));
       this.evaluation.statements.statement(fn.body);
-      if ((fn.flags & api.NodeFlags.HasImplicitReturn) !== 0) activation.result.add(UNDEFINED);
+      if ((fn.flags & ts.NodeFlags.HasImplicitReturn) !== 0) activation.result.add(UNDEFINED);
     });
   }
 
   function(fn: FunctionNode): Known {
     this.#enclosed(fn);
     const made = only(this.evaluation.flow.functions.functionObject(fn, instanceName(fn)));
-    if (api.isFunctionExpression(fn) && fn.name)
+    if (ts.isFunctionExpression(fn) && fn.name)
       this.evaluation.names.bind(this.checker.getSymbolAtLocation(fn.name), made);
     return made;
   }
 
   class(node: ts.ClassLikeDeclaration): Known {
-    const heritage = node.heritageClauses?.find(({ token }) => token === api.SyntaxKind.ExtendsKeyword)?.types[0];
+    const heritage = node.heritageClauses?.find(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
     const parent = heritage && this.evaluation.expression(heritage.expression);
     const object = this.evaluation.flow.functions.classObject(node, instanceName(node), parent);
     const made = only(object);
     if (node.name) this.evaluation.names.bind(this.checker.getSymbolAtLocation(node.name), made);
     const instance = this.evaluation.flow.functions.activation(node);
     for (const member of node.members) {
-      const isStatic = api.isClassStaticBlockDeclaration(member) || hasModifier(member, api.ModifierFlags.Static);
+      const isStatic = ts.isClassStaticBlockDeclaration(member) || hasModifier(member, ts.ModifierFlags.Static);
       const self = this.evaluation.flow.functions.activation(member);
       if (isStatic) self.self.add(made);
       const own = isStatic ? self : instance;
@@ -76,11 +75,11 @@ export class Definitions {
       // The names are evaluated with the class, outside of its members.
       const keys = member.name ? this.evaluation.nameKeys(member.name) : [];
       this.evaluation.within(place, () => {
-        if (api.isClassStaticBlockDeclaration(member)) return this.evaluation.statements.statement(member.body);
-        if (api.isPropertyDeclaration(member)) {
+        if (ts.isClassStaticBlockDeclaration(member)) return this.evaluation.statements.statement(member.body);
+        if (ts.isPropertyDeclaration(member)) {
           const value = member.initializer ? this.evaluation.expression(member.initializer) : UNDEFINED;
           this.define(isStatic ? made : own.self, keys, value, false);
-        } else if (isFunction(member) && !api.isConstructorDeclaration(member)) this.member(only(home), keys, member);
+        } else if (isFunction(member) && !ts.isConstructorDeclaration(member)) this.member(only(home), keys, member);
         else if (isFunction(member)) this.#enclosed(member);
       });
     }
@@ -90,7 +89,7 @@ export class Definitions {
   /** A method or accessor of a class or an object literal. */
   member(target: Known, keys: readonly Key[], member: FunctionNode): void {
     const fn = this.function(member);
-    const accessor = api.isGetAccessor(member) ? "get" : api.isSetAccessor(member) ? "set" : undefined;
+    const accessor = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : undefined;
     if (accessor) for (const object of objectsOf(target)) for (const key of keys) object.define(accessor, key, fn);
     this.define(target, keys, accessor ? NONE : fn, accessor !== "set");
   }

@@ -3,8 +3,8 @@
 // (#8869) Runs a program and compares the value of each expression with the type that the file analysis states for it. What the compiler
 // proves is left out, because it refuses some of the programs.
 import { createRequire } from "node:module";
-import type { Known } from "../../scripts/lib/type-view/analysis/known.mts";
-import { knownTypes } from "../../scripts/lib/type-view/analysis/known-types.mts";
+import type { Known } from "../../src/ir/analysis/object-flow/known.ts";
+import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
 import { typeName } from "../../scripts/lib/type-view/spots.mts";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { isStoreTarget } from "../../src/shared/binding-writes.ts";
