@@ -11,7 +11,11 @@ import { describe, expect, it } from "vitest";
 
 import { irFirstBodyIsProvenLowerable } from "../src/codegen/ir-first-gate.js";
 import { compile } from "../src/index.js";
-import { additiveOperandsProvable, type AdditiveLane } from "../src/ir/analysis/operand-admissibility.js";
+import {
+  additiveOperandsProvable,
+  booleanReadAsNumber,
+  type AdditiveLane,
+} from "../src/ir/analysis/operand-admissibility.js";
 import { patternLeafReadsElement } from "../src/ir/bindings/literal-pattern-plan.js";
 
 type Value = number | boolean | string;
@@ -308,9 +312,19 @@ describe("#7066 the one `+` rule", () => {
     expect(additiveOperandsProvable(sides, "boolean", "string", lane(false))).toBe(true);
     expect(additiveOperandsProvable(sides, "string", "unprovable", lane(true))).toBe(false);
     expect(additiveOperandsProvable(sides, "number", "number", lane(false))).toBe(true);
-    expect(additiveOperandsProvable(sides, "boolean", "boolean", lane(true))).toBe(false);
-    expect(additiveOperandsProvable(sides, "boolean", "number", lane(true))).toBe(false);
     expect(additiveOperandsProvable(sides, "dynamic", "unprovable", lane(false))).toBe(true);
+  });
+
+  it("adds a boolean that is there to a number or a boolean (#8941)", () => {
+    const sides = plus("l + r");
+    expect(additiveOperandsProvable(sides, "boolean", "boolean", lane(false))).toBe(true);
+    expect(additiveOperandsProvable(sides, "boolean", "number", lane(false))).toBe(true);
+    expect(additiveOperandsProvable(sides, "boolean", "unprovable", lane(false))).toBe(false);
+    expect(additiveOperandsProvable(plus("1 + (a[i] as boolean)"), "number", "boolean", lane(false))).toBe(false);
+    expect(booleanReadAsNumber(ts.SyntaxKind.PlusToken, "boolean", "boolean")).toBe(true);
+    expect(booleanReadAsNumber(ts.SyntaxKind.PlusToken, "nullish", "boolean")).toBe(true);
+    expect(booleanReadAsNumber(ts.SyntaxKind.PlusToken, "boolean", "dynamic")).toBe(false);
+    expect(booleanReadAsNumber(ts.SyntaxKind.MinusToken, "boolean", "dynamic")).toBe(true);
   });
 
   it("adds an element read but does not concatenate one", () => {
