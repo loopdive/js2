@@ -3,6 +3,8 @@
 // #8962 — the schedule verifier leaves out the pairs that cannot violate program order, and only those.
 import { describe, expect, it } from "vitest";
 import { verifyEmissionSchedule } from "../src/ir/analysis/effects.js";
+import { abiEntryIndex } from "../src/ir/program/abi-entry-index.js";
+import type { PreparedIrAbiEntry } from "../src/ir/program/prepared-contracts.js";
 import type { IrInstr, IrValueId } from "../src/ir/core/nodes.js";
 
 const write = (): IrInstr => ({ kind: "class.set", result: null }) as unknown as IrInstr;
@@ -33,5 +35,23 @@ describe("#8962 — verifyEmissionSchedule", () => {
         noUses,
       ),
     ).toEqual([]);
+  });
+});
+
+describe("#8962 — abiEntryIndex", () => {
+  const entry = (id: string, kind: string, structuralReferenceKey?: string) =>
+    ({ plan: { id, structuralReferenceKey }, contract: { kind } }) as unknown as PreparedIrAbiEntry;
+
+  it("keeps every callable of a key, so that an ambiguous call is still seen", () => {
+    const entries = [
+      entry("a", "callable", "f"),
+      entry("b", "global", "f"),
+      entry("c", "callable", "f"),
+      entry("d", "callable"),
+    ];
+    const { byId, callables } = abiEntryIndex(entries);
+    expect(callables.get("f")).toEqual([entries[0], entries[2]]);
+    expect(callables.size).toBe(1);
+    expect([...byId.values()]).toEqual(entries);
   });
 });

@@ -339,7 +339,7 @@ function denseStringRoleKey(role: unknown): string | undefined {
 function stringRoleLookup(slots: readonly NativeSlot[]): (role: readonly string[]) => readonly NativeSlot[] {
   const compareRole = (rows: readonly NativeSlot[], role: readonly string[]) =>
     rows.filter((slot) => preparedIrDataMismatch(slot.declaration.role, role) === undefined);
-  const slotKeys = new Map<NativeSlot, string>();
+  const byRole = new Map<string, NativeSlot[]>();
   for (const slot of slots) {
     const declaration = slot.declaration;
     // Only data frozen bottom-up by its producer can be indexed across lookups; otherwise every lookup compares all
@@ -347,9 +347,10 @@ function stringRoleLookup(slots: readonly NativeSlot[]): (role: readonly string[
     if (!isDeeplyFrozenPreparedIrValue(declaration)) return (role) => compareRole(slots, role);
     const key = denseStringRoleKey(ownDataValue(declaration, "role"));
     if (key === undefined) return (role) => compareRole(slots, role);
-    slotKeys.set(slot, key);
+    const matches = byRole.get(key);
+    if (matches) matches.push(slot);
+    else byRole.set(key, [slot]);
   }
-  const byRole = rowsByKey(slots, (slot) => slotKeys.get(slot));
   return (role) => {
     const key = denseStringRoleKey(role);
     return compareRole(key === undefined ? slots : (byRole.get(key) ?? []), role);

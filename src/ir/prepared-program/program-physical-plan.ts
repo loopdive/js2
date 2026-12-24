@@ -41,6 +41,7 @@ import type { IrTypeRef } from "../core/types.js";
 import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../program/abi.js";
 import { preparedIrCallableSignature, preparedIrTypeKey, preparedIrDataKey } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor } from "../program-runtime-abi.js";
+import { abiEntryIndex } from "../program/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../program/data.js";
 import { moduleEnforcesStartup, runsAtStartup } from "../program/startup.js";
 import {
@@ -556,7 +557,7 @@ function nativeStringSetup(
     program,
     resources: input.plan,
     abi,
-    entries: new Map(program.abi.entries.map((row) => [row.plan.id, row])),
+    entries: abiEntryIndex(program.abi.entries).byId,
   };
   const anchor = preparedIrRuntimeAbiAnchor(program.inventory);
   let baseOrder = 0;
@@ -721,7 +722,7 @@ function nativeFormatterLayoutSetup(
   const resources = planNativeNumberFormatStringLayout(requirements, options.utf8Storage);
   const scratch = planNativeNumberFormatScratch(requirements, resources.key, resources);
   const baseOrder = nativeSupplementalOrder(program);
-  const entries = new Map(program.abi.entries.map((row) => [row.plan.id, row]));
+  const entries = abiEntryIndex(program.abi.entries).byId;
   const abi = new ProgramAbiMap(program.inventory, program.derivedUnits);
   for (const row of program.abi.entries) abi.plan(row.plan);
   abi.sealPlan();
@@ -729,7 +730,7 @@ function nativeFormatterLayoutSetup(
   const bindings: NativeStringValueAbiBinding[] = [];
   for (const [index, declaration] of resources.declarations.entries()) {
     const internal = internalNativeBinding(program, declaration, baseOrder + index);
-    const existing = program.abi.entries.find((row) => row.plan.id === internal.entry.id);
+    const existing = entries.get(internal.entry.id);
     if (declaration === scratch.declaration) {
       if (scratch.entry.structuralReferenceKey !== irTypeBindingKey(scratch.reference.binding))
         nativeInvalid("formatter scratch structural key differs");
@@ -787,13 +788,14 @@ function nativeFormatterSetup(
     strings.resources,
   );
   const canonical = numberFormatRadixSupportDeclarations(anchor.id);
+  const entries = abiEntryIndex(program.abi.entries).byId;
   const bindings: NativeStringValueAbiBinding[] = [];
   for (const association of numberFormatSetupAssociations(program.inventory)) {
     const declaration = declarationForRole(resources, association.role);
     if (declaration.space !== "function") nativeInvalid("formatter callable role does not name a function");
-    const candidates = program.abi.entries.filter((row) => row.plan.id === association.bindingId);
-    if (candidates.length !== 1) nativeInvalid("formatter callable is missing its unique existing ABI entry");
-    const { plan, contract } = candidates[0]!;
+    const candidate = entries.get(association.bindingId);
+    if (!candidate) return nativeInvalid("formatter callable is missing its existing ABI entry");
+    const { plan, contract } = candidate;
     if (
       plan.slotPolicy !== "required" ||
       plan.slotSpace !== "function" ||
@@ -836,7 +838,7 @@ function nativeFormatterSetup(
   for (const [index, declaration] of resources.declarations.entries()) {
     if (bindings.some((row) => row.resourceKey === declaration.key)) continue;
     const internal = internalNativeBinding(program, declaration, baseOrder + index);
-    const existing = program.abi.entries.find((row) => row.plan.id === internal.entry.id);
+    const existing = entries.get(internal.entry.id);
     if (existing)
       nativeSame(
         existing.plan,
@@ -892,7 +894,7 @@ function physicalSignatureConverter(
           program,
           resources: native.resources,
           abi,
-          entries: new Map(program.abi.entries.map((row) => [row.plan.id, row])),
+          entries: abiEntryIndex(program.abi.entries).byId,
         }
       : undefined;
   return (types: readonly IrType[], where: string, unitId?: IrUnitId): PhysicalSignatureType[] => {
@@ -1190,7 +1192,7 @@ export function planPhysicalSetup(
   const gaps = new Gaps();
   const physical = projection.prepared.functions;
   const bodies = new Map<IrUnitId, IrFunction>(physical.map((fn) => [fn.unitId, fn] as const));
-  const entries = new Map<IrBindingId, PreparedIrAbiEntry>(program.abi.entries.map((entry) => [entry.plan.id, entry]));
+  const entries = abiEntryIndex(program.abi.entries).byId;
   const vectors = planNativeVectorResources(program, options, projection);
   if (formatter) validateNativeNumberFormatInput(program, options, projection, formatter);
   let nativeStrings = native ? nativeStringSetup(program, options, projection, native) : undefined;

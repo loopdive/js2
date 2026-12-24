@@ -40,7 +40,8 @@ For an async generator file (26 s in total): `planCall` 3.5 s, `callableCarried`
 Replace each repeated search by an index built once; the rows found and their order stay the same.
 
 - `src/shared/contracts/rows-by-key.ts` (new): the rows of each key. Used by the native slot census and the ABI index.
-- `src/ir/program/abi-entry-index.ts` (new): the lookups of a sealed program's ABI entries, for all frames.
+- `src/ir/program/abi-entry-index.ts` (new): the lookups of a sealed program's ABI entries, for all frames, and for the
+  physical plan and presentation, which each built their own map of the same entries.
 - `verifyEmissionSchedule`: stop the inner loop where no later instruction executes at or before the outer one. The
   check stays independent of the scheduler and reports the same violations.
 - `preparedIrProgramOwners`: the owner lookup for a pass over all units; `preparedIrProgramOwner` asks it once.
@@ -50,7 +51,7 @@ Replace each repeated search by an index built once; the rows found and their or
 Acceptance:
 
 - Correctness: the 805 programs of `scripts/prepared-byte-identity.mts` give the same bytes; the 76 files pass.
-- Quality: no second index of the same rows, no new option or limit, each search replaced and not wrapped.
+- Quality: no second index beside `abiEntryIndex` in the files touched, no new option or limit, each search replaced and not wrapped.
 
 ## Result (2026-12-24, container with 4 cores)
 
@@ -59,4 +60,6 @@ Acceptance:
   of 30 s.
 - All 805 comparison programs give the same outcome and bytes as on main `69c478d38`.
 - Temporal does not gain: its profile is flat. Its time limits are #8908.
+- Left as they are, because no profile shows them: the search per module alias in `prepareIrProgramAbiEntries` and the
+  order check per new row in `FrameDeclarations.add`.
 - Not fixed: the eight class files of Unicode 16 and 17, whose characters TypeScript's scanner does not know.

@@ -12,7 +12,7 @@ export interface AbiEntryIndex {
 
 const indices = new WeakMap<readonly PreparedIrAbiEntry[], AbiEntryIndex>();
 
-/** (#8962) The lookups of a sealed program's ABI `entries`, built once: every frame and call of the program asks. */
+/** (#8962) The lookups of a sealed program's ABI `entries`, built once: its frames, calls and setups ask. */
 export function abiEntryIndex(entries: readonly PreparedIrAbiEntry[]): AbiEntryIndex {
   let index = indices.get(entries);
   if (!index) {
