@@ -2,7 +2,8 @@
 /** (#8213) The global functions (`parseInt`, `eval`, …) as values: properties the realm seeds on its global object. */
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
-import { isNonReferenceName, outermostParenthesized } from "../../shared/binding-writes.js";
+import { identifierValueSymbol, isNonReferenceName, outermostParenthesized } from "../../shared/binding-writes.js";
+import { sourceDirectEvalCallees } from "../../shared/intrinsic-prototype-writes.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { ts } from "../../ts-api.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
@@ -41,4 +42,20 @@ export function unseededGlobalFunctions(
   return [...GLOBAL_FUNCTION_IDS.keys()].filter(
     (name) => declared.has(name) || (called.has(name) && mayWriteGlobalKey(checker, sourceFiles, name, closedSites)),
   );
+}
+
+/**
+ * Whether a bare name is a global function's property wherever the program has it: the realm seeds the property, no
+ * scope of the program hides it, and no direct `eval` keeps the built-in's own lowering.
+ */
+export function liveGlobalFunctionNames(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+): (name: ts.Identifier) => boolean {
+  const unseeded = new Set(unseededGlobalFunctions(checker, sourceFiles, new Set()));
+  if (sourceFiles.some((file) => sourceDirectEvalCallees(file).length > 0)) unseeded.add("eval");
+  return (name) =>
+    GLOBAL_FUNCTION_IDS.has(name.text) &&
+    !unseeded.has(name.text) &&
+    identifierValueSymbol(checker, name)?.declarations?.every((d) => d.getSourceFile().isDeclarationFile) === true;
 }

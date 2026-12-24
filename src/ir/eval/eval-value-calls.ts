@@ -1,0 +1,63 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Calls that reach the realm's `eval` or `Function` other than by the global's name. */
+import { assignedValue, isAssignmentOperator, isCommaExpression, stripParens } from "../../shared/binding-writes.js";
+import { sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
+import { constantTexts, primitiveToStringValue } from "../../shared/literal-string-value.js";
+import { ts } from "../../ts-api.js";
+
+const isEvalName = (expression: ts.Expression): boolean => {
+  const node = stripParens(expression);
+  return ts.isIdentifier(node) && node.text === "eval";
+};
+
+/** The names that `var e = eval` or `e = eval` stores the global `eval` into, somewhere in `file`. */
+export function namesHoldingEval(file: ts.SourceFile): ReadonlySet<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      isEvalName(node.initializer)
+    )
+      names.add(node.name.text);
+    if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
+      const target = stripParens(node.left);
+      if (ts.isIdentifier(target) && isEvalName(assignedValue(node))) names.add(target.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return names;
+}
+
+/** Whether the callee may be the global `eval` as a value: one of the names `holders`, or `(1, eval)`. */
+export function mayCallHeldEval({ expression, questionDotToken }: ts.CallExpression, holders: ReadonlySet<string>) {
+  if (questionDotToken) return false;
+  const callee = stripParens(expression);
+  if (ts.isIdentifier(callee)) return holders.has(callee.text);
+  return ts.isBinaryExpression(callee) && isCommaExpression(callee) && isEvalName(callee.right);
+}
+
+/**
+ * `Function.call(receiver, "…")` as `(receiver, Function("…"))`: the built-in ignores its receiver (§20.2.1.1). Only
+ * with the realm's own `call`, and where evaluating the arguments runs no code.
+ */
+export function functionThroughCall(
+  call: ts.CallExpression,
+  isBuiltin: (name: ts.Identifier) => boolean,
+  make: (texts: readonly string[]) => string,
+): string | undefined {
+  const method = call.questionDotToken ? undefined : stripParens(call.expression);
+  if (!method || !ts.isPropertyAccessExpression(method) || method.questionDotToken || method.name.text !== "call")
+    return undefined;
+  const builtin = stripParens(method.expression);
+  if (!ts.isIdentifier(builtin) || builtin.text !== "Function" || !isBuiltin(builtin)) return undefined;
+  const [receiver, ...passed] = call.arguments;
+  const texts = constantTexts(passed);
+  if (!receiver || !texts) return undefined;
+  const readsOnly = ts.isIdentifier(receiver) || receiver.kind === ts.SyntaxKind.ThisKeyword;
+  if (!readsOnly && primitiveToStringValue(receiver) === undefined) return undefined;
+  if (sourceWritesMemberNamed(call.getSourceFile(), "call")) return undefined;
+  return `(${receiver.getText()}, ${make(texts)})`;
+}

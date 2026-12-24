@@ -21,6 +21,7 @@ import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { moduleInitBindings } from "../modules/module-init-vars.js";
 import { BUILTIN_RUNG_NAMES, REALM_GLOBAL_NAMES, realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
+import { liveGlobalFunctionNames } from "./global-function-values.js";
 import { moduleDeclares } from "../modules/module-declares.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
@@ -140,7 +141,10 @@ export function scriptVarProperties({
         (ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)))
       ) {
         const name = ts.isIdentifier(node) ? node : skipOuterExpressions(node.left);
-        if (
+        if (ts.isIdentifier(name) && holdsLiveFunction(name)) {
+          implicit.add(name.text);
+          createdSymbols.add(identifierValueSymbol(checker, name)!);
+        } else if (
           ts.isIdentifier(name) &&
           !excludedGlobalKey(name.text) &&
           name.getSourceFile() === script &&
@@ -177,6 +181,7 @@ export function scriptVarProperties({
       }
       ts.forEachChild(node, visit);
     };
+    const holdsLiveFunction = liveGlobalFunctionNames(checker, sources);
     // A sloppy assignment to an unbound name creates a property even if the script never spells `this`.
     visit(script);
     // (#8135) A write in a `with` body creates the same property when no record has the name. A direct eval in the

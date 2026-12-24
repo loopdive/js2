@@ -38,6 +38,11 @@ export const nameMark = (name: string): string => `/*${NAME_MARK}${name}*/`;
 const NAME_MARK = "__js2wasm_name:";
 const NAME_MARKS = new RegExp(`/\\*${NAME_MARK}([^*]+)\\*/`, "g");
 
+/** A comment after the keyword of a function that an edit brought in: the text it is to answer. */
+export const textMark = (text: string): string => `/*${TEXT_MARK}${encodeURIComponent(text).replaceAll("*", "%2A")}*/`;
+const TEXT_MARK = "__js2wasm_text:";
+const MARKED_TEXT = new RegExp(`^function /\\*${TEXT_MARK}([^*]*)\\*/`);
+
 const writtenOver = new WeakMap<ts.SourceFile, WrittenOver>();
 
 export function markWrittenOver(files: readonly ts.SourceFile[], byName: ReadonlyMap<string, WrittenOver>): void {
@@ -54,9 +59,10 @@ export function suppliedNodeText(node: ts.Node): string {
   if (!made) return node.getText();
   const start = placeBefore(made.edits, node.getStart(file));
   const end = placeBefore(made.edits, node.end);
-  return start === undefined || end === undefined
-    ? node.getText().replace(NAME_MARKS, "$1")
-    : made.source.slice(start, end);
+  if (start !== undefined && end !== undefined) return made.source.slice(start, end);
+  const text = node.getText();
+  const marked = MARKED_TEXT.exec(text)?.[1];
+  return marked === undefined ? text.replace(NAME_MARKS, "$1") : decodeURIComponent(marked);
 }
 
 /** The place in the source that `at` in the written text had; undefined inside an edit's text. */

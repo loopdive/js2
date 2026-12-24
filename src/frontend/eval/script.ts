@@ -147,12 +147,31 @@ function parseDiagnostics(sourceFile: ts.SourceFile): readonly ts.Diagnostic[] {
  * the text's strictness. TypeScript reports some valid JavaScript as a parse error (sloppy `010` or `'\8'`, `this?.#f`,
  * `for ([a = 'x' in {}] of [])`), so a code joins only with a reason: 1109, Expression expected, no production
  * continues at the token; (#8141) 1138, Parameter declaration expected, no FormalParameter starts at the token; 1161, a
- * regular expression literal without its closing slash on the line; 1121, an octal literal, a
- * LegacyOctalIntegerLiteral in strict code (§12.9.3.1). 1127 counts by its character (`isSyntaxError`).
+ * regular expression literal without its closing slash on the line; (#9075) 1134, Variable declaration expected, no
+ * binding starts at the token; 1359, a reserved word where a name stands; 18029, a private name that a `var` declares;
+ * 1121, an octal literal, a LegacyOctalIntegerLiteral in strict code (§12.9.3.1). 1127, 1003 and 1005 count by the
+ * characters they stand at (`isSyntaxError`).
  */
-const SYNTAX_ERROR_CODES = { sloppy: new Set([1109, 1138, 1161]), strict: new Set([1109, 1138, 1161, 1121]) };
+const SLOPPY_SYNTAX_ERROR_CODES = [1109, 1138, 1161, 1134, 1359, 18029];
+const SYNTAX_ERROR_CODES = {
+  sloppy: new Set(SLOPPY_SYNTAX_ERROR_CODES),
+  strict: new Set([...SLOPPY_SYNTAX_ERROR_CODES, 1121]),
+};
 
 const INVALID_CHARACTER = 1127;
+const IDENTIFIER_EXPECTED = 1003;
+const TOKEN_EXPECTED = 1005;
+
+/**
+ * (#9075) Another token expected, and the text goes on with a name, a semicolon or a slash. A word that is an operator
+ * or a keyword in some places, and a text with one of the forms TypeScript reads otherwise (a `for` head's pattern, a
+ * `<`, a word that starts a declaration in TypeScript alone), prove nothing.
+ */
+const goesOnWithoutToken = (text: string, start: number): boolean =>
+  /^(?:[;/]|(?!(?:in|of|as|satisfies|instanceof)\b)[A-Za-z_$])/.test(text.slice(start)) &&
+  !/<|\b(?:for|let|yield|async|using|static|accessor|get|set|type|interface|namespace|module|declare|abstract|enum)\b/.test(
+    text,
+  );
 
 /**
  * (#8611) A character no token holds outside literals and comments: by the engine's own tables no identifier part, white
@@ -163,9 +182,13 @@ const TOKENLESS_CHARACTER = /^[^\p{ASCII}\p{ID_Continue}\p{White_Space}\p{Cn}\p{
 
 /** Whether `diagnostic` is a SyntaxError of the JavaScript text for a caller of that strictness. */
 function isSyntaxError(sourceFile: ts.SourceFile, diagnostic: ts.Diagnostic, strict: boolean): boolean {
-  if (diagnostic.code !== INVALID_CHARACTER)
-    return SYNTAX_ERROR_CODES[strict ? "strict" : "sloppy"].has(diagnostic.code);
-  return TOKENLESS_CHARACTER.test(sourceFile.text.slice(diagnostic.start));
+  const { code, start = 0 } = diagnostic;
+  const { text } = sourceFile;
+  if (code === INVALID_CHARACTER) return TOKENLESS_CHARACTER.test(text.slice(start));
+  // No name starts with a digit.
+  if (code === IDENTIFIER_EXPECTED) return /^\d/.test(text.slice(start));
+  if (code === TOKEN_EXPECTED) return goesOnWithoutToken(text, start);
+  return SYNTAX_ERROR_CODES[strict ? "strict" : "sloppy"].has(code);
 }
 
 /**

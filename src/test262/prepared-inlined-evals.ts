@@ -8,6 +8,7 @@ import { mayWriteGlobalKey, pristineBuiltinGlobal } from "../ir/realm/builtin-gl
 import { sourceMayWriteGlobalObject } from "../shared/intrinsic-prototype-writes.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
 import { applyEdits, markWrittenOver, type WrittenOver } from "../shared/written-over-source.js";
+import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { ts } from "../ts-api.js";
 import type { Test262CompileOptions } from "./test262-prepared-entry.js";
 
@@ -38,8 +39,10 @@ export function withInlinedEvals(
   analyze: (files: Record<string, string>) => MultiTypedAST,
   options: Test262CompileOptions,
 ): Graph {
-  const isBuiltinEval = pristineBuiltinGlobal(ast.checker, ast.sourceFiles);
+  const isBuiltin = pristineBuiltinGlobal(ast.checker, ast.sourceFiles);
+  const isOnlyScript = ownSources(ast.sourceFiles).length === 1 && !ast.sourceFiles.some(isModuleSourceFile);
   const observesGlobalObject = ast.sourceFiles.some(holdsGlobalObject);
+  const facts = { isBuiltin, observesGlobalObject, isOnlyScript };
   const asBefore: Graph = { files, ast, writtenOver: new Map() };
   const write = (mayReplaceEval: boolean): Graph => {
     const inlined = { ...files };
@@ -48,7 +51,7 @@ export function withInlinedEvals(
       const name = Object.keys(files).find(
         (key) => normalizeMultiFileName(key) === normalizeMultiFileName(source.fileName),
       );
-      const edits = name ? inlinedEvalEdits(source, { isBuiltinEval, observesGlobalObject, mayReplaceEval }) : [];
+      const edits = name ? inlinedEvalEdits(source, { ...facts, mayReplaceEval }) : [];
       if (edits.length === 0) continue;
       inlined[name!] = applyEdits(source.text, edits);
       writtenOver.set(source.fileName, { source: source.text, edits });
@@ -65,6 +68,6 @@ export function withInlinedEvals(
   const plain = write(false);
   if (plain === asBefore || !passesGates(plain)) return asBefore;
   if (!mayReplaceEval(plain)) return plain;
-  const guarded = ownSources(ast.sourceFiles).length === 1 ? write(true) : asBefore;
+  const guarded = isOnlyScript ? write(true) : asBefore;
   return passesGates(guarded) ? guarded : asBefore;
 }

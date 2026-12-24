@@ -887,16 +887,35 @@ function leavesOwnScope(node: ts.Node): boolean {
  */
 function functionTextIsValid(text: string, name: string, parameters: string): boolean {
   const { sourceFile } = parseEvalSource(text, false, false);
-  if (
-    sloppyScriptHasStaticSyntaxError(sourceFile) ||
-    !isSeparateScript(sourceFile, literalFunctionDeclaration(sourceFile))
-  )
-    return false;
+  return (
+    holdsFunctionText(sourceFile, name, parameters) &&
+    isSeparateScript(sourceFile, literalFunctionDeclaration(sourceFile))
+  );
+}
+
+/**
+ * The declaration of the function that `texts` make where it may not run as a separate script of the program, because
+ * it reads `eval` or stores into a global.
+ */
+export function functionLeavingItsScope(texts: readonly string[]): ts.FunctionDeclaration | undefined {
+  const pieces = functionPieces(texts);
+  if (!pieces) return undefined;
+  const text = functionSourceText("anonymous", pieces.parameters, pieces.body);
+  const { sourceFile } = parseEvalSource(text, false, false);
+  if (!holdsFunctionText(sourceFile, "anonymous", pieces.parameters) || hasScriptOnlyEarlyError(sourceFile))
+    return undefined;
+  const declaration = literalFunctionDeclaration(sourceFile);
+  return leavesOwnScope(declaration) ? declaration : undefined;
+}
+
+/** The text, free of static errors, holds the declaration of the function `name` with `parameters` alone. */
+function holdsFunctionText(sourceFile: ts.SourceFile, name: string, parameters: string): boolean {
+  if (sloppyScriptHasStaticSyntaxError(sourceFile)) return false;
   // A parse without errors of a text that starts `function <name>(` holds that declaration first; only one with
   // more statements than it, which the span check refuses, may hold it without a body.
   const { body } = literalFunctionDeclaration(sourceFile);
   return fitsFunctionSourceText(
-    text,
+    sourceFile.text,
     name,
     parameters,
     sourceFile.statements.length,
