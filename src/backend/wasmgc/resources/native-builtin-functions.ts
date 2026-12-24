@@ -48,6 +48,7 @@ import {
   buildBuiltinFunctionWriteOwn,
   buildBuiltinFunctionWriteOwnStrict,
   buildBuiltinFunctionOwnKeys,
+  type OwnMissKeys,
   type VirtualIndices,
 } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
 import { denseArrayField } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
@@ -419,17 +420,17 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
   ]),
 ];
 /**
- * What tells an own miss of the constructor `row`, held in part (`provenOwnMisses`): the own keys the realm leaves out,
- * or where not all of its keys are known, those it cannot own. The bag's lookup has already missed, so a seeded key was
- * deleted.
+ * What tells an own miss of the constructor `row`, held in part, each key as `literal` writes it. The bag's lookup has
+ * already missed, so a seeded key was deleted.
  */
-function ownMissKeys(
+function ownMissKeys<Key>(
   row: NativeBuiltinFunctionRequirement,
   held: readonly NativeBuiltinFunctionRequirement[],
-): { readonly keys: readonly string[]; readonly unstored: boolean } {
+  literal: (key: string) => Key,
+): OwnMissKeys<Key> {
   const seeded = row.properties ?? [];
-  const keys = unstoredOwnKeys(row.id, (name) => seeded.some(({ key }) => key === name));
-  if (keys) return { keys, unstored: true };
+  const leftOut = unstoredOwnKeys(row.id, (name) => seeded.some(({ key }) => key === name));
+  if (leftOut) return { leftOut: leftOut.map(literal) };
   const deletable = seeded.flatMap(({ key, configurable }) => (configurable && typeof key === "string" ? [key] : []));
   const inherited = held.flatMap(({ id, behavior, initialName }) =>
     (behavior === "object-prototype-method" || id === realmMethodId("Function.prototype", initialName)) &&
@@ -437,7 +438,7 @@ function ownMissKeys(
       ? [initialName]
       : [],
   );
-  return { keys: [...new Set(["length", "name", ...deletable, ...inherited])], unstored: false };
+  return { lacked: Array.from(new Set(["length", "name", ...deletable, ...inherited]), literal) };
 }
 /**
  * The known initial shape of a held object the realm materializes partially (`partialObjectShapes`): the initial string
@@ -839,11 +840,10 @@ function operands(
     }),
     propertyStringType: input.strings.layout.anyStrTypeIdx,
     propertySymbolType: lookup.symbols.types.symbol.typeIndex,
-    provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
+    partialConstructors: pack.requests.requirements.intrinsics.flatMap((row, index) => {
       if (!row.identityOnly) return [];
-      const { keys, unstored } = ownMissKeys(row, pack.requests.requirements.intrinsics);
       const singleton = tx.physicalIndex(pack.entries[index]!.singleton);
-      return [{ singleton, keys: keys.map((key) => literal(key)), unstored }];
+      return [{ singleton, ...ownMissKeys(row, pack.requests.requirements.intrinsics, (key) => literal(key)) }];
     }),
     firstSlot: firstSlot(lookup.layouts.object),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,

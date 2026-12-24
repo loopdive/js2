@@ -4,6 +4,7 @@
 // name: `v.constructor.isBuffer`.
 import { describe, expect, it } from "vitest";
 import { runInNewContext } from "node:vm";
+import { NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 import { lacksOwnKey, unstoredOwnKeys } from "../src/runtime/contracts/realm-own-misses.js";
 import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -30,7 +31,7 @@ describe("#9158 a key no built-in constructor has, by a value of it", () => {
     ],
     [
       "a conversion to a string, which reads valueOf first",
-      `function add(o) { return "" + o + +o + (o < "g"); } var out = "" + Array + add(Date);`,
+      `function f(o) { return typeof ("" + o) + +o + (o == 1); } var out = f(Array) + f(Date);`,
     ],
     [
       "a conversion that looks for toJSON",
@@ -50,12 +51,17 @@ describe("#9158 a key no built-in constructor has, by a value of it", () => {
   );
 });
 
-it.each(["Array", "Date", "Map", "Number", "Object", "Promise", "RegExp", "String"])(
-  "the keys %s is said to lack or leave out are Node's",
-  (name) => {
-    const own: string[] = runInNewContext(`Object.getOwnPropertyNames(${name})`);
-    const listed = new Set(["length", "name", ...unstoredOwnKeys(`%${name}%`, () => false)!]);
-    expect(own.filter((key) => !listed.has(key))).toEqual([]);
-    expect(own.filter((key) => lacksOwnKey(`%${name}%`, key))).toEqual([]);
-  },
-);
+it("every constructor whose keys are all listed owns no other in node", () => {
+  const listed = NATIVE_REALM_CATALOG.intrinsics.filter(
+    ({ id, callable, identityOnly }) => callable && identityOnly && unstoredOwnKeys(id) && id !== "%TypedArray%",
+  );
+  expect(listed.length).toBeGreaterThan(15);
+  for (const { id } of listed) {
+    const own: string[] = runInNewContext(`Object.getOwnPropertyNames(${id.replaceAll("%", "")})`);
+    const known = new Set(["length", "name", ...unstoredOwnKeys(id)!]);
+    expect(
+      own.filter((key) => !known.has(key) || lacksOwnKey(id, key)),
+      id,
+    ).toEqual([]);
+  }
+});

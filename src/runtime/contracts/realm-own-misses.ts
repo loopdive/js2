@@ -31,13 +31,13 @@ export function lacksOwnKey(id: string, name: string): boolean {
 }
 
 /**
- * (#9158) The own string keys of the partly held constructor `id` that a realm does not store, so that any key it neither
- * stores nor lists here is one the constructor does not own; `undefined` where its keys are not all known. A function's `length` and
- * `name` are the kernel's.
+ * (#9158) The own string keys of the partly held constructor `id` but those a realm `stores`, so that any other key is
+ * one the constructor does not own; `undefined` where its keys are not all known. A function's `length` and `name` are
+ * the kernel's.
  */
-export function unstoredOwnKeys(id: string, stores: (key: string) => boolean): readonly string[] | undefined {
+export function unstoredOwnKeys(id: string, stores?: (key: string) => boolean): readonly string[] | undefined {
   return completeRow(id)?.properties.flatMap(({ key }) =>
-    key.kind !== "string" || key.value === "length" || key.value === "name" || stores(key.value) ? [] : [key.value],
+    key.kind !== "string" || key.value === "length" || key.value === "name" || stores?.(key.value) ? [] : [key.value],
   );
 }
 

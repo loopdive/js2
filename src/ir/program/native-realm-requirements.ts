@@ -1130,11 +1130,11 @@ export const seedsAccessors = (
 ): boolean => heldWith !== undefined || (callable !== undefined && description.restrictedFunctionAccessors);
 /**
  * The literal texts of the held rows, once each: each callable's initial name, a partially materialized object's
- * complete initial string keys (#7816, which its own-miss guard compares), (#9158) a partly held constructor's keys the
- * realm leaves out (as its guard does), each property's string key and string
- * value, skipping a property whose value the realm does not hold (#7354 A1). A superset of what the kernel seeds
- * (`familyProperties`): any held row's id counts as held, since reserving a text the kernel never reads is harmless
- * while a missing one fails the fill. The realm's literal plan and the public builtin declaration read this one set.
+ * complete initial string keys (#7816, which its own-miss guard compares) and (#9158) likewise a partly held
+ * constructor's, each property's string key and string value, skipping a property whose value the realm does not hold
+ * (#7354 A1). A superset of what the kernel seeds (`familyProperties`): any held row's id counts as held, since
+ * reserving a text the kernel never reads is harmless while a missing one fails the fill. The realm's literal plan and
+ * the public builtin declaration read this one set.
  */
 export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): readonly string[] {
   const held = holdsValue(new Set(rows.map((row) => row.id)));
@@ -1143,7 +1143,7 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
       rows.flatMap((row) => [
         ...(row.callable ? [row.callable.initialName] : []),
         ...(row.initialStringKeys ?? []),
-        ...((row.callable && row.identityOnly && unstoredOwnKeys(row.id, () => false)) || []),
+        ...((row.identityOnly && row.callable && unstoredOwnKeys(row.id)) || []),
         ...row.properties
           .filter(held)
           .flatMap((property) => [

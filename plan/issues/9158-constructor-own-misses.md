@@ -59,10 +59,25 @@ Acceptance
   2,228,873 to 2,227,053.
 - 442 small programs read one of 34 keys (inherited, left out, legacy, missing) off a constructor, by a spelled or a
   computed key: 326 answer as Node 24, 116 end by name, none answers differently.
+- `"" + Array` runs now and gives the text every built-in has here, `function () { [native code] }` (#8631), as
+  `String(Array)` did before.
 - Rows that expected the stop now expect Node's answer (#7692: `Array` and `Object` with an absent key) or moved to a key
   that still stops (#7739: `"" + Array` runs now); the one of #8812 is covered by the new test.
+
+## Review findings (2026-12-24, fresh context, about 210 further programs)
+
+| Finding | Change |
+|---|---|
+| the new row on `"" + Array` compared the built-in's text | compares what the text does not decide |
+| one field `keys` with two opposite meanings | `OwnMissKeys`: `leftOut` or `lacked` |
+| the list of keys was checked for 8 constructors | for every one the catalog lists |
+| `super[k]` reaches an old gap | issue #9170 |
+| `Map.__lookupGetter__` read as a value is `undefined` | old for every object and function, not changed |
 
 ## Not part of this
 
 - `{}.constructor` in a program that nowhere reaches `Object.prototype`, and the `constructor` of a function: named
   aborts of their own.
+- `super[k]` with a computed `k` that names an inherited built-in member the realm left out (#9170): it answers
+  `undefined` below a user's class or `Error` already, and now below the other constructors too, where it ended the
+  program.

@@ -34,6 +34,11 @@ import { counterLoopInstrs } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { isHeldGlobalKey, mayHaveUnstoredKey } from "./global-key-bodies.js";
 
+/**
+ * What tells an own miss of a constructor held in part: (#9158) the own keys the realm left out, where all of its keys
+ * are known, so that any other is a miss; else keys it is known to lack.
+ */
+export type OwnMissKeys<Key> = { readonly leftOut: readonly Key[] } | { readonly lacked: readonly Key[] };
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly mappedArguments?: boolean;
   /** (#8162) Whether the program makes a module namespace object. */
@@ -62,15 +67,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly arrays?: DenseArrayTypes & { readonly expose: FuncHandle };
   readonly propertyStringType: number;
   readonly propertySymbolType: number;
-  /**
-   * Per constructor held in part, the keys that tell an own miss: (#9158) its `unstored` ones, where all of its keys
-   * are known, else keys it is known not to own.
-   */
-  readonly provenOwnMisses: readonly {
-    readonly singleton: number;
-    readonly keys: readonly (readonly NeutralInstr[])[];
-    readonly unstored: boolean;
-  }[];
+  /** Per constructor held in part, what tells an own miss of it. */
+  readonly partialConstructors: readonly ({ readonly singleton: number } & OwnMissKeys<readonly NeutralInstr[]>)[];
   readonly defineData: FuncHandle;
   readonly defineAccessor: FuncHandle;
   readonly keyBefore: FuncHandle;
@@ -320,7 +318,7 @@ export const testEachKey = (
   ]);
 /** Skip the trap only for a constructor's or a known shape's proven miss. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly NeutralInstr[]): NeutralInstr[] {
-  const proven = d.provenOwnMisses.flatMap(({ singleton, keys, unstored }): NeutralInstr[] => [
+  const proven = d.partialConstructors.flatMap(({ singleton, ...known }): NeutralInstr[] => [
     get(0),
     { op: "global.get", index: singleton },
     { op: "value.from_object" },
@@ -328,18 +326,19 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
     {
       op: "if",
       blockType: empty,
-      then: unstored
-        ? [...testEachKey(d.sameValue, 1, keys, [{ op: "br_if", depth: 0 }]), { op: "br", depth: 1 }]
-        : [
-            // A realm builtin function has no initial indexed own properties. Its live bag has
-            // already missed, so an index continues on the actual prototype, even after deletion.
-            get(1),
-            call(d.arrayIndex),
-            { op: "i64.const", value: 0n },
-            { op: "i64.ge_s" },
-            { op: "br_if", depth: 1 },
-            ...testEachKey(d.sameValue, 1, keys, [{ op: "br_if", depth: 1 }]),
-          ],
+      then:
+        "leftOut" in known
+          ? [...testEachKey(d.sameValue, 1, known.leftOut, [{ op: "br_if", depth: 0 }]), { op: "br", depth: 1 }]
+          : [
+              // A realm builtin function has no initial indexed own properties. Its live bag has
+              // already missed, so an index continues on the actual prototype, even after deletion.
+              get(1),
+              call(d.arrayIndex),
+              { op: "i64.const", value: 0n },
+              { op: "i64.ge_s" },
+              { op: "br_if", depth: 1 },
+              ...testEachKey(d.sameValue, 1, known.lacked, [{ op: "br_if", depth: 1 }]),
+            ],
     },
   ]);
   // A configurable, explicitly seeded Symbol is known absent after deletion. Match both the singleton and key. Other
