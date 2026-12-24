@@ -62,9 +62,14 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly arrays?: DenseArrayTypes & { readonly expose: FuncHandle };
   readonly propertyStringType: number;
   readonly propertySymbolType: number;
+  /**
+   * Per constructor held in part, the keys that tell an own miss: (#9158) its `unstored` ones, where all of its keys
+   * are known, else keys it is known not to own.
+   */
   readonly provenOwnMisses: readonly {
     readonly singleton: number;
     readonly keys: readonly (readonly NeutralInstr[])[];
+    readonly unstored: boolean;
   }[];
   readonly defineData: FuncHandle;
   readonly defineAccessor: FuncHandle;
@@ -313,9 +318,9 @@ export const testEachKey = (
     call(sameValue),
     ...structuredClone(matched),
   ]);
-/** Skip the trap only for a proven (constructor singleton, own-missing key) pair or a known shape's miss. */
+/** Skip the trap only for a constructor's or a known shape's proven miss. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly NeutralInstr[]): NeutralInstr[] {
-  const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): NeutralInstr[] => [
+  const proven = d.provenOwnMisses.flatMap(({ singleton, keys, unstored }): NeutralInstr[] => [
     get(0),
     { op: "global.get", index: singleton },
     { op: "value.from_object" },
@@ -323,21 +328,18 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
     {
       op: "if",
       blockType: empty,
-      // A realm builtin function has no initial indexed own properties. Its live bag has
-      // already missed, so an index continues on the actual prototype, even after deletion.
-      then: [
-        get(1),
-        call(d.arrayIndex),
-        { op: "i64.const", value: 0n },
-        { op: "i64.ge_s" },
-        { op: "br_if", depth: 1 },
-        ...keys.flatMap((key): NeutralInstr[] => [
-          get(1),
-          ...structuredClone(key),
-          call(d.sameValue),
-          { op: "br_if", depth: 1 },
-        ]),
-      ],
+      then: unstored
+        ? [...testEachKey(d.sameValue, 1, keys, [{ op: "br_if", depth: 0 }]), { op: "br", depth: 1 }]
+        : [
+            // A realm builtin function has no initial indexed own properties. Its live bag has
+            // already missed, so an index continues on the actual prototype, even after deletion.
+            get(1),
+            call(d.arrayIndex),
+            { op: "i64.const", value: 0n },
+            { op: "i64.ge_s" },
+            { op: "br_if", depth: 1 },
+            ...testEachKey(d.sameValue, 1, keys, [{ op: "br_if", depth: 1 }]),
+          ],
     },
   ]);
   // A configurable, explicitly seeded Symbol is known absent after deletion. Match both the singleton and key. Other
@@ -368,12 +370,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
         { op: "br_if", depth: 0 },
         ...(singleton === d.globalObject?.object
           ? [...mayHaveUnstoredKey(d.globalObject, 1), { op: "br_if", depth: 0 } satisfies NeutralInstr]
-          : hiddenKeys.flatMap((key): NeutralInstr[] => [
-              get(1),
-              ...key,
-              call(d.sameValue),
-              { op: "br_if", depth: 0 },
-            ])),
+          : testEachKey(d.sameValue, 1, hiddenKeys, [{ op: "br_if", depth: 0 }])),
         { op: "br", depth: 1 },
       ],
     },

@@ -115,6 +115,7 @@ import {
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
 import { withErrorExtensions } from "../../runtime/contracts/realm-error-stack.js";
+import { unstoredOwnKeys } from "../../runtime/contracts/realm-own-misses.js";
 import {
   ERROR_ID,
   ERROR_IS_ERROR_ID,
@@ -177,8 +178,6 @@ export interface NativeRealmDescription {
   readonly restrictedFunctionAccessors: boolean;
   /** (#8547) The held rows the realm holds with every own property (`completeRow`), where a query lists their keys. */
   readonly completeRows?: readonly string[];
-  /** (#8812) The string keys the program names on a constructor held in part that it does not own, by catalog id. */
-  readonly ownMisses?: Readonly<Record<string, readonly string[]>>;
   /** (#8718) The held global object's own keys at the start. */
   readonly globalKeys?: GlobalObjectKeys;
   readonly unavailable: readonly { readonly id: string; readonly role: string }[];
@@ -1131,7 +1130,8 @@ export const seedsAccessors = (
 ): boolean => heldWith !== undefined || (callable !== undefined && description.restrictedFunctionAccessors);
 /**
  * The literal texts of the held rows, once each: each callable's initial name, a partially materialized object's
- * complete initial string keys (#7816, which its own-miss guard compares), each property's string key and string
+ * complete initial string keys (#7816, which its own-miss guard compares), (#9158) a partly held constructor's keys the
+ * realm leaves out (as its guard does), each property's string key and string
  * value, skipping a property whose value the realm does not hold (#7354 A1). A superset of what the kernel seeds
  * (`familyProperties`): any held row's id counts as held, since reserving a text the kernel never reads is harmless
  * while a missing one fails the fill. The realm's literal plan and the public builtin declaration read this one set.
@@ -1143,6 +1143,7 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
       rows.flatMap((row) => [
         ...(row.callable ? [row.callable.initialName] : []),
         ...(row.initialStringKeys ?? []),
+        ...((row.callable && row.identityOnly && unstoredOwnKeys(row.id, () => false)) || []),
         ...row.properties
           .filter(held)
           .flatMap((property) => [
@@ -1152,13 +1153,6 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
       ]),
     ),
   ];
-}
-/** (#8812) The {@link NativeObjectAccessUse.ownMisses} of `uses`, each key once, by constructor. */
-function namedOwnMisses(uses: readonly Use[]): Record<string, string[]> {
-  const keys = new Map<string, Set<string>>();
-  for (const { ownMisses = [], constantKey } of uses)
-    for (const id of ownMisses) keys.set(id, (keys.get(id) ?? new Set()).add(constantKey!));
-  return Object.fromEntries([...keys].map(([id, names]) => [id, [...names]]));
 }
 /** The operations that list the keys of any object: (#8045) a for-in and (#9011) `Object.getOwnPropertyNames`. */
 const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set(["js.object.for-in-keys", "js.object.own-names"]);
@@ -1230,7 +1224,6 @@ function calculate(
     ...heldSymbolKeyedValues(access.uses, families),
   ]);
   const completeRows = reachCompleteRows(access.uses, held);
-  const ownMisses = namedOwnMisses(access.uses);
   const globalKeys = globalObjectKeys(program.startup, access.uses, held);
   if (!selectedSource && !access.uses.length && !numbers && !globalKeys && !ownsGenerator(program)) return undefined;
   return {
@@ -1243,7 +1236,6 @@ function calculate(
       (id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id),
     ),
     ...(completeRows.length ? { completeRows } : {}),
-    ...(Object.keys(ownMisses).length ? { ownMisses } : {}),
     restrictedFunctionAccessors:
       access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
     ...(globalKeys ? { globalKeys } : {}),

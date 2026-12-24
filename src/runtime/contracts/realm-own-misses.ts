@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#8812) Which string keys a constructor that a realm holds only in part (`identityOnly`) is known not to own. */
+/** (#8812, #9158) Which string keys a constructor that a realm holds only in part (`identityOnly`) may own unseen. */
 import {
   completeRow,
   modelledRow,
@@ -31,17 +31,24 @@ export function lacksOwnKey(id: string, name: string): boolean {
 }
 
 /**
- * The partly held constructors a lookup of `name` on the constructor `id` passes without finding it (%TypedArray%
- * for %Int8Array%), up to the one whose modelled property it finds or to %Function.prototype%; `undefined` where one of
- * them may own the key without the realm modelling it.
+ * (#9158) The own string keys of the partly held constructor `id` that a realm does not store, so that any key it neither
+ * stores nor lists here is one the constructor does not own; `undefined` where its keys are not all known. A function's `length` and
+ * `name` are the kernel's.
  */
-export function constructorOwnMisses(id: string, name: string): readonly string[] | undefined {
-  const missed: string[] = [];
+export function unstoredOwnKeys(id: string, stores: (key: string) => boolean): readonly string[] | undefined {
+  return completeRow(id)?.properties.flatMap(({ key }) =>
+    key.kind !== "string" || key.value === "length" || key.value === "name" || stores(key.value) ? [] : [key.value],
+  );
+}
+
+/**
+ * Whether a lookup of `name` on the constructor `id` may meet a property the realm does not model, on it or a
+ * constructor it inherits from (%TypedArray% for %Int8Array%), before one it models or %Function.prototype%.
+ */
+export function mayOwnUnmodelled(id: string, name: string): boolean {
   for (let row = ROWS.get(id); row?.callable && row.constructible; row = ROWS.get(row.prototype ?? "")) {
-    if (owns(modelledRow(row), name)) break;
-    if (!row.identityOnly) continue;
-    if (!lacksOwnKey(row.id, name)) return undefined;
-    missed.push(row.id);
+    if (owns(modelledRow(row), name)) return false;
+    if (row.identityOnly && !lacksOwnKey(row.id, name)) return true;
   }
-  return missed;
+  return false;
 }

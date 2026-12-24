@@ -1,0 +1,66 @@
+---
+id: 9158
+title: "Prepared path: a key a built-in constructor lacks, read through a value of it (`v.constructor.isBuffer`), ends the program"
+status: done
+created: 2026-12-24
+updated: 2026-12-24
+completed: 2026-12-24
+priority: high
+horizon: s
+feasibility: easy
+task_type: bugfix
+area: ir
+language_feature: builtin-function-properties
+goal: ir-full-coverage
+sprint: current
+parent: 7354
+related: [8547, 8812]
+---
+
+# A key that a built-in constructor does not own, by a value of it
+
+## Problem
+
+```js
+const isBuffer = (o) => o.constructor && typeof o.constructor.isBuffer === "function";
+isBuffer({ a: 1 }); // Object has no isBuffer: the program ends here
+```
+
+Many npm packages test for a Buffer this way (flat, kind-of). A realm holds a constructor in part (`identityOnly`) and
+aborts on a key it cannot place. #8812 lets a key pass that the source names on the constructor itself
+(`Object.extend`). Here the source names it on some value.
+
+## Implementation Plan
+
+The catalog knows all own keys of most constructors (`completeRow`, #8547), and the realm knows which it stored. So the
+kernel asks the opposite question: is this one of the few keys the constructor owns and the realm left out? If not, it
+is a miss, for every key, a computed one included.
+
+| Module | Change |
+|---|---|
+| `src/runtime/contracts/realm-own-misses.ts` | `unstoredOwnKeys(id, stores)`: the keys left out, or `undefined` where the catalog lists not all keys. `constructorOwnMisses` becomes the yes or no question its last reader asks (`mayOwnUnmodelled`) |
+| `src/backend/wasmgc/resources/native-builtin-functions.ts` | `ownMissKeys`: the keys left out, or as before the keys known missing (`SharedArrayBuffer`, `Intl`, disposable stacks) |
+| `src/runtime/wasmgc/values/builtin-function-property-bodies.ts` | the guard of a constructor compares with the keys left out; the loops over keys share `testEachKey` |
+| `src/ir/program/**`, `src/backend/wasmgc/program/**` | the per-use census `ownMisses` of #8812 goes: no list of the program's keys is needed |
+
+Acceptance
+
+- Correctness: `tests/issue-9158-constructor-own-misses.test.ts` equals Node; a key the constructor owns and the realm
+  leaves out (`Object["group" + "By"]`) still ends the program by name.
+- Quality: less plumbing than before, no new kernel function.
+
+## Result
+
+2026-12-24, on main 1684a0b177.
+
+- flat: 0 to 2 of 2 sample calls; kind-of: 4 to 6 of 7 (the last needs `Function.prototype.constructor`).
+- The 805 programs of `scripts/prepared-byte-identity.mts` compile to the same bytes as main.
+- Size: semver 233,976 to 235,117 bytes, deepmerge 440,242 to 440,392, mustache 736,778 to 734,802, lodash.isequal
+  2,228,873 to 2,227,053.
+- `tests/issue-8812-builtin-expando.test.ts`: the row "a key known only at run time stops the program" is gone, since
+  the program now runs; a row of the new test covers it.
+
+## Not part of this
+
+- `{}.constructor` in a program that nowhere reaches `Object.prototype`, and the `constructor` of a function: named
+  aborts of their own.
