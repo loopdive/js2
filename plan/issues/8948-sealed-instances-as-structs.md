@@ -65,7 +65,9 @@ and of which type (`sealedLayouts`).
   out what the program puts on `Object.prototype`.
 - **Quality criterion:** outside `sealed-*.ts` no code knows a sealed class; no module above 400 lines; programs without
   a sealed constructor keep their bytes.
-- **When the analysis runs:** only for a program of one file that spells `new` and has no `import`.
+- **When the analysis runs:** only for a program of one file that makes objects with a constructor of its own and imports
+  nothing; the syntax tells, not the text. It gives up where three quarters of the constructors of a large program are
+  refused already (`whileLayoutsArePossible`), and after 200 rounds.
 - **Check:** programs against node with every kind of field, null receivers, `instanceof`, twin constructors of equal
   fields, dynamic use; `scripts/prepared-byte-identity.mts` for the others.
 
@@ -105,8 +107,12 @@ CPU time of one run in µs, minimum / median, main and this branch alternating i
 - The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes. One of them spells `new` and none gets a
   struct, so this shows only that programs without a sealed constructor do not change.
 - Acorn compiles to the same bytes as on main; its 23 syntax trees match.
-- The analysis costs compile time in every program of one file that spells `new`: 0.1 to 0.9 s for the five programs,
-  6 s for earley-boyer, 18 s for box2d and 30 s for typescript, the last two with 2 and 0 structs in return.
+- The analysis costs compile time in every program of one file with constructors: 0.1 to 0.9 s for the five programs. For
+  the large ones it now gives up early (CPU time, 2026-12-24 16:20, load 6): earley-boyer 1.6 s instead of 4.9 s, box2d
+  5.1 s instead of 14.0 s, typescript 6.1 s instead of 22.8 s. box2d loses its 2 structs (`Benchmark`,
+  `BenchmarkSuite`), which it did not profit from.
+- After the review and a merge of main (dca3f0518b, 5 alternating rounds, load 6): richards 1460 / 1630 to 846 / 997,
+  deltablue 3069 / 3385 to 1884 / 2586, without `wasm-opt`.
 
 ### Not done
 
@@ -115,9 +121,32 @@ CPU time of one run in µs, minimum / median, main and this branch alternating i
 - An integer field is an `f64`; a field of a number or nothing, or of several constructors, is dynamic.
 - An array sorted with a comparator, `Map` and `Set`, a thrown instance and an instance read from `next().value` open
   their constructor.
-- An instance made without a `new` that the facts list, as by `array.constructor = P`, ends the program at its first
-  access.
 - Method calls still go through `__call_fn_method_N` and box their arguments.
+
+## Independent review (2026-12-24)
+
+A reviewer with fresh context compared random programs with node and with main: 2,880 compiled programs, about 450 small
+programs written by hand, and 4,300 random programs whose claims were checked while they ran (`checkStructs`).
+
+| Finding | Smallest program | Outcome |
+| --- | --- | --- |
+| **The compiler never ends** where a constructor calls a method that a child overrides. Two calls in one round gave different first fields, and each replaced the other's. | `function A() {} A.prototype.m = function () { this.s = 1; }; function B() { this.m(); this.a = 1; } B.prototype = Object.create(A.prototype); B.prototype.m = function () { this.c = 1; }; new B();` | fixed: `startWith` keeps the fields of both, so they only get fewer; and no program gets more than 200 rounds |
+| **A valid program traps**: the result of `instanceof` lost its Boolean type. | `var is = [] instanceof Array; p.x = "s"; is + p.x` next to a sealed `P` | fixed: `isInstanceOf` answers a Boolean |
+| The analysis costs 6 to 30 s in large programs for nothing. Every round walks the whole program again, 20 to 34 times, although all constructors are refused after a few. | earley-boyer, box2d, typescript | fixed: it gives up early |
+| A text scan decides: a comment with the word `import` switches the structs off, one with `new` starts the analysis. | `// import` | fixed: asks the syntax |
+| "`array.constructor = P` traps" | `a.constructor = P; a.map(f).x` | does not happen: the analysis hands `P` out, so it gets no struct. Now tested, with `Symbol.species` and `Array.of.call(P)`. `new o.constructor()` makes a struct. |
+| The claims check raised false alarms: two constructors of one name, NaN on a prototype, `super()` into a sealed function | | fixed in the test helper |
+| Each test program was compiled twice; the file took 262 s | | one compile each, two files of 67 and 71 s (load 6), one shared helper, no case lost |
+
+- **The two additions to the analysis hold.** Tried against getters, setters, iterators, conversions, `toJSON`, `then`,
+  callbacks of `sort`, `replace` and promises, `call.call`, uncurried `call`, `Function` and `eval`, exported instances,
+  constructors and objects with functions, and exports called with missing, fractional and other arguments. A function
+  with dynamic parameters or results is no Wasm function to the host, only an opaque value. A program that imports
+  itself could do more with its exports, and gets no structs.
+- **Rebutted:** `sealed-instances.ts` (343 lines) stays one module, since conversion, access and `new` share the slots;
+  `read` and `write` walk the receivers alike, but one gives a value and the other none; `placesIn` and `generalUses`
+  walk the source once each, 10 to 30 ms together and only after the analysis.
+- **Verdict:** ready.
 
 ## Next: direct calls with typed parameters, `this` and results
 

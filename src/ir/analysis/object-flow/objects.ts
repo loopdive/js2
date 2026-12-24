@@ -222,8 +222,9 @@ export class AbstractObject {
    */
   startWith(names: Fields): void {
     const before = this.#start ?? "all";
-    this.#start = bothFields(before, names);
-    if (this.#start !== before && (before === "all" || this.#start.size < before.size)) this.progress.growth.count++;
+    const start = bothFields(before, names);
+    if (start !== "all" && (before === "all" || start.size < before.size)) this.progress.growth.count++;
+    this.#start = start;
   }
 
   /** What the statement that runs now makes certain of the property: nothing where it may store in another object. */
