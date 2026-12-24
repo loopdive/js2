@@ -8,7 +8,7 @@ on:
   # PR-level test262 check is therefore NOT conformance evidence.
   #
   # (#7551, #7537) Cadence since 2026-11-27:
-  #   merge_group → the IR path, CURRENT ES EDITION only
+  #   merge_group → the IR path, every edition through `gatedThrough` (#8864: ES2015)
   #     (scripts/test262-current-edition.json); `merge shard reports` fails on
   #     a per-test pass → not-pass against the base commit's IR measurement,
   #     and auto-park parks the PR with the regressed tests listed. A first
@@ -71,6 +71,8 @@ on:
       - "scripts/test262-edition-ratchet-baseline.json"
       - "scripts/test262-edition-verdict.sh"
       - "scripts/build-test262-bundles.sh"
+      - "scripts/test262-run-shard.sh"
+      - "scripts/test262-evergreen.ts"
       - "scripts/test262-post-merge-alarm.mjs"
       - "scripts/lib/test262-timeout-watch.mjs"
       - ".github/actions/test262-runner-setup/action.yml"
@@ -115,10 +117,6 @@ on:
         description: "Measure the full corpus through IR standalone, separately from legacy regression baselines."
         type: boolean
         default: false
-      measurement_max_parallel:
-        description: "(#8155) Shard concurrency of a full-corpus IR measurement; empty keeps 40. The six-hourly site refresh (test262-ir-site-refresh.yml) passes 20 so it leaves runners to the merge queue."
-        type: string
-        default: ""
       compiler_path:
         description: "Requested compiler path, independent of IR_FIRST and execution proof."
         type: choice
@@ -1285,8 +1283,8 @@ jobs:
     name: select IR standalone measurement scope
     # #7551 — two scopes, one job graph:
     #   merge_group (the queue's gate) and push (a merge the queue did not
-    #     measure: a direct push) → the CURRENT ES edition only
-    #     (scripts/test262-current-edition.json: edition + shard count), diffed
+    #     measure: a direct push) → every edition through `gatedThrough`
+    #     (scripts/test262-current-edition.json, with the shard count; #8864), diffed
     #     per test against the nearest earlier IR measurement; uploaded as
     #     `test262-ir-standalone-edition-measurement`. A queue run measures the
     #     exact tree that lands, so the push after it reuses that artifact and
@@ -1364,7 +1362,6 @@ jobs:
           MEASUREMENT_TARGET: ${{ inputs.measurement_target }}
           RUN_SHARDS: ${{ needs.changes.outputs.run_shards }}
           QUEUE_MEASURED: ${{ steps.probe.outputs.measured }}
-          MAX_PARALLEL: ${{ inputs.measurement_max_parallel }}
         run: |
           export CURRENT_EDITION="$(cat scripts/test262-current-edition.json)"
           node --input-type=module <<'NODE'
@@ -1394,11 +1391,9 @@ jobs:
           const cells = run ? [{ compilerPath: 'ir', target: 'standalone', scope, edition, chunks }] : [];
           console.log(JSON.stringify({ run, cells, promotion: false }));
           const matrix = JSON.stringify(Array.from({ length: chunks }, (_, i) => i + 1));
-          // The daily full run shares ~120 runners with the legacy matrix (also 40) and the queue;
-          // the per-merge edition run is small and on the critical path, so it is never throttled.
-          // A dispatch may lower the full run's concurrency (#8155: the site refresh).
-          const requested = manual && /^[1-9][0-9]*$/.test(process.env.MAX_PARALLEL ?? '') ? Number(process.env.MAX_PARALLEL) : 40;
-          const maxParallel = scope === 'full' ? Math.min(requested, 40) : chunks;
+          // A full run gates no merge: with the legacy matrix (also 20) it leaves two thirds of
+          // the ~120 runners to the queue (#8913). The edition run is what the queue waits for.
+          const maxParallel = scope === 'full' ? 20 : chunks;
           const { appendFileSync } = await import('node:fs');
           appendFileSync(process.env.GITHUB_OUTPUT,
             `run=${run}\nscope=${scope}\nedition=${edition}\nchunks=${chunks}\nmatrix=${matrix}\nmax_parallel=${maxParallel}\nartifact=${artifact}\n`);
@@ -1409,8 +1404,8 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
         # max_parallel: on push 8, so the lane that follows every merge leaves the
-        # ~120 runners to the merge queue (#8833). The daily run starts 40 of these
-        # and 40 full IR shards together, which leaves about 40 for the queue.
+        # ~120 runners to the merge queue (#8833). A full run starts 20 of these
+        # and 20 full IR shards together (#8913).
         run: |
           if [ "$EVENT_NAME" = push ]; then
             scope=completed
@@ -1419,7 +1414,7 @@ jobs:
           else
             scope=full
             chunks=102
-            max_parallel=40
+            max_parallel=20
           fi
           { echo "scope=$scope"; echo "chunks=$chunks"; echo "max_parallel=$max_parallel"; echo "matrix=[$(seq -s, 1 "$chunks")]"; } >> "$GITHUB_OUTPUT"
 
@@ -1441,7 +1436,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      # Full scope: 40 (see the plan); edition scope: all chunks at once.
+      # Full scope: 20 (see the plan); edition scope: all chunks at once.
       max-parallel: ${{ fromJSON(needs.compiler-path-measurement-plan.outputs.max_parallel) }}
       matrix:
         chunk: ${{ fromJSON(needs.compiler-path-measurement-plan.outputs.matrix) }}
@@ -1485,39 +1480,17 @@ jobs:
         with:
           providers: "false"
 
-      - name: Select the current edition's tests (#7551)
+      - name: Select the gated editions' tests (#7551, #8864)
         # The runner filters discovery before it partitions, so the plan's
         # chunk count splits exactly this list.
         if: needs.compiler-path-measurement-plan.outputs.scope == 'edition'
         run: |
-          node --experimental-strip-types scripts/test262-edition-scope.ts paths \
+          node --experimental-strip-types scripts/test262-edition-scope.ts paths --editions gated \
             --test262 test262 --out "$RUNNER_TEMP/edition-paths.txt"
           echo "TEST262_PATH_FILTER_FILE=$RUNNER_TEMP/edition-paths.txt" >> "$GITHUB_ENV"
 
       - name: Run shard
-        run: |
-          mkdir -p vitest-blob
-          set +e
-          export TEST262_CHUNK_INDEX=$(( ${{ matrix.chunk }} - 1 ))
-          node node_modules/vitest/dist/cli.js run tests/test262-chunk-dynamic.test.ts \
-            --reporter=blob \
-            --outputFile=vitest-blob/blob-${{ matrix.target.name }}-${{ matrix.chunk }}.json
-          exit_code=$?
-          set -e
-          if [ "$exit_code" -ne 0 ] && [ "$exit_code" -ne 1 ]; then
-            echo "Vitest exited with unexpected code $exit_code"
-            exit "$exit_code"
-          fi
-          completion_marker=$(find benchmarks/results -maxdepth 1 -name "${TEST262_RESULT_PREFIX}-results-${RUN_TIMESTAMP}.shard-*.complete.json" -print -quit)
-          if [ -z "$completion_marker" ] || [ ! -s "$completion_marker" ]; then
-            echo "::error::Test262 shard did not reach afterAll; refusing partial JSONL evidence"
-            exit 2
-          fi
-          node scripts/validate-test262-completeness.mjs \
-            --input "benchmarks/results/${TEST262_RESULT_PREFIX}-results-${RUN_TIMESTAMP}.jsonl" \
-            --manifest "$completion_marker" \
-            --expected-shards 1
-          echo "vitest_exit_code=$exit_code" >> "$GITHUB_OUTPUT"
+        run: scripts/test262-run-shard.sh ${{ matrix.chunk }} ${{ matrix.target.name }}
 
       - name: Upload shard artifacts
         id: upload_shard
@@ -1609,8 +1582,11 @@ jobs:
           # file list, so a narrowed discovery cannot shrink the run unnoticed.
           expected=()
           if [ "$SCOPE" = edition ]; then
-            node --experimental-strip-types scripts/test262-edition-scope.ts paths \
+            node --experimental-strip-types scripts/test262-edition-scope.ts paths --editions gated \
               --test262 test262 --out "$RUNNER_TEMP/edition-paths.txt"
+            # The site counts only the current edition's rows of this run (#8864).
+            node --experimental-strip-types scripts/test262-edition-scope.ts paths --editions current \
+              --test262 test262 --out ir-measurement/edition-paths.txt
             expected+=(--expected-paths-file "$RUNNER_TEMP/edition-paths.txt")
           fi
           node scripts/validate-test262-completeness.mjs --input ir-measurement/results.jsonl \
@@ -1624,7 +1600,7 @@ jobs:
           EVAL_ENGINE: ${{ inputs.eval_engine || 'quickjs' }}
         run: |
           editions=()
-          if [ -n "$EDITION" ]; then editions+=(--editions current); fi
+          if [ -n "$EDITION" ]; then editions+=(--editions gated); fi
           # Same revision read as the regression gate's (#1081): the submodule pin, never the outer HEAD.
           node --experimental-strip-types scripts/test262-edition-scope.ts meta --scope "$SCOPE" "${editions[@]}" \
             --compiler-path ir --target standalone \
@@ -1670,7 +1646,7 @@ jobs:
           TEST262_WORKER_MAX_OLD_SPACE_SIZE: "1024"
         run: |
           set +e
-          scripts/test262-edition-verdict.sh ir-measurement/results.jsonl ir-measurement/scope.json current \
+          scripts/test262-edition-verdict.sh ir-measurement/results.jsonl ir-measurement/scope.json gated \
             ir-baseline ir-measurement/prs.json ir-measurement
           code=$?
           # 3 = regression found (the script writes its JSON report first); any
@@ -1770,10 +1746,8 @@ jobs:
       - name: Fail on an edition regression (#7551)
         # After the upload, so a regressed main commit is still the next run's baseline.
         if: env.SCOPE == 'edition' && steps.edition_report.outputs.verdict == 'regression'
-        env:
-          EDITION: ${{ needs.compiler-path-measurement-plan.outputs.edition }}
         run: |
-          echo "::error::$EDITION tests went pass -> not pass on the IR path — the job summary lists them"
+          echo "::error::tests of the gated editions went pass -> not pass on the IR path — the job summary lists them"
           exit 1
       # The "[infra]" suffix is what auto-park keys on: a crashed report is no
       # verdict, so the queue retries instead of parking the PR.

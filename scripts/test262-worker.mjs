@@ -1,5 +1,6 @@
 import {
   capturePreparedJobRequest,
+  preparedJobOptions,
   compileResultHasErrors,
   refusePreparedArtifactPaths,
   observePreparedExecutionJobResult,
@@ -2169,7 +2170,7 @@ process.on("message", async (msg) => {
       msg.scriptGoal === true,
       preparedRequest && {
         ...preparedRequest,
-        moduleGoal: msg.inferModuleStrictArguments === true,
+        ...preparedJobOptions(msg, fixtureGraph),
         realmLibraries: TEST262_REALM_LIBRARIES,
       },
     );

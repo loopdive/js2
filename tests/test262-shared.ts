@@ -955,6 +955,15 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
             // single-source test retain their existing path.
             const isModuleNamespaceTest = relPath.startsWith("test/language/module-code/namespace/");
             const selfModuleImport = isModuleNamespaceTest && hasSelfModuleImport(testRelativePath, source);
+            const preparedGraph = REQUIRED_PREPARED
+              ? {
+                  wholeProgram: REQUIRED_REQUEST,
+                  fixtureFiles: fixtureGraph.fixtureFiles,
+                  dynamicFixtureFiles: fixtureGraph.dynamicFixtureFiles,
+                  entryFile: fixtureGraph.entryFile,
+                  requiresEntrySelfImportGraph: fixtureGraph.requiresEntrySelfImportGraph || selfModuleImport,
+                }
+              : {};
             // #3509/#3494 — Dynamic fixture metadata alone does not mean this
             // test executes import(). Standalone import() of a module outside
             // the compiled graph settles as a rejected Promise at runtime. Do
@@ -1325,14 +1334,7 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
                   metaPath,
                   label,
                   target: TEST262_TARGET,
-                  ...(REQUIRED_PREPARED
-                    ? {
-                        wholeProgram: REQUIRED_REQUEST,
-                        fixtureFiles: fixtureGraph.fixtureFiles,
-                        entryFile: fixtureGraph.entryFile,
-                        requiresEntrySelfImportGraph: fixtureGraph.requiresEntrySelfImportGraph || selfModuleImport,
-                      }
-                    : {}),
+                  ...preparedGraph,
                   inferModuleStrictArguments,
                   scriptGoal,
                   temporal: needsTemporal,
@@ -1440,14 +1442,7 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
                       metaPath,
                       label: relPath + " [poison retry]",
                       target: TEST262_TARGET,
-                      ...(REQUIRED_PREPARED
-                        ? {
-                            wholeProgram: REQUIRED_REQUEST,
-                            fixtureFiles: fixtureGraph.fixtureFiles,
-                            entryFile: fixtureGraph.entryFile,
-                            requiresEntrySelfImportGraph: fixtureGraph.requiresEntrySelfImportGraph || selfModuleImport,
-                          }
-                        : {}),
+                      ...preparedGraph,
                       inferModuleStrictArguments,
                       scriptGoal,
                       temporal: needsTemporal,
@@ -1528,14 +1523,7 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
                       metaPath,
                       label: relPath + " [retry]",
                       target: TEST262_TARGET,
-                      ...(REQUIRED_PREPARED
-                        ? {
-                            wholeProgram: REQUIRED_REQUEST,
-                            fixtureFiles: fixtureGraph.fixtureFiles,
-                            entryFile: fixtureGraph.entryFile,
-                            requiresEntrySelfImportGraph: fixtureGraph.requiresEntrySelfImportGraph || selfModuleImport,
-                          }
-                        : {}),
+                      ...preparedGraph,
                       inferModuleStrictArguments,
                       scriptGoal,
                       temporal: needsTemporal,

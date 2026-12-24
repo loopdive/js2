@@ -42,13 +42,11 @@ import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { hasBrand, realmCall, whereInherits, wrapperKindChain } from "./dynamic-realm-calls.js";
-import { gap } from "./dynamic-value-gap.js";
 import {
   IS_OBJECT,
   OBJECT_TAG,
   holdsFamily,
   holdsIteratorPrototype,
-  namesUnheldSymbol,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -97,8 +95,6 @@ export function objectTagOf(
     value,
     result,
     (kind, r) => {
-      if (kind === "object" && namesUnheldSymbol(program.objects))
-        gap("Object.prototype.toString of an object in a program that names 'Symbol'");
       const builtin: Arm = (s) =>
         kind === "object" ? builtinTag(b, program, instr, value, s) : [b.text(`[object ${OBJECT_TAG[kind]}]`, s)];
       if (b.admitted.includes("symbol")) return readTag(b, program, instr, { value, kind }, builtin, r);
