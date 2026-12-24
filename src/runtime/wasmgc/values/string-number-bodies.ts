@@ -5,7 +5,8 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 import { trimStringBounds } from "./string-whitespace.js";
 import { type NativeStringLayout, nativeStringBoundsInstrs } from "./string-layouts.js";
-import { buildApplyDecimalExp, type DecimalPowerResources } from "./decimal-scale-bodies.js";
+import { DECIMAL_MANTISSA_LIMIT } from "./decimal-fast-binary64.js";
+import type { DecimalScale } from "./decimal-scale-bodies.js";
 import {
   C_MINUS,
   C_PLUS,
@@ -20,7 +21,7 @@ import {
 } from "./string-number-grammar.js";
 // params: 0 s:externref
 // locals: 1 flat 2 data 3 end:i32 4 i:i32 5 c:i32 6 sign:f64 7 mant:i64
-//         8 sawDigit:i32 9 fracScale:f64 10 expSign:i32 11 exp:i32
+//         8 sawDigit:i32 9 start:i32 10 expSign:i32 11 exp:i32
 //         12 result:f64 13 radix:i32 14 dig:i32
 const L_FLAT = 1;
 const L_DATA = 2;
@@ -30,7 +31,7 @@ const L_C = 5;
 const L_SIGN = 6;
 const L_MANT = 7;
 const L_SAW = 8;
-const L_FRAC = 9; // fracScale: unread since the #2654 integer-mantissa rewrite, kept for the local layout (and bytes)
+const L_START = 9; // i32: where the digits start, after the sign
 const L_EXPSIGN = 10;
 const L_EXP = 11;
 const L_RESULT = 12;
@@ -139,7 +140,16 @@ export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHa
     { op: "i32.const", value: 0 },
     { op: "local.set", index: L_SAW },
     ...buildDecimalMantissa(
-      { i: L_I, end: L_END, c: L_C, mant: L_MANT, saw: L_SAW, fracCount: L_FRACCOUNT, intDrop: L_INTDROP },
+      {
+        i: L_I,
+        start: L_START,
+        end: L_END,
+        c: L_C,
+        mant: L_MANT,
+        saw: L_SAW,
+        fracCount: L_FRACCOUNT,
+        intDrop: L_INTDROP,
+      },
       getC,
     ),
     // exponent
@@ -188,24 +198,23 @@ export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHa
     },
   ];
 }
-/** The legacy caller constructs the lazy power table immediately before this tail. */
-export function buildStringToNumberResult(powerResources: DecimalPowerResources): NeutralInstr[] {
+/** The number of the scanned decimal. The legacy caller constructs the lazy power table immediately before this tail. */
+export function buildStringToNumberResult(scale: DecimalScale): NeutralInstr[] {
   return [
-    // (#2654) result = sign * mant * 10^(expSign*exp + intDrop - fracCount),
-    // applied as a single correctly-rounded multiply/divide (see
-    // buildApplyDecimalExp).
-    ...buildApplyDecimalExp(
-      powerResources,
-      L_SIGN,
-      L_MANT,
-      L_FRACCOUNT,
-      L_INTDROP,
-      L_EXP,
-      L_EXPSIGN,
-      L_TEXP,
-      L_POW,
-      L_RESULT,
-    ),
+    ...scale({
+      data: L_DATA,
+      start: L_START,
+      end: L_I,
+      sign: L_SIGN,
+      mant: L_MANT,
+      fracCount: L_FRACCOUNT,
+      intDrop: L_INTDROP,
+      exp: L_EXP,
+      expSign: L_EXPSIGN,
+      texp: L_TEXP,
+      pow: L_POW,
+      result: L_RESULT,
+    }),
     { op: "local.get", index: L_RESULT },
     { op: "return" },
   ];
@@ -224,7 +233,7 @@ export function buildStringToNumberLocals(layout: NativeStringLayout): LocalDef[
     { name: "sign", type: f64 },
     { name: "mant", type: { kind: "i64" } },
     { name: "sawDigit", type: i32 },
-    { name: "fracScale", type: f64 },
+    { name: "start", type: i32 },
     { name: "expSign", type: i32 },
     { name: "exp", type: i32 },
     { name: "result", type: f64 },
@@ -241,6 +250,8 @@ export function buildStringToNumberLocals(layout: NativeStringLayout): LocalDef[
 /** The locals the decimal mantissa scan reads and writes (StringToNumber's and parseFloat's differ). */
 export interface DecimalMantissaLocals {
   readonly i: number;
+  /** Receives `i`: where the digits start. */
+  readonly start: number;
   readonly end: number;
   readonly c: number;
   readonly mant: number;
@@ -256,6 +267,8 @@ export interface DecimalMantissaLocals {
  */
 export function buildDecimalMantissa(locals: DecimalMantissaLocals, getC: readonly NeutralInstr[]): NeutralInstr[] {
   return [
+    { op: "local.get", index: locals.i },
+    { op: "local.set", index: locals.start },
     // --- decimal mantissa ---
     // integer digits
     {
@@ -284,7 +297,7 @@ export function buildDecimalMantissa(locals: DecimalMantissaLocals, getC: readon
             // is dropped from the mantissa and its place value preserved by
             // bumping the exponent (locals.intDrop).
             { op: "local.get", index: locals.mant },
-            { op: "i64.const", value: 900000000000000000n },
+            { op: "i64.const", value: DECIMAL_MANTISSA_LIMIT },
             { op: "i64.lt_u" },
             {
               op: "if",
@@ -364,7 +377,7 @@ export function buildDecimalMantissa(locals: DecimalMantissaLocals, getC: readon
                     // and fracCount++. Past the cap a fraction digit is dropped (no
                     // visible effect on the rounded double), NOT counted.
                     { op: "local.get", index: locals.mant },
-                    { op: "i64.const", value: 900000000000000000n },
+                    { op: "i64.const", value: DECIMAL_MANTISSA_LIMIT },
                     { op: "i64.lt_u" },
                     {
                       op: "if",
