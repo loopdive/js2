@@ -1,10 +1,11 @@
 ---
 id: 8916
 title: "Parsed JSON read through a declared type gives NaN, null or a trap"
-status: ready
+status: done
 sprint: current
 created: 2026-12-24
 updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: m
 feasibility: medium
@@ -56,3 +57,34 @@ IR, where the declared type does not choose the representation.
 Acceptance: the reads above equal Node on `standalone` and `wasi`; the comment
 in `examples/cloudflare-worker/handler.ts` goes away and the handler uses an
 interface; no second struct/dynamic read helper is added.
+
+## Ordinary pipeline (2026-12-24)
+
+Decisions of the project lead, 2026-12-24: where a declared type is wrong at run time the program behaves as its JavaScript
+does, and the ordinary pipeline, which the npm package uses, gets this fix although it is otherwise frozen.
+
+### Implementation Plan
+
+- `src/checker/parsed-data-types.ts`: after the type errors of the program are reported, a type that describes plain data (an
+  interface or type literal of the program without methods) and that a value of unknown type reaches becomes `any` wherever the
+  program names it. That is the form for which every read was already right.
+- A value reaches a type through a cast, an annotation, an argument, a return, a type argument (`load<Order>(text)`), or as
+  the parameter of a callback that an untyped value calls. The types of its members are reached too.
+- It reuses the edits of #8930 (`source-edits.ts`) and the program replacement of #8525 (`edited-program.ts`, split off).
+- Only a program that calls `JSON.parse` is looked at.
+
+Acceptance: the reads above and those of #8999 equal node on `standalone` and `wasi`, for one file, several files and files on
+disk; the program's type errors stay; types that no parsed value reaches keep their fixed layout.
+
+### Result
+
+- `tests/issue-8916-ordinary-typed-json.test.ts`: six programs against node on both targets. Before, `JSON.stringify` of a
+  typed value left out the members its type does not name, a change through the typed name did not show in the parsed object,
+  `null` read as `0`, and a typed callback trapped.
+- Cost: reads of such a type are property lookups: a loop over 20,000 parsed records takes about 0.23 µs for each record with
+  three reads. On main `846f2521a` the same loop traps. With the copies into fixed layouts of PR 8839 it takes about 0.005 µs, but
+  such a copy loses members, `null` and identity. A type that no parsed value reaches is as fast as before.
+- Open: `JSON.parse(text) as number[]` with a `null` inside reads `0`, since no declared object type is involved. A program
+  that also has the fixed-width types of #8930 is left as it was.
+- Found on the way, not fixed: a destructured constructor parameter of untyped data is 0
+  (`class A { side: number; constructor({ side }: any) { this.side = side; } }`), on main too.

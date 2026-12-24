@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { withSplitVariables } from "./checker/js-retyped-variables.js";
+import { withParsedDataAsAny, withParsedDataAsAnyInFiles } from "./checker/parsed-data-types.js";
 import { ts } from "./ts-api.js";
 import { isLibrarySource } from "./ir/realm-library/program-parts.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
@@ -1969,6 +1970,9 @@ function compileSingleSource(
       ? collectDtsEntrypointSeeds(ast.program.getSourceFile(DTS_ENTRY_DECLS_NAME), ast.sourceFile)
       : undefined;
 
+  // #8916 — after the errors of the declared types are reported.
+  ast = withParsedDataAsAny(ast);
+
   // #1927 — everything from ES early-error detection through emit is shared.
   // This single-source path runs the full rewrite prologue and threads its data
   // into codegen; the synchronous eval contract stops before wasm-opt.
@@ -2061,6 +2065,7 @@ export async function compileMultiSource(
   profileCount("program-files", multiAst.program.getSourceFiles().length);
 
   if (collectMultiDiagnostics(multiAst, options, errors)) return failResult(errors);
+  multiAst = withParsedDataAsAnyInFiles(multiAst); // #8916
 
   // #1927 — early-errors / safe / hardened validation + codegen + emit are the
   // shared pipeline core (runPipeline). The multi path runs hardened mode now
@@ -2071,13 +2076,7 @@ export async function compileMultiSource(
   // remap), so the diagnostic loop stays in this adapter.
   const emitSourceMap = options.sourceMap === true;
   // The AST surface codegen/dts/wit consume — the synthesized entry TypedAST.
-  const entryAst: TypedAST = {
-    sourceFile: multiAst.entryFile,
-    checker: multiAst.checker,
-    program: multiAst.program,
-    diagnostics: multiAst.diagnostics,
-    syntacticDiagnostics: multiAst.syntacticDiagnostics,
-  };
+  const entryAst: TypedAST = { ...multiAst, sourceFile: multiAst.entryFile };
   const sourcesContent = new Map<string, string>();
   for (const [name, content] of Object.entries(files)) {
     sourcesContent.set(name, content);
@@ -2210,7 +2209,7 @@ export async function compileFilesSource(entryPath: string, options: CompileOpti
   // separate, larger change deferred to a follow-up rather than risk a behavior
   // leak in this structural refactor. The shared core (runPipeline) still gives
   // this path early-errors / hardened-mode / IR-option parity with the others.
-  const multiAst = analyzeFiles(entryPath, {
+  let multiAst = analyzeFiles(entryPath, {
     allowJs: options.allowJs,
     skipSemanticDiagnostics: options.skipSemanticDiagnostics,
     // #4452 — tsconfig discovery / opt-out. Omitted when unset so the
@@ -2222,18 +2221,13 @@ export async function compileFilesSource(entryPath: string, options: CompileOpti
   // allowJs entry-only / no-semantic-bail policy. This path used to fail a JS
   // project on sloppy octals or decorators that compileProject accepts.
   if (collectMultiDiagnostics(multiAst, options, errors)) return failResult(errors);
+  multiAst = withParsedDataAsAnyInFiles(multiAst); // #8916
 
   // #1927 — early-errors / safe / hardened validation + codegen + emit are the
   // shared pipeline core (runPipeline). This path gains hardened-mode parity
   // too. The source-map sourcesContent comes from the on-disk source files.
   const emitSourceMap = options.sourceMap === true;
-  const entryAst: TypedAST = {
-    sourceFile: multiAst.entryFile,
-    checker: multiAst.checker,
-    program: multiAst.program,
-    diagnostics: multiAst.diagnostics,
-    syntacticDiagnostics: multiAst.syntacticDiagnostics,
-  };
+  const entryAst: TypedAST = { ...multiAst, sourceFile: multiAst.entryFile };
   const sourcesContent = new Map<string, string>();
   for (const sf of multiAst.sourceFiles) {
     sourcesContent.set(sf.fileName, sf.getFullText());
