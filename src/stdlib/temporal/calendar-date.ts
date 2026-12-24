@@ -11,7 +11,7 @@ import {
   regulateISODate,
   requireISODateWithinLimits,
 } from "./iso-calendar.js";
-import { modulo, sign, truncate } from "./mathematical.js";
+import { modulo, sign, truncate } from "../shared/mathematical.js";
 import type { Overflow } from "./options.js";
 import type { TemporalUnit } from "./units.js";
 

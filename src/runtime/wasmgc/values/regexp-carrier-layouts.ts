@@ -186,12 +186,10 @@ export const NATIVE_REGEXP_WORD_ARRAY = Object.freeze({
  * chunks; the local is requested only then. Without one, the array is always
  * a single `array.new_fixed`.
  *
- * The callers without a local keep the single-`array.new_fixed` behaviour of
- * the `i32ArrayLiteralInstrs` this replaced (#7369 R1a is byte-identical).
- * dyn-ops' `/_/g` program is a constant, far below the limit. A names table
- * holds 1 + Σ(2 + name length) values, so only group names totalling about
- * 8,000 code units pass it; giving that caller a local is the i32-array
- * follow-up in #7369's plan.
+ * The callers without a local hold short arrays only: dyn-ops' `/_/g` program is
+ * a constant, and a global's initializer, a constant expression, is written for
+ * at most one chunk (`native-regexp-literals.ts`). The direct-AST path's names
+ * table is the exception: group names of about 8,000 code units pass the limit.
  */
 export function regExpI32ArrayInstrs(
   i32ArrayTypeIdx: TypeHandle,

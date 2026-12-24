@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#8886, #8951) Programs about arrays of numbers: each runs compiled and in the JS engine. */
+import { createContext, runInContext } from "node:vm";
+import { compileMulti } from "../../src/test262/test262-prepared-entry.js";
+import { laneOptions } from "./backend-parity.js";
+import type { Backend } from "./neutral-programs.js";
+import { yieldToRpc } from "./prepared-compile-after-rpc.js";
+
+/** Compiles `source` on the Prepared path and runs it. */
+export async function buildNumberProgram(source: string, backend: Backend) {
+  await yieldToRpc();
+  const result = await compileMulti({ "main.js": source }, "main.js", {
+    ...laneOptions(backend),
+    allowJs: true,
+    skipSemanticDiagnostics: true,
+    wholeProgram: { kind: "prepared-program-required", version: 1 },
+  });
+  if (!result.success) throw new Error(result.errors.map(({ message }) => message).join("\n"));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
+  (exports.__module_init as (() => void) | undefined)?.();
+  // Only a realm that makes a typed array or an array has its methods.
+  return {
+    value: (exports.run as () => number)(),
+    bytes: result.binary.length,
+    realm: ["BYTES_PER_ELEMENT", "Array.prototype."].some((name) => Buffer.from(result.binary).includes(name)),
+  };
+}
+
+/** What `source` answers in the JS engine. */
+export const expectedNumber = (source: string): number =>
+  Number(runInContext(`"use strict";\n${source.replace(/export /g, "")}\nrun()`, createContext({})));
+
+/** Module-level code, and the body of a function that answers a number. */
+export type NumberProgram = readonly [module: string, body: string];
+export const numberProgramSource = ([module, body]: NumberProgram): string =>
+  `let started = 0;\n${module}\nstarted++;\nfunction body() { ${body} }\nexport function run() { return +body(); }`;

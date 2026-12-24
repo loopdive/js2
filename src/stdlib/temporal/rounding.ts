@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — the nine rounding modes and rounding to an increment.
-import { abs, sign } from "./mathematical.js";
+import { abs, sign } from "../shared/mathematical.js";
 export type RoundingMode =
   | "ceil"
   | "floor"

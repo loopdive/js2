@@ -3,16 +3,11 @@
 // #8520 — PrepareCalendarFields and what it feeds: the fields of a property bag, and the date that they name.
 // The fields are read in alphabetical order, which a program can observe. It could observe `for … of` over a list of names
 // too, through Array.prototype[Symbol.iterator], so the loops count.
-import {
-  type PropertyBag,
-  toIntegerWithTruncation,
-  toPositiveIntegerWithTruncation,
-  toPrimitive,
-  valueOr,
-} from "./abstract-ops.js";
-import { isDigit } from "./ascii.js";
+import { toIntegerWithTruncation, toPositiveIntegerWithTruncation, toPrimitive, valueOr } from "./abstract-ops.js";
+import { isDigit } from "../shared/ascii.js";
 import { requireISOCalendar } from "./calendar-id.js";
-import { rangeError, sliceText, typeError } from "./intrinsics.js";
+import { type PropertyBag } from "../shared/get-option.js";
+import { rangeError, sliceText, typeError } from "../shared/intrinsics.js";
 import { type ISODate, isoYearMonthWithinLimits, regulateISODate, requireISODateWithinLimits } from "./iso-calendar.js";
 import type { ISODateTime } from "./iso-date-time.js";
 import { parseDateTimeUTCOffset } from "./iso-time-parse.js";

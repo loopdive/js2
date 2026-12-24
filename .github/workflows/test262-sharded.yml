@@ -71,6 +71,7 @@ on:
       - "scripts/test262-edition-ratchet-baseline.json"
       - "scripts/test262-edition-verdict.sh"
       - "scripts/build-test262-bundles.sh"
+      - "scripts/prune-node-modules.mjs"
       - "scripts/test262-run-shard.sh"
       - "scripts/test262-evergreen.ts"
       - "scripts/test262-post-merge-alarm.mjs"
@@ -412,6 +413,8 @@ jobs:
       (github.event_name == 'push' && github.actor != 'github-actions[bot]')
     outputs:
       run_shards: ${{ steps.detect.outputs.run_shards }}
+      # (#8956) 'false' when only the queue entries below this one can move test262.
+      own_shards: ${{ steps.detect.outputs.own_shards }}
       # Host retirement is unconditional, including skipped changes jobs.
       run_host: "false"
       run_standalone: ${{ steps.detect.outputs.run_standalone }}
@@ -464,6 +467,8 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 1
+          # (#8931) The diff compares trees; only its scripts need files.
+          sparse-checkout: scripts
       # NOTE: `detect` runs BEFORE the matrix step — the matrix is now built
       # only for the lanes `detect` says can move (see below).
       - name: Detect test262-relevant changes
@@ -545,6 +550,7 @@ jobs:
           # under #6315 — all 2026-09-29).
           FILTER_BASE="$MG_BASE_SHA"
           MAIN_TIP=""
+          OWN=""
           if [ -n "${MG_BASE_REF:-}" ]; then
             git fetch --no-tags --depth=1 origin "$MG_BASE_REF" 2>/dev/null \
               && MAIN_TIP=$(git rev-parse FETCH_HEAD 2>/dev/null) || MAIN_TIP=""
@@ -555,6 +561,7 @@ jobs:
             exit 0
           fi
           if [ "$MAIN_TIP" != "$MG_BASE_SHA" ]; then
+            [ -z "$DIFF" ] || OWN=$(printf '%s\n' "$DIFF" | bash scripts/test262-paths-match.sh --target standalone) || OWN=""
             set +e
             STACK_DIFF=$(git diff --name-only "$MAIN_TIP" "$MG_HEAD_SHA" 2>/tmp/diff_err)
             src=$?
@@ -638,6 +645,7 @@ jobs:
             echo "run_shards=$RESULT"
             echo "run_host=$HOST"
             echo "run_standalone=$STANDALONE"
+            [ -z "$OWN" ] || echo "own_shards=$OWN"
           } >> "$GITHUB_OUTPUT"
 
   # Merge-group selection uses the active standalone lane only. Compiler,
@@ -1311,6 +1319,7 @@ jobs:
       pull-requests: read
     outputs:
       deferred: ${{ steps.batch.outputs.deferred }}
+      neutral: ${{ steps.batch.outputs.neutral }}
       run: ${{ steps.plan.outputs.run }}
       scope: ${{ steps.plan.outputs.scope }}
       edition: ${{ steps.plan.outputs.edition }}
@@ -1331,12 +1340,15 @@ jobs:
           sparse-checkout: |
             scripts/test262-current-edition.json
             scripts/queue-test262-batch.mjs
+            scripts/lib/queue-share.mjs
           sparse-checkout-cone-mode: false
+      # (#8956) This step may wait (at most 20 minutes) for the entry ahead to land.
       - name: Identify a live combined Test262 run
         id: batch
         if: github.event_name == 'merge_group' && github.run_attempt == '1' && needs.changes.outputs.run_shards == 'true' && vars.TEST262_BATCH_DISABLED != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          OWN_SHARDS: ${{ needs.changes.outputs.own_shards }}
         run: node scripts/queue-test262-batch.mjs plan
       - name: Did the merge queue already measure this commit?
         id: probe
@@ -1360,7 +1372,7 @@ jobs:
           FULL_RUN: ${{ inputs.full_run }}
           COMPILER_PATH: ${{ inputs.compiler_path }}
           MEASUREMENT_TARGET: ${{ inputs.measurement_target }}
-          RUN_SHARDS: ${{ needs.changes.outputs.run_shards }}
+          RUN_SHARDS: ${{ steps.batch.outputs.neutral == 'true' && 'false' || needs.changes.outputs.run_shards }}
           QUEUE_MEASURED: ${{ steps.probe.outputs.measured }}
         run: |
           export CURRENT_EDITION="$(cat scripts/test262-current-edition.json)"
@@ -1469,9 +1481,23 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 1
+          # (#8931) Everything but the folders no shard reads. The merge job
+          # reads the shards' results, never this tree.
+          sparse-checkout: |
+            /*
+            !/dashboard/
+            !/docs/
+            !/plan/
+            !/website/
+            !/tests/*.test.ts
+            !/tests/equivalence/
+            /tests/test262-*
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and pnpm (cached)
         uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
 
       # (#7537) Shared with the legacy shards and both re-checks; the IR lane
       # links no provider, and none is built in merge_group.
@@ -1558,8 +1584,8 @@ jobs:
           # (#7537) This job runs the measured code; keep no token in .git.
           persist-credentials: false
       - uses: ./.github/actions/setup-node-pnpm
-      - name: Set up node dependencies
-        run: pnpm install --frozen-lockfile
+        with:
+          test262: "true"
       - uses: actions/download-artifact@v7
         with:
           pattern: test262-measurement-ir-standalone-shard-*
@@ -1657,6 +1683,13 @@ jobs:
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
           echo "exit=$code" >> "$GITHUB_OUTPUT"
           cat ir-measurement/edition-report.md >> "$GITHUB_STEP_SUMMARY" || true
+          # (#8967) A queue run can cover several entries: name the PR that lost the tests.
+          # Before the job fails, because the queue rebuilds and cancels after that. Best effort.
+          if [ "$verdict" = regression ] && [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            timeout 20m node scripts/test262-blame-queue-entry.mjs --report ir-measurement/edition-report.json \
+              --from "$(node -p "require('./ir-baseline/baseline-ref.json').sha")" ||
+              echo "::warning::the search for the queue entry behind the regression did not finish"
+          fi
       - name: Build requested IR report including compiler failures
         if: env.SCOPE == 'full'
         env:
@@ -1933,7 +1966,7 @@ jobs:
         # auto-park comment.
         if: github.event_name == 'merge_group' && needs.compiler-path-measurement-plan.outputs.deferred == ''
         env:
-          RUN_SHARDS: ${{ needs.changes.outputs.run_shards }}
+          RUN_SHARDS: ${{ needs.compiler-path-measurement-plan.outputs.neutral == 'true' && 'false' || needs.changes.outputs.run_shards }}
           IR_RESULT: ${{ needs.merge-ir-measurement.result }}
         run: |
           if [ "$RUN_SHARDS" = "false" ]; then
@@ -1966,6 +1999,8 @@ jobs:
       - name: Setup Node and pnpm (cached)
         if: env.SHARDS_RAN == 'true'
         uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
 
       # (#7537) The bundles and providers serve the completed-edition re-check.
       - name: Set up the test262 runner
