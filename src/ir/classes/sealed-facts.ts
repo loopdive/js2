@@ -96,10 +96,12 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     return selves.every(({ types, open }) => !open && [...types].every((type) => typeof type !== "string"));
   };
   const instanceOf = new Map([...constructors].map(([instance, maker]) => [maker as SealedConstructor, instance]));
-  // Without a point in time the read counts the moments before the method was stored too.
-  const methodOf = (maker: SealedConstructor, key: string): ts.Node | undefined => {
-    const { types, open } = flow.read(only(instanceOf.get(maker)!), key, maker.layout.declaration);
-    return layouts.functionOf({ types: new Set([...types].filter((type) => type !== "undefined")), open });
+  const methodOf = (maker: SealedConstructor, key: string): ts.Node | "none" | undefined => {
+    const instance = instanceOf.get(maker)!;
+    // The key keeps what it has when the first instance is made.
+    const kept = flow.clock.at(instance.born, () => flow.read(only(instance), key, maker.layout.declaration));
+    const isNone = !kept.open && kept.types.size > 0 && [...kept.types].every(isNullish);
+    return isNone ? "none" : layouts.functionOf(kept);
   };
   return {
     constructors: [...constructors.values()],
@@ -119,8 +121,9 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
 
 type Mutable = SealedConstructor & { readonly keptKeys: Set<string> };
 
+/** Whether the value is this object where it is one at all: `new` on undefined or null throws. */
 const isOnly = ({ types, open }: Known, object: AbstractObject | undefined): boolean =>
-  !open && object !== undefined && types.size === 1 && types.has(object);
+  !open && object !== undefined && types.has(object) && [...types].every((type) => type === object || isNullish(type));
 
 interface Places {
   readonly accesses: readonly (ts.PropertyAccessExpression | ts.ElementAccessExpression)[];
@@ -192,8 +195,8 @@ function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolea
   return (
     typeof above === "object" &&
     others.length === 0 &&
-    above.origin.isOnlyOne &&
-    flow.madeWith(instance, "function")!.origin.isOnlyOne
+    above.origin.isOnlyOne() &&
+    flow.madeWith(instance, "function")!.origin.isOnlyOne()
   );
 }
 
@@ -203,9 +206,6 @@ function keepsInherited(instance: AbstractObject, key: string): boolean {
   const chain = [...instance.chain()];
   const isOneChain = chain.every(({ prototypes }) => prototypes.types.size <= 1 && !prototypes.open);
   const isSettled = (above: AbstractObject): boolean =>
-    above.origin.isOnlyOne &&
-    !above.isHandedOut &&
-    !above.listed &&
-    (!above.offers(key) || above.lastStore(key) < instance.born);
+    !above.isHandedOut && !above.listed && (!above.offers(key) || above.lastStore(key) < instance.born);
   return isOneChain && chain.every((object) => object === instance || isSettled(object));
 }

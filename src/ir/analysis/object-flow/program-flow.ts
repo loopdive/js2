@@ -10,7 +10,7 @@ import { PROMISE } from "./built-ins/calls.js";
 import { Clock } from "./clock.js";
 import { Contexts } from "./contexts.js";
 import { CONVERSIONS, Conversions, NUMBERS } from "./conversions.js";
-import { Functions } from "./functions.js";
+import { Functions, HEIR } from "./functions.js";
 import {
   isPrimitive,
   join,
@@ -48,7 +48,7 @@ import { Outside } from "./outside.js";
 const CALLED_UNSEEN: ReadonlySet<Key> = new Set([...CONVERSIONS, "toJSON", "then", "exec", SYMBOL]);
 
 /** Objects that the code itself creates, and not each call of what it creates. */
-const MADE_ONCE: ReadonlySet<string> = new Set(["function", "prototype", "literal"]);
+const MADE_ONCE: ReadonlySet<string> = new Set(["function", "prototype", "literal", "created", HEIR]);
 
 const CONTAINERS = ["Array", "Map", "Set", "WeakMap", "WeakSet"] as const;
 
@@ -102,7 +102,7 @@ export class ProgramFlow implements Machine {
     if (!this.#objects.has(site)) this.#objects.set(site, new Map());
     const roles = this.#objects.get(site)!;
     if (!roles.has(role))
-      roles.set(role, new AbstractObject({ at, site, isOnlyOne: this.#isOnlyOne(at, role) }, shape, this));
+      roles.set(role, new AbstractObject({ at, site, isOnlyOne: this.#onlyOne(at, role) }, shape, this));
     const object = roles.get(role)!;
     object.born = Math.min(object.born, this.clock.now);
     if (shape.prototype)
@@ -119,8 +119,14 @@ export class ProgramFlow implements Machine {
     return this.#objects.get(origin.site)?.get(role);
   }
 
-  #isOnlyOne(at: ts.Node | string, role: string): boolean {
-    return typeof at === "string" || (MADE_ONCE.has(role) && this.contexts.isOnlyOne(at));
+  /** What calls a function can still grow, so the answer is found when it is asked for. */
+  #onlyOne(at: ts.Node | string, role: string): () => boolean {
+    if (typeof at === "string") return () => true;
+    if (!MADE_ONCE.has(role)) return () => false;
+    const { contexts, functions } = this;
+    const { current } = contexts;
+    const isMadeAtOnce = (): boolean => role !== "created" || functions.isOnlyCallee(at, "Object.create");
+    return () => isMadeAtOnce() && contexts.within(current, () => contexts.isOnlyOne(at, functions.isRunOnce));
   }
 
   #site(at: ts.Node | string): object | string {

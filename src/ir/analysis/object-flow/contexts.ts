@@ -7,17 +7,26 @@ import { ts as api } from "../../../ts-api.js";
 import { suspends } from "../loop-counter.js";
 import { isInside } from "../loop-shape.js";
 import type { FunctionNode } from "./source-index.js";
+import { hasOneCall, runsApart, statementAtTop } from "./start-up.js";
 
 /** One call, and what the code inside the function means in it. */
 export interface Context {
   readonly fn: FunctionNode;
   readonly copies: Map<object, object>;
   readonly call: ts.CallExpression;
+  /** The statement at the top of the file that makes the call. */
+  readonly statement?: ts.Node;
+  /** Nothing else that the statement calls has a context, so what the function does comes in one order. */
+  readonly isOrdered: boolean;
 }
 
 export class Contexts {
   #current?: Context;
   readonly #ofFunction = new Map<ts.Node, Map<ts.Node, Context>>();
+
+  get current(): Context | undefined {
+    return this.#current;
+  }
 
   within<T>(context: Context | undefined, run: () => T): T {
     const outer = this.#current;
@@ -48,15 +57,30 @@ export class Contexts {
     if (suspends(fn) || !api.isCallExpression(at) || !runsOnce(at) || isInside(fn, at)) return undefined;
     if (!this.#ofFunction.has(fn)) this.#ofFunction.set(fn, new Map());
     const contexts = this.#ofFunction.get(fn)!;
-    if (!contexts.has(at)) contexts.set(at, { fn, copies: new Map(), call: at });
+    if (!contexts.has(at)) {
+      const statement = statementAtTop(at);
+      const isOrdered = statement !== undefined && hasOneCall(statement);
+      contexts.set(at, { fn, copies: new Map(), call: at, statement, isOrdered });
+    }
     return contexts.get(at);
   }
 
-  /** Whether what `node` creates here is one object: it stands in no loop, and in no function that can run again. */
-  isOnlyOne(node: ts.Node): boolean {
+  /** The contexts of the calls that `statement`, at the top of the file, makes itself. */
+  startedBy(statement: ts.Node): Context[] {
+    return [...this.#ofFunction.values()].flatMap((contexts) =>
+      [...contexts.values()].filter((context) => context.statement === statement),
+    );
+  }
+
+  /**
+   * Whether what `node` creates here is one object: it stands in no loop, and in no function that can run again.
+   * `isRunOnce` tells whether the call of a context runs its function once.
+   */
+  isOnlyOne(node: ts.Node, isRunOnce: (context: Context) => boolean): boolean {
     const context = this.at(node);
     for (let at = node.parent; at; at = at.parent) {
-      if (at === context?.fn) return this.within(undefined, () => this.isOnlyOne(context.call));
+      if (at === context?.fn)
+        return isRunOnce(context) && this.within(undefined, () => this.isOnlyOne(context.call, isRunOnce));
       if (api.isIterationStatement(at, false) || runsApart(at)) return false;
     }
     return true;
@@ -77,10 +101,6 @@ function copyIn(context: Context | undefined, item: object): object {
   if (!context.copies.has(item)) context.copies.set(item, {});
   return context.copies.get(item)!;
 }
-
-/** Code that runs at another time than what is around it: a function, or the fields and static blocks of a class. */
-export const runsApart = (node: ts.Node): boolean =>
-  api.isFunctionLike(node) || api.isPropertyDeclaration(node) || api.isClassStaticBlockDeclaration(node);
 
 /** Start-up code: at the top of the file or in a function that is called where it is written, and in no loop. */
 function runsOnce(node: ts.Node): boolean {

@@ -3,7 +3,7 @@
 // (#8869) The objects a file creates, one for each place that creates them, and what is stored in their properties.
 import type ts from "typescript";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
-import type { Fields, Start } from "./constructor-fields.js";
+import { both, type Fields, type Start } from "./constructor-fields.js";
 import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED } from "./known.js";
 
 import { PropertyValues } from "./property-values.js";
@@ -109,7 +109,7 @@ export interface Origin {
   /** The same, told apart by context. */
   readonly site: object | string;
   /** The code that creates it runs once. */
-  readonly isOnlyOne: boolean;
+  isOnlyOne(): boolean;
 }
 
 export class AbstractObject {
@@ -216,12 +216,15 @@ export class AbstractObject {
     this.always(name);
   }
 
-  /** The same for all that a constructor stores first, which can turn out to be less than it looked like. */
+  /**
+   * The same for all that a constructor stores first, which can turn out to be less than it looked like. One `new` can
+   * run several constructors.
+   */
   startWith(names: Fields): void {
     const before = this.#start ?? "all";
-    const isLess = names !== "all" && (before === "all" || [...before].some((name) => !names.has(name)));
-    if (isLess) this.progress.growth.count++;
-    this.#start = names;
+    const now = both(before, names);
+    if (now !== "all" && (before === "all" || now.size < before.size)) this.progress.growth.count++;
+    this.#start = now;
   }
 
   /** The statement that runs now stores the property, where `isCertain`: in this object and in no other. */
@@ -269,7 +272,7 @@ export class AbstractObject {
 
   /** The last moment at which the object can get another value for `name`. */
   lastStore(name: string): number {
-    return this.origin.isOnlyOne ? this.#properties.lastStore(name) : AFTER_THE_FILE;
+    return this.origin.isOnlyOne() ? this.#properties.lastStore(name) : AFTER_THE_FILE;
   }
 
   /** Whether an object that inherits from this one can find something here under `name`. */
@@ -375,8 +378,7 @@ export class AbstractObject {
   #held(key: Key): readonly Cell[] {
     if (typeof key !== "string")
       return this.#properties.names().flatMap((name) => (spells(key, name) ? [this.#properties.get(name)!] : []));
-    if (this.#isSettled(key)) return this.#properties.current(key);
-    return [this.#properties.get(key)].filter((cell) => cell !== undefined);
+    return this.#properties.current(key, this.#isSettled(key));
   }
 
   #cellIn(cells: Map<string, Cell>, name: string): Cell {

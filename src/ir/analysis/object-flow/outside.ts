@@ -71,7 +71,7 @@ export class Outside {
   ) {
     this.anything = fromOutside(source);
     this.#anyHandedOut = new AbstractObject(
-      { at: "outside", site: "outside", isOnlyOne: false },
+      { at: "outside", site: "outside", isOnlyOne: () => false },
       { name: OBJECT, isIterable: true },
       flow,
     );
@@ -193,7 +193,7 @@ export class Outside {
   /** The file makes objects with it, or gives it methods. */
   #isConstructor(object: AbstractObject): boolean {
     const methods = this.flow.madeWith(object, "prototype")?.names() ?? [];
-    return object.code?.isClass === true || this.flow.madeWith(object, "instance") !== undefined || methods.length > 1;
+    return object.code?.isClass === true || this.flow.functions.isConstructed(object) || methods.length > 1;
   }
 
   /** Gives the objects that a function is stored in, and those that inherit from them. */

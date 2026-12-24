@@ -26,7 +26,8 @@ export interface NewObject {
 /** Fields that are stored: all of them where no code arrives. */
 export type Fields = ReadonlySet<string> | "all";
 
-const both = (a: Fields, b: Fields): Fields =>
+/** Those that are stored either way. */
+export const both = (a: Fields, b: Fields): Fields =>
   a === "all" ? b : b === "all" ? a : new Set([...a].filter((name) => b.has(name)));
 
 interface Called {

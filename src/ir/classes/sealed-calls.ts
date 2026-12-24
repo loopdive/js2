@@ -46,6 +46,8 @@ export interface SealedCallSource {
   /** The [[Get]] of the method on a receiver that has none, which throws. */
   readMethod(receiver: IrValueId): void;
   argument(source: ts.Expression): IrValueId;
+  /** Throws what a call of undefined does. */
+  throwNotCallable(): IrValueId;
 }
 
 export interface SealedCallSites {
@@ -113,12 +115,13 @@ export function sealedCallSites(
         return givenBy(builder, signature, callBody(builder, targetOf(callable.fn), args, signature));
       };
       const [first, ...others] = known.targets;
-      if (others.length === 0) return run(first!);
+      if (others.length === 0 && !known.mayLackMethod) return run(first!);
       const result = commonStorage(known.targets.map(({ callable }) => signatures.get(callable.fn)!.result));
       const from = (index: number): IrValueId => {
-        const target = known.targets[index]!;
+        const target = known.targets[index];
+        if (!target) return intoContent(builder, source.throwNotCallable(), result);
         const own = () => intoContent(builder, run(target), result);
-        if (index === others.length) return own();
+        if (index === others.length && !known.mayLackMethod) return own();
         return builder.emitIfElseValue(
           isOneOf(builder, receiver, target.receivers),
           own,

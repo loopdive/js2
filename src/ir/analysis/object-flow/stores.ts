@@ -5,8 +5,9 @@ import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation } from "./evaluation.js";
-import { join, keep, type Known, objectsOf, only, UNDEFINED } from "./known.js";
+import { isNullish, join, keep, type Known, objectsOf, only, UNDEFINED } from "./known.js";
 import { Cell } from "./objects.js";
+import { isAlwaysRunBy, statementOf } from "./start-up.js";
 
 export class Stores {
   /** The objects of every `with`. */
@@ -37,10 +38,22 @@ export class Stores {
   #storeField(node: ts.PropertyAccessExpression, value: Known): void {
     const into = this.#storedIn(node);
     this.evaluation.flow.store(into, node.name.text, value);
-    if (!isStatementAtTop(node)) return;
-    const [object, ...others] = objectsOf(into);
-    const isCertain = object?.origin.isOnlyOne === true && into.types.size === 1 && !into.open;
-    for (const each of [object, ...others]) each?.settle(node.name.text, isCertain);
+    const isCertain = this.#isCertain(node);
+    if (isCertain === undefined) return;
+    // A store in undefined or null throws, and nothing runs after it.
+    const [object, ...others] = [...into.types].filter((type) => !isNullish(type));
+    const isOne = !into.open && others.length === 0 && typeof object === "object" && object.origin.isOnlyOne();
+    for (const each of objectsOf(into)) each.settle(node.name.text, isCertain && isOne);
+  }
+
+  /** Whether the start-up code stores in `target` for certain, or undefined where the code there never does. */
+  #isCertain(target: ts.Node): boolean | undefined {
+    const { contexts, functions } = this.evaluation.flow;
+    const statement = statementOf(target);
+    if (!statement || api.isSourceFile(statement.parent)) return statement && true;
+    const context = contexts.at(target);
+    if (!context?.statement || !isAlwaysRunBy(context.fn, statement)) return undefined;
+    return statementOf(context.call)?.parent === context.statement.parent && functions.isRunOnce(context);
   }
 
   /** A store through `super` goes into `this`. */
@@ -115,12 +128,4 @@ export class Stores {
     const given = keep(value, (type) => type !== "undefined");
     return value.types.has("undefined") || value.open ? join(given, this.evaluation.expression(initializer)) : given;
   }
-}
-
-/** A statement at the top of the file does nothing but store in `target` and other places. */
-function isStatementAtTop(target: ts.Node): boolean {
-  let { parent } = target;
-  while (api.isBinaryExpression(parent) && parent.operatorToken.kind === api.SyntaxKind.EqualsToken)
-    ({ parent } = parent);
-  return api.isExpressionStatement(parent) && api.isSourceFile(parent.parent);
 }

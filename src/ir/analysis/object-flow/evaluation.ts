@@ -90,8 +90,7 @@ export class Evaluation {
   /** One round over all code that is reached so far. */
   round(functions: readonly ts.Node[]): void {
     this.place = {};
-    for (const statement of this.source.statements)
-      this.flow.clock.at(statement.pos, () => this.statements.statement(statement), true);
+    this.source.statements.forEach(this.statements.atTop);
     for (const fn of functions)
       if (isFunction(fn))
         this.flow.contexts.each(fn, () => this.flow.functions.whenReached(fn, () => this.definitions.body(fn)));

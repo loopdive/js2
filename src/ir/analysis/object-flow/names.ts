@@ -6,11 +6,11 @@ import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../s
 import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
-import { runsApart } from "./contexts.js";
 import { join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { type indexSource, isBinding } from "./source-index.js";
+import { runsApart } from "./start-up.js";
 
 const isVar = ({ parent }: ts.VariableDeclaration): boolean =>
   api.isVariableDeclarationList(parent) && isVarDeclarationList(parent);

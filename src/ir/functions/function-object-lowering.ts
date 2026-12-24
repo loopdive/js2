@@ -636,6 +636,7 @@ export function lowerDynamicMemberCall(
     receiver: lowerObject,
     readMethod: (object) => void dynamicMemberRead(access, object, cx),
     argument: (argument) => functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx),
+    throwNotCallable: () => throwRealmError("%TypeError%", "Value is not callable", cx.builder),
   });
   if (direct !== undefined) return direct;
   const receiver = createsFunctionObjects(cx) ? lowerObject() : lowerReceiver();

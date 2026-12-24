@@ -29,6 +29,8 @@ const FIRST_INDEX: Readonly<Record<string, number>> = {
 
 /** What the built-in function at `path` converts, or reads the properties of. */
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
+  // The prototype stays as it is.
+  if (path === "Object.create") return argumentsFrom(args, 1);
   if (!KEEPS.test(path)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(path) ?? [];
   if (!method) return NONE;

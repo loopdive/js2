@@ -281,7 +281,7 @@ export class BuiltIns {
     if (path.startsWith("RegExp.prototype.")) this.machine.store(self, "lastIndex", NUMBER);
     // The callbacks of a promise run later.
     const { clock } = this.machine;
-    return clock.at(clock.now, () => this.#run(path, call), clock.isExact && !path.startsWith("Promise."));
+    return clock.at(clock.now, () => this.#run(path, call), path.startsWith("Promise.") ? undefined : clock.stores);
   }
 
   #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {

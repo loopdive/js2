@@ -258,7 +258,7 @@ describe("#8948 instances of sealed constructors", { timeout: 120_000 }, () => {
     ],
     ["another object as its result", "function N(x) { this.x = x; if (x === 1) return { x: 9 }; }", "new N(1).x"],
     ["a primitive prototype", `${N} N.prototype = 1;`, "(new N(1) instanceof Object)"],
-    ["an instance as a prototype", `${N} function M() {} M.prototype = new N(7);`, "new M().x"],
+    ["an instance as a prototype", `${N} function M() {} var seven = new N(7); M.prototype = seven;`, "new M().x"],
     [
       "one function for several constructors",
       "function make() { return function N(x) { this.x = x; }; } var N = make(), O = make();",
