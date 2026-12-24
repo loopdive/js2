@@ -1,6 +1,6 @@
 ---
 id: 8936
-title: "A store to a typed array at an index above 15 digits traps instead of doing nothing"
+title: "A typed array accessed at an index above 15 digits traps"
 status: ready
 created: 2026-12-24
 updated: 2026-12-24
@@ -17,7 +17,7 @@ sprint: current
 related: [8891]
 ---
 
-# #8936 — a store to a typed array at an index above 15 digits traps instead of doing nothing
+# #8936 — a typed array accessed at an index above 15 digits traps
 
 ## Problem
 
@@ -27,9 +27,15 @@ Found on 2026-12-24 by comparing random programs with Node (main `93444e9a1`). O
 const t = new Float64Array(4);
 t[4294967296 * 9007199254740991] = 1; // Node: ignored; js2: trap "unreachable"
 t[1e20] = 1; // the same
+
+function f(a) {
+  const u = new Int32Array(4);
+  return u[a];
+}
+f(1e20); // Node: undefined; js2: trap
 ```
 
-Reading at such an index gives `undefined`, as it should. Ordinary arrays are right in both directions.
+Reading from a typed array in a module variable gives `undefined`, as it should. Ordinary arrays are right in both directions.
 
 ## Cause
 
@@ -40,11 +46,11 @@ decide. #8891 mentions it. A key that is a number needs no text: no number from 
 ## Implementation Plan
 
 - Decide a key that arrives as a number by its value: not an integer, `-0`, negative, or at least the length means no element,
-  so the store does nothing after converting the value.
+  so a store does nothing after converting the value and a read gives `undefined`.
 - Keep the abort for string keys only.
 
 ## Acceptance criteria
 
-1. Stores at 1e16, 2^53, 1e20, 3.8e25, `Infinity`, `NaN`, `-0` and 0.5 leave the array and its keys as in Node, and
+1. Reads and stores at 1e16, 2^53, 1e20, 3.8e25, `Infinity`, `NaN`, `-0` and 0.5 leave the array and its keys as in Node, and
    the conversion of the stored value still runs.
 2. An ordinary store in a loop keeps its instructions.

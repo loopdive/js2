@@ -19,23 +19,20 @@ function variants(source: string): string[] {
   return strictRerun === undefined ? [primary.source] : [primary.source, strictRerun.source];
 }
 
-/** The files that fail in the directory of `type`, by path, each with its error. */
-export function failingTemporalFiles(
-  type: string,
+/** The files that fail below `directory`, by path, each with its error. `library` runs first in the realm of each. */
+export function failingFiles(
+  library: string,
+  directory: URL,
   { recursive } = { recursive: true },
 ): { count: number; failures: Record<string, string> } {
-  const library = new Script(
-    `(() => { "use strict"; ${linkedTemporalLibrary()}
-    Object.defineProperty(globalThis, "Temporal", { value: Temporal, writable: true, configurable: true }); })()`,
-  );
-  const directory = new URL(`${type}/`, ROOT);
+  const script = new Script(`(() => { "use strict"; ${library} })()`);
   const files = (readdirSync(directory, { recursive }) as string[]).filter((path) => path.endsWith(".js")).sort();
   const failures: Record<string, string> = {};
   for (const file of files) {
     for (const source of variants(readFileSync(new URL(file, directory), "utf8"))) {
       const realm = createContext({});
       try {
-        library.runInContext(realm);
+        script.runInContext(realm);
         new Script(source).runInContext(realm);
       } catch (error) {
         failures[file] = String((error as Error).message);
@@ -43,4 +40,11 @@ export function failingTemporalFiles(
     }
   }
   return { count: files.length, failures };
+}
+
+/** The files that fail in the directory of `type` with the Temporal library. */
+export function failingTemporalFiles(type: string, options = { recursive: true }) {
+  const library = `${linkedTemporalLibrary()}
+    Object.defineProperty(globalThis, "Temporal", { value: Temporal, writable: true, configurable: true });`;
+  return failingFiles(library, new URL(`${type}/`, ROOT), options);
 }

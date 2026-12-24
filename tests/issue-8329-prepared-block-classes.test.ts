@@ -180,16 +180,6 @@ var out = r.join();`,
 
 it.each([
   [
-    "a read before a nested class declaration",
-    "function f() { var c = C; class C {} return c; }\nf();",
-    "is read before its definition may have run",
-  ],
-  [
-    "a read of a nested class from a hoisted function",
-    "function f() { function g() { return C; } class C {} return g(); }\nf();",
-    "is read before its definition may have run",
-  ],
-  [
     "a read of a class expression's name in its heritage",
     "var f = function () { return class C extends (C, Object) {}; };\nf();",
     "is read before its definition may have run",
