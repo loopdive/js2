@@ -684,6 +684,7 @@ function reserveKernelRegExp(
           words: pack.strings.regexp.words,
           carrier: pack.strings.regexp.literals.carrier,
           flatten,
+          texts: pack.strings.strings.literals.map(({ text }) => text),
         })
       : undefined;
   const regexp = regexpLiterals
@@ -760,7 +761,7 @@ function reserveKernelFamilies(
     ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object, features)
     : undefined;
   const disposables = holdsDisposables
-    ? reserveNativeRealmDisposables(tx, key + ":disposables", layouts.object)
+    ? reserveNativeRealmDisposables(tx, key + ":disposables", layouts.object, intrinsics)
     : undefined;
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
