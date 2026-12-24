@@ -24,11 +24,13 @@ import { verifyIrFunction } from "../verify.js";
 import { assertFinalAllocProvenance } from "../verify-alloc.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
 import {
-  preparedIrProgramOwner,
+  preparedIrProgramOwners,
   PreparedIrProgramInvariantError,
+  type PreparedIrProgramOwner,
   type PreparedIrProgramProducerInput,
 } from "./program.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program-abi.js";
+import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrPreparationControls } from "../program/controls.js";
 export type { IrPreparationControls } from "../program/controls.js";
 
@@ -109,18 +111,21 @@ export function optimizePreparedIrProgramIr(
     allocations,
   );
   const derivedUnits = [...input.derivedUnits];
+  const ownerOf = preparedIrProgramOwners(input);
+  const cloneOwners = new Map<IrUnitId, PreparedIrProgramOwner>();
   for (const [unitId, record] of mono.cloneUnitProvenance) {
     if (record.id !== unitId || mono.cloneOrigins.get(unitId) !== record.parentId || !mono.cloneSignatures.has(unitId))
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `monomorphization clone ${unitId} has contradictory provenance`,
       );
-    const owner = preparedIrProgramOwner({ inventory: input.inventory, derivedUnits }, record.parentId);
+    const owner = cloneOwners.get(record.parentId) ?? ownerOf(record.parentId);
     if (!owner)
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `monomorphization clone ${unitId} has no original owner`,
       );
+    cloneOwners.set(unitId, owner);
     derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
   }
   const tagged = runTaggedUnions({ ...inlined, ...mono.module });

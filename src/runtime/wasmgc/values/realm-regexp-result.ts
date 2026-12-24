@@ -16,8 +16,11 @@ import {
   localTee as tee,
 } from "./emit-idioms.js";
 import { createArrayDataProperty } from "./realm-array-bodies.js";
-import { REGEXP_PREPARED_NAMES_FIELD, RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
-import { namedRegExpCaptures } from "./regexp-named-captures.js";
+import { regExpFlagSet } from "./regexp-shared-instrs.js";
+import { RE_FLAG_D } from "../../contracts/regexp-bytecode.js";
+import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
+import { regExpCaptureNames } from "./regexp-named-captures.js";
+import { regExpMatchIndices } from "./regexp-match-indices.js";
 import type { RegExpBuiltinExecOperands, RegExpBuiltinMatch } from "./regexp-test-body.js";
 
 export interface RegExpResultOperands extends Omit<RegExpBuiltinExecOperands, "search"> {
@@ -33,6 +36,8 @@ export interface RegExpResultOperands extends Omit<RegExpBuiltinExecOperands, "s
   readonly createNull: FuncHandle;
   readonly defineData: FuncHandle;
   readonly units: number;
+  /** (#8847) Whether a RegExp of the program can have the `d` flag, so the result may need `indices`. */
+  readonly indices: boolean;
 }
 
 const EXTERNREF = { kind: "externref" } as const;
@@ -81,7 +86,7 @@ export function regExpExecResult(
       ],
     },
   ];
-  const names = namedRegExpCaptures(d, group, capture, local);
+  const names = regExpCaptureNames(d, group, local);
   const groups = (): NeutralInstr[] => [get(d.regexp), { op: "record.get", type: d.carrier, field: RE_FIELD_NGROUPS }];
   return [
     get(matched),
@@ -108,7 +113,20 @@ export function regExpExecResult(
           { op: "call", funcIdx: d.boxNumber },
         ]),
         ...define(d.key("input"), d.input),
-        ...define(d.key("groups"), names),
+        ...define(d.key("groups"), names.object(capture)),
+        ...(d.indices
+          ? [
+              ...regExpFlagSet(d.regexp, d.carrier, RE_FLAG_D),
+              {
+                op: "if" as const,
+                blockType: { kind: "empty" as const },
+                then: define(
+                  d.key("indices"),
+                  regExpMatchIndices(d, { group, slot, groupCount: groups, names, local }),
+                ),
+              },
+            ]
+          : []),
         get(array),
       ],
       else: [{ op: "value.null" }],

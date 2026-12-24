@@ -189,8 +189,7 @@ runner that is not in the change.
 12 globals (`Object`, `Date`, `BigInt`, …), and none of the 6,643 files that mention `Temporal` or `toTemporalInstant`
 declares one of them at its top level (counted from the syntax trees, 2026-12-23).
 
-**Left for step 3** (needs #8647 on main): the registry's row for Temporal, the runner's
-`TEST262_REALM_LIBRARIES=temporal`. A program of several files gets no library yet.
+**Step 3**, the registry's row for Temporal and the runner that supplies it, is #8908. A program of several files gets no library yet.
 
 ## Review (2026-12-23)
 

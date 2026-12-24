@@ -5,13 +5,20 @@
 // with the throw completion and throws the error that remains, and whose finally disposes them with a normal one
 // (`return`, `break`, `continue`, the end of the list). A disposal takes the resources out of the scope first, so the
 // finally after the catch, or a catch after the finally, finds none.
+//
+// (#8973) The frame of a scope with an `await using` disposes them itself (`async/async-disposal.ts`), so only a
+// coroutine's scope can hold one.
 import { ts } from "../../ts-api.js";
 import {
+  IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
   IR_DYN_RESOURCES_DISPOSE_THROW,
   IR_DYN_RESOURCE_ADD,
 } from "../../shared/contracts/dynamic-disposal-helper.js";
-import { isResourceDeclarationList, isUsingDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isAwaitUsingDeclarationList, isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
+import { disposingAsync } from "../async/async-disposal.js";
+import { awaitIn } from "../async/frame-steps.js";
+import { isSyncGeneratorFunction } from "../async/generator-selection.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { onPreparedDynamicLane } from "../functions/function-object-lowering.js";
@@ -20,15 +27,17 @@ import { IrUnsupportedError } from "../outcomes.js";
 
 const EXTERNREF = irVal({ kind: "externref" });
 
-/** The node whose end disposes the resources, and AddDisposableResource of a dynamic value to them. */
+/** The node whose end disposes the resources, and AddDisposableResource of a value a declaration of `list` binds. */
 export interface ResourceScope {
   readonly owner: ts.Node;
-  readonly add: (value: IrValueId) => void;
+  readonly add: (list: ts.VariableDeclarationList, value: IrValueId) => void;
 }
 
 interface DisposalContext {
   readonly builder: IrFunctionBuilder;
   readonly funcName: string;
+  readonly funcKind: string;
+  readonly asyncGenerator?: boolean;
   readonly resolver?: Parameters<typeof onPreparedDynamicLane>[0];
   readonly resources?: ResourceScope;
 }
@@ -37,35 +46,46 @@ interface DisposalContext {
 const scopeOf = (list: ts.VariableDeclarationList): ts.Node =>
   ts.isVariableStatement(list.parent) ? list.parent.parent : list.parent;
 
-const isUsingHead = (loop: ts.ForStatement | ts.ForOfStatement): boolean =>
-  loop.initializer !== undefined &&
-  ts.isVariableDeclarationList(loop.initializer) &&
-  isUsingDeclarationList(loop.initializer);
+type DisposingScope = ts.ForStatement | ts.ForOfStatement | readonly ts.Statement[];
+
+const isStatementList = (scope: DisposingScope): scope is readonly ts.Statement[] => Array.isArray(scope);
+
+/** The resources `scope` itself declares, in a loop's head or among its statements: where they end, and how. */
+function resourcesOf(scope: DisposingScope): { readonly owner: ts.Node; readonly awaits: boolean } | undefined {
+  const lists = (
+    isStatementList(scope)
+      ? scope.map((statement) => (ts.isVariableStatement(statement) ? statement.declarationList : undefined))
+      : [scope.initializer]
+  ).filter(
+    (list): list is ts.VariableDeclarationList =>
+      list !== undefined && ts.isVariableDeclarationList(list) && isResourceDeclarationList(list),
+  );
+  return lists[0] && { owner: scopeOf(lists[0]), awaits: lists.some(isAwaitUsingDeclarationList) };
+}
+
+/** Whether the frame `cx` lowers awaits at `node`: a coroutine's does, a sync generator's only yields. */
+const frameAwaits = (node: ts.Node, cx: DisposalContext): boolean => {
+  const fn = ts.findAncestor(node, ts.isFunctionLike);
+  return cx.funcKind === "generator" && (fn === undefined || !isSyncGeneratorFunction(fn));
+};
 
 /** Whether `list` declares resources the Prepared lane disposes or refuses (`resourceScopeOf`). */
 export const declaresResources = (list: ts.VariableDeclarationList, cx: DisposalContext): boolean =>
   isResourceDeclarationList(list) && onPreparedDynamicLane(cx.resolver);
 
 /** Whether `scope`, a loop or a statement list, declares resources that no scope around `cx` holds yet. */
-export function opensResources(
-  scope: ts.ForStatement | ts.ForOfStatement | readonly ts.Statement[],
-  cx: DisposalContext,
-): boolean {
+export function opensResources(scope: DisposingScope, cx: DisposalContext): boolean {
   if (!onPreparedDynamicLane(cx.resolver)) return false;
-  if (!isStatementList(scope)) return isUsingHead(scope) && cx.resources?.owner !== scope;
-  const using = scope.find((s) => ts.isVariableStatement(s) && isUsingDeclarationList(s.declarationList));
-  return using !== undefined && cx.resources?.owner !== using.parent;
+  const resources = resourcesOf(scope);
+  return (
+    resources !== undefined &&
+    resources.owner !== cx.resources?.owner &&
+    (!resources.awaits || frameAwaits(resources.owner, cx))
+  );
 }
 
-const isStatementList = (scope: ts.Node | readonly ts.Statement[]): scope is readonly ts.Statement[] =>
-  Array.isArray(scope);
-
 /** Lower a scope that opens resources (`opensResources`) in `cx` with them. */
-export function disposing<C extends DisposalContext>(
-  scope: ts.ForStatement | ts.ForOfStatement | readonly ts.Statement[],
-  cx: C,
-  lower: (cx: C) => void,
-): void {
+export function disposing<C extends DisposalContext>(scope: DisposingScope, cx: C, lower: (cx: C) => void): void {
   const { builder } = cx;
   const slot = builder.declareSlot("__resources", { kind: "externref" });
   const read = (): IrValueId => builder.emitSlotReadAs(slot, irDynamic());
@@ -75,11 +95,20 @@ export function disposing<C extends DisposalContext>(
     clear();
     return resources;
   };
-  const add = (value: IrValueId): void =>
-    builder.emitSlotWrite(slot, builder.emitCall(irRuntimeFuncRef(IR_DYN_RESOURCE_ADD), [read(), value], irDynamic()));
-  const owner = isStatementList(scope) ? scope[0]!.parent : scope;
+  const add: ResourceScope["add"] = (list, value) => {
+    const helper = irRuntimeFuncRef(
+      isAwaitUsingDeclarationList(list) ? IR_DYN_ASYNC_RESOURCE_ADD : IR_DYN_RESOURCE_ADD,
+    );
+    builder.emitSlotWrite(slot, builder.emitCall(helper, [read(), value], irDynamic()));
+  };
+  const { owner, awaits } = resourcesOf(scope)!;
+  const lowerBody = (): void => lower({ ...cx, resources: { owner, add } });
   clear();
-  const body = builder.collectBodyInstrs(() => lower({ ...cx, resources: { owner, add } }));
+  if (awaits) {
+    disposingAsync(builder, awaitIn(cx), slot, lowerBody);
+    return;
+  }
+  const body = builder.collectBodyInstrs(lowerBody);
   const payloadSlot = builder.declareSlot("__disposal_error", { kind: "externref" });
   const caught = builder.collectBodyInstrs(() => {
     const args = [take(), builder.emitSlotReadAs(payloadSlot, irDynamic())];
@@ -92,12 +121,12 @@ export function disposing<C extends DisposalContext>(
 }
 
 /**
- * The scope that holds the resources of `list`. A module's top-level `using` has none (its statements are lowered in
- * separate functions), nor has an `await using`, whose disposal awaits.
+ * The scope that holds the resources of `list`. A module's top-level resource has none (its statements are lowered in
+ * separate functions), nor has an `await using` outside a coroutine.
  */
 export function resourceScopeOf(list: ts.VariableDeclarationList, cx: DisposalContext): ResourceScope {
-  if (isUsingDeclarationList(list) && cx.resources?.owner === scopeOf(list)) return cx.resources;
-  const kind = isUsingDeclarationList(list) ? "using" : "await using";
+  if (cx.resources?.owner === scopeOf(list)) return cx.resources;
+  const kind = isAwaitUsingDeclarationList(list) ? "await using" : "using";
   throw new IrUnsupportedError(
     "body-shape-rejected",
     "build",

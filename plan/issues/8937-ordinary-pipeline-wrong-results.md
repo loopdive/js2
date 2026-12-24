@@ -14,7 +14,7 @@ area: codegen
 language_feature: n/a
 goal: ir-full-coverage
 sprint: current
-related: [8933, 8934, 8935, 8936]
+related: [8933, 8934, 8935, 8936, 8991, 8992]
 ---
 
 # #8937 — plain compile() gives wrong answers for everyday programs that the IR path gets right
@@ -22,7 +22,7 @@ related: [8933, 8934, 8935, 8936]
 ## Problem
 
 Found on 2026-12-24 by comparing random programs with Node (main `93444e9a1`). The npm package offers only the ordinary pipeline, `compile(source, { target: "standalone" })`. The programs below differ
-from Node there. The Prepared path gets all of them right on both backends, except the last one, which it refuses. Each one marked "yes" is also wrong in the
+from Node there. The Prepared path gets all of them right on both backends, except `(0, o.f)()`, which it refuses, and the last five rows (see below the table). Each one marked "yes" is also wrong in the
 published 0.71.0, so none of those is a new regression. `optimize: 3` gives the same wrong answers wherever both were run.
 
 Some answers depend on the code around them ("in this form"): a shorter program with the same operation can be right.
@@ -55,6 +55,14 @@ Some answers depend on the code around them ("in this form"): a shorter program 
 | `JSON.stringify({ g: new Date(0) })` | the date | `{}` | yes |
 | `o = { a: {} }; o.b?.f()` | undefined | null | not comparable |
 | `o = { f() { return this === o; } }; (0, o.f)()` | false | true | yes |
+| `x = ["a", "b"]; new Set([...x, "z"]).size` | 3 | 0 | yes |
+| `function f(a, b, c) { let t = ""; for (let i = 0; i < arguments.length; i++) t += arguments[i]; return t; } f(1, "a", true)` with typed parameters | 1atrue | trap "illegal cast" | yes |
+| `interface O { v?: boolean \| string }`, reading `o.v` where it is missing | undefined | trap "dereferencing a null pointer" | yes |
+| `const t: [number, string] = [7, "q"]; g(t)` with `function g(t: any) { return t[0] + "," + t[1]; }` | 7,q | undefined,undefined | yes |
+| `enum Color { A, B = 5 }`, reading `Color[5]` | B | throws | yes |
+
+The last five rows came from the npm release thread and were checked on main `6d5c829af`. The IR path gets the first two right as
+plain JavaScript. It refuses the typed forms of all five by name, so those need the types first.
 
 Main fixes four cases that 0.71.0 gets wrong: the sum of two `Uint32Array` elements above 2^31, counting up past 2^31, counting
 down below -2^31, and `Number("5e")`.

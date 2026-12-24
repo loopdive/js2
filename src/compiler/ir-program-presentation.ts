@@ -38,6 +38,7 @@ import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
 import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
 import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/prepared-program/program-physical-plan.js";
+import { abiEntryIndex } from "../ir/program/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
 import { hasStartupWork, moduleEnforcesStartup, runsAtStartup } from "../ir/program/startup.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
@@ -507,7 +508,7 @@ function checkAbiExports(
   const mod = emission.module;
   const { globals } = capture;
   const guard = emittedModuleBoundary(emission)?.guard;
-  const entries = new Map(program.abi.entries.map((entry) => [entry.plan.id, entry]));
+  const entries = abiEntryIndex(program.abi.entries).byId;
   if (entries.size !== program.abi.entries.length)
     gap("abi", "duplicate-binding", "prepared ABI binding identities are not unique");
   const joinedExports = new Set<string>(nativePublishedExportNames(emittedPhysicalSetupPlan(emission).nativeStrings));
@@ -516,12 +517,15 @@ function checkAbiExports(
   const dynamic = (type: IrType | undefined) => native && type?.kind === "val" && type.val.kind === "externref";
   const carried = (type: IrType) => (type.kind === "val" && numeric(type.val)) || dynamic(type);
   const inCall = (type: IrType) => type.kind === "string" || carried(type);
+  const closureBodies = new Set<IrUnitId | undefined>(
+    native ? program.ir.functions.filter((fn) => fn.closureSubtype).map((fn) => fn.unitId) : [],
+  );
   for (const entry of program.abi.entries) {
     const { plan, contract } = entry;
     if (contract.kind === "callable") {
       const unitId =
         plan.intent.kind === "callable" && plan.intent.origin === "source" ? plan.intent.unitId : undefined;
-      if (contract.promise || !callableCarried(program, contract, inCall, native ? unitId : undefined))
+      if (contract.promise || !callableCarried(program, contract, inCall, closureBodies.has(unitId)))
         gap(
           "abi.callable",
           "non-numeric-contract",
