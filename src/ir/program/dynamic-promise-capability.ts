@@ -14,22 +14,14 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REGEXP_ID, realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { primitiveRead } from "./dynamic-member-reads.js";
+import { getV } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructAnyOr } from "./dynamic-proxy-invocation.js";
 import { createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
-import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
-import {
-  TO_OBJECT,
-  argumentOf,
-  callbackCall,
-  namedKey,
-  realmCall,
-  typeErrorAnswer,
-  vectorOf,
-} from "./dynamic-realm-calls.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
+import { argumentOf, callbackCall, namedKey, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { readSpecies } from "./dynamic-symbol.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
@@ -143,7 +135,7 @@ export function capabilityExecutor(
 
 /**
  * Invoke(`receiver`, "then", `args`) (§7.3.20) into `result`, for `method`. GetV reads a primitive's `then` off the realm
- * object it reads through ({@link primitiveRead}) and throws for `undefined` and `null`; Call throws for a `then` that is
+ * object it reads through ({@link getV}) and throws for `undefined` and `null`; Call throws for a `then` that is
  * no function.
  */
 export function invokeThen(
@@ -156,22 +148,10 @@ export function invokeThen(
 ): IrInstr[] {
   const then = b.fresh();
   const { key, instrs } = namedKey(b, "then");
-  const object = holdsObject(b, instr, receiver);
-  const primitive = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    MEMBER_ACCESS_ARM[kind] === "type-error"
-      ? typeErrorAnswer(b, instr, TO_OBJECT, r)
-      : primitiveRead(b.memberAccess, instr, { recv: receiver, key, kind, name: "then" }, r);
   const primitives = b.admitted.filter((kind) => !IS_OBJECT[kind]);
   return [
     ...instrs,
-    ...object.instrs,
-    b.branch(
-      object.cond,
-      (r) => [objectOperation(b, "get", [receiver, key, receiver], r)],
-      (r) => b.kindChain(instr, receiver, r, primitive, primitives, CARRIER),
-      then,
-      CARRIER,
-    ),
+    ...getV(b, instr, receiver, { key, name: "then" }, primitives, then),
     ...callbackCall(b, instr, method, then, receiver, args, result),
   ];
 }
