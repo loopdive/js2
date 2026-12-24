@@ -23232,6 +23232,11 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/evaluated-startup.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/function-lowering.ts",
       "state": "clean",
       "layer": "backend-linear"
@@ -23247,12 +23252,22 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/live-heap.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/live-variables.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
     {
       "path": "src/backend/linear/local-facts.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/memory-image.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
