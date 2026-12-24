@@ -199,19 +199,7 @@ export type CloseCompletion = "normal" | "throw";
  * `null`. Of a throw completion, what either throws gives way to the original error, as does a non-Object answer; of
  * a normal one, both throw, and so does a non-Object answer.
  */
-export const closeIterator = (
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  what: string,
-  iterator: IrValueId,
-  completion: CloseCompletion,
-): IrInstr[] =>
-  sharesMethod(b, "return")
-    ? [stepCall(instr, `close_${completion}`, [iterator], b.fresh())]
-    : closeSteps(b, instr, what, iterator, completion);
-
-/** The steps of {@link closeIterator}. */
-function closeSteps(
+export function closeIterator(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
@@ -298,18 +286,30 @@ function nextSteps(
   ];
 }
 
+/** {@link nextSteps} of a built-in's loop, which calls the shared function: it has one loop per kind of iterator. */
+const sharedNext: typeof nextSteps = (b, instr, what, record, result) =>
+  sharesMethod(b, "next")
+    ? [stepCall(instr, "next", [record.iterator, record.next], result)]
+    : nextSteps(b, instr, what, record, result);
+
+/** {@link closeIterator} of a built-in's loop, which calls the shared function. */
+const sharedClose: typeof closeIterator = (b, instr, what, iterator, completion) =>
+  sharesMethod(b, "return")
+    ? [stepCall(instr, `close_${completion}`, [iterator], b.fresh())]
+    : closeIterator(b, instr, what, iterator, completion);
+
 type StepAlgorithm = (b: ObjectStaticBuilders, call: Extract<IrInstr, { kind: "call" }>) => IrInstr[];
 const SHARED = "iteration";
-const sharedClose =
+const closeAlgorithm =
   (completion: CloseCompletion): StepAlgorithm =>
   (b, call) => [
-    ...closeSteps(b, call, SHARED, call.args[0]!, completion),
+    ...closeIterator(b, call, SHARED, call.args[0]!, completion),
     b.intrinsic(call, "js.value.undefined", [], call.result!),
   ];
 const STEP_ALGORITHMS: Readonly<Record<SharedIteratorStep, StepAlgorithm>> = {
   next: (b, call) => nextSteps(b, call, SHARED, { iterator: call.args[0]!, next: call.args[1]! }, call.result!),
-  close_normal: sharedClose("normal"),
-  close_throw: sharedClose("throw"),
+  close_normal: closeAlgorithm("normal"),
+  close_throw: closeAlgorithm("throw"),
 };
 /** (#9023) The bodies of the functions a program's iterations share, by helper symbol. */
 export const ITERATOR_STEP_ALGORITHMS = SHARED_ITERATOR_STEP.members.map(
@@ -317,8 +317,8 @@ export const ITERATOR_STEP_ALGORITHMS = SHARED_ITERATOR_STEP.members.map(
 );
 
 /**
- * {@link nextSteps}, then IteratorComplete (§7.4.9) of `record`: the result object is `answer`, and `proceed` holds where ToBoolean of
- * its `done` does not.
+ * `next` ({@link nextSteps}), then IteratorComplete (§7.4.9) of `record`: the result object is `answer`, and `proceed`
+ * holds where ToBoolean of its `done` does not.
  */
 export function iteratorStep(
   b: ObjectStaticBuilders,
@@ -327,13 +327,12 @@ export function iteratorStep(
   record: IteratorRecord,
   answer: IrValueId,
   proceed: IrValueId,
+  next = nextSteps,
 ): IrInstr[] {
   const [done, truthy] = [b.fresh(), b.fresh()];
   const readDone = getNamedOf(b, answer, "done", done);
   return [
-    ...(sharesMethod(b, "next")
-      ? [stepCall(instr, "next", [record.iterator, record.next], answer)]
-      : nextSteps(b, instr, what, record, answer)),
+    ...next(b, instr, what, record, answer),
     ...readDone.instrs,
     readDone.get,
     b.intrinsic(instr, "js.value.to_boolean", [done], truthy),
@@ -377,7 +376,10 @@ export function forEachIteratorValue(
   const countSlot = b.slot(`${what} index`, { kind: "f64" });
   const [zero, answer, proceed, current, value, index, following] = Array.from({ length: 7 }, b.fresh);
   const readValue = getNamedOf(b, current, "value", value);
-  const advance: Arm = (r) => [...iteratorStep(b, instr, what, record, answer, r), writeSlot(answerSlot, answer)];
+  const advance: Arm = (r) => [
+    ...iteratorStep(b, instr, what, record, answer, r, sharedNext),
+    writeSlot(answerSlot, answer),
+  ];
   const loop = (cond: IrInstr[], steps: IrInstr[]): IrInstr[] => [
     numberConst(0, zero),
     writeSlot(countSlot, zero),
@@ -390,7 +392,7 @@ export function forEachIteratorValue(
         ...readValue.instrs,
         readValue.get,
         readSlot(countSlot, index),
-        closingOnThrow(b, what, closeIterator(b, instr, what, record.iterator, "throw"), steps),
+        closingOnThrow(b, what, sharedClose(b, instr, what, record.iterator, "throw"), steps),
         ...successor(b, index, following),
         writeSlot(countSlot, following),
       ],
@@ -412,7 +414,7 @@ export function forEachIteratorValue(
       [...step(value, index), writeSlot(stopSlot, stop)],
     ),
     readSlot(stopSlot, closes, BOOLEAN),
-    statementIf(closes, closeIterator(b, instr, what, record.iterator, "normal")),
+    statementIf(closes, sharedClose(b, instr, what, record.iterator, "normal")),
   ];
 }
 
