@@ -447,6 +447,7 @@ export function collectInterface(ctx: CodegenContext, decl: ts.InterfaceDeclarat
   }
 
   const typeIdx = registerStructType(ctx, name, fields);
+  ctx.declaredRecordNames.add(name);
   const registrations = registeredInterfaces.get(ctx) ?? [];
   registrations.push({
     decl,
@@ -928,5 +929,6 @@ export function collectObjectType(
 
   if (fields.length > 0) {
     registerStructType(ctx, name, fields);
+    ctx.declaredRecordNames.add(name);
   }
 }

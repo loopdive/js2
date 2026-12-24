@@ -387,14 +387,6 @@ interface UserCarrierDeps {
   sgetDoneIdx?: number;
   /** (#5131) `__sget_next(externref) -> externref` for strict callable probes. */
   sgetNextIdx?: number;
-  /**
-   * (#4447) True when `__sget_done` really has the extern signature
-   * `(externref) -> externref`. A getter's RESULT type follows the FIELD type,
-   * so a module whose `done` field is numeric emits `(externref) -> f64`,
-   * which cannot feed `__is_truthy`. Only a `true` here licenses reading
-   * `done` WITHOUT `__sget_value` (the `{ done: … }`-only IteratorResult arm).
-   */
-  sgetDoneIsExtern?: boolean;
   /** `__is_truthy(externref) -> i32` (ToBoolean on the boxed `done` flag). */
   isTruthyIdx: number;
   /**
@@ -441,9 +433,6 @@ interface ObjCarrierDeps {
   sgetValueIdx?: number;
   /** `__sget_done(externref) -> externref` — see `sgetValueIdx`. */
   sgetDoneIdx?: number;
-  /** (#4447) `__sget_done` really is `(externref) -> externref` — see the twin
-   *  field on `UserCarrierDeps`. */
-  sgetDoneIsExtern?: boolean;
   /** `__sget_next(externref) -> externref` — the ITERATOR OBJECT itself often
    *  pre-shapes into a closed struct (`{ next: function () {…} }` literal with
    *  a field-stored closure, #3117), so the `next` read needs the field getter
@@ -2666,17 +2655,10 @@ export function ensureNativeExternSlice(ctx: CodegenContext): number | undefined
  * A field getter's RESULT type follows the FIELD's type, so a module whose
  * `done` field is numeric emits `__sget_done : (externref) -> f64`. The
  * iterator-result arms feed that value straight into `__is_truthy`
- * (`(externref) -> i32`), which is invalid Wasm. Before #4447 the mismatch was
- * masked: the arm was emitted only when `__sget_value` ALSO existed, and those
- * modules happened to have an externref `done`. Making the two getters
- * independent (so a conformant `{ done: … }`-only IteratorResult reports its
- * real `done`) exposed it — `Iterator.from([1,2,3])` produced
- * "call[0] expected type externref, found block of type f64" in
- * `__iterator_next`. A non-extern getter answers `undefined` here, which keeps
- * the new done-only arm off and leaves the existing degrade in place.
- *
- * This gate is ADDITIVE: the pre-existing both-getters-present path is not
- * routed through it, so modules that compiled before are byte-identical.
+ * (`(externref) -> i32`), which is invalid Wasm ("call[0] expected type
+ * externref, found block of type f64" in `__iterator_next`). A non-extern
+ * getter answers `undefined`, which leaves the arm out (#8932: also when both
+ * getters exist, e.g. any `{ done: 0, value }` literal in the module).
  */
 function externSgetIdx(ctx: CodegenContext, name: string): number | undefined {
   const idx = ctx.funcMap.get(name);
@@ -2753,10 +2735,7 @@ export function fillNativeIteratorLateArms(ctx: CodegenContext): void {
   const callIteratorIdx = ctx.funcMap.get("__call_@@iterator");
   const callNextIdx = ctx.funcMap.get("__call_next");
   const sgetValueIdx = ctx.funcMap.get("__sget_value");
-  const sgetDoneIdx = ctx.funcMap.get("__sget_done");
-  // (#4447) Only gates the NEW `{ done }`-only arm; the pre-existing
-  // both-getters-present path is untouched (byte-identical).
-  const sgetDoneIsExtern = externSgetIdx(ctx, "__sget_done") !== undefined;
+  const sgetDoneIdx = externSgetIdx(ctx, "__sget_done");
   const isTruthyIdx = ctx.funcMap.get("__is_truthy");
   const deps: UserCarrierDeps | undefined =
     callNextIdx === undefined || isTruthyIdx === undefined
@@ -2773,7 +2752,6 @@ export function fillNativeIteratorLateArms(ctx: CodegenContext): void {
           callNextIdx,
           sgetValueIdx,
           sgetDoneIdx,
-          sgetDoneIsExtern,
           sgetNextIdx: ctx.funcMap.get("__sget_next"),
           isTruthyIdx,
           typeofObjectIdx: ctx.funcMap.get("__typeof_object"),
@@ -2812,9 +2790,8 @@ export function fillNativeIteratorLateArms(ctx: CodegenContext): void {
       proxyTypeIdx: ctx.objectRuntimeTypes?.proxyTypeIdx,
       isTruthyIdx,
       applyClosureIdx: reserveApplyClosure(ctx),
-      sgetValueIdx: ctx.funcMap.get("__sget_value"),
-      sgetDoneIdx: ctx.funcMap.get("__sget_done"),
-      sgetDoneIsExtern,
+      sgetValueIdx,
+      sgetDoneIdx,
       sgetNextIdx: ctx.funcMap.get("__sget_next"),
       sgetReturnIdx: ctx.funcMap.get("__sget_return"),
       typeofObjectIdx: ctx.funcMap.get("__typeof_object"),
@@ -5468,7 +5445,7 @@ function buildIteratorNextBody(
         // done-branch, §7.4.9 closes only on a non-done stop) and made
         // `nextCount`/`returnCount` observably wrong.
         const readStructArm: Instr[] =
-          od.sgetDoneIdx !== undefined && (od.sgetValueIdx !== undefined || od.sgetDoneIsExtern === true)
+          od.sgetDoneIdx !== undefined
             ? [
                 { op: "local.get", index: 6 },
                 { op: "call", funcIdx: od.sgetDoneIdx },
@@ -5628,7 +5605,7 @@ function buildIteratorNextBody(
             { op: "local.set", index: 5 },
           ];
           const readClosedResult: Instr[] =
-            od.sgetDoneIdx !== undefined && od.sgetDoneIsExtern === true
+            od.sgetDoneIdx !== undefined
               ? [
                   { op: "local.get", index: 6 },
                   { op: "call", funcIdx: od.sgetDoneIdx! },
@@ -5726,7 +5703,7 @@ function buildIteratorNextBody(
               ]
             : [];
           const readStructResult: Instr[] =
-            deps.sgetDoneIdx !== undefined && deps.sgetDoneIsExtern === true
+            deps.sgetDoneIdx !== undefined
               ? [
                   { op: "local.get", index: 6 },
                   { op: "call", funcIdx: deps.sgetDoneIdx! },
@@ -6141,7 +6118,7 @@ function buildIteratorNextBody(
   // report the REAL `done`, not the done=1 degrade, or the drain terminates
   // on step 1 and skips IteratorClose.
   const userReadStructArm: Instr[] =
-    deps.sgetDoneIdx !== undefined && (deps.sgetValueIdx !== undefined || deps.sgetDoneIsExtern === true)
+    deps.sgetDoneIdx !== undefined
       ? [
           { op: "local.get", index: 6 },
           { op: "call", funcIdx: deps.sgetDoneIdx },
