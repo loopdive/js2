@@ -37,8 +37,8 @@ function search(key) {
 
 Each `return` answers a number, but the analyses that decide whether a function answers one (`functionBodyAlwaysTerminates`) do not
 know that control never reaches the end of the body. The result is a boxed value of any type, and so is each parameter of a function
-whose result nobody can prove. The module then carries the generic operators of the runtime: 83,590 bytes for btree-index
-(linear memory, after wasm-opt, main `6d5c829af` with #8997).
+whose result nobody can prove. The module then carries the generic operators of the runtime: 85,860 bytes for btree-index
+(linear memory, after wasm-opt, main `846f2521a`).
 
 The selector has the right question already: `loopNeverFallsThrough` in `src/legacy/ir-bridge/selection/select.ts` (#5165).
 
@@ -63,10 +63,10 @@ The selector has the right question already: `loopNeverFallsThrough` in `src/leg
 
 | btree-index, linear memory | before | now |
 | --- | --- | --- |
-| Module after wasm-opt | 83,590 B | 8,240 B |
-| Time compared with V8 | 2.39 | 2.39 |
+| Module after wasm-opt | 85,860 B | 8,256 B |
+| Time compared with V8 | 2.55 | 2.52 |
 
-The other five programs do not change. The time stays, because the hot loops hold numbers either way; the search still converts its
+Main is `846f2521a`. The other five programs do not change. The time stays, because the hot loops hold numbers either way; the search still converts its
 int32 arguments to f64 and back.
 
 The view of a program's types (`tests/fixtures/type-view/report.*`) now knows, as the compiler does, that two parameters without an
