@@ -13,7 +13,8 @@ import { decodeLibrary, type CompiledLibrary } from "../src/compiler/program-lib
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { SECTION } from "../src/emit/opcodes.js";
 import { readSections, readU32 } from "../src/emit/wasm-sections.js";
-import { compileLibrary, compileOnLibrary } from "./helpers/program-on-library.js";
+import { compileRealmLibrary } from "../src/test262/compile-realm-library.js";
+import { compileOnLibrary } from "./helpers/program-on-library.js";
 
 /** In a process of its own, because the whole runtime needs more memory than a test worker has. */
 async function storedLibrary(source: string): Promise<Uint8Array> {
@@ -186,7 +187,9 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
   });
 
   it("refuses a library that binds one of the realm's globals", async () => {
-    await expect(compileLibrary("Array = function () {};")).rejects.toThrow("binds the realm's global 'Array'");
+    await expect(compileRealmLibrary("Array = function () {};", { scriptGoal: true })).rejects.toThrow(
+      "binds the realm's global 'Array'",
+    );
   });
 
   it("refuses a file that is no library, has another format or is damaged", () => {

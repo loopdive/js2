@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
+  type DemandedLibraries,
   demandedLibraries,
   markLibrarySources,
   type RealmLibrarySupply,
   withLibrarySources,
 } from "../compiler/realm-library-supply.js";
+import type { CompiledLibrary } from "../compiler/program-library.js";
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
@@ -155,7 +157,9 @@ function strictOptions(defaults?: Test262CompileOptions, options?: Test262Compil
   // These are explicit strict-wrapper defaults, never a waiver for true.
   if (copy.sourceMap === undefined) copy.sourceMap = false;
   if (copy.optimize === undefined) copy.optimize = false;
-  return freezePreparedIrValue(copy) as Test262CompileOptions;
+  // (#8759) A library supply is no data: it reads its library when a program names it.
+  const { realmLibraries, ...data } = copy;
+  return Object.freeze({ ...(freezePreparedIrValue(data) as Test262CompileOptions), realmLibraries } as Test262CompileOptions);
 }
 function sourceGraph(files: Record<string, string>, entryFile: string): Record<string, string> {
   if (files === null || typeof files !== "object" || typeof entryFile !== "string")
@@ -554,7 +558,7 @@ function present(
       "strict compilation preserves exact source text",
     );
   const standalone = preparedBackendTarget(profile.target) === "standalone";
-  let libraries: readonly RealmLibrarySupply[] = [];
+  let libraries: DemandedLibraries = { sources: [] };
   const analyze = (graph: Record<string, string>) => {
     const ast = analyzeMultiSource(
       graph,
@@ -569,7 +573,7 @@ function present(
       },
       options.projectResolutions,
     );
-    markLibrarySources(ast.sourceFiles, libraries);
+    markLibrarySources(ast.sourceFiles, libraries.sources);
     return ast;
   };
   // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
@@ -617,10 +621,11 @@ function present(
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
   if (singleSource && options.realmLibraries)
     libraries = demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
-  const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
-  const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
+  const { sources, compiled } = libraries;
+  const programFiles = sources.length ? withLibrarySources(analyzedFiles, sources) : analyzedFiles;
+  const programAst = sources.length ? analyze(programFiles) : analyzedAst;
   return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
-    presentAnalyzed(request, graph, ast, added),
+    presentAnalyzed(request, graph, ast, added, compiled),
   );
 }
 /** What `present` was asked, for each graph it compiles. */
@@ -659,6 +664,7 @@ function presentAnalyzed(
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
+  library: CompiledLibrary | undefined,
 ): CompileResult {
   if (!completeAnalyzedGraph(graph, entryFile, analyzed))
     return adapterRefusal(
@@ -686,8 +692,9 @@ function presentAnalyzed(
   // The public single-source compiler always applies its parser-syntax gate,
   // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
   // a source that is a Module by its metadata is one.
+  const { realmLibraries: _supplied, ...own } = options;
   const pipelineOptions = singleSource || options.moduleGoal === true
-    ? (freezePreparedIrValue({ ...options, strictJsSyntax: true }) as Test262CompileOptions)
+    ? (freezePreparedIrValue({ ...own, strictJsSyntax: true }) as Test262CompileOptions)
     : options;
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
   const errors: CompileError[] = [];
@@ -718,6 +725,7 @@ function presentAnalyzed(
     importableModules,
     },
     abortBodies,
+    library,
   );
   if (outcome.kind === "output-failed") {
     // Query immediately for this call's actual outcome. No duplicate early-error
