@@ -36,6 +36,7 @@ names steps that search a whole list once per string operation, string literal o
 | `resolveNativeSourceClosureShape` | every shape, and every signature for each of them, for each closure |
 | `resolveNativeSourceClosure` | every signature, for each value of a closure type |
 | `bindNativeSourceClosureUnits` | every function, shape and bound unit, for each closure |
+| `dependencies` of the built-in functions and of the object realm | every signature and metadata row, for each built-in, at each use of the pack |
 
 ## Implementation Plan
 
@@ -51,6 +52,8 @@ Each search becomes a lookup in an index built once; the row found stays the sam
   resolvers read it, and `signatureKey` of the requirements replaces the spelled-out keys.
 - `native-source-closure-callables.ts`, `program-native-invocation.ts`: functions, shapes and bound units by id. The
   comparison of a bound association with a fresh one was written twice and is now one function.
+- `native-closures.ts`: `nativeClosureBindings` gives a pack's bindings by the ids of its requests. The realm's own
+  checks of its 2,200 built-ins ask it, a seventh of the time a small program on a compiled library takes (#8635).
 - `nativeStringOutputAbiBindings` and the intrinsics ask `declarationForRole` too, instead of a filter of their own.
 
 ## Acceptance criteria
