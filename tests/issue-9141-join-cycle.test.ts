@@ -78,7 +78,7 @@ it.each([
 ])("%s", (_name, checks) => agreesWithNode(program(checks), true, runnerOptions()), SLOW);
 
 it(
-  "a TypedArray: its toLocaleString joins no elements of one that is running",
+  "a TypedArray: no method joins the elements of one that is running",
   () =>
     agreesWithNode(
       program([
@@ -88,6 +88,8 @@ it(
          return u.toLocaleString();`,
         `var u = new Uint8Array(2); Number.prototype.toLocaleString = function () { return "(" + J.call(u) + ")"; };
          return J.call(u) + "|" + u.toString();`,
+        `var u = new Uint8Array(2); Number.prototype.toLocaleString = function () { return "(" + u.join() + String(u) + ")"; };
+         return u.toLocaleString() + "|" + Array.prototype.toLocaleString.call(u);`,
       ]),
       true,
       runnerOptions(),

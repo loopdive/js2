@@ -45,7 +45,8 @@ keeps that shape and drops its casts, its handling of receivers without identity
   program that calls the contracts has them.
 - `unlessJoining` in `src/ir/program/joined-text.ts` puts a visit of elements between the two, with the existing
   `closingOnThrow`. `joinElements` of `dynamic-array-join.ts`, the one loop of the three methods, is its only caller.
-- `%TypedArray%.prototype.join` needs none: its elements are primitives, and their conversion runs no code.
+- `%TypedArray%.prototype.join` asks the stack too: its elements run no code, but a `toLocaleString` of the same array may
+  be running around it.
 
 A join pushes its object before the first element, not at the first one that is an object: a getter or a trap can join
 the array again before that. The price is one small allocation per join, not per element.
@@ -73,3 +74,8 @@ stack's are too.
 - As in #7147, a Wasm trap (a stack overflow in an element's `toString`) runs no handler, so the joins it cuts off stay
   on the stack: an embedder that catches it and goes on sees "" for those arrays.
 - `String(new Proxy([1, 2], {}))` ends at the run-time abort "call of a Proxy" with or without this change.
+
+## Review
+
+A review with fresh context found one wrong answer: a TypedArray's `join` inside its own running `toLocaleString` joined the
+elements again. Every join asks the stack now, which also removed the exception for TypedArrays. Fixed, with a test.
