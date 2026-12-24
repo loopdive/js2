@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { withSplitVariables } from "./checker/js-retyped-variables.js";
+import { withParsedDataAsAny, withParsedDataAsAnyInFiles } from "./checker/parsed-data-types.js";
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { valueBridgePrelude } from "./value-bridge-prelude.js";
 import { ts } from "./ts-api.js";
@@ -41,6 +42,7 @@ import type { WasmModule } from "./ir/types.js";
 import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
+  preparedBackendOptions,
   beginPreparedPresentationFinalization,
   completePreparedPresentationFinalization,
   preparedPresentationWitView,
@@ -50,13 +52,9 @@ import {
   type IrProgramPresentationGap,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
-import {
-  freezePreparedIrValue,
-  PreparedIrProgramInvariantError,
-  type PreparedIrBackendOptions,
-} from "./ir/prepared-program/program.js";
+import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import type { IrWholeProgramPreparationInput } from "./ir/prepared-program/program-preparation.js";
-import { preparedNumberFormatOptions, preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
+import { preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
 import { preparedSourceOptions } from "./compiler/prepared-code-strictness.js";
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
@@ -774,6 +772,8 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
   return verification.valid ? undefined : (verification.detail ?? "the canonical runtime rec-group was not found");
 }
 
+const wasmBranchProfileNeedsOptimize = "Wasm branch profile was not applied because optimize was not requested.";
+
 /**
  * #1927 — apply the optional Binaryen wasm-opt pass in place over an already
  * produced {@link CompileResult}. This is the ONLY async step in the pipeline;
@@ -788,11 +788,17 @@ export async function applyOptimize(
   options: CompileOptions,
   anchor: ts.SourceFile,
 ): Promise<CompileResult> {
-  if (!options.optimize || !result.success) return result;
+  if (!result.success) return result;
+  if (!options.optimize) {
+    if (options.wasmBranchProfile)
+      pushSourceAnchoredDiagnostic(result.errors, anchor, wasmBranchProfileNeedsOptimize, "warning");
+    return result;
+  }
   const level = typeof options.optimize === "number" ? options.optimize : 3;
   const optResult = await optimizeBinaryAsync(result.binary, {
     level,
     preserveNames: options.preserveDebugNames,
+    wasmBranchProfile: options.wasmBranchProfile,
   });
   if (optResult.optimized) {
     const drift = runtimeRecGroupDrift(optResult.binary, result.runtimeRecGroupFingerprint);
@@ -1212,19 +1218,7 @@ export function runPreparedIrPipelinePresentation(
   if (!multiAst && singleSourceHasHardTypeErrors(entryAst))
     return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
   const target = preparedBackendTarget(targetProfile.target);
-  const backendOptions: PreparedIrBackendOptions = {
-    ...(options.exceptionKindExport === true && target === "standalone" && targetProfile.backend === "wasmgc"
-      ? { exceptionKindExport: true }
-      : {}),
-    backend: targetProfile.backend,
-    target,
-    sharedExceptionTag: options.sharedExceptionTag === true,
-    utf8Storage: options.utf8Storage === true,
-    sourceMap: options.sourceMap === true,
-    moduleName: options.moduleName ?? "module",
-    ...preparedNumberFormatOptions(target),
-    ...(targetProfile.backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
-  };
+  const backendOptions = preparedBackendOptions(options, targetProfile.backend, target);
   const prepared = prepareIrProgramPresentation({
     preparation: {
       // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, the modules it may
@@ -1429,7 +1423,7 @@ function finalizePipelineModule(
   let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
-    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options.propertyReadProfiling);
+    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject);
     if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {
@@ -1666,11 +1660,15 @@ export async function compileSource(
     valueBridge: true,
   });
 
+  if (result.success && options.wasmBranchProfile && !options.optimize)
+    result.errors.push({ message: wasmBranchProfileNeedsOptimize, line: 0, column: 0, severity: "warning" });
+
   if (options.optimize && result.success) {
     const level = typeof options.optimize === "number" ? options.optimize : 3;
     const optResult = await optimizeBinaryAsync(result.binary, {
       level,
       preserveNames: options.preserveDebugNames,
+      wasmBranchProfile: options.wasmBranchProfile,
     });
     if (optResult.optimized) {
       const drift = runtimeRecGroupDrift(optResult.binary, result.runtimeRecGroupFingerprint);
@@ -1991,6 +1989,9 @@ function compileSingleSource(
     : undefined;
   if (bridge) return compileSingleSource(source + bridge, options, languageService, { ...route, valueBridge: false });
 
+  // #8916 — after the errors of the declared types are reported.
+  ast = withParsedDataAsAny(ast);
+
   // #1927 — everything from ES early-error detection through emit is shared.
   // This single-source path runs the full rewrite prologue and threads its data
   // into codegen; the synchronous eval contract stops before wasm-opt.
@@ -2089,6 +2090,7 @@ export async function compileMultiSource(
   const bridge = valueBridgePrelude(options, multiAst);
   const bridged = bridge && { ...files, [entryFile]: files[entryFile] + bridge };
   if (bridged) return compileMultiSource(bridged, entryFile, options, projectService, projectResolutions);
+  multiAst = withParsedDataAsAnyInFiles(multiAst); // #8916
 
   // #1927 — early-errors / safe / hardened validation + codegen + emit are the
   // shared pipeline core (runPipeline). The multi path runs hardened mode now
@@ -2099,13 +2101,7 @@ export async function compileMultiSource(
   // remap), so the diagnostic loop stays in this adapter.
   const emitSourceMap = options.sourceMap === true;
   // The AST surface codegen/dts/wit consume — the synthesized entry TypedAST.
-  const entryAst: TypedAST = {
-    sourceFile: multiAst.entryFile,
-    checker: multiAst.checker,
-    program: multiAst.program,
-    diagnostics: multiAst.diagnostics,
-    syntacticDiagnostics: multiAst.syntacticDiagnostics,
-  };
+  const entryAst: TypedAST = { ...multiAst, sourceFile: multiAst.entryFile };
   const sourcesContent = new Map<string, string>();
   for (const [name, content] of Object.entries(files)) {
     sourcesContent.set(name, content);
@@ -2243,7 +2239,7 @@ export async function compileFilesSource(
   // separate, larger change deferred to a follow-up rather than risk a behavior
   // leak in this structural refactor. The shared core (runPipeline) still gives
   // this path early-errors / hardened-mode / IR-option parity with the others.
-  const multiAst = analyzeFiles(entryPath, {
+  let multiAst = analyzeFiles(entryPath, {
     allowJs: options.allowJs,
     skipSemanticDiagnostics: options.skipSemanticDiagnostics,
     // #4452 — tsconfig discovery / opt-out. Omitted when unset so the
@@ -2259,18 +2255,13 @@ export async function compileFilesSource(
 
   const bridge = valueBridgePrelude(options, multiAst);
   if (bridge) return compileFilesSource(entryPath, options, bridge);
+  multiAst = withParsedDataAsAnyInFiles(multiAst); // #8916
 
   // #1927 — early-errors / safe / hardened validation + codegen + emit are the
   // shared pipeline core (runPipeline). This path gains hardened-mode parity
   // too. The source-map sourcesContent comes from the on-disk source files.
   const emitSourceMap = options.sourceMap === true;
-  const entryAst: TypedAST = {
-    sourceFile: multiAst.entryFile,
-    checker: multiAst.checker,
-    program: multiAst.program,
-    diagnostics: multiAst.diagnostics,
-    syntacticDiagnostics: multiAst.syntacticDiagnostics,
-  };
+  const entryAst: TypedAST = { ...multiAst, sourceFile: multiAst.entryFile };
   const sourcesContent = new Map<string, string>();
   for (const sf of multiAst.sourceFiles) {
     sourcesContent.set(sf.fileName, sf.getFullText());

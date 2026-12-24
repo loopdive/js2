@@ -54,6 +54,19 @@ var out = get("a") + "," + get("b") + "," + String(get("c")) + "," + d.hasOwnPro
   + "," + del("zz") + del("b") + String(get("b")) + d.hasOwnProperty("b");`,
     ],
     [
+      "an Error-family reserved name even when an ordinary object owns the data",
+      `function get(r, k) { return r[k]; }
+var e = new Error("m"), own = {};
+${runTimeKey("k", "stack")}
+Object.defineProperty(own, k, { value: 31 });
+var out = e.message + ":" + String(get(own, k));`,
+    ],
+    [
+      "a pinned Array.prototype.map shadows a property on Object.prototype",
+      `function put(o, k) { o[k] = 77; } function read(o, k) { return o[k]; }
+put(Object.prototype, "map"); var out = typeof read([], "map");`,
+    ],
+    [
       "a property behind a built-in object that holds no member of that name is inherited through it",
       `function put(o, k) { o[k] = 77; } function read(o, k) { return o[k]; }
 put(Object.prototype, "zzz");
@@ -145,7 +158,7 @@ describe("#7692 — a run-time key naming a member the realm left out aborts", (
       "a Function.prototype method the program does not spell",
       `var f = function () {}; ${runTimeKey("k", "apply")} var out = typeof f[k];`,
     ],
-    // The realm left out Array.prototype's `map`, which answers before Object.prototype's property of that name.
+    // Build the key at run time so the realm cannot pin Array.prototype.map from a literal.
     [
       "a read past a left-out member to a property the chain holds further on",
       `function put(o, k) { o[k] = 77; } function read(o, k) { return o[k]; }

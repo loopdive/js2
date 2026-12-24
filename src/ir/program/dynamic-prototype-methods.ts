@@ -3,7 +3,7 @@ import type { LazyIteratorKind, LazyIteratorMethod } from "../../runtime/contrac
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
-import { DISPOSABLE_STACK_METHODS, DISPOSABLE_STACK_PROTOTYPE } from "../../shared/contracts/disposable-stacks.js";
+import { DISPOSABLE_STACKS, DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
@@ -106,6 +106,7 @@ import {
   type Call,
 } from "./builtin-method-algorithms.js";
 import { stringMethod } from "./string-method-algorithms.js";
+import { charCodeSiteTests } from "./dynamic-string-statics.js";
 import {
   builtinMethodChain,
   conversionMethods,
@@ -134,7 +135,7 @@ import {
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { isArray } from "./dynamic-array-species.js";
-import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
@@ -672,16 +673,16 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "promise")
       ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))
       : []),
-    // (#8565) A stack's disposal calls `dispose` of a resource that is another stack.
-    ...(holdsFamily(program, "disposableStack")
-      ? DISPOSABLE_STACK_METHODS.map((name) =>
-          identityRung(
-            realmMethodId(DISPOSABLE_STACK_PROTOTYPE, name),
-            (b, call, r) => disposableStackMethod(b, name, call, r),
-            { name, realmCalls: name === "dispose" },
-          ),
-        )
-      : []),
+    // (#8565) A stack's disposal calls the disposer of a resource that is another stack.
+    ...DISPOSABLE_STACK_FAMILIES.filter((family) => holdsFamily(program, family)).flatMap((family) => {
+      const { prototype, methods, disposer } = DISPOSABLE_STACKS[family];
+      return methods.map((name) =>
+        identityRung(realmMethodId(prototype, name), (b, call, r) => disposableStackMethod(b, family, name, call, r), {
+          name,
+          realmCalls: name === disposer,
+        }),
+      );
+    }),
     // (#8333) Await's closures, which the start of an async function creates.
     ...(holdsFamily(program, "asyncFunction")
       ? AWAIT_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {}))
@@ -741,9 +742,12 @@ export function dynamicPrototypeMethodCall(
     b.kinds.kindsOf(receiver).includes("string") ||
     b.program.objects.mayHoldStringObjects;
   const held = heldBuiltinRungs(b.program).filter(atSite);
-  const tests = held
-    .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
-    .map((rung) => () => rung.test(b, call));
+  const tests = [
+    ...charCodeSiteTests(b, call, name),
+    ...held
+      .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
+      .map((rung) => () => rung.test(b, call)),
+  ];
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
   if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {
