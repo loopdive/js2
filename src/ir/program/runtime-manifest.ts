@@ -17,7 +17,7 @@ import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import type { IntrinsicSourceLocation } from "../core/intrinsic-contracts.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
 import { classifyIrFailure, IrInvariantError } from "../../shared/contracts/ir-preparation-errors.js";
-import { forEachBodyInstruction } from "./body-readers.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 import { locatedFailure, preparedIrProgramOwner } from "./owner.js";
 import { preparedIrReadonlyMap } from "./data.js";
 import type { PreparedIrProgramFailure, PreparedIrProgramProducerInput } from "./prepared-contracts.js";

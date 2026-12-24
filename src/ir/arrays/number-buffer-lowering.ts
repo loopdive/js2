@@ -9,6 +9,7 @@ import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { BUFFER_LAYOUTS, holdsIntegers, type IrNumberBuffer } from "../core/number-buffers.js";
 import type { SourceNumberVectors } from "../dynamic/source-number-vectors.js";
+import { emitIsExactIndex } from "./array-element-lowering.js";
 import { asVal, irDynamic, type IrType, irVal, type IrValueId } from "../nodes.js";
 
 /** The resolver's number buffers, on the lane that has them. */
@@ -22,19 +23,25 @@ export interface BufferInteger {
   readonly buffer: IrNumberBuffer;
 }
 
+/** The key of an element access, an f64 or an i32. */
+export interface ElementKey {
+  readonly key: IrValueId;
+  /** It surely is an integer. */
+  readonly integral: boolean;
+  /** The element surely exists. */
+  readonly proven: boolean;
+}
+
 export interface NumberBufferLoweringHost {
   readonly builder: IrFunctionBuilder;
   readonly resolver?: NumberBufferResolver;
   /** Reads the buffer's name: it throws before the declaration is evaluated. */
   readonly checkInitialized: (name: ts.Expression) => void;
-  /** The index as an i32, negative for a key that names no element. */
-  readonly lowerIndex: (access: ts.ElementAccessExpression) => { readonly index: IrValueId; readonly proven: boolean };
+  readonly lowerKey: (access: ts.ElementAccessExpression) => ElementKey;
 }
 
 const I32 = irVal({ kind: "i32" });
 const F64 = irVal({ kind: "f64" });
-/** Above every integer element, and no NaN: it equals itself. */
-const MISSING_MARKER = 2 ** 53;
 
 /** An element or the `length`; `undefined` for another array. */
 export function lowerNumberBufferRead(
@@ -50,7 +57,7 @@ export function lowerNumberBufferRead(
     return builder.emitConst({ kind: "f64", value: buffer.length }, F64);
   }
   const element = elementOf(access, buffer, host);
-  if (missing !== "undefined") return element.read(missing === "NaN" ? NaN : MISSING_MARKER);
+  if (missing !== "undefined") return element.read(missing);
   return element.whenInRange(
     () => builder.emitBox(element.load(), irDynamic(JS_TAG_IDS.NumberF64)),
     () => builder.emitDynUndefined(JS_TAG_IDS.Undefined),
@@ -116,9 +123,17 @@ export function lowerNumberBufferUpdate(
 function elementOf(access: ts.ElementAccessExpression, buffer: IrNumberBuffer, host: NumberBufferLoweringHost) {
   const { builder } = host;
   host.checkInitialized(access.expression);
-  const { index, proven } = host.lowerIndex(access);
+  const { key, integral, proven } = host.lowerKey(access);
   const i32 = (value: number): IrValueId => builder.emitConst({ kind: "i32", value }, I32);
-  const inRange = proven ? undefined : builder.emitBinary("i32.lt_u", index, i32(buffer.length), I32);
+  const isI32 = asVal(builder.typeOf(key))?.kind === "i32";
+  const index = isI32 ? key : builder.emitUnary("i32.trunc_sat_f64_s", key, I32);
+  const isBelowLength = (): IrValueId => builder.emitBinary("i32.lt_u", index, i32(buffer.length), I32);
+  const inRangeTest = (): IrValueId => {
+    if (isI32 || integral) return isBelowLength();
+    const exact = emitIsExactIndex(index, key, builder);
+    return builder.emitIfElseValue(exact, isBelowLength, () => exact, I32);
+  };
+  const inRange = proven ? undefined : inRangeTest();
   const { value: held, signBits } = BUFFER_LAYOUTS[buffer.element];
 
   const whenInRange = (then: () => IrValueId, otherwise: () => IrValueId, type: IrType): IrValueId =>
