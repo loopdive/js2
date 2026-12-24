@@ -49,7 +49,7 @@ directory that you name with `-o`:
 | `add.wasm` | The compiled WebAssembly binary |
 | `add.wat` | The same module as text |
 | `add.d.ts` | TypeScript declarations for the module's exports |
-| `add.imports.js` | A loader helper for modules that have imports; not needed here |
+| `add.imports.js` | A loader that also carries strings, arrays and objects; not needed for numbers |
 
 ## 3. Run it in Node.js
 
@@ -82,10 +82,30 @@ The same file works in a page served over HTTP:
 This needs a browser with WebAssembly GC, which current versions of Chrome,
 Firefox and Safari have.
 
-**What you can pass between JavaScript and the module:** numbers. A boolean
-comes back as `0` or `1`. Strings, arrays and objects work normally inside the
-module, but JavaScript can't pass them in or read them when they come out. To
-work with text, compile a whole program as in the next step.
+**What you can pass between JavaScript and the module:** a plain call to
+`instance.exports` carries numbers, and a boolean comes back as `0` or `1`. For
+strings, arrays and objects, load the module with the generated
+`.imports.js` file. Save this as `greet.ts` and compile it:
+
+```ts
+export function greet(names: string[]): { text: string; count: number } {
+  return { text: "Hello, " + names.join(" and "), count: names.length };
+}
+```
+
+```js
+import { readFile } from "node:fs/promises";
+import { instantiateBytes } from "./greet.imports.js";
+
+const { exports } = await instantiateBytes(await readFile("./greet.wasm"));
+
+console.log(exports.greet(["Ada", "Grace"])); // { text: 'Hello, Ada and Grace', count: 2 }
+```
+
+The loader needs `@loopdive/js2` installed in the project
+(`npm install @loopdive/js2`). Values are copied, so a change on one side does
+not show on the other, and functions can't be passed. This is new after version
+0.71.0.
 
 ## 5. Compile a complete program
 

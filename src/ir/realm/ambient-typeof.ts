@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import ts from "typescript";
-import { stripParens } from "../../shared/binding-writes.js";
+import { typeofComparison } from "../../shared/typeof-comparison.js";
 
 /**
  * (#7106 S1b) `typeof <ambient global>` for the globals every lane provides:
@@ -44,23 +44,8 @@ export function foldAmbientTypeofComparison(
   expr: ts.Expression,
   tagOf: (identifier: ts.Identifier) => string | undefined,
 ): boolean | undefined {
-  const e = stripParens(expr);
-  if (!ts.isBinaryExpression(e)) return undefined;
-  const op = e.operatorToken.kind;
-  const negate =
-    op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken
-      ? true
-      : op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken
-        ? false
-        : undefined;
-  if (negate === undefined) return undefined;
-  const left = stripParens(e.left);
-  const right = stripParens(e.right);
-  const [probe, literal] = ts.isTypeOfExpression(left) ? [left, right] : [right, left];
-  if (!ts.isTypeOfExpression(probe) || !ts.isStringLiteralLike(literal)) return undefined;
-  const operand = stripParens(probe.expression);
-  if (!ts.isIdentifier(operand)) return undefined;
-  const tag = tagOf(operand);
-  if (tag === undefined) return undefined;
-  return (tag === literal.text) !== negate;
+  const comparison = typeofComparison(expr);
+  if (!comparison || !ts.isIdentifier(comparison.operand)) return undefined;
+  const tag = tagOf(comparison.operand);
+  return tag === undefined ? undefined : (tag === comparison.tag) !== comparison.isNegated;
 }

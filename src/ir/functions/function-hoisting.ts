@@ -34,6 +34,8 @@ import { isUndefinedCompareOperand } from "../analysis/operand-admissibility.js"
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import type { InPlaceResolver } from "./in-place-callback.js";
 import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
+import { isGlobalConstantVar } from "../modules/module-init-vars.js";
+import { sharesFunctionBinding } from "../modules/script-function-bindings.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
 import { areCaptures, sharedStorage } from "./shared-bindings.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
@@ -105,8 +107,25 @@ export function executableStatements(
   );
 }
 
+/**
+ * Whether the `var` declarator `d` makes no binding of its own, so that its initializer is an assignment. On the Prepared
+ * lane that is also (#8232, #8300) one of a Script function's or an undeletable global's name, and (#8952) one of a
+ * simple formal's.
+ */
+export function writesExistingBinding(
+  d: ts.VariableDeclaration,
+  { scope, resolver }: { readonly scope: ReadonlyMap<string, ScopeBinding>; readonly resolver?: LaneResolver },
+): boolean {
+  if (matchingVarBinding(d, scope)) return true;
+  return (
+    onPreparedDynamicLane(resolver) && (sharesFunctionBinding(d) || isGlobalConstantVar(d) || sharesSimpleParameter(d))
+  );
+}
+
 /** A simple formal and a same-named var share the incoming binding (§10.2.11). */
-function sharesSimpleParameter(d: ts.VariableDeclaration): boolean {
+function sharesSimpleParameter(
+  d: ts.VariableDeclaration,
+): d is ts.VariableDeclaration & { readonly name: ts.Identifier } {
   const name = d.name;
   if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(d.parent) || !isVarDeclarationList(d.parent))
     return false;
@@ -463,7 +482,8 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
 /**
  * Locals and parameters explicitly assigned within this body, excluding nested functions but (#8537) for those lowered
  * in place. (#7377, #8113) On the Prepared lane also a for-in head's name and a for-of head's or an assignment pattern's
- * target names, and (#8521) the assignments of the `parameters` before it (`(p, a = (p = 5)) => p`).
+ * target names, (#8521) the assignments of the `parameters` before it (`(p, a = (p = 5)) => p`), and (#8952) a `var`
+ * that gives a formal a value.
  */
 export function collectMutatedLetNames(
   body: ts.ConciseBody | undefined,
@@ -490,6 +510,8 @@ export function collectMutatedLetNames(
     }
     if (prepared && ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)))
       writes.add(node.text);
+    if (prepared && ts.isVariableDeclaration(node) && node.initializer && sharesSimpleParameter(node))
+      writes.add(node.name.text);
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (

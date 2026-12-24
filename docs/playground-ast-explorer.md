@@ -40,7 +40,7 @@ Three steps, mirroring what the CLI's generated `<name>.imports.js` helper does:
 3. `wrapExports(instance, …)` — **not optional**. A raw `exports.parse` returns
    an opaque WasmGC handle and every AST node inspects as `{}`.
 
-The helper file itself is not shipped: its `from "js2wasm"` specifier cannot
+The helper file itself is not shipped: its `from "@loopdive/js2/runtime"` specifier cannot
 resolve from a statically-served file, and the playground already has the
 runtime loaded.
 
