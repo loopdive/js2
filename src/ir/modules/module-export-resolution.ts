@@ -28,6 +28,11 @@ export function isResolvedBinding(resolution: ExportResolution): resolution is t
   return typeof resolution !== "string";
 }
 
+export type ImportBinding = ts.ImportClause | ts.ImportSpecifier;
+
+export const isImportBinding = (node: ts.Node): node is ImportBinding =>
+  ts.isImportSpecifier(node) || ts.isImportClause(node);
+
 /** One program's export resolution, built once per program and memoized per (module, name). */
 export interface ModuleExports {
   /** The program module `specifier` names. */
@@ -47,7 +52,7 @@ export interface ModuleExports {
    */
   readsNamespaceObject(reference: ts.Identifier): boolean;
   /** An import binding's resolution, for an import of a program module. */
-  importBinding(binding: ts.ImportClause | ts.ImportSpecifier): ExportResolution | undefined;
+  importBinding(binding: ImportBinding): ExportResolution | undefined;
   /**
    * Whether code of `module` can run before a module it imports has run: `module` lies on an import cycle, or a
    * module on one imports it, directly or not. Outside a cycle a module evaluates after every module it imports
@@ -180,7 +185,7 @@ function callsWithReceiver(
   );
 }
 
-function importedName(binding: ts.ImportClause | ts.ImportSpecifier): string {
+function importedName(binding: ImportBinding): string {
   return ts.isImportClause(binding) ? "default" : (binding.propertyName ?? binding.name).text;
 }
 
@@ -341,10 +346,7 @@ function localExport(
     const symbol = checker.getExportSpecifierLocalTargetSymbol(specifier);
     const namespace = symbol?.declarations?.find(ts.isNamespaceImport);
     if (namespace) return moduleOf(namespace.parent.parent.moduleSpecifier) ?? "unmodelled";
-    const imported = symbol?.declarations?.find(
-      (declaration): declaration is ts.ImportClause | ts.ImportSpecifier =>
-        ts.isImportSpecifier(declaration) || ts.isImportClause(declaration),
-    );
+    const imported = symbol?.declarations?.find(isImportBinding);
     if (!imported) return symbol?.valueDeclaration ?? "unmodelled";
     const declaration = ts.isImportClause(imported) ? imported.parent : imported.parent.parent.parent;
     return resolveIn(declaration.moduleSpecifier, importedName(imported));

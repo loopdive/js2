@@ -3,36 +3,55 @@
 // (#9165) The modules of a program, where the analysis can take them together: startup runs them one after the other,
 // and an imported name means a declaration in another of them.
 import type ts from "typescript";
-import { isAwaitUsingDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
-import { isResolvedBinding, type ModuleExports } from "../../modules/module-export-resolution.js";
+import { isImportCall } from "../../modules/dynamic-imports.js";
+import { type ImportBinding, isResolvedBinding, type ModuleExports } from "../../modules/module-export-resolution.js";
 import { moduleRequests, namesValue } from "../../modules/module-requests.js";
-import { runsApart } from "./start-up.js";
-
-type ImportBinding = ts.ImportClause | ts.ImportSpecifier;
 
 export interface ProgramModules {
   /** In the order in which they run. */
-  readonly sources: readonly ts.SourceFile[];
+  readonly sources: ReadonlySet<ts.SourceFile>;
+  /** Whether other code gets what the entry exports only once all have run. */
+  readonly isEntryLast: boolean;
   /** What the import names; nothing where it is undefined, or a value without a declaration that has a name. */
   bindingOf(binding: ImportBinding): ts.Declaration | undefined;
   /** Whether code gets the value of the declaration otherwise than by an import that names it. */
   isHandedOut(declaration: ts.Declaration): boolean;
 }
 
-export const isImportBinding = (node: ts.Node): node is ImportBinding =>
-  api.isImportSpecifier(node) || api.isImportClause(node);
+/** Whether statements of the file import others. */
+const importsFiles = ({ statements }: ts.SourceFile): boolean =>
+  statements.some(
+    (each) => api.isImportDeclaration(each) || (api.isExportDeclaration(each) && each.moduleSpecifier !== undefined),
+  );
 
-/**
- * The modules of a program that runs `sources` in this order; undefined where one of them asks for code that is not
- * among them, or where the statements of two can take turns.
- */
+/** `source` counts as the whole program. One that imports others may be in a cycle with them. */
+export const onlyModule = (source: ts.SourceFile): ProgramModules => ({
+  sources: new Set([source]),
+  isEntryLast: !importsFiles(source),
+  bindingOf: () => undefined,
+  isHandedOut: () => false,
+});
+
+export interface ProgramOrder {
+  /** In the order in which they run; a module that others import never waits (`prepared-import-refusals.ts`). */
+  readonly sources: readonly ts.SourceFile[];
+  readonly entry: ts.SourceFile;
+  readonly isScript: boolean;
+}
+
+/** The modules of the program; undefined where one asks for code that is not among them, or runs before what it imports. */
 export function programModules(
-  sources: readonly ts.SourceFile[],
-  entry: ts.SourceFile,
+  { sources, entry, isScript }: ProgramOrder,
   checker: ts.TypeChecker,
   exports: ModuleExports,
 ): ProgramModules | undefined {
+  if (sources.some(holdsImportCall)) return undefined;
+  if (sources.length === 1 && !importsFiles(entry)) return onlyModule(entry);
+  const isInOrder = (source: ts.SourceFile): boolean =>
+    api.isExternalModule(source) && !exports.mayRunBeforeItsImports(source);
+  if (isScript || !sources.every(isInOrder)) return undefined;
+
   const own = new Set(sources);
   const requestsModule = moduleRequests(checker);
   const handedOut = new Set<ts.Declaration>();
@@ -40,18 +59,22 @@ export function programModules(
     const resolution = exports.importBinding(binding);
     return resolution !== undefined && isResolvedBinding(resolution) ? resolution : undefined;
   };
-  /** Code gets all exports of the module; false where one of them is not known. */
+  /** Marks all exports of the module as handed out; false where one of them is not known. */
   const handOut = (module: ts.SourceFile): boolean =>
-    exports.exportedNames(module).every((name) => {
-      const declaration = exports.resolve(module, name);
+    exports.exportedNames(module).every((exported) => {
+      const declaration = exports.resolve(module, exported);
       if (!isResolvedBinding(declaration)) return false;
-      handedOut.add(declaration);
+      const name = api.getNameOfDeclaration(declaration);
+      // The one with the body of a function that has overloads is among those of the symbol.
+      const others = name && checker.getSymbolAtLocation(name)?.declarations;
+      for (const each of [declaration, ...(others ?? [])]) handedOut.add(each);
       return true;
     });
   const isKnown = (binding: ImportBinding): boolean =>
     bindingOf(binding) !== undefined || !namesValue(checker, checker.getSymbolAtLocation(binding.name!));
-  const isKnownRequest = (statement: ts.Statement): boolean => {
-    if (api.isImportEqualsDeclaration(statement)) return !api.isExternalModuleReference(statement.moduleReference);
+  /** Marks what the statement gets from another module without naming it; false where something it gets is not known. */
+  const followRequest = (statement: ts.Statement): boolean => {
+    if (api.isImportEqualsDeclaration(statement)) return false;
     const isImport = api.isImportDeclaration(statement);
     if (!isImport && !(api.isExportDeclaration(statement) && statement.moduleSpecifier)) return true;
     if (!requestsModule(statement)) return true;
@@ -63,18 +86,9 @@ export function programModules(
     if (importClause?.name && !isKnown(importClause)) return false;
     return !names || (api.isNamespaceImport(names) ? handOut(module) : names.elements.every(isKnown));
   };
-  const isKnownModule = (source: ts.SourceFile): boolean =>
-    api.isExternalModule(source) &&
-    !exports.mayRunBeforeItsImports(source) &&
-    !waits(source) &&
-    source.statements.every(isKnownRequest);
-  if (!sources.every(isKnownModule) || !handOut(entry)) return undefined;
-  return { sources, bindingOf, isHandedOut: (declaration) => handedOut.has(declaration) };
+  if (!sources.every(({ statements }) => statements.every(followRequest)) || !handOut(entry)) return undefined;
+  return { sources: own, isEntryLast: true, bindingOf, isHandedOut: (declaration) => handedOut.has(declaration) };
 }
 
-/** Whether a statement at the top of the module waits, while those of another module can run. */
-const waits = (node: ts.Node): boolean =>
-  api.isAwaitExpression(node) ||
-  (api.isForOfStatement(node) && node.awaitModifier !== undefined) ||
-  (api.isVariableDeclarationList(node) && isAwaitUsingDeclarationList(node)) ||
-  (!runsApart(node) && api.forEachChild(node, waits) === true);
+const holdsImportCall = (node: ts.Node): boolean =>
+  isImportCall(node) || api.forEachChild(node, holdsImportCall) === true;

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8839) The names of a file: what is stored in them, and what code can reach them without spelling them. The file
-// counts as the whole program.
+// (#8839) The names of a file: what is stored in them, and what code can reach them without spelling them. The files
+// that are indexed together count as the whole program.
 import type ts from "typescript";
 import { isHoistedVar } from "../../functions/function-hoisting.js";
 import { annexBDeclaringRange, enclosingVarScope } from "../../../shared/annexb-block-functions.js";
@@ -138,12 +138,6 @@ export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolea
   );
 }
 
-/** Whether statements of the file import others. */
-export const importsFiles = ({ statements }: ts.SourceFile): boolean =>
-  statements.some(
-    (each) => api.isImportDeclaration(each) || (api.isExportDeclaration(each) && each.moduleSpecifier !== undefined),
-  );
-
 function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean) {
   const { ambiguous, ...index } = collect(source, checker, isScript);
   /** Code can reach a name, or run a function, that the file does not spell out there. */
@@ -181,15 +175,15 @@ function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: b
   return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, startsUndefined };
 }
 
-/** (#9165) The same for all files of a program, `entry` alone where nothing is known of others. */
+/** (#9165) The same for all files of a program. */
 export function indexSources(
   entry: ts.SourceFile,
   checker: ts.TypeChecker,
   isScript: boolean,
-  modules?: ProgramModules,
+  modules: ProgramModules,
 ) {
-  const sources = modules?.sources ?? [entry];
-  const bySource = new Map(sources.map((source) => [source, indexSource(source, checker, isScript)]));
+  const { sources, isEntryLast } = modules;
+  const bySource = new Map([...sources].map((source) => [source, indexSource(source, checker, isScript)]));
   const all = [...bySource.values()];
   const indexOf = (node: ts.Node) => bySource.get(node.getSourceFile())!;
   const isOfEntry = (declaration: ts.Declaration): boolean => declaration.getSourceFile() === entry;
@@ -206,9 +200,9 @@ export function indexSources(
     startsUndefined: (variable: ts.VariableDeclaration): boolean => indexOf(variable).startsUndefined(variable),
     /** Code gets it that does not import it by its name. */
     isExported: (declaration: ts.Declaration): boolean =>
-      isOfEntry(declaration) ? isExported(declaration) : modules!.isHandedOut(declaration),
-    /** Other code gets it once the file has run; a file that imports others may be in a cycle with them. */
+      isOfEntry(declaration) ? isExported(declaration) : modules.isHandedOut(declaration),
+    /** Other code gets it once the program has run. */
     isOnlyExported: (declaration: ts.Declaration): boolean =>
-      isOfEntry(declaration) && isExported(declaration) && (modules !== undefined || !importsFiles(entry)),
+      isOfEntry(declaration) && isExported(declaration) && isEntryLast,
   };
 }

@@ -12,12 +12,12 @@ import { isPrimitive, join, type Known, NONE, only } from "./known.js";
 import { Names } from "./names.js";
 import { isOnlyInt32 } from "./numbers.js";
 import type { ProgramFlow } from "./program-flow.js";
-import type { ProgramModules } from "./program-modules.js";
+import { onlyModule, type ProgramModules } from "./program-modules.js";
 import { indexSources, isBinding, isFunction, type Solved } from "./source-index.js";
 
 export interface KnownTypes {
   readonly flow: ProgramFlow;
-  readonly sources: readonly ts.SourceFile[];
+  readonly sources: Iterable<ts.SourceFile>;
   /** What an expression, a name or a function has over all contexts; inside `flow.contexts.within`, in that one. */
   expression(node: ts.Expression): Known;
   declared(node: Solved): Known;
@@ -59,7 +59,12 @@ export function knownTypesWhile(
   isUseful: (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean,
   source: ts.SourceFile,
   checker: ts.TypeChecker,
-  { proven, isCompiled = false, isScript = !api.isExternalModule(source), modules }: Assumptions = {},
+  {
+    proven,
+    isCompiled = false,
+    isScript = !api.isExternalModule(source),
+    modules = onlyModule(source),
+  }: Assumptions = {},
 ): KnownTypes | undefined {
   const index = indexSources(source, checker, isScript, modules);
   const refine = (node: ts.Node, value: Known): Known => {
@@ -72,7 +77,7 @@ export function knownTypesWhile(
   };
   const evaluation = new Evaluation(
     source,
-    modules ?? { sources: [source], bindingOf: () => undefined, isHandedOut: () => false },
+    modules,
     checker,
     refine,
     (flow) => new Names(flow, checker, index, refine, isCompiled),
@@ -109,7 +114,7 @@ export function knownTypesWhile(
   }
   return {
     flow,
-    sources: modules?.sources ?? [source],
+    sources: modules.sources,
     expression: (node) => evaluation.valueHere(node),
     declared: (node) => {
       const declared = (): Known | undefined => {

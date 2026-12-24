@@ -66,3 +66,14 @@ Each program a JavaScript module with a typed entry in front of it, best of 9 ru
 - Five programs of one file compile to the same bytes as before.
 - 55 of 56 random class programs, a module for each class, agree with the engine. The other one traps in one file too: a
   text conversion of an ordinary object (see 9150).
+
+## Review
+
+A review with fresh context (about 50 programs of several modules, each against the engine and the commit before) found
+one wrong answer: a class, function or variable at the top of one module was taken for the global of the same name in
+the others. The search by name now serves only files without imports and exports, which it was made for. Fixed as well:
+an overloaded function that a namespace gives away, and `import Q = P` counts as not known. Points on structure: one
+stand-in for "this file alone" (`onlyModule`) instead of four, all reasons to give up in `programModules`, a set instead
+of a list of sources, one `isImportBinding`, no second check for a module that waits (`refuseAwaitedModule` has it).
+Not taken over: `ProgramFlow` and its parts keep the name `source` for the file that stands for "no place", to spare the
+branches that change these files. Old and still open: `import Q = P` traps where `Q` is used.

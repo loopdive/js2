@@ -76,7 +76,7 @@ export class ProgramFlow implements Machine {
 
   constructor(
     private readonly source: ts.SourceFile,
-    sources: readonly ts.SourceFile[],
+    sources: Iterable<ts.SourceFile>,
     /** What the walked code gave an expression. */
     readonly valueAt: (node: ts.Expression) => Known,
     keysAt: BuiltIns["keysAt"],

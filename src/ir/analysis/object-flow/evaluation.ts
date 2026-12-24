@@ -5,6 +5,7 @@ import type ts from "typescript";
 import { identifierValueSymbol, outermostParenthesized, skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { isOperandUse } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
+import { isImportBinding } from "../../modules/module-export-resolution.js";
 import { literalFieldName } from "../../objects/literal-field-name.js";
 import { GLOBAL_OBJECT } from "./built-ins.js";
 import {
@@ -33,7 +34,7 @@ import { keysOfType, textOfConstant } from "./keys.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import type { Names } from "./names.js";
-import { isImportBinding, type ProgramModules } from "./program-modules.js";
+import { type ProgramModules } from "./program-modules.js";
 import type { Activation } from "./functions.js";
 import { ProgramFlow } from "./program-flow.js";
 import { isBinding, isFunction } from "./source-index.js";
@@ -299,7 +300,7 @@ export class Evaluation {
   }
 
   #isHere(declaration: ts.Declaration): boolean {
-    return this.modules.sources.includes(declaration.getSourceFile());
+    return this.modules.sources.has(declaration.getSourceFile());
   }
 
   #binary(node: ts.BinaryExpression): Known {

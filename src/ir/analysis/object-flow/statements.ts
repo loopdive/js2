@@ -44,12 +44,10 @@ export class Statements {
 
   readonly statement = (node: ts.Node): void => {
     if (api.isFunctionDeclaration(node)) {
-      if (node.body)
-        this.evaluation.names.bind(
-          node.name && this.checker.getSymbolAtLocation(node.name),
-          this.evaluation.definitions.function(node),
-        );
-      if (node.body && !node.name) this.evaluation.flow.outside.handOut(this.evaluation.definitions.function(node));
+      if (!node.body) return;
+      const made = this.evaluation.definitions.function(node);
+      if (node.name) this.evaluation.names.bind(this.checker.getSymbolAtLocation(node.name), made);
+      else this.evaluation.flow.outside.handOut(made);
     } else if (api.isClassDeclaration(node)) {
       const made = this.evaluation.definitions.class(node);
       if (!node.name) this.evaluation.flow.outside.handOut(made);

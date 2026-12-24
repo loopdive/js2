@@ -43,7 +43,8 @@ export class Names {
       const { name } = declaration;
       const symbol = name && api.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
       if (!symbol) continue;
-      if (index.isAtTop(declaration)) this.#atTop.set(symbol.name, symbol);
+      if (index.isAtTop(declaration) && !api.isExternalModule(declaration.getSourceFile()))
+        this.#atTop.set(symbol.name, symbol);
       if (index.isGlobalProperty(declaration)) this.#properties.set(symbol.name, symbol);
       const hidden = index.hiddenName(declaration);
       if (hidden) {
@@ -63,7 +64,7 @@ export class Names {
     }
   }
 
-  /** The declaration of a script, where the checker takes a class or a function for the one of the browser. */
+  /** The declaration of a file without imports and exports, where the checker takes a class or a function for the one of the browser. */
   atTop(name: string): ts.Symbol | undefined {
     return this.#atTop.get(name);
   }

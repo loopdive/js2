@@ -22,8 +22,8 @@ export class Clock {
   /** (#9165) The moment at which each file starts. */
   readonly #starts = new Map<ts.SourceFile, number>();
 
-  /** `sources` run in this order. */
-  constructor(sources: readonly ts.SourceFile[]) {
+  /** `sources` run in this order, and count as one file. */
+  constructor(sources: Iterable<ts.SourceFile>) {
     let start = 0;
     for (const source of sources) {
       this.#starts.set(source, start);

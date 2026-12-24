@@ -60,6 +60,25 @@ const rows: readonly Row[] = [
     ["A", "A"],
   ],
   [
+    "a class, a function and a variable named like a global that other modules use",
+    {
+      "own.mjs": `class Set { constructor(v) { this.size = v; } } function parseInt(x) { return "own" + x; } const Infinity = "s";
+        export function own() { return [new Set("mine").size, parseInt("3"), Infinity].join(); }`,
+      "main.mjs": `import { own } from "./own.mjs"; class B { constructor(v) { this.v = v; } }
+        export function test() { return [new Set([1, 2]).size, new B(parseInt("12")).v + 1, new B(Infinity).v - 1, own()].join(); }`,
+    },
+    ["B", "Set"],
+  ],
+  [
+    "an exported class named like a global, beside the global",
+    {
+      "own.mjs": `export class Map { constructor() { this.size = "mine"; this.n = 1; } get(k) { return this.n; } }`,
+      "main.mjs": `import { Map as M } from "./own.mjs";
+        export function test() { var g = new Map([["k", "v"]]), m = new M(); return [g.get("k"), g.size, m.size, m.get(1)].join(); }`,
+    },
+    ["Map"],
+  ],
+  [
     "a variable that its module changes, and constants",
     {
       "state.mjs": `export let last = null; export const SIZE = 4; export var late = SIZE * 2;

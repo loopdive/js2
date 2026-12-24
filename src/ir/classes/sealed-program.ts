@@ -15,14 +15,12 @@ import { ts as api } from "../../ts-api.js";
 import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
 import { programModules } from "../analysis/object-flow/program-modules.js";
 import { whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
-import { importsFiles } from "../analysis/object-flow/source-index.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
-import { isImportCall } from "../modules/dynamic-imports.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
@@ -89,12 +87,10 @@ export function sealedProgramFacts(
   exports: ModuleExports,
 ): SealedFacts | undefined {
   const entry = entrySource ?? sources[0];
-  if (!entry || sources.some((source) => contains(source, isImportCall))) return undefined;
-  if (!sources.some((source) => mayHaveSealed(source, checker))) return undefined;
+  if (!entry || !sources.some((source) => mayHaveSealed(source, checker))) return undefined;
   const isScript = entrySourceGoal === "script";
-  const isAlone = sources.length === 1 && !importsFiles(entry);
-  const modules = isAlone || isScript ? undefined : programModules(sources, entry, checker, exports);
-  if (!isAlone && !modules) return undefined;
+  const modules = programModules({ sources, entry, isScript }, checker, exports);
+  if (!modules) return undefined;
   const assumptions = { isCompiled: true, isScript, modules };
   const known = knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
   const facts = known && sealedFacts(known);

@@ -60,7 +60,7 @@ export interface GeneralUses {
 export function generalUses(known: KnownTypes): GeneralUses {
   const uses = new Uses(known);
   uses.ofObjects();
-  known.sources.forEach(uses.visit);
+  for (const source of known.sources) uses.visit(source);
   const { addends } = known.flow.conversions;
   return {
     has: (object) => uses.areAll || uses.found.has(object),
