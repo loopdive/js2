@@ -26,7 +26,8 @@ import {
   type ViewElement,
 } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
-import { isBrandedObject } from "./ordinary-object-descriptor-common.js";
+import { OBJECT_FIELD } from "./object-layouts.js";
+import { isBrandedObject, testBrand } from "./ordinary-object-descriptor-common.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 
 /** A realm buffer-family function body: its locals after the parameters, and its instructions. */
