@@ -2,6 +2,32 @@
 
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArrayTypeDef } from "../../../wasm/model/module-records.js";
+/** The locals of a scanned decimal, `sign · mant · 10^(expSign·exp + intDrop − fracCount)`, with its text's span. */
+export interface ScannedDecimalLocals {
+  readonly data: number;
+  /** Where the digits start, after the sign; `end` is after the last character the scan took. */
+  readonly start: number;
+  readonly end: number;
+  readonly sign: number;
+  readonly mant: number;
+  readonly fracCount: number;
+  readonly intDrop: number;
+  readonly exp: number;
+  readonly expSign: number;
+  /** Scratch: i32, f64, and the f64 that receives the number. */
+  readonly texp: number;
+  readonly pow: number;
+  readonly result: number;
+}
+/** Leaves the number of a scanned decimal in its `result` local. */
+export type DecimalScale = (locals: ScannedDecimalLocals) => NeutralInstr[];
+
+/** The legacy backend's scale: one rounding of the mantissa and one with a rounded power, so not always correct. */
+export const scaleByPowerTable =
+  (resources: DecimalPowerResources): DecimalScale =>
+  (l) =>
+    buildApplyDecimalExp(resources, l.sign, l.mant, l.fracCount, l.intDrop, l.exp, l.expSign, l.texp, l.pow, l.result);
+
 export interface DecimalPowerResources {
   readonly arrayTypeIndex: number;
   readonly globalIndex: number;

@@ -327,6 +327,8 @@ export function emitInfinityCheck(
   ];
 }
 
+/** An exponent of ten above it makes every number a program can spell zero or Infinity. */
+const EXPONENT_LIMIT = 100_000_000;
 /** Scan optional exponent `[eE][+-]?digits`, accumulating into L_EXP / L_EXPSIGN. */
 export function emitExponent(
   L_I: number,
@@ -429,14 +431,24 @@ export function emitExponent(
                     { op: "i32.gt_s" },
                     { op: "i32.or" },
                     { op: "br_if", depth: 1 },
+                    // Past the limit a further digit changes no double, and the i32 would wrap around.
                     { op: "local.get", index: L_EXP },
-                    { op: "i32.const", value: 10 },
-                    { op: "i32.mul" },
-                    { op: "local.get", index: L_C },
-                    { op: "i32.const", value: C_ZERO },
-                    { op: "i32.sub" },
-                    { op: "i32.add" },
-                    { op: "local.set", index: L_EXP },
+                    { op: "i32.const", value: EXPONENT_LIMIT },
+                    { op: "i32.lt_s" },
+                    {
+                      op: "if",
+                      blockType: { kind: "empty" },
+                      then: [
+                        { op: "local.get", index: L_EXP },
+                        { op: "i32.const", value: 10 },
+                        { op: "i32.mul" },
+                        { op: "local.get", index: L_C },
+                        { op: "i32.const", value: C_ZERO },
+                        { op: "i32.sub" },
+                        { op: "i32.add" },
+                        { op: "local.set", index: L_EXP },
+                      ],
+                    },
                     { op: "local.get", index: L_I },
                     { op: "i32.const", value: 1 },
                     { op: "i32.add" },
