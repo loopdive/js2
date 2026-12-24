@@ -27,6 +27,7 @@ import {
 } from "../core/nodes.js";
 import { successorsOf } from "../core/node-questions.js";
 import { effectsOf } from "./effects.js";
+import { slotTestsOf, type SlotTest } from "./slot-tests.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
 
@@ -35,11 +36,22 @@ export type SlotDef =
   | { readonly kind: "unknown" }
   | { readonly kind: "write"; readonly write: IrInstrSlotWrite }
   /** `loop` is set for a loop-header merge and absent for a join after a branch. */
-  | { readonly kind: "merge"; readonly loop?: IrLoop; readonly inputs: readonly SlotDef[] };
+  | { readonly kind: "merge"; readonly loop?: IrLoop; readonly inputs: readonly SlotDef[] }
+  /** The same value as `def`, on a way that is only taken where `test` holds. */
+  | { readonly kind: "guarded"; readonly def: SlotDef; readonly test: SlotTest };
 
 export interface SlotSsa {
   /** Reaching definition of a `slot.read`, keyed by the read's result value. */
   readonly reaching: ReadonlyMap<IrValueId, SlotDef>;
+}
+
+export type SlotMerge = Extract<SlotDef, { kind: "merge" }>;
+
+/** The definition that `def` has the value of. */
+export function unguarded(def: SlotDef): Exclude<SlotDef, { kind: "guarded" }> {
+  let seen = def;
+  while (seen.kind === "guarded") seen = seen.def;
+  return seen;
 }
 
 const ENTRY: SlotDef = { kind: "entry" };
@@ -57,8 +69,9 @@ interface Exits {
  * The SSA view of `fn`, or `undefined` when the function keeps slot state the
  * walk cannot see: a block that branches back, a suspension plan, or an
  * instruction that touches slots it does not name (`raw.wasm`, generator ops).
+ * With the values that `guards` defines, it says what a read's branches tested.
  */
-export function slotSsaOf(fn: IrFunction): SlotSsa | undefined {
+export function slotSsaOf(fn: IrFunction, guards?: ReadonlyMap<IrValueId, IrInstr>): SlotSsa | undefined {
   if (fn.asyncPlan) return undefined;
   const effects = new Map<IrInstr, ReturnType<typeof effectsOf>>();
   if (fn.blocks.some(({ instrs }) => instrs.some((instr) => effectsOf(instr, effects).allSlots))) return undefined;
@@ -74,6 +87,19 @@ export function slotSsaOf(fn: IrFunction): SlotSsa | undefined {
   };
   const exitsTo = (label: IrLabelId | undefined, mode: keyof Exits): State[] =>
     label === undefined ? [] : (exits.get(label)?.[mode] ?? []);
+
+  /** A copy of `state` for the way that is taken where `condition` holds, or where it does not. */
+  const guard = (state: State, condition: IrValueId, holds: boolean): State => {
+    const guarded = fork(state);
+    if (!guarded || !guards) return guarded;
+    for (const test of slotTestsOf(condition, holds, guards)) {
+      const def = guarded[test.slot]!;
+      // The slot may have been written since the comparison read it.
+      const isTested = test.reads.every((read) => unguarded(reaching.get(read)!) === unguarded(def));
+      if (isTested) guarded[test.slot] = { kind: "guarded", def, test };
+    }
+    return guarded;
+  };
 
   /** Walks `buffer` from `state`, which it owns, and returns the state after it. */
   const walk = (buffer: readonly IrInstr[], state: State): State => {
@@ -95,7 +121,10 @@ export function slotSsaOf(fn: IrFunction): SlotSsa | undefined {
           break;
         case "if":
         case "if.stmt":
-          state = join([walk(instr.then, fork(state)), walk(instr.else, fork(state))]);
+          state = join([
+            walk(instr.then, guard(state, instr.cond, true)),
+            walk(instr.else, guard(state, instr.cond, false)),
+          ]);
           break;
         case "labeled.block":
           state = join([walk(instr.body, state), ...exitsTo(instr.label, "break")]);
@@ -124,14 +153,18 @@ export function slotSsaOf(fn: IrFunction): SlotSsa | undefined {
     let back: State;
     if (loop.kind === "while.loop" && loop.postCond) {
       const afterBody = join([walk(loop.body, header), ...exitsTo(loop.loopLabel, "continue")]);
-      afterCond = back = walk(loop.cond, afterBody);
+      afterCond = walk(loop.cond, afterBody);
+      back = guard(afterCond, loop.condValue, true);
     } else {
       afterCond = walk(loop.cond, header);
-      const afterBody = join([walk(loop.body, fork(afterCond)), ...exitsTo(loop.loopLabel, "continue")]);
+      const afterBody = join([
+        walk(loop.body, guard(afterCond, loop.condValue, true)),
+        ...exitsTo(loop.loopLabel, "continue"),
+      ]);
       back = loop.kind === "for.loop" ? walk(loop.update, afterBody) : afterBody;
     }
     if (back) for (const [slot, inputs] of merges) inputs.push(back[slot]!);
-    const after = join([afterCond, ...exitsTo(loop.loopLabel, "break")]);
+    const after = join([guard(afterCond, loop.condValue, false), ...exitsTo(loop.loopLabel, "break")]);
     return before ? after : null;
   };
 
@@ -171,6 +204,8 @@ function join(states: readonly State[]): State {
   if (live.length === 0) return null;
   return live[0]!.map((def, slot) => {
     const inputs = live.map((state) => state[slot]!);
-    return inputs.every((input) => input === def) ? def : { kind: "merge", inputs };
+    if (inputs.every((input) => input === def)) return def;
+    const value = unguarded(def);
+    return inputs.every((input) => unguarded(input) === value) ? value : { kind: "merge", inputs };
   });
 }
