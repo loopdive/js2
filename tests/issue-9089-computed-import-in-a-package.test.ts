@@ -51,6 +51,15 @@ describe("#9089 a computed import() in a package", () => {
     });
   });
 
+  it("loads what a computed `import()` elsewhere may load", async () => {
+    await modulesPrintAsNode({
+      ...FILES,
+      "node_modules/q/index.mjs": `export const q = 7; export const own = (name) => import(name);`,
+      "entry.mjs": `import { load } from "./node_modules/@s/p/index.mjs"; import { own } from "./node_modules/q/index.mjs";
+        own("./index.mjs").then(() => load("../../q/index.mjs")).then((ns) => console.log(ns.q));`,
+    });
+  });
+
   it("compiles beside a typed entry", async () => {
     expect(await runTyped("")).toBe(8);
   });
