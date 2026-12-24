@@ -163,7 +163,7 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * `export default <expression>` that an importer reads or (#8722) that awaits. (#8162) So does a module whose
  * namespace is read as an object, which reads every binding it exports. (#8300) A Script's name reads its live
  * declaration (the last of the name). A call that reads its binding (`callReadsBinding`) reads the home: it has no
- * direct call.
+ * direct call. (#8894) So is the namespace of each module of `namespaces`, which an `import()` answers.
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
@@ -172,6 +172,7 @@ export function declarationsReadAsValues(
   moduleExports: ModuleExports,
   canHaveHome: (declaration: ts.FunctionDeclaration) => boolean,
   exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean,
+  namespaces: ReadonlySet<ts.SourceFile> = new Set(),
 ): readonly ValueDeclaration[] {
   const multiple = startupSources.length > 1;
   const modules = startupSources.every(ts.isExternalModule);
@@ -186,7 +187,7 @@ export function declarationsReadAsValues(
     materializesStableArguments(declaration, true) &&
     supportsModuleHome(declaration) &&
     !hasSecondDeclaration(checker, declaration);
-  const read = new Set<ts.Declaration>();
+  const read = new Set<ts.Declaration>(startupSources.filter((source) => namespaces.has(source)));
   const called = new Set<ts.Declaration>();
   const calledByName = new Set<ts.Declaration>();
   const calledWithSpread = new Set<ts.Declaration>();
@@ -289,10 +290,10 @@ const isCallee = (callee: ts.Expression): boolean =>
  * The startup bindings of the homes, numbered after the script's declarations (`firstOrdinal`). A function
  * declaration's is `var`-like: mutable and set at instantiation (the module-init stores the value before any other
  * code). (#7840) A class's is declared as its home is built: initialized where its statement runs (§15.7.15
- * InitializeBoundName), with a TDZ slot where a read may precede that (#8825, `readBeforeDefinition`), and not mutable
+ * InitializeBoundName), with a TDZ slot where a read may precede that (#8825, `class-binding-reads.ts`), and not mutable
  * since select admits no write (`prepared-class-refusals.ts`, #7842). (#8093) A `*default*` binding is initialized at
  * its statement too, and no identifier writes it; (#8569) it has a TDZ slot, since a module that imports itself may
- * read it before.
+ * read it before. (#8894) So has the namespace of a module that an `import()` runs: the slot tells whether it has run.
  */
 export function declarationValueBindings(
   sourceFile: ts.SourceFile,
@@ -300,13 +301,13 @@ export function declarationValueBindings(
   declarations: readonly ValueDeclaration[],
   firstOrdinal: number,
   functionKind: "var" | "block-function" = "var",
-  readBeforeDefinition: (declaration: ts.ClassDeclaration) => boolean = () => false,
+  needsTdzSlot: (declaration: ts.ClassDeclaration | ts.SourceFile) => boolean = () => false,
 ): IrModuleInitBindingIntent[] {
   return declarations.map((declaration, index) => {
     const ordinal = firstOrdinal + index;
     const lexical = !ts.isFunctionDeclaration(declaration);
     const hasTdzSlot =
-      ts.isExportAssignment(declaration) || (ts.isClassDeclaration(declaration) && readBeforeDefinition(declaration));
+      ts.isExportAssignment(declaration) || (!ts.isFunctionDeclaration(declaration) && needsTdzSlot(declaration));
     return Object.freeze({
       declarationOrdinal: ordinal,
       names: Object.freeze([valueBindingName(declaration)]),

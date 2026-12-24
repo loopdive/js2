@@ -29,6 +29,7 @@
  */
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
+import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modules/dynamic-imports.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { countedArguments } from "../functions/counted-arguments.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
@@ -602,6 +603,9 @@ const makesLiteralCodeFunctions = (code: LiteralDynamicCodeSites): boolean =>
   functionSources(code).length > 0 ||
   [...(code.publishingEvalSources?.keys() ?? [])].some((file) => file.statements.some(ts.isFunctionDeclaration));
 
+const takesDynamicValues = (checker: ts.TypeChecker, policy: LanePolicy, fn: ts.FunctionDeclaration): boolean =>
+  fn.parameters.every((parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic");
+
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
@@ -615,7 +619,7 @@ const makesLiteralCodeFunctions = (code: LiteralDynamicCodeSites): boolean =>
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
  * (#7777, #8455) `sharedFunctionFallback` owns the shared functions that a program without an entry initializer needs.
  * (#8093) `moduleExports`: the program's export resolution, which
- * names the binding a namespace import's member reads.
+ * names the binding a namespace import's member reads. (#8894) `imports`: what the program's `import()` calls load.
  */
 export function programDynamicContracts(
   input: DynamicSourceInput,
@@ -624,6 +628,7 @@ export function programDynamicContracts(
   startupSources: readonly ts.SourceFile[],
   {
     literalCode = NO_LITERAL_DYNAMIC_CODE,
+    imports = NO_DYNAMIC_IMPORTS,
     numberFormatOwner,
     sharedFunctionFallback,
     identity,
@@ -631,6 +636,7 @@ export function programDynamicContracts(
     moduleExports,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
+    readonly imports?: DynamicImports;
     readonly numberFormatOwner: IrSourceId;
     readonly sharedFunctionFallback?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
@@ -649,19 +655,19 @@ export function programDynamicContracts(
   // (#8373) What only the program's own code answers is asked without the realm libraries.
   const own = ownSources(sourceFiles);
   const ownStartup = ownSources(startupSources);
+  // (#8894) A module an `import()` runs has bindings of its own and reaches the Script's names through its global object.
+  const beside = own.filter((source) => !imports.deferred.has(source));
   const declarationValues = functionObjects
-    ? programParts(startupSources).flatMap((part) =>
+    ? [...importingParts(ownStartup, imports), ...programParts(startupSources).slice(1)].flatMap((part) =>
         declarationsReadAsValues(
           checker,
           part,
-          part === ownStartup ? own : part,
+          part === ownStartup ? beside : part,
           moduleExports,
           (fn) =>
-            identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
-            fn.parameters.every(
-              (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
-            ),
+            identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) && takesDynamicValues(checker, policy, fn),
           exportedAsValue,
+          imports.importable,
         ),
       )
     : [];
@@ -674,15 +680,11 @@ export function programDynamicContracts(
   const literalFunctions = new Set(functionSources(literalCode));
   const entry = ownStartup[0];
   const isScript = entry !== undefined && sourceGoal(entry) === "script";
-  const scriptReceiverWrites =
-    isScript &&
-    !globalEvalSources.size &&
-    !literalCode.isolatedEvalOwners?.size &&
-    own.every((source) => source === entry || literalFunctions.has(source));
-  const onlyEntryAndGlobalEval =
-    !literalCode.isolatedEvalOwners?.size && own.every((source) => source === entry || globalEvalSources.has(source));
+  const onlyEntryAnd = (sources: ReadonlySet<ts.SourceFile>): boolean =>
+    !literalCode.isolatedEvalOwners?.size && beside.every((source) => source === entry || sources.has(source));
+  const scriptReceiverWrites = isScript && !globalEvalSources.size && onlyEntryAnd(literalFunctions);
   const ownsGlobalObject =
-    nativeDynamicLane(policy) && ownStartup.length === 1 && (onlyEntryAndGlobalEval || scriptReceiverWrites);
+    nativeDynamicLane(policy) && ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites);
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
@@ -770,7 +772,9 @@ export function programDynamicContracts(
   // alone. Other such programs still convert in place.
   const sharedFunctionOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (builtinCaller || REENTRANT_CONVERSION_FAMILIES.some((family) => objects.realmFamilies.has(family))
+    (builtinCaller ||
+    imports.sitesOf.size > 0 ||
+    REENTRANT_CONVERSION_FAMILIES.some((family) => objects.realmFamilies.has(family))
       ? sharedFunctionFallback
       : undefined);
   const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(
