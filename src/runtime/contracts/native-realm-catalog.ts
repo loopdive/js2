@@ -275,7 +275,7 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  * (#7692) The access `js.object.unheld(object, key, selector)` asks for: whether a member the realm left out answers
  * it in the realm's stead, before any property `object`'s chain holds. A read meets one anywhere on the chain; a
  * write one of `object`'s own, or past it one that stops OrdinarySet creating `object`'s own property (§10.1.9.2); a
- * delete only one of `object`'s own (§10.1.10.1); (#8523) `own`, an own-property query, the same but V8's error keys.
+ * delete and (#8523) `own`, an own-property query, only one of `object`'s own (§10.1.10.1).
  */
 export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2, own: 3 } as const;
 /**
@@ -283,8 +283,8 @@ export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2, own: 3 } as const;
  * catalog data (keys, catalog ids) or as the instructions pushing each.
  */
 export interface UnheldKeys<Key = string, HeldObject = string> {
-  /** V8's own error keys where the realm holds the Error family: the engine's, on any receiver. */
-  readonly anyReceiver: readonly Key[];
+  /** The own keys V8 gives an error (an object with [[ErrorData]]) and the realm does not. */
+  readonly ofErrors: readonly Key[];
   /** By held object, the keys of its row the kernel does not seed: the `blocking` that stop an inherited write first. */
   readonly objects: readonly {
     readonly object: HeldObject;

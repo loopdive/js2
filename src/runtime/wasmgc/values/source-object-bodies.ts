@@ -5,9 +5,10 @@
  */
 import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { UNHELD_ACCESS, type UnheldKeys } from "../../contracts/native-realm-catalog.js";
+import { REALM_BRAND, UNHELD_ACCESS, type UnheldKeys } from "../../contracts/native-realm-catalog.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  carriesBrand,
   ifArrayBrand,
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
@@ -520,12 +521,12 @@ export function buildSourceObjectHasDefinition(d: {
 
 /**
  * (#7692) `js.object.unheld(object, key, selector) -> i32`: whether a member the realm left out (`unheld`) would answer
- * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: one of V8's
- * error keys on any object (but for `own`), else one of a held object's keys on the chain walked with the kernel's
- * [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a property behind
- * a left-out member never stands in for it). Every key of the object counts at `object` itself and, for a read, past
- * it; past it a write counts only those that stop it creating `object`'s own property (each object's first `blocking`),
- * and a delete and `own` none. A link the kernel cannot follow aborts.
+ * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: one of an
+ * error's or of a held object's keys on the chain walked with the kernel's [[GetPrototypeOf]] step, met before an object
+ * that owns `key` (which answers the access exactly, so a property behind a left-out member never stands in for it).
+ * Every key of a held object counts at `object` itself and, for a read, past it; past it a write counts only those that
+ * stop it creating `object`'s own property (each object's first `blocking`), an error's among them, and a delete and
+ * `own` none. A link the kernel cannot follow aborts.
  */
 export function buildSourceObjectUnheldDefinition(
   d: BuiltinFunctionPrototypeOperands & { readonly findOwn: FuncHandle },
@@ -537,11 +538,12 @@ export function buildSourceObjectUnheldDefinition(
     testEachKey(d.sameValue, 1, keys, [{ op: "if", blockType: { kind: "empty" }, then: answer(1) }]);
   const testsWhere = (cond: readonly NeutralInstr[], keys: readonly (readonly NeutralInstr[])[]): NeutralInstr[] =>
     keys.length === 0 ? [] : [...cond, { op: "if", blockType: { kind: "empty" }, then: tests(keys) }];
-  const compareAccess = (op: "i32.eq" | "i32.ne" | "i32.ge_u", access: number): NeutralInstr[] => [
+  const compareAccess = (op: "i32.eq" | "i32.ge_u", access: number): NeutralInstr[] => [
     { op: "local.get", index: selector },
     { op: "i32.const", value: access },
     { op },
   ];
+  const isError = carriesBrand(d.objectTypeIdx, [{ op: "local.get", index: cursor }], REALM_BRAND.error);
   const abort: NeutralInstr[] = [{ op: "unreachable" }];
   return {
     locals: [
@@ -550,7 +552,6 @@ export function buildSourceObjectUnheldDefinition(
       { name: "allKeys", type: { kind: "i32" } },
     ],
     body: [
-      ...testsWhere(compareAccess("i32.ne", UNHELD_ACCESS.own), unheld.anyReceiver),
       { op: "local.get", index: 0 },
       { op: "local.set", index: cursor },
       { op: "i32.const", value: 1 },
@@ -565,6 +566,7 @@ export function buildSourceObjectUnheldDefinition(
           { op: "object.is_null" },
           { op: "i32.eqz" },
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
+          ...testsWhere(isError, unheld.ofErrors),
           ...unheld.objects.flatMap(({ object, keys, blocking }) =>
             ifSameValue(d.sameValue, cursor, object, [
               ...tests(keys.slice(0, blocking)),

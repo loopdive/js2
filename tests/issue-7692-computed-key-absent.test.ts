@@ -5,7 +5,7 @@
 // object would answer it in the realm's stead (`js.object.unheld`): then the access is the run-time abort, never a
 // wrong answer. A read counts such a member anywhere on the chain; a write one of the receiver's own or one that would
 // stop it creating the receiver's own property (`__proto__`); a delete only one of the receiver's own. V8's own error
-// keys (`stack`, ...) count on any receiver where the program may hold an error.
+// keys count where V8 has them (#8876): `stack` on an error, `stackTraceLimit`, ... on the Error constructor.
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
 // throw (tests/helpers/prepared-node-agreement.ts). Sub-checks are batched per program: each compile costs seconds.
@@ -241,6 +241,10 @@ function seededKeys(description: NativeRealmDescription): ReadonlyMap<string, Re
   return seeded;
 }
 
+/** The keys V8 gives the Error constructor, which its catalog row lacks. */
+const engineKeys = (id: string): readonly string[] =>
+  id === "%Error%" ? ["captureStackTrace", "stackTraceLimit", "prepareStackTrace"] : [];
+
 describe("#7692 — the unheld keys are exactly the catalog keys the kernel does not seed", () => {
   it.each([
     ["the bootstrap alone", realm([], false)],
@@ -291,20 +295,18 @@ describe("#7692 — the unheld keys are exactly the catalog keys the kernel does
         out.filter((key) => own.has(key)),
         row.id,
       ).toEqual([]);
-      expect(new Set([...own, ...out]), row.id).toEqual(
-        new Set(catalogRow(row.id).properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []))),
-      );
+      const ofRow = catalogRow(row.id).properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
+      expect(new Set([...own, ...out]), row.id).toEqual(new Set([...ofRow, ...engineKeys(row.id)]));
     }
     // The keys that stop an inherited write come first: an accessor's or a read-only data property's.
     for (const { object, keys, blocking } of unheld.objects) {
       const blocks = keys.map((name) => {
-        const property = catalogRow(object).properties.find(({ key }) => key.value === name)!;
-        return property.kind === "accessor" || !property.writable;
+        const property = catalogRow(object).properties.find(({ key }) => key.value === name);
+        if (property === undefined) expect(engineKeys(object)).toContain(name);
+        return property !== undefined && (property.kind === "accessor" || !property.writable);
       });
       expect(blocks, object).toEqual(keys.map((_key, index) => index < blocking));
     }
-    expect(unheld.anyReceiver).toEqual(
-      values.has("%Error%") ? ["stack", "captureStackTrace", "stackTraceLimit", "prepareStackTrace"] : [],
-    );
+    expect(unheld.ofErrors).toEqual(values.has("%Error%") ? ["stack"] : []);
   });
 });

@@ -79,6 +79,18 @@ export function testBrand(flags: readonly NeutralInstr[], brand: RealmBrand): Ne
     ? [...brandNumber(flags), { op: "i32.const", value: brand }, { op: "i32.eq" }]
     : [...flags, { op: "i32.const", value: brand }, { op: "i32.and" }];
 }
+/** Whether (an i32, not 0) the externref `value` pushes is an object of type `typeIdx`, or a subtype, with the brand. */
+export const carriesBrand = (typeIdx: number, value: readonly NeutralInstr[], brand: RealmBrand): NeutralInstr[] => [
+  ...value,
+  { op: "value.to_object" },
+  { op: "object.is", type: typeIdx },
+  {
+    op: "if",
+    blockType: { kind: "val", type: { kind: "i32" } },
+    then: testBrand(objectFlags(typeIdx, value), brand),
+    else: [{ op: "i32.const", value: 0 }],
+  },
+];
 /** (#8634) The number of a numbered brand, still in its place, of the flags word or brand `word` pushes; 0 for none. */
 export const brandNumber = (word: readonly NeutralInstr[]): NeutralInstr[] => [
   ...word,
