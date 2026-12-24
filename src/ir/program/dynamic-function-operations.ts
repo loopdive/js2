@@ -57,6 +57,8 @@ import {
 
 import { getNamedOf } from "./dynamic-object-operations.js";
 import { getMethod } from "./dynamic-symbol.js";
+import type { ProxyArms } from "./dynamic-member-access.js";
+import { linkedObject, linksByProxy, proxyInherits } from "./prototype-chain-links.js";
 
 /** A `new` of a dynamic callee; (#7978, #8142) a constructor reached through a value is tested before it. */
 export type Construct = Extract<IrInstr, { kind: "dyn.construct" }>;
@@ -73,6 +75,7 @@ type Builders = ChainBuilders &
     readonly program: LegalizationProgram;
     readonly objects: readonly CarrierKind[];
     readonly nonConstructors: readonly string[];
+    readonly proxies: ProxyArms | undefined;
   };
 /** (#7979) The builders, for the realm's other algorithms that run `new`'s steps (`ObjectStaticBuilders`). */
 export type FunctionOperationBuilders = Builders;
@@ -258,21 +261,27 @@ export function ordinaryConstruct(
 ): Arm {
   return (r) => {
     const [prototype, object, answer] = [b.fresh(), b.fresh(), b.fresh()];
+    const linked: Arm = (s) => {
+      const own = b.fresh();
+      return [realmCall("js.object.create-null", [], own), ...linkedObject(b, own, prototype)(s)];
+    };
     const link = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
       isOrdinaryObject(kind)
         ? [realmCall("js.object.create-with-prototype", [prototype], s)]
-        : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
+        : linksByProxy(kind, b.proxies)
+          ? linked(s)
+          : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
     const isObject = b.holds(instr, answer, b.objects);
     return [
       ...readPrototype(prototype),
       // A primitive prototype always allocates with the realm default. Split
       // once, then retain the per-kind object decisions and proxy refusal.
-      ...b.splitKinds(
+      ...b.answeringProxies.splitKinds(
         instr,
         prototype,
         (kind) => !IS_OBJECT[kind],
         (s) => [realmCall("js.object.create-default", [], s)],
-        (objects) => (s) => b.kindChain(instr, prototype, s, link, objects, CARRIER),
+        (objects) => (s) => b.answeringProxies.kindChain(instr, prototype, s, link, objects, CARRIER),
         object,
         CARRIER,
         b.admitted,
@@ -563,17 +572,13 @@ function hasInstanceSteps(
     const read = getNamedOf(b, target, "prototype", prototype);
     const objectValue = b.holds(instr, value, b.objects);
     const prototypeObject = b.holds(instr, prototype, b.objects);
-    const walk = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
-      isOrdinaryObject(kind)
-        ? [realmCall("js.object.inherits", [value, prototype], s)]
-        : functionChainAnswer(b, instr, b.program, value, prototype, notInstance, s, BOOLEAN);
     const ordinary = (s: IrValueId): IrInstr[] => [
       ...read.instrs,
       read.get,
       ...prototypeObject.instrs,
       b.branch(
         prototypeObject.cond,
-        (t) => b.kindChain(instr, value, t, walk, valueObjects, BOOLEAN),
+        inheritsFrom(b, instr, value, prototype, valueObjects),
         throwing(b, "Function has non-object prototype in instanceof check", unread),
         s,
         BOOLEAN,
@@ -596,6 +601,36 @@ function hasInstanceSteps(
       b.branch(callable.cond, builtinMethodChain(b, bound, instance, BOOLEAN), notCallable, r, BOOLEAN),
     ];
   };
+}
+
+/**
+ * Whether `prototype` is on the [[Prototype]] chain of `value`, an object or null of the kinds `held`: none where it is
+ * known to be a primitive (`1 instanceof F`).
+ */
+export function inheritsFrom(
+  b: Builders,
+  instr: IrInstr,
+  value: IrValueId,
+  prototype: IrValueId,
+  held: readonly CarrierKind[],
+): Arm {
+  if (held.length === 0) return notInstance;
+  return (r) =>
+    b.answeringProxies.kindChain(
+      instr,
+      value,
+      r,
+      (kind, s) => {
+        if (isOrdinaryObject(kind)) return [realmCall("js.object.inherits", [value, prototype], s)];
+        if (kind === "function")
+          return functionChainAnswer(b, instr, b.program, value, prototype, notInstance, s, BOOLEAN);
+        if (kind === "null") return notInstance(s);
+        const rest = (object: IrValueId) => inheritsFrom(b, instr, object, prototype, b.kinds.kindsOf(object));
+        return proxyInherits(b, instr, b.proxies!, value, prototype, rest)(s);
+      },
+      held,
+      BOOLEAN,
+    );
 }
 
 /** (#7486) The reason of the walk's run-time abort. */
@@ -625,7 +660,7 @@ function heritageWalkTest(b: ChainBuilders, instr: IrInstr, prototype: IrValueId
  * arm's own (unread) answer (`dynamic-error-constructors.ts`), as (#8167) where `prototype` is a function in a program
  * that defines derived classes ({@link heritageWalkTest}).
  */
-export function functionChainAnswer(
+function functionChainAnswer(
   b: ChainBuilders,
   instr: IrInstr,
   program: LegalizationProgram,

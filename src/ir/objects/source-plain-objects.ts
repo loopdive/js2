@@ -19,6 +19,7 @@ import {
   PRIMITIVE_OBJECT_CONSTRUCTORS,
   type PrimitiveObjectConstructor,
 } from "../../runtime/contracts/primitive-object-constructors.js";
+import { givesFunctionAsPrototype } from "./function-prototypes.js";
 import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
@@ -834,6 +835,7 @@ export function programObjects(
     deletes ||= ts.isDeleteExpression(node);
     if (deletesRootConversion(node)) realmFamilies.add("object");
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
+    if (givesFunctionAsPrototype(node, objectStatic === "create")) realmFamilies.add("proxy");
     setsPrototypeOf ||= (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "setPrototypeOf";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     if (makesFunction(node)) madeFunctions.push(node);

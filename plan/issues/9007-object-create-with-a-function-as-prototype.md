@@ -1,10 +1,11 @@
 ---
 id: 9007
 title: "IR path: Object.create with a function as the prototype stops the program"
-status: ready
+status: done
 sprint: current
 created: 2026-12-24
 updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: m
 feasibility: medium
@@ -59,3 +60,21 @@ function it writes the abort, because a function is not an ordinary object and t
 1. The program and `Object.create(f)` answer as Node does on WasmGC and linear memory.
 2. A bundle with `__toESM` around a module that exports a function runs.
 3. Quality: one linked creation for proxies and functions, no arm per reader.
+
+## Result (2026-12-24)
+
+- An object whose prototype is a function is the linked object that #8596 made for a proxy
+  (`src/ir/program/prototype-chain-links.ts`): `js.object.create-linked` already takes any value as the link. No second
+  creation, and every reader follows the link by the proxy's internal methods.
+- `new F` with a function or a proxy as `F.prototype` makes one, too. Before, both stopped the program.
+- `instanceof`, `isPrototypeOf` and `Function.prototype[Symbol.hasInstance]` share one walk (`inheritsFrom`), which asks a
+  proxy's [[GetPrototypeOf]]. `isPrototypeOf` had its own copy, now gone.
+- `hasOwnProperty`, `propertyIsEnumerable` and `Object.hasOwn` ask a proxy's [[GetOwnProperty]].
+- The linked object needs the proxy carrier. A program gets it where its source gives a function as a prototype
+  (`src/ir/objects/function-prototypes.ts`): by a function's name or expression, `Function(…)`, `Function.prototype`, or a
+  call of `getPrototypeOf`, which is esbuild's `__toESM`.
+
+Left out: `Object.setPrototypeOf(o, f)` on an object that exists, whose representation cannot change; a function that comes
+into `F.prototype` through a parameter or a property of a program without a proxy. Both stop as before.
+
+`tests/issue-9007-function-as-prototype.test.ts` holds seven programs that agree with Node.

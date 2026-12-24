@@ -57,7 +57,9 @@ import { constantIndex, createIndex, hasBy, indexKey, whereIndex } from "./dynam
 import { unnamedAccessError } from "./dynamic-property-errors.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
-import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
+import { linkedObject, linksByProxy } from "./prototype-chain-links.js";
+import { ownsKeyOfKind } from "./proxy-key-lists.js";
+import { ownKeyList, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import {
   computedMemberAccess,
   constantArgumentOf,
@@ -694,7 +696,7 @@ function ordinaryObjectStatic(
       );
     case "hasOwn":
       // §20.1.2.13: ToObject(O) throws for `undefined` and `null` before ToPropertyKey(P) converts the key.
-      return b.splitKinds(
+      return b.answeringProxies.splitKinds(
         instr,
         first,
         nullish,
@@ -703,7 +705,7 @@ function ordinaryObjectStatic(
           withKey(second, (key) => {
             const known = constantArgumentOf(b.definitions, second);
             const query = { object: first, key, known, enumerable: false };
-            return b.kindChain(instr, first, r, ownPropertyOfKind(b, instr, b.program, query), kinds, CARRIER);
+            return b.answeringProxies.kindChain(instr, first, r, ownsKeyOfKind(b, instr, query), kinds, CARRIER);
           }),
         result,
         CARRIER,
@@ -754,8 +756,8 @@ function ordinaryObjectStatic(
       );
     }
     case "create":
-      // The prototype must be an object or null: an ordinary object links (a function is no ordinary object, which the
-      // realm's creation takes: the abort), `null` ends the chain, (#8596) a proxy links by the proxy carrier.
+      // The prototype must be an object or null: an ordinary object links, `null` ends the chain, (#8596) a proxy and
+      // (#9007) a function link by the proxy carrier.
       return b.answeringProxies.kindChain(
         instr,
         first,
@@ -769,13 +771,12 @@ function ordinaryObjectStatic(
                 ? realmCall("js.object.create-null", [], object)
                 : undefined;
           if (create) return [create, ...defineAll(object, second, r, "none")];
-          if (kind === "proxy") {
-            const [target, handler] = [b.fresh(), b.fresh()];
+          if (linksByProxy(kind, b.memberAccess.proxies)) {
+            const own = b.fresh();
             return [
               realmCall("js.object.create-null", [], object),
-              ...defineAll(object, second, target, "none"),
-              realmCall("js.object.create-null", [], handler),
-              realmCall("js.object.create-linked", [target, handler, first], r),
+              ...defineAll(object, second, own, "none"),
+              ...linkedObject(b, own, first)(r),
             ];
           }
           return served(kind)
