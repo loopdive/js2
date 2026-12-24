@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import ts from "typescript";
-import { listedBuiltinNames } from "../src/ir/objects/renamed-builtin-names.js";
+import { renamedBuiltinNames } from "../src/ir/objects/renamed-builtin-names.js";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -128,7 +128,7 @@ it(
   "a copy under a computed name aborts by name, and is never undefined",
   async () =>
     void (await abortsAtRunTime(
-      `${DENO}${COPIES}var out = String(primordials[["Object", "Keys"].join("")]({ a: 1 }));`,
+      `${DENO}${COPIES}var out = String(primordials[["Object", "IsSealed"].join("")]({ a: 1 }));`,
       runnerOptions(),
       "call through a value of a built-in the realm cannot call",
     )),
@@ -137,7 +137,7 @@ it(
 
 it("takes the name behind a prefix, and nothing of a built-in's own name", () => {
   const names = (source: string) => [
-    ...listedBuiltinNames([ts.createSourceFile("a.js", source, ts.ScriptTarget.Latest, true)], false),
+    ...renamedBuiltinNames([ts.createSourceFile("a.js", source, ts.ScriptTarget.Latest, true)]),
   ];
   expect(
     names(

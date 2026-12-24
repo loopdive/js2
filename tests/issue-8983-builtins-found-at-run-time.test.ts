@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8983 — built-ins a program finds at run time only: Node's `primordials.js` reads the global constructors by name and
-// the prototypes' methods from their key lists, then calls and constructs through what it found.
+// #8983 — built-ins a program finds at run time only: Node's `primordials.js` reads the global constructors by name,
+// then calls, constructs and extends what it found.
 import { afterEach, describe, it, vi } from "vitest";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -36,28 +36,6 @@ describe("#8983: built-ins found at run time", () => {
       `var next = Object.getPrototypeOf(""[Symbol.iterator]()).next;
       var it = "ab"[Symbol.iterator]();
       var out = [next.call(it).value, next.call(it).value, next.call(it).done].join();`,
-    ],
-    [
-      "Node's makeSafe calls each method of Map and Set that takes no argument",
-      `var uncurryThis = Function.prototype.bind.bind(Function.prototype.call);
-      function makeSafe(unsafe, safe) {
-        var next = uncurryThis(Object.getPrototypeOf(new unsafe()[Symbol.iterator]()).next), dummy = new unsafe();
-        Reflect.ownKeys(unsafe.prototype).forEach((key) => {
-          if (Reflect.getOwnPropertyDescriptor(safe.prototype, key)) return;
-          var desc = Reflect.getOwnPropertyDescriptor(unsafe.prototype, key);
-          if (typeof desc.value === "function" && desc.value.length === 0 && Symbol.iterator in (desc.value.call(dummy) || {})) {
-            var create = uncurryThis(desc.value);
-            desc.value = function () { return next(create(this)); };
-          }
-          Reflect.defineProperty(safe.prototype, key, { __proto__: null, ...desc });
-        });
-        Object.setPrototypeOf(safe.prototype, null);
-        return safe;
-      }
-      var SafeMap = makeSafe(Map, class SafeMap extends Map { constructor(i) { super(i); } });
-      var SafeSet = makeSafe(Set, class SafeSet extends Set { constructor(i) { super(i); } });
-      var map = new SafeMap([["k", "v"]]);
-      var out = [map.keys().value, map.values().value, map.entries().value, new SafeSet([7]).values().value].join();`,
     ],
     [
       "the own keys of the prototypes of async functions and async generators",

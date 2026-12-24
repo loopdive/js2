@@ -69,6 +69,7 @@ import {
   HELD_OBJECT_STATICS,
   isLazyIteratorName,
   PROTOTYPE_METHOD_NAMES,
+  COLLECTION_MEMBER_NAMES,
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
   OBJECT_OF_PRIMITIVE,
@@ -118,7 +119,7 @@ import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-bindi
 import { REGEXP_STRING_METHODS } from "../regexp/regexp-pattern-operands.js";
 import { exactKey, keyValues } from "./key-values.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
-import { listedBuiltinNames } from "./renamed-builtin-names.js";
+import { renamedBuiltinNames, usesUnspelledMethods } from "./renamed-builtin-names.js";
 
 /** The realm's exec result still lacks the match indices requested by a literal's d flag. */
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
@@ -273,22 +274,6 @@ function isWrittenObject(node: ts.Identifier): boolean {
 const namedConstructor = (callee: ts.Expression): RealmConstructor | undefined =>
   ts.isIdentifier(callee) ? realmConstructorId(callee.text) : undefined;
 
-/**
- * The built-in whose objects `node` may make with another prototype: the {@link newTargetCallee} is spelled like it and
- * `mayHold` it, as the global or, (#8983) where the source reads that off the global object by name, as a local
- * (`const { Map } = primordials`). `Reflect.construct(RegExp, …)` is not served.
- */
-function newTargetConstructor(
-  node: ts.Node,
-  mayHold: (name: ts.Identifier) => boolean,
-): HeritageConstructor | undefined {
-  const callee = newTargetCallee(node);
-  if (callee === undefined || !ts.isIdentifier(callee)) return undefined;
-  const builtin = namedConstructor(callee);
-  if (builtin === undefined || !isHeritageConstructor(builtin) || !mayHold(callee)) return undefined;
-  return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
-}
-
 /** Whether `ctor` runs GetIterator on an argument. */
 const iteratesArgument = (ctor: RealmConstructor | undefined): boolean =>
   ctor?.family === "collection" || isTypedArrayFamily(ctor?.family) || ctor?.name === "AggregateError";
@@ -321,6 +306,42 @@ const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
 /** (#8167) Whether the class has a heritage other than `null`. */
 const derives = (node: ts.ClassLikeDeclaration): boolean =>
   (classHeritage(node)?.kind ?? ts.SyntaxKind.NullKeyword) !== ts.SyntaxKind.NullKeyword;
+
+/**
+ * The realm constructor whose objects `node` may make with another prototype, by the spelling of its
+ * {@link newTargetCallee}: `Map`, `primordials.Map`. `Reflect.construct(RegExp, …)` is not served.
+ */
+function newTargetConstructor(node: ts.Node): HeritageConstructor | undefined {
+  const callee = newTargetCallee(node);
+  const access = callee && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
+  const name = access ? memberKeyOf(callee) : callee;
+  const builtin =
+    name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? realmConstructorId(name.text) : undefined;
+  if (builtin === undefined || !isHeritageConstructor(builtin)) return undefined;
+  return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
+}
+
+/**
+ * (#8441, #8593) The realm constructors that make objects with another prototype. (#8976) The callee may be a binding or
+ * a property that holds the built-in under its own name (Node: `const { Map } = primordials`), so its name counts where
+ * the program reads that global anywhere, or (#8983) reads it off the global object `byName`; under another name, the
+ * construction is the run-time abort.
+ */
+function newTargetSurvey(byName: readonly RealmConstructor[]) {
+  const targets = new Set<HeritageConstructor>();
+  const read = new Set(byName);
+  return {
+    note(node: ts.Node, global: RealmConstructor | undefined) {
+      const target = newTargetConstructor(node);
+      if (target !== undefined) targets.add(target);
+      if (global !== undefined) read.add(global);
+    },
+    held(): Pick<ProgramObjects, "newTargetConstructors"> {
+      const newTargetConstructors = new Set([...targets].filter((ctor) => read.has(ctor)));
+      return newTargetConstructors.size > 0 ? { newTargetConstructors } : {};
+    },
+  };
+}
 
 /** The constructor whose object `node` may make from an argument: a `new`'s, or a {@link newTargetCallee}. */
 const argumentConstructor = (node: ts.Node): ts.Expression | undefined =>
@@ -659,7 +680,6 @@ export function programObjects(
   const symbolKeys = new Set<WellKnownSymbolName>();
   let delegatesYield = false;
   let derivedClasses = false;
-  const newTargetConstructors = new Set<HeritageConstructor>();
   const methodValues = new Set<string>();
   const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
@@ -687,6 +707,7 @@ export function programObjects(
   let namesArrayIterationKind = false;
   let namesIterableCollection = COLLECTION_ITERATOR_KINDS.some(readsGlobal);
   const globalConstructors = constructorsReadByName(sourceFiles, readsGlobal);
+  const newTargets = newTargetSurvey(globalConstructors);
   let iterates = globalConstructors.some(iteratesArgument);
   let syncGenerators = false;
   let iteratesString = false;
@@ -730,6 +751,7 @@ export function programObjects(
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
+    newTargets.note(node, ctor);
     namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
     if (ts.isWithStatement(node)) {
       withEnvironment = true;
@@ -771,8 +793,6 @@ export function programObjects(
       delegatesYield ||= isSyncDelegation(node);
     }
     derivedClasses ||= ts.isClassLike(node) && derives(node);
-    const builtin = newTargetConstructor(node, (name) => readsGlobal(name.text) || realmRead(name) !== undefined);
-    if (builtin) newTargetConstructors.add(builtin);
     if (ts.isRegularExpressionLiteral(node))
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
@@ -843,18 +863,18 @@ export function programObjects(
   sourceFiles.forEach(visit);
   reserveGlobalNames(readsGlobal, realmFamilies, wrappers);
   for (const { name } of globalConstructors) methodValues.add(name);
-  if (listsOwnKeys) realmFamilies.add("array").add("symbol");
-  // (#8805) A method the program may have copied under a name of its own is read as a value.
-  const copiedNames = listsOwnKeys
-    ? listedBuiltinNames(sourceFiles, namesIterableCollection && memberNames.has("prototype"))
-    : [];
-  for (const name of copiedNames) {
-    methodNames.note(name);
-    memberNames.add(name);
-    methods.noteRenamed(name);
-    if (isLazyIteratorName(name)) lazyIteratorNames.add(name);
-    namesArrayIterationKind ||= isIterationKind(name);
-    replacesWithFunction ||= takesReplacement(name);
+  if (listsOwnKeys) {
+    realmFamilies.add("array").add("symbol");
+    // A method the program may have copied under a name of its own (#8805), or reaches without a name, is read as a value.
+    const unspelled = realmFamilies.has("collection") && usesUnspelledMethods(sourceFiles);
+    for (const name of [...renamedBuiltinNames(sourceFiles), ...(unspelled ? COLLECTION_MEMBER_NAMES : [])]) {
+      methodNames.note(name);
+      memberNames.add(name);
+      methods.noteRenamed(name);
+      if (isLazyIteratorName(name)) lazyIteratorNames.add(name);
+      namesArrayIterationKind ||= isIterationKind(name);
+      replacesWithFunction ||= takesReplacement(name);
+    }
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws.
   if (rootless) realmFamilies.add("object");
@@ -918,7 +938,7 @@ export function programObjects(
     ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp() }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
-    ...(newTargetConstructors.size > 0 ? { newTargetConstructors } : {}),
+    ...newTargets.held(),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions: functions || functionValues.length > 0,
     namesSymbol,
