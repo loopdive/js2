@@ -189,8 +189,10 @@ export function boxableIntoDynamic(family: OperandFamily): boolean {
  * ToPrimitive is the identity on a primitive): a string, a boolean, or a
  * number where the lane formats numbers, but no boolean or number that may be
  * an element read ({@link mayBeElementRead}); or a native static RegExp, whose
- * ToPrimitive is `RegExp.prototype.toString` (#7106 lever R3). Otherwise both
- * sides must be numbers, the unboxed add.
+ * ToPrimitive is `RegExp.prototype.toString` (#7106 lever R3). Otherwise it is
+ * the unboxed add of two operands that are each a number or (#8941) a boolean,
+ * read with ToNumber. A boolean that may be an element read stays out here too:
+ * where the element is missing, the sum is NaN.
  */
 export function additiveOperandsProvable(
   expr: ts.BinaryExpression,
@@ -199,15 +201,14 @@ export function additiveOperandsProvable(
   lane: AdditiveLane,
 ): boolean {
   if (left === "dynamic" || right === "dynamic") return true;
-  if (left === "string" || right === "string") {
-    const concatenable = (operand: ts.Expression, proof: AdditiveProof): boolean =>
-      proof === "string" ||
-      proof === "regexp" ||
-      ((proof === "boolean" || (proof === "number" && lane.numberToString)) &&
-        !mayBeElementRead(operand, lane.leafReadsElement));
-    return concatenable(expr.left, left) && concatenable(expr.right, right);
-  }
-  return left === "number" && right === "number";
+  const present = (operand: ts.Expression): boolean => !mayBeElementRead(operand, lane.leafReadsElement);
+  const concatenates = left === "string" || right === "string";
+  const provable = (operand: ts.Expression, proof: AdditiveProof): boolean => {
+    if (proof === "boolean") return present(operand);
+    if (!concatenates) return proof === "number";
+    return proof === "string" || proof === "regexp" || (proof === "number" && lane.numberToString && present(operand));
+  };
+  return provable(expr.left, left) && provable(expr.right, right);
 }
 
 /**
@@ -281,7 +282,7 @@ export function isEqualityOperator(op: ts.SyntaxKind): boolean {
   );
 }
 
-function isRelationalOperator(op: ts.SyntaxKind): boolean {
+export function isRelationalOperator(op: ts.SyntaxKind): boolean {
   return (
     op === ts.SyntaxKind.LessThanToken ||
     op === ts.SyntaxKind.LessThanEqualsToken ||
@@ -369,16 +370,18 @@ function numberIfNullOrUndefined(family: OperandFamily): OperandFamily {
  * f64 beside an operand it ToNumbers too: a number, the `null` / `undefined`
  * it reads as one, or the dynamic carrier (`undefined` is one on the native
  * lanes); `- * / % **` read a boolean pair as two f64s (bitwise and relational
- * operators take that pair as i32s). from-ast's `lowerBinaryOperands`
+ * operators take that pair as i32s). (#8941) `+` reads a boolean the same way,
+ * except beside the carrier, which may be a string. from-ast's `lowerBinaryOperands`
  * converts each boolean operand, on the RAW lowered families (an f64
  * `undefined` sentinel, an f64 `null` +0), so this predicate normalizes them
  * itself rather than relying on the nullish / undefined arms below.
  */
 export function booleanReadAsNumber(op: ts.SyntaxKind, left: OperandFamily, right: OperandFamily): boolean {
-  if (!isNumericReaderOperator(op)) return false;
-  if (left === "boolean" && right === "boolean") return isNumericArithmeticOperator(op);
+  const adds = op === ts.SyntaxKind.PlusToken;
+  if (!adds && !isNumericReaderOperator(op)) return false;
+  if (left === "boolean" && right === "boolean") return adds || isNumericArithmeticOperator(op);
   const partnerIsNumeric = (family: OperandFamily) =>
-    numberIfNullOrUndefined(family) === "number" || family === "dynamic";
+    numberIfNullOrUndefined(family) === "number" || (family === "dynamic" && !adds);
   return (left === "boolean" && partnerIsNumeric(right)) || (right === "boolean" && partnerIsNumeric(left));
 }
 
@@ -655,13 +658,18 @@ export function compoundWriteAdmissible(
     if (slot === "dynamic") return boxableIntoDynamic(value);
   }
   if (!isNumberCompoundAssignOperator(op)) return false;
-  const toNumbered = dynamicToNumber && compoundRhsReadsToNumber(op, value);
+  // ToNumber(undefined) is the NaN sentinel the number arithmetic reads.
+  const isNumeric = value === "number" || value === "undefined";
   // Dynamic numeric compounds use the same ToNumber path as binary arithmetic.
-  if (slot === "dynamic") return value === "dynamic" || value === "number" || value === "undefined" || toNumbered;
-  // ToNumber(undefined) is the NaN sentinel the number arithmetic reads. (#8378) A slot stays a Number beside a dynamic
-  // value: every operator but `+=` answers a Number there, or throws.
-  const dynamicNumber = dynamicToNumber && value === "dynamic" && op !== ts.SyntaxKind.PlusEqualsToken;
-  return slot === "number" && (value === "number" || value === "undefined" || toNumbered || dynamicNumber);
+  if (slot === "dynamic")
+    return isNumeric || value === "dynamic" || (dynamicToNumber && compoundRhsReadsToNumber(op, value));
+  // (#8378) A slot stays a Number beside a dynamic value: every operator but `+=` answers a Number there, or throws.
+  // (#8941) Beside a boolean `+=` does too.
+  const readsToNumber =
+    value === "boolean" ||
+    compoundRhsReadsToNumber(op, value) ||
+    (value === "dynamic" && op !== ts.SyntaxKind.PlusEqualsToken);
+  return slot === "number" && (isNumeric || (dynamicToNumber && readsToNumber));
 }
 
 /**
