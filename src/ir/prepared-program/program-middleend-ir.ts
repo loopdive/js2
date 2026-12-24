@@ -15,6 +15,8 @@ import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js
 import { deadCode } from "../passes/dead-code.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
+import { joinsInSlots } from "../passes/joins-in-slots.js";
+import { joinReturns } from "../passes/join-returns.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
@@ -93,7 +95,8 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
-  const hygienic = input.ir.functions.map((fn) => {
+  const withoutBoxes = (fn: IrFunction) => (nativeNumbers ? forwardBoxedNumbers(splitNumbers(joinsInSlots(fn))) : fn);
+  const hygienic = input.ir.functions.map(joinReturns).map((fn) => {
     const forwarded = nativeNumbers ? forwardBoxedNumbers(splitNumbers(projectConversion(fn, "js.number.unbox"))) : fn;
     const clean = hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean") : forwarded);
     return validate(clean);
@@ -105,7 +108,8 @@ export function optimizePreparedIrProgramIr(
     {
       ...inlined,
       functions: inlined.functions.map((fn, index) => {
-        const next = hygiene(withoutLocalRecords(fn));
+        const whole = fn === hygienic[index] ? fn : withoutBoxes(fn);
+        const next = hygiene(withoutLocalRecords(whole));
         return next === hygienic[index] ? next : validate(next);
       }),
     },

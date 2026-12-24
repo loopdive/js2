@@ -93,6 +93,7 @@ import {
   type IrValueId,
 } from "../nodes.js";
 import { isLoop, suspendsFunction } from "../core/node-questions.js";
+import { isNumberBox } from "../analysis/number-homes.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import type { IrUnitId } from "../identity.js";
@@ -345,18 +346,24 @@ function inlineBodySize(
     return;
   const body = callee.blocks[0]!;
   if (body.terminator.kind !== "return" || body.terminator.values.length !== 1) return;
-  let operations = 0;
-  let constants = 0;
+  let size = 0;
+  let free = 0;
   let supported = true;
+  const constants = new Set<IrValueId>();
+  const numberTests = new Set<IrValueId>();
   for (const instr of body.instrs) {
     forEachInstrDeep(instr, (nested) => {
-      if (nested.kind === "const") constants++;
-      else operations++;
+      size++;
       supported &&= inlineInstructionSupported(nested);
+      if (nested.kind === "const" || (isNumberBox(nested) && constants.has(nested.args[0]!))) {
+        constants.add(nested.result!);
+        free++;
+      } else if (nested.kind === "intrinsic" && nested.id === "js.value.is_number") numberTests.add(nested.result!);
+      else if (nested.kind === "if" && numberTests.has(nested.cond) && nested.else.length === 1) free++;
     });
-    if (!supported || operations > MAX_CALLEE_INSTRS) return;
+    if (!supported || size - free > MAX_CALLEE_INSTRS) return;
   }
-  return operations + constants;
+  return size;
 }
 
 function inlineInstructionSupported(instr: IrInstr): boolean {
