@@ -4,9 +4,9 @@
  * body over one flat native string `{ len, off, data }` (param 0) answering an i32:
  *
  * - {@link buildRegExpFlagParseBody}: RegExpInitialize's flag parse (§22.2.3.1 step 5), the `RE_FLAG_*` bits, or -1
- *   for an unknown or repeated flag (the caller's SyntaxError).
+ *   for an unknown or repeated flag and for `u` beside `v` (the caller's SyntaxError).
  */
-import { RE_FLAGS } from "../../../contracts/regexp-bytecode.js";
+import { RE_FLAG_U, RE_FLAG_V, RE_FLAGS } from "../../../contracts/regexp-bytecode.js";
 import type { TypeHandle } from "../../../../wasm/model/instructions.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
 import {
@@ -54,7 +54,7 @@ function scanUnits(
   return whileLoop("units", lt(add(get(INDEX), c(lookahead)), flat(0)), [...step(unitAt), ...inc(INDEX)]);
 }
 
-/** The flags' `RE_FLAG_*` bits, or -1 for a unit that names no flag or a flag already seen. */
+/** The flags' `RE_FLAG_*` bits, or -1 for a unit that names no flag or a flag already seen, and for `u` with `v`. */
 export function buildRegExpFlagParseBody(types: RegExpFlatStringTypes): RegExpVmBody {
   const L = new Locals(1);
   const [BITS, UNIT, BIT] = [L.add("bits"), L.add("unit"), L.add("bit")];
@@ -69,6 +69,7 @@ export function buildRegExpFlagParseBody(types: RegExpFlatStringTypes): RegExpVm
       ...if_(or(eqz(get(BIT)), ne(and(get(BITS), get(BIT)), c(0))), ret(c(-1))),
       ...set(BITS, or(get(BITS), get(BIT))),
     ]),
+    ...if_(eq(and(get(BITS), c(RE_FLAG_U | RE_FLAG_V)), c(RE_FLAG_U | RE_FLAG_V)), ret(c(-1))),
     ...get(BITS),
   ];
   return { locals: L.defs, body: resolveLabels(body) };

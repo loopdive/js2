@@ -33,6 +33,7 @@ import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modu
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { countedArguments } from "../functions/counted-arguments.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
+import { isPassedAsNumber } from "../../shared/passed-as-number.js";
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
@@ -1056,6 +1057,7 @@ function refuseImplicitDynamicFlows(
     const value = skipOuterExpressions(node);
     return value !== node && (checker.getTypeAtLocation(value).flags & ts.TypeFlags.NumberLike) !== 0;
   };
+  const oracle = checkerOracleOf(checker);
   // (#8886) The store into a typed array applies ToNumber.
   const isStoredIntoBuffer = ({ parent }: ts.Expression): boolean =>
     ts.isBinaryExpression(parent) &&
@@ -1074,6 +1076,7 @@ function refuseImplicitDynamicFlows(
       realmBuiltinOperand(e, globals) ||
       ts.isSpreadAssignment(parent) ||
       isStoredIntoBuffer(e) ||
+      isPassedAsNumber(e, oracle) ||
       isAssignmentPatternPart(e) ||
       // (#8668) The plan of the read types the function a getter returns.
       (ts.isPropertyAccessExpression(e) && preparedOrdinaryPropertyRead(e)?.resultType.kind === "callable");
@@ -1119,12 +1122,14 @@ function inferredResult(checker: ts.TypeChecker, value: ts.Expression): ts.Type 
  * `node`'s value is its parent's (a parenthesis, a conditional's branch, a comma's result, since #7354 T an
  * operand of `||`/`&&`/`??`, which yields one of its operands): the parent's flow counts. A conditional's test has no
  * contextual type, so skipping it too loses no check. (#8622) An element or a property of a literal is held by the
- * realm's array or object as the carrier: only the place the literal itself flows into can type it.
+ * realm's array or object as the carrier: only the place the literal itself flows into can type it. (#8978) An `await`
+ * yields its operand's settled value as the carrier, so the place that takes the result counts.
  */
 function passedOn(node: ts.Expression): boolean {
   const { parent } = node;
   if (
     ts.isParenthesizedExpression(parent) ||
+    ts.isAwaitExpression(parent) ||
     ts.isConditionalExpression(parent) ||
     ts.isArrayLiteralExpression(parent) ||
     ts.isPropertyAssignment(parent)

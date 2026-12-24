@@ -81,18 +81,12 @@ it(
     await agreesWithNode(String.raw`function make(p, flags) { return new RegExp(p, flags); }
 var named = make("(?<n>a)", "");
 var out = /b/.exec("b")[0] + ":" + named.exec("a").groups.n;
-out += ":" + make("\\p{L}", "u").test("é");`);
+out += ":" + make("\\p{L}", "u").test("é");
+out += ":" + make("[[a-c]--b]", "v").test("b") + make("a", "d").exec("ba").indices[0].join();`);
   },
   SLOW,
 );
-it.each([
-  ["a v-flag pattern", `var r = new RegExp("a", "v");`, OUTSIDE],
-  [
-    "a d flag where exec is called",
-    `var r = new RegExp("a", "d"); var m = r.exec("a");`,
-    "RegExp whose exec result needs indices (d flag)",
-  ],
-])(
+it.each([["a property of strings", String.raw`var r = new RegExp("[\\q{ab}]", "v");`, OUTSIDE]])(
   "%s is the run-time abort",
   async (_, source, reason) => {
     expect(await abortBodies(source)).toEqual([]);

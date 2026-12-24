@@ -98,6 +98,8 @@ describe("#7375 — a numeric compound reads a boolean or string right-hand side
     expect(compoundWriteAdmissible(op, "number", "dynamic", false)).toBe(false);
     expect(compoundWriteAdmissible(op, "number", "dynamic", true)).toBe(true);
     expect(compoundWriteAdmissible(ts.SyntaxKind.PlusEqualsToken, "number", "dynamic", true)).toBe(false);
+    expect(compoundWriteAdmissible(ts.SyntaxKind.PlusEqualsToken, "number", "boolean", true)).toBe(true);
+    expect(compoundWriteAdmissible(ts.SyntaxKind.PlusEqualsToken, "number", "boolean", false)).toBe(false);
     // `n += "3"` concatenates: a string right-hand side of `+=` is never read with ToNumber.
     expect(compoundWriteAdmissible(ts.SyntaxKind.PlusEqualsToken, "number", "string", true)).toBe(false);
   });

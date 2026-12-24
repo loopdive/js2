@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 const SLOW = 900000;
@@ -113,11 +113,13 @@ it(
   SLOW,
 );
 
-it.each(["Object.entries(b)", "Object.keys(b)", "Object.getOwnPropertyNames(b)", "Object.assign({}, b)", "({ ...b })"])(
-  "%s of a typed array aborts",
-  async (list) => {
-    await abortsAtRunTime(`var b = new Uint8Array([1, 2]); ${list};`, runnerOptions());
-  },
+it(
+  "and a typed array's elements",
+  () =>
+    agrees(`var b = new Uint8Array([1, 2]);
+    var out = JSON.stringify([
+      Object.entries(b), Object.keys(b), Object.getOwnPropertyNames(b), Object.assign({}, b), { ...b },
+    ]);`),
   SLOW,
 );
 

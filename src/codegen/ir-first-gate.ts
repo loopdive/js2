@@ -233,6 +233,7 @@ export function irFirstBodyIsProvenLowerable(
           const proof = (d: ValueDomain) => (d === "bool" ? "boolean" : d);
           if (!additiveOperandsProvable(b, proof(left), proof(right), lane)) return null;
           if (left === "string" || right === "string") return "string";
+          // (#8941) The rule admits a boolean as a number too, but the checker types such a sum `any`.
           return left === "number" && right === "number" ? "number" : null;
         }
         if (isNumericBinaryToken(op)) {
