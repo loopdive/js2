@@ -3,7 +3,7 @@
 // #8879 — `ns.f()` of a namespace import whose export is no plain function declaration, or whose function reads `this`:
 // a member call on the module namespace object, on the Prepared whole-program path.
 import { describe, expect, it } from "vitest";
-import { modulesAgreeWithNode, modulesRefusal } from "./helpers/prepared-module-agreement.js";
+import { modulesAgreeWithNode, modulesPrintAsNode } from "./helpers/prepared-module-agreement.js";
 
 const NAME = `function name(f) { try { f(); return "none"; } catch (e) { return e.name; } }`;
 
@@ -66,10 +66,10 @@ describe("#8879 calls of a namespace import's member", { timeout: 240_000 }, () 
     });
   });
 
-  it("refuses the call where the namespace object cannot be made", async () => {
-    const entry = `import * as ns from "./lib.mjs"; var out = ns.f(1);`;
-    expect(await modulesRefusal({ "lib.mjs": `export function f() { return this; }`, "entry.mjs": entry })).toMatch(
-      /namespace object of a module that runs no top-level code/,
-    );
+  it("passes the namespace object of a module that runs no top-level code (#8836)", async () => {
+    await modulesPrintAsNode({
+      "lib.mjs": `export function f() { return this; }`,
+      "entry.mjs": `import * as ns from "./lib.mjs"; console.log(ns.f(1) === ns, Object.keys(ns.f()).join());`,
+    });
   });
 });
