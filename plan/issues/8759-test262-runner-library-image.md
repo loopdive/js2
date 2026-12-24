@@ -21,7 +21,7 @@ related: [3451, 5353, 6723, 7551, 8373, 8374, 8635, 8710, 8718]
 ## Problem
 
 A test262 file that names Temporal compiles the whole library from its text, twice (sloppy and strict). The runner stops a compile
-after 30 s, and a file with `temporalHelpers.js` took up to 28 s in the sample below.
+after 30 s, and a file with `temporalHelpers.js` took up to 30 s in the sample below.
 
 ## Implementation Plan
 
@@ -48,9 +48,11 @@ All pass in both forms. Compile time per file (both variants) in seconds, median
 
 | Files | From the text | On the library |
 |---|---|---|
-| 43 without `temporalHelpers.js` | 9.5 / 11.2 | 5.6 / 7.6 |
-| 29 with it | 24.6 / 28.0 | 15.4 / 20.6 |
-| Sum of all 72 | 1,125 | 712 |
+| 43 without `temporalHelpers.js` | 9.2 / 11.1 | 6.3 / 8.6 |
+| 29 with it | 25.7 / 30.0 | 17.9 / 23.9 |
+| Sum of all 72 | 1,156 | 814 |
+
+Before the reviews' corrections the sum on the library was 712: a program now asks the realm for what the library may have changed.
 
 ## Limits
 
