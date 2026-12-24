@@ -24,6 +24,7 @@ export interface KnownTypes {
 export interface Assumptions {
   readonly proven?: (node: ts.Node) => string | undefined;
   readonly isCompiled?: boolean;
+  readonly isScript?: boolean;
   readonly audit?: Audit;
 }
 
@@ -35,6 +36,7 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
  * `proven`: the type that something else proves for a node, without TypeScript's types and without annotations.
  * (#8948) `isCompiled`: the file is compiled as a program of its own, so nobody calls a function that it neither calls
  * nor exports, as others may in a library, and what it exports as a function can only be called.
+ * (#9045) `isScript`: the file is a script in spite of an `export`.
  */
 export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
   knownTypesWhile(() => true, source, checker, assumptions)!;
@@ -48,9 +50,9 @@ export function knownTypesWhile(
   isUseful: (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean,
   source: ts.SourceFile,
   checker: ts.TypeChecker,
-  { proven, isCompiled = false, audit }: Assumptions = {},
+  { proven, isCompiled = false, isScript = !api.isExternalModule(source), audit }: Assumptions = {},
 ): KnownTypes | undefined {
-  const index = indexSource(source, checker, audit !== undefined);
+  const index = indexSource(source, checker, isScript, audit !== undefined);
   const refine = (node: ts.Node, value: Known): Known => {
     const type = proven?.(node);
     if (type === undefined) return value;
@@ -64,6 +66,7 @@ export function knownTypesWhile(
     checker,
     refine,
     (flow) => new Names(flow, checker, index, refine, isCompiled),
+    isScript,
     audit,
   );
   const { flow, names } = evaluation;

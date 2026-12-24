@@ -27,6 +27,8 @@ const OPTIONS = {
   allowJs: true,
   skipSemanticDiagnostics: true,
   target: "standalone",
+  // The reader's `export` makes it a module, whose code would be strict, unlike the engine's script.
+  inferModuleStrictArguments: false,
   wholeProgram: { kind: "prepared-program-required", version: 1 },
 } as const;
 
@@ -35,13 +37,18 @@ const READER = `
 var __text;
 export function unit(i: number): number { if (i === 0) __text = String(test()); return i < __text.length ? __text.charCodeAt(i) : -1; }`;
 
-/** What the compiled `test()` gives, and the constructors that the compiler made structs for. */
-export async function run(source: string, claims: Claims = "real"): Promise<{ answer: string; sealed: string[] }> {
+export async function binaryOf(source: string, claims: Claims): Promise<Uint8Array> {
   structs.claims = claims;
   structs.names = [];
   const result = await compile(source + READER, { ...OPTIONS } as never);
   expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
-  const { exports } = (await WebAssembly.instantiate(result.binary as BufferSource, {})).instance;
+  return result.binary;
+}
+
+/** What the compiled `test()` gives, and the constructors that the compiler made structs for. */
+export async function run(source: string, claims: Claims = "real"): Promise<{ answer: string; sealed: string[] }> {
+  const binary = await binaryOf(source, claims);
+  const { exports } = (await WebAssembly.instantiate(binary as BufferSource, {})).instance;
   const unit = exports.unit as (i: number) => number;
   let answer = "";
   for (let i = 0, code = unit(0); code >= 0; code = unit(++i)) answer += String.fromCharCode(code);

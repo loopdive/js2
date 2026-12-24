@@ -1540,7 +1540,7 @@ function prepareInitializedSources(
     );
     for (const global of blockFunctionHomes?.globals ?? [])
       globalById.set(global.binding.globalRef.binding.bindingId, global);
-    const sealed = prepareSealedProgram(own, input.checker, identity, { startup, globalById, sourceMapRequest });
+    const sealed = prepareSealedProgram(own, input, identity, { startup, globalById, sourceMapRequest });
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
     const closureCallableParameters = new Set(

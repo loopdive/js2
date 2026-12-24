@@ -10,6 +10,7 @@ import { ts as api } from "../../ts-api.js";
 import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
 import { whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
 import { importsFiles } from "../analysis/object-flow/source-index.js";
+import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
@@ -58,13 +59,14 @@ const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.Ty
  */
 export function prepareSealedProgram(
   sources: readonly ts.SourceFile[],
-  checker: ts.TypeChecker,
+  { checker, entrySourceGoal }: Pick<IrProgramSourceInput, "checker" | "entrySourceGoal">,
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
 ): SealedProgram | undefined {
   const [source, ...others] = sources;
   if (!source || others.length > 0 || !mayHaveSealed(source, checker)) return undefined;
-  const known = knownTypesWhile(whileLayoutsArePossible(), source, checker, { isCompiled: true });
+  const assumptions = { isCompiled: true, isScript: entrySourceGoal === "script" };
+  const known = knownTypesWhile(whileLayoutsArePossible(), source, checker, assumptions);
   const facts = known && sealedFacts(source, known);
   if (!facts?.constructors.length) return undefined;
   const unitOf = ({ layout }: SealedConstructor): IrUnitId => identity.unitIdByDeclaration.get(layout.declaration)!;

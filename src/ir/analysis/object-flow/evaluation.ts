@@ -2,8 +2,11 @@
 //
 // (#8869) The value of each expression, which `program-flow.ts` gets to know.
 import type ts from "typescript";
-import { identifierValueSymbol, skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { identifierValueSymbol, outermostParenthesized, skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { isOperandUse } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
+import { literalFieldName } from "../../objects/literal-field-name.js";
+import { isGlobalObject, isGlobalObjectName } from "./built-ins.js";
 import {
   From,
   add,
@@ -18,6 +21,7 @@ import {
   map,
   numeric,
   only,
+  objectsOf,
   open,
   ownObjects,
   STRING,
@@ -76,6 +80,7 @@ export class Evaluation {
     /** Narrows what flows to `node` to what the compiler proves. */
     private readonly refine: (node: ts.Node, value: Known) => Known,
     names: (flow: ProgramFlow) => Names,
+    private readonly isScript: boolean,
     audit?: Audit,
   ) {
     this.flow = new ProgramFlow(
@@ -85,6 +90,7 @@ export class Evaluation {
         const spelled = (at as Partial<ts.CallExpression> | undefined)?.arguments?.[index];
         return this.#keys(spelled, value);
       },
+      isScript,
       audit,
     );
     this.names = names(this.flow);
@@ -244,8 +250,19 @@ export class Evaluation {
   }
 
   self(node: ts.Node): Known {
-    if (this.place.own) return this.place.own.self;
-    return api.isExternalModule(this.source) ? UNDEFINED : this.flow.builtIns.globalObject(node);
+    const atTop = this.isScript ? this.flow.builtIns.globalObject(node) : UNDEFINED;
+    const self = this.place.own?.self ?? atTop;
+    if (self.open || objectsOf(self).some(isGlobalObject)) this.#reachGlobals(node);
+    return self;
+  }
+
+  /** `node` may be the global object, which has the `var`s and the functions of a script as properties. */
+  #reachGlobals(node: ts.Node): void {
+    const { parent } = outermostParenthesized(node as ts.Expression);
+    const isAccess = api.isPropertyAccessExpression(parent) || api.isElementAccessExpression(parent);
+    const key = isAccess ? literalFieldName(parent) : undefined;
+    if (key !== undefined && !isGlobalObjectName(key)) this.names.reachAsProperty(key, node);
+    else if (!isOperandUse(parent)) this.names.reachAsProperty(undefined, node);
   }
 
   #identifier(node: ts.Identifier): Known {
@@ -260,6 +277,7 @@ export class Evaluation {
       return only(this.place.own.all);
     this.flow.audit?.use(node.text, node);
     const builtIn = this.flow.builtIns.global(node.text);
+    if (isGlobalObjectName(node.text)) this.#reachGlobals(node);
     const declaration = symbol?.valueDeclaration;
     // `Object.extend = f` declares `Object` too where the checker has no library.
     const isDeclared = declaration?.getSourceFile() === this.source && !api.isIdentifier(declaration);

@@ -140,6 +140,10 @@ programs written by hand, and 4,300 random programs whose claims were checked wh
   constructors and objects with functions, and exports called with missing, fractional and other arguments. A function
   with dynamic parameters or results is no Wasm function to the host, only an opaque value. A program that imports
   itself could do more with its exports, and gets no structs.
+- **Found later, in the review of #9045, and fixed here:** a wrong result. `var s = 1; function P(x) { this.x = x; }
+  globalThis.s = "q"; new P(s).x` in a script with an `export` gave NaN, because the `export` made the analysis take the
+  file for a module, whose `var`s are no properties of the global object. The analysis now gets `isScript`, and each use
+  of the global object opens the names it can reach. An exported variable is open too, since the host can store in it.
 - **Rebutted:** `sealed-instances.ts` (343 lines) stays one module, since conversion, access and `new` share the slots;
   `read` and `write` walk the receivers alike, but one gives a value and the other none; `placesIn` and `generalUses`
   walk the source once each, 10 to 30 ms together and only after the analysis.
@@ -175,3 +179,6 @@ splay is too noisy to compare. Acorn keeps its bytes. With #9008 and #8878 as we
 raytrace 0.839.
 
 `IrFromAstResolver` lives in `ast-lowering-plans.ts` since PR 8393, and `sealedSites` with it.
+
+PR 8393 brought the audit of #9067 to `knownTypes`. Its assumptions are now one object, `{ proven, isCompiled, isScript,
+audit }`, and `scripts/npm-globals/audit-source.mts` passes `{ audit }`.

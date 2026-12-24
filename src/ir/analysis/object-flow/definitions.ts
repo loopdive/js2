@@ -2,7 +2,6 @@
 //
 // (#8869) The functions and classes of a file: what evaluating one creates, and what its body does.
 import type ts from "typescript";
-import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation, Place } from "./evaluation.js";
 import { join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
@@ -41,7 +40,7 @@ export class Definitions {
           : passed;
         this.evaluation.stores.assign(parameter.name, this.evaluation.stores.orDefault(value, parameter.initializer));
         // In sloppy code a store in a parameter shows in `arguments`.
-        const held = !isStrictContext(fn) && this.evaluation.names.declared(parameter);
+        const held = !this.evaluation.flow.isStrict(fn) && this.evaluation.names.declared(parameter);
         if (held) activation.all.put(index, held);
         if (api.isParameterPropertyDeclaration(parameter, fn) && api.isIdentifier(parameter.name))
           this.define(activation.self, [parameter.name.text], this.evaluation.names.declared(parameter) ?? NONE, false);
