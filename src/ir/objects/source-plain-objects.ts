@@ -825,16 +825,15 @@ export function programObjects(
   };
   sourceFiles.forEach(visit);
   reserveGlobalNames(readsGlobal, realmFamilies, wrappers, methodValues);
-  if (listsOwnKeys) {
-    realmFamilies.add("array").add("symbol");
-    // (#8805) A method the program may have copied under a name of its own is read as a value.
-    for (const name of renamedBuiltinNames(sourceFiles)) {
-      methodNames.note(name);
-      memberNames.add(name);
-      methods.noteRenamed(name);
-      namesArrayIterationKind ||= isIterationKind(name);
-      replacesWithFunction ||= takesReplacement(name);
-    }
+  if (listsOwnKeys) realmFamilies.add("array").add("symbol");
+  // (#8805) A method the program may have copied under a name of its own is read as a value.
+  for (const name of listsOwnKeys ? renamedBuiltinNames(sourceFiles) : []) {
+    methodNames.note(name);
+    memberNames.add(name);
+    methods.noteRenamed(name);
+    if (isLazyIteratorName(name)) lazyIteratorNames.add(name);
+    namesArrayIterationKind ||= isIterationKind(name);
+    replacesWithFunction ||= takesReplacement(name);
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws.
   if (rootless) realmFamilies.add("object");

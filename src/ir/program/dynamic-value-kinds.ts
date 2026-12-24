@@ -541,6 +541,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "generator") ||
         holdsFamily(program, "promise") ||
         holdsFamily(program, "disposableStack") ||
+        holdsFamily(program, "iterator") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins) &&

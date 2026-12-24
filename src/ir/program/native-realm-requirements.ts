@@ -116,6 +116,7 @@ import {
   ERROR_ID,
   ERROR_IS_ERROR_ID,
   ERROR_TO_STRING_ID,
+  FUNCTION_KINDS,
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   ITERATOR_OBJECTS,
@@ -979,7 +980,11 @@ function reachCompleteRows(uses: readonly Use[], held: Set<string>): readonly st
     const row = reachesAny || converts || named.has(id) ? completeRow(id) : undefined;
     if (row === undefined) continue;
     complete.push(id);
-    for (const value of row.properties.flatMap(propertyFunctions)) held.add(value);
+    for (const value of row.properties.flatMap(propertyFunctions)) {
+      held.add(value);
+      // (#8961) The [[Prototype]] of %GeneratorFunction% and its siblings, which no property leads to.
+      if (FUNCTION_KINDS.some((kind) => kind.id === value)) held.add("%Function%");
+    }
   }
   return complete;
 }
