@@ -1,5 +1,5 @@
 // #3226 — self-host Math.exp / Math.pow / Math.log10: the last dialect-gap Math
-// cores move from hand-emitted Instr[] to TS source in src/stdlib/math.ts,
+// cores move from hand-emitted Instr[] to TS source in src/stdlib/math/,
 // compiled through the compiler's own IR pipeline. #3226 established these need
 // NO new dialect intrinsics (no i32 bit-ops / f64↔i64 reinterpret / f64.nearest):
 //   - exp/pow: 2^n / exp-by-squaring reduce to pure-f64 parity+halve
@@ -64,17 +64,10 @@ function checkSpecials(ex: MathExports) {
   expect(ex.log10(0)).toBe(-Infinity);
   expect(ex.log10(Infinity)).toBe(Infinity);
   expect(ex.log10(1)).toBe(0);
-  // Positive powers of ten — the poly stays within the 1e-12 correction guard,
-  // so the round-to-nearest-integer correction fires and returns EXACTLY the
-  // integer. (Whether a given power lands inside the guard depends on the poly
-  // error, so some large-|negative| powers return the raw uncorrected value —
-  // bit-identical to the hand version, which is why the ~10,900-case sweep
-  // passes; that behaviour is covered by the accuracy check below, not here.)
   for (let p = 1; p <= 15; p++) {
     expect(ex.log10(Math.pow(10, p)), `log10(1e${p})`).toBe(p);
   }
-  // sign-of-zero just below 1 (the f64.nearest → floor(x+0.5) fix-up)
-  expect(Object.is(ex.log10(0.999999999999), -0)).toBe(true);
+  expect(ex.log10(0.999999999999)).toBe(Math.log10(0.999999999999));
 
   // pow specials (§21.3.2.26 ladder)
   expect(ex.pow(3, 0)).toBe(1);
@@ -114,12 +107,9 @@ function checkAccuracy(ex: MathExports) {
   for (const v of expCases) {
     expect(rel(ex.exp(v), Math.exp(v)), `exp(${v})`).toBeLessThan(1e-8);
   }
-  // log10 = log(x)·LOG10E inherits the shared Math_log polynomial's ~1e-7
-  // relative error (identical to the hand version — bit-exactness is proven by
-  // the sweep; this is a lowering-sanity floor, not a precision assertion).
   const log10Cases = [2, 3, 123.456, 0.5, 1e15, 1e-15];
   for (const v of log10Cases) {
-    expect(rel(ex.log10(v), Math.log10(v)), `log10(${v})`).toBeLessThan(1e-7);
+    expect(ex.log10(v), `log10(${v})`).toBe(Math.log10(v));
   }
   const powCases: [number, number][] = [
     [2, 10],
