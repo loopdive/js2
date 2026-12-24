@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8594 — Temporal.PlainDateTime.
-import { isObject, isPartialTemporalObject, toIntegerWithTruncation, valueOr } from "./abstract-ops.js";
+import { isPartialTemporalObject, toIntegerWithTruncation, valueOr } from "./abstract-ops.js";
 import {
   DATE_TIME_FIELDS,
   createCalendarFields,
@@ -28,7 +28,8 @@ import type { Duration } from "./duration.js";
 import { temporalDurationFromInternal } from "./duration-balance.js";
 import { type DurationRecord, negateDuration, toTemporalDurationRecord } from "./duration-record.js";
 import { differencePlainDateTimeWithRounding } from "./duration-relative.js";
-import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
+import { getOptionsObject, isObject } from "../shared/get-option.js";
+import { rangeError, requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
 import {
   type ISODate,
   isLeapYear,
@@ -53,7 +54,6 @@ import {
   checkTemporalDisambiguationOption,
   getDateTimeRoundSettings,
   getDifferenceSettings,
-  getOptionsObject,
   getSecondsStringSettings,
   getTemporalOverflowOption,
   getTemporalShowCalendarNameOption,
@@ -68,7 +68,7 @@ import type { ZonedDateTime } from "./zoned-date-time.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalDateTime]]). */
 function requirePlainDateTime(value: object): PlainDateTimeSlots {
-  return requireSlots(plainDateTimeSlots, value, "PlainDateTime");
+  return requireSlots(plainDateTimeSlots, value, "Temporal.PlainDateTime");
 }
 
 /** The date of the receiver of a getter, whose calendar must have arithmetic. */
