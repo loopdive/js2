@@ -3,9 +3,13 @@ import { sourceFailsCompileGates } from "../compiler.js";
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { type InlineEvalFacts, inlinedEvalEdits } from "../ir/eval/inline-eval-text.js";
-import { literalDynamicCodeTexts } from "../ir/eval/literal-dynamic-code.js";
+import { literalFunctionTexts } from "../ir/eval/literal-dynamic-code.js";
 import { mayWriteGlobalKey, pristineBuiltinGlobal } from "../ir/realm/builtin-global-binding.js";
-import { sourceMayWriteGlobalObject } from "../shared/intrinsic-prototype-writes.js";
+import {
+  sourceMayWriteBindingUnseen,
+  sourceMayWriteGlobalObject,
+  sourceMayWriteUnspelledMember,
+} from "../shared/intrinsic-prototype-writes.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
 import { applyEdits, markWrittenOver, type WrittenOver } from "../shared/written-over-source.js";
 import { ts } from "../ts-api.js";
@@ -18,24 +22,28 @@ interface Graph {
   readonly writtenOver: ReadonlyMap<string, WrittenOver>;
 }
 
-/** Whether code of `source`, or of a literal `Function` text in it (`Function("return this")()`), holds the global object. */
-const holdsGlobalObject = (source: ts.SourceFile): boolean =>
-  sourceMayWriteGlobalObject(source) ||
-  literalDynamicCodeTexts(source.fileName, source.text, true).some(
-    ({ kind, name, text }) =>
-      kind === "function" &&
-      sourceMayWriteGlobalObject(ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)),
-  );
-
 /** What an analysis says that the rewrite of its evals needs. */
 const factsOf = ({ checker, sourceFiles }: MultiTypedAST): Omit<InlineEvalFacts, "mayReplaceEval"> => ({
   isBuiltinEval: pristineBuiltinGlobal(checker, sourceFiles),
-  observesGlobalObject: sourceFiles.some(holdsGlobalObject),
+  observesGlobalObject: holdsGlobalObject(sourceFiles, sourceFiles.flatMap(literalFunctionTexts)),
 });
 
+type FunctionTexts = ReturnType<typeof literalFunctionTexts>;
+
+/** Whether code of the sources, or of a literal `Function` text in them (`Function("return this")()`), holds the global object. */
+const holdsGlobalObject = (sources: readonly ts.SourceFile[], functions: FunctionTexts): boolean =>
+  [...sources, ...functions.map(({ source }) => source)].some(sourceMayWriteGlobalObject);
+
 /** Whether the code of the program, the written texts included, may replace the global `eval`. */
-const mayReplaceEval = ({ checker, sourceFiles }: MultiTypedAST): boolean =>
-  sourceFiles.some(holdsGlobalObject) && mayWriteGlobalKey(checker, sourceFiles, "eval", new Set());
+function mayReplaceEval({ checker, sourceFiles }: MultiTypedAST): boolean {
+  const functions = sourceFiles.flatMap(literalFunctionTexts);
+  if (!holdsGlobalObject(sourceFiles, functions)) return false;
+  const seen = new Set<ts.Node>(functions.map(({ callee }) => callee));
+  return (
+    mayWriteGlobalKey(checker, sourceFiles, "eval", seen) ||
+    functions.some(({ source }) => sourceMayWriteUnspelledMember(source) || sourceMayWriteBindingUnseen(source, "eval"))
+  );
+}
 
 /** The graph with the edits that `facts` allow, analyzed again; undefined where there are none. */
 function written(

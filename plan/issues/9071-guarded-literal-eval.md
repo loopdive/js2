@@ -53,12 +53,16 @@ Measured 2026-12-24 on the Prepared path against CI's run on main `cbb0964c`, to
 - Control: of the 3,086 files that name `eval` or `Function` code, 3,076 ran (the harness leaves out ten of
   `staging/sm`). 775 newly pass with the four pieces together, none is lost.
 
+- Older tests that expected a refusal where a script replaces `eval` through the global object now run and agree with Node.
+
 ## Review
 
 A review with fresh context compared programs with Node. Corrected since: a replaced `eval` whose text declares a `var`
 aborts at the call, because the caller would keep the variable; `yield` and `for await` at the top of a text are refused,
 since the caller gives them another meaning; a script that starts with an eval call captures the original `eval` before it.
 `withInlinedEvals` is split by concern, and the test for a string statement is shared with the directive prologue.
+
+A `Function` text that only gives out the global object does not make the calls ask, so `Function` stays the realm's there.
 
 ## Left out
 

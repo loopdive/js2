@@ -251,6 +251,17 @@ export function literalDynamicCodeTexts(
   );
 }
 
+/** The literal `Function` texts of `file`, parsed, with the reference that each of their sites calls. */
+export function literalFunctionTexts(file: ts.SourceFile): readonly { callee: ts.Expression; source: ts.SourceFile }[] {
+  if (!file.text.includes("Function")) return [];
+  return qualifyingSites(file, true)
+    .filter(({ kind }) => kind === "function")
+    .map(({ site, name, text }) => ({
+      callee: literalSiteCallee(site),
+      source: ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS),
+    }));
+}
+
 /** Sloppy statement evals predate the standalone extension. Only a completion or an inherited-strict
  * statement needs the extended discovery rules when the compiler verifies the supplied sources. */
 function needsStandaloneGlobalEval(
