@@ -632,6 +632,16 @@ const VERDICTS = {
     why: "Writes a resizable vector's logical length.",
     evidence: [{ file: NODES, quote: "Update the logical length of an already-allocated vector." }],
   },
+  "buffer.get": {
+    verdict: "neutral",
+    why: "A planned in-bounds load of a number at an i32 index into memory that the program allocates once. The surrounding IR compares the index with the length and answers a missing element.",
+    evidence: [{ file: NODES, quote: "Read element `index` (i32) of a number buffer, which has it" }],
+  },
+  "buffer.set": {
+    verdict: "neutral",
+    why: "The store that belongs to `buffer.get`. It keeps the low bits of an i32, and the surrounding IR turns a JS number into that i32.",
+    evidence: [{ file: NODES, quote: "Store an i32, of which a packed element keeps the low bits" }],
+  },
   "vec.new_fixed": {
     verdict: "neutral",
     why: "Builds a dense vector from statically-known elements. Sparse literals are explicitly out of scope and fall back to legacy, so no hole can reach this node.",

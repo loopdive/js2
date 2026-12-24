@@ -9,6 +9,7 @@ import {
 import { findVacantPropertySlot } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { emptyOptionalFields } from "../../../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
@@ -40,6 +41,7 @@ export interface RecordLayout extends NativeReceiverSlots {
   /** Whether an inherited data property lets an assignment append (`record-shadowing.ts`). */
   readonly shadows?: number;
   readonly record: number;
+  /** How many fields the ordinary object has; the record's own come after them. */
   readonly offset: number;
 }
 export const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
@@ -161,6 +163,7 @@ export function allocateRecord(d: RecordLayout): NeutralInstr[] {
     n(0),
     n(0),
     n(0),
+    ...emptyOptionalFields(d.offset),
     { op: "global.get", index: d.emptyShape },
     ...inlineSlots.map(() => nil(flags.noneHeap)),
     { op: "record.new", type: d.record },

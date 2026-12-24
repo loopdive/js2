@@ -3,7 +3,7 @@ import { ts } from "../ts-api.js";
 import { isUseStrictDirectiveExpression } from "./use-strict-directive.js";
 
 /** True when the prologue of `body` opens with a `"use strict"` directive. */
-function hasUseStrictPrologue(statements: readonly ts.Statement[]): boolean {
+export function hasUseStrictPrologue(statements: readonly ts.Statement[]): boolean {
   for (const s of statements) {
     // A Directive Prologue is a leading run of ExpressionStatements whose
     // expression is a string literal. The first non-directive statement ends it.

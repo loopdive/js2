@@ -38,6 +38,7 @@ import {
   IrUnop,
   IrValueId,
   IrValueIdAllocator,
+  IrVecAccess,
   irFnctor,
   irTypeEquals,
 } from "./nodes.js";
@@ -58,6 +59,7 @@ import { defaultTagDomain } from "./producer.js";
 import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
 import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./intrinsics.js";
+import { BUFFER_LAYOUTS, type IrNumberBuffer } from "./core/number-buffers.js";
 import { readsCallFrame } from "./core/closure-invocation-callables.js";
 import { IrInvariantError } from "./outcomes.js";
 
@@ -1784,22 +1786,36 @@ export class IrFunctionBuilder {
    * Index into a vec's data array. `indexI32` MUST be an i32-typed SSA value
    * (not f64). `elemType` is the element's IrType, and the result carries it.
    */
-  emitVecGet(vec: IrValueId, indexI32: IrValueId, elemType: IrType): IrValueId {
+  emitVecGet(vec: IrValueId, indexI32: IrValueId, elemType: IrType, access: IrVecAccess = {}): IrValueId {
     const result = this.freshValue(elemType);
-    this.pushInstr({ kind: "vec.get", vec, index: indexI32, result, resultType: elemType });
+    this.pushInstr({ kind: "vec.get", vec, index: indexI32, ...access, result, resultType: elemType });
     return result;
   }
 
   /** Store one value into a planned dense-vector element. */
-  emitVecSet(vec: IrValueId, indexI32: IrValueId, newValue: IrValueId): void {
+  emitVecSet(vec: IrValueId, indexI32: IrValueId, newValue: IrValueId, access: IrVecAccess = {}): void {
     this.pushInstr({
       kind: "vec.set",
       vec,
       index: indexI32,
       newValue,
+      ...access,
       result: null,
       resultType: null,
     });
+  }
+
+  /** Read an element the number buffer has. */
+  emitBufferGet(buffer: IrNumberBuffer, index: IrValueId): IrValueId {
+    const resultType = irVal({ kind: BUFFER_LAYOUTS[buffer.element].value });
+    const result = this.freshValue(resultType);
+    this.pushInstr({ kind: "buffer.get", buffer, index, result, resultType });
+    return result;
+  }
+
+  /** Store into an element the number buffer has. */
+  emitBufferSet(buffer: IrNumberBuffer, index: IrValueId, newValue: IrValueId): void {
+    this.pushInstr({ kind: "buffer.set", buffer, index, newValue, result: null, resultType: null });
   }
 
   /** Update the logical i32 length of an already-allocated vector. */

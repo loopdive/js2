@@ -4,7 +4,7 @@ import { WELL_KNOWN_SYMBOL_IDS } from "./well-known-symbols.js";
 /** The catalog id of RegExp.prototype's method under the well-known symbol `name`. */
 const regexpSymbolMethodId = (name: string): string => `%RegExp.prototype[@@${name}]%`;
 
-const method = <Name extends "split" | "match" | "search" | "replace">(
+const method = <Name extends "split" | "match" | "search" | "replace" | "matchAll">(
   name: Name,
   length: number,
   operations: readonly string[],
@@ -27,5 +27,6 @@ export const REGEXP_SYMBOL_METHODS = [
   method("match", 1, ["RegExpExec", "AdvanceStringIndex"]),
   method("search", 1, ["RegExpExec", "SameValue"]),
   method("replace", 2, ["RegExpExec", "AdvanceStringIndex", "GetSubstitution"]),
+  method("matchAll", 1, ["SpeciesConstructor", "Construct", "CreateRegExpStringIterator"]),
 ] as const;
 export type RegExpSymbolMethod = (typeof REGEXP_SYMBOL_METHODS)[number];
