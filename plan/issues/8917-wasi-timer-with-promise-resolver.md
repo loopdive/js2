@@ -83,4 +83,11 @@ names no timer is byte-identical.
   numeric id, and `setImmediate` is absent. An async `main` on linear memory is
   refused (`coerce.to_externref`), with or without timers. An `unref`ed timer
   that shares its deadline with the last awaited one does not run, and a program
-  that replaces `Promise.prototype.then` gets no timers.
+  that replaces `Promise.prototype.then` gets no timers. The TypeError for a
+  callback that is no function has node's text only up to what was received, and
+  no `code`.
+- Conditions: the library is JavaScript, so a program compiled without `allowJs`
+  gets no timers. A Script that declares a global the library reads (`Number`,
+  `Date`, `Object`) and names a timer is refused, as with every realm library.
+- An `unref`ed timer waits only while another keeps the program running, so it does
+  not delay the end of a program with a clock (#8920).

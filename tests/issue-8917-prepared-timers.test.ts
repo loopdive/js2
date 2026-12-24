@@ -84,3 +84,16 @@ setTimeout(function () { console.log("again " + again); if (again-- > 0) this.re
     "standalone",
   );
 }, 240_000);
+
+it("waits for an unawaited timer again once another keeps the program running, and calls no replaced apply", async () => {
+  await printsAsNode(
+    {
+      "main.mjs": `Function.prototype.apply = () => console.log("replaced");
+const back = setTimeout(() => console.log("back"), 40).unref();
+const often = setInterval(() => console.log("often"), 25); often.unref();
+setTimeout(() => console.log("60"), 60);
+setTimeout(() => { console.log("first"); back.ref(); }, 10).unref().ref();`,
+    },
+    "standalone",
+  );
+}, 240_000);

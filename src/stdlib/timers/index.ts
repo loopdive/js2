@@ -10,10 +10,21 @@ interface AgentWaiters {
 }
 
 const { waitAsync, notify } = Atomics as unknown as AgentWaiters;
+const { apply } = Reflect;
+const { now } = Date;
 const LONGEST_DELAY = 2 ** 31 - 1;
 
-/** The active timers that keep the program running: without one it ends, whatever other timers it has. */
+/** The number of active timers that keep the program running: without one it ends, whatever other timers it has. */
 let awaited = 0;
+/** The other active timers. They wait only as long as one that counts does: a wait would keep the program running. */
+const unawaited: Timeout[] = [];
+
+function countAwaited(change: number): void {
+  const before = awaited;
+  awaited += change;
+  if (awaited === 0) for (const timer of unawaited) timer.pause();
+  else if (before === 0) for (const timer of unawaited) timer.resume();
+}
 
 /** What `setTimeout` answers. */
 class Timeout {
@@ -21,6 +32,7 @@ class Timeout {
   private isActive = false;
   private isAwaited = true;
   private isCleared = false;
+  private deadline = 0;
   /** The number of the wait that counts: a refresh in the callback of an interval starts the next one itself. */
   private waits = 0;
 
@@ -33,22 +45,36 @@ class Timeout {
     this.refresh();
   }
 
-  private wait(): void {
+  private wait(timeout: number): void {
     const own = ++this.waits;
-    waitAsync(this.place, 0, 0, this.delay).value.then((end) => {
-      if (end !== "timed-out" || awaited === 0) return;
+    waitAsync(this.place, 0, 0, timeout).value.then((end) => {
+      if (end !== "timed-out") return;
       if (!this.repeats) this.stop();
-      this.callback.apply(this, this.args);
-      if (this.isActive && this.waits === own) this.wait();
+      apply(this.callback, this, this.args);
+      if (this.isActive && this.waits === own) this.begin();
     });
+  }
+
+  private begin(): void {
+    this.deadline = now() + this.delay;
+    if (awaited > 0) this.wait(this.delay);
+  }
+
+  pause(): void {
+    notify(this.place, 0);
+  }
+
+  resume(): void {
+    this.wait(Math.max(this.deadline - now(), 1));
   }
 
   refresh(): this {
     if (this.isCleared) return this;
     this.stop();
     this.isActive = true;
-    if (this.isAwaited) awaited++;
-    this.wait();
+    if (this.isAwaited) countAwaited(1);
+    else unawaited.push(this);
+    this.begin();
     return this;
   }
 
@@ -62,22 +88,31 @@ class Timeout {
   private stop(): void {
     if (!this.isActive) return;
     this.isActive = false;
-    if (this.isAwaited) awaited--;
+    if (this.isAwaited) countAwaited(-1);
+    else this.leaveUnawaited();
     notify(this.place, 0);
   }
 
-  private setAwaited(isAwaited: boolean): this {
-    if (this.isActive && this.isAwaited !== isAwaited) awaited += isAwaited ? 1 : -1;
-    this.isAwaited = isAwaited;
-    return this;
+  private leaveUnawaited(): void {
+    unawaited.splice(unawaited.indexOf(this), 1);
   }
 
   ref(): this {
-    return this.setAwaited(true);
+    if (this.isActive && !this.isAwaited) {
+      countAwaited(1);
+      this.leaveUnawaited();
+    }
+    this.isAwaited = true;
+    return this;
   }
 
   unref(): this {
-    return this.setAwaited(false);
+    if (this.isActive && this.isAwaited) {
+      unawaited.push(this);
+      countAwaited(-1);
+    }
+    this.isAwaited = false;
+    return this;
   }
 
   hasRef(): boolean {
