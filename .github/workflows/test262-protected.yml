@@ -25,6 +25,7 @@ on:
       - "scripts/compiler-fork-worker.mjs"
       - "scripts/compiler-pool.ts"
       - "scripts/generate-editions.ts"
+      - "scripts/prune-node-modules.mjs"
       - "scripts/quickjs-artifact/**"
       - "scripts/test262-*"
       - "tests/test262-*"
@@ -66,7 +67,8 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - uses: ./.github/actions/setup-node-pnpm
-      - run: pnpm install --frozen-lockfile
+        with:
+          test262: "true"
       - name: Collect the ever-green list and the scope's paths
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,6 +108,8 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
       - uses: ./.github/actions/test262-runner-setup
         with:
           providers: "false"
@@ -139,6 +143,8 @@ jobs:
           fetch-depth: 30
           persist-credentials: false
       - uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
       - uses: ./.github/actions/test262-runner-setup
         with:
           providers: "false"

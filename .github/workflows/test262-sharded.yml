@@ -71,6 +71,7 @@ on:
       - "scripts/test262-edition-ratchet-baseline.json"
       - "scripts/test262-edition-verdict.sh"
       - "scripts/build-test262-bundles.sh"
+      - "scripts/prune-node-modules.mjs"
       - "scripts/test262-run-shard.sh"
       - "scripts/test262-evergreen.ts"
       - "scripts/test262-post-merge-alarm.mjs"
@@ -466,6 +467,8 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 1
+          # (#8931) The diff compares trees; only its scripts need files.
+          sparse-checkout: scripts
       # NOTE: `detect` runs BEFORE the matrix step — the matrix is now built
       # only for the lanes `detect` says can move (see below).
       - name: Detect test262-relevant changes
@@ -1477,9 +1480,23 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 1
+          # (#8931) Everything but the folders no shard reads. The merge job
+          # reads the shards' results, never this tree.
+          sparse-checkout: |
+            /*
+            !/dashboard/
+            !/docs/
+            !/plan/
+            !/website/
+            !/tests/*.test.ts
+            !/tests/equivalence/
+            /tests/test262-*
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and pnpm (cached)
         uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
 
       # (#7537) Shared with the legacy shards and both re-checks; the IR lane
       # links no provider, and none is built in merge_group.
@@ -1566,8 +1583,8 @@ jobs:
           # (#7537) This job runs the measured code; keep no token in .git.
           persist-credentials: false
       - uses: ./.github/actions/setup-node-pnpm
-      - name: Set up node dependencies
-        run: pnpm install --frozen-lockfile
+        with:
+          test262: "true"
       - uses: actions/download-artifact@v7
         with:
           pattern: test262-measurement-ir-standalone-shard-*
@@ -1974,6 +1991,8 @@ jobs:
       - name: Setup Node and pnpm (cached)
         if: env.SHARDS_RAN == 'true'
         uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
 
       # (#7537) The bundles and providers serve the completed-edition re-check.
       - name: Set up the test262 runner
