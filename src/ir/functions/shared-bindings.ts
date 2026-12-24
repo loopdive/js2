@@ -6,7 +6,7 @@
  * `for-of` head and a catch parameter.
  */
 import { ts } from "../../ts-api.js";
-import { hasDynamicScope, identifierValueSymbol, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
+import { hasDynamicScope, identifierValueSymbol, identifierWritesOf } from "../../shared/binding-writes.js";
 import { argumentsUsePlan } from "../analysis/ast-scope.js";
 import type { InPlaceResolver } from "./in-place-callback.js";
 import { storesBinding } from "../bindings/const-binding-writes.js";
@@ -94,10 +94,10 @@ function namedSymbols(region: ts.Node, checker: ts.TypeChecker): NamedSymbols {
       }
       if (storesBinding(node as ts.Identifier)) written.add(symbol);
     }
-    // The initializer of a `var` inside a catch writes the catch parameter of its name (B.3.4), not the `var`.
-    for (const name of varDeclaratorWrittenNames(node)) {
-      const target = checker.resolveName(name.text, name, ts.SymbolFlags.Value, false);
-      if (target !== undefined && target !== checker.getSymbolAtLocation(name)) written.add(target);
+    // A `var` inside a catch that stores where it stands writes the catch parameter of its name (B.3.4), not the `var`.
+    for (const { target } of identifierWritesOf(node)) {
+      const stored = checker.resolveName(target.text, target, ts.SymbolFlags.Value, false);
+      if (stored !== undefined && stored !== identifierValueSymbol(checker, target)) written.add(stored);
     }
     ts.forEachChild(node, (part) => visit(part, inside || (node !== region && runsLater(part, node))));
   };
