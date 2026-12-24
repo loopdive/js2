@@ -444,16 +444,20 @@ export function verifyEmissionSchedule(
     return false;
   };
 
+  // (#8962) The earliest execution from each effectful instruction on: past the last one that executes no later than
+  // `i`, every pair keeps program order.
+  const earliest = effectful.map((i) => emissionIdx[i]!);
+  for (let b = earliest.length - 2; b >= 0; b--) earliest[b] = Math.min(earliest[b]!, earliest[b + 1]!);
+
   for (let a = 0; a < effectful.length; a++) {
-    for (let b = a + 1; b < effectful.length; b++) {
-      const i = effectful[a]!;
+    const i = effectful[a]!;
+    const ei = emissionIdx[i]!;
+    for (let b = a + 1; b < effectful.length && earliest[b]! <= ei; b++) {
       const k = effectful[b]!;
-      const fi = effectsOf(instrs[i]!, cache);
-      const fk = effectsOf(instrs[k]!, cache);
-      if (!effectsConflict(fi, fk)) continue;
-      const ei = emissionIdx[i]!;
       const ek = emissionIdx[k]!;
       if (ei < ek) continue; // program order preserved
+      const fi = effectsOf(instrs[i]!, cache);
+      if (!effectsConflict(fi, effectsOf(instrs[k]!, cache))) continue;
       if (ei === ek) {
         const r = instrs[i]!.result;
         if (r !== null && treeConsumes(k, r) && canRunInside(fi, instrs[k]!)) continue; // operand-before-consumer

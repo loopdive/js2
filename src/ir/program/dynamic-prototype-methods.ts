@@ -67,7 +67,7 @@ import {
   FUNCTION_PROTOTYPE_ID,
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
-  BUFFER_RESIZE_METHOD,
+  BUFFER_RESIZE_METHODS,
   BUFFER_TRANSFER_METHODS,
   NAMED_BUFFER_GETTERS,
   NATIVE_GETTER_IDS,
@@ -140,7 +140,6 @@ import {
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
   reachesIteratorPrototype,
-  holdsRegExpExec,
   namesUnheldSymbol,
   readsSymbolKey,
   type LegalizationProgram,
@@ -189,6 +188,8 @@ import {
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
 import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { REGEXP_ESCAPE_ID, REGEXP_ESCAPE_METHOD } from "../../runtime/contracts/native-realm-catalog.js";
+import { regexpEscape } from "./regexp-escape.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -308,9 +309,9 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   const ids = [
     ...NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held),
-    ...(holdsFamily(program, "buffer")
-      ? NAMED_BUFFER_GETTERS.filter(([name]) => heldAsValue(program, { name })).map(([, id]) => id)
-      : []),
+    ...NAMED_BUFFER_GETTERS.filter((row) => holdsFamily(program, row.family) && heldAsValue(program, row)).map(
+      ({ id }) => id,
+    ),
     ...(reachesIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
   ];
   // A descriptor can expose any held @@species getter. TypedArray is reached
@@ -336,6 +337,14 @@ const bufferSliceRung = (name: ByteBuffer): BuiltinRung =>
   identityRung(realmMethodId(`${name}.prototype`, "slice"), (b, call, r) => bufferSlice(b, call, name, r), {
     name: "slice",
   });
+
+/** (#8692, #8929) `resize`, or a shared buffer's `grow`. */
+const bufferResizeRung = (owner: ByteBuffer): BuiltinRung => {
+  const name = BUFFER_RESIZE_METHODS[owner];
+  return identityRung(realmMethodId(`${owner}.prototype`, name), (b, call, r) => bufferResize(b, call, owner, r), {
+    name,
+  });
+};
 
 /** (#8083) Array's statics: IsArray reads no `this`, the others construct theirs. */
 const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf, fromAsync: arrayFromAsync };
@@ -386,9 +395,7 @@ const ARRAY_ALGORITHMS = {
 /** The methods of an ArrayBuffer and a DataView. */
 const bufferRungs = (program: LegalizationProgram): BuiltinRung[] => [
   bufferSliceRung("ArrayBuffer"),
-  identityRung(realmMethodId("ArrayBuffer.prototype", BUFFER_RESIZE_METHOD), bufferResize, {
-    name: BUFFER_RESIZE_METHOD,
-  }),
+  bufferResizeRung("ArrayBuffer"),
   ...BUFFER_TRANSFER_METHODS.map((name) =>
     identityRung(realmMethodId("ArrayBuffer.prototype", name), (b, call, r) => bufferTransfer(b, call, name, r), {
       name,
@@ -473,7 +480,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...(holdsFamily(program, "buffer") ? bufferRungs(program) : []),
-    ...(holdsFamily(program, "sharedBuffer") ? [bufferSliceRung("SharedArrayBuffer")] : []),
+    ...(holdsFamily(program, "sharedBuffer")
+      ? [bufferSliceRung("SharedArrayBuffer"), bufferResizeRung("SharedArrayBuffer")]
+      : []),
     ...(holdsFamily(program, "typedArray")
       ? [
           ...BUILTIN_RUNG_NAMES.typedArrayStatics.map((name) =>
@@ -579,7 +588,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
           identityRung(REGEXP_COMPILE_ID, regexpCompile, { name: REGEXP_COMPILE_METHOD }),
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
-          ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
+          identityRung(REGEXP_ESCAPE_ID, regexpEscape, { name: REGEXP_ESCAPE_METHOD, thisless: true }),
+          identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD }),
         ]
       : []),
     ...(holdsFamily(program, "collection")

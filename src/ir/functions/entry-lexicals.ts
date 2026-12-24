@@ -94,14 +94,20 @@ function madeAtEntry(
   );
 }
 
-function lexicalNames(list: LexicalList): LexicalDeclaration[] {
+/** What the variable statements other than `var` and the class statements of `list` declare. */
+export function lexicalNames(list: LexicalList): LexicalDeclaration[] {
   return blockScopeStatements(list).flatMap((statement) => {
     if (ts.isClassDeclaration(statement)) return isClassDefinition(statement) ? [statement as LexicalDeclaration] : [];
-    if (!ts.isVariableStatement(statement) || isVarDeclarationList(statement.declarationList)) return [];
-    return statement.declarationList.declarations.flatMap((declaration) =>
-      ts.isIdentifier(declaration.name) ? [declaration as LexicalDeclaration] : [...patternLeaves(declaration.name)],
-    );
+    return ts.isVariableStatement(statement) ? lexicalListNames(statement.declarationList) : [];
   });
+}
+
+/** What `list` declares lexically: nothing if it is a `var` list. */
+export function lexicalListNames(list: ts.VariableDeclarationList): LexicalDeclaration[] {
+  if (isVarDeclarationList(list)) return [];
+  return list.declarations.flatMap((declaration) =>
+    ts.isIdentifier(declaration.name) ? [declaration as LexicalDeclaration] : [...patternLeaves(declaration.name)],
+  );
 }
 
 /** Whether `name` is the declared name, or stands in the class it names, whose own binding it reads (§15.7.14 step 3). */

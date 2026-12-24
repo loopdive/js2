@@ -1,72 +1,40 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8952) A lexical declaration of a block, a function body or a `for` head hides the outer binding of its name from
+ * the scope's entry on. Code that may use the name before the declaration ran finds the checked cell that the entry
+ * makes for it (`functions/entry-lexical-cells.ts`). Where there is no such cell the name is not in scope, and the unit
+ * is refused: it never reads the outer binding.
+ */
 import { ts } from "../../ts-api.js";
-import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { hasDynamicScope } from "../../shared/binding-writes.js";
+import { lexicalListNames, lexicalNames } from "../functions/entry-lexicals.js";
 import { onPreparedDynamicLane } from "../functions/function-object-lowering.js";
 import type { ScopeBinding } from "../from-ast.js";
 
-// A child block owns a fresh binding from entry. Until the declaration has
-// run, resolving the name to an outer slot would violate the temporal dead
-// zone. A binding that such code or a function may name is left to the block's
-// entry (`functions/entry-lexical-cells.ts`).
-function canHide(statements: readonly ts.Statement[], d: ts.VariableDeclaration, name: string): boolean {
-  const unsafe = (node: ts.Node): boolean => {
-    if (ts.isFunctionLike(node) || ts.isClassLike(node) || ts.isWithStatement(node)) return true;
-    if (ts.isIdentifier(node)) {
-      if (node.text === "eval") return true;
-      if (node.text === name && node !== d.name && node.pos < d.end) return true;
-    }
-    return ts.forEachChild(node, unsafe) === true;
-  };
-  return !statements.some(unsafe);
-}
-
-interface BlockContext {
+interface ShadowingContext {
   readonly resolver?: Parameters<typeof onPreparedDynamicLane>[0];
   readonly scope: Map<string, ScopeBinding>;
   readonly moduleBindings?: ReadonlyMap<string, unknown>;
   readonly objectEnvironment?: unknown;
 }
 
-/** Shadow both local and module storage. Restore the exact outer binding
- * before the caller joins flow facts from this block with other branches. */
-export function lowerScopedBlock<C extends BlockContext>(
-  statements: readonly ts.Statement[],
-  cx: C,
-  hoist: (s: readonly ts.Statement[], c: C) => void,
-  body: (s: readonly ts.Statement[], c: C) => void,
-): void {
-  const hidden = new Map<string, ScopeBinding>();
-  const block = statements[0]?.parent;
-  if (
-    onPreparedDynamicLane(cx.resolver) &&
-    !cx.objectEnvironment &&
-    block &&
-    ts.isBlock(block) &&
-    !ts.isCatchClause(block.parent)
-  ) {
-    for (const stmt of statements) {
-      if (!ts.isVariableStatement(stmt) || isVarDeclarationList(stmt.declarationList)) continue;
-      for (const d of stmt.declarationList.declarations) {
-        if (!ts.isIdentifier(d.name)) continue;
-        const name = d.name.text;
-        const outer = cx.scope.get(name);
-        if (outer && canHide(statements, d, name)) hidden.set(name, outer);
-      }
-    }
-  }
-  let local = cx;
-  if (hidden.size) {
-    const moduleBindings = cx.moduleBindings && new Map(cx.moduleBindings);
-    for (const name of hidden.keys()) {
-      cx.scope.delete(name);
-      moduleBindings?.delete(name);
-    }
-    local = { ...cx, moduleBindings };
-  }
-  try {
-    hoist(statements, local);
-    body(statements, local);
-  } finally {
-    for (const [name, binding] of hidden) cx.scope.set(name, binding);
-  }
+/** The names `scope` declares lexically, where its code names bindings by identifiers alone. */
+function shadowingNames(scope: ts.Block | ts.ForStatement, cx: ShadowingContext): readonly string[] {
+  if (!onPreparedDynamicLane(cx.resolver) || cx.objectEnvironment || hasDynamicScope(scope)) return [];
+  if (ts.isBlock(scope)) return lexicalNames(scope).map(({ name }) => name.text);
+  const head = scope.initializer;
+  return head && ts.isVariableDeclarationList(head) ? lexicalListNames(head).map(({ name }) => name.text) : [];
+}
+
+/**
+ * Drops the outer bindings of the names `scope` declares: the local ones from `cx.scope` itself, which is the scope's
+ * own copy, the module ones (`<module-init>` only) from the context it answers.
+ */
+export function hideShadowed<C extends ShadowingContext>(scope: ts.Block | ts.ForStatement, cx: C): C {
+  const names = shadowingNames(scope, cx);
+  for (const name of names) cx.scope.delete(name);
+  if (!names.some((name) => cx.moduleBindings?.has(name))) return cx;
+  const moduleBindings = new Map(cx.moduleBindings);
+  for (const name of names) moduleBindings.delete(name);
+  return { ...cx, moduleBindings };
 }
