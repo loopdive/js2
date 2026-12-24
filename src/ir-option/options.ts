@@ -78,6 +78,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   entryDeclarations: "no effect",
 
   // The output's form.
+  prefer: "forwarded",
   optimize: "read",
   preserveDebugNames: "read",
   omitFunctionSource: "forwarded",

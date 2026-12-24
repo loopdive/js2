@@ -105,6 +105,7 @@ import {
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
 import { sharedArrayToLocaleString, sharedArrayToString } from "./dynamic-array-join.js";
 import { sharedRegExpToString } from "./regexp-to-string.js";
+import { sharedJsonRevive } from "./dynamic-json-parse.js";
 import { dynamicJsonStringify, sharedJsonSerialize } from "./dynamic-json-stringify.js";
 import {
   ARRAY_TO_LOCALE_STRING_HELPER,
@@ -112,6 +113,7 @@ import {
   ARRAY_TO_STRING_HELPER,
   BIND_THIS_HELPER,
   JSON_FORMAT_HELPER,
+  JSON_REVIVE_HELPER,
   JSON_SERIALIZE_HELPER,
   REGEXP_TO_STRING_HELPER,
   ARRAY_FROM_HELPER,
@@ -130,6 +132,7 @@ import {
   IR_DYN_ITERATOR_VALUE,
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
+import { AGENT_ENTRY_ALGORITHMS } from "./dynamic-agent-waiters.js";
 import {
   IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
@@ -387,6 +390,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
   [JSON_SERIALIZE_HELPER, sharedJsonSerialize],
   [JSON_FORMAT_HELPER, sharedJsonSerialize],
+  [JSON_REVIVE_HELPER, sharedJsonRevive],
   [ARRAY_FROM_HELPER, sharedArrayFrom],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
   [CONSTRUCT_LIST_HELPER, constructListFunction],
@@ -399,6 +403,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   ...MEMBER_ACCESS_ALGORITHMS,
   ...COLLECTION_FILL_ALGORITHMS,
   ...ITERATION_ALGORITHMS,
+  ...AGENT_ENTRY_ALGORITHMS,
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
@@ -484,7 +489,7 @@ export function legalizeDynamicValues(
   const errors = holdsFamily(program, "error");
   // The conversions' built-in methods are written with the whole function's builders (`objectStatics`, below).
   const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
-  const { stringOf, keyTextOf, toNumber, primitiveOf } = conversions;
+  const { stringOf, propertyKeyOf, toNumber, primitiveOf } = conversions;
   const addition = additionBuilder(builders, conversions, program);
   const comparisons = comparisonBuilders(builders, conversions, boxedNumber, program);
   const numerics = numericOperatorBuilders(builders, conversions, program);
@@ -501,7 +506,7 @@ export function legalizeDynamicValues(
     errors,
     objects: program.objects,
     stringOf,
-    keyTextOf,
+    propertyKeyOf,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
     unheldSymbolKeys: unheldSymbolKeyOwners(program, admitted),
@@ -533,7 +538,7 @@ export function legalizeDynamicValues(
   const objectStatics = {
     ...builders,
     stringOf,
-    keyTextOf,
+    propertyKeyOf,
     primitivesOf: conversions.primitivesOf,
     toNumber,
     primitiveOf,
@@ -611,6 +616,8 @@ export function legalizeDynamicValues(
         return [intrinsic(instr, "js.value.undefined", [])];
       case "dyn.to_string":
         return stringOf(instr, instr.value, instr.result!);
+      case "dyn.string_carrier":
+        return [intrinsic(instr, "js.value.as_string", [instr.value])];
       case "dyn.truthy":
         return [intrinsic(instr, "js.value.to_boolean", [instr.value])];
       case "dyn.to_number":
