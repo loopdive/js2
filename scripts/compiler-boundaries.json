@@ -363,7 +363,6 @@
         "src/backend/wasmgc/resources/native-errors.ts",
         "src/backend/wasmgc/resources/native-values.ts",
         "src/backend/wasmgc/resources/native-string-number.ts",
-        "src/backend/wasmgc/resources/native-json-reviver.ts",
         "src/backend/wasmgc/resources/native-decimal-binary64.ts",
         "src/backend/wasmgc/resources/native-json-parse.ts",
         "src/backend/wasmgc/resources/native-string-flatten.ts",
@@ -528,7 +527,7 @@
         "src/runtime/wasmgc/values/decimal-fast-binary64.ts",
         "src/runtime/wasmgc/values/decimal-to-binary64.ts",
         "src/runtime/wasmgc/values/json-parse-string.ts",
-        "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+        "src/runtime/wasmgc/values/json-record-bodies.ts",
         "src/runtime/wasmgc/values/json-parse-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
         "src/runtime/wasmgc/values/number-bodies.ts",
@@ -2218,6 +2217,14 @@
   ],
   "moves": [
     {
+      "from": "src/backend/wasmgc/resources/native-json-reviver.ts",
+      "to": "src/backend/wasmgc/resources/native-json-parse.ts"
+    },
+    {
+      "from": "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+      "to": "src/runtime/wasmgc/values/json-record-bodies.ts"
+    },
+    {
       "from": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
       "to": "src/stdlib/number/exact-decimal.ts"
     },
@@ -2832,6 +2839,86 @@
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
+      "path": "src/isolate/channel.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/isolate/index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/isolate/membrane.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/isolate/module-graph.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/link/byte-reader.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/link/containment.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/link/emit.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/link/instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/link/layout.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/link/placeholders.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
       "path": "src/runtime/wasmgc/values/backward-array-scan-body.ts",
@@ -3594,11 +3681,6 @@
       "layer": "backend-wasmgc"
     },
     {
-      "path": "src/backend/wasmgc/resources/native-json-reviver.ts",
-      "state": "clean",
-      "layer": "backend-wasmgc"
-    },
-    {
       "path": "src/backend/wasmgc/resources/native-decimal-binary64.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -3744,7 +3826,7 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+      "path": "src/runtime/wasmgc/values/json-record-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -15101,6 +15183,22 @@
       "nextBoundary": "Move eval declaration and global-receiver proofs into the frontend with prepared Script admission."
     },
     {
+      "path": "src/ir/eval/eval-call-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/dynamic/unsupported-value.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
       "path": "src/ir/eval/isolated-activation-eval.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16442,12 +16540,12 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/passes/project-truth.ts",
+      "path": "src/ir/passes/project-conversion.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-passes",
       "owner": "8036",
-      "nextBoundary": "Truth projection shares intrinsic validation and operand renaming with the mixed inliner. Isolate those dependencies before activating the pass in ir-passes."
+      "nextBoundary": "The projection shares intrinsic validation and operand renaming with the mixed inliner. Isolate those dependencies before activating the pass in ir-passes."
     },
     {
       "path": "src/ir/passes/scalar-records.ts",
@@ -16456,6 +16554,22 @@
       "destination": "ir-passes",
       "owner": "8530",
       "nextBoundary": "Record replacement shares operand renaming with the mixed inliner. Isolate it before activating the pass in ir-passes."
+    },
+    {
+      "path": "src/ir/passes/sink-boxed-numbers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9044",
+      "nextBoundary": "The pass reads only the IR core, which still names the instruction model. It moves once the core's node module does not."
+    },
+    {
+      "path": "src/ir/passes/split-number-joins.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9048",
+      "nextBoundary": "The pass reads only the IR core, which still names the instruction model. It moves once the core's node module does not."
     },
     {
       "path": "src/ir/passes/simplify-cfg.ts",
@@ -22510,6 +22624,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-json-parse.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-raw-json.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -22715,6 +22834,11 @@
     },
     {
       "path": "src/shared/contracts/regexp-line-terminator.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/json-parse-record.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -23080,6 +23204,14 @@
       "destination": "frontend-ts",
       "owner": "7354",
       "nextBoundary": "Source scan of the built-in method names a program spells behind a prefix (#8805); moves with its one caller, source-plain-objects.ts, under frontend/ts."
+    },
+    {
+      "path": "src/ir/objects/new-target-survey.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "Which built-ins a Prepared program constructs with a newTarget of its own (#9040), split from source-plain-objects.ts; moves with it."
     },
     {
       "path": "src/ir/objects/source-plain-objects.ts",

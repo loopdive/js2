@@ -116,6 +116,7 @@ import {
   readEvalGlobalVar,
   setEvalGlobalVar,
 } from "./eval/literal-dynamic-code-lowering.js";
+import { lowerCertifiedGlobalEval, lowerRunTimeTextEval } from "./eval/eval-call-lowering.js";
 import {
   additiveOperandsProvable,
   binaryOperandsAdmissible,
@@ -7265,48 +7266,22 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (expr.questionDotToken)
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: optional call (?.()) not in slice 11 (${cx.funcName})`);
   const globalEval = exactGlobalEvalStatement(expr);
-  if (globalEval && cx.resolver?.globalEvalTarget) {
-    const target = cx.resolver.globalEvalTarget(expr);
-    if (
-      !statementPosition ||
-      cx.resolver.isAmbientBinding?.(globalEval.evalIdentifier) !== true ||
-      cx.scope.has("eval") ||
-      !target
-    ) {
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        `ir/from-ast: certified global eval lost an owning predicate (${cx.funcName})`,
-      );
-    }
-    const source = lowerExpr(globalEval.source, cx, { kind: "string" });
-    if (cx.builder.typeOf(source).kind !== "string") {
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        `ir/from-ast: certified global eval source is not a string (${cx.funcName})`,
-      );
-    }
-    const result = cx.builder.emitCall(
-      target,
-      [cx.builder.emitCoerceToExternref(source)],
-      irVal({ kind: "externref" }),
+  if (globalEval && cx.resolver?.globalEvalTarget)
+    return lowerCertifiedGlobalEval(expr, globalEval, statementPosition, cx, (source) =>
+      lowerExpr(source, cx, { kind: "string" }),
     );
-    if (result === null) {
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        `ir/from-ast: global eval provider returned void (${cx.funcName})`,
-      );
-    }
-    // Statement-position lowering records this as a zero-use side-effecting
-    // call; the backend emits the mandated Wasm `drop` for its externref result.
-    return result;
-  }
   const importModule = cx.resolver?.importCall?.(expr);
   if (importModule) return lowerImportCall(expr, importModule, cx, lowerDynamicStoreOperand);
   const literalCode = lowerLiteralDynamicCodeSite(expr, cx, () => functionObjectLoweringHost(cx));
   if (literalCode !== undefined) return literalCode;
+  const runTimeEval =
+    functionObjects.onPreparedDynamicLane(cx.resolver) &&
+    lowerRunTimeTextEval(
+      expr,
+      () => functionObjectLoweringHost(cx),
+      (text) => lowerDynamicStoreOperand(text, cx),
+    );
+  if (runTimeEval) return runTimeEval;
   if (globalEval && !resolvesToSourceBinding(globalEval.evalIdentifier))
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: eval statement has no eval provider in ${cx.funcName}`);
   const preparedPromiseAll = tryLowerPreparedAsyncPromiseAll({
