@@ -37,8 +37,7 @@ name three causes:
   loop in four predicates. A walk ends after about eight steps, and a long list adds nothing per element.
 - `src/frontend/builtins/prepare-object-create.ts`: a program without an admitted call gets one resolver that always
   answers `undefined`, and no snapshot.
-- `src/ir/analysis/effects.ts`: with the earliest execution point of all later instructions at hand, the check of one
-  instruction ends where none of them can run before it. A block in program order costs one look per instruction.
+- `src/ir/analysis/effects.ts`: the same bound on later instructions as issue 8962, word for word, so the two merge.
 - `benchmarks/octane/driver.mjs`: mandreel declares twelve functions twice, which only a script may do; the driver is a
   module. It leaves out the replaced ones.
 - `src/ir/eval/eval-call-lowering.ts`: mandreel has an `eval` of a run-time text that its benchmark never reaches. It
@@ -50,7 +49,6 @@ Node 22.24, 2026-12-24, shared cloud machine with four cores.
 
 - `isStrictMode` over mandreel's second parse: 40.6 s before, 1.3 s after; the first parse stays at about 1.3 s.
 - 35.7 million answers of the four predicates over 1,500 generated programs, asked in random order, equal the old ones.
-- 40,000 generated schedules give the same violations as the old check.
 - Mandreel (5 MB of source) compiles in 11 minutes, where it used to run out of time, into 17.4 MB of Wasm. It runs:
   21 to 29 s per run, far slower than V8. 39 % of that goes into finding its global variables by name.
 - Its driver declared twelve functions twice, legal in a script and an error in the module the harness makes of it. The

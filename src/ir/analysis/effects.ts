@@ -444,21 +444,19 @@ export function verifyEmissionSchedule(
     return false;
   };
 
-  // (#8981) The earliest any effectful instruction from `b` on executes: once that is after `i`, no later one can
-  // precede it, so a long block in program order takes one look per instruction instead of one per pair.
-  const earliestFrom: number[] = new Array(effectful.length + 1);
-  earliestFrom[effectful.length] = Infinity;
-  for (let b = effectful.length - 1; b >= 0; b--)
-    earliestFrom[b] = Math.min(emissionIdx[effectful[b]!]!, earliestFrom[b + 1]!);
+  // (#8962) The earliest execution from each effectful instruction on: past the last one that executes no later than
+  // `i`, every pair keeps program order.
+  const earliest = effectful.map((i) => emissionIdx[i]!);
+  for (let b = earliest.length - 2; b >= 0; b--) earliest[b] = Math.min(earliest[b]!, earliest[b + 1]!);
 
   for (let a = 0; a < effectful.length; a++) {
     const i = effectful[a]!;
     const ei = emissionIdx[i]!;
-    const fi = effectsOf(instrs[i]!, cache);
-    for (let b = a + 1; earliestFrom[b]! <= ei; b++) {
+    for (let b = a + 1; b < effectful.length && earliest[b]! <= ei; b++) {
       const k = effectful[b]!;
       const ek = emissionIdx[k]!;
       if (ei < ek) continue; // program order preserved
+      const fi = effectsOf(instrs[i]!, cache);
       if (!effectsConflict(fi, effectsOf(instrs[k]!, cache))) continue;
       if (ei === ek) {
         const r = instrs[i]!.result;
