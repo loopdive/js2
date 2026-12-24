@@ -1253,9 +1253,10 @@ it("looks for an index on the prototypes again only after one of them got a new 
   chain.body.splice(remembered + 1, 0, ...counter(mod, "searches").increment);
   chain.body.unshift(...counter(mod, "questions").increment);
   const { count } = runInstrumented(mod);
-  // The two pushes that meet a property ask twice, and what they find is not remembered.
-  expect(count("questions")).toBe(13);
-  expect(count("searches")).toBe(7);
+  // The two pushes that meet a property ask three times (the last time whether the array may be filled from its end,
+  // #8946), and what they find is not remembered.
+  expect(count("questions")).toBe(15);
+  expect(count("searches")).toBe(9);
 }, 60_000);
 
 it("reads live Array methods before arguments and falls back once on unsafe descriptors", async () => {
