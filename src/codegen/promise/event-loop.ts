@@ -5,7 +5,7 @@
  * node does. `_start` turns the loop until nothing is left to wait for; an `await` that no engine suspends turns it until
  * its promise has settled.
  */
-import type { Instr } from "../ir/types.js";
+import type { Instr } from "../../ir/types.js";
 import {
   type AsyncSchedulerState,
   type CodegenContextWithScheduler,
@@ -14,11 +14,11 @@ import {
   ensureMicrotaskQueue,
   getOrInitState,
   getOrRegisterPromiseType,
-} from "./async-scheduler.js";
-import type { CodegenContext } from "./context/types.js";
-import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
-import { addFuncType } from "./registry/types.js";
-import { ensureUnhandledRejectionTracking } from "./unhandled-rejection.js";
+} from "../async-scheduler.js";
+import type { CodegenContext } from "../context/types.js";
+import { mintDefinedFunc, pushDefinedFunc } from "../func-space.js";
+import { addFuncType } from "../registry/types.js";
+import { ensureUnhandledRejectionTracking } from "../unhandled-rejection.js";
 
 const NEXT = 0;
 

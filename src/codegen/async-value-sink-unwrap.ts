@@ -12,7 +12,7 @@ import type { AsyncConsumerKind } from "./async-cps.js";
 import type { Instr, ValType } from "../ir/types.js";
 import { PROMISE_STATE_REJECTED, getOrRegisterPromiseType } from "./async-scheduler.js";
 import { ensureExnTag } from "./registry/imports.js";
-import { buildSettlementWait } from "./event-loop.js";
+import { buildSettlementWait } from "./promise/event-loop.js";
 import { allocTempLocal, releaseTempLocal } from "./context/locals.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import type { InnerResult } from "./shared.js";

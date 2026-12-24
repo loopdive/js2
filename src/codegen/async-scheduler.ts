@@ -57,7 +57,7 @@ import { CARRIER_BAG_HAS } from "./carrier-bag-visibility.js";
 // (#2958, extracted for #3102) The unhandled-rejection substrate lives in its own
 // module; the inline hooks in this file (settle-body note, Promise.reject mint)
 // call these two. `ensureUnhandledRejectionReporter` is imported by index.ts.
-import { registerEventLoop } from "./event-loop.js";
+import { registerEventLoop } from "./promise/event-loop.js";
 import { ensureUnhandledRejectionTracking, buildNoteUnhandledRejection } from "./unhandled-rejection.js";
 import {
   buildPromiseRejectionEvent,

@@ -593,7 +593,7 @@ import {
   exportPromiseBoundaryIfRegistered,
   shiftAsyncSideChannelFuncIdxs,
 } from "./async-scheduler.js";
-import { buildEventLoopOfStart } from "./event-loop.js";
+import { buildEventLoopOfStart } from "./promise/event-loop.js";
 import { fillUnhandledRejectionReporter } from "./unhandled-rejection.js";
 import { buildTargetTaggedTry } from "../ir/try-table.js";
 import { inLiveShiftRange } from "../emit/resolve-layout.js"; // (#1916 S3) stable handles never shift

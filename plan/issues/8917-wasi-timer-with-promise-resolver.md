@@ -16,7 +16,7 @@ goal: correctness
 related: [2632, 8104, 8915]
 origin: "Project lead, 2026-12-24: try compiled programs on Wasmtime and edge platforms and write down what works and what is missing (#8915)"
 import-cycles-allow:
-  - largestSccSize: 694 # 2026-12-24 (#8917): `src/codegen/event-loop.ts`, split from `async-scheduler.ts`
+  - largestSccSize: 694 # 2026-12-24 (#8917): `src/codegen/promise/event-loop.ts`, split from `async-scheduler.ts`
 ---
 
 # #8917 — WASI: a promise resolved directly by setTimeout never settles, and the program exits with 0
@@ -62,7 +62,7 @@ this fix too, although it is otherwise frozen.
 
 ### Implementation Plan
 
-- `src/codegen/event-loop.ts` owns the loop that async-scheduler.ts held in three
+- `src/codegen/promise/event-loop.ts` owns the loop that async-scheduler.ts held in three
   variants: one timer per turn, by deadline, and the microtasks after each. An
   `await` whose promise is pending runs turns until it settles, at top level too.
 - `src/timers-prelude.ts`: a callback that is not a closure of the source (a
