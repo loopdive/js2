@@ -57,6 +57,7 @@ import type { ValType } from "../../wasm/model/instructions.js";
 import { defaultTagDomain } from "./producer.js";
 import type { TagDomain } from "../core/tag-domain.js";
 import { verifyIrIntrinsicInstruction } from "./intrinsic-verification.js";
+import { verifyLoopParameters } from "./loop-parameter-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
@@ -493,6 +494,7 @@ export function verifyIrFunction(
   // #1924 — build the def→IrType map once (O(n)); reused by the per-instruction
   // type rules and the branch-arg type check below.
   const { typeOf, operandTypes } = buildDefTypeMaps(func);
+  verifyLoopParameters(func, operandTypes, errors);
 
   for (const block of func.blocks) {
     verifyBlock(func, block, defs, errors, defBlock, dominance, domain, operandTypes);
@@ -1330,6 +1332,18 @@ function verifyBlock(
       block: here,
     });
   };
+  const define = ({ result }: IrInstr): void => {
+    if (result === null) return;
+    if (defs.has(result)) {
+      errors.push({
+        message: `duplicate SSA def for value ${result}`,
+        func: func.name,
+        block: block.id as number,
+      });
+    }
+    defs.add(result);
+    localDefs.add(result);
+  };
   // #2952 slice 2 — the label environment: the set of loop labels bound by
   // enclosing loops IN THE SAME BUFFER-NESTING CHAIN. A `br.label` is valid
   // iff its label is in scope here; this walk mirrors the lowering-time
@@ -1363,8 +1377,13 @@ function verifyBlock(
       // `while.loop` / `for.loop` read `condValue`, which their cond
       // buffer produces. Walk the cond buffer first so its def
       // is registered before we validate the `condValue` use — otherwise it
-      // would spuriously read as use-before-def. (#1844)
+      // would spuriously read as use-before-def. (#1844) The body of a
+      // `do … while` runs before its cond, which may read what it defines.
       if (instr.kind === "while.loop" || instr.kind === "for.loop") {
+        instr.inits?.forEach(checkUse);
+        for (const param of instr.params ?? []) define(param);
+        if (instr.kind === "while.loop" && instr.postCond)
+          walkBuffer(instr.body, withLabel(instr.loopLabel), breakOnlyInScope);
         walkBuffer(instr.cond, labelsInScope);
       }
 
@@ -1406,17 +1425,7 @@ function verifyBlock(
       // instr + operand types, none of the walk state).
       verifyInstrStructure(instr, func, block, operandTypes, errors, domain);
 
-      if (instr.result !== null) {
-        if (defs.has(instr.result)) {
-          errors.push({
-            message: `duplicate SSA def for value ${instr.result}`,
-            func: func.name,
-            block: block.id as number,
-          });
-        }
-        defs.add(instr.result);
-        localDefs.add(instr.result);
-      }
+      define(instr);
 
       // Descend into the remaining nested buffers (if-arms, loop body/update,
       // for-of bodies, try/catch/finally). The nesting instr's own result is
@@ -1425,7 +1434,7 @@ function verifyBlock(
       // (#2952 slice 2) Loop BODY buffers extend the label environment with
       // the loop's label; every other buffer inherits it unchanged.
       if (instr.kind === "while.loop") {
-        walkBuffer(instr.body, withLabel(instr.loopLabel), breakOnlyInScope);
+        if (!instr.postCond) walkBuffer(instr.body, withLabel(instr.loopLabel), breakOnlyInScope);
       } else if (instr.kind === "for.loop") {
         walkBuffer(instr.body, withLabel(instr.loopLabel), breakOnlyInScope);
         walkBuffer(instr.update, labelsInScope, breakOnlyInScope);
@@ -1442,6 +1451,8 @@ function verifyBlock(
         // re-walked here.
         forEachNestedBuffer(instr, (buffer) => walkBuffer(buffer, labelsInScope, breakOnlyInScope));
       }
+      // The next pass of a loop reads what its buffers define.
+      if (instr.kind === "while.loop" || instr.kind === "for.loop") instr.nexts?.forEach(checkUse);
     }
   };
   walkBuffer(block.instrs, new Set());
@@ -1463,9 +1474,13 @@ function verifyBlock(
   }
 }
 
-/** An `if` reads its arm values after the arms that define them, so only `cond` must be in scope when it starts. */
+/**
+ * The operands that must be in scope when `instr` starts. An `if` reads its arm values after the arms that define them.
+ * A loop's own are checked where the walk goes through its buffers, except for `condValue`.
+ */
 function usesAtEntry(instr: IrInstr): readonly IrValueId[] {
-  return instr.kind === "if" ? [instr.cond] : directUses(instr);
+  if (instr.kind === "if") return [instr.cond];
+  return instr.kind === "while.loop" || instr.kind === "for.loop" ? [instr.condValue] : directUses(instr);
 }
 
 /** SSA scope and dominance are checked separately from operand types. */
@@ -1865,6 +1880,10 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "if.stmt": { skip: "checked-elsewhere: cond-must-be-i32 rule in verifyInstrStructure (#2952 slice 2)" },
   switch: {
     skip: "checked-elsewhere: disc i32/f64 + parallel-arrays + single-default in verifyInstrStructure; discSlot bound is a residual gap",
+  },
+
+  "loop.param": {
+    skip: "checked-elsewhere: its loop's inits and nexts have its type, in verifyLoopParameters (#9053)",
   },
 
   // --- structural (5) ----------------------------------------------------

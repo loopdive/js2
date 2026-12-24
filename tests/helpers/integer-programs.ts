@@ -34,7 +34,7 @@ export function loopOf(body: string, others = ""): string {
 export function describeIntegerLoops(title: string, loops: Programs): void {
   describe(title, () => {
     it.each(Object.entries(loops))("needs no f64 in the loop of %s", (_, body) => {
-      expect(loopOf(body)).toMatch(/slot \$i|slot\.read \$i/);
+      expect(loopOf(body)).toMatch(/loop\.param|slot\.read/);
       expect(loopOf(body)).not.toContain("f64");
     });
   });
