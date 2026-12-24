@@ -788,8 +788,11 @@ export function programDynamicContracts(
   const onlyEntryAnd = (sources: ReadonlySet<ts.SourceFile>): boolean =>
     !literalCode.isolatedEvalOwners?.size && beside.every((source) => source === entry || sources.has(source));
   const scriptReceiverWrites = isScript && !globalEvalSources.size && onlyEntryAnd(literalFunctions);
+  // (#9033) A module declares no property of the global object, so the modules of a program can share one plan.
+  const startsModules = ownStartup.length > 1 && ownStartup.every((source) => sourceGoal(source) !== "script");
   const ownsGlobalObject =
-    nativeDynamicLane(policy) && ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites);
+    nativeDynamicLane(policy) &&
+    (startsModules || (ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites)));
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
@@ -800,7 +803,7 @@ export function programDynamicContracts(
   const propertyVars = ownsGlobalObject
     ? scriptVarProperties({
         checker,
-        script: entry!,
+        startup: ownStartup,
         sources: own,
         isScriptThis: (node) => topLevelThis(node) === "script",
         globals,

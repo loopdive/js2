@@ -214,7 +214,7 @@
       "hasValidation": false,
       "validationMessages": [],
       "minReps": 1,
-      "preludeVars": [],
+      "preludeVars": ["Mandreel_timeouts"],
       "runtimeEval": true
     }
   },

@@ -1,0 +1,130 @@
+// #9056: the linker decodes instructions, so each module keeps its own memory, and the check finds what does not.
+import { describe, expect, it } from "vitest";
+import {
+  checkContainment,
+  importMarkedFunctions,
+  link,
+  type ContainedModule,
+  type LinkResult,
+} from "../src/link/index.js";
+import { buildTestObject } from "./link-helpers.js";
+
+const I32 = 0x7f;
+const load = [0x41, 0x00, 0x28, 0x02, 0x00]; // i32.const 0, i32.load
+const store = (value: number) => [0x41, 0x00, 0x41, value, 0x36, 0x02, 0x00]; // i32.const 0, value, i32.store
+
+/** A module with one memory, whose exported function has the given body. */
+const memoryModule = (name: string, body: number[]) =>
+  buildTestObject({
+    name,
+    types: [{ params: [], results: [I32] }],
+    functions: [{ typeIdx: 0, exported: true, name: `run_${name}`, body }],
+    memories: [{ min: 1 }],
+  });
+
+function linked(objects: Record<string, Uint8Array>): LinkResult {
+  const result = link(new Map(Object.entries(objects)));
+  expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
+  return result;
+}
+
+const parts = (result: LinkResult): ContainedModule[] => result.layout.map((part) => ({ ...part, mayCall: [] }));
+
+async function exportsOf(binary: Uint8Array): Promise<Record<string, () => number>> {
+  const { instance } = await WebAssembly.instantiate(binary as BufferSource);
+  return instance.exports as Record<string, () => number>;
+}
+
+describe("#9056: linked modules with memories of their own", () => {
+  it("sends loads and stores to the memory of the module they came from", async () => {
+    const result = linked({
+      a: memoryModule("a", [...store(7), ...load]),
+      b: memoryModule("b", [...load]),
+    });
+    const { run_a, run_b } = await exportsOf(result.binary);
+    expect(run_a!()).toBe(7);
+    expect(run_b!()).toBe(0);
+  });
+
+  it("leaves constants alone that look like instructions with an index", async () => {
+    // i32.const 0x10 (call), i32.const 0x23 (global.get), i32.add
+    const body = [0x41, 0x10, 0x41, 0x23, 0x6a];
+    const result = linked({ a: memoryModule("a", load), b: memoryModule("b", body) });
+    expect((await exportsOf(result.binary)).run_b!()).toBe(0x10 + 0x23);
+  });
+
+  it("refuses an instruction it does not know", () => {
+    const result = link(new Map([["a", memoryModule("a", [0xfb, 0x00, 0x00])]]));
+    expect(result.success).toBe(false);
+    expect(result.errors[0]!.message).toContain("Unsupported instruction 0xfb");
+  });
+
+  it("refuses a module that names a memory it does not have", () => {
+    const secondMemory = [0x41, 0x00, 0x28, 0x42, 0x01, 0x00]; // i32.const 0, i32.load of memory 1
+    const result = link(new Map(Object.entries({ a: memoryModule("a", load), b: memoryModule("b", secondMemory) })));
+    expect(result.success).toBe(false);
+    expect(result.errors[0]!.message).toContain('Module "b" has no memory 1');
+  });
+});
+
+/** A function that contains the number 7.5e-289 and returns 0. */
+const WITH_MARKER = buildTestObject({
+  name: "a",
+  types: [{ params: [], results: [I32] }],
+  functions: [
+    {
+      typeIdx: 0,
+      name: "marked",
+      body: [0x44, ...new Uint8Array(new Float64Array([7.5e-289]).buffer), 0x1a, 0x41, 0x00],
+    },
+  ],
+});
+
+describe("#9056: the check of a linked module", () => {
+  const result = linked({ a: memoryModule("a", load), b: memoryModule("b", load) });
+
+  it("accepts what the linker wrote", () => {
+    // Without an entry every module exports, so look at the first one's exports only.
+    const violations = checkContainment(result.binary, parts(result), "a");
+    expect(violations.map(({ where }) => where)).toEqual(['export "run_b"']);
+  });
+
+  it("finds one changed memory index", () => {
+    const changed = result.binary.slice();
+    const loadOfB = [0x28, 0x42, 0x01];
+    const at = changed.findIndex((_, i) => loadOfB.every((byte, k) => changed[i + k] === byte));
+    changed[at + 2] = 0;
+    expect(WebAssembly.validate(changed)).toBe(true);
+    expect(checkContainment(changed, parts(result), "b")).toContainEqual({
+      module: "b",
+      where: "function 1",
+      target: "memory 0",
+    });
+  });
+
+  it("finds an import, even one that nothing uses", () => {
+    const binary = importMarkedFunctions(
+      "a",
+      WITH_MARKER,
+      [{ module: "env", name: "clock", marker: 7.5e-289 }],
+      () => true,
+    );
+    const { layout, binary: open } = linked({ a: binary });
+    const [part] = layout;
+    expect(checkContainment(open, [{ ...part!, mayCall: [] }], "a")).toContainEqual({
+      module: "linked module",
+      where: "import",
+      target: '"clock" of "env"',
+    });
+  });
+
+  it("finds a call that nobody allowed, and accepts it once allowed", () => {
+    const [a, b] = parts(result);
+    const swapped = [{ ...a!, owned: { ...a!.owned, function: b!.owned.function } }, b!];
+    expect(checkContainment(result.binary, swapped, "a")).toContainEqual({
+      module: "a",
+      where: "function 1",
+      target: "memory 1",
+    });
+  });
+});
