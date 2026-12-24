@@ -5,6 +5,8 @@
 // evaluation order, everything after a `?.` in the branch that is taken otherwise.
 import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import type { FrameScope } from "../classes/derived-constructors.js";
+import { privateMember } from "../classes/private-elements.js";
 import {
   dynamicMemberRead,
   functionObjectDynamicValue,
@@ -16,6 +18,8 @@ import { demoteToLegacy } from "../outcomes.js";
 import { emitNullishTest } from "./logical-select.js";
 
 export interface OptionalChainHost extends FunctionObjectLoweringHost {
+  /** The bindings in scope, the records of the classes around the chain among them. */
+  readonly scope: FrameScope;
   /** The instructions of `lower`, run under a host of its own because a branch may skip them. */
   readonly lowerSkippableBody: (lower: (cx: OptionalChainHost) => void) => IrInstr[];
 }
@@ -26,29 +30,47 @@ type ChainLink = MemberLink | ts.CallExpression;
 const isMemberLink = (node: ts.Node): node is MemberLink =>
   ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
+/** The optional chain `call` calls as a parenthesized one (`(a?.b)()`): a `?.` in it skips nothing outside it. */
+function calledChain(call: ts.Expression): ts.OptionalChain | undefined {
+  if (!ts.isCallExpression(call)) return undefined;
+  const callee = skipOuterExpressions(call.expression);
+  return callee !== call.expression && ts.isOptionalChain(callee) ? callee : undefined;
+}
+
+/** An expression this module lowers: a chain, or the call of a parenthesized one. */
+export const isChainExpression = (node: ts.Expression): node is ts.OptionalChain | ts.CallExpression =>
+  ts.isOptionalChain(node) || calledChain(node) !== undefined;
+
 /**
  * The links of a chain in evaluation order. A call takes its `this` from the member before it, so in `o.m?.()` the
  * member is the first link although the chain begins after it.
  */
-function chainLinks(chain: ts.OptionalChain, cx: OptionalChainHost): ChainLink[] {
+function chainLinks(chain: ts.OptionalChain | ts.CallExpression): ChainLink[] {
   const links: ChainLink[] = [];
   let node: ts.Expression = chain;
   while (ts.isOptionalChain(node)) {
-    // A private name is no property key: `dynamicMemberRead` would ask for a property called "#x".
-    if (ts.isPropertyAccessExpression(node) && ts.isPrivateIdentifier(node.name))
-      demoteToLegacy("property-access-unsupported", `ir/from-ast: private name in an optional chain (${cx.funcName})`);
     if (!ts.isNonNullExpression(node)) links.unshift(node);
     node = node.expression;
   }
+  if (links.length === 0) return [chain as ts.CallExpression];
   const callee = skipOuterExpressions(node);
-  if (!ts.isCallExpression(links[0]!) || !isMemberLink(callee)) return links;
-  if (ts.isOptionalChain(callee))
-    demoteToLegacy(
-      "call-resolution-unsupported",
-      `ir/from-ast: optional call of a parenthesized optional chain (${cx.funcName})`,
-    );
-  return [callee, ...links];
+  return ts.isCallExpression(links[0]!) && isMemberLink(callee) && !ts.isOptionalChain(callee)
+    ? [callee, ...links]
+    : links;
 }
+
+/** The member `link` names on `value`: (#9032) a private name is no property key, but an element of its class. */
+function readMember(link: MemberLink, value: IrValueId, cx: OptionalChainHost): IrValueId {
+  if (!ts.isPropertyAccessExpression(link) || !ts.isPrivateIdentifier(link.name))
+    return dynamicMemberRead(link, value, cx);
+  return (
+    privateMember(link.name, () => value, cx)?.read() ??
+    demoteToLegacy("property-access-unsupported", `ir/from-ast: ${link.name.text} without its class (${cx.funcName})`)
+  );
+}
+
+/** Told the object the last link of a chain reads its member from, where the chain gets to it. */
+type ReceiverSink = (receiver: IrValueId, cx: OptionalChainHost) => void;
 
 /** The value of `links` applied to `value`; `receiver` is the object `value` was read from, for a call. */
 function lowerLinks(
@@ -56,17 +78,17 @@ function lowerLinks(
   value: IrValueId,
   receiver: IrValueId | undefined,
   cx: OptionalChainHost,
+  onReceiver?: ReceiverSink,
 ): IrValueId {
   if (link === undefined) return value;
-  const apply = (host: OptionalChainHost): IrValueId =>
-    ts.isCallExpression(link)
-      ? lowerLinks(
-          rest,
-          nativeClosureCall(value, receiver ?? host.builder.emitDynUndefined(), link.arguments, host),
-          undefined,
-          host,
-        )
-      : lowerLinks(rest, dynamicMemberRead(link, value, host), value, host);
+  const apply = (host: OptionalChainHost): IrValueId => {
+    if (ts.isCallExpression(link)) {
+      const called = nativeClosureCall(value, receiver ?? host.builder.emitDynUndefined(), link.arguments, host);
+      return lowerLinks(rest, called, undefined, host, onReceiver);
+    }
+    if (rest.length === 0) onReceiver?.(value, host);
+    return lowerLinks(rest, readMember(link, value, host), value, host, onReceiver);
+  };
   if (link.questionDotToken === undefined) return apply(cx);
   const { builder } = cx;
   const cond = emitNullishTest(builder, value);
@@ -81,9 +103,23 @@ function lowerLinks(
   return builder.emitIfElse({ cond, then: skipped, thenValue, else: taken, elseValue, resultType: irDynamic() });
 }
 
-/** `a?.b`, `a?.[k]`, `a?.()`, `o.m?.()` and every longer chain, on operands of any type. */
-export function lowerOptionalChain(chain: ts.OptionalChain, cx: OptionalChainHost): IrValueId {
-  const links = chainLinks(chain, cx);
+/**
+ * `a?.b`, `a?.[k]`, `a?.()`, `o.m?.()` and every longer chain, on operands of any type; (#9032) and the call of a
+ * parenthesized one, whose `this` is the object the inner chain read its last member from (§13.3.6.1), `undefined`
+ * where a `?.` skipped that.
+ */
+export function lowerOptionalChain(
+  chain: ts.OptionalChain | ts.CallExpression,
+  cx: OptionalChainHost,
+  onReceiver?: ReceiverSink,
+): IrValueId {
+  const links = chainLinks(chain);
+  const inner = calledChain(links[0]!);
+  if (inner) {
+    const receiver = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(), irDynamic());
+    const callee = lowerOptionalChain(inner, cx, (value, host) => host.builder.emitRefCellSet(receiver, value));
+    return lowerLinks(links, callee, cx.builder.emitRefCellGet(receiver, irDynamic()), cx, onReceiver);
+  }
   const base = links[0]!.expression;
-  return lowerLinks(links, functionObjectDynamicValue(cx.lowerExpression(base), base, cx), undefined, cx);
+  return lowerLinks(links, functionObjectDynamicValue(cx.lowerExpression(base), base, cx), undefined, cx, onReceiver);
 }

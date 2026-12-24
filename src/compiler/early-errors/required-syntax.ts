@@ -46,6 +46,18 @@ export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
     }
   });
 
+  // (#9032) §12.10.1: a field needs its `;` where the next element is on its line. TypeScript's 1435 for it is tolerated.
+  on([ts.SyntaxKind.ClassDeclaration, ts.SyntaxKind.ClassExpression], (ctx, node) => {
+    const { members } = node as ts.ClassLikeDeclaration;
+    const text = ctx.sourceFile.text;
+    members.slice(1).forEach((next, index) => {
+      const field = members[index]!;
+      if (!ts.isPropertyDeclaration(field) || text[field.end - 1] === ";") return;
+      if (!/[\n\r\u2028\u2029]/.test(text.slice(field.end, next.getStart(ctx.sourceFile))))
+        ctx.addError(next, "A class field must end with a semicolon or a line break");
+    });
+  });
+
   // (#6864) Parentheses require an expression, even when TS1109 is tolerated.
   on([ts.SyntaxKind.ParenthesizedExpression], (ctx, node) => {
     if (ts.isParenthesizedExpression(node) && nodeIsParserSynthesizedMissing(node.expression)) {

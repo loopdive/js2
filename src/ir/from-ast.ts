@@ -552,7 +552,7 @@ import {
   type ShortCircuitHost,
   type ShortCircuitOperator,
 } from "./control-flow/logical-select.js";
-import { lowerOptionalChain, type OptionalChainHost } from "./control-flow/optional-chain.js";
+import { isChainExpression, lowerOptionalChain, type OptionalChainHost } from "./control-flow/optional-chain.js";
 import type { CarrierReference, ReferenceFormHost } from "./lowering/reference-forms.js";
 import * as privateElements from "./classes/private-elements.js";
 import { isRepeatedVarBinding } from "./functions/function-local-var.js";
@@ -5302,10 +5302,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   if (resolvedReference !== undefined) return resolvedReference;
   const typeErasedOperand = unwrapTypeErasedExpression(expr);
   if (typeErasedOperand) return lowerExpr(typeErasedOperand, cx, hint);
-  const chain = lowerPreparedOptionalChain(expr, cx);
-  if (chain !== undefined) return chain;
-  const nativeBuffer = tryLowerNativeBufferOperation(expr, cx);
-  if (nativeBuffer !== undefined) return nativeBuffer;
+  const whole = lowerPreparedOptionalChain(expr, cx) ?? tryLowerNativeBufferOperation(expr, cx);
+  if (whole !== undefined) return whole;
   if (ts.isAwaitExpression(expr)) {
     return lowerAwaitExpression(expr, cx, hint);
   }
@@ -15592,11 +15590,12 @@ function lowerSkippableBody(cx: LowerCtx, lower: (branch: LowerCtx) => void): Ir
   return body;
 }
 
-/** (#8587) An optional chain on the Prepared lane, or `undefined` for any other expression. */
+/** (#8587) An optional chain on the Prepared lane, the call of a parenthesized one, or `undefined` for any other expression. */
 function lowerPreparedOptionalChain(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
-  if (!ts.isOptionalChain(expr) || !functionObjects.onPreparedDynamicLane(cx.resolver)) return undefined;
+  if (!isChainExpression(expr) || !functionObjects.onPreparedDynamicLane(cx.resolver)) return undefined;
   const host = (branch: LowerCtx): OptionalChainHost => ({
     ...functionObjectLoweringHost(branch),
+    scope: branch.scope,
     lowerSkippableBody: (lower) => lowerSkippableBody(branch, (inner) => lower(host(inner))),
   });
   return lowerOptionalChain(expr, host(cx));
