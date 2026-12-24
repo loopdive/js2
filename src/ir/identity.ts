@@ -464,10 +464,8 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
   const byKey = new Map(lexical.map((source) => [source.sourceKey, source]));
   const bySourceFile = new Map(lexical.map((source) => [source.sourceFile, source]));
   const first = (options.startupSources ?? []).map((file) => bySourceFile.get(file)!);
-  const requested = (source: T): readonly T[] => {
-    const dependencies = sourceDependencies(source, byKey, bySourceFile, options);
-    return first.length === 0 || first.includes(source) ? dependencies : [...first, ...dependencies];
-  };
+  const before = (source: T) => (first.includes(source) ? [] : first);
+  const requested = (source: T) => [...before(source), ...sourceDependencies(source, byKey, bySourceFile, options)];
   if (options.requestsModule) return moduleEvaluationOrder(lexical, requested);
   const edges = new Map(lexical.map((source) => [source, [...requested(source)].sort(compareSource)]));
   const indices = new Map<T, number>();
