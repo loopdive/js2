@@ -22,47 +22,51 @@ import {
 } from "../analysis/operand-admissibility.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
+import type { MissingNumbers } from "./missing-numbers.js";
 import { type InitializedLocal, isNumberFact } from "./proven-numbers.js";
 import type { VectorMethodCalls } from "./vector-method-calls.js";
 
-export interface NumberConsumption extends Pick<VectorMethodCalls, "answeredTo" | "argumentOf" | "isDiscarded"> {
+export interface NumberConsumption
+  extends MissingNumbers, Pick<VectorMethodCalls, "answeredTo" | "argumentOf" | "isDiscarded"> {
   readonly oracle: TypeOracle;
   readonly solved: FixpointQuestions;
   readonly isNumber: (value: ts.Expression) => boolean;
+  readonly isInitializedLocal: (declaration: ts.VariableDeclaration) => declaration is InitializedLocal;
+  readonly onlyHoldsNumbers: (local: InitializedLocal) => boolean;
   /** The array is memory of numbers. */
   readonly holdsNumbers: (array: ts.Expression) => boolean;
-  /** The number may stand for a missing element. */
-  readonly mayBeMissing: (value: ts.Expression) => boolean;
+  /** The array is one that keeps apart what a store under a missing key would make a property of it. */
+  readonly isBuffer: (array: ts.Expression) => boolean;
   /** Both operands of the equality are elements that differ from a missing one. */
   readonly tellsMissingApart: (equality: ts.BinaryExpression) => boolean;
 }
 
-export interface NumberConsumers {
-  /** ToNumber is all the user of the value applies to it, or its truth: `undefined` and NaN agree. */
-  readonly isConsumedAsNumber: (value: ts.Expression) => boolean;
-  /** So does every user of the local. */
-  readonly isLocalConsumedAsNumber: (local: InitializedLocal) => boolean;
-}
-
-export function numberConsumers(program: NumberConsumption): NumberConsumers {
-  const { oracle, solved, isNumber, holdsNumbers, mayBeMissing, tellsMissingApart } = program;
-  const { answeredTo, argumentOf, isDiscarded } = program;
+/**
+ * Whether ToNumber is all the user of a value applies to it, or its truth: `undefined` and NaN agree. (#8993) A local
+ * that takes the value is such a user if all of its own are.
+ */
+export function numberConsumers(program: NumberConsumption): (value: ts.Expression) => boolean {
+  const { oracle, solved, isNumber, holdsNumbers, mayBeMissing, mayBeNaN, tellsMissingApart } = program;
+  const { answeredTo, argumentOf, isDiscarded, isBuffer, isInitializedLocal, onlyHoldsNumbers } = program;
 
   const isConsumedAsNumber = (consumed: ts.Expression): boolean => {
     const value = outermostParenthesized(consumed);
     const user = value.parent;
     // What a method answers for no element is `undefined` in its type too.
     if (!ts.isCallExpression(consumed) && !isNumberFact(oracle.typeFactOf(consumed))) return false;
+    const local = localTaking(value);
+    if (local) return onlyHoldsNumbers(local) && !hasOtherUser(local);
     if (ts.isPrefixUnaryExpression(user)) return !isUpdate(user);
+    if (ts.isConditionalExpression(user) && user.condition !== value) return isConsumedAsNumber(user);
     const answered = answeredTo(value);
     if (answered !== undefined) return answered !== "number";
     if (isCondition(value)) return true;
     // A value stored into such an array: it reads it back as a number.
     if (ts.isCallExpression(user))
       return ["stored", "converted"].includes(argumentOf(value) as string) || isPassedAsNumber(value, oracle);
-    // Neither key names an element. A store would create the property `undefined` names.
+    // Neither key names an element, but a store creates the property `undefined` names.
     if (ts.isElementAccessExpression(user))
-      return user.argumentExpression === value && !isStoreTarget(user) && holdsNumbers(user.expression);
+      return user.argumentExpression === value && (isStoreTarget(user) ? isBuffer : holdsNumbers)(user.expression);
     if (!ts.isBinaryExpression(user)) return false;
     const operator = user.operatorToken.kind;
     const other = user.left === value ? user.right : user.left;
@@ -76,10 +80,21 @@ export function numberConsumers(program: NumberConsumption): NumberConsumers {
       );
     if (isNumberCompoundAssignOperator(operator)) return user.right === value && isNumber(other);
     // Two missing elements are equal; two NaN are not.
-    if (isEqualityOperator(operator)) return tellsMissingApart(user) || (isNumber(other) && !mayBeMissing(other));
+    if (isEqualityOperator(operator)) {
+      const tellsApart = !mayBeMissing(value) || !mayBeMissing(other) || (!mayBeNaN(value) && !mayBeNaN(other));
+      return tellsMissingApart(user) || (isNumber(other) && tellsApart);
+    }
     return (operator === ts.SyntaxKind.PlusToken || isNumericReaderOperator(operator)) && isNumber(other);
   };
 
+  /** The local `value` goes to and nowhere else. */
+  const localTaking = (value: ts.Expression): InitializedLocal | undefined => {
+    const user = value.parent;
+    let local = ts.isVariableDeclaration(user) ? user : undefined;
+    if (ts.isBinaryExpression(user) && user.right === value && isPlainAssignmentTarget(user.left) && isDiscarded(user))
+      local = ts.isIdentifier(user.left) ? oracle.variableDeclarationOf(user.left) : undefined;
+    return local && isInitializedLocal(local) ? local : undefined;
+  };
   const hasOtherUser = solved((local: InitializedLocal): boolean => {
     const isOtherUse = (node: ts.Node): boolean =>
       (ts.isIdentifier(node) &&
@@ -103,23 +118,7 @@ export function numberConsumers(program: NumberConsumption): NumberConsumers {
     );
   };
 
-  return { isConsumedAsNumber, isLocalConsumedAsNumber: (local) => !hasOtherUser(local) };
-}
-
-/**
- * The number may stand for a missing element: a read that may find none, (#8537) what a method answers for an empty
- * array, or a local that got its value from one.
- */
-export function mayBeMissingElement(
-  value: ts.Expression,
-  oracle: TypeOracle,
-  findsElement: (read: ts.ElementAccessExpression) => boolean,
-): boolean {
-  const node = skipOuterExpressions(value);
-  const given = ts.isIdentifier(node) ? oracle.variableDeclarationOf(node)?.initializer : undefined;
-  const read = given ? skipOuterExpressions(given) : node;
-  if (ts.isElementAccessExpression(read)) return !findsElement(read);
-  return vectorMethodCall(read)?.method.result === "element";
+  return isConsumedAsNumber;
 }
 
 /** `v++`, `--v`. */

@@ -1,0 +1,116 @@
+---
+id: 8896
+title: "Remove the ordinary pipeline: the direct AST-to-Wasm codegen goes once the Prepared IR path is the default"
+status: in-progress
+sprint: current
+created: 2026-12-24
+updated: 2026-12-24
+priority: high
+horizon: xl
+feasibility: hard
+reasoning_effort: high
+task_type: refactor
+area: compiler, codegen, ir
+language_feature: compiler-internals
+goal: ir-full-coverage
+parent: 3518
+depends_on: [7354]
+related: [3090, 7143, 8177, 8980, 8897, 8898, 8900, 8901, 8902, 8903, 8951]
+assignee: "ttraenkler/claude-legacy-removal"
+origin: "Project lead, 2026-12-24: plan the legacy removal and execute it; use the old code as a source while migrating"
+---
+
+# #8896: Remove the ordinary pipeline
+
+Two pipelines compile a program today. The **ordinary** one (`generateModule`, `generateMultiModule`,
+`generateLinearModule`) walks the TypeScript AST and writes Wasm; for some functions it takes the IR's body instead. The
+**Prepared** one (`wholeProgram: { kind: "prepared-program-required" }`) builds the whole program in the IR. This issue
+orders the work until only the second is left.
+
+It replaces the order in Track B of #7143, which deletes the old code syntax kind by syntax kind. The Prepared path shares
+only `lowerFunctionAstToIr` with the ordinary one, so no kind has to leave the ordinary one first: it goes as a whole when
+nothing asks for it.
+
+## Measured (2026-12-24)
+
+| What | Figure | How |
+|---|---|---|
+| Lines that die with the four entry points above | about 172,000: `codegen` 111,000, `legacy` 32,000, `codegen-linear` 13,000, `ir` 11,500 | reachability of declarations from `index.ts`, `cli.ts`, the runtime, the optimizer, the test262 and benchmark entries, with and without the four functions |
+| Lines of `codegen` that stay, because the Prepared path uses them | about 380,000 lines in declarations it reaches | the same; an upper bound, since a declaration counts whole |
+| Lines in `codegen` and `legacy` nothing reaches today | about 800, in 74 declarations | the same |
+| test262, standalone, at cbb0964c: ordinary / Prepared / both | 42,742 / 38,750 / 35,227 | CI results of both paths, compared per file |
+| Files only the ordinary path passes | 7,515, of which 3,026 are not Temporal | the same |
+
+**On main no product entry can choose the Prepared path:** `src/index.ts`, `src/cli.ts` and `src/compiler.ts` have no
+option for it; only the test262, script and benchmark entries reach it. #8980 (`ir: true`, `--ir`) adds one. It refuses the
+`wasi` target for now; the switch of the default needs that target too, since the ordinary path serves it today.
+
+## Order
+
+| Step | What | Done when |
+|---|---|---|
+| 1 | **Close the gap** by cause, largest first (below) | the set of files that only the ordinary path passes is empty, or each one left has a named reason |
+| 2 | **Front door** (#8980): an option of `compile` and a CLI flag that choose the Prepared path, with its errors as ordinary diagnostics, for every target the ordinary path serves | the equivalence tests, the npm corpus and the playground examples run through it in CI |
+| 3 | **Archive branch** at the last commit that holds the ordinary pipeline, as `js-host-mode` was made (#8110) | the branch exists and this file names it. Before any large deletion |
+| 4 | **Switch the default**, with the ordinary pipeline still selectable for one release | the conditions below hold |
+| 5 | **Delete the entry points** and everything only they reach; `experimentalIR` and its overlay (`src/legacy/ir-bridge`) go in the same step | the reachability run finds nothing left of the 172,000 lines |
+| 6 | **Rename what stays**: the runtime bodies in `src/codegen` that the Prepared path uses move to `src/runtime` and `src/backend` | `src/codegen` is gone |
+
+`--target linear` may go first. The Prepared path has a linear backend of its own, and the direct one is small. That needs
+its own comparison, which has not been made.
+
+### Conditions for step 4
+
+1. **No passing test is lost.** Compare the sets of passing files, not the counts, for test262, the equivalence tests and
+   the npm corpus. Totals hide losses: the Prepared path passes 3,523 files that the ordinary one does not.
+2. **Speed.** On the 198 number programs on typed arrays of #8951 the Prepared path took 22x V8's time and the ordinary one
+   5x (geometric mean, 685d94bc6); #8951 brings the first to 8x. The Prepared path may not be slower than the ordinary one
+   on them, nor on the Octane programs.
+3. **Size and compile time** of the playground examples and the npm corpus: measured, with a limit the project lead sets.
+4. **Temporal** passes through the Prepared path (4,489 files at cbb0964c).
+
+### Deletions before step 4
+
+Only what nothing reaches, in small pull requests, with the files named on the coordination pull request first. Whether a
+deletion may update `scripts/dead-export-baseline.json` is D3 of #7143, still open; until it is decided a deletion that
+needs it waits.
+
+## The gap by cause
+
+Children of this issue, each built from what the old code does:
+
+| Issue | Cause | Files |
+|---|---|---|
+| #8902 | the own properties of typed arrays | 80 |
+| #8901 | `super` in classes and arrows | 44 |
+| #8898 | AsyncDisposableStack and early reads of a `using` name | 52 |
+| #8900 | `arguments` in async functions, generators and arrows | 16 |
+| #8903 | built-in methods and their receivers | 181 |
+| #8897 | the global object | 59 |
+
+Causes other work holds: `eval` and `Function` (812), iterator helpers (195), `import()` (123), Temporal (4,489). Free
+after these: module namespace objects, the scopes of loop and `switch` heads, `with`. Measure again before taking one; main
+moves by the hour.
+
+## Old code worth reading or adapting
+
+The rule is that of CLAUDE.md: take the algorithm, not the slot types and special cases around it.
+
+| Subject | Where |
+|---|---|
+| typed array keys and dynamic access | `src/codegen/ta-dyn-own-keys.ts`, `src/codegen/ta-dyn-mop.ts` |
+| fast loops over typed arrays and buffers | `src/codegen/dataview-native.ts`, `src/codegen/array-methods.ts` |
+| which properties hold only numbers | `src/codegen/numeric-property-analysis.ts` |
+| array layouts with holes and extra properties | `src/codegen/vec-overlay.ts` and its siblings |
+| Unicode normalization tables | `src/codegen/normalize-tables.ts` |
+| `isWellFormed`, `toWellFormed` | `src/codegen/wellformed-native.ts` |
+| `parseInt`, `parseFloat`, `isNaN` as values | `src/codegen/standalone-global-functions.ts` |
+| string methods written in JavaScript | `src/stdlib/strings.ts` |
+| built-in parents of classes | `src/codegen/expressions/new-super.ts` |
+| RegExp protocols (`split`, `replace`, `exec`) | `src/codegen/regexp-*-protocol.ts` |
+
+## Acceptance
+
+- `generateModule`, `generateMultiModule`, `generateLinearModule` and `src/legacy` are gone, and no option names them.
+- The conditions of step 4 held at the switch, with the runs named here.
+- No code was carried over as a copy: what was adapted lives in the IR's layers, and the old form went with its file.
