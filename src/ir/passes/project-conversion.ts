@@ -5,7 +5,6 @@ import { irValueTypes } from "../analysis/value-types.js";
 import {
   collectTerminatorUses,
   directUses,
-  forEachInstrDeep,
   mapNestedBuffers,
   type IrFunction,
   type IrInstr,
@@ -14,6 +13,7 @@ import {
   type IrInstrIntrinsic,
   type IrValueId,
 } from "../core/nodes.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 import { renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
 
 /** (#9048) ToNumber of a value that is no object, or of one as NaN: the unbox runs no code of the program. */
@@ -22,25 +22,20 @@ export type ProjectedConversion = "js.value.to_boolean" | "js.number.unbox";
 export const isPlainCarrier = (t: IrType | null | undefined) =>
   t?.kind === "val" && t.val.kind === "externref" && !t.typeRef;
 
-// Propagate demand backwards only when every use can consume a bit. A second
+/** A pass can append to an arm. A labeled exit must stay the last instruction of its own. */
+export const endsInLabeledExit = (i: IrInstrIf) =>
+  i.then.at(-1)?.kind === "br.label" || i.else.at(-1)?.kind === "br.label";
+
+// Propagate demand backwards only when every use is the conversion. A second
 // arm using the same value counts twice. A mixed use or an ungrounded cycle
 // leaves an outstanding use and keeps the full value.
 function conversionDemand(fn: IrFunction, id: ProjectedConversion) {
   const candidates = new Map<IrValueId, { join: IrInstrIf; remaining: number }>();
   const tests = new Set<IrInstrIntrinsic>();
   let types: ReturnType<typeof irValueTypes> | undefined;
-  const scan = (visit: (i: IrInstr) => void) => {
-    for (const b of fn.blocks) for (const root of b.instrs) forEachInstrDeep(root, visit);
-  };
-  scan((i) => {
+  forEachBodyInstruction(fn, (i) => {
     if (i.result === null || i.alloc !== undefined) return;
-    if (
-      i.kind === "if" &&
-      isPlainCarrier(i.resultType) &&
-      // Projecting an arm can append an operation. A labeled exit must remain last.
-      i.then.at(-1)?.kind !== "br.label" &&
-      i.else.at(-1)?.kind !== "br.label"
-    )
+    if (i.kind === "if" && isPlainCarrier(i.resultType) && !endsInLabeledExit(i))
       candidates.set(i.result, { join: i, remaining: 0 });
     if (
       i.kind === "intrinsic" &&
@@ -54,7 +49,7 @@ function conversionDemand(fn: IrFunction, id: ProjectedConversion) {
   const demand = new Map<IrValueId, IrInstrIntrinsic>();
   for (const b of fn.blocks) for (const v of collectTerminatorUses(b)) candidates.delete(v);
   if (!tests.size || !candidates.size) return { tests, demand };
-  scan((i) => {
+  forEachBodyInstruction(fn, (i) => {
     for (const v of directUses(i)) {
       const entry = candidates.get(v);
       if (entry) entry.remaining++;
@@ -97,9 +92,9 @@ export function projectConversion(fn: IrFunction, id: ProjectedConversion): IrFu
     for (const i of ops) {
       if (i.kind === "intrinsic" && tests.has(i)) {
         const input = i.args[0]!;
-        const bit = demand.has(input) ? input : facts.get(input);
-        if (bit !== undefined) {
-          rename.set(i.result!, bit);
+        const converted = demand.has(input) ? input : facts.get(input);
+        if (converted !== undefined) {
+          rename.set(i.result!, converted);
           continue;
         }
         facts.set(input, i.result!);

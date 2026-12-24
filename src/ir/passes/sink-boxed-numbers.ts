@@ -4,13 +4,13 @@ import {
   collectTerminatorUses,
   directUses,
   flatMapArray,
-  forEachInstrDeep,
   forEachNestedBuffer,
   mapNestedBuffers,
   type IrFunction,
   type IrInstr,
   type IrValueId,
 } from "../core/nodes.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 
 type If = Extract<IrInstr, { kind: "if" | "if.stmt" }>;
 type Side = "then" | "else";
@@ -36,10 +36,7 @@ const regionOf = (place: Place): Place => place.region ?? place;
 /** The boxes of `fn` by their values, with the number of their uses. */
 function numberBoxes(fn: IrFunction): Map<IrValueId, Box> {
   const boxes = new Map<IrValueId, Box>();
-  const visitAll = (visit: (instr: IrInstr) => void) => {
-    for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, visit);
-  };
-  visitAll((instr) => {
+  forEachBodyInstruction(fn, (instr) => {
     if (instr.kind === "intrinsic" && instr.id === "js.number.box" && !instr.provider && instr.result !== null)
       boxes.set(instr.result, { instr, usesLeft: 0 });
   });
@@ -48,7 +45,7 @@ function numberBoxes(fn: IrFunction): Map<IrValueId, Box> {
     const box = boxes.get(value);
     if (box) box.usesLeft++;
   };
-  visitAll((instr) => directUses(instr).forEach(count));
+  forEachBodyInstruction(fn, (instr) => directUses(instr).forEach(count));
   for (const block of fn.blocks) collectTerminatorUses(block).forEach(count);
   return boxes;
 }

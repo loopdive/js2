@@ -140,6 +140,22 @@ describe("#9048 a join that is tested for a number", () => {
       },
     ],
     [
+      "a loop would box it each time",
+      (b) => {
+        const join = b.join();
+        const both = b.emitBinary("i32.and", b.isNumber(join), b.isNumber(b.other), irBool());
+        const body = b.collectBodyInstrs(() => {
+          b.choose(
+            both,
+            () => b.other,
+            () => join,
+          );
+        });
+        b.emitWhileLoop({ cond: [], condValue: b.cond, body });
+        return b.other;
+      },
+    ],
+    [
       "neither arm boxes a number",
       (b) => {
         const join = b.choose(
