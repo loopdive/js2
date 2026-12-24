@@ -288,6 +288,12 @@ export interface ProgramObjects {
   /** (#8547) The source may list every own key of an object: it reads `Reflect.ownKeys`, or Reflect as a value. */
   readonly listsOwnKeys?: true;
   /**
+   * (#8972) An operation of the program queries every own key of a value: it lists them (`listsOwnKeys`) or copies its
+   * properties (an object spread or rest, `Object.assign`, a keyed Promise combinator). The rows such a query can reach
+   * are complete (`reachCompleteRows`), Function.prototype's with its @@hasInstance.
+   */
+  readonly queriesOwnKeys?: true;
+  /**
    * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`,
    * `Object.getOwnPropertyDescriptors`, called, read as a value or reached through an escaping `Object`): the read of
    * the realm's ones that answers an accessor's getter as a value. (#8651) `Object.getOwnPropertyDescriptors` lists
@@ -500,17 +506,14 @@ export const reachesIteratorPrototype = (program: LegalizationProgram): boolean 
 export const reachesIteratorConstructor = (program: LegalizationProgram): boolean =>
   program.objects.reachesIterator === true && holdsIteratorPrototype(program);
 /**
- * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
- * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.
+ * (#8037) Whether the program names `Symbol` without holding the realm's: the name is a binding of its own. Such a
+ * program holds no Symbol value, so its objects convert as in any program without Symbols (#8880). What still asks this
+ * is stricter than it has to be.
  */
 export const namesUnheldSymbol = (objects: Pick<ProgramObjects, "namesSymbol" | "realmFamilies">): boolean =>
   objects.namesSymbol && !objects.realmFamilies.has("symbol");
-/**
- * (#8585) Whether a site calls the shared function of an algorithm that converts objects. In a program that names an
- * unheld `Symbol` converting one refuses (`toPrimitive`), which has to stay the refusal of the function at the site.
- */
-export const sharesConverting = (program: LegalizationProgram): boolean =>
-  program.sharedToPrimitive === true && !namesUnheldSymbol(program.objects);
+/** (#8585) Whether a site calls the shared function of an algorithm that converts objects. */
+export const sharesConverting = (program: LegalizationProgram): boolean => program.sharedToPrimitive === true;
 /** (#7709) Whether the realm of `program` holds a realm plain object (`Math`, `console`), whose tag is its own. */
 export const holdsRealmObject = (program: LegalizationProgram): boolean =>
   REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family));

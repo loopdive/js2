@@ -2,7 +2,7 @@
 //
 // #8375 — the table of Temporal units (§13.15 of the proposal, "Temporal units by descending magnitude"). A unit is its
 // singular name.
-import { indexOf } from "./lists.js";
+import { indexOf } from "../shared/lists.js";
 
 export type DateUnit = "year" | "month" | "week" | "day";
 export type TimeUnit = "hour" | "minute" | "second" | "millisecond" | "microsecond" | "nanosecond";

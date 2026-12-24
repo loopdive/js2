@@ -16,7 +16,7 @@ import {
 import { captureNativeStdout } from "../../scripts/test262-native-drain.mjs";
 import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
 import { ts } from "../../src/ts-api.js";
-import { compileMultiAfterRpc } from "./prepared-compile-after-rpc.js";
+import { compileAfterRpc, compileMultiAfterRpc } from "./prepared-compile-after-rpc.js";
 import { runnerOptions } from "./prepared-node-agreement.js";
 
 const ENTRY = "entry.mjs";
@@ -83,9 +83,11 @@ function nodeModulesOut(files: Readonly<Record<string, string>>, entry?: string)
   return node.stdout;
 }
 
-/** The program's instance, before its initializer ran, and whether that returns or throws. */
-async function instance(files: Readonly<Record<string, string>>, entry?: string) {
-  const result = await compileModules(files, entry);
+const instance = async (files: Readonly<Record<string, string>>, entry?: string) =>
+  instanceOf(await compileModules(files, entry));
+
+/** The compiled program's instance, before its initializer ran, and whether that returns or throws. */
+function instanceOf(result: Awaited<ReturnType<typeof compileModules>>) {
   expect(result.errors.filter((error) => error.severity !== "warning").map((error) => error.message)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   expect(requiredPreparedAbortBodies(result)).toEqual([]);
@@ -121,11 +123,23 @@ export async function modulesPrintAsNode(files: ModuleFiles, entry: string = ENT
   const node = runInNode(files);
   expect(node.status === 0, node.stderr).toBe(ends);
   const { [ENTRY]: text, ...others } = files;
-  const { exports, run } = await instance({ ...others, [entry]: text }, entry);
+  printsAs(node, await instance({ ...others, [entry]: text }, entry), ends);
+}
+
+function printsAs(node: SpawnSyncReturns<string>, { exports, run }: ReturnType<typeof instanceOf>, ends: boolean) {
   expect(run()).toBe(ends);
   const lines: string[] = [];
   captureNativeStdout(exports, (line: string) => lines.push(line));
   expect(`${lines.join("\n")}\n`).toBe(node.stdout);
+}
+
+/** (#8894) The sloppy Script `entry` prints what Node prints for it, where only its `import()` calls load `modules`. */
+export async function scriptPrintsAsNode(entry: string, modules: Readonly<Record<string, string>>): Promise<void> {
+  const script = "entry.cjs";
+  const node = runInNode({ ...modules, [script]: entry }, script);
+  expect(node.status, node.stderr).toBe(0);
+  const result = await compileAfterRpc(entry, { ...runnerOptions(), fileName: "entry.js", importableModules: modules });
+  printsAs(node, instanceOf(result), true);
 }
 
 /** The program's `out` equals Node's, and a program asserting a wrong `out` throws. */

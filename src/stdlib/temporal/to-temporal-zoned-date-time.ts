@@ -1,17 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8527 — ToTemporalZonedDateTime, and the step on the offset of a string that the option relativeTo shares.
-import { isObject, valueOr } from "./abstract-ops.js";
+import { valueOr } from "./abstract-ops.js";
 import { ZONED_DATE_TIME_FIELDS, interpretTemporalDateTimeFields, prepareCalendarFields } from "./calendar-fields.js";
 import { getTemporalCalendarIdentifierWithISODefault, toAnnotatedCalendar } from "./calendar-id.js";
 import type { EpochNanoseconds } from "./epoch.js";
-import { getSlots, rangeError, typeError } from "./intrinsics.js";
+import { getOptionsObject, isObject } from "../shared/get-option.js";
+import { getSlots, rangeError, typeError } from "../shared/intrinsics.js";
 import { type ParsedDate, UTC_DESIGNATOR, parseTemporalDateTimeString } from "./iso-parse.js";
 import { parseDateTimeUTCOffset } from "./iso-time-parse.js";
 import {
   type OffsetOption,
   checkTemporalDisambiguationOption,
-  getOptionsObject,
   getTemporalOffsetOption,
   getTemporalOverflowOption,
 } from "./options.js";

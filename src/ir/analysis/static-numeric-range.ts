@@ -3,7 +3,14 @@ import { directlyWrittenIdentifier, hasDynamicScope, identifierWritesOf } from "
 import { forEachChild, ts } from "../../ts-api.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
-import { addRanges, int32Range, multiplyRanges, subtractRanges, type IntegerRange } from "./integer-range.js";
+import {
+  addRanges,
+  int32Range,
+  multiplyRanges,
+  safeRange,
+  subtractRanges,
+  type IntegerRange,
+} from "./integer-range.js";
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
@@ -147,11 +154,11 @@ function provenIntegerRange(
   const right = staticIntegerRangeInner(ctx, current.right, visiting);
   switch (current.operatorToken.kind) {
     case ts.SyntaxKind.PlusToken:
-      return left && right && addRanges(left, right);
+      return safeRange(left && right && addRanges(left, right));
     case ts.SyntaxKind.MinusToken:
-      return left && right && subtractRanges(left, right);
+      return safeRange(left && right && subtractRanges(left, right));
     case ts.SyntaxKind.AsteriskToken:
-      return left && right && multiplyRanges(left, right);
+      return safeRange(left && right && multiplyRanges(left, right));
     case ts.SyntaxKind.PercentToken:
       if (!left || !right || left.min < 0 || right.min !== right.max || right.min <= 0) return undefined;
       return { min: 0, max: Math.min(left.max, ctx.otherRange ? right.min : right.min - 1) };
