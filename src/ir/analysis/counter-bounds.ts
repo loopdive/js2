@@ -11,6 +11,8 @@ export type CounterRelation = Exclude<NumberRelation, "eq" | "ne">;
 
 const MIRRORED: Record<CounterRelation, CounterRelation> = { lt: "gt", le: "ge", gt: "lt", ge: "le" };
 
+const NEGATED: Record<CounterRelation, CounterRelation> = { lt: "ge", le: "gt", gt: "le", ge: "lt" };
+
 /** The relation that the operator `op` asks for, of a counter that is read with its sign. */
 export function counterRelationOf(op: string): CounterRelation | undefined {
   const comparison = numberComparisonOf(op);
@@ -22,6 +24,11 @@ export function counterRelationOf(op: string): CounterRelation | undefined {
 /** The relation as seen from the other operand: `a < b` is `b > a`. */
 export function mirroredRelation(relation: CounterRelation): CounterRelation {
   return MIRRORED[relation];
+}
+
+/** The relation that holds where this one does not, and neither operand is NaN. */
+export function negatedRelation(relation: CounterRelation): CounterRelation {
+  return NEGATED[relation];
 }
 
 /**
