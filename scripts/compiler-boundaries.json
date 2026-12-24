@@ -2820,6 +2820,11 @@
       "nextBoundary": "Frontend source-node/callback-driven lowering into symbolic IR; separate source admission from representation-neutral call construction."
     },
     {
+      "path": "src/ir/program/descriptor-compatibility.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-iterated-objects.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -3669,6 +3674,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/prototype-chain.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-operations.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/settled-verdict.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -3930,6 +3945,11 @@
     },
     {
       "path": "src/shared/contracts/array-from-async-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/unsupported-call.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -14219,6 +14239,14 @@
       "nextBoundary": "Syntax rule for the operators that answer a Number (#9092), asked by number-parameters.ts and number-names.ts; moves with them under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/number-tests.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rule for the tests only a number passes (#9049, #9107), asked by reaching-writes.ts and missing-element-uses.ts; moves with them under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/operand-admissibility.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -21897,6 +21925,14 @@
       "destination": "frontend-ts",
       "owner": "8369",
       "nextBoundary": "Checker-and-source proof of the least length of a local array before a node (#8369); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/arrays/typed-array-uses.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rules for the uses of a typed array and its constructor (#9107), asked by number-parameters.ts and source-number-buffers.ts; moves with them under frontend/ts."
     },
     {
       "path": "src/ir/arrays/vector-method-lowering.ts",

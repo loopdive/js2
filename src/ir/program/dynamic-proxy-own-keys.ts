@@ -10,14 +10,15 @@ import { indexLoop } from "./dynamic-index-loop.js";
 import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { InternalMethod } from "./dynamic-proxy.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey } from "./own-key-loop.js";
 import { ownKeyList, unlessStringObject } from "./own-property-guards.js";
-import { ownDescriptor, unlessDescriptorFlag } from "./dynamic-descriptor-objects.js";
-import { invariant, ordinaryTarget } from "./proxy-target-checks.js";
+import { descriptorFlag } from "./dynamic-descriptor-objects.js";
+import { invariant } from "./proxy-target-checks.js";
 
 const TRAP = "ownKeys";
 const PROPERTY_KEYS: readonly CarrierKind[] = ["string", "symbol"];
@@ -57,9 +58,8 @@ function answeredKeys(b: ObjectStaticBuilders, instr: IrInstr, answer: IrValueId
 }
 
 /**
- * Steps 9-23 for the keys `answered` and the trap's `target` (no proxy): no key twice; every non-configurable own key
- * of the target among them; and where the target is not extensible, its own keys and no others. No program code runs
- * between these reads, so their order is free.
+ * Steps 9-23 for the keys `answered` and the trap's `target`, which may be a proxy: no key twice; then every own key of
+ * the target that is not configurable among them; and where the target is not extensible, its own keys and no others.
  */
 function checkAgainstTarget(
   b: ObjectStaticBuilders,
@@ -67,44 +67,61 @@ function checkAgainstTarget(
   target: IrValueId,
   answered: IrValueId,
 ): IrInstr[] {
-  const [seen, word, extensible] = [b.fresh(), b.fresh(), b.fresh()];
-  const holds: Arm = (r) => [booleanConst(true, r)];
-  const fails: Arm = (r) => [booleanConst(false, r)];
-  const answeredKey = (key: IrValueId): IrInstr[] => {
-    const [twice, extra] = [b.fresh(), b.fresh()];
-    const unknown: Arm = (r) => {
-      const descriptor = b.fresh();
+  const [word, extensible, targetKeys] = [b.fresh(), b.fresh(), b.fresh()];
+  // Sets of keys: the answered ones, the target's own and those of them the answer must hold.
+  const [seen, owned, required] = [b.fresh(), b.fresh(), b.fresh()];
+  const add = (set: IrValueId, key: IrValueId) => realmCall("js.object.define-data", [set, key, key, word]);
+  const lacks =
+    (set: IrValueId, key: IrValueId): Arm =>
+    (r) => {
+      const held = b.fresh();
       return [
-        ...ownDescriptor(b, instr, target, key, (read) => (s) => [carried(read, s)])(descriptor),
-        ...b.kindTest(instr, "undefined", descriptor, r),
+        realmCall("js.object.has", [set, key], held),
+        { kind: "unary", op: "i32.eqz", rand: held, result: r, resultType: BOOLEAN },
       ];
     };
+  const fails: Arm = (r) => [booleanConst(false, r)];
+  const answeredOnce = (key: IrValueId): IrInstr[] => {
+    const twice = b.fresh();
+    return [realmCall("js.object.has", [seen, key], twice), invariant(b, instr, TRAP, twice), add(seen, key)];
+  };
+  // Every descriptor is read before an answered key is missed.
+  const describeKey = (key: IrValueId): IrInstr[] => {
+    const [descriptor, absent, configurable, free] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+    const holds: Arm = (r) => [booleanConst(true, r)];
     return [
-      realmCall("js.object.has", [seen, key], twice),
-      invariant(b, instr, TRAP, twice),
-      realmCall("js.object.define-data", [seen, key, key, word]),
-      b.branch(extensible, fails, unknown, extra, BOOLEAN),
-      invariant(b, instr, TRAP, extra),
+      objectOperation(b, "own-descriptor", [target, key], descriptor),
+      ...b.kindTest(instr, "undefined", descriptor, absent),
+      b.branch(absent, holds, (r) => descriptorFlag(b, instr, descriptor, "configurable", r), configurable, BOOLEAN),
+      { kind: "binary", op: "i32.and", lhs: configurable, rhs: extensible, result: free, resultType: BOOLEAN },
+      add(owned, key),
+      statementIf(free, [], [add(required, key)]),
     ];
   };
-  const targetKey = (key: IrValueId): IrInstr[] => {
-    const [present, descriptor, missing] = [b.fresh(), b.fresh(), b.fresh()];
-    const required: Arm = (r) => [
-      realmCall("js.object.own-descriptor", [target, key], descriptor),
-      ...unlessDescriptorFlag(b, instr, descriptor, "configurable", holds, r),
-    ];
+  const requiredKey = (key: IrValueId): IrInstr[] => {
+    const [needed, missing] = [b.fresh(), b.fresh()];
     return [
-      realmCall("js.object.has", [seen, key], present),
-      b.branch(present, fails, (r) => [b.branch(extensible, required, holds, r, BOOLEAN)], missing, BOOLEAN),
+      realmCall("js.object.has", [required, key], needed),
+      b.branch(needed, lacks(seen, key), fails, missing, BOOLEAN),
       invariant(b, instr, TRAP, missing),
     ];
   };
+  const ownedKey = (key: IrValueId): IrInstr[] => {
+    const extra = b.fresh();
+    return [...lacks(owned, key)(extra), invariant(b, instr, TRAP, extra)];
+  };
+  const keysOf =
+    (list: IrValueId): Arm =>
+    (r) => [carried(list, r)];
   return [
-    realmCall("js.object.create-null", [], seen),
+    ...[seen, owned, required].map((set) => realmCall("js.object.create-null", [], set)),
     numberConst(FULL_DATA_DESCRIPTOR, word),
-    realmCall("js.object.is-extensible", [target], extensible),
-    ...forEachKey(b, instr, "trap key", (r) => [carried(answered, r)], answeredKey),
-    ...forEachKey(b, instr, "target key", ownKeyList(b, instr, b.program, target, "js.object.own-keys"), targetKey),
+    ...forEachKey(b, instr, "trap key", keysOf(answered), answeredOnce),
+    objectOperation(b, "is-extensible", [target], extensible),
+    objectOperation(b, "own-keys", [target], targetKeys),
+    ...forEachKey(b, instr, "target key", keysOf(targetKeys), describeKey),
+    ...forEachKey(b, instr, "required key", keysOf(targetKeys), requiredKey),
+    statementIf(extensible, [], forEachKey(b, instr, "owned key", keysOf(answered), ownedKey)),
   ];
 }
 
@@ -114,15 +131,10 @@ export function ownKeys(b: ObjectStaticBuilders, instr: IrInstr): InternalMethod
     trap: TRAP,
     resultType: CARRIER,
     operands: [],
-    called: (target, answer, result) => {
-      const checked =
-        (ordinary: IrValueId): Arm =>
-        (r) => [...checkAgainstTarget(b, instr, ordinary, result), b.intrinsic(instr, "js.value.undefined", [], r)];
-      return [
-        ...answeredKeys(b, instr, answer)(result),
-        ...ordinaryTarget(b, instr, target, checked, CARRIER)(b.fresh()),
-      ];
-    },
+    called: (target, answer, result) => [
+      ...answeredKeys(b, instr, answer)(result),
+      ...checkAgainstTarget(b, instr, target, result),
+    ],
     forward: (target) => ownKeyList(b, instr, b.program, target, "js.object.own-keys"),
   };
 }
