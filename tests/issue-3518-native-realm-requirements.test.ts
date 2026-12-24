@@ -135,6 +135,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.raw%",
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
+      "%String.prototype.codePointAt%",
       "%String.prototype.concat%",
       "%String.prototype.endsWith%",
       "%String.prototype.includes%",

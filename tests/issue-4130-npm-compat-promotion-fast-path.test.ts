@@ -29,20 +29,28 @@ function copyArtifacts() {
 }
 
 describe("npm-compat promotion artifact validation", () => {
-  it("recognizes only the complete six-file generated diff", () => {
+  const timings = (path: string) => path.endsWith("-perf.json");
+
+  it("recognizes only a complete generated diff", () => {
     expect(isNpmCompatPromotionOnly(NPM_COMPAT_PROMOTION_ARTIFACTS)).toBe(true);
-    expect(isNpmCompatPromotionOnly(NPM_COMPAT_PROMOTION_ARTIFACTS.slice(0, -1))).toBe(false);
     expect(isNpmCompatPromotionOnly([...NPM_COMPAT_PROMOTION_ARTIFACTS, "src/index.ts"])).toBe(false);
-    expect(classifyNpmCompatChange(NPM_COMPAT_PROMOTION_ARTIFACTS.slice(0, -1))).toMatchObject({
+    for (const missing of NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !timings(path))) {
+      expect(classifyNpmCompatChange(NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => path !== missing))).toEqual({
+        touchesArtifacts: true,
+        complete: false,
+        promotionOnly: false,
+      });
+    }
+    expect(classifyNpmCompatChange([...NPM_COMPAT_PROMOTION_ARTIFACTS, "src/index.ts"])).toEqual({
       touchesArtifacts: true,
-      hasAllArtifacts: false,
+      complete: true,
       promotionOnly: false,
     });
-    expect(classifyNpmCompatChange([...NPM_COMPAT_PROMOTION_ARTIFACTS, "src/index.ts"])).toMatchObject({
-      touchesArtifacts: true,
-      hasAllArtifacts: true,
-      promotionOnly: false,
-    });
+  });
+
+  it("a refresh that timed no package leaves the timings unchanged (#8913)", () => {
+    expect(isNpmCompatPromotionOnly(NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !timings(path)))).toBe(true);
+    expect(classifyNpmCompatChange(NPM_COMPAT_PROMOTION_ARTIFACTS.filter(timings)).complete).toBe(false);
   });
 
   it("accepts the committed report, mirrors, timings, and provenance", () => {

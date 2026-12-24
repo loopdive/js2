@@ -313,7 +313,7 @@ errors are usually real.
 Use TypeScript 7 (the Go port) as the parser/checker frontend. Experimental;
 full migration tracked in issue #1029. Equivalent to setting `JS2WASM_TS7=1` in
 the environment. The compiler loads it from the `typescript7` npm alias, so
-install it as `pnpm add -D typescript7@npm:typescript@^7` (or the npm/yarn
+install it as `pnpm add -D typescript7@npm:typescript@^7.1` (or the npm/yarn
 equivalent).
 
 ```bash

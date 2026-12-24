@@ -420,6 +420,16 @@ function adapterRefusal(entryFile: string, code: string, detail: string, message
     { severity: "error", code, message, file: entryFile, line: 1, column: 1 },
   ]);
 }
+/** (#8930) The places a fixed-width number type cannot be given to. */
+function fixedWidthRefusal(refusals: readonly ts.Diagnostic[]): CompileResult {
+  const errors = refusals.map(({ file, start, messageText }): CompileError => {
+    const { line, character } = file!.getLineAndCharacterOfPosition(start!);
+    const message = ts.flattenDiagnosticMessageText(messageText, "\n");
+    const place = { file: file!.fileName, line: line + 1, column: character + 1 };
+    return { severity: "error", code: "prepared-fixed-width-type", message, ...place };
+  });
+  return failed({ kind: "adapter-unsupported", detail: errors[0]!.message }, errors);
+}
 /** Compile a source graph with its analysis; `added` are the entry's literal dynamic-code texts it holds. */
 type GraphCompile = (
   graph: Record<string, string>,
@@ -540,6 +550,7 @@ function present(
         requireIsOrdinary: standalone,
         // (#8886) An unannotated parameter is the dynamic value there, unless every call passes a number.
         numberParameters: standalone ? numberParameters : undefined,
+        fixedWidthTypes: standalone,
         moduleGoal: options.moduleGoal,
         // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
         platform: options.platform ?? (standalone ? "none" : undefined),
@@ -638,6 +649,7 @@ function presentAnalyzed(
     );
   const conflict = libraryConflict(analyzed.checker, analyzed.sourceFiles, analyzed.entryFile, scriptGoal);
   if (conflict !== undefined) return adapterRefusal(entryFile, "prepared-realm-library-global-redeclared", conflict);
+  if (analyzed.fixedWidthRefusals?.length) return fixedWidthRefusal(analyzed.fixedWidthRefusals);
   const literalDynamicCodeSources =
     added.length === 0
       ? []

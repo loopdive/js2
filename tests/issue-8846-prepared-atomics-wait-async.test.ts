@@ -161,4 +161,14 @@ note("integral", function () { return [undefined, 0, -0, 1, -7, 1e300].map(Atomi
 note("shape", function () { return Atomics.pause.name + Atomics.pause.length; });
 note("new", function () { return new Atomics.pause(); });
 `));
+
+  it("lists the own keys of Atomics with their descriptors", () =>
+    agrees(`
+note("keys", function () {
+  return Reflect.ownKeys(Atomics).map(function (key) {
+    var d = Reflect.getOwnPropertyDescriptor(Atomics, key);
+    return [String(key), typeof d.value, d.writable, d.enumerable, d.configurable].join();
+  }).sort().join("|");
+});
+`));
 });

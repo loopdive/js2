@@ -150,3 +150,5 @@ On the merge with main 8b8384963d (2026-12-24), which brought BigInt64Array (#86
 261 files of the first four rows and the sample ran once more, with the 35 `bigint/` files: `waitAsync` 29 of 32, `pause`
 5 of 5, `wait` 23 of 25, `notify` 27 of 29 (its two resizable ArrayBuffers pass now), `bigint/` 5 of 35, the sample 153
 of 170. No pass was lost.
+On the merge with main bf295e748b (2026-12-24), `%Atomics%` joins the complete rows (`COMPLETE_ROW_IDS`), as the Node
+compatibility lane asked: `Reflect.ownKeys(Atomics)` aborted while the row lacked `pause` and `waitAsync`.
