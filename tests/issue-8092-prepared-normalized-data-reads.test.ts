@@ -3,6 +3,7 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
+import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
@@ -85,18 +86,19 @@ async function compileReads() {
   }
 }
 
+/** Count at each reader what the probe of live String.prototype data answers: the value, or null to look it up in full. */
 function observed(captured: WasmModule) {
   const mod = structuredClone(captured);
-  const helper = mod.functions.find((fn) => fn.name === "__get_with_property_read_base");
-  const arm = helper?.body.find(
-    (op) =>
-      op.op === "if" && op.then.some((x, i, a) => x.op === "local.set" && x.index === 0 && a[i - 1]?.op === "call"),
-  );
-  if (arm?.op !== "if") throw new Error("Missing receiver normalization");
-  const probe = arm.then.at(-1);
-  if (probe?.op !== "block" || probe.body.at(-1)?.op !== "return") throw new Error("Missing live data probe");
-  probe.body.splice(-1, 0, ...counter(mod, "hits"));
-  arm.then.push(...counter(mod, "misses"));
+  const [hits, misses] = [counter(mod, "hits"), counter(mod, "misses")];
+  const probe = mod.functions.findIndex((fn) => fn.name?.endsWith("js.object.try-read-string-prototype-data"));
+  for (const name of ["use", "read"]) {
+    const body = mod.functions.find((fn) => fn.name === name)!.body;
+    const at = body.findIndex((op) => op.op === "call" && absoluteFuncIndex(mod, op.funcIdx) === probe);
+    const answer = body.slice(at).find((op) => op.op === "if");
+    if (at < 0 || answer?.op !== "if" || !answer.else) throw new Error("Missing live data probe in " + name);
+    answer.then.unshift(...misses);
+    answer.else.unshift(...hits);
+  }
   return new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
 }
 

@@ -2,6 +2,7 @@
 /** Shared source analysis of function returns. */
 import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isClassConstructor } from "../../shared/class-syntax.js";
 import { isLetOrConstDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 
 /** True when some `return <expr>` of `body`, outside nested function-likes and classes, satisfies `predicate`. */
@@ -23,7 +24,7 @@ export function everyReturn(body: ts.Block, predicate: (value: ts.Expression | u
  * async functions have no such call (step 3 to 6), and [[Construct]] still checks a constructor's result.
  */
 export function hasTailCall(fn: ts.FunctionLikeDeclaration, strict: boolean | undefined): boolean {
-  if (strict !== true || !fn.body || ts.isConstructorDeclaration(fn) || fn.asteriskToken) return false;
+  if (strict !== true || !fn.body || isClassConstructor(fn) || fn.asteriskToken) return false;
   if (fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return false;
   return ts.isBlock(fn.body) ? someReturnedValue(fn.body, endsInCall) : endsInCall(fn.body);
 }

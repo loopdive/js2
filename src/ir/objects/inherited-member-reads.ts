@@ -10,7 +10,6 @@ import {
   type NativeWrapperConstructor,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { ts } from "../../ts-api.js";
-import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import { objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
 import { isSuperProperty } from "./super-syntax.js";
 
@@ -53,19 +52,4 @@ export function takesConstructorValue(access: MemberAccess, name: MemberKey): bo
   const ofMember =
     (ts.isPropertyAccessExpression(user) || ts.isElementAccessExpression(user)) && user.expression === use;
   return !ofMember && !isStoreOnlyTarget(access);
-}
-
-/** (#8600) Whether `node` is an element of an object pattern that takes a conversion method off its value. */
-export function takesConversion(node: ts.Node): boolean {
-  let key: ts.Node | undefined;
-  if (ts.isBindingElement(node)) {
-    if (ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) key = node.propertyName ?? node.name;
-  } else if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
-    if (isAssignmentPatternPart(node.parent)) key = node.name;
-  }
-  return (
-    key !== undefined &&
-    (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) &&
-    objectPrototypeConversion(key.text) !== undefined
-  );
 }
