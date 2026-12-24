@@ -77,6 +77,7 @@ the ranges of parameters and results of functions.
 - `tests/issue-7683.test.ts`: a counter of a loop that tests behind its body is an i32 now, and one refused example got
   a step that really leaves both int32 and uint32.
 - `tests/issue-8891-integer-words.test.ts`: the index test, for an array beside the typed array.
+- `tests/fixtures/ir-text/loop.js` (#8838): the counter of its loop is known to be an integer, so the test for that is gone.
 - `tests/helpers/integer-programs.ts`: the parts that the tests of #8891 and #8892 share.
 
 ## Review (2026-12-24)
