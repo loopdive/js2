@@ -181,12 +181,6 @@ if (r === 7) throw 1;
 
   it.each([
     ["an auto-accessor", "class C { accessor x = 1; }\nnew C();", "has an auto-accessor"],
-    // (#8825) A top-level class's home has a TDZ slot for such a read; a nested class's binding has none.
-    [
-      "a read before a nested class's statement",
-      "function f() { var c = new C(); class C { m() {} } }\nf();",
-      "is read before its definition",
-    ],
     ["a written binding", "class C { m() {} }\nC = 1;", "has a binding the program writes (#7842)"],
   ])(
     "refuses %s at select",

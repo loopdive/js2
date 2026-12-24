@@ -281,6 +281,20 @@
         max-width: 90ch;
         margin-top: 0.75rem;
       }
+      .v8-benchmark-sources {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+        gap: 1rem;
+      }
+      .v8-benchmark-sources > div {
+        min-width: 0;
+      }
+      .v8-benchmark-sources .report-code-block {
+        width: 100%;
+        max-width: none;
+        padding: 1rem;
+        font-size: 12px;
+      }
       .eval-methodology a {
         color: #6db3ff;
       }
@@ -393,6 +407,97 @@
           </a>
           .
         </p>
+      </details>
+    </section>
+
+    <section class="eval-benchmark" id="v8-benchmarks" aria-labelledby="v8-benchmarks-title">
+      <h2 id="v8-benchmarks-title">Compiled programs against JavaScript in V8</h2>
+      <p class="eval-summary">
+        The same four programs, compiled to WebAssembly and as plain JavaScript, both run in V8 (Node.js). Bars past the
+        JavaScript baseline mean WebAssembly is faster.
+      </p>
+      <div class="eval-chart-grid">
+        <div class="eval-chart-card">
+          <perf-benchmark-chart
+            src="./results/playground-benchmark-sidebar-no-jit.json"
+            mode="perf"
+            title="cold speed"
+            baseline-label="JS"
+            legend="Baseline tiers only — V8 Liftoff for Wasm (no TurboFan), V8 Ignition for JS (jitless). Bars show speedup over the cold-jitless JS runtime."
+          ></perf-benchmark-chart>
+        </div>
+        <div class="eval-chart-card">
+          <perf-benchmark-chart
+            src="./results/playground-benchmark-sidebar.json"
+            mode="perf"
+            rerun-src="./results/loadtime-benchmarks.json"
+            rerun-label="Run Browser Benchmark"
+            title="warm speed"
+            baseline-label="JS"
+            legend="Production tiers enabled — V8 TurboFan for JS, Liftoff→TurboFan for Wasm. Bars show speedup over the warm/hot JS runtime."
+          ></perf-benchmark-chart>
+        </div>
+      </div>
+      <details class="eval-methodology">
+        <summary>Source of the four programs</summary>
+        <p>
+          Each source is the measured kernel taken verbatim from
+          <code>website/playground/examples/benchmarks/</code>
+          . The files also export a
+          <code>main()</code>
+          for the playground card; that scaffolding is compiled but not timed.
+        </p>
+        <div class="v8-benchmark-sources">
+          <div data-test="fib">
+            <h3>fib — fib(30)</h3>
+            <p>Recursive — pure i32/f64 math, no host calls.</p>
+            <pre class="report-code-block">
+export function fib(n: number): number {
+  if (n &lt;= 1) return n;
+  return fib(n - 1) + fib(n - 2);
+}
+
+export function bench_fib(): number {
+  return fib(30);
+}</pre
+            >
+          </div>
+          <div data-test="loop">
+            <h3>loop — 1M Int32 sum</h3>
+            <p>Tight i32 loop with explicit | 0 wrap, no allocations.</p>
+            <pre class="report-code-block">
+export function bench_loop(): number {
+  let s = 0;
+  for (let i = 0; i &lt; 1000000; i++) s = (s + i) | 0;
+  return s;
+}</pre
+            >
+          </div>
+          <div data-test="string">
+            <h3>string — concat 1k</h3>
+            <p>wasm:js-string concat per iteration.</p>
+            <pre class="report-code-block">
+export function bench_string(): number {
+  let str = "";
+  for (let i = 0; i &lt; 1000; i++) str = str + "abcde";
+  return str.length;
+}</pre
+            >
+          </div>
+          <div data-test="array">
+            <h3>array — fill+sum 10k</h3>
+            <p>Wasm GC array — push / get loop.</p>
+            <pre class="report-code-block">
+export function bench_array(): number {
+  const arr: number[] = [];
+  for (let i = 0; i &lt; 10000; i++) arr.push(i);
+  let total = 0;
+  for (let i = 0; i &lt; arr.length; i++) total = total + arr[i];
+  return total;
+}</pre
+            >
+          </div>
+        </div>
       </details>
     </section>
 
