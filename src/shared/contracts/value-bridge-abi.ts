@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#8932) What the appended module exports and their JavaScript driver agree on. */
+
+/** Every export of the bridge starts with this; `wrapExports` hides them. */
+export const VALUE_BRIDGE_PREFIX = "__js2b_";
+
+export function isValueBridgeName(name: string): boolean {
+  return name.startsWith(VALUE_BRIDGE_PREFIX);
+}
+
+/** Answers of the module's `kind(value)`. */
+export const VALUE_KIND = {
+  undefined: 0,
+  null: 1,
+  boolean: 2,
+  number: 3,
+  string: 4,
+  bigint: 5,
+  function: 6,
+  symbol: 7,
+  array: 8,
+  object: 9,
+  error: 10,
+  map: 11,
+  set: 12,
+  date: 13,
+  promise: 14,
+  bytes: 15,
+} as const;
+
+/**
+ * A wrapper export is `<prefix><form>_<types>_<public name>`:
+ * - `call`: takes and returns `any`. `types` is the typed array to rebuild from the result, which the module's own
+ *   arrays no longer tell apart, or `any`.
+ * - `rest`: the same, and the last parameter is the array of the remaining arguments.
+ * - `scalar`: typed parameters. `types` has one letter for each and one for the result: `s`tring, `n`umber,
+ *   `b`oolean, `v`oid; a capital letter is an optional parameter.
+ */
+export const VALUE_BRIDGE_WRAPPER = new RegExp(`^${VALUE_BRIDGE_PREFIX}(call|rest|scalar)_([A-Za-z0-9]+)_(.*)$`);
+
+export const TYPED_ARRAY_NAMES = [
+  "Uint8Array",
+  "Uint8ClampedArray",
+  "Int8Array",
+  "Uint16Array",
+  "Int16Array",
+  "Uint32Array",
+  "Int32Array",
+  "Float32Array",
+  "Float64Array",
+  "BigInt64Array",
+  "BigUint64Array",
+] as const;
+export type TypedArrayName = (typeof TYPED_ARRAY_NAMES)[number];
