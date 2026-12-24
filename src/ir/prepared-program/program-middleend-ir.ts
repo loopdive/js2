@@ -19,6 +19,7 @@ import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { stringConcatManyArityCap } from "../runtime/manifest.js";
+import { buildLimits } from "../../shared/contracts/build-preference.js";
 import { verifyIrFunction } from "../verify.js";
 import { assertFinalAllocProvenance } from "../verify-alloc.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
@@ -76,6 +77,7 @@ export function optimizePreparedIrProgramIr(
     if (controls.verifyIntermediateAllocations) assertFinalAllocProvenance(fn, allocations);
     return fn;
   };
+  const { jamsLoops } = buildLimits(controls.prefer);
   const finished = new Set<IrFunction>();
   const hygiene = (fn: IrFunction): IrFunction =>
     runHygienePassesIr(fn, allocations, controls.gvnMode, counters, finished);
@@ -132,7 +134,7 @@ export function optimizePreparedIrProgramIr(
     ...inlined,
     ...tagged.module,
     functions: narrowIntegers(tagged.module.functions).map((fn) => {
-      const optimized = hygiene(unrollAndJam(hygiene(fn)));
+      const optimized = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
       return validate(
         batch === "off"
           ? optimized

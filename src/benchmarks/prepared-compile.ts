@@ -10,7 +10,7 @@
  */
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
-import { optimizeBinaryAsync } from "../optimize.js";
+import { optimizeBinaryAsync, type OptimizeOptions } from "../optimize.js";
 import {
   compileMulti,
   requiredPreparedAbortBodies,
@@ -41,6 +41,8 @@ export interface PreparedBenchmarkOptions {
   readonly target: PreparedBenchmarkTarget;
   /** wasm-opt level; omitted, the binary ships as emitted. */
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
+  /** (#9027) `CompileOptions.prefer`, for the compiler and for wasm-opt. It does not turn wasm-opt on here. */
+  readonly prefer?: OptimizeOptions["prefer"];
   /** Re-run wasm-opt until the binary stops changing, at most this many times (default 1). */
   readonly optimizePasses?: number;
 }
@@ -122,13 +124,13 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((byte, i) => byte === b[i]);
 }
 
-async function optimize(binary: Uint8Array, level: 1 | 2 | 3 | 4, passes: number) {
+async function optimize(binary: Uint8Array, options: OptimizeOptions, passes: number) {
   // Binaryen's Emscripten wrapper sets a sticky exit code when it rejects an input it then reports as a warning.
   const exitCode = process.exitCode;
   try {
     let current = binary;
     for (let pass = 0; pass < passes; pass++) {
-      const result = await optimizeBinaryAsync(current, { level });
+      const result = await optimizeBinaryAsync(current, options);
       // A later pass that declines leaves the earlier passes' output, which is optimized: its warning is moot.
       if (!result.optimized) {
         return pass > 0
@@ -170,10 +172,11 @@ async function buildPrepared(
   options: PreparedBenchmarkOptions,
   started: number,
 ): Promise<PreparedBenchmarkBuild> {
-  const { target } = options;
+  const { target, prefer, optimizeLevel: level } = options;
   const result = await compileMulti({ ...program.files }, program.entry, {
     allowJs: true,
     target,
+    prefer,
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
     wholeProgram: { kind: "prepared-program-required", version: 1 },
   });
@@ -200,8 +203,8 @@ async function buildPrepared(
     };
   }
   const optimizeStarted = performance.now();
-  const optimized = options.optimizeLevel
-    ? await optimize(result.binary, options.optimizeLevel, options.optimizePasses ?? 1)
+  const optimized = level
+    ? await optimize(result.binary, { level, prefer }, options.optimizePasses ?? 1)
     : { binary: result.binary, optimized: false, warning: undefined };
   const optimizeMs = performance.now() - optimizeStarted;
   const leaked = hostImports(optimized.binary, target);
