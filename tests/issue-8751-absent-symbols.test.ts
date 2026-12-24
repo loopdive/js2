@@ -96,10 +96,10 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
     const objects: Record<string, object> = {
       "%ArrayBuffer.prototype%": ArrayBuffer.prototype,
       "%ArrayIteratorPrototype%": iteratorPrototype([]),
+      "%AsyncFunction.prototype%": Object.getPrototypeOf(async () => {}),
       "%AsyncGeneratorFunction.prototype%": asyncGeneratorFunctionPrototype,
       "%AsyncGeneratorPrototype%": asyncGeneratorFunctionPrototype.prototype,
       "%AsyncIteratorPrototype%": Object.getPrototypeOf(asyncGeneratorFunctionPrototype.prototype),
-      "%Atomics%": Atomics,
       "%DataView.prototype%": DataView.prototype,
       "%Date.prototype%": Date.prototype,
       "%GeneratorFunction.prototype%": Object.getPrototypeOf(function* () {}),
@@ -118,6 +118,7 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
       "%SharedArrayBuffer.prototype%": SharedArrayBuffer.prototype,
       "%StringIteratorPrototype%": iteratorPrototype(""),
       "%TypedArray.prototype%": Object.getPrototypeOf(Uint8Array.prototype),
+      "%WrapForValidIteratorPrototype%": Object.getPrototypeOf(Iterator.from({ next() {} })),
     };
     // The rows a realm can hold in part (`partialShape`): those with known string keys, and the global object.
     const owns = (id: string, name: string) =>
