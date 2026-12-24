@@ -52,17 +52,21 @@ ES2016 target). TypedArray species with a proxy has no test262 file.
 
 Structure:
 
-- **Construct (case 2)**: `arraySpeciesCreate` constructs by `constructThroughProxies`
-  (`dynamic-proxy-invocation.ts`, the [[Construct]] that Array.from/of, issue 8684, already use) and reads the species
-  by a new `readProxySpecies` (`dynamic-symbol.ts`) next to `readSpecies`: the same read with the `splitKinds` that
-  answers a proxy. `speciesConstructor` (`dynamic-promise-capability.ts`) writes that
-  `{ ...b, splitKinds: b.answeringProxies.splitKinds }` inline; it moves onto `readProxySpecies` once PR 8917, which
-  rewrites that file's imports, has landed (left out here so the two PRs do not conflict).
+- **Construct (case 2)**: `arraySpeciesCreate` and the RegExp species copy (`regexp-species.ts`) construct by one
+  `constructSpecies` (`dynamic-proxy-invocation.ts`), the [[Construct]] that Array.from/of (issue 8684) already use:
+  `constructSharing` is the body `constructAnyOr` and `constructSpecies` share, and it calls the program's shared
+  construction (`CONSTRUCT_HELPER`) for a proxy where the program shares functions. The species is read by a new
+  `readProxySpecies` (`dynamic-symbol.ts`) next to `readSpecies`: the same read with the `splitKinds` that answers a
+  proxy. `speciesConstructor` (`dynamic-promise-capability.ts`) writes that `{ ...b, splitKinds: … }` inline; that
+  duplicate is issue [9108](9108-ir-species-constructor-proxy-read.md) (left out here because PR 8917 rewrote that
+  file's imports while this was written).
 - **Define (case 1)**: the species sites define their elements by `createIndexOrThrow` (`dynamic-object-statics.ts`,
-  issue 8690's CreateDataPropertyOrThrow through the trap), never by `createIndex`. `dynamic-array-like.ts` gets
-  `speciesElement(b, instr)` and an `ElementDefine` that `appendAt` takes, with `createIndex` as its default, so the 17
-  other collectors of a new list are unchanged. `copyPresent` (used only by slice/splice and concat) always defines
-  this way. `unlessProxyMade` is deleted.
+  issue 8690's CreateDataPropertyOrThrow through the trap), never by `createIndex`. Where the object may be a proxy and
+  the program shares functions, a site calls one shared function per module (`CREATE_INDEX_HELPER`, registered like
+  `ARRAY_FROM_HELPER`), whose body is the proxy define; so the trap's define is written once, not at every site.
+  `dynamic-array-like.ts` gets an `ElementDefine` that `appendAt`, `selectInto` and `copyPresent` take (`speciesElement`
+  where a define is passed as a value; `map` and `concat` call `createIndexOrThrow` directly), with `createIndex` as
+  `appendAt`'s default, so the 17 other collectors of a new list are unchanged. `unlessProxyMade` is deleted.
 - **Duplicate removed**: the CreateDataProperty attributes object was built twice (`newDataProperty` in
   `dynamic-ordinary-set.ts`, inline in `createIndexOrThrow`); it is now `dataPropertyAttributes` in
   `dynamic-define-property.ts`, next to `defineOnProxy`.
@@ -77,8 +81,9 @@ Acceptance:
   (`tests/issue-9073-array-species-proxy.test.ts`).
 - Programs without a Proxy compile to byte-identical Wasm.
 - Code quality: no new duplicate; one CreateDataPropertyOrThrow (`createIndexOrThrow`) and one attribute builder
-  for all callers; the new pieces sit next to their siblings (`readProxySpecies` by `readSpecies`,
-  `dataPropertyAttributes` by `defineOnProxy`, `speciesElement` by `appendAt`).
+  for all callers; one species construction (`constructSpecies`); the new pieces sit next to their siblings
+  (`readProxySpecies` by `readSpecies`, `dataPropertyAttributes` by `defineOnProxy`, `speciesElement` by `appendAt`).
+- Size: a program with a Proxy pays the proxy define once per module, not once per species site.
 
 Still refused by name (next slices): a species that is a built-in non-constructor such as `parseInt` (5 files, "with a
 built-in constructor"; IsConstructor's TypeError belongs in `unlessBuiltinSpecies`), a proxy whose target is a built-in
@@ -86,16 +91,26 @@ constructor ("a forwarded proxy with a built-in constructor"), a proxy whose han
 
 ## Result
 
-Census 2026-12-24, base main `4d79badb88` vs this branch, `--harness real --jobs 2`:
+Census 2026-12-24, base main `911872249e` vs this branch, `--harness real --jobs 2`:
 
 | Set | Base pass | Branch pass | Won | Lost |
 |---|---|---|---|---|
 | 93 species/Proxy files above | 76 | 77 | 1 | 0 |
 | ES5 guard: the 259 files of `/home/user/lanes/s5.txt` under Array, Promise, Proxy, Object.defineProperty | 259 | 259 | 0 | 0 |
 
-- Byte identity: 10 programs without a Proxy (Array.from, the seven methods' `create-species.js` and ES5 map,
-  `Promise/prototype/then/ctor-custom.js`) compile to identical Wasm (sha256 per file).
-- Programs with a Proxy that reach these sites grow by 1.1 % to 3.7 % (the 7 species/Proxy files): each species site
-  now holds the trap's define.
+Size, 2026-12-24, base main `911872249e`, standalone Prepared, bytes of the Wasm (`print` = `console.log`):
+
+| Program | Base | Branch, define per site | Branch, shared define | Growth |
+|---|---|---|---|---|
+| 10 programs without a Proxy (Array.from, the seven methods, species reads, array-likes) | — | identical sha256 | identical sha256 | 0 |
+| `new Proxy({}, {})` + 1 `map` | 109,574 | 115,614 | 115,375 | +5.8 KB (+5.3 %) |
+| `new Proxy({}, {})` + 5 `map` | 122,122 | 140,525 | 127,912 | +5.8 KB (+4.7 %) |
+| `new Proxy({}, {})` + each of the 7 methods once | 186,149 | 212,934 | 189,891 | +3.7 KB (+2.0 %) |
+| `new Proxy({}, {get})` + 1 `map` | 112,074 | 118,116 | 117,876 | +5.8 KB (+5.2 %) |
+| a proxy of an array, `slice.call` + `concat` | 182,432 | 193,317 | 186,197 | +3.8 KB (+2.1 %) |
+| a proxy of a function + `flat` + `filter` | 115,412 | 124,553 | 121,215 | +5.8 KB (+5.0 %) |
+
+- A program with a Proxy pays the proxy define (`__create_index_or_throw`) once, about 4 to 6 KB; each further species
+  site adds nothing over base. Before the shared function every site paid about 3 to 4 KB (5 `map`: +18.4 KB).
 - Two stale abort pins were turned into Node agreement: `tests/issue-8518.test.ts` (splice into a species proxy, and
   splice of a proxy receiver, which already ran on main) and `tests/issue-8522.test.ts` (flat into a species proxy).

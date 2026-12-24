@@ -28,6 +28,8 @@ import { withProxies } from "./proxy-dispatch.js";
 import { proxyIntegrity } from "./proxy-integrity.js";
 import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
 import { mayBeProxy } from "./proxy-target-checks.js";
+import { sharedCall } from "./shared-function-family.js";
+import { CREATE_INDEX_HELPER } from "./to-primitive-variants.js";
 import { ownKeyListOf, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
@@ -75,6 +77,7 @@ import {
   holdsFamily,
   isSymbolKind,
   objectKinds,
+  sharesConverting,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -511,9 +514,9 @@ function proxyStatic(
 }
 
 /**
- * (#8690) CreateDataPropertyOrThrow(`object`, `index`, `value`) (§7.3.7) of an element: a proxy's [[DefineOwnProperty]] of
- * the index's text, else {@link createIndex}, the same step of an object known to be no proxy; (#9073) where no kind
- * `object` may hold is a proxy, that step alone.
+ * (#8690) CreateDataPropertyOrThrow(`object`, `index`, `value`) (§7.3.7) of an element: (#9073) where no kind `object`
+ * may hold is a proxy, {@link createIndex}; else the call of the program's shared function of it, where it has one
+ * (`CREATE_INDEX_HELPER`), or {@link proxyOrOrdinaryIndex} in place.
  */
 export function createIndexOrThrow(
   b: ObjectStaticBuilders,
@@ -523,6 +526,28 @@ export function createIndexOrThrow(
   value: IrValueId,
 ): IrInstr[] {
   if (!mayBeProxy(b, object)) return [createIndex(object, index, value)];
+  if (!sharesConverting(b.program)) return proxyOrOrdinaryIndex(b, instr, object, index, value, b.fresh());
+  return [sharedCall(instr, CREATE_INDEX_HELPER, [object, index, value], b.fresh(), CARRIER)];
+}
+
+/** The body of the shared function of {@link createIndexOrThrow}, whose result is the object. */
+export const sharedCreateIndex = (b: ObjectStaticBuilders, call: Extract<IrInstr, { kind: "call" }>): IrInstr[] => {
+  const [object, index, value] = call.args as [IrValueId, IrValueId, IrValueId];
+  return proxyOrOrdinaryIndex(b, call, object, index, value, call.result!);
+};
+
+/**
+ * CreateDataPropertyOrThrow of an element, then `object` into `result`: a proxy's [[DefineOwnProperty]] of the index's
+ * text, else {@link createIndex}, the same step of an object known to be no proxy.
+ */
+function proxyOrOrdinaryIndex(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  index: IrValueId,
+  value: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
   const proxied =
     (proxies: ProxyArms, proxy: IrValueId): Arm =>
     (r) => {
@@ -536,7 +561,7 @@ export function createIndexOrThrow(
   const ordinary =
     (target: IrValueId): Arm =>
     (r) => [createIndex(target, index, value), carried(target, r)];
-  return withProxies(b, instr, object, proxied, ordinary, CARRIER)(b.fresh());
+  return withProxies(b, instr, object, proxied, ordinary, CARRIER)(result);
 }
 
 /** {@link objectStatic} of a first argument that is no proxy. */

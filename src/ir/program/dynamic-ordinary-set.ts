@@ -12,7 +12,7 @@ import { withProxies } from "./proxy-dispatch.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import { sharedObjectOperation, type ObjectOperands } from "./dynamic-object-operations.js";
 import { callbackCall, dataObject, realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { defineTypedArrayElement, whereTypedArrayElement } from "./typed-array-element-keys.js";
 

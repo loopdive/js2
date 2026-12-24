@@ -6,10 +6,10 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { constructValue, whereSourceClosure } from "./dynamic-function-operations.js";
+import { whereSourceClosure } from "./dynamic-function-operations.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { constructThroughProxies, liveProxyBase } from "./dynamic-proxy-invocation.js";
+import { constructSpecies, liveProxyBase } from "./dynamic-proxy-invocation.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readProxySpecies, readsSpecies } from "./dynamic-symbol.js";
 import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
@@ -88,11 +88,7 @@ export function arraySpeciesCreate(
     (species: IrValueId): Arm =>
     (r) => {
       const boxed = b.fresh();
-      const construct = (ctor: IrValueId) => constructValue(b.functionOperations, instr, ctor, [boxed]);
-      return [
-        b.intrinsic(instr, "js.number.box", [length], boxed),
-        ...constructThroughProxies(b, instr, species, [boxed], construct)(r),
-      ];
+      return [b.intrinsic(instr, "js.number.box", [length], boxed), ...constructSpecies(b, instr, species, [boxed])(r)];
     };
   const fromSpecies = (ctor: IrValueId): Arm => {
     const bySpecies = readProxySpecies(b, instr, ctor, ordinary, (species) =>

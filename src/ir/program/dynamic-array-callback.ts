@@ -23,7 +23,7 @@ import {
   VALUE,
   writeSlot,
 } from "./dynamic-index-loop.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { createIndexOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
@@ -325,7 +325,7 @@ const map: Iteration = (b, instr, v, length, result) => {
       const [has, value, mapped] = Array.from({ length: 3 }, b.fresh);
       return [
         ...v.present(index, has),
-        statementIf(has, [...v.call(index, value, mapped), ...speciesElement(b, instr)(result, index, mapped)]),
+        statementIf(has, [...v.call(index, value, mapped), ...createIndexOrThrow(b, instr, result, index, mapped)]),
       ];
     }),
   ];

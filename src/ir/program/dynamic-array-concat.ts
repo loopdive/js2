@@ -5,7 +5,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayLikeReceiver, copyPresent, lengthOfArrayLike, setLength, speciesElement } from "./dynamic-array-like.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { createIndexOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { closureCall, typeError } from "./dynamic-realm-calls.js";
 import { readSymbolProperty, wellKnownSymbol } from "./dynamic-symbol.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
@@ -80,9 +80,9 @@ export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: 
           statementIf(
             spread,
             indexLoop(b, "concat source index", zero, count, (index) =>
-              copyPresent(b, instr, item, index, out, { op: "f64.add", by: start }),
+              copyPresent(b, item, index, out, { op: "f64.add", by: start }, speciesElement(b, instr)),
             ),
-            speciesElement(b, instr)(out, start, item),
+            createIndexOrThrow(b, instr, out, start, item),
           ),
           writeSlot(position, next),
         ];

@@ -355,7 +355,7 @@ export function argumentArrayCall(b: ObjectStaticBuilders, instr: Extract<IrInst
   return argumentArray(b, vector, from, instr.result!);
 }
 
-/** CreateDataPropertyOrThrow(`list`, `index`, `value`) of an element. */
+/** The define of the element `value` at `index` of `list`. */
 export type ElementDefine = (list: IrValueId, index: IrValueId, value: IrValueId) => IrInstr[];
 
 /** {@link createIndex} on an array the algorithm made itself. */
@@ -383,22 +383,22 @@ export function appendAt(
 }
 
 /**
- * {@link presentElement} of `source` at `index`, defined ({@link speciesElement}) on `target` at `index` shifted by
- * `shift` (`index - from` for slice, `index + start` for concat): their copy of one element.
+ * {@link presentElement} of `source` at `index`, `define`d on `target` at `index` shifted by `shift` (`index - from`
+ * for slice, `index + start` for concat): their copy of one element.
  */
 export function copyPresent(
   b: ObjectStaticBuilders,
-  instr: IrInstr,
   source: IrValueId,
   index: IrValueId,
   target: IrValueId,
   shift: { readonly op: "f64.add" | "f64.sub"; readonly by: IrValueId },
+  define: ElementDefine,
 ): IrInstr[] {
   return presentElement(b, source, index, (value) => {
     const at = b.fresh();
     return [
       { kind: "binary", op: shift.op, lhs: index, rhs: shift.by, result: at, resultType: F64 },
-      ...speciesElement(b, instr)(target, at, value),
+      ...define(target, at, value),
     ];
   });
 }
