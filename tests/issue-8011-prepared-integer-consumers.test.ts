@@ -112,14 +112,19 @@ it("widens a bitwise result for a block argument", () => {
   expectWidened(check(b.finish()), bits, "js.bitor");
 });
 
-function magnitude(mode: "zero" | "nonzero" | "reversed" | "returned" | "added" | "plain") {
+function magnitude(mode: "zero" | "nonzero" | "reversed" | "returned" | "added" | "masked" | "plain") {
   const { b, x, y } = fixture(bool, f64);
   const bits = mode === "plain" ? x : b.emitBinary("js.bitxor", x, y, f64);
   const abs = b.emitUnary("f64.abs", bits, f64);
   const bound = b.emitConst({ kind: "f64", value: mode === "nonzero" || mode === "reversed" ? 1 : 0 }, f64);
   const test =
     mode === "reversed" ? b.emitBinary("f64.gt", bound, abs, bool) : b.emitBinary("f64.gt", abs, bound, bool);
-  const other = mode === "added" ? b.emitBinary("f64.add", abs, y, f64) : mode === "returned" ? abs : y;
+  const others = {
+    added: () => b.emitBinary("f64.add", abs, y, f64),
+    masked: () => b.emitBinary("js.bitand", abs, y, f64),
+    returned: () => abs,
+  };
+  const other = mode in others ? others[mode as keyof typeof others]() : y;
   b.terminate({ kind: "return", values: [test, other] });
   return b.finish();
 }
@@ -129,7 +134,7 @@ it.each(["nonzero", "reversed", "plain"] as const)("preserves abs for %s", (mode
   expect(check(fn)).toBe(fn);
 });
 
-it.each(["returned", "added"] as const)("tests the word where the magnitude is also %s", (mode) => {
+it.each(["returned", "added", "masked"] as const)("tests the word where the magnitude is also %s", (mode) => {
   const { instrs } = check(magnitude(mode)).blocks[0]!;
   const operators = instrs.flatMap((instr) => ("op" in instr ? [instr.op] : []));
   expect(operators).toEqual([
@@ -137,7 +142,7 @@ it.each(["returned", "added"] as const)("tests the word where the magnitude is a
     "f64.convert_i32_s",
     "f64.abs",
     "i32.ne",
-    ...(mode === "added" ? ["f64.add"] : []),
+    ...{ returned: [], added: ["f64.add"], masked: ["js.bitand"] }[mode],
   ]);
 });
 

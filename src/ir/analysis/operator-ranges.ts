@@ -3,7 +3,8 @@
  * Which integers an instruction answers, by what its operands can be (#8891). `undefined` is an operand or an answer
  * that may be no integer: a fraction, NaN, an infinity, `-0`, or a number past the safe integers.
  */
-import type { IrInstrBinary, IrUnop } from "../core/nodes.js";
+import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
+import type { IrBinop, IrInstrBinary, IrUnop } from "../core/nodes.js";
 import { asVal } from "../core/types.js";
 import { I32_MAX, I32_MIN } from "./counter-bounds.js";
 import { addRanges, int32Range, multiplyRanges, subtractRanges, type IntegerRange } from "./integer-range.js";
@@ -15,7 +16,7 @@ const TRUTH: IntegerRange = { min: 0, max: 1 };
 type Range = IntegerRange | undefined;
 
 /** The result of a step or a sum in f64 or i32: an i32 one past int32 wraps, and has no range here. */
-export const ARITHMETIC: ReadonlyMap<string, (left: IntegerRange, right: IntegerRange) => Range> = new Map([
+const ARITHMETIC: ReadonlyMap<IrBinop, (left: IntegerRange, right: IntegerRange) => Range> = new Map([
   ["f64.add", addRanges],
   ["f64.sub", subtractRanges],
   ["f64.mul", (left, right) => (canBeNegativeZero(left, right) ? undefined : multiplyRanges(left, right))],
@@ -31,7 +32,7 @@ function canBeNegativeZero(left: IntegerRange, right: IntegerRange): boolean {
 }
 
 /** An operator that reads the low 32 bits of its operands answers an int32 whatever they are, `>>>` a uint32. */
-const BITWISE: ReadonlyMap<string, (left: Range, right: Range) => IntegerRange> = new Map([
+const BITWISE: ReadonlyMap<IrBinop, (left: Range, right: Range) => IntegerRange> = new Map([
   [
     "js.bitand",
     (left, right) => {
@@ -67,6 +68,9 @@ const BITWISE: ReadonlyMap<string, (left: Range, right: Range) => IntegerRange> 
   ],
 ]);
 
+/** The operator reads the low 32 bits of its operands only. */
+export const isWordOperator = (op: IrBinop): boolean => BITWISE.has(op);
+
 function isNatural(range: Range): range is IntegerRange {
   return int32Range(range) !== undefined && range!.min >= 0;
 }
@@ -82,20 +86,8 @@ function shiftCount(range: Range): number | undefined {
   return range && range.min === range.max ? range.min & 31 : undefined;
 }
 
-type Relation = "eq" | "ne" | "lt" | "le" | "gt" | "ge";
-const RELATIONS: readonly Relation[] = ["eq", "ne", "lt", "le", "gt", "ge"];
-
-/** What each comparison asks, and whether it reads its i32 operands without a sign. */
-const COMPARISONS: ReadonlyMap<string, { readonly relation: Relation; readonly unsigned: boolean }> = new Map(
-  RELATIONS.flatMap((relation) =>
-    [`f64.${relation}`, `i32.${relation}`, `i32.${relation}_s`, `i32.${relation}_u`].map(
-      (op) => [op, { relation, unsigned: op.endsWith("_u") }] as const,
-    ),
-  ),
-);
-
 /** Whether the relation holds for every two numbers of the ranges, or `undefined` where it does for some only. */
-function decided(relation: Relation, left: IntegerRange, right: IntegerRange): boolean | undefined {
+function decided(relation: NumberRelation, left: IntegerRange, right: IntegerRange): boolean | undefined {
   switch (relation) {
     case "lt":
       return left.max < right.min ? true : left.min >= right.max ? false : undefined;
@@ -118,10 +110,10 @@ const negated = (answer: boolean | undefined): boolean | undefined => (answer ==
 export const HOLDS: IntegerRange = { min: 1, max: 1 };
 const FAILS: IntegerRange = { min: 0, max: 0 };
 
-function comparisonRange(op: string, left: Range, right: Range): Range {
-  const comparison = COMPARISONS.get(op);
+function comparisonRange(op: IrBinop, left: Range, right: Range): Range {
+  const comparison = numberComparisonOf(op);
   if (!comparison) return undefined;
-  const isReadAsIs = left && right && (!comparison.unsigned || (isNatural(left) && isNatural(right)));
+  const isReadAsIs = left && right && (comparison.operands !== "uint32" || (isNatural(left) && isNatural(right)));
   const answer = isReadAsIs ? decided(comparison.relation, left, right) : undefined;
   if (answer === undefined) return TRUTH;
   return answer ? HOLDS : FAILS;

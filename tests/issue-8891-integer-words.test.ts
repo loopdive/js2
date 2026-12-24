@@ -12,11 +12,12 @@ const TARGETS = ["standalone", "linear"] as const;
 
 const MODULE = `const BYTES = new Uint8Array(64); const WORDS = new Uint32Array(16); const INTS = new Int32Array(16);
 const K = [1116352408, 1899447441, 3049323471, 3921009573];
+const ZEROS = [0, -0]; const DEBUG = 0;
 let position = 0; let seed = 1; let ratio = 1;
 export function fill() {
   for (let i = 0; i < 64; i++) BYTES[i] = i * 37;
   for (let i = 0; i < 16; i++) { WORDS[i] = i * 987654321; INTS[i] = i * 987654321; }
-  position = 0; seed = 1;
+  position = 0; seed = 1; ratio = 1;
   return 0;
 }
 `;
@@ -30,6 +31,10 @@ const INTEGER_LOOPS: Record<string, string> = {
   "a quotient whose fraction is dropped": `let n = 0; for (let i = 0; i < 64; i++) n = (n + ((BYTES[i] / 10) | 0)) | 0; return n;`,
   "a sum whose range only its use wraps": `let n = 0; for (let i = 0; i < 16; i++) n = (n + INTS[i] + INTS[i] - 3) | 0; return n;`,
   "a variable of one of two integers": `let n = 0; for (let i = 0; i < 64; i++) { const byte = BYTES[i]; const digit = byte > 57 ? byte - 87 : byte - 48; n = (n * 3 + digit) | 0; } return n;`,
+  "integers handed on from one variable to the next": `let a = 0; let b = 0; let c = 0; let d = 0; let n = 0; for (let i = 0; i < 64; i++) { n = n ^ d; d = c + 1; c = b + 1; b = a + 1; a = BYTES[i]; } return n;`,
+  "a variable that keeps its integer or gets another": `let a = 0; let n = 0; for (let i = 0; i < 64; i++) { if (i & 1) a = BYTES[i]; n = n ^ (a * 40000000); } return n;`,
+  "a counter that one of two conditions stops": `let n = 0; let k = 0; for (let i = 0; k < 9 && i < 64; i++) { k = k + (BYTES[i] & 1); n = (n * 3 + i * 9000000) | 0; } return n;`,
+  "what an earlier loop left in its counter": `let n = 0; let i = 0; for (; i < 50; i++) if (BYTES[i] === 7) break; for (let j = 0; j < 9; j++) n = (n ^ (i * 40000000 + j)) >>> 0; return n;`,
 };
 
 const PROGRAMS: Record<string, string> = {
@@ -59,7 +64,15 @@ const PROGRAMS: Record<string, string> = {
   "variables that take each other's value": `let a = 1; let b = 2147483647; let s = 0; for (let i = 0; i < 40; i++) { const t = a; a = (b + i) | 0; b = t ^ i; s = s + a / 4 + b; } return s;`,
   "a variable whose start nobody reads": `let x; let s = 0; for (let i = 0; i < 5; i++) { if (i === 0) x = 7; s = s * 3 + (x | 0); } return s;`,
   "Math.min and Math.max of a uint32 and an int32": `let s = 0; for (let i = 0; i < 16; i++) s = s * 0.5 + Math.min(WORDS[i] >>> 0, INTS[i] | 0) + Math.max(WORDS[i] >>> 0, 7); return s;`,
+  "zero times a negative integer under | 0": `let n = 0; for (let i = 0; i < 4; i++) { const z = (0 * ((BYTES[i] & 3) - 9)) | 0; n = n * 3 + (1 / (z + z) < 0 ? 1 : 2) + (1 / (z * 5) < 0 ? 1 : 2) + (1 / (z - 0) < 0 ? 1 : 2); } return n;`,
+  "a counter that its square lets be zero only": `let n = 0; let i = BYTES[0] >> 31; while (i * i < 1) { n = n * 9 + (1 / (i + i) < 0 ? 1 : 2) + (1 / i < 0 ? 3 : 6); i = i - 1; } return n;`,
+  "a counter that a fraction below zero lets be zero only": `let n = 0; for (let i = BYTES[0] >> 31; i >= -0.5; i = i - 1) n = n * 9 + (1 / (i + i) < 0 ? 1 : 2) + (1 / i < 0 ? 3 : 6); return n;`,
+  "a table with a negative zero": `let n = 0; for (let i = 0; i < 6; i++) n = n * 3 + (1 / (ZEROS[BYTES[i] & 1] * 1) < 0 ? 1 : 2); return n;`,
+  "a missing element beside a present one of 2^16": `INTS[0] = 65536; WORDS[0] = 65536; let n = 0; for (let i = 15; i < 18; i++) n = n * 2 + (INTS[0] === INTS[i] ? 1 : 0) + (WORDS[0] === INTS[i] ? 1 : 0); return n;`,
+  "a condition behind the body": `let s = 0; let i = WORDS[3] >>> 1; do { s = s + (i + i); } while (i < 5 && (i = (i + 1) & 7) > 0); return s;`,
+  "a loop nest before a branch": `const a = []; const c = []; for (let i = 0; i < 81; i++) { a.push(i); c.push(i); } for (let i = 0; i < 8; i++) { let s = 0; for (let k = 0; k < 8; k++) s += a[i * 9 + k] * a[k]; c[i] = s; } if (c[3] > 5) return c[7]; return 2;`,
   "a decided branch in a loop": `const debug = 0; let n = 0; for (let i = 0; i < 9; i++) { if (debug) { n = -1; break; } if (i >= 0) n = n * 2 + 1; else n = 0.5; if (i > 100) continue; } return n;`,
+  "a decided branch in the arm of another": `const on = 1; const off = 0; let s = 0; for (let i = 0; i < 9; i++) s = s * 3 + (on ? (off ? 1 : (on ? i / 2 : 2)) : 3); return s;`,
   "a branch that always leaves the loop": `let n = 0; for (let i = 0; i < 9; i++) { n = n + 1; if (i >= 0) break; n = 100; } return n;`,
 };
 
@@ -69,9 +82,10 @@ const functionsOf = (bodies: readonly string[]): string =>
     .map((body, i) => `export function p${i}() { fill(); return part${i}(); }\nfunction part${i}() { ${body} }\n`)
     .join("");
 
-/** The IR of the loop in `run`, which is the last function of the program. */
+/** The IR of the last loop in `run`, which is the last function of the program. Another one stores to an array too. */
 function loopOf(body: string, others = ""): string {
-  const ir = annotateIr("main.js", `${MODULE}${others}\nexport function run() { ${body} }`);
+  const store = "export function store() { BYTES[3] = 5; return 0; }";
+  const ir = annotateIr("main.js", `${MODULE}${store}${others}\nexport function run() { ${body} }`);
   const loop = ir.lastIndexOf("for.loop ");
   return ir.slice(loop, ir.indexOf("} condValue=", loop));
 }
@@ -92,13 +106,29 @@ describe("#8891 the IR of integers", () => {
     expect(conversion("a / 2")).toBeUndefined();
   });
 
-  it("drops the arm a constant condition never takes", () => {
-    const loop = loopOf(
-      "const debug = 0; let n = 0; for (let i = 0; i < 9; i++) { if (debug) n = ratio; n = n ^ i; } return n;",
-    );
-    expect(loop).toContain("js.bitxor");
-    expect(loop).not.toMatch(/\bif|ratio/);
+  it("knows the last value that a loop in another function lets a global have", () => {
+    const walk =
+      "export function walk() { let i = 0; for (; i < 50; i++) if (BYTES[i] === 7) break; position = i; return 0; }";
+    const loop = loopOf("let n = 0; for (let i = 0; i < 9; i++) n = n ^ (position * 40000000); return n;", walk);
+    expect(loop).toContain("i32.trunc_sat_f64_s");
   });
+
+  it("tests an index that is an integer for the length only", () => {
+    const loop = loopOf("let n = 0; for (let i = 0; i < 64; i++) n = n ^ BYTES[BYTES[i] * 2]; return n;");
+    expect(loop.match(/binary i32\.(eq|lt_u)/g)).toEqual(["binary i32.lt_u"]);
+  });
+
+  it.each(["debug", "DEBUG", "debug * 5", "level", "mode", "(BYTES[i] ? mode : level)"])(
+    "drops the arm that %s, always zero, never takes",
+    (condition) => {
+      const loop = loopOf(
+        `const debug = 0; let mode = 0; let n = 0; for (let i = 0; i < 9; i++) { if (${condition}) n = ratio; n = n ^ i; mode = 0; } return n;`,
+        "let level = 0; export function reset() { level = 0; return 0; }",
+      );
+      expect(loop).toContain("js.bitxor");
+      expect(loop).not.toMatch(/\bif|ratio/);
+    },
+  );
 });
 
 describe.each(TARGETS)("#8891 integers as i32 on %s", (target) => {

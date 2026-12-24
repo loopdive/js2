@@ -6,7 +6,9 @@
 // everything that flows to it in the SSA view. A value of a loop rests on
 // itself there, so the ranges are found by a fixpoint: they start empty, each
 // round adds what the rounds before it let through, and the last rounds take
-// back what the widening of a merge added too much.
+// back what the widening of a merge added too much. A round goes through the
+// function from its start to its end, and only the way back of a loop needs
+// another one.
 //
 // Where a loop's condition let a read through in the same iteration, the
 // condition bounds it. "The same read" is what the SSA view provides: the
@@ -23,7 +25,7 @@ import {
   type IrInstrGlobalGet,
   type IrValueId,
 } from "../core/nodes.js";
-import { I32_MAX, lastCounterValue, mirroredRelation, type CounterRelation } from "./counter-bounds.js";
+import { counterRelationOf, I32_MAX, lastCounterValue, mirroredRelation } from "./counter-bounds.js";
 import { exactRange, int32Range, type IntegerRange } from "./integer-range.js";
 import { binaryRange, HOLDS, INT32, intrinsicRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
@@ -53,6 +55,8 @@ export class IntegerRanges {
   /** A value that is not in it has not been reached: it never runs, or its round is still to come. */
   private readonly values = new Map<IrValueId, Found>();
   private readonly merges = new Map<SlotMerge, RangeJoin>();
+  /** What a round goes through: each value and each merge behind what flows to it, but for the way back of a loop. */
+  private readonly steps: (IrInstr | SlotMerge)[] = [];
   private readonly guarded = new Map<IrLoop, ReadonlySet<IrValueId>>();
 
   constructor(
@@ -62,7 +66,12 @@ export class IntegerRanges {
   ) {
     this.defs = definitionsOf(fn);
     this.ssa = slotSsaOf(fn);
-    for (const def of this.ssa?.reaching.values() ?? []) this.addMerges(def);
+    for (const [value, def] of this.defs) {
+      this.addMerges(this.ssa?.reaching.get(value));
+      this.steps.push(def);
+    }
+    // The map grows while it is walked.
+    for (const { inputs } of this.merges.keys()) for (const input of inputs) this.addMerges(input);
   }
 
   /** Adds what the ranges found so far let through, until nothing new comes. */
@@ -86,25 +95,33 @@ export class IntegerRanges {
     return range && range.min === range.max ? range.min : undefined;
   }
 
-  private addMerges(def: SlotDef): void {
-    // The set grows while it is walked. A recursion would use up the stack in a long function.
-    const flowing = new Set([def]);
-    for (const next of flowing) {
-      if (next.kind !== "merge" || this.merges.has(next)) continue;
+  /** Adds `def` and the merges in front of it. A recursion would use up the stack in a long function. */
+  private addMerges(def: SlotDef | undefined): void {
+    const isNew = (each: SlotDef | undefined): each is SlotMerge => each?.kind === "merge" && !this.merges.has(each);
+    const waiting = [def].filter(isNew);
+    for (let next = waiting.at(-1); next; next = waiting.at(-1)) {
+      const inFront = next.inputs.slice(0, next.loop ? 1 : undefined).filter(isNew);
+      waiting.push(...inFront);
+      if (inFront.length > 0) continue;
+      waiting.pop();
+      if (!isNew(next)) continue;
       this.merges.set(next, new RangeJoin());
-      for (const input of next.inputs) flowing.add(input);
+      this.steps.push(next);
     }
   }
 
   /** Answers whether a range changed. */
   private runRound(grows: boolean): boolean {
     let changed = false;
-    for (const [merge, join] of this.merges)
-      if (join.update(unionOfFound(merge.inputs.map((input) => this.arriving(input))), grows)) changed = true;
-    for (const [value, def] of this.defs) {
-      const next = this.rangeOfDefinition(def);
-      if (next === undefined || isSameRange(this.values.get(value), next)) continue;
-      this.values.set(value, next);
+    for (const step of this.steps) {
+      if (step.kind === "merge") {
+        const flowing = unionOfFound(step.inputs.map((input) => this.arriving(input)));
+        if (this.merges.get(step)!.update(flowing, grows)) changed = true;
+        continue;
+      }
+      const next = this.rangeOfDefinition(step);
+      if (next === undefined || isSameRange(this.values.get(step.result!), next)) continue;
+      this.values.set(step.result!, next);
       changed = true;
     }
     return changed;
@@ -187,7 +204,7 @@ export class IntegerRanges {
       max = Math.min(max, this.lastLetThrough(read, compare, 1) ?? max);
     }
     // The condition cannot have held for any of them.
-    return min <= max ? { min, max } : undefined;
+    return min <= max ? exactRange(min, max) : undefined;
   }
 
   /**
@@ -195,7 +212,7 @@ export class IntegerRanges {
    * the read on that way.
    */
   private lastLetThrough(read: IrValueId, compare: IrInstrBinary, direction: 1 | -1): number | undefined {
-    const relation = RELATIONS.get(compare.op);
+    const relation = counterRelationOf(compare.op);
     if (!relation) return undefined;
     const header = this.ssa!.reaching.get(read)!;
     const powerOnLeft = this.powerOf(compare.lhs, header);
@@ -265,21 +282,3 @@ export class IntegerRanges {
     return def.value.value;
   }
 }
-
-/** What an integer element of a buffer holds: a packed one is read with its upper bits zero. */
-export const ELEMENT_RANGES: ReadonlyMap<string, IntegerRange> = new Map([
-  ["i8", { min: 0, max: 0xff }],
-  ["i16", { min: 0, max: 0xffff }],
-  ["i32", INT32],
-]);
-
-const RELATIONS: ReadonlyMap<string, CounterRelation> = new Map([
-  ["f64.lt", "lt"],
-  ["f64.le", "le"],
-  ["f64.gt", "gt"],
-  ["f64.ge", "ge"],
-  ["i32.lt_s", "lt"],
-  ["i32.le_s", "le"],
-  ["i32.gt_s", "gt"],
-  ["i32.ge_s", "ge"],
-]);

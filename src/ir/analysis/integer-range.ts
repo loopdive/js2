@@ -9,11 +9,12 @@ export interface IntegerRange {
 }
 
 /**
- * The range of an f64 result that is exact. Past the safe integers it is rounded, and i32 arithmetic, which keeps the value
- * modulo 2^32, would no longer agree with it (`int32ExactRange`).
+ * The integers from `min` to `max`, as long as they are safe. Past those an f64 result is rounded, and i32 arithmetic,
+ * which keeps the value modulo 2^32, would no longer agree with it (`int32ExactRange`). The arithmetic that computed a
+ * bound may have made a zero of it that is negative, and a value of the range is not: adding 0 makes it positive.
  */
 export function exactRange(min: number, max: number): IntegerRange | undefined {
-  return Number.isSafeInteger(min) && Number.isSafeInteger(max) ? { min, max } : undefined;
+  return Number.isSafeInteger(min) && Number.isSafeInteger(max) ? { min: min + 0, max: max + 0 } : undefined;
 }
 
 export function addRanges(left: IntegerRange, right: IntegerRange): IntegerRange | undefined {

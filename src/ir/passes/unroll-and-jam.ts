@@ -16,6 +16,7 @@ import { slotSsaOf } from "../analysis/slot-ssa.js";
 import {
   asValueId,
   flatMapArray,
+  mapArray,
   mapNestedBuffers,
   type IrFunction,
   type IrInstr,
@@ -42,9 +43,11 @@ export function unrollAndJam(fn: IrFunction): IrFunction {
       const nest = instr.kind === "for.loop" ? jammableNest(instr, COPIES, facts) : undefined;
       return nest ? [jam(instr as IrInstrForLoop, nest, slots, fresh), instr] : mapNestedBuffers(instr, rewrite);
     });
-  const block = fn.blocks[0]!;
-  const instrs = rewrite(block.instrs);
-  return instrs === block.instrs ? fn : { ...fn, valueCount, slots, blocks: [{ ...block, instrs }] };
+  const blocks = mapArray(fn.blocks, (block) => {
+    const instrs = rewrite(block.instrs);
+    return instrs === block.instrs ? block : { ...block, instrs };
+  });
+  return blocks === fn.blocks ? fn : { ...fn, valueCount, slots, blocks };
 }
 
 /** The loop over full groups. It adds the slots it needs to `slots`. */

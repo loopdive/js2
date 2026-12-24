@@ -163,6 +163,7 @@
         "src/ir/analysis/range-join.ts",
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
+        "src/ir/analysis/word-operations.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts"
@@ -3367,6 +3368,11 @@
     },
     {
       "path": "src/shared/contracts/dynamic-operator-helpers.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/number-comparisons.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -15313,14 +15319,6 @@
       "nextBoundary": "The pass takes the operand renaming of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that renaming to the core node module first."
     },
     {
-      "path": "src/ir/passes/decided-branches.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-passes",
-      "owner": "8891",
-      "nextBoundary": "The pass takes the operand renaming of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that renaming to the core node module first."
-    },
-    {
       "path": "src/ir/passes/unroll-and-jam.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -21465,6 +21463,11 @@
     },
     {
       "path": "src/ir/analysis/word-values.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/word-operations.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

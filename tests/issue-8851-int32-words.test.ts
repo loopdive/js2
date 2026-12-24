@@ -79,6 +79,15 @@ it("takes a truncated int32 as it is, in a nested buffer too", () => {
   expect(ops).not.toContain("i32.trunc_sat_f64_s");
 });
 
+it("saturates a uint32 that is converted to an int32", () => {
+  const ops = operations((b, _word, number) => {
+    const unsigned = b.emitBinary("js.shr_u", number, f64(b, 0), F64);
+    return b.emitUnary("f64.convert_i32_s", b.emitUnary("i32.trunc_sat_f64_s", unsigned, I32), F64);
+  });
+  // Selects the largest int32 where the word is negative.
+  expect(ops).toEqual(["js.shr_u", "i32.lt_s", "f64.convert_i32_s"]);
+});
+
 it.each([1, 0, -1, -5, 0.5, 2.5, 2 ** 31, NaN, Infinity])("does not divide by %d in i32", (divisor) => {
   expect(operations((b, _word, number) => or0(b, over(b, or0(b, number), divisor)))).toContain("f64.div");
 });

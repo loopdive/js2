@@ -7,9 +7,8 @@
  * `IntegerRanges` goes on through the whole program. A function runs again when a place it reads has grown.
  */
 import { irGlobalBindingKey } from "../core/global-binding-keys.js";
-import { instructionBuffersOf } from "../core/node-questions.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 import {
-  forEachInstrDeep,
   type IrFunction,
   type IrInstr,
   type IrInstrBufferGet,
@@ -19,11 +18,10 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { BUFFER_LAYOUTS, type IrNumberBuffer } from "../core/number-buffers.js";
+import type { IntegerRange } from "./integer-range.js";
+import { INT32 } from "./operator-ranges.js";
 import { RangeJoin, unionOfFound, type Found } from "./range-join.js";
-import { ELEMENT_RANGES, IntegerRanges } from "./value-ranges.js";
-
-/** Two rounds bring a counter back to its bound, and what is computed from it. */
-const NARROWING_ROUNDS = 2;
+import { IntegerRanges } from "./value-ranges.js";
 
 type PlaceRead = IrInstrGlobalGet | IrInstrBufferGet;
 type PlaceWrite = IrInstrGlobalSet | IrInstrBufferSet;
@@ -51,10 +49,9 @@ export class ProgramRanges {
       for (const place of this.written.get(ranges)!)
         if (place.join.update(this.flowingTo(place), true)) for (const reader of place.readers) waiting.add(reader);
     }
-    for (let round = 0; round < NARROWING_ROUNDS; round++) {
-      for (const ranges of this.functions.values()) ranges.narrow();
-      for (const place of this.places.values()) place.join.update(this.flowingTo(place), false);
-    }
+    // First the counters and what is computed from them, then the places that hold it, then their readers.
+    for (const ranges of this.functions.values()) ranges.narrow();
+    for (const place of this.places.values()) place.join.update(this.flowingTo(place), false);
     for (const ranges of this.functions.values()) ranges.narrow();
   }
 
@@ -74,7 +71,7 @@ export class ProgramRanges {
       place.writes.push({ ranges, value: instr.kind === "global.set" ? instr.value : instr.newValue });
       written.add(place);
     };
-    for (const buffer of instructionBuffersOf(fn)) for (const instr of buffer) forEachInstrDeep(instr, visit);
+    forEachBodyInstruction(fn, visit);
     this.functions.set(fn, ranges);
     this.written.set(ranges, written);
   }
@@ -114,10 +111,18 @@ function contentsRange(contents: readonly number[]): Found {
   return areIntegers ? { min: Math.min(...contents), max: Math.max(...contents) } : null;
 }
 
+/** What an integer element can hold: a packed one is read with its upper bits zero. */
+const ELEMENT_RANGES: ReadonlyMap<string, IntegerRange> = new Map([
+  ["i8", { min: 0, max: 0xff }],
+  ["i16", { min: 0, max: 0xffff }],
+  ["i32", INT32],
+]);
+
 /** What a read answers for an element that got `value`: an integer one keeps the low bits of a number it cannot hold. */
 function storedRange({ element }: IrNumberBuffer, value: Found | undefined): Found | undefined {
+  if (value === undefined) return undefined;
   const { storage } = BUFFER_LAYOUTS[element];
   const whole = ELEMENT_RANGES.get(storage);
-  if (value === undefined || !whole) return storage === "f64" ? value : null;
+  if (!whole) return storage === "f64" ? value : null;
   return value && value.min >= whole.min && value.max <= whole.max ? value : whole;
 }

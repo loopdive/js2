@@ -177,7 +177,7 @@ const REALM_ARRAYS: Record<string, string> = {
   "a copied element a loop with break may not push": `const a = []; for (let i = 0; i < 5; i++) { if (i === 2) break; a.push(i); } const x = a[4]; return x === undefined ? 1 : 2;`,
   "a copied element a loop with continue may not push": `const a = []; for (let i = 0; i < 5; i++) { if (i === 2) continue; a.push(i); } const x = a[4]; return x === undefined ? 1 : 2;`,
   "a copied element one past the last push": `const a = []; for (let i = 0; i < 5; i += 2) a.push(i); const x = a[3]; return x === undefined ? 1 : 2;`,
-  "a copied element a conditional pushes": `const a = []; if (Math.max(0, 1) === 0) a.push(1); const x = a[0]; return x === undefined ? 1 : 2;`,
+  "a copied element a conditional pushes": `const a = []; if (Math.random() > 1) a.push(1); const x = a[0]; return x === undefined ? 1 : 2;`,
   "a copied element a loop without iterations pushes": `const a = []; for (let i = 5; i < 5; i++) a.push(i); const x = a[0]; return x === undefined ? 1 : 2;`,
   "a copied element that is a missing element of another": `const a = []; const b = []; a.push(b[0]); const x = a[0]; return x === undefined ? 1 : 2;`,
   "a copied element read before the push": `const a = []; let n = 0; for (let i = 0; i < 2; i++) { const x = a[0]; if (x === undefined) n++; a.push(1); } return n;`,

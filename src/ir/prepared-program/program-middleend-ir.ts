@@ -11,7 +11,6 @@ import { projectTruth } from "../passes/project-truth.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
 import { deadCode } from "../passes/dead-code.js";
-import { takeDecidedBranches } from "../passes/decided-branches.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { monomorphize } from "../passes/monomorphize.js";
@@ -50,7 +49,7 @@ export function runHygienePassesIr(
 ): IrFunction {
   let current = fn;
   for (let iteration = 0; iteration < 10 && !finished.has(current); iteration++) {
-    const folded = takeDecidedBranches(constantFold(current, registry), registry);
+    const folded = constantFold(current, registry, "take-arm");
     const numbered = mode === "off" ? folded : gvnCore(folded, { poison: mode === "poison" }, counters);
     const next = simplifyCFG(deadCode(numbered, registry));
     if (next === current) finished.add(current);

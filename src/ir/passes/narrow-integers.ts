@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Computes integers as i32 (#8891): `wordValuesOf` says which numbers and variables of a function have a word, and this
+ * Computes integers as i32 (#8891): `WordValues` says which numbers and variables of a function have a word, and this
  * pass gives each of them its i32. A user that takes the word reads the i32, and the f64 that another one reads is
  * widened from it. The f64 forms nobody uses die in the following hygiene round.
  */
@@ -8,7 +8,8 @@ import { I32_MAX } from "../analysis/counter-bounds.js";
 import { int32Range } from "../analysis/integer-range.js";
 import { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
-import { WORD_OPERATORS, wordValuesOf, type WordValues } from "../analysis/word-values.js";
+import { isWordOperator } from "../analysis/operator-ranges.js";
+import { WordValues } from "../analysis/word-values.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import {
   asValueId,
@@ -53,7 +54,7 @@ class IntegerNarrowing {
     private readonly fn: IrFunction,
     private readonly ranges: IntegerRanges,
   ) {
-    this.values = wordValuesOf(fn, ranges);
+    this.values = new WordValues(fn, ranges);
     this.valueCount = fn.valueCount;
   }
 
@@ -82,6 +83,7 @@ class IntegerNarrowing {
     const { values, rename } = this;
     const toWord = (value: IrValueId): IrValueId => this.wordOf(value, instr, out);
     if (values.isLeftOver(instr)) return;
+    // Where a comparison has one answer only, constant folding takes the arm it decides.
     const constant = instr.kind === "binary" ? this.ranges.constantOf(instr.result!) : undefined;
     if (constant !== undefined) {
       const { result, resultType, site } = instr;
@@ -126,7 +128,7 @@ class IntegerNarrowing {
     }
     const word = this.answer(this.withWords(instr, out), instr, out);
     this.words.set(number, word);
-    if (!this.values.hasNumberUser(number)) return;
+    if (!this.values.isReadAsNumber(number)) return;
     const isInt32 = int32Range(this.ranges.rangeOf(number)) !== undefined;
     const widened: Computation = isInt32
       ? { kind: "unary", op: "f64.convert_i32_s", rand: word }
@@ -158,7 +160,8 @@ class IntegerNarrowing {
     const word = this.words.get(value);
     if (word !== undefined) return word;
     const def = this.ranges.defs.get(value);
-    if (def?.kind === "const" && def.value.kind === "f64") return this.constant(def.value.value | 0, user, out);
+    const known = def?.kind === "const" && def.value.kind === "f64" ? def.value.value : this.ranges.constantOf(value);
+    if (known !== undefined) return this.constant(known | 0, user, out);
     const divisor = this.values.divisorOf(value);
     if (divisor !== undefined) {
       const lhs = this.wordOf((def as IrInstrBinary).lhs, user, out);
@@ -168,7 +171,7 @@ class IntegerNarrowing {
     if (int32Range(this.ranges.rangeOf(value)))
       return this.answer({ kind: "unary", op: "i32.trunc_sat_f64_s", rand: value }, user, out);
     // A bitwise operator converts its operands itself.
-    if (user.kind === "binary" && WORD_OPERATORS.has(user.op)) return value;
+    if (user.kind === "binary" && isWordOperator(user.op)) return value;
     return this.answer({ kind: "binary", op: "js.bitor", lhs: value, rhs: this.constant(0, user, out) }, user, out);
   }
 

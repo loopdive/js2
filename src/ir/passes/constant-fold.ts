@@ -2,7 +2,7 @@
 //
 // Constant folding for the middle-end IR — part of Phase 3a (#1167a).
 //
-// Two classes of rewrites:
+// Three classes of rewrites:
 //
 //   1. `binary(const, const)` / `unary(const)` → `const <computed>`.
 //      The instruction keeps its result IrValueId; only the `kind` +
@@ -12,6 +12,10 @@
 //   2. `br_if(const cond, A, B)` → `br(A)` or `br(B)`.
 //      A constant condition collapses the branch to an unconditional `br`.
 //      The dead side becomes unreachable — `deadCode` removes it next.
+//
+//   3. `if(const cond, A, B)` → the instructions of `A` or of `B`, where the
+//      caller asks for it (#8891). The value of the arm takes the place of
+//      the result.
 //
 // The pass walks block.instrs linearly, building up a value-id → IrConst
 // map as it goes. Use-def information is NOT persistent — we rebuild the
@@ -31,6 +35,8 @@ import {
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
+  type IrInstrIf,
+  type IrInstrIfStmt,
   type IrInstrStringConcat,
   type IrInstrStringConst,
   type IrInstrUnary,
@@ -38,17 +44,28 @@ import {
   type IrType,
   type IrUnop,
   type IrValueId,
+  flatMapArray,
   mapArray,
   mapNestedBuffers,
 } from "../nodes.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
+import { renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
+
+/** What becomes of an `if` whose condition is constant. */
+export type DecidedBranches = "keep" | "take-arm";
 
 /**
- * Fold constant `prim`/`br_if` instructions. Returns the same reference
- * when no changes are made.
+ * Folds instructions of constants and branches on them. Returns the same reference when no changes are made.
+ *
+ * The ordinary pipeline keeps a decided `if`: its emitter gives a string that an `if` answers the type of the call's
+ * parameter, and one without the `if` its own, which `stack-balance.ts` then has to repair.
  */
-export function constantFold(fn: IrFunction, registry?: AllocSiteRegistry): IrFunction {
+export function constantFold(
+  fn: IrFunction,
+  registry?: AllocSiteRegistry,
+  decidedBranches: DecidedBranches = "keep",
+): IrFunction {
   const constDefs = new Map<IrValueId, IrConst>();
   const stringDefs = new Map<IrValueId, IrInstrStringConst>();
   // The values recorded and not yet left behind, in walk order: a buffer drops its own when the walk leaves it.
@@ -64,12 +81,21 @@ export function constantFold(fn: IrFunction, registry?: AllocSiteRegistry): IrFu
   // Phase 2+ IR.
   for (const block of fn.blocks) for (const instr of block.instrs) record(instr);
 
+  // The result of each `if` that is gone → the value of the arm it takes.
+  const taken = new Map<IrValueId, IrValueId>();
+
   // Fold one instr, recording the constant it is or becomes, and recursively folding inside its nested buffers (#1925).
-  const foldInstr = (instr: IrInstr): IrInstr => {
+  const foldInstr = (instr: IrInstr): IrInstr | readonly IrInstr[] => {
     const folded = tryFoldInstr(instr, constDefs, stringDefs);
     if (folded !== instr && instr.alloc !== undefined && folded.alloc === undefined) retireAllocsIn(instr, registry);
     record(folded);
-    return mapNestedBuffers(folded, foldBuffer);
+    const isBranch = decidedBranches === "take-arm" && (folded.kind === "if" || folded.kind === "if.stmt");
+    const branch = isBranch ? decidedBranch(folded, constDefs) : undefined;
+    if (!branch) return mapNestedBuffers(folded, foldBuffer);
+    for (const dropped of branch.dropped) retireAllocsIn(dropped, registry);
+    const arm = flatMapArray(branch.arm, foldInstr);
+    if (branch.value !== undefined) taken.set(folded.result!, taken.get(branch.value) ?? branch.value);
+    return arm;
   };
 
   // Fold a buffer in order. A const defined inside is visible to the later instrs of the buffer and of its nested
@@ -78,7 +104,7 @@ export function constantFold(fn: IrFunction, registry?: AllocSiteRegistry): IrFu
   // cost every constant of the function.
   const foldBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
     const enclosing = recorded.length;
-    const folded = mapArray(buffer, foldInstr);
+    const folded = flatMapArray(buffer, foldInstr);
     while (recorded.length > enclosing) {
       const value = recorded.pop()!;
       constDefs.delete(value);
@@ -88,11 +114,18 @@ export function constantFold(fn: IrFunction, registry?: AllocSiteRegistry): IrFu
   };
 
   const blocks = mapArray(fn.blocks, (block): IrBlock => {
-    const instrs = mapArray(block.instrs, foldInstr);
+    const instrs = flatMapArray(block.instrs, foldInstr);
     const terminator = tryFoldTerminator(block.terminator, constDefs);
     return instrs === block.instrs && terminator === block.terminator ? block : { ...block, instrs, terminator };
   });
-  return blocks === fn.blocks ? fn : { ...fn, blocks };
+  if (blocks === fn.blocks) return fn;
+  if (taken.size === 0) return { ...fn, blocks };
+  const renamed = blocks.map((block) => ({
+    ...block,
+    instrs: block.instrs.map((instr) => renameInstrOperands(instr, taken)),
+    terminator: renameTerminatorOperands(block.terminator, taken),
+  }));
+  return { ...fn, blocks: renamed };
 }
 
 // ---------------------------------------------------------------------------
@@ -160,8 +193,21 @@ function tryFoldUnary(instr: IrInstrUnary, constDefs: ReadonlyMap<IrValueId, IrC
 }
 
 // ---------------------------------------------------------------------------
-// Terminator folding
+// Branch and terminator folding
 // ---------------------------------------------------------------------------
+
+const JUMPS: ReadonlySet<IrInstr["kind"]> = new Set(["br.label", "early.return", "throw"]);
+
+/** The arm that `branch` always takes, with its value, unless it jumps away from what follows the branch. */
+function decidedBranch(branch: IrInstrIf | IrInstrIfStmt, constDefs: ReadonlyMap<IrValueId, IrConst>) {
+  const cond = constDefs.get(branch.cond);
+  const truthy = cond === undefined ? null : isConstTruthy(cond);
+  if (truthy === null) return undefined;
+  const [arm, dropped] = truthy ? [branch.then, branch.else] : [branch.else, branch.then];
+  if (arm.length > 0 && JUMPS.has(arm.at(-1)!.kind)) return undefined;
+  const value = branch.kind === "if" ? (truthy ? branch.thenValue : branch.elseValue) : undefined;
+  return { arm, dropped, value };
+}
 
 function tryFoldTerminator(t: IrTerminator, constDefs: ReadonlyMap<IrValueId, IrConst>): IrTerminator {
   if (t.kind !== "br_if") return t;
@@ -174,9 +220,9 @@ function tryFoldTerminator(t: IrTerminator, constDefs: ReadonlyMap<IrValueId, Ir
 }
 
 /**
- * Extract a boolean from a const used as a `br_if` condition. `br_if`
- * conditions are i32 — `null` means we can't decide (shouldn't happen in
- * well-typed IR, but being defensive).
+ * Extract a boolean from a const used as a condition. Conditions are i32 —
+ * `null` means we can't decide (shouldn't happen in well-typed IR, but being
+ * defensive).
  */
 function isConstTruthy(c: IrConst): boolean | null {
   switch (c.kind) {

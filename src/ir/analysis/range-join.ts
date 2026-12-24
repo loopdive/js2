@@ -29,9 +29,10 @@ export class RangeJoin {
     const { found, growths } = this;
     const next = unionOfFound([found, flowing]);
     if (!next || !found || growths < EXACT_ROUNDS) return next;
-    const min = next.min < found.min ? LOWER_BOUNDS.find((bound) => bound <= next.min) : next.min;
-    const max = next.max > found.max ? UPPER_BOUNDS.find((bound) => bound >= next.max) : next.max;
-    return min === undefined || max === undefined ? null : { min, max };
+    // Every bound of a range is a safe integer, and so is the last one of each list.
+    const min = next.min < found.min ? LOWER_BOUNDS.find((bound) => bound <= next.min)! : next.min;
+    const max = next.max > found.max ? UPPER_BOUNDS.find((bound) => bound >= next.max)! : next.max;
+    return { min, max };
   }
 }
 
