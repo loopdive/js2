@@ -108,6 +108,11 @@ describe("#8890 — a write to an array that a constructor made reaches no built
     ["a key that is no index", "const t = new Uint8Array(4); a[t[unknown]];"],
     ["a key read from an Array", "const t = new Array(4); a[t[0]];"],
     ["a key read from a typed array of the program", "class Uint8Array {} const t = new Uint8Array(4); a[t[0]];"],
+    ["a key that may be a missing element", "const h = new Int32Array(1), t = new Uint8Array(4); a[t[h[5]]];"],
+    [
+      "a constructor that a name of an array made by a replaced one writes",
+      "globalThis.Uint8Array = F; var t = new Uint8Array(4); t.Array = G; new Array(4)[unknown] = 1;",
+    ],
   ])("not: %s", (_label, source) => {
     expect(folds(source)).toBe(false);
   });
@@ -158,6 +163,19 @@ var before = Math.floor(1.5);\nnew A();\nvar out = before + Math.floor(1.5);`,
 for (var i = 0; i < 8; i++) { t[i] = i * 37; sums[t[i] & 3] += Math.sqrt(i); }
 for (var j = 0; j < 4; j++) n += Math.floor(sums[j] * 100);\nvar out = n;`,
     ],
+    ...[
+      [
+        "Math.hypot in code that does not run",
+        `function g(x) { return x > 9 ? Math.hypot(x, 1) : x + 1; } out = g(4);`,
+      ],
+      ["Math.sinh in code that does not run", `out = t[0] > 9 ? Math.sinh(1) : 5;`],
+      ["an inherited method of Math", `out = Math.hasOwnProperty("floor");`],
+      ["a method that Math lacks", `try { Math.nope(1); } catch (e) { out = e instanceof TypeError; }`],
+      ["spread arguments", `var o = {}; Object.defineProperty(o, ...["a", { value: 7 }]); out = o.a;`],
+    ].map(([label, tail]) => [
+      `a write to a typed array next to ${label} (#8890)`,
+      `var out, t = new Uint8Array(4);\nfunction set(i, v) { t[i] = v; }\nset(0, 3);\n${tail}`,
+    ]),
     // Calls the direct forms do not cover: the realm answers them, as it does on the base.
     ["an inherited method", `${SEEDED}var out = Math.hasOwnProperty("floor");`],
     [

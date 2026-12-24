@@ -41,20 +41,26 @@ A read by key has the same problem: `head[prev[i]]` may name `defineProperty`, u
 
 | Step | Where |
 |---|---|
-| `new Array(…)` and `new` of a typed array answer a fresh object, while the constructor is the built-in | `realm/realm-member-writes.ts`: `Freshness` is now the list of built-ins it rests on, which replaces the special case for `Object.create` |
-| an element of a name that only ever holds typed arrays is a number, or `undefined` | `objects/key-values.ts`: `keyValues` takes a `NameKnowledge` (the values of a name, and whether it holds typed arrays) |
+| what `new Array(…)` and `new` of a typed array answer is a fresh object while the constructor is the built-in | `realm/realm-member-writes.ts`: each fresh value has a `Maker`, which replaces the special case for `Object.create` |
+| an element of a name that only ever holds typed arrays is a number, or `undefined`, which is no index | `objects/key-values.ts`: `keyValues` takes a `NameKnowledge` (the values of a name, and whether it holds typed arrays) |
+| in such a program only a Math call that the direct form never refuses becomes direct | `realm/builtin-global-binding.ts`: the rule of #8832 for a program that writes another member of `Math` |
 
 The constructor is the built-in where the program binds no such name and no write that may reach a realm object names it.
 That is asked in the fixpoint that already drops the names a write may rebind.
+
+The last row keeps what compiles today: `Math.hypot(…)`, `Math.hasOwnProperty(…)` or `Object.defineProperty(o, ...x)` have
+no direct form, and the front end refuses them where they would become direct. The realm runs them.
 
 **Acceptance:** `Math.floor` folds in the programs of the first table in the test and in none of the second.
 
 ## Limit
 
-The value that a `var` holds before its initializer runs is left out, as everywhere in `key-values.ts`. The texts it can
-have name no key writer. An element read by such a key can be anything the program stored as the property `undefined` of
-the typed array. So a program that puts together a key writer's name at run time, stores it there and reads it back
-through a `var` it has not initialized yet replaces a `Math` method unseen.
+- The value that a `var` holds before its initializer runs is left out, as everywhere in `key-values.ts`. The texts it can
+  have name no key writer. An element read by such a key can be anything the program stored as the property `undefined` of
+  the typed array. So a program that puts together a key writer's name at run time, stores it there and reads it back
+  through a `var` it has not initialized yet replaces a `Math` method unseen.
+- The same goes for a BigInt key of more than 15 digits: it is no index, and the evaluator does not tell a BigInt from a
+  number. The realm stops at such a key of a typed array at run time.
 
 ## Result
 
@@ -63,5 +69,17 @@ through a `var` it has not initialized yet replaces a `Math` method unseen.
 
 ## Tests
 
-`tests/issue-8832-math-write-of-another-key.test.ts`: 6 programs that keep `Math.floor` direct, 10 that must not, and one
-that agrees with Node.
+`tests/issue-8832-math-write-of-another-key.test.ts`: 6 programs that keep `Math.floor` direct, 12 that must not, and 6
+that agree with Node.
+
+## Review (2026-12-24)
+
+An agent with fresh context reviewed the first version.
+
+| Finding | Outcome |
+|---|---|
+| Programs with `Math.hypot`, `Math.sinh`, `Math.hasOwnProperty` or a spread into `Object.defineProperty` next to a write to a typed array no longer compiled, or stopped at run time | Fixed: the third step of the plan; five programs in the test |
+| An element past the end is `undefined`, but its use as a key counted as an index | Fixed: `MAY_BE_MISSING` |
+| BigInt keys of more than 15 digits | Named under "Limit" |
+| Stale comments, a second walk over the bindings, one set for two kinds of names, a hand-written list of typed arrays | Fixed |
+| No test for a constructor that is replaced in a later round of the fixpoint | Added |
