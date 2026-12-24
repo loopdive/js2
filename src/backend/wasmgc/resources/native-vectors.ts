@@ -298,6 +298,7 @@ function helperBody(callable: VectorCallable, types: VectorTypeIndices, exceptio
     case "slice.f64":
       return vectorSliceBody(types);
     case "fill.f64":
+    case "fill.externref":
       return vectorFillBody(types);
     case "reverse.f64":
       return vectorReverseBody(types, { kind: "f64" });

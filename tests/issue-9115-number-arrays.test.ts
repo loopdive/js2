@@ -2,13 +2,13 @@
 /** #9115: which arrays hold only numbers and are used only as such, and that this holds while the programs run. */
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { checkNumberArrays } from "./helpers/number-array-claims.js";
+import { checkArrays } from "./helpers/array-claims.js";
 import { programsIn } from "./helpers/type-view-programs.js";
 
 const folder = process.env.OCTANE_MODULES ?? ".tmp/octane";
 
 const checked = (source: string) => {
-  const result = checkNumberArrays(source);
+  const result = checkArrays(source);
   expect(result.wrong, source).toEqual([]);
   expect(result.thrown, source).toBeUndefined();
   return result;
@@ -42,15 +42,11 @@ describe("#9115 arrays of numbers", () => {
   });
 
   it.each([
-    ["a string element", "var a = [1]; a[1] = 'x'; a[0];"],
-    ["null in it", "var a = [1]; a[1] = null; a[0];"],
-    ["no number in it", "var a = new Array(2); a[0];"],
     ["elements by a spread", "var a = [...[1, 2]]; a[0];"],
     ["a string key", "var a = [1]; a['0'];"],
     ["a key that can be text", "var a = [1]; for (var k in { 0: 1 }) a[k];"],
     ["another property", "var a = [1]; a.name = 2; a[0];"],
-    ["a method", "var a = [1]; a.push(2); a[0];"],
-    ["a length that is written", "var a = [1]; a.length = 0; a[0];"],
+    ["another method", "var a = [1]; a.slice(); a[0];"],
     ["a deleted element", "var a = [1]; delete a[0]; a[0];"],
     ["a function in it that is called", "var a = [1]; try { a[0](); } catch (e) {}"],
     ["an iteration", "var a = [1]; for (var v of a); a[0];"],
@@ -92,22 +88,22 @@ describe("#9115 arrays of numbers", () => {
     "holds in the programs of %s.js",
     (file) => {
       for (const [name, source] of programsIn(file))
-        if (!/\b(import|require|await)\b/.test(source)) expect(checkNumberArrays(source).wrong, name).toEqual([]);
+        if (!/\b(import|require|await)\b/.test(source)) expect(checkArrays(source).wrong, name).toEqual([]);
     },
   );
 
   it.for([
-    ["navier-stokes", 7, 94],
-    ["crypto", 8, 171],
-    ["richards", 2, 2],
-    ["raytrace", 1, 0],
+    ["navier-stokes", 7, 102],
+    ["crypto", 8, 186],
+    ["richards", 2, 13],
+    ["raytrace", 1, 10],
   ] as const)("holds in Octane's %s", { timeout: 300_000 }, ([bench, makers, accesses], { skip }) => {
     const file = `${folder}/${bench}.module.js`;
     if (!existsSync(file)) skip(`${file} is missing`);
-    const result = checkNumberArrays(readFileSync(file, "utf8"), "octane_run(1); octane_teardown();");
+    const result = checkArrays(readFileSync(file, "utf8"), "octane_run(1); octane_teardown();");
     expect(result.thrown).toBeUndefined();
     expect(result.wrong).toEqual([]);
-    expect(result.makers).toHaveLength(makers);
+    expect(result.ofNumbers).toHaveLength(makers);
     expect(result.accesses[0]).toBe(accesses);
   });
 });

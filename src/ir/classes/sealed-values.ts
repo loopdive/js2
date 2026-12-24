@@ -7,6 +7,7 @@
  * A dynamic value made of a reference stays known to the builder as such (`boxOperand`). So an instance that goes from
  * a field into an access, an argument or a result is never cast: the dynamic value beside it has no use and is dropped.
  */
+import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeIsBoolean, irVal, type IrClassShape, type IrType } from "../core/types.js";
@@ -75,6 +76,37 @@ function referenceOf(
   const content = builder.boxOperand(value);
   const storage = content === undefined ? undefined : references.get(builder)?.get(content);
   return storage && { content: content!, storage };
+}
+
+/** The reference that `value` was made of, where its null, if it can be that, stands for undefined. */
+export function referenceIn(builder: IrFunctionBuilder, value: IrValueId): IrValueId | undefined {
+  const known = referenceOf(builder, value);
+  return known && agreeOnNull(known.storage.absent, "undefined") ? known.content : undefined;
+}
+
+/** What `of` makes of the reference that `value` is known as, by what it stands for; undefined where it is no reference. */
+export function fromReference(
+  builder: IrFunctionBuilder,
+  value: IrValueId,
+  type: IrType,
+  of: Readonly<Record<"null" | "undefined", () => IrValueId>> & { instance(reference: IrValueId): IrValueId },
+): IrValueId | undefined {
+  const known = referenceOf(builder, value);
+  if (!known) return undefined;
+  const { content, storage } = known;
+  const { absent } = storage;
+  const instance = () => of.instance(content);
+  if (absent === "never") return instance();
+  const present = () =>
+    absent === "both"
+      ? builder.emitIfElseValue(isUndefinedInstance(builder, content, storage), of.undefined, instance, type)
+      : instance();
+  return builder.emitIfElseValue(
+    builder.emitRefIsNull(content),
+    absent === "undefined" ? of.undefined : of.null,
+    present,
+    type,
+  );
 }
 
 /** Whether a null reference means the same in both, or the facts exclude it in one of them. */
@@ -146,7 +178,11 @@ export function intoContent(builder: IrFunctionBuilder, value: IrValueId, storag
   if (storage.kind !== "reference") return unboxed(builder, value, storage.type);
   const { absent } = storage;
   const known = referenceOf(builder, value);
-  if (known?.storage.classId === storage.classId && agreeOnNull(known.storage.absent, absent)) return known.content;
+  if (known && agreeOnNull(known.storage.absent, absent)) {
+    if (known.storage.classId === storage.classId) return known.content;
+    // An instance that stands for undefined is of the storage's own class, so that no test takes it for another.
+    if (known.storage.absent !== "both") return builder.emitFrameHeld(known.content, storage.type);
+  }
   const reference = () => builder.emitFrameHeld(value, storage.type);
   if (absent !== "undefined" && absent !== "both") return reference();
   return builder.emitIfElseValue(
@@ -165,7 +201,7 @@ export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage | 
     case "optional-f64":
       return emitF64Hole(builder);
     case "elements":
-      return builder.emitVecNewFixed([], F64, storage.type);
+      return builder.emitVecNewFixed([], storage.element, storage.type);
     case "object":
       return builder.emitConst({ kind: "null", ty: storage.type }, storage.type);
     case "int32":
@@ -220,25 +256,29 @@ export function knownNullish(builder: IrFunctionBuilder, value: IrValueId): IrVa
   );
 }
 
+/** Whether the type of the reference says that what it refers to, if anything, is of `shape`. */
 const isKnownAs = (known: ReturnType<typeof referenceOf>, shape: IrClassShape): known is NonNullable<typeof known> =>
-  known?.storage.classId === shape.classId;
+  known !== undefined && isA(known.storage.target().shape, shape.classId);
+
+const isA = (shape: IrClassShape | undefined, classId: IrClassId): boolean =>
+  shape !== undefined && (shape.classId === classId || isA(shape.parent, classId));
 
 /** Whether `value` is an instance of `shape`, or of any sealed constructor where that is the header. */
 export function isInstance(builder: IrFunctionBuilder, value: IrValueId, shape: IrClassShape): IrValueId {
-  return isKnownAs(referenceOf(builder, value), shape)
+  const known = referenceOf(builder, value);
+  return isKnownAs(known, shape)
     ? builder.emitUnary("i32.eqz", knownNullish(builder, value)!, I32)
-    : builder.emitClassInstanceOf(value, shape);
+    : builder.emitClassInstanceOf(known?.content ?? value, shape);
 }
 
 /** `value` as the instance that a test has shown it to be. */
-export function instanceOf(builder: IrFunctionBuilder, value: IrValueId, shape: IrClassShape): IrValueId {
-  const known = referenceOf(builder, value);
-  return builder.emitFrameHeld(isKnownAs(known, shape) ? known.content : value, { kind: "class", shape });
-}
+export const instanceOf = (builder: IrFunctionBuilder, value: IrValueId, shape: IrClassShape): IrValueId =>
+  builder.emitFrameHeld(referenceOf(builder, value)?.content ?? value, { kind: "class", shape });
 
 /** `value`, which the facts say is an instance of `shape`. Where it is none, the program ends here. */
 export function provenInstance(builder: IrFunctionBuilder, value: IrValueId, shape: IrClassShape): IrValueId {
-  if (isKnownAs(referenceOf(builder, value), shape)) return instanceOf(builder, value, shape);
+  // The cast of a reference traps.
+  if (referenceOf(builder, value)) return instanceOf(builder, value, shape);
   const checked = builder.emitIfElseValue(
     builder.emitClassInstanceOf(value, shape),
     () => value,

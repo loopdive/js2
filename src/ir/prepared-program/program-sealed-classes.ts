@@ -72,15 +72,16 @@ export interface SealedClassTypes {
 }
 
 /**
- * Wasm compares types by structure, so a cast could not tell two classes of equal fields apart. The second one extends
- * a copy of the header that extends the header, the third one a copy of that copy. The key ignores which class a
- * reference holds, because two groups of classes that refer to each other alike are equal too.
+ * Wasm compares types by structure, so a cast could not tell two classes of equal fields apart that extend the same one.
+ * The second of them extends a copy of the parent that extends the parent, the third one a copy of that copy. The key
+ * ignores which class a reference holds, because two groups of classes that refer to each other alike are equal too.
  */
 function twinDepths(shapes: readonly IrClassShape[]): ReadonlyMap<IrClassId, number> {
   const seen = new Map<string, number>();
   return new Map(
-    shapes.map(({ classId, fields }) => {
-      const key = fields.map(({ type }) => (type.kind === "val" ? type.val.kind : type.kind)).join();
+    shapes.map(({ classId, fields, parent }) => {
+      const types = fields.map(({ type }) => (type.kind === "val" ? type.val.kind : type.kind));
+      const key = [parent?.classId, ...types].join();
       const depth = seen.get(key) ?? 0;
       seen.set(key, depth + 1);
       return [classId, depth];
@@ -96,12 +97,19 @@ export function reserveSealedClasses(
   vectorType: (type: IrType) => ValType | undefined,
 ): SealedClassTypes | undefined {
   if (!classes.length) return undefined;
-  const [header, ...instances] = classes.map((row) => row.shape);
-  const depthOf = twinDepths(instances);
-  const depth = Math.max(0, ...depthOf.values());
+  const shapes = classes.map((row) => row.shape);
+  const depthOf = twinDepths(shapes);
+  const copiesOf = new Map<IrClassId | undefined, number>();
+  for (const { classId, parent } of shapes)
+    copiesOf.set(parent?.classId, Math.max(copiesOf.get(parent?.classId) ?? 0, depthOf.get(classId)!));
   const root = indexPhysicalTypes(types).entries.length;
-  const indexOf = new Map(instances.map(({ classId }, position) => [classId, root + depth + 1 + position]));
-  /** The header's own, and that of a class no body names: it has no instance, so a slot of it only ever holds null. */
+  const indexOf = new Map<IrClassId, number>();
+  let next = root;
+  for (const { classId } of shapes) {
+    indexOf.set(classId, next);
+    next += 1 + (copiesOf.get(classId) ?? 0);
+  }
+  /** That of a class no body names is the header's: it has no instance, so a slot of it only ever holds null. */
   const structOf = (classId: IrClassId): number => indexOf.get(classId) ?? root;
   const fieldType = (type: IrType): ValType => {
     if (type.kind === "string" && stringType) return stringType;
@@ -126,8 +134,14 @@ export function reserveSealedClasses(
       ...(final && { final }),
     });
   };
-  for (let level = 0; level <= depth; level++) reserve(`header:${level}`, header!, level === 0 ? -1 : root + level - 1);
-  for (const shape of instances) reserve(shape.classId, shape, root + depthOf.get(shape.classId)!, true);
+  for (const shape of shapes) {
+    const { classId, parent } = shape;
+    const above = parent ? structOf(parent.classId) + depthOf.get(classId)! : -1;
+    const copies = copiesOf.get(classId);
+    reserve(classId, shape, above, (parent && copies === undefined) || undefined);
+    for (let copy = 1; copy <= (copies ?? 0); copy++)
+      reserve(`${classId}:${copy}`, shape, structOf(classId) + copy - 1);
+  }
   return {
     indices: new Map(classes.map(({ bindingId, shape }) => [bindingId, structOf(shape.classId)])),
     structOf,

@@ -286,6 +286,12 @@ export class AbstractObject {
     return this.origin.isOnlyOne() ? this.#properties.lastStore(name) : AFTER_THE_FILE;
   }
 
+  /** The one moment at which this object gets a value for `name`, as a plain property and from the file's own code. */
+  onlyStore(name: string): number | undefined {
+    const isPlain = !this.isHandedOut && !this.isFixed(name) && this.names() !== undefined;
+    return isPlain && this.origin.isOnlyOne() ? this.#properties.onlyStore(name) : undefined;
+  }
+
   /** Whether an object that inherits from this one can find something here under `name`. */
   offers(name: string): boolean {
     const isStored = this.#properties.get(name) !== undefined || this.isFixed(name);

@@ -1,17 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9115) Runs a program and compares its arrays with what `number-arrays.ts` states: an expression that is said to
-// give such an array gives one, no other expression does, and the array holds numbers and nothing else.
+// (#9115) Runs a program and compares its arrays with what `proven-arrays.ts` states: an expression that is said to
+// give such an array gives one, no other expression does, and an array of numbers holds nothing else.
 import { compileFunction, createContext } from "node:vm";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
-import { numberArrays } from "../../src/ir/analysis/object-flow/number-arrays.ts";
+import { provenArrays } from "../../src/ir/analysis/object-flow/proven-arrays.ts";
+import type { ElementKind } from "../../src/ir/analysis/object-flow/proven-arrays.ts";
 import { ts } from "../../src/ts-api.ts";
 import { insert, type Mark } from "./sealed-claims.ts";
 
 export interface CheckedArrays {
-  /** The code that makes them. */
+  /** The code that makes them, and which of it makes arrays of numbers. */
   readonly makers: readonly string[];
+  readonly ofNumbers: readonly string[];
   /** How many accesses the file has, and how many of them reach nothing but these arrays. */
   readonly accesses: readonly [typed: number, all: number];
   /** How many of the arrays the run made, and how often it met them. */
@@ -39,29 +41,32 @@ function isUsed(node: ts.Expression): boolean {
 }
 
 /** `driver` runs after the program, as calls of its exports do. */
-export function checkNumberArrays(source: string, driver = ""): CheckedArrays {
+export function checkArrays(source: string, driver = ""): CheckedArrays {
   const { entryFile, checker } = analyzeMultiSource({ "./source.js": source }, "./source.js", undefined, {
     allowJs: true,
   });
   const known = knownTypes(entryFile, checker, { isCompiled: true, isScript: true });
-  const arrays = numberArrays(entryFile, known);
+  const arrays = provenArrays(entryFile, known);
   const wrong = new Set<string>();
   const makers: string[] = [];
+  const ofNumbers: string[] = [];
   const accesses: [number, number] = [0, 0];
-  const nodes: { readonly node: ts.Expression; readonly isClaimed: boolean }[] = [];
+  const nodes: { readonly node: ts.Expression; readonly kind: ElementKind | undefined }[] = [];
   const marks: Mark[] = [];
   const mark = (node: ts.Expression, method: string): void => {
     marks.push({ from: node.getStart(), to: node.end, open: `__check.${method}(${nodes.length},(`, close: "))" });
-    nodes.push({ node, isClaimed: arrays.areAll(known.expression(node)) });
+    nodes.push({ node, kind: arrays.kindOf(known.expression(node)) });
   };
   const visit = (node: ts.Node): void => {
     if (ts.isElementAccessExpression(node)) {
       accesses[1]++;
-      if (arrays.areAll(known.expression(node.expression))) accesses[0]++;
+      if (arrays.kindOf(known.expression(node.expression))) accesses[0]++;
     }
     if (ts.isExpression(node) && !ts.isSpreadElement(node)) {
-      if (arrays.isMadeAt(node)) {
+      const kind = arrays.kindMadeAt(node);
+      if (kind) {
         makers.push(node.getText());
+        if (kind === "number") ofNumbers.push(node.getText());
         mark(node, "made");
       } else if (isUsed(node) && node.kind !== ts.SyntaxKind.SuperKeyword) mark(node, "used");
     }
@@ -69,20 +74,19 @@ export function checkNumberArrays(source: string, driver = ""): CheckedArrays {
   };
   visit(entryFile);
 
-  const made = new Set<unknown>();
+  const made = new Map<unknown, ElementKind | undefined>();
   let met = 0;
   const place = (node: ts.Node): string =>
     `${entryFile.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${node.getText().slice(0, 60)}`;
   const runtime = {
-    made(_index: number, value: unknown): unknown {
-      made.add(value);
+    made(index: number, value: unknown): unknown {
+      made.set(value, nodes[index]!.kind);
       return value;
     },
     used(index: number, value: unknown): unknown {
-      const { node, isClaimed } = nodes[index]!;
-      const isOne = made.has(value);
-      if (isOne) met++;
-      if (isClaimed !== isOne && !(value === null || value === undefined)) wrong.add(place(node));
+      const { node, kind } = nodes[index]!;
+      if (made.has(value)) met++;
+      if (kind !== made.get(value) && !(value === null || value === undefined)) wrong.add(place(node));
       return value;
     },
   };
@@ -94,9 +98,13 @@ export function checkNumberArrays(source: string, driver = ""): CheckedArrays {
   } catch (error) {
     thrown = error;
   }
-  for (const array of made)
+  for (const [array, kind] of made)
     for (const key of Reflect.ownKeys(array as object))
-      if (typeof (array as Record<PropertyKey, unknown>)[key] !== "number" && (array as [])[key as never] !== undefined)
+      if (
+        kind === "number" &&
+        typeof (array as Record<PropertyKey, unknown>)[key] !== "number" &&
+        (array as [])[key as never] !== undefined
+      )
         wrong.add(`${String(key)} holds ${typeof (array as [])[key as never]}`);
-  return { makers, accesses, made: made.size, met, wrong: [...wrong], thrown };
+  return { makers, ofNumbers, accesses, made: made.size, met, wrong: [...wrong], thrown };
 }

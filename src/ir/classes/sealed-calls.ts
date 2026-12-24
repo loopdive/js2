@@ -14,12 +14,11 @@ import { irDynamic, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { hasTailCall, isReturnedCall } from "../functions/function-returns.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { functionAround } from "./general-uses.js";
+import { functionAround, spelledKey } from "./general-uses.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import type { SealedCall, SealedTarget } from "./sealed-invocations.js";
-import type { Access } from "./sealed-places.js";
 import type { ReferenceStorage, SealedShapes, SlotStorage } from "./sealed-shapes.js";
 import { fromContent, intoContent, isInstance } from "./sealed-values.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
@@ -100,8 +99,8 @@ export function runBody(
 export interface SealedCallSource {
   /** The dynamic value of an expression. */
   value(source: ts.Expression): IrValueId;
-  /** The [[Get]] of the method on a receiver that has none, which throws. */
-  readMethod(access: Access, receiver: IrValueId): void;
+  /** The [[Get]] of the method on null or undefined, which throws. */
+  readMethod(key: string, receiver: IrValueId): void;
   /** Throws what a call of undefined does. */
   throwNotCallable(): IrValueId;
 }
@@ -144,7 +143,7 @@ export function sealedCallLowering(
     const receiver = access && source.value(access.expression);
     if (known.mayBeNullish) {
       const cond = emitNullishTest(builder, receiver!);
-      const then = builder.collectBodyInstrs(() => source.readMethod(access!, receiver!));
+      const then = builder.collectBodyInstrs(() => source.readMethod(spelledKey(access!)!, receiver!));
       builder.emitIfStmt({ cond, then, else: [] });
     }
     const self = known.self && known.self === access?.expression ? receiver : known.self && source.value(known.self);

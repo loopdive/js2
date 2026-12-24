@@ -601,7 +601,7 @@ function constructSealed(
 export function lowerSealedCall(expr: ts.CallExpression, cx: FunctionObjectLoweringHost): IrValueId | undefined {
   return cx.sealedSites?.call(expr, cx.builder, {
     value: (source) => functionObjectDynamicValue(cx.lowerExpression(source), source, cx),
-    readMethod: (access, receiver) => void dynamicMemberRead(access, receiver, cx),
+    readMethod: (key, receiver) => void namedMemberRead(cx.builder, receiver, key),
     throwNotCallable: () => throwRealmError("%TypeError%", "Value is not callable", cx.builder),
   });
 }

@@ -49,7 +49,13 @@ import { Outside } from "./outside.js";
 const CALLED_UNSEEN: ReadonlySet<Key> = new Set([...CONVERSIONS, "toJSON", "then", "exec", SYMBOL]);
 
 /** Objects that the code itself creates, and not each call of what it creates. */
-const MADE_ONCE: ReadonlySet<string> = new Set(["function", "prototype", "literal", "created", HEIR]);
+const MADE_ONCE: ReadonlySet<string> = new Set(["function", "prototype", "literal", HEIR]);
+
+/** Objects that a built-in function makes, once where the code calls only that one. */
+const MADE_BY: ReadonlyMap<string, string> = new Map([
+  ["created", "Object.create"],
+  ["new", "Object"],
+]);
 
 const CONTAINERS = ["Array", "Map", "Set", "WeakMap", "WeakSet"] as const;
 
@@ -126,10 +132,11 @@ export class ProgramFlow implements Machine {
   /** What calls a function can still grow, so the answer is found when it is asked for. */
   #onlyOne(at: ts.Node | string, role: string): () => boolean {
     if (typeof at === "string") return () => true;
-    if (!MADE_ONCE.has(role)) return () => false;
+    const maker = MADE_BY.get(role);
+    if (!maker && !MADE_ONCE.has(role)) return () => false;
     const { contexts, functions } = this;
     const { current } = contexts;
-    const isMadeAtOnce = (): boolean => role !== "created" || functions.isOnlyCallee(at, "Object.create");
+    const isMadeAtOnce = (): boolean => !maker || functions.isOnlyCallee(at, maker);
     return () => isMadeAtOnce() && contexts.within(current, () => contexts.isOnlyOne(at, functions.isRunOnce));
   }
 

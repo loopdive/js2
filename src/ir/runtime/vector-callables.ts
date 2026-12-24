@@ -20,7 +20,7 @@ export const VECTOR_CALLABLE_ELEMENTS = Object.freeze(["f64", "externref"] as co
 export type VectorCallableElement = (typeof VECTOR_CALLABLE_ELEMENTS)[number];
 
 /** The vector helpers by operation and element carrier, not a general vector or allocation catalog. */
-export type VectorCallable = "elem-set.f64" | "elem-set.externref" | `${IrVectorOperation}.f64`;
+export type VectorCallable = "elem-set.f64" | "elem-set.externref" | "fill.externref" | `${IrVectorOperation}.f64`;
 
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
@@ -57,6 +57,12 @@ export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze({
   "slice.f64": declaration("slice.f64", irVecOperationSymbol("slice", F64), [vectorOf(F64), I32, I32], [vectorOf(F64)]),
   "fill.f64": declaration("fill.f64", irVecOperationSymbol("fill", F64), [vectorOf(F64), F64, I32, I32]),
   "reverse.f64": declaration("reverse.f64", irVecOperationSymbol("reverse", F64), [vectorOf(F64)]),
+  "fill.externref": declaration("fill.externref", irVecOperationSymbol("fill", EXTERNREF), [
+    vectorOf(EXTERNREF),
+    EXTERNREF,
+    I32,
+    I32,
+  ]),
 } satisfies Record<VectorCallable, IrRuntimeCallableDeclaration>);
 
 /** Every helper, in the order a plan names them. */
@@ -69,6 +75,7 @@ export const VECTOR_CALLABLE_ELEMENT: Readonly<Record<VectorCallable, VectorCall
   "slice.f64": "f64",
   "fill.f64": "f64",
   "reverse.f64": "f64",
+  "fill.externref": "externref",
 });
 
 const DECLARATIONS: readonly IrRuntimeCallableDeclaration[] = Object.values(VECTOR_CALLABLE_DECLARATIONS);

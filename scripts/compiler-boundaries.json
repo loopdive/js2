@@ -2655,12 +2655,28 @@
       "nextBoundary": "Frontend class values (#7840): ClassDefinitionEvaluation over the class's member units and their function objects; moves with function-declaration-values.ts."
     },
     {
-      "path": "src/ir/classes/number-array-sites.ts",
+      "path": "src/ir/classes/proven-array-sites.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "9115",
-      "nextBoundary": "Reads, writes and makers of the arrays of numbers (#9115), over the shapes of sealed-shapes.ts."
+      "nextBoundary": "Reads, writes, methods and makers of proven arrays (#9115, #9151), over the shapes of sealed-shapes.ts."
+    },
+    {
+      "path": "src/ir/classes/proven-array-elements.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9151",
+      "nextBoundary": "What the vector of a proven array holds for an element (#9151); moves with proven-array-sites.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-families.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9151",
+      "nextBoundary": "The structs that several sealed constructors share (#9151); moves with sealed-shapes.ts."
     },
     {
       "path": "src/ir/classes/sealed-shapes.ts",
@@ -2669,6 +2685,14 @@
       "destination": "ir-core",
       "owner": "8948",
       "nextBoundary": "The structs of sealed constructors (#8948): IR class shapes from the facts of sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-members.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8948",
+      "nextBoundary": "The access of a sealed instance's member (#8948); moves with sealed-instances.ts."
     },
     {
       "path": "src/ir/classes/sealed-instances.ts",
@@ -2695,7 +2719,7 @@
       "nextBoundary": "The calls with one known function (#9045), from the object flow; moves with sealed-facts.ts."
     },
     {
-      "path": "src/ir/classes/constant-vars.ts",
+      "path": "src/ir/classes/constant-reads.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -13675,12 +13699,12 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
-      "path": "src/ir/analysis/object-flow/number-arrays.ts",
+      "path": "src/ir/analysis/object-flow/proven-arrays.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9115",
-      "nextBoundary": "Uses of an array that an array of f64 answers (#9115); moves with object-flow/ under frontend/ts."
+      "nextBoundary": "Uses of an array that a Wasm array answers (#9115, #9151); moves with object-flow/ under frontend/ts."
     },
     {
       "path": "src/ir/analysis/object-flow/numbers.ts",

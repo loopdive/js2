@@ -5383,10 +5383,10 @@ function lowerAmbientIntrinsicValue(expr: ts.Identifier, cx: LowerCtx): IrValueI
   return cx.builder.emitDynMemberGet(target, key);
 }
 
-/** (#9115) The array `expr` makes, where the program uses it only as one of numbers and no vector stands for it. */
-function lowerNumberArray(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
+/** (#9115) The array `expr` makes, where the program uses it only as such and no vector stands for it. */
+function lowerProvenArray(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
   if (cx.resolver?.numberVectors?.isVector(expr)) return undefined;
-  return cx.resolver?.sealedSites?.numberArray(expr, cx.builder, {
+  return cx.resolver?.sealedSites?.array(expr, cx.builder, {
     lower: (element) => lowerExpr(element, cx, irDynamic()),
     makeOrdinary: (length) =>
       cx.builder.emitDynConstruct(lowerExpr((expr as ts.NewExpression).expression, cx, irDynamic()), [length]),
@@ -5399,8 +5399,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   if (ts.isParenthesizedExpression(expr)) {
     return lowerExpr(expr.expression, cx, hint);
   }
-  const numbers = lowerNumberArray(expr, cx);
-  if (numbers !== undefined) return numbers;
+  const array = lowerProvenArray(expr, cx);
+  if (array !== undefined) return array;
   // (#3583) Type-erased assertion wrappers emit nothing at runtime, so lowering
   // is the operand's lowering under the SAME hint — the hint comes from the
   // consuming context (declared type / param ABI / return ABI), which is what
@@ -6414,7 +6414,9 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
   if (argumentsLength !== undefined) return argumentsLength;
   const bufferLength = lowerNumberBufferRead(expr, numberBufferHost(cx));
   if (bufferLength !== undefined) return bufferLength;
-  const constant = constantMemberRead(expr, (name) => cx.scope.has(name), cx.resolver, functionObjectLoweringHost(cx));
+  const constant =
+    cx.resolver?.sealedSites?.constantOf(expr) ??
+    constantMemberRead(expr, (name) => cx.scope.has(name), cx.resolver, functionObjectLoweringHost(cx));
   if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, irVal({ kind: "f64" }));
   const ordinary = lowerPreparedOrdinaryPropertyRead(expr, cx);
   if (ordinary !== null) return ordinary;

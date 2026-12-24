@@ -28,7 +28,8 @@ import type { SealedCallable } from "./sealed-callables.js";
 import { type SealedBody, sealedBodies } from "./sealed-calls.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
-import { type SealedHomes, sealedSites, type SealedSites } from "./sealed-instances.js";
+import { sealedSites, type SealedSites } from "./sealed-instances.js";
+import type { SealedHomes } from "./sealed-members.js";
 import { sealedShapes } from "./sealed-shapes.js";
 
 export interface SealedProgram {

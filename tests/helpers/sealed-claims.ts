@@ -114,8 +114,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     if (value === null) return nullable === "null" || nullable === "both";
     if (value === undefined) return nullable === "undefined" || nullable === "both";
     if (kind === "int32") return Object.is((value as number) | 0, value);
-    // Its elements are the business of `number-array-claims.ts`.
-    if (kind === "numbers") return Array.isArray(value);
+    // Its elements are the business of `array-claims.ts`.
+    if (kind === "array") return Array.isArray(value);
     const maker = made.get(value as object);
     if ("layouts" in type)
       // An object without a struct is not recorded.

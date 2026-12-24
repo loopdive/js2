@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #9115: programs whose arrays of numbers are Wasm arrays of f64 answer as they do in the JS engine. */
 import { describe, expect, it } from "vitest";
-import { checkNumberArrays } from "./helpers/number-array-claims.js";
+import { checkArrays } from "./helpers/array-claims.js";
 import { check } from "./helpers/sealed-programs.js";
 
 /** Describes each value with its type, and what is thrown. */
@@ -23,7 +23,7 @@ const calls = (...expressions: string[]): string =>
     .join("\n")} return log.join(" "); }`;
 
 const same = async (source: string, sealed: string[] = ["V"]): Promise<void> => {
-  expect(checkNumberArrays(`${source}\ntest();`).makers).not.toEqual([]);
+  expect(checkArrays(`${source}\ntest();`).makers).not.toEqual([]);
   await check(source, sealed);
 };
 
@@ -36,7 +36,14 @@ describe("#9115 arrays of numbers as Wasm arrays", { timeout: 240_000 }, () => {
       calls(
         ...["v.get(-1)", "v.put(-1, 4)", "v.get(-1)", "v.a.length", "v.put(2.5, 4.5)", "v.get(2.5)", "v.get(2)"],
         ...["v.put(NaN, 1)", "v.get(NaN)", "v.get(0 / 0)", "v.put(Infinity, 3)", "v.get(Infinity)", "v.get(-Infinity)"],
-        ...["v.get(undefined)", "v.put(undefined, 5)", "v.get(undefined)", "v.get(NaN)"],
+        ...[
+          "v.get(undefined)",
+          "v.put(undefined, 5)",
+          "v.get(undefined)",
+          "v.get(NaN)",
+          "v.put(NaN, 6)",
+          "v.get(undefined)",
+        ],
         ...["v.put(-0, 8)", "v.get(0)", "v.get(-0)"],
       ),
     ));
@@ -209,7 +216,7 @@ describe("#9115 arrays of numbers as Wasm arrays", { timeout: 240_000 }, () => {
   it("leaves arrays alone that are more than numbers", async () => {
     const source = `function V(a) { this.a = a; } V.prototype.at = function (i) { return this.a[i]; };
       function test() { var v = new V([1, "x"]), w = new V([1, 2]); w.a.push(3); return [v.at(1), w.at(2), v.at(5)].join(); }`;
-    expect(checkNumberArrays(`${source}\ntest();`).makers).toEqual([]);
+    expect(checkArrays(`${source}\ntest();`).makers).toEqual([]);
     await check(source, ["V"]);
   });
 });

@@ -569,7 +569,9 @@ export function carrierKindOf(
   // (#8948) A sealed instance is an object. A nullable reference to one, and what its slot holds on the carrier, is any value.
   if (type?.kind === "class") return "object";
   if (type && isInstanceViewed(type)) return "dynamic";
-  if (definition?.kind === "class.get" && type?.kind === "val" && type.val.kind !== "f64") return "dynamic";
+  // (#9151) So is what a vector of carriers holds.
+  const isStored = definition?.kind === "class.get" || definition?.kind === "vec.get";
+  if (isStored && type?.kind === "val" && type.val.kind !== "f64") return "dynamic";
   if (type?.kind === "callable") return "function";
   if ((type?.kind === "val" && type.val.kind === "f64") || produced("js.number.box")) return "number";
   const feature =

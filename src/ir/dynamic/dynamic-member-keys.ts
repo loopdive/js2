@@ -4,7 +4,7 @@
 // externref or a closure receiver boxed, a module vec as the carrier's object, and the proven `Symbol.iterator` key
 // in its native Symbol representation (`isolatedSymbolBinding`).
 
-import type { MemberSite } from "../classes/sealed-instances.js";
+import type { MemberSite } from "../classes/sealed-members.js";
 import { outermostParenthesized, stripParens } from "../../shared/binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { OperandFamily } from "../analysis/operand-admissibility.js";
