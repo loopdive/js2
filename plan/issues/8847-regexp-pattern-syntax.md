@@ -137,7 +137,7 @@ RegExp method stack.
 
 - **They read what this issue builds.** `matchAll` answers matches with indices, `replaceAll` and a compiled RegExp read
   a repeated name by its alias, `split` and `compile` take the `v` flag. The realm has indices for every run-time `d`
-  flag, so `compile`'s abort for them is gone. A test holds 24 such rows against node.
+  flag, so `compile`'s abort for them is gone. `tests/issue-8847.test.ts` holds such rows against node.
 - **The exec-result guards are gone** (planned as #8874, whose file never reached main; that id is retired unused).
   `holdsRegExpExec` asked what `holdsFamily(program, "regexp")` asks, and the arms of @@match, @@search, @@replace,
   @@split and the function replacement could not be reached. `match`, `search` and `matchAll` keep the named abort for a
@@ -147,4 +147,13 @@ RegExp method stack.
   (`"a,b".split(r, { valueOf })` with `r.compile`) failed to compile with "missing RegExp RangeError", because the
   matcher's step-budget error was reserved only for a match. `tests/issue-8423.test.ts` was red on main for it.
 
-CENSUS_PLACEHOLDER
+Census of 2026-12-24, Node 25, against a clean main ef4490b73e (no compiler change between it and 6967dfb9ac); no file
+lost its pass:
+
+| files (negative tests not counted) | main | here |
+| --- | --- | --- |
+| `escape`, `match-indices`, `named-groups`, `prototype/unicodeSets`, with staging and annexB (85) | 29 | 78 |
+| `RegExp/prototype`, `annexB/built-ins/RegExp`, `String.prototype.matchAll` and `replaceAll` (590) | 543 | 548 |
+| the ES5/ES2015 sample (139) | 133 | 133 |
+
+The 805 proving programs keep their bytes.
