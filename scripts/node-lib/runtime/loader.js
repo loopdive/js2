@@ -15,7 +15,7 @@ function missing(library, what) {
 }
 
 /** Runs `source`, js2's own part of Node named `owner`, which declares what that part of Node has and js2 lacks. */
-function runPart(library, owner, source, module, given) {
+function runPart(library, owner, source, module, ...given) {
   const absent = (object, members) => {
     for (const member of members) object[member] = () => missing(library, `${owner}.${member}`);
   };
@@ -26,7 +26,7 @@ function runPart(library, owner, source, module, given) {
       Object.defineProperty(object, member, { get: fail, set: fail });
     }
   };
-  source(module, absent, absentValues, given);
+  source(module, absent, absentValues, ...given);
   return module.exports;
 }
 
@@ -65,10 +65,10 @@ function loadBuiltin(library, id) {
 
 module.exports = function createLoader(library, builtinIds) {
   library.loadedBindings = { __proto__: null };
-  library.process = runPart(library, "process", library.process, { exports: {} }, library.cwd);
   library.modules = { __proto__: null };
   library.internalBinding = (name) => loadBinding(library, name);
   library.require = (id) => loadBuiltin(library, id);
+  library.process = runPart(library, "process", library.process, { exports: {} }, library.require, library.cwd);
   library.modules["internal/bootstrap/realm"] = {
     exports: {
       internalBinding: library.internalBinding,
