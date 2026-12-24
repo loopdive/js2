@@ -21,6 +21,8 @@ import {
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
+import { topStatementOf } from "./clock.js";
+import { storeWhereMissing } from "./store-where-missing.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
 export type Binding = ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement;
@@ -126,6 +128,19 @@ function mayWriteArguments(node: ts.Identifier): boolean {
   return !(callee && api.isPropertyAccessExpression(callee) && /^(call|apply)$/.test(callee.name.text));
 }
 
+/** A statement at the top of the file declares the `var`, which holds its value or an earlier one after that. */
+export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolean {
+  return (
+    isTopLevelStatementDeclaration(variable) || storeWhereMissing(topStatementOf(variable))?.target === variable.name
+  );
+}
+
+/** Whether statements of the file import others. */
+export const importsFiles = ({ statements }: ts.SourceFile): boolean =>
+  statements.some(
+    (each) => api.isImportDeclaration(each) || (api.isExportDeclaration(each) && each.moduleSpecifier !== undefined),
+  );
+
 export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, inferModuleStrict: boolean) {
   const { ambiguous, ...index } = collect(source, checker, inferModuleStrict);
   const isScript = !api.isExternalModule(source);
@@ -157,14 +172,11 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, infe
     if (!isVarDeclarationList(list)) return false;
     return api.isIdentifier(declaration.name) && api.findAncestor(declaration, api.isFunctionLike)
       ? isHoistedVar(declaration, checker)
-      : !isTopLevelStatementDeclaration(declaration);
+      : !isStoredByTopStatement(declaration);
   };
 
-  const importsFiles = source.statements.some(
-    (each) => api.isImportDeclaration(each) || (api.isExportDeclaration(each) && each.moduleSpecifier !== undefined),
-  );
   /** Other code gets it once the file has run; a file that imports others may be in a cycle with them. */
-  const isOnlyExported = (declaration: ts.Declaration): boolean => isExported(declaration) && !importsFiles;
+  const isOnlyExported = (declaration: ts.Declaration): boolean => isExported(declaration) && !importsFiles(source);
 
   /** Whether code outside the file, or code that does not spell the name, may take its value. */
   const isReachedOutside = (declaration: ts.Declaration): boolean =>

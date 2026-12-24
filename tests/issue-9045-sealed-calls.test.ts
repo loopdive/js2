@@ -3,32 +3,8 @@
  * #9045: a call whose function the facts know goes to a body with typed `this`, parameters and result. Each program
  * runs with such calls, without them, and in the JS engine; the three answers are the same.
  */
-import { describe, expect, it, vi } from "vitest";
-import type * as Facts from "../src/ir/classes/sealed-facts.js";
-import { answerOf, engineAnswerOf } from "./helpers/prepared-answer.js";
-
-const direct = vi.hoisted(() => ({ areOn: true, calls: [] as string[] }));
-vi.mock("../src/ir/classes/sealed-facts.js", async (original) => {
-  const actual = await original<typeof Facts>();
-  const sealedFacts: typeof Facts.sealedFacts = (source, known) => {
-    const facts = actual.sealedFacts(source, known);
-    if (!direct.areOn) return { ...facts, calls: new Map() };
-    direct.calls = [...new Set([...facts.calls.keys()].map(({ expression }) => expression.getText()))].sort();
-    return facts;
-  };
-  return { ...actual, sealedFacts };
-});
-
-/** The program answers as in the JS engine, with the calls of `calls` direct and with none. */
-async function check(source: string, calls: readonly string[]) {
-  const expected = engineAnswerOf(source);
-  direct.areOn = true;
-  const typed = await answerOf(source);
-  expect(typed.answer).toBe(expected);
-  expect(direct.calls).toEqual([...calls].sort());
-  direct.areOn = false;
-  expect((await answerOf(source)).answer).toBe(expected);
-}
+import { describe, it } from "vitest";
+import { checkCalls as check } from "./helpers/sealed-programs.js";
 
 const POINT = `
 function P(x, y) { this.x = x; this.y = y; this.next = null; }

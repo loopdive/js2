@@ -9,7 +9,7 @@
  * in the run-time abort (`js.value.unsupported`): a claim that does not hold gives no wrong answer.
  */
 import ts from "typescript";
-import { irDynamic, irTypeEquals, irVal, type IrClassShape, type IrType } from "../core/types.js";
+import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrValueId } from "../core/nodes.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -30,6 +30,7 @@ import {
   valueType,
 } from "./sealed-values.js";
 import {
+  BOOLEAN,
   PROTOTYPE_SLOT,
   slotOf,
   type SealedShape,
@@ -300,7 +301,7 @@ export function sealedSites(
         );
       };
       const isInstance = builder.emitClassInstanceOf(value, header);
-      return builder.emitIfElseValue(isInstance, ofInstance, () => generic(value), irVal({ kind: "i32" }));
+      return builder.emitIfElseValue(isInstance, ofInstance, () => generic(value), BOOLEAN);
     },
   };
 }

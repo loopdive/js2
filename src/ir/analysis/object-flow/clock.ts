@@ -6,6 +6,7 @@
 // (#9083) A moment is the position of the statement, which is an integer, plus a fraction: a function that the statement
 // calls runs its own statements one after the other between the start of the statement and what the statement stores.
 import type ts from "typescript";
+import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 
 export const BEFORE_THE_FILE = -1;
@@ -54,11 +55,15 @@ export class Clock {
     steps.forEach((step, index) => this.at(moment(2 * index + 1), () => run(step), moment(2 * index + 2)));
   }
 
-  /** Whether the code at `read` can run before `declaration`, a `var` in a statement of its own, has stored its value. */
+  /** Whether the code at `read` can run before `declaration`, a `var` of a statement at the top of the file, has stored its value. */
   isBefore(declaration: ts.VariableDeclaration, read: ts.Node): boolean {
-    const statement = declaration.parent.parent;
+    const statement = topStatementOf(declaration);
     const now = Math.floor(this.#now);
     if (now !== statement.pos) return now < statement.pos;
     return !(isInside(read, statement) && read.pos >= declaration.end);
   }
 }
+
+/** The statement at the top of the file that `node` is part of. */
+export const topStatementOf = (node: ts.Node): ts.Node =>
+  api.findAncestor(node, ({ parent }) => api.isSourceFile(parent))!;

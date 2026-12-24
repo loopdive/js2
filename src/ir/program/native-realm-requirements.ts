@@ -41,6 +41,7 @@ import {
   BIGINT_ARRAY_PROTOTYPE_ID,
   SHARED_BUFFER_CREATION,
   SHARED_BUFFER_CONTRACTS,
+  SHARED_BUFFER_RESIZE_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
   BUFFER_RESIZE_CONTRACTS,
   BUFFER_TRANSFER_CONTRACTS,
@@ -84,6 +85,7 @@ import {
   ASYNC_ITERATOR_PROTOTYPE_ID,
   ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
+  GLOBAL_FUNCTION_IDS,
   GENERATOR_METHOD_IDS,
   GENERATOR_OBJECT_IDS,
   DEFAULT_ITERATORS,
@@ -275,10 +277,11 @@ const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
   );
 /**
  * The contracts that can raise each error beyond TypeError: (#7350 B3e) a RangeError's creation and (#7715) a match
- * past the VM's step budget; (#7699) a SyntaxError, a constructed RegExp's invalid flags or pattern.
+ * past the VM's step budget, whose VM a read of the flags holds too, though every match after it may abort; (#7699) a
+ * SyntaxError, a constructed RegExp's invalid flags or pattern.
  */
 const RAISING_FEATURES: Readonly<Record<RaisedErrorName, ReadonlySet<string>>> = {
-  RangeError: new Set(["js.object.create-range-error", ...REGEXP_MATCH_CONTRACTS]),
+  RangeError: new Set(["js.object.create-range-error", "js.object.regexp-global", ...REGEXP_MATCH_CONTRACTS]),
   SyntaxError: new Set(["js.object.construct-regexp"]),
 };
 /**
@@ -390,6 +393,14 @@ const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.string-split",
   "js.object.regexp-split",
   "js.object.json-parse",
+]);
+/** (#8902) The contracts whose bodies read the kernel's own-key list. */
+export const OWN_KEY_WALKS: ReadonlySet<string> = new Set([
+  ...OWN_KEY_LIST_CONTRACTS,
+  "js.object.for-in-keys",
+  "js.object.set-integrity",
+  "js.object.test-integrity",
+  "js.object.descriptors-define",
 ]);
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
@@ -717,7 +728,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   BUFFER_FAMILY,
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
-  bufferFamily(SHARED_BUFFER_CREATION, SHARED_BUFFER_CONTRACTS, BUFFER_FAMILY),
+  bufferFamily(SHARED_BUFFER_CREATION, [...SHARED_BUFFER_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS], BUFFER_FAMILY),
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
   // with it (%Intl%'s services with their getters). (#8402) Math holds every member the realm calls natively, because a
   // key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any of them.
@@ -985,7 +996,7 @@ function reachCompleteRows(uses: readonly Use[], held: Set<string>): readonly st
     complete.push(id);
     for (const value of row.properties.flatMap(propertyFunctions)) held.add(value);
     // A constructor's [[Prototype]] is a function the realm links to (%Function% of %GeneratorFunction%).
-    if (row.callable && row.prototype) held.add(row.prototype);
+    if (row.callable && row.prototype && id !== FUNCTION_PROTOTYPE_ID) held.add(row.prototype);
   }
   return complete;
 }
@@ -1043,11 +1054,18 @@ const holdsMathProperties = (holds: (selector: number) => boolean): boolean =>
   holds(MATH_OWN_PROPERTIES_SELECTOR) || holds(GLOBAL_NAMES_SELECTOR);
 const usesSelector = (uses: readonly Use[], selector: number): boolean =>
   uses.some((use) => selectorOf(use) === selector);
+/** (#8213) `row` without the properties of the global functions the program's global object leaves out. */
+const withoutUnseeded = (row: NativeRealmIntrinsic, unseeded: readonly string[]): NativeRealmIntrinsic => ({
+  ...row,
+  properties: row.properties.filter(({ key }) => key.kind !== "string" || !unseeded.includes(key.value)),
+});
 /** The catalog rows the realm `description` holds, each as far as a realm models it, or (#8547) complete. */
 const heldRows = (description: NativeRealmDescription): readonly NativeRealmIntrinsic[] =>
   description.catalog.intrinsics.flatMap((row) => {
     if (row.heldWith !== undefined && !description.intrinsics.includes(row.heldWith)) return [];
     if (description.completeRows?.includes(row.id)) return [completeRow(row.id)!];
+    if (row.id === GLOBAL_OBJECT_ID && description.globalKeys)
+      return [withoutUnseeded(row, description.globalKeys.unseeded)];
     return [withErrorExtensions(modelledRow(row), (id) => description.intrinsics.includes(id))];
   });
 /**
@@ -1160,23 +1178,32 @@ function globalObjectKeys(
   const bindingKeys = uses.flatMap(({ feature, constantKey }) =>
     feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
   );
-  const { stored: names = [], live = [] } = globalNamesOf(startup) ?? {};
+  const { stored: names = [], live: writtenNames = [], unseeded = [] } = globalNamesOf(startup) ?? {};
+  // (#8213) The realm seeds its global functions as configurable properties, and a value read of one asks the object.
+  const live = [...writtenNames, ...GLOBAL_FUNCTION_IDS.keys()];
   if (bindingKeys.some((key) => realmGlobalMayHold(key) && !live.includes(key)))
     fail("a global-object property read names a global the realm holds");
   const declared = startup.flatMap((plan) => plan.globalKeys ?? []);
   const stored = declared.filter(({ state }) => state === "stored");
   const readsNames = usesSelector(uses, GLOBAL_NAMES_SELECTOR);
-  const readsUnstored = readsNames || bindingKeys.length > 0 || startup.some((plan) => plan.readsUnstoredGlobalKey);
-  if (stored.length || readsUnstored) held.add(GLOBAL_OBJECT_ID);
+  const readsUnstored =
+    readsNames ||
+    bindingKeys.some((key) => !GLOBAL_FUNCTION_IDS.has(key)) ||
+    startup.some((plan) => plan.readsUnstoredGlobalKey);
+  if (stored.length || readsUnstored || bindingKeys.length) held.add(GLOBAL_OBJECT_ID);
   if (!held.has(GLOBAL_OBJECT_ID)) return undefined;
+  // An access of one global function's key seeds all of them, so that each is there for a key known at run time only.
+  if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
+    for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
   if (!readsUnstored && !uses.some(({ feature }) => feature === "js.object.for-in-keys"))
-    return { declared: stored, builtins: names, live };
+    return { declared: stored, builtins: names, live, unseeded };
   const unnamed: readonly string[] = held.has(BIGINT_ARRAY_PROTOTYPE_ID) ? [] : BIGINT_ARRAY_CONSTRUCTORS;
   return {
     declared,
     realm: STANDALONE_GLOBAL_NAMES.filter((name) => !unnamed.includes(name)),
     builtins: readsNames ? "all" : names,
     live,
+    unseeded,
   };
 }
 function calculate(

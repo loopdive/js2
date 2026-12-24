@@ -6,11 +6,17 @@
  */
 import type { IrBindingId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
-import { knownTypes } from "../analysis/object-flow/known-types.js";
+import { ts as api } from "../../ts-api.js";
+import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
+import { whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
+import { importsFiles } from "../analysis/object-flow/source-index.js";
+import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
+import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
 import { createIrBindingId } from "../identity-values.js";
+import { isImportCall } from "../modules/dynamic-imports.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
@@ -28,10 +34,27 @@ export interface SealedProgram {
 /** The program's storage, to which the prototypes' globals are added. */
 export interface SealedProgramStorage {
   readonly startup: IrModuleInitPlan[];
-  readonly globals: { set(id: IrBindingId, global: FunctionValueGlobal): unknown };
-  /** A source map's census admits only the globals that the source spells. */
-  readonly onlySpelledGlobals: boolean;
+  readonly globalById: { set(id: IrBindingId, global: FunctionValueGlobal): unknown };
+  /** With a source map, its census admits only the globals that the source spells. */
+  readonly sourceMapRequest: object | undefined;
 }
+
+/**
+ * Whether the analysis of `source`, which costs about as much as checking its types, can find something: the source makes
+ * objects with a constructor of its own, and no other module can get them.
+ */
+const mayHaveSealed = (source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
+  !importsFiles(source) &&
+  contains(source, (node) => api.isNewExpression(node) && !isGlobalName(node.expression, source, checker)) &&
+  !contains(source, isImportCall);
+
+const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
+  isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;
+
+/** Whether `node` is a name that `source` does not declare, as in `new Map()`. */
+const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
+  api.isIdentifier(node) &&
+  !checker.getSymbolAtLocation(node)?.declarations?.some((declaration) => declaration.getSourceFile() === source);
 
 /**
  * What is known of the program's sealed constructors; undefined where it has none. The analysis reads one file and
@@ -39,25 +62,27 @@ export interface SealedProgramStorage {
  */
 export function sealedProgramFacts(
   sources: readonly ts.SourceFile[],
-  checker: ts.TypeChecker,
-  isScript: boolean,
+  { checker, entrySourceGoal }: Pick<IrProgramSourceInput, "checker" | "entrySourceGoal">,
 ): SealedFacts | undefined {
-  const [source] = sources;
-  // The analysis takes about as long as checking the types, so a program without a `new` does without it.
-  if (!source || sources.length > 1 || !/\bnew\b/.test(source.text) || /\bimport\b/.test(source.text)) return undefined;
-  const facts = sealedFacts(source, knownTypes(source, checker, { isCompiled: true, isScript }));
-  return facts.constructors.length > 0 ? facts : undefined;
+  const [source, ...others] = sources;
+  if (!source || others.length > 0 || !mayHaveSealed(source, checker)) return undefined;
+  const assumptions = { isCompiled: true, isScript: entrySourceGoal === "script" };
+  const known = knownTypesWhile(whileLayoutsArePossible(), source, checker, assumptions);
+  const facts = known && sealedFacts(source, known);
+  return facts?.constructors.length ? facts : undefined;
 }
 
+/** What the lowering needs of `facts`; the storage gets the globals of the prototypes. */
 export function prepareSealedProgram(
   facts: SealedFacts,
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
-  isStrict: (code: ts.FunctionLikeDeclaration) => boolean,
+  { codeStrictness }: Pick<ProgramDynamicContracts, "codeStrictness">,
 ): SealedProgram {
+  const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
   const unitOf = ({ layout }: SealedConstructor): IrUnitId => identity.unitIdByDeclaration.get(layout.declaration)!;
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
-  if (!storage.onlySpelledGlobals)
+  if (!storage.sourceMapRequest)
     for (const maker of facts.constructors) {
       const { hasOnePrototype, keptKeys } = maker;
       const keys = [...(hasOnePrototype ? ["prototype"] : []), ...[...keptKeys].map((key) => `prototype.${key}`)];
@@ -94,7 +119,7 @@ function addHome(
   unitId: IrUnitId,
   key: string,
   identity: Pick<IrPlanningIdentityContext, "unitByUnitId" | "declarationByUnitId">,
-  { startup, globals }: SealedProgramStorage,
+  { startup, globalById }: SealedProgramStorage,
 ): IrGlobalRef | undefined {
   const unit = identity.unitByUnitId.get(unitId);
   const row = startup.findIndex((plan) => plan.sourceId === unit?.sourceId);
@@ -116,6 +141,6 @@ function addHome(
     end,
   };
   startup[row] = { ...plan, bindings: [...plan.bindings, binding] };
-  globals.set(bindingId, home);
+  globalById.set(bindingId, home);
   return home.binding.globalRef;
 }

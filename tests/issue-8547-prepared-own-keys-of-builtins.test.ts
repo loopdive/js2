@@ -12,7 +12,7 @@ import { runInNewContext } from "node:vm";
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 600_000;
-/** Members of ECMA-262 2026 (and Temporal's `toTemporalInstant`) that a supported Node may not have. */
+/** Members of ECMA-262 2026 (and `toTemporalInstant` of Temporal, `allKeyed` of await-dictionary) that a supported Node may not have. */
 const NEWER = [
   ...["escape", "f16round", "fromBase64", "fromHex", "getFloat16", "getOrInsert", "getOrInsertComputed", "setFloat16"],
   ...[
@@ -29,6 +29,9 @@ const NEWER = [
     "Symbol.dispose",
     "dispose",
     "asyncDispose",
+    "allKeyed",
+    "allSettledKeyed",
+    "pause",
   ],
 ];
 
@@ -43,6 +46,7 @@ const [ArrayIteratorPrototype, MapIteratorPrototype, SetIteratorPrototype, Strin
 const IteratorPrototype = getPrototypeOf(GeneratorPrototype);
 const RegExpStringIteratorPrototype = getPrototypeOf("".matchAll(/x/g));
 const IteratorHelperPrototype = getPrototypeOf([].values().map(String));
+const WrapForValidIteratorPrototype = getPrototypeOf(Iterator.from({ next() {} }));
 ${id.slice(1, -1)};`);
 
 it("the complete rows list the own keys of the engine, and beyond them only newer members", () => {
@@ -83,6 +87,10 @@ it.each([
   ["arrays and buffers", listed(["Array", "Array.prototype", "ArrayBuffer.prototype", "DataView.prototype"])],
   ["wrappers", listed(["Number", "String", "String.prototype", "Boolean", "BigInt", "Symbol", "Symbol.prototype"])],
   ["namespaces", listed(["Math", "JSON", "Reflect"])],
+  [
+    "weak references",
+    listed(["WeakRef", "WeakRef.prototype", "FinalizationRegistry", "FinalizationRegistry.prototype"]),
+  ],
   ["the roots", listed(["Object", "Object.prototype", "Function", "Function.prototype"])],
   ["Date, RegExp and Promise", listed(["Date", "Date.prototype", "RegExp.prototype", "Promise.prototype"])],
 ])("own keys and descriptors: %s", async (_name, source) => agreesWithNode(source, false, runnerOptions()), SLOW);

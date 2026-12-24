@@ -61,9 +61,9 @@ vi.mock("../src/compiler/prepared-provider-census.js", async (original) => {
         forge.providers?.(providers) ?? providers,
       );
     },
-    callableCarried: (...[program, contract, carried]: Parameters<typeof real.callableCarried>) => {
-      if (!forge.contract) forge.contracts.push([program, contract, carried]);
-      return real.callableCarried(program, forge.contract?.(contract) ?? contract, carried);
+    callableCarried: (...[program, contract, carried, closureBody]: Parameters<typeof real.callableCarried>) => {
+      if (!forge.contract) forge.contracts.push([program, contract, carried, closureBody]);
+      return real.callableCarried(program, forge.contract?.(contract) ?? contract, carried, closureBody);
     },
   };
 });
@@ -163,9 +163,7 @@ async function expectLikeNode(program: (right: boolean) => string) {
  */
 async function refused(expected: string): Promise<void> {
   if (expected === BOUNDARY) {
-    expect(
-      censusInputs.contracts.every(([program, contract, carried]) => callableCarried(program, contract, carried)),
-    ).toBe(false);
+    expect(censusInputs.contracts.every((row) => callableCarried(...row))).toBe(false);
     return;
   }
   expect(expected).toBe(RUNTIME_DEMAND);
@@ -663,7 +661,7 @@ describe("#7354 Str2 — every field of every formatter row is joined by identit
 // (#7354 Str2 review 2) The census reads no field of the formatter setup past: every leaf of the captured setup's
 // object graph, forged alone to another value of its type, refuses. The walk replaces hand-enumerated field lists.
 type Path = readonly string[];
-const LEAF_COUNT = 532;
+const LEAF_COUNT = 533;
 /** Every leaf (a primitive) of a plain-data graph, by path. An empty array or object has none. */
 function leavesOf(value: unknown, path: Path = []): Path[] {
   if (value === null || typeof value !== "object") return [path];
@@ -1103,9 +1101,7 @@ describe("#7354 Str2-c — census forgeries refuse by name through compile()", (
   it("replays an unforged census and contract population that join", () => {
     expect(runtimeCensus(...censusInputs.census)?.native).toBeDefined();
     expect(censusInputs.contracts.length).toBeGreaterThan(0);
-    expect(
-      censusInputs.contracts.every(([program, contract, carried]) => callableCarried(program, contract, carried)),
-    ).toBe(true);
+    expect(censusInputs.contracts.every((row) => callableCarried(...row))).toBe(true);
   });
 
   const kernelScratch = () =>

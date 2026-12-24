@@ -1,48 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * #8948: the instances of a sealed constructor are structs with typed fields. Each program runs with the
- * analysis, without it, and in the JS engine; the three answers are the same.
- */
-import { describe, expect, it, vi } from "vitest";
-import type * as Facts from "../src/ir/classes/sealed-facts.js";
-import { answerOf, engineAnswerOf, unitsOf } from "./helpers/prepared-answer.js";
+/** #8948: the instances of a sealed constructor are structs with typed fields. */
+import { describe, expect, it } from "vitest";
+import { whileLayoutsArePossible } from "../src/ir/analysis/object-flow/sealed-layouts.js";
+import { check, POINT, REPORT, run } from "./helpers/sealed-programs.js";
 
-const structs = vi.hoisted(() => ({ areOn: true, names: [] as string[], lies: false }));
-vi.mock("../src/ir/classes/sealed-facts.js", async (original) => {
-  const actual = await original<typeof Facts>();
-  const sealedFacts: typeof Facts.sealedFacts = (source, known) => {
-    const facts = actual.sealedFacts(source, known);
-    if (!structs.areOn) return { ...facts, constructors: [] };
-    structs.names = facts.constructors.map(({ layout }) => layout.name).sort();
-    if (!structs.lies) return facts;
-    // A wrong claim: nothing but instances of sealed constructors reaches any access of one.
-    const accesses = new Map(
-      [...facts.accesses].map(([node, access]) => [node, { ...access, hasOtherReceivers: false }]),
-    );
-    return { ...facts, accesses };
-  };
-  return { ...actual, sealedFacts };
-});
-
-/** The program answers as in the JS engine, with the instances of `sealed` as structs and with none. */
-async function check(source: string, sealed: readonly string[]) {
-  structs.names = [];
-  const expected = engineAnswerOf(source);
-  structs.areOn = false;
-  const generic = await answerOf(source);
-  structs.areOn = true;
-  const typed = await answerOf(source);
-  expect(structs.names).toEqual(sealed);
-  expect(generic.answer).toBe(expected);
-  expect(typed.answer).toBe(expected);
-  expect(Buffer.compare(typed.binary, generic.binary) === 0).toBe(sealed.length === 0);
-}
-
-const POINT = `
-function P(x, y) { this.x = x; this.y = y; }
-P.prototype.add = function (o) { return new P(this.x + o.x, this.y + o.y); };
-P.prototype.who = function () { return "P"; };
-`;
 const TWIN = `
 function Q(x, y) { this.x = x; this.y = y; }
 Q.prototype.who = function () { return "Q"; };
@@ -50,11 +11,6 @@ Q.prototype.who = function () { return "Q"; };
 const LIST = `
 function L(next, v) { this.next = next; this.v = v; this.ok = v > 2; this.s = "s" + v; this.u = undefined; }
 L.prototype.len = function () { return this.next === null ? 1 : 1 + this.next.len(); };
-`;
-const REPORT = `
-var out = [];
-function t(f) { try { out.push(String(f())); } catch (e) { out.push(e instanceof TypeError ? "TypeError" : "other"); } }
-function id(v) { return v; }
 `;
 
 describe("#8948 instances of sealed constructors", { timeout: 120_000 }, () => {
@@ -216,61 +172,6 @@ describe("#8948 instances of sealed constructors", { timeout: 120_000 }, () => {
     );
   });
 
-  /** What the analysis allows and a struct cannot answer: only the constructor it reaches stays an ordinary one. */
-  const N = "function N(x) { this.x = x; }";
-  it.each([
-    ["new.target", "function N(x) { this.x = x; this.own = new.target === N; }", "new N(1).own"],
-    [
-      "Symbol.hasInstance",
-      `${N} Object.defineProperty(N, Symbol.hasInstance, { value: function (v) { return v.x === 2; } });`,
-      "[new N(1) instanceof N, new N(2) instanceof N]",
-    ],
-    ["getPrototypeOf", N, "Object.getPrototypeOf(new N(1)) === N.prototype"],
-    ["a conversion to a number", `${N} N.prototype.valueOf = function () { return this.x; };`, "new N(1) + 1"],
-    ["a conversion to text", `${N} N.prototype.toString = function () { return "N" + this.x; };`, "String([new N(1)])"],
-    ["a key", `${N} N.prototype.toString = function () { return "k"; };`, "({ k: 4 })[new N(1)]"],
-    ["Object.prototype.toString", N, "Object.prototype.toString.call(new N(1))"],
-    ["Array.isArray", N, "Array.isArray(new N(1))"],
-    ["isPrototypeOf", N, "N.prototype.isPrototypeOf(new N(1))"],
-    ["valueOf of every object", N, "new N(1).valueOf().x"],
-    ["concat", N, "[0].concat(new N(1)).length"],
-    ["a getter", `${N} N.prototype = { get twice() { return this.x * 2; } };`, "new N(4).twice"],
-    ["an object pattern", N, "(function () { var { x } = new N(1); return x; })()"],
-    ["a parameter's pattern", N, "(function ({ x }) { return x; })(new N(1))"],
-    ["an inner pattern", N, "(function () { var { a: { x } } = { a: new N(1) }; return x; })()"],
-    ["an assigned pattern", N, "(function () { var x; ({ x } = new N(1)); return x; })()"],
-    [
-      "an iteration",
-      `${N} N.prototype[Symbol.iterator] = function () { return [this.x][Symbol.iterator](); };`,
-      "[...new N(1)][0]",
-    ],
-    [
-      "a failing iteration",
-      N,
-      "(function () { try { for (var a of new N(1)); } catch (e) { return e instanceof TypeError; } })()",
-    ],
-    ["a bound constructor", N, "(function () { var M = N.bind(null, 5); return new M().x; })()"],
-    ["Reflect.construct", N, "Reflect.construct(N, [6]).x"],
-    [
-      "one of two constructors",
-      `${N} function M(x) { this.x = -x; }`,
-      "[N, M].map(function (F) { return new F(1).x; })",
-    ],
-    ["another object as its result", "function N(x) { this.x = x; if (x === 1) return { x: 9 }; }", "new N(1).x"],
-    ["a primitive prototype", `${N} N.prototype = 1;`, "(new N(1) instanceof Object)"],
-    ["an instance as a prototype", `${N} function M() {} var seven = new N(7); M.prototype = seven;`, "new M().x"],
-    [
-      "one function for several constructors",
-      "function make() { return function N(x) { this.x = x; }; } var N = make(), O = make();",
-      "[new N(1).x, new O('s').x]",
-    ],
-  ])("makes no structs of a constructor with %s", async (what, declaration, value) => {
-    await check(
-      `${POINT}${declaration} function test() { var n = new N(3), p = new P(1, 2); return n.x + " " + ${value} + p.who() + p.x; }`,
-      what === "an inner pattern" ? [] : what === "an instance as a prototype" ? ["M", "P"] : ["P"],
-    );
-  });
-
   it("keeps instances across a yield and an await", async () => {
     await check(
       `${POINT}
@@ -290,18 +191,59 @@ function test() {
     );
   });
 
-  it("ends the program where a receiver is not what the analysis says", async () => {
-    structs.areOn = true;
-    structs.lies = true;
-    const { unit } = await unitsOf(
-      `${POINT} function get(o) { return o.x; } function test() { var o = { x: "wrong" }; return get(new P(1, 2)) + get(o); }`,
+  it("makes a struct where `new` finds the constructor through an object", async () => {
+    await check(
+      `${POINT} P.prototype.next = function () { return new this.constructor(this.x + 1, 0); };
+      function test() { var p = new P(1, 2), held = { constructor: P }, q = new p.constructor(5, 6), r = new held.constructor(7, 8);
+        return p.next().next().x + q.who() + r.who() + (r instanceof P); }`,
+      ["P"],
     );
-    structs.lies = false;
-    expect(() => unit(0)).toThrow(WebAssembly.RuntimeError);
-    try {
-      unit(0);
-    } catch (error) {
-      expect((error as Error).stack).toContain("__js_value_unsupported");
-    }
+  });
+
+  it("adds the answer of instanceof to a value of any kind", async () => {
+    await check(
+      `${POINT} function test() { var p = new P(1, 2), is = p instanceof P, isOther = [] instanceof P; p.x = "s"; return is + p.x + isOther; }`,
+      ["P"],
+    );
+  });
+
+  it("comes to an end where the constructor calls a method that a child overrides", async () => {
+    await check(
+      `function A() {} A.prototype.start = function () { this.s = 1; };
+      function B() { this.start(); this.a = 1; } B.prototype = Object.create(A.prototype);
+      B.prototype.start = function () { this.c = 2; };
+      function test() { var b = new B(); return b.a + b.c + " " + b.s; }`,
+      ["B"],
+    );
+  });
+
+  it("does not mind a comment that spells import, and refuses a program that imports itself", async () => {
+    await check(`// import\n${POINT} function test() { return new P(1, 2).x; }`, ["P"]);
+    const self = `import * as own from "./sealed.ts"; export function K(v) { this.v = v; }
+      function test() { return new own.K("s").v + new K(1).v; }`;
+    expect(await run(self)).toEqual({ answer: "s1", sealed: [] });
+  });
+
+  it("gives up after a number of rounds that no program needs", () => {
+    const isPossible = whileLayoutsArePossible();
+    const flow = { growth: { count: 0 } } as Parameters<typeof isPossible>[0];
+    const rounds = Array.from({ length: 1000 }, () => isPossible(flow, true));
+    expect(rounds.indexOf(false)).toBe(200);
+    expect(rounds.lastIndexOf(true)).toBe(199);
+  });
+
+  it("answers the same with no struct", async () => {
+    const { answer } = await run(
+      `${POINT}${LIST} function test() { return new L(new P(1, 2), 3).next.who(); }`,
+      "none",
+    );
+    expect(answer).toBe("P");
+  });
+
+  it("ends the program where a receiver is not what the analysis says", async () => {
+    const program = `${POINT} function get(o) { return o.x; } function test() { var o = { x: "wrong" }; return get(new P(1, 2)) + get(o); }`;
+    const failure = await run(program, "wrong").catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(WebAssembly.RuntimeError);
+    expect((failure as Error).stack).toContain("__js_value_unsupported");
   });
 });

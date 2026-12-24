@@ -8,6 +8,7 @@ import { analyzeMultiSource } from "../src/checker/index.js";
 import { engineIterator, engineProperty, isEngineFunction } from "../src/ir/analysis/object-flow/engine-properties.js";
 import { knownTypes } from "../src/ir/analysis/object-flow/known-types.js";
 import { type FieldType, sealedLayouts } from "../src/ir/analysis/object-flow/sealed-layouts.js";
+import { ts } from "../src/ts-api.js";
 import { programsIn } from "./helpers/type-view-programs.js";
 
 const ENGINE = runInNewContext("globalThis") as object;
@@ -80,6 +81,10 @@ const LAYOUTS: Record<string, string[]> = {
   "layout-listed": ["Bag: for-in"],
   "layout-loop-store": [],
   "layout-loose-this": ["Task { a int32 }"],
+  "layout-namespace": [
+    "Record<string, any> { x number }",
+    "Record<string, any> { from Record<string, any>, to Record<string, any> }",
+  ],
   "layout-nested-list": ["Listed: use of all its properties"],
   "layout-never-converts": ["Shown { n int32 }"],
   "layout-new-target": [
@@ -118,6 +123,21 @@ describe("#8944 — object flow in the compiler", () => {
   it("gives each constructor fixed fields or the reason why not", () => {
     const programs = programsIn("layouts").map(([name, source]) => [name, layoutsOf(source)]);
     expect(Object.fromEntries(programs)).toEqual(LAYOUTS);
+  });
+
+  it("knows the one function of a call through a namespace in parts", () => {
+    const [, source] = programsIn("layouts").find(([name]) => name === "layout-namespace")!;
+    const { entryFile, checker } = analyzeMultiSource({ "./source.js": source }, "./source.js", undefined, {
+      allowJs: true,
+    });
+    const { target } = sealedLayouts(knownTypes(entryFile, checker));
+    const calls = new Map<string, boolean>();
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) calls.set(node.getText(), target(node) !== undefined);
+      ts.forEachChild(node, visit);
+    };
+    visit(entryFile);
+    expect(Object.fromEntries(calls)).toEqual({ "from.next()": true, "line.from.next()": true });
   });
 
   it("takes a parameter of a TypeScript constructor for a field", () => {

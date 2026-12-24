@@ -2,14 +2,14 @@
 //
 // (#8869) The values that the names of a file hold.
 import type ts from "typescript";
-import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
-import { type indexSource, isBinding } from "./source-index.js";
+import { type indexSource, isBinding, isStoredByTopStatement } from "./source-index.js";
 import { runsApart } from "./start-up.js";
 
 const isVar = ({ parent }: ts.VariableDeclaration): boolean =>
@@ -24,6 +24,8 @@ export class Names {
   readonly #hidden = new Map<ts.Symbol, number>();
   /** The first `var` at the top of the file that stores in the name, which holds undefined before. */
   readonly #vars = new Map<ts.Symbol, ts.VariableDeclaration>();
+  /** Those of them that code reads before. */
+  readonly #readBefore = new Set<ts.Symbol>();
   readonly #atTop = new Map<string, ts.Symbol>();
 
   constructor(
@@ -49,7 +51,7 @@ export class Names {
         : declaration;
       if (!api.isVariableDeclaration(variable)) continue;
       if (index.startsUndefined(variable)) this.#start(symbol, UNDEFINED);
-      else if (isTopLevelStatementDeclaration(variable) && !this.#vars.has(symbol) && isVar(variable))
+      else if (isStoredByTopStatement(variable) && !this.#vars.has(symbol) && isVar(variable))
         this.#vars.set(symbol, variable);
     }
   }
@@ -72,9 +74,10 @@ export class Names {
   read(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
     const declaration = symbol?.valueDeclaration;
     if (!symbol || !declaration) return open("global or imported name", at);
-    const value = this.#cell(symbol);
     const first = this.#vars.get(symbol);
-    if (first && this.flow.clock.isBefore(first, at)) value.add(UNDEFINED);
+    const isBefore = first !== undefined && this.flow.clock.isBefore(first, at);
+    if (isBefore) this.#readBefore.add(symbol);
+    const value = isBefore ? join(this.#cell(symbol), UNDEFINED) : this.#cell(symbol);
     // The checker does not say what a name inside `with` declares.
     if (this.isDynamic) return join(value, open("name that code the file does not spell out can reach", at));
     return isBinding(declaration) ? this.refine(declaration, value) : value;
@@ -83,7 +86,8 @@ export class Names {
   /** What `declaration` declares holds. */
   declared(declaration: ts.NamedDeclaration): Known | undefined {
     const symbol = declaration.name && this.checker.getSymbolAtLocation(declaration.name);
-    return symbol && this.#cells.get(this.#key(symbol));
+    const value = symbol && this.#cells.get(this.#key(symbol));
+    return value && this.#readBefore.has(symbol) ? join(value, UNDEFINED) : value;
   }
 
   isWrittenOnce(symbol: ts.Symbol): boolean {

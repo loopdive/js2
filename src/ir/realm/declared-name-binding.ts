@@ -7,6 +7,7 @@
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { opensVarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
+import { type CallsInSight, passedArguments } from "../functions/calls-in-sight.js";
 import type { NameBinding } from "./realm-member-writes.js";
 
 const FRESH: NameBinding = { kind: "fresh" };
@@ -49,19 +50,20 @@ function isLoopHeadVariable(declaration: ts.VariableDeclaration): boolean {
 
 /**
  * The binding `name` declares, or `undefined` when it declares none. A function or class name is `fresh`, a variable
- * with an initializer outside a loop head stores it, and every other declaration (a parameter, a pattern element, a
- * `catch` variable, an import, an enum, a namespace, …) may hold any value.
+ * with an initializer outside a loop head stores it, (#8968) a parameter holds what `calls` pass where they are all in
+ * sight, and every other declaration (a pattern element, a `catch` variable, an import, an enum, a namespace, …) may
+ * hold any value.
  */
-export function declaredBinding(name: ts.Identifier): NameBinding | undefined {
+export function declaredBinding(name: ts.Identifier, calls: CallsInSight): NameBinding | undefined {
   const declaration = name.parent;
   if (!("name" in declaration) || declaration.name !== name || BINDS_NO_VALUE.has(declaration.kind)) return undefined;
-  if (
-    ts.isFunctionDeclaration(declaration) ||
-    ts.isFunctionExpression(declaration) ||
-    ts.isClassDeclaration(declaration) ||
-    ts.isClassExpression(declaration)
-  )
-    return FRESH;
+  if (ts.isFunctionDeclaration(declaration) || ts.isFunctionExpression(declaration))
+    return { kind: "fresh", fn: declaration };
+  if (ts.isClassDeclaration(declaration) || ts.isClassExpression(declaration)) return FRESH;
+  if (ts.isParameter(declaration)) {
+    const values = passedArguments(declaration, calls);
+    return values ? { kind: "values", values } : ANY;
+  }
   if (ts.isVariableDeclaration(declaration) && declaration.initializer && !isLoopHeadVariable(declaration))
     return { kind: "initializer", value: declaration.initializer };
   return ANY;

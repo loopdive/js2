@@ -6,10 +6,18 @@
  * wraps the bytecode in an ordinary `$NativeRegExp`.
  *
  * Outcomes: a runnable regexp; `throwSyntax` for a definitely invalid pattern;
- * `null` for a pattern outside what the run-time compiler models (`v` mode and
- * every `ERR_UNSUPPORTED` bail), which the caller turns into its own refusal.
+ * `null` for a pattern outside what the run-time compiler models (every
+ * `ERR_UNSUPPORTED` bail), which the caller turns into its own refusal.
  */
-import { ReOp, RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_U, RE_FLAG_V } from "../../../contracts/regexp-bytecode.js";
+import {
+  ReOp,
+  RE_FLAG_D,
+  RE_FLAG_I,
+  RE_FLAG_M,
+  RE_FLAG_S,
+  RE_FLAG_U,
+  RE_FLAG_V,
+} from "../../../contracts/regexp-bytecode.js";
 import type { FuncHandle, TypeHandle } from "../../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../../wasm/model/neutral-instructions.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
@@ -72,6 +80,12 @@ import {
   F_SRC,
   F_UMODE,
   STATE_FIELD_COUNT,
+  F_NPOOL,
+  NAME_LENGTH,
+  NAME_PLACE,
+  NAME_START,
+  NAME_TARGET,
+  NAME_WIDTH,
   type RxEnv,
   type RxFnName,
 } from "./env.js";
@@ -130,10 +144,11 @@ export function buildRegExpPatternCompilerDriverBody(
   init[F_SOFF] = flat(1);
   init[F_SLEN] = flat(0);
   init[F_FLAGS] = get(FBITS);
-  init[F_UMODE] = flag(RE_FLAG_U);
+  init[F_UMODE] = flag(RE_FLAG_U | RE_FLAG_V);
   init[F_NODES] = newArr(96);
   init[F_RP] = newArr(32);
   init[F_NAMES] = newArr(2);
+  init[F_NPOOL] = newArr(2);
   init[F_PROG] = newArr(96);
   init[F_CTAB] = newArr(16);
   init[F_CI] = flag(RE_FLAG_I);
@@ -171,8 +186,6 @@ export function buildRegExpPatternCompilerDriverBody(
     ...helper("drain"),
   ];
   const body: X = [
-    // `v` mode (set notation, strings) is out of scope.
-    ...if_(flag(RE_FLAG_V), ret(nullResult)),
     ...set(FLAT, call(operands.flattenFuncIdx, get(PATTERN))),
     ...init.flat(),
     { op: "record.new", type: E.st },
@@ -205,15 +218,18 @@ export function buildRegExpPatternCompilerDriverBody(
     { op: "value.null" },
     ...c(0),
     ...c(0),
-    ...(operands.preparedFields ? [...replacementNameTable(E, L, field), ...get(PATTERN)] : []),
+    ...(operands.preparedFields ? [...replacementNameTable(E, L, field, get(STATE)), ...get(PATTERN)] : []),
     { op: "record.new", type: operands.regexpTypeIdx },
     ...operands.afterCreate,
   ];
   return { locals: L.defs, body: resolveLabels(body) };
 }
 
-/** Encode the parser's source spans in GetSubstitution's [count, (group, length, chars...)*] layout. */
-function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) => X): X {
+/**
+ * Encode the parser's names in the layout of `literal-table.ts`: `[count, (group, length, chars…)*]`, and (#8847) under
+ * `d` the place of each group's name.
+ */
+function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) => X, state: X): X {
   const table = locals.add("replacementNames", { kind: "ref", typeIdx: E.arr });
   const count = locals.add("replacementNameCount");
   const group = locals.add("replacementGroup");
@@ -221,14 +237,15 @@ function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) =
   const length = locals.add("replacementNameLength");
   const offset = locals.add("replacementNameOffset");
   const char = locals.add("replacementNameIndex");
-  const span = (index: X) => ag(E, field(F_NAMES), index);
+  const nameAt = (word: number) => add(mul(get(group), c(NAME_WIDTH)), c(word));
+  const nameOf = (word: number) => ag(E, field(F_NAMES), nameAt(word));
   const write = (value: X) => [...as(E, get(table), get(pos), value), ...inc(pos)];
   const capacity: X = [
     ...field(F_HASNAMES),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
-      then: add(c(1), add(mul(field(F_TCAP), c(2)), field(F_SLEN))),
+      then: add(c(1), add(mul(field(F_TCAP), c(3)), field(F_SLEN))),
       else: c(1),
     },
   ];
@@ -238,21 +255,36 @@ function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) =
       ...set(pos, c(1)),
       ...set(group, c(1)),
       ...whileLoop("replacementGroups", le(get(group), field(F_TCAP)), [
-        ...set(length, span(add(mul(get(group), c(2)), c(1)))),
-        ...if_(get(length), [
+        ...if_(nameOf(NAME_TARGET), [
           ...inc(count),
-          ...write(get(group)),
+          ...as(E, field(F_NAMES), nameAt(NAME_PLACE), get(pos)),
+          ...write(nameOf(NAME_TARGET)),
+          ...set(length, nameOf(NAME_LENGTH)),
           ...write(get(length)),
-          ...set(offset, add(field(F_SOFF), span(mul(get(group), c(2))))),
+          ...set(offset, nameOf(NAME_START)),
           ...set(char, c(0)),
           ...whileLoop("replacementNameChars", lt(get(char), get(length)), [
-            ...write([...field(F_SRC), ...add(get(offset), get(char)), { op: "sequence.get_unsigned", type: E.sdata }]),
+            ...write(ag(E, field(F_NPOOL), add(get(offset), get(char)))),
             ...inc(char),
           ]),
         ]),
         ...inc(group),
       ]),
       ...as(E, get(table), c(0), get(count)),
+      ...if_(and(field(F_FLAGS), c(RE_FLAG_D)), [
+        ...set(count, c(1)),
+        ...whileLoop("namePlaces", le(get(count), field(F_TCAP)), [
+          ...set(group, get(count)),
+          ...set(length, nameOf(NAME_LENGTH)),
+          // The place stands in the row of the first group of the name.
+          ...if_(
+            get(length),
+            set(group, call(E.fn.nameIndex, state, nameOf(NAME_START), get(length), get(count), c(0))),
+          ),
+          ...write(nameOf(NAME_PLACE)),
+          ...inc(count),
+        ]),
+      ]),
     ]),
     ...get(table),
   ];
