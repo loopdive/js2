@@ -60,17 +60,15 @@ describe("#7354 L0c — Annex B block functions", () => {
     );
   });
 
-  it.each([
-    [
-      "a strict block function read outside its block",
+  it("ends at the run-time abort for a strict block function read outside its block, never a wrong value", async () => {
+    await abortsAtRunTime(
       "function t(){ 'use strict'; var r = typeof f; { function f(){ return 1; } r += typeof f; } return r + typeof f; }\nvar r = t();",
-    ],
-    [
-      "a block function reading a block let of a hoisted name",
-      "function t(){ var x = 'o'; { function g(){ return x; } let x = 'i'; return g(); } }\nvar r = t();",
-    ],
-  ])("ends at the run-time abort for %s, never a wrong value", async (_label, source) => {
-    await abortsAtRunTime(source, runnerOptions());
+      runnerOptions(),
+    );
+  });
+
+  it("reads a block let that has the name of a hoisted var", async () => {
+    await agrees("function t(){ var x = 'o'; { function g(){ return x; } let x = 'i'; return g(); } }\nvar out = t();");
   });
 });
 
@@ -90,11 +88,8 @@ describe("#7354 L0c — vars reached outside their statement", () => {
     await agrees("function t(){ var x = 1; { x = 2; } { ; } { var y = x + 1; } return x + ',' + y; }\nvar out = t();");
   });
 
-  it("ends at the run-time abort where a block let shadows a hoisted var", async () => {
-    await abortsAtRunTime(
-      "function t(){ for (var i = 0; i < 2; i++) {} { let i = 'b'; } return i; }\nvar r = t();",
-      runnerOptions(),
-    );
+  it("keeps a hoisted var that a block let shadows", async () => {
+    await agrees("function t(){ for (var i = 0; i < 2; i++) {} { let i = 'b'; } return i; }\nvar out = t() + '';");
   });
 });
 
