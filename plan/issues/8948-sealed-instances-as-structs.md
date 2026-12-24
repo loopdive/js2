@@ -97,8 +97,10 @@ CPU time of one run in µs, minimum / median, main and this branch alternating i
 | splay | 4 of 4 | 1777 / 7513 | 1675 / 2160 | 1583 / 2702 | 1342 / 2536 |
 | raytrace | 2 (`Benchmark`, `BenchmarkSuite`) | 52156 / 58920 | 53072 / 83663 | 47998 / 51456 | 48120 / 80009 |
 
-- Only richards (minimum -41 %, O4 -38 %) and deltablue (-18 %, O4 -21 %) are clear gains. The medians of crypto, splay
-  and raytrace scatter too much for a statement; their minima are level but for splay.
+- Only richards and deltablue are clear gains. A second run after merging main (781884879e, the same modules, 4 to 6
+  rounds at a higher load) gave minima of 1371 to 798 and 3289 to 2787, after O4 1224 to 723 and 2663 to 2045.
+- crypto, splay and raytrace show no gain beyond the noise: splay's minimum was 6 % lower in the first run and 3 %
+  higher in the second.
 - Each program passes its own check of the result.
 - The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes. One of them spells `new` and none gets a
   struct, so this shows only that programs without a sealed constructor do not change.
