@@ -11,9 +11,9 @@
  * being filled from its end (`filling-array-bodies.ts`).
  */
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
-import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
+import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
+import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import {
   blockLoop,
   counterLoopInstrs,
@@ -24,6 +24,7 @@ import {
   localSet as set,
   localTee as tee,
 } from "./emit-idioms.js";
+import { knownDataEntry, type KnownEntry, knownPropertyTable } from "./known-property-table.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { emptyOptionalFields } from "./ordinary-object-storage-bodies.js";
@@ -508,9 +509,17 @@ const LARGEST_FIRST_SEQUENCE = 16;
 /** The table of a new array holds `length` alone and one free place. */
 const FIRST_TABLE = 2;
 
+/** A property a new array has besides `length`: writable, enumerable and configurable, its key and value externrefs. */
+export interface FirstProperty {
+  readonly name: string;
+  readonly key: readonly NeutralInstr[];
+  readonly value: readonly NeutralInstr[];
+}
+
 /**
  * A new array of the realm on the [[Prototype]] whose externref `prototype` pushes, with the f64 `length`, an array
- * length, in a local. Its `length` is writable, not enumerable and not configurable.
+ * length, in a local. Its `length` is writable, not enumerable and not configurable. `properties`, up to six, come after
+ * it.
  */
 export function newArray(
   d: DenseArrayTypes & { readonly objectTypeIdx: TypeHandle; readonly mapTypeIdx: TypeHandle },
@@ -521,36 +530,26 @@ export function newArray(
     readonly length: number;
     readonly entry: number;
   },
+  properties: readonly FirstProperty[] = [],
 ): NeutralInstr[] {
   const { length, entry } = operands;
+  const plain = flags.writable | flags.enumerable | flags.configurable;
+  const count = 1 + properties.length;
   return [
-    ...operands.lengthKey,
-    { op: "value.to_object" },
-    { op: "object.as", type: COMPARABLE_OBJECT },
-    get(length),
-    call(operands.boxNumber),
-    { op: "value.to_object" },
-    i32Const(flags.writable),
-    i32Const(0),
-    { op: "object.null", type: flags.noneHeap },
-    { op: "object.null", type: flags.noneHeap },
-    { op: "record.new", type: d.entryTypeIdx },
+    ...knownDataEntry(d, operands.lengthKey, [get(length), call(operands.boxNumber)], flags.writable, 0),
     set(entry),
     ...operands.prototype,
     ...asOrdinaryObject(d.objectTypeIdx),
-    // No `sequence.set`: the passes on property layouts let only the functions they know write a table.
-    ...Array.from(
-      { length: FIRST_TABLE },
-      (_, place): NeutralInstr =>
-        place === (nativeStringLiteralHash("length") & (FIRST_TABLE - 1))
-          ? get(entry)
-          : { op: "object.null", type: d.entryTypeIdx },
-    ),
-    { op: "sequence.new_fixed", type: d.mapTypeIdx, length: FIRST_TABLE },
-    i32Const(1), // count
+    ...knownPropertyTable(d, properties.length === 0 ? FIRST_TABLE : NATIVE_OBJECT_INITIAL_CAPACITY, [
+      ["length", [get(entry)]],
+      ...properties.map(
+        ({ name, key, value }, index): KnownEntry => [name, knownDataEntry(d, key, value, plain, 1 + index)],
+      ),
+    ]),
+    i32Const(count),
     i32Const(0), // tombstones
     i32Const(flags.arrayExotic),
-    i32Const(1), // nextSeq
+    i32Const(count), // nextSeq
     ...emptyOptionalFields(d.firstSlot),
     get(length),
     f64Const(LARGEST_DENSE_LENGTH),
