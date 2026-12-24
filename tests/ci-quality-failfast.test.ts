@@ -46,6 +46,8 @@ describe("quality-failure Test262 cancellation", () => {
 
 it("cancels only dead or replaced queue commits, including after a snapshot race", () => {
   const sweeper = readFileSync(resolve(ROOT, ".github/workflows/merge-group-sweeper.yml"), "utf8");
+  // (#9069) A sweep that waits for a runner keeps its place.
+  expect(sweeper).toMatch(/^ {2}cancel-in-progress: false$/m);
   const script = sweeper.split("        run: |\n")[1]!.replace(/^ {10}/gm, "");
   const sha = "a".repeat(40);
   const next = "b".repeat(40);
