@@ -38,7 +38,7 @@ import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
 import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
 import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/prepared-program/program-physical-plan.js";
-import { abiEntryIndex } from "../ir/program/abi-entry-index.js";
+import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
 import { hasStartupWork, moduleEnforcesStartup, runsAtStartup } from "../ir/program/startup.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";

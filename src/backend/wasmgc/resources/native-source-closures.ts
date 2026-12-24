@@ -2,10 +2,8 @@
 
 import type { IrClosureSignature, IrType } from "../../../ir/core/types.js";
 import type { IrClosureLowering } from "../../../runtime/wasmgc/values/closure-layouts.js";
-import {
-  signatureKey,
-  type NativeSourceClosureRequirements,
-} from "../../../ir/program/native-source-closure-requirements.js";
+import { signatureKey } from "../../../ir/program/abi-signatures.js";
+import type { NativeSourceClosureRequirements } from "../../../ir/program/native-source-closure-requirements.js";
 import type { NativeVectorResourcePlan } from "../../../ir/program/native-vector-resources.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";

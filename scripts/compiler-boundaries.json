@@ -3554,6 +3554,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/abi-entry-index.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/array-from-async-helper.ts",
       "state": "clean",
       "layer": "foundation"
@@ -3735,11 +3740,6 @@
       "path": "src/ir/runtime/contracts/prepared.ts",
       "state": "clean",
       "layer": "ir-runtime"
-    },
-    {
-      "path": "src/ir/program/abi-entry-index.ts",
-      "state": "clean",
-      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/abi-lookup.ts",

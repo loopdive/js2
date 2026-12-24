@@ -41,7 +41,8 @@ names steps that search a whole list once per string operation, string literal o
 
 Each search becomes a lookup in an index built once; the row found stays the same.
 
-- `native-string-output-abi.ts`, `native-primitive-boundary-abi.ts`: the existing `abiEntryIndex` (#8962).
+- `native-string-output-abi.ts`, `native-primitive-boundary-abi.ts`: the existing `abiEntryIndex` (#8962), which
+  moves to `src/shared/contracts/` so that the backend's use of it adds no import cycle.
 - `declarationForRole`: one function in `native-primitive-boundary-abi.ts` over an index of the recipe's frozen list; the
   copy in `program-physical-plan.ts` goes.
 - `program-physical-plan.ts`: `nativeStringSetup` keeps the first binding of each entry instead of its key; the keys of the

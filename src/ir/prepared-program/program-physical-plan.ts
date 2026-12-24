@@ -42,7 +42,7 @@ import type { IrTypeRef } from "../core/types.js";
 import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../program/abi.js";
 import { preparedIrCallableSignature, preparedIrTypeKey, preparedIrDataKey } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor } from "../program-runtime-abi.js";
-import { abiEntryIndex } from "../program/abi-entry-index.js";
+import { abiEntryIndex } from "../../shared/contracts/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../program/data.js";
 import { moduleEnforcesStartup, runsAtStartup } from "../program/startup.js";
 import {

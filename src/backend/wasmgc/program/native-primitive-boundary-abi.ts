@@ -12,7 +12,7 @@ import type {
   IntrinsicId,
 } from "../../../ir/core/intrinsic-vocabulary.js";
 import { preparedIrCallableSignature } from "../../../ir/program/abi-signatures.js";
-import { abiEntryIndex } from "../../../ir/program/abi-entry-index.js";
+import { abiEntryIndex } from "../../../shared/contracts/abi-entry-index.js";
 import type { ProgramAbiMap, ProgramAbiPlanEntry } from "../../../ir/program/abi.js";
 import {
   preparedIrRuntimeAbiAnchor,

@@ -18,7 +18,7 @@ import {
   type NativeStringOutputRequirements,
 } from "../../../ir/program/native-string-output-requirements.js";
 import { declarationForRole } from "./native-primitive-boundary-abi.js";
-import { abiEntryIndex } from "../../../ir/program/abi-entry-index.js";
+import { abiEntryIndex } from "../../../shared/contracts/abi-entry-index.js";
 import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../../../ir/program/abi.js";
 import type { PreparedIrProgram } from "../../../ir/program/prepared-contracts.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
