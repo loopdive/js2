@@ -61,6 +61,7 @@ All 12 cases equal node, and so do `lastIndex`, named groups, non-ASCII text and
 | 2 million `/(a+)+b/.test` within the budget, best of 36, ms | 983 | 978 |
 
 - Seven RegExp programs on the ordinary pipeline, with and without `-O`: same hashes.
+- `scripts/prepared-byte-identity.mts`, all 805 programs: no difference.
 - 64 files of `test/built-ins/RegExp` on the IR path: 62 pass before and after, the same ones.
 - The bound against the reference VM: 48,751 random patterns, of which it clears 24,052, on repeated text of 300 to 900
   units: none took more than 50 steps for a unit and 10,000 on top.
