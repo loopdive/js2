@@ -50,6 +50,9 @@ built. What is left are rules that keep the two apart, and a scope walk with two
 | a method's computed name is code of the function around it | `isArgumentsObjectScope` |
 | `with` no longer keeps the entry from building the object | `mappedArgumentNames` |
 | `arguments` outside every function is unbound, or the global a sloppy write creates | `bindingFacts`, `scriptVarProperties` (`src/ir/realm/`) |
+| one test, `hasArgumentsFrame`, says that a function has an arguments object: every one but an arrow | `analysis/ast-scope.ts` |
+| the walk over the uses says whether it passed an arrow, so a method's computed name is not taken for one | `argumentsUsePlan` |
+| `arguments.length` in a `with` body is an ordinary property read | `argumentsLengthRead`, `functions/arguments-object.ts` |
 
 **Old code looked at.** `src/codegen/generator-param-writeback.ts`, as in #8900: nothing to copy, since the frame carries
 the object itself.
@@ -78,9 +81,17 @@ All 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes.
 - `S13.2.2_A18_T1`: the function compiles now, and the run aborts where the script reads the global object for a key the
   realm does not model.
 
-**Limits, all refused by name or as the run-time abort.** `arguments` beside a direct `eval`; a binding that is written and
-that an arrow names; a labelled function named `arguments` in a function; a write of `arguments` in a computed name outside
-every function; `this.arguments = v` of a script.
+**Limits.** Each is a refusal by name or the run-time abort, none a wrong answer:
+
+- `arguments` beside a direct `eval`;
+- a binding that is written and that an arrow names;
+- a labelled function named `arguments` in a function;
+- `arguments` in a computed name of an object literal or a class outside every function, once the script has made it a
+  global: `arguments = 1; var o = { [arguments]() {} };`;
+- a read of the global that `this.arguments = v` made, in a `with` body;
+- `globalThis.arguments = v` and then `arguments`: refused for every name, not only this one.
+
+`const arguments = 1; (function () { arguments = 2; })();` throws here and on main; node does not.
 
 Node lets a block's function named `arguments` replace the object; test262 (B.3.2.1 step 2.a.ii) does not, and the
 Prepared path follows test262. Two rows of #7562 pinned node's answer.
@@ -90,4 +101,4 @@ Prepared path follows test262. Two rows of #7562 pinned node's answer.
 - `tests/issue-9100-arguments-of-class-frames.test.ts`.
 - `TICKS` (`tests/helpers/prepared-print-agreement.ts`) printed `undefined:undefined` for a promise of an array, so rows of
   #8900 compared nothing there. It prints the elements now, and those rows still agree with node.
-- Rows of #7562 and #7961 pinned refusals that are gone.
+- Rows of #7562 and #7961 pinned refusals and an abort that are gone.

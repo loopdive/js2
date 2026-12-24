@@ -124,6 +124,18 @@ print(arguments); print(this.arguments); print(delete arguments); print(typeof a
 );
 
 agrees(
+  "a write through the script's this creates it as a global",
+  `this.arguments = 5; print(typeof arguments); print(arguments); function f() { return arguments.length; } print(f(1));
+print((() => arguments)()); function g() { return { [arguments[0]]() { return arguments.length; } }; } print(g("a").a(1, 2));`,
+);
+
+agrees(
+  "a block's function of the name is the script's property",
+  `{ function arguments() { return 4; } } print(this.arguments === arguments); print(this.arguments());
+function f() { return typeof arguments; } print(f());`,
+);
+
+agrees(
   "a script's own declaration of the name",
   `var arguments = 4; function f() { return arguments.length; } print(arguments + f(1)); arguments++; print((() => arguments)());`,
 );
@@ -137,7 +149,11 @@ function g(x) { with ({ arguments: [4] }) { arguments[0] = 9; x = arguments[0]; 
 function h(x) { with ({ x: 2 }) { return (() => x + arguments[0])(); } } print(h(1));
 function k(x) { var a = arguments; with ({ x: 2 }) { x = 3; delete a[0]; } a[0] = 6; return [x, a[0]].join(); } print(k(1));
 function* m(x) { with (arguments) { yield length; x = 5; } yield arguments[0]; } print([...m(1, 2)].join());
-function n(x) { with (arguments) { arguments = 5; length = 9; } return arguments; } print(n(1));`,
+function n(x) { with (arguments) { arguments = 5; length = 9; } return arguments; } print(n(1));
+function p() { with ({}) { return (() => arguments.length + arguments["length"])(); } } print(p(1, 2));
+function q(o) { with (o) { return arguments.length; } } print(q({ arguments: 'abc' })); print(q({}, 2));
+function s() { with ({}) { arguments.length = 5; arguments.length++; } return arguments.length; } print(s(1));
+function* t() { with ({}) { yield arguments.length; } } print(t(1, 2).next().value);`,
 );
 
 agrees(
@@ -146,7 +162,12 @@ agrees(
 print(f("a", "b"));
 function g() { return { *[arguments.length]() { yield* arguments; } }; } print([...g(1, 2)[2](6, 7)].join());
 class D { m() { class C { [arguments[0]]() { return arguments.length; } static [arguments.length] = 4; } return new C().k(1, 2) + ":" + C[1]; } }
-print(new D().m("k"));`,
+print(new D().m("k"));
+function r() { arguments = ["n"]; return { [arguments[0]]() { return 2; } }; } print(r().n());
+function s() { var arguments = "k"; class C { static [arguments]() { return 3; } } return C.k(); } print(s());
+function t() { var arguments = ["k"]; return { get [arguments[0]]() { return 1; } }.k; } print(t());
+function u() { return (() => ({ [arguments[0]]() { return 5; } }))().z(); } print(u("z"));
+function v() { return { [(() => arguments[0])()]() { return 4; } }.z(); } print(v("z"));`,
 );
 
 it(

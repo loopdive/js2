@@ -180,10 +180,6 @@ describe("#7562 — arguments.length", () => {
       "a for-head `var arguments`",
       "function f(a) { for (var arguments in { x: 1 }) {} return arguments; } var g = f; g(1);",
     ],
-    [
-      "a read inside `with`",
-      "function f(o) { with (o) { return arguments.length; } } var g = f; g({ arguments: 'abc' });",
-    ],
   ])("%s ends at the run-time abort", (_label, source) => abortsAtRunTime(source, runnerOptions()), SLOW);
 
   /** `f`'s use of its own arguments object; the question is lexical, as the path asks it of the source. */
