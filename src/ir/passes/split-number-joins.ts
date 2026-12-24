@@ -45,9 +45,7 @@ function numberJoins(fn: IrFunction): Map<IrValueId, Join> {
   forEachBodyInstruction(fn, (instr) => {
     if (instr.kind === "intrinsic" && instr.id === "js.number.box" && !instr.provider)
       numbers.set(instr.result!, instr.args[0]!);
-    // A labeled exit must stay the last instruction of its arm.
-    if (instr.kind === "if" && ![instr.then, instr.else].some((arm) => arm.at(-1)?.kind === "br.label"))
-      ifs.push(instr);
+    if (instr.kind === "if" && !endsInLabeledExit(instr)) ifs.push(instr);
   });
   if (numbers.size === 0) return joins;
   const types = irValueTypes(fn);
