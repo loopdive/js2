@@ -63,7 +63,8 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
     const local = localTaking(value);
     if (local) return onlyHoldsNumbers(local) && !hasOtherUser(local);
     if (ts.isPrefixUnaryExpression(user)) return !isUpdate(user);
-    if (ts.isConditionalExpression(user) && user.condition !== value) return isConsumedAsNumber(user);
+    // An arm that is the dynamic value makes the conditional one, and NaN then is no missing element.
+    if (ts.isConditionalExpression(user) && user.condition !== value) return isNumber(user) && isConsumedAsNumber(user);
     const answered = answeredTo(value);
     if (answered !== undefined) return answered !== "number";
     if (isCondition(value)) return true;
@@ -77,7 +78,7 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
       return (
         user.argumentExpression === value &&
         (isStoreTarget(user) ? isBuffer : holdsNumbers)(user.expression) &&
-        !(mayNameProperty(user) && isAmbiguous(value))
+        !isAmbiguousFor(user, value)
       );
     if (!ts.isBinaryExpression(user)) return false;
     const operator = user.operatorToken.kind;
@@ -89,7 +90,7 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
         isDiscarded(user) &&
         ts.isElementAccessExpression(other) &&
         holdsNumbers(other.expression) &&
-        !(mayNameProperty(other) && isAmbiguous(value))
+        !isAmbiguousFor(other, value)
       );
     if (isNumberCompoundAssignOperator(operator)) return user.right === value && isNumber(other);
     // Two missing elements are equal; two NaN are not.
@@ -100,8 +101,12 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
     return (operator === ts.SyntaxKind.PlusToken || isNumericReaderOperator(operator)) && isNumber(other);
   };
 
-  /** (#9148) The number may be NaN and may be missing, so it does not say which. A property is one of a missing key only. */
-  const isAmbiguous = (value: ts.Expression): boolean => mayBeMissing(value) && mayBeNaN(value);
+  /**
+   * (#9148) `value`, the key or what is stored, may be NaN and may be missing, which the property "undefined" keeps
+   * apart.
+   */
+  const isAmbiguousFor = (access: ts.ElementAccessExpression, value: ts.Expression): boolean =>
+    mayNameProperty(access) && mayBeMissing(value) && mayBeNaN(value);
 
   /** The local `value` goes to and nowhere else. */
   const localTaking = (value: ts.Expression): InitializedLocal | undefined => {

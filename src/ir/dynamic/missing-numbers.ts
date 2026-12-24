@@ -8,7 +8,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions, storedValue } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { someYieldedValue } from "../analysis/carrier-expression.js";
+import { someYieldedValue, yieldsEitherOperand } from "../analysis/carrier-expression.js";
 import { numericLiteralValue } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import {
@@ -74,6 +74,7 @@ export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
     someYieldedValue(skipOuterExpressions(value), (yielded) => {
       const node = skipOuterExpressions(yielded);
       if (ts.isElementAccessExpression(node)) return !findsElement(node);
+      if (yieldsEitherOperand(node)) return mayBeMissing(node.left) || mayBeMissing(node.right);
       if (localOf(node)) return readsMissing(node as ts.Identifier);
       if (vectorMethodCall(node)?.method.result === "element") return true;
       // Any other variable with a number in it, or call that answers one, gives no value that may be missing.

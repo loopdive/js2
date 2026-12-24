@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8993) The property "undefined" of a number buffer (`source-number-buffers.ts`): a store under a key that is a missing
- * element creates it, and a read under such a key finds it. Another buffer, of one element, holds it.
+ * element creates it, and a read under such a key finds it. Another buffer holds it.
  */
 import { isStoreTarget, storedValue } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";

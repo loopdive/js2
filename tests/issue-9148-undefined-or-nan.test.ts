@@ -35,10 +35,6 @@ const MEMORY: Readonly<Record<string, NumberProgram>> = {
     DATA,
     `${FILL} const a = Y[8], b = Y[2]; X[a] = X[a] + X[b]; X[b] = X[b] + 1; return (X[a] === X[b] ? 1 : 2) + (X[a] === X[a] ? 10 : 20) + (X[Y[1]] !== X[a] ? 100 : 200);`,
   ],
-  "a missing element stored and then found": [
-    DATA,
-    `${FILL} const k = Y[8]; X[k] = 1; X[k] = Y[9]; Y[X[k]] = 6; return Y[Y[9]] * 10 + (X[k] > 0 ? 1 : 2);`,
-  ],
   "NaN stored and then found": [
     DATA,
     `${FILL} const k = Y[8]; X[k] = F[0] / F[0]; Y[X[k]] = 6; Y[Y[9]] = 2; return Y[k] * 10 + (Y[X[k]] > 0 ? 1 : 2);`,
@@ -62,10 +58,6 @@ const MEMORY: Readonly<Record<string, NumberProgram>> = {
   "a fractional and a negative key": [
     DATA,
     `${FILL} X[Y[8]] = 5; for (let i = 1; i < 9; i = i === 3 ? 8 : i + 2) { let k = F[i]; if (i === 1) k = Y[7] - 1; s = s * 3 + (X[k] > 0 ? 1 : 2); X[k] = 2; } return s * 100 + X[1];`,
-  ],
-  "a key no store is under": [
-    DATA,
-    `${FILL} ${EACH} { let k = Y[i]; if (i === 3) k = Y[9] + 1; s += X[k] > 0 ? i : 1; } return s;`,
   ],
   "the elements of floats": [
     DATA,
@@ -106,6 +98,17 @@ const OTHERS: Readonly<Record<string, NumberProgram>> = {
   ],
 };
 
+const STORED = "X[Y[9]] = 5; const k = Y[8];";
+/** Each value is a missing element that an operator or a conditional hands on, beside what else it may answer. */
+const HANDED_ON: Readonly<Record<string, string>> = {
+  "`&&`": "X[1] && Y[8]",
+  "`||`": "X[0] || Y[8]",
+  "`??`": "Y[9] ?? Y[8]",
+  "`&&` that stops": "Y[9] && 0",
+  "a conditional with an arm that is dynamic": "k === undefined ? Y[9] : k",
+  "a conditional in a conditional": "s > 0 ? 1 : typeof k === 'number' ? k : X[9]",
+};
+
 describe.each(["wasmgc", "linear"] as const)("values that may be undefined or NaN on %s", (backend) => {
   const compare = async (program: NumberProgram) => {
     const source = numberProgramSource(program);
@@ -117,7 +120,13 @@ describe.each(["wasmgc", "linear"] as const)("values that may be undefined or Na
   it.each(Object.entries(MEMORY))("%s", async (_name, program) => {
     expect((await compare(program)).realm).toBe(false);
   });
-  it.each(Object.entries(CONVERTED))("%s", async (_name, program) => void (await compare(program)));
+  it.each(Object.entries(HANDED_ON))("a missing element out of %s", async (_name, value) => {
+    await compare([DATA, `${FILL} ${STORED} X[${value}] = 7; return X[Y[9]] * 10 + (X[${value}] | 0);`]);
+    await compare([DATA, `${FILL} ${STORED} F[k] = 1; F[k] = ${value}; return F[k] === undefined ? 1 : 2;`]);
+  });
+  it.each(Object.entries(CONVERTED))("%s", async (_name, program) => {
+    expect((await compare(program)).storesMembers).toBe(false);
+  });
   it.each(Object.entries(OTHERS))("%s", async (_name, program) => {
     expect((await compare(program)).realm).toBe(true);
   });

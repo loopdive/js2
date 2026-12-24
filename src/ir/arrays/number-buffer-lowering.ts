@@ -37,6 +37,14 @@ export interface ElementKey {
   readonly proven: boolean;
 }
 
+interface MissingElement {
+  /** The number of the property, or `missing` where the key names none. */
+  readonly read: (missing: number) => IrValueId;
+  /** The property as the dynamic value. */
+  readonly readValue: () => IrValueId;
+  readonly store?: (value: IrValueId) => void;
+}
+
 export interface NumberBufferLoweringHost {
   readonly builder: IrFunctionBuilder;
   readonly resolver?: NumberBufferResolver;
@@ -230,14 +238,6 @@ function missingOf(
   };
 }
 
-interface MissingElement {
-  /** The number of the property, or `missing` where the key names none. */
-  readonly read: (missing: number) => IrValueId;
-  /** The property as the dynamic value. */
-  readonly readValue: () => IrValueId;
-  readonly store?: (value: IrValueId) => void;
-}
-
 const emitWhen = (builder: IrFunctionBuilder, cond: IrValueId, then: () => void, otherwise?: () => void): void =>
   builder.emitIfStmt({
     cond,
@@ -283,19 +283,19 @@ function elementOf(access: ts.ElementAccessExpression, found: NumberBufferAccess
     if (buffer.element === "uint32") return builder.emitBinary("js.shr_u", value, i32(builder, 0), F64);
     return builder.emitUnary("f64.convert_i32_s", value, F64);
   };
-  const missing = missingOf(found, named, builder);
+  const { read: readMissing, readValue, store: storeMissing } = missingOf(found, named, builder);
   return {
     whenInRange,
     loadStored,
     load,
-    readMissing: missing.read,
-    readValue: (): IrValueId => whenInRange(() => boxed(builder, load()), missing.readValue, irDynamic()),
-    read: (answer: number): IrValueId => whenInRange(load, () => missing.read(answer), F64),
+    readMissing,
+    readValue: (): IrValueId => whenInRange(() => boxed(builder, load()), readValue, irDynamic()),
+    read: (answer: number): IrValueId => whenInRange(load, () => readMissing(answer), F64),
     store: (value: IrValueId): void => {
       const number = asStored(value, buffer, builder);
       const store = (): void => builder.emitBufferSet(buffer, index, number);
       if (inRange === undefined) store();
-      else emitWhen(builder, inRange, store, missing.store && (() => missing.store!(value)));
+      else emitWhen(builder, inRange, store, storeMissing && (() => storeMissing(value)));
     },
   };
 }
