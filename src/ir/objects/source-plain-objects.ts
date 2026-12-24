@@ -43,6 +43,7 @@ import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
+import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
 import { holdsIteratorFamily, namesUnheldSymbol, type ProgramObjects } from "../program/dynamic-value-kinds.js";
 import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
@@ -92,6 +93,7 @@ import {
   sourceLetsIntrinsicEscape,
 } from "../../shared/intrinsic-prototype-writes.js";
 import {
+  GLOBAL_FUNCTION_IDS,
   accessesBigIntElement,
   OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
@@ -266,7 +268,7 @@ const iteratesArgument = (ctor: RealmConstructor | undefined): boolean =>
   ctor?.family === "collection" || isTypedArrayFamily(ctor?.family) || ctor?.name === "AggregateError";
 
 /** (#8572) Whether `node` reads a global function the realm holds, other than to call it (planned without its value). */
-function readsGlobalFunction(node: ts.Node, isPristine: (identifier: ts.Identifier) => boolean): boolean {
+function readsHeldGlobalFunction(node: ts.Node, isPristine: (identifier: ts.Identifier) => boolean): boolean {
   if (!ts.isIdentifier(node) || heldGlobalFunction(node.text) === undefined || isNonReferenceName(node)) return false;
   const call = node.parent;
   const planned =
@@ -553,16 +555,31 @@ const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: Rea
   ["proxy", "array", "symbol"], // [[Call]] and [[Construct]] trap argument lists; a protocol's key, as @@species
 ];
 
+/** A live global function value (`parseInt` not called) needs the function carrier even when no constructor is named. */
+function readsGlobalFunctionValue(node: ts.Node, globals: RealmGlobals): boolean {
+  return (
+    ts.isIdentifier(node) &&
+    isGlobalFunctionValueSite(node) &&
+    !isNonReferenceName(node) &&
+    globals.isPristineGlobal(node)
+  );
+}
+
 /**
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
  * (#8383) a rest parameter; (#8217) a tagged template hands its tag two; (#8334) an object spread or an object rest
  * element lists its source's own keys in one; (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a
- * RegExp literal a RegExp; (#8591) a `using` declaration reads the method at `Symbol.dispose`.
+ * RegExp literal a RegExp; (#8591) a `using` declaration reads the method at `Symbol.dispose`;
+ * (#8213) a global function read as a value is a function.
  */
-function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | "symbol" | undefined {
+function writtenFamily(
+  node: ts.Node,
+  globals: RealmGlobals,
+): "array" | "bigint" | "function" | "regexp" | "symbol" | undefined {
   if (ts.isBigIntLiteral(node)) return "bigint";
   if (ts.isRegularExpressionLiteral(node)) return "regexp";
   if (disposes(node)) return "symbol";
+  if (readsGlobalFunctionValue(node, globals)) return "function";
   const makesArray =
     ts.isArrayLiteralExpression(node) ||
     ts.isTaggedTemplateExpression(node) ||
@@ -593,7 +610,11 @@ function reserveObjectFamilies(
   realmFamilies: Set<RealmFamily>,
   realmObjects: ReadonlySet<RealmObject>,
   memberNames: ReadonlySet<string>,
+  globalObject: boolean,
 ): void {
+  // (#8213) A global function's value may be reached through an alias of the global object.
+  if (globalObject && [...GLOBAL_FUNCTION_IDS.keys()].some((name) => memberNames.has(name)))
+    realmFamilies.add("function");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   for (const [family, ...implied] of IMPLIED_FAMILIES)
@@ -749,9 +770,9 @@ export function programObjects(
       if (read.object.family === "math")
         mathOwnProperties ||= read.member !== "pow" || isWrittenObject(node as ts.Identifier);
     }
-    const written = writtenFamily(node);
+    const written = writtenFamily(node, globals);
     if (written !== undefined) realmFamilies.add(written);
-    if (readsGlobalFunction(node, globals.isPristineGlobal)) realmFamilies.add("globalFunction");
+    if (readsHeldGlobalFunction(node, globals.isPristineGlobal)) realmFamilies.add("globalFunction");
     if (lane.generatorObjects) {
       coroutineFamilies(node).forEach((family) => realmFamilies.add(family));
       syncGenerators ||= isSyncGeneratorFunction(node);
@@ -840,7 +861,7 @@ export function programObjects(
   if (rootless) realmFamilies.add("object");
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
-  reserveObjectFamilies(realmFamilies, realmObjects, memberNames);
+  reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
   reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {
     held: namesIterableCollection,
     iterated: iterates || memberNames.has("from") || memberNames.has("fromAsync"),

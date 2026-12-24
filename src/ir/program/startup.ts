@@ -103,9 +103,14 @@ export interface IrModuleInitPlan {
   readonly readsUnstoredGlobalKey?: true;
   /**
    * (#8679) On the program's first own source: the built-ins the global object stores for the keys the source spells
-   * beside it, and those of them a bare name reads from the object, since code may write them; absent: none.
+   * beside it, those of them a bare name reads from the object, since code may write them, and (#8213) the global
+   * functions whose property it leaves out (`realm/global-function-values.ts`); absent: none.
    */
-  readonly globalNames?: { readonly stored: readonly string[]; readonly live: readonly string[] };
+  readonly globalNames?: {
+    readonly stored: readonly string[];
+    readonly live: readonly string[];
+    readonly unseeded: readonly string[];
+  };
   /** (#8862) The source owns a global of the dynamic value, into which its init stores `undefined` first. */
   readonly storesUndefined?: true;
   /** (#8894) An `import()` may answer the module's namespace object, which its init makes. */
