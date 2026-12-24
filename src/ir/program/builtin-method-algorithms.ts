@@ -15,7 +15,7 @@ import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dyna
 import { arrayLikeObject } from "./dynamic-array-like.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { forEachIterated } from "./dynamic-iterator-record.js";
+import { forEachIterated } from "./dynamic-iterated-values.js";
 import {
   TO_OBJECT,
   argumentCount,

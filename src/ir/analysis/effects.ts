@@ -262,6 +262,10 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
     case "slot.write":
       fx.writeSlots.add(instr.slotIndex);
       break;
+    // A loop gives its parameters their values, so none can leave it or stand for another one of the same type.
+    case "loop.param":
+      fx.control = true;
+      break;
     // Loop headers write their pre-allocated state slots every iteration;
     // body/cond/update effects merge in recursively.
     case "forof.vec":
@@ -628,6 +632,7 @@ export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new
     // (#1922 — fixes the ordinary `while (i < limit)` IR demotion.)
     i.kind === "while.loop" ||
     i.kind === "for.loop" ||
+    i.kind === "loop.param" || // its loop names a value for each of them
     // #2952 slice 2 — br.label is a control transfer (must always run);
     // if.stmt is statement-level control flow whose arm buffers must be
     // use-walked so values referenced only inside an arm stay live (same
