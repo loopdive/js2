@@ -46,7 +46,19 @@ const pull = (step: HelperStep, kind: IrValueId, source: IrValueId): IrInstr[] =
     (name) => PULLS[name](step, source),
   );
 
-/** What closes the source of a helper object of each kind that has no one iterator below it. */
+/** The close, with `completion`, of the one iterator below a helper object. */
+function closeOne(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  source: IrValueId,
+  completion: CloseCompletion,
+): IrInstr[] {
+  const { instrs, record } = recordIn(b, source);
+  return [...instrs, ...closeIterator(b, instr, what, record.iterator, completion)];
+}
+
+/** What `return` closes of the source of a helper object of each kind that has no one iterator below it. */
 type SourceClose = (b: ObjectStaticBuilders, instr: IrInstr, what: string, source: IrValueId) => IrInstr[];
 const closeZipped: SourceClose = (b, instr, what, source) => {
   const open = argumentOf(b, source, 0);
@@ -58,33 +70,37 @@ const SOURCE_CLOSES: Partial<Record<HelperObjectKind, SourceClose>> = {
   zipKeyed: closeZipped,
 };
 
-/** The close of what a helper object iterates: the iterator below it, but for the kinds of {@link SOURCE_CLOSES}. */
+/** The close, by the kind, of what a helper object iterates. */
 function closeBelow(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
   { kind, source }: Pick<Resumed, "kind" | "source">,
-  completion: CloseCompletion,
 ): IrInstr[] {
   const kinds = helperKinds(b.program.objects);
-  const others = kinds.filter((name) => !SOURCE_CLOSES[name]);
-  const closeOne: SourceClose = () => {
-    const { instrs, record } = recordIn(b, source);
-    return [...instrs, ...closeIterator(b, instr, what, record.iterator, completion)];
-  };
-  // One case stands for all kinds with an iterator below: the last, which is not tested.
-  const cases = [...kinds.filter((name) => SOURCE_CLOSES[name]), ...others.slice(0, 1)];
+  // One case, the last, which is not tested, stands for all kinds with one iterator below.
+  const cases = [
+    ...kinds.filter((name) => SOURCE_CLOSES[name]),
+    ...kinds.filter((name) => !SOURCE_CLOSES[name]).slice(0, 1),
+  ];
   return byCode(
     cases.map((name) => [name, HELPER_OBJECT_KINDS.indexOf(name)] as const),
     kindTest(b, kind),
-    (name) => (SOURCE_CLOSES[name] ?? closeOne)(b, instr, what, source),
+    (name) => SOURCE_CLOSES[name]?.(b, instr, what, source) ?? closeOne(b, instr, what, source, "normal"),
   );
 }
 
-/** `steps` over the inner iterator; what they throw closes the iterator below too. */
+/**
+ * `steps` over the inner iterator, which `concat` and `flatMap` have; what they throw closes the iterator below too,
+ * which `flatMap` has.
+ */
 function overInner(b: ObjectStaticBuilders, instr: IrInstr, what: string, held: Resumed, steps: IrInstr[]): IrInstr[] {
-  const close = closeBelow(b, instr, what, held, "throw");
-  return close.length === 0 ? steps : [closingOnThrow(b, `${what} inner`, close, steps)];
+  const kinds = helperKinds(b.program.objects);
+  if (!kinds.includes("flatMap")) return steps;
+  const close = closeOne(b, instr, what, held.source, "throw");
+  const { instrs, is } = kindTest(b, held.kind)(HELPER_OBJECT_KINDS.indexOf("concat"));
+  const closes = kinds.includes("concat") ? [...instrs, statementIf(is, [], close)] : close;
+  return [closingOnThrow(b, `${what} inner`, closes, steps)];
 }
 
 /** `then` where `inner` is a record. */
@@ -278,7 +294,7 @@ function helperReturn(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
         ...b.anyKind(instr, ["undefined"], inner, unstarted),
         statementIf(unstarted, [complete]),
         ...whereOpen(b, instr, inner, [...instrs, ...overInner(b, instr, what, resumed, closeInner)]),
-        ...closeBelow(b, instr, what, resumed, "normal"),
+        ...closeBelow(b, instr, what, resumed),
       ],
       answer: ((r) => [complete, ...exhausted(b, instr, r)]) as Arm,
     };

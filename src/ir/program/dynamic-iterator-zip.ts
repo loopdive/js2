@@ -82,27 +82,28 @@ function paddingOf(zipper: Zipper, options: IrValueId, isLongest: IrValueId): Ar
   return (r) => [b.branch(isLongest, read, (s) => [b.intrinsic(instr, "js.value.undefined", [], s)], r, CARRIER)];
 }
 
-/** `steps` for each index below what the slot `count` holds. */
-function forEachOpen({ b, what }: Zipper, count: number, steps: (index: IrValueId) => IrInstr[]): IrInstr[] {
+/** `pad` of the index of each iterator the slot `count` counts. */
+function forEachPad({ b, what }: Zipper, count: number, pad: (index: IrValueId) => IrInstr[]): IrInstr[] {
   const [zero, length] = [b.fresh(), b.fresh()];
-  return [numberConst(0, zero), readSlot(count, length), ...indexLoop(b, `${what} padding`, zero, length, steps)];
+  return [numberConst(0, zero), readSlot(count, length), ...indexLoop(b, `${what} padding`, zero, length, pad)];
 }
 
-/** How `zip` or `zipKeyed` walks its iterables, and its padding, one value for each iterator the slot `count` counts. */
+/** How `zip` or `zipKeyed` walks its iterables and its padding. */
 interface Inputs {
-  readonly each: (zipper: Zipper, iterables: IrValueId, open: (value: IrValueId) => IrInstr[]) => IrInstr[];
-  readonly pads: (
-    zipper: Zipper,
-    padding: IrValueId,
-    count: number,
-    append: (value: IrValueId) => IrInstr[],
-  ) => IrInstr[];
+  /** What starts the lists `held`, which the helper object's source ends with. */
+  readonly starts: IrInstr[];
+  readonly held: readonly IrValueId[];
+  readonly each: (iterables: IrValueId, open: (value: IrValueId) => IrInstr[]) => IrInstr[];
+  /** `append` of one value of `padding` for each iterator the slot `count` counts. */
+  readonly pads: (padding: IrValueId, count: number, append: (value: IrValueId) => IrInstr[]) => IrInstr[];
 }
 
 /** `zip`: the values of an iterable; the padding is one too, `undefined` once it is done, and closed where it is not. */
-const ofIterable: Inputs = {
-  each: ({ b, instr, what }, iterables, open) => forEachIterated(b, instr, iterables, what, open),
-  pads: (zipper, padding, count, append) => {
+const ofIterable = (zipper: Zipper): Inputs => ({
+  starts: [],
+  held: [],
+  each: (iterables, open) => forEachIterated(zipper.b, zipper.instr, iterables, zipper.what, open),
+  pads: (padding, count, append) => {
     const { b, instr, what } = zipper;
     const more = b.slot(`${what} has padding`, { kind: "i32" });
     const [pair, yes, unclosed] = [b.fresh(), b.fresh(), b.fresh()];
@@ -120,7 +121,7 @@ const ofIterable: Inputs = {
       ...instrs,
       booleanConst(true, yes),
       writeSlot(more, yes),
-      ...forEachOpen(zipper, count, () => {
+      ...forEachPad(zipper, count, () => {
         const proceeds = b.fresh();
         const next = iteratorStepValue(b, instr, what, record, append, ends());
         return [readSlot(more, proceeds, BOOLEAN), statementIf(proceeds, next, appendNone())];
@@ -129,24 +130,32 @@ const ofIterable: Inputs = {
       statementIf(unclosed, closeIterator(b, instr, what, record.iterator, "normal")),
     ];
   },
-};
+});
 
 /** `zipKeyed`: the enumerable own properties of an object that are not `undefined`; the padding is read by `keys`. */
-const ofObject = (keys: IrValueId, appendKey: (key: IrValueId) => IrInstr[]): Inputs => ({
-  each: (zipper, iterables, open) =>
-    forEachEnumerableOwn(zipper.b, zipper.instr, iterables, zipper.what, (value, key) => {
-      const absent = zipper.b.fresh();
-      return [...isUndefined(zipper, value, absent), statementIf(absent, [], [...appendKey(key), ...open(value)])];
-    }),
-  pads: (zipper, padding, count, append) => {
-    const { b, instr } = zipper;
-    return forEachOpen(zipper, count, (index) => {
-      const [key, value] = [b.fresh(), b.fresh()];
-      const site = { instr, recv: padding, key, mode: { kind: "read" } } as const;
-      return [...getIndex(b, keys, index, key), ...computedMemberAccess(b.memberAccess, site, value), ...append(value)];
-    });
-  },
-});
+function ofObject(zipper: Zipper): Inputs {
+  const { b, instr, what } = zipper;
+  const keys = b.fresh();
+  const end = b.slot(`${what} keys`, INDEX);
+  return {
+    starts: emptyArray(b, keys, end),
+    held: [keys],
+    each: (iterables, open) =>
+      forEachEnumerableOwn(b, instr, iterables, what, (value, key) => {
+        const absent = b.fresh();
+        const opens = [...appendAt(b, end, keys, key), ...open(value)];
+        return [...isUndefined(zipper, value, absent), statementIf(absent, [], opens)];
+      }),
+    pads: (padding, count, append) =>
+      forEachPad(zipper, count, (index) => {
+        const [key, value] = [b.fresh(), b.fresh()];
+        const site = { instr, recv: padding, key, mode: { kind: "read" } } as const;
+        const get = computedMemberAccess(b.memberAccess, site, value);
+        return [...getIndex(b, keys, index, key), ...get, ...append(value)];
+      }),
+  };
+}
+const INPUTS: Readonly<Record<Zip, (zipper: Zipper) => Inputs>> = { zip: ofIterable, zipKeyed: ofObject };
 
 /** `Iterator.zip(iterables, options)` or `Iterator.zipKeyed(iterables, options)`. */
 export const iteratorZip =
@@ -156,11 +165,10 @@ export const iteratorZip =
     const zipper = { b, instr, what };
     const [given, options] = [operand(b, instr, args[0]), operand(b, instr, args[1])];
     const [iterables, mode, isLongest, padding] = Array.from({ length: 4 }, b.fresh);
-    const [open, pads, keys, unpadded, count, source] = Array.from({ length: 6 }, b.fresh);
+    const [open, pads, unpadded, count, source] = Array.from({ length: 5 }, b.fresh);
     const slot = (list: string): number => b.slot(`${what} ${list}`, INDEX);
-    const [opened, padCount, keyCount] = [slot("iterators"), slot("pads"), slot("keys")];
-    const isKeyed = kind === "zipKeyed";
-    const inputs = isKeyed ? ofObject(keys, (key) => appendAt(b, keyCount, keys, key)) : ofIterable;
+    const [opened, padCount] = [slot("iterators"), slot("pads")];
+    const inputs = INPUTS[kind](zipper);
     const openOne = (value: IrValueId): IrInstr[] => {
       const pair = b.fresh();
       // What opening one throws closes the iterators before it, and only then the iterable they come from.
@@ -172,7 +180,7 @@ export const iteratorZip =
       ];
     };
     const append = (value: IrValueId): IrInstr[] => appendAt(b, padCount, pads, value);
-    const fill = forEachOpen(zipper, opened, () => append(padding));
+    const fill = forEachPad(zipper, opened, () => append(padding));
     return [
       ...given.instrs,
       ...options.instrs,
@@ -182,14 +190,14 @@ export const iteratorZip =
       ...paddingOf(zipper, options.value, isLongest)(padding),
       ...emptyArray(b, open, opened),
       ...emptyArray(b, pads, padCount),
-      ...(isKeyed ? emptyArray(b, keys, keyCount) : []),
+      ...inputs.starts,
       closingEachOnThrow(b, instr, what, open, [
-        ...inputs.each(zipper, iterables, openOne),
+        ...inputs.each(iterables, openOne),
         ...isUndefined(zipper, padding, unpadded),
-        statementIf(unpadded, fill, inputs.pads(zipper, padding, opened, append)),
+        statementIf(unpadded, fill, inputs.pads(padding, opened, append)),
       ]),
       readSlot(opened, count),
-      ...vectorOf(b, [open, mode, pads, ...(isKeyed ? [keys] : [])], source),
+      ...vectorOf(b, [open, mode, pads, ...inputs.held], source),
       ...helperObject(b, instr, kind, source, count)(result),
     ];
   };

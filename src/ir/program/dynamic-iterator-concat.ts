@@ -36,13 +36,11 @@ function openMethod(b: ObjectStaticBuilders, instr: IrInstr, item: IrValueId, re
 /** Iterator.concat: its arguments' methods are read in order, then its helper object is made. */
 export function iteratorConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr } = call;
-  const [list, count, zero] = [b.fresh(), b.fresh(), b.fresh()];
+  const [list, count] = [b.fresh(), b.fresh()];
   const end = b.slot(`${CONCAT} list end`, INDEX);
   const items = callArguments(b, `${CONCAT} index`, call, count);
   return [
-    ...emptyArray(b, list),
-    numberConst(0, zero),
-    writeSlot(end, zero),
+    ...emptyArray(b, list, end),
     items.count,
     ...items.each((item) => {
       const method = b.fresh();

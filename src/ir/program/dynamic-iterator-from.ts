@@ -34,12 +34,12 @@ export function flattenable(
   const itself: Arm = (r) => pairOf(b, selfIterator(b, value))(r);
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     const string = kind === "string" && strings;
-    if (isIterable(kind) || (string && holdsFamily(b.program, "stringIterator")))
+    if (isIterable(kind) || kind === "proxy" || (string && holdsFamily(b.program, "stringIterator")))
       return iteratorMethodOf(b, instr, value, kind, what, openedPair(b, value), itself)(r);
     if (IS_OBJECT[kind] || string) return b.abort(instr, `${what} over ${article(kind)}`, r);
-    return typeErrorAnswer(b, instr, `${what} result is not an object`, r);
+    return typeErrorAnswer(b, instr, `${what} of a value that is not an object`, r);
   };
-  return b.kindChain(instr, value, result, arm, b.kinds.kindsOf(value), CARRIER);
+  return b.answeringProxies.kindChain(instr, value, result, arm, b.kinds.kindsOf(value), CARRIER);
 }
 
 /** Iterator.from: the iterator of its argument where that is an %Iterator%, else a wrapper of its record. */

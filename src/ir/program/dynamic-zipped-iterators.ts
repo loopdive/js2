@@ -5,7 +5,8 @@
  * « iterator, next », `null` where an iterator is done, closed or running: what closes them all passes over it.
  *
  * The source of the helper object (`dynamic-iterator-helper-object.ts`) is the argument vector « open iterators, mode,
- * padding », for `zipKeyed` with the keys too, and its count is that of the iterators not done.
+ * padding », for `zipKeyed` with the keys too, and its count is that of the iterators, in the mode
+ * "longest" of those not done.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { appendAt, createDataProperty, emptyArray, listLength } from "./dynamic-array-like.js";

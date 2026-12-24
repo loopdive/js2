@@ -2,7 +2,8 @@
 /**
  * (#8358) §27.1.3-4: %Iterator% with its statics, and %IteratorPrototype%'s helpers and accessor properties, which the
  * catalog's rows (`native-realm-catalog.ts`, `generatorRows`) read. The methods' algorithms:
- * `dynamic-iterator-helpers.ts`, `dynamic-lazy-helpers.ts`, `dynamic-iterator-concat.ts`, `dynamic-iterator-zip.ts` and `dynamic-iterator-from.ts`.
+ * `dynamic-iterator-helpers.ts`, `dynamic-lazy-helpers.ts`, `dynamic-iterator-concat.ts`, `dynamic-iterator-zip.ts` and
+ * `dynamic-iterator-from.ts`.
  */
 import type { RealmMethod as Member } from "./realm-method.js";
 

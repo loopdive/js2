@@ -18,7 +18,12 @@ import { HELPER_METHODS } from "./dynamic-lazy-iterators.js";
 import { WRAPPER_METHODS, iteratorFrom } from "./dynamic-iterator-from.js";
 import { iteratorHelper, type Helper } from "./dynamic-iterator-helper-calls.js";
 import { helperKinds, reachesIteratorMethod } from "./dynamic-iterator-helper-object.js";
-import { ARRAY_NAMED_HELPERS, type LazyIteratorHelper, type Zip } from "../../shared/contracts/iterator-members.js";
+import {
+  ARRAY_NAMED_HELPERS,
+  LAZY_ITERATOR_HELPERS,
+  type HelperObjectKind,
+  type LazyIteratorHelper,
+} from "../../shared/contracts/iterator-members.js";
 import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
 import { LAZY_HELPERS } from "./dynamic-lazy-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
@@ -250,11 +255,17 @@ const iteratorHelperRung = (name: string, helper: Helper, named: Pick<BuiltinRun
     named,
   );
 
-/** The statics of %Iterator% that make a helper object. */
-const ITERATOR_MAKERS: Readonly<Record<"concat" | Zip, Algorithm>> = {
-  concat: iteratorConcat,
-  zip: iteratorZip("zip"),
-  zipKeyed: iteratorZip("zipKeyed"),
+const iteratorStaticRung = (name: string, algorithm: Algorithm): BuiltinRung =>
+  identityRung(realmMethodId("Iterator", name), algorithm, {});
+
+/** What makes a helper object of each kind. */
+const HELPER_OBJECT_MAKER: Readonly<Record<HelperObjectKind, () => BuiltinRung>> = {
+  ...(Object.fromEntries(
+    LAZY_ITERATOR_HELPERS.map((name) => [name, () => iteratorHelperRung(name, LAZY_HELPERS[name], {})]),
+  ) as Record<LazyIteratorHelper, () => BuiltinRung>),
+  concat: () => iteratorStaticRung("concat", iteratorConcat),
+  zip: () => iteratorStaticRung("zip", iteratorZip("zip")),
+  zipKeyed: () => iteratorStaticRung("zipKeyed", iteratorZip("zipKeyed")),
 };
 
 /**
@@ -267,13 +278,9 @@ function lazyIteratorRungs(objects: ProgramObjects): BuiltinRung[] {
   const methodsOf = (kind: LazyIteratorKind, algorithms: Readonly<Record<LazyIteratorMethod, Algorithm>>) =>
     LAZY_ITERATOR_METHODS.map((name) => identityRung(lazyIteratorMethodId(kind, name), algorithms[name], {}));
   return [
-    ...kinds.map((kind) =>
-      kind in LAZY_HELPERS
-        ? iteratorHelperRung(kind, LAZY_HELPERS[kind as LazyIteratorHelper], {})
-        : identityRung(realmMethodId("Iterator", kind), ITERATOR_MAKERS[kind as "concat" | Zip], {}),
-    ),
+    ...kinds.map((kind) => HELPER_OBJECT_MAKER[kind]()),
     ...(kinds.length > 0 ? methodsOf("helper", HELPER_METHODS) : []),
-    ...(wraps ? [identityRung(realmMethodId("Iterator", "from"), iteratorFrom, {})] : []),
+    ...(wraps ? [iteratorStaticRung("from", iteratorFrom)] : []),
     ...(wraps ? methodsOf("wrapper", WRAPPER_METHODS) : []),
   ];
 }

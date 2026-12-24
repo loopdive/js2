@@ -210,6 +210,23 @@ lists(Iterator.zip([[1, 2, 3], [4, 5, 6]]).filter(function (p) { return p[0] !==
 lists([[1], [2]].values().flatMap(function (a) { return Iterator.zip([a, [3]]); }));`,
   ],
   [
+    "proxies are zipped, read and closed by their traps",
+    `function seen(o, tag) { return new Proxy(o, { get: function (t, k) { log.push(tag + "." + String(k)); return Reflect.get(t, k); } }); }
+lists(Iterator.zip([new Proxy([1, 2], {}), [3, 4]])); lists(Iterator.zip([seen(it(2, "a"), "p"), it(1, "b")])); lists(Iterator.zip(new Proxy([[1], [2]], {})));
+lists(Iterator.zip([seen({ [Symbol.iterator]: function () { return it(1, "z"); } }, "q")]));
+var o = new Proxy({ a: seen([1], "r"), b: [2] }, { ownKeys: function (t) { log.push("keys"); return Reflect.ownKeys(t); }, getOwnPropertyDescriptor: function (t, k) { log.push("own " + String(k)); return Reflect.getOwnPropertyDescriptor(t, k); } });
+note(Iterator.zipKeyed(o, seen({ mode: "strict" }, "options")).toArray().map(pairs).join(";"));`,
+  ],
+  [
+    "a getter of a step or of return that throws closes the rest",
+    `["done", "value"].forEach(function (name) { ["shortest", "longest", "strict"].forEach(function (mode) {
+  var bad = it(3, "b"); Object.defineProperty(bad, "next", { value: function () { return Object.defineProperty({ done: false }, name, { get: function () { throw name; } }); } });
+  var z = Iterator.zip([it(3, "a"), bad, it(3, "c")], { mode: mode }); note(thrown(function () { z.next(); })); note(z.next().done);
+}); });
+var late = it(3, "b"); Object.defineProperty(late, "return", { get: function () { log.push("get"); throw "return"; } });
+note(thrown(function () { Iterator.zip([it(3, "a"), late, it(0, "c")]).next(); })); note(thrown(function () { Iterator.zip([it(3, "a"), late]).return(); }));`,
+  ],
+  [
     "the statics are properties like the others",
     `["zip", "zipKeyed"].forEach(function (name) { var d = Object.getOwnPropertyDescriptor(Iterator, name);
   note([d.value.name, d.value.length, d.writable, d.enumerable, d.configurable, "prototype" in d.value, thrown(function () { new d.value([]); })].join()); });
