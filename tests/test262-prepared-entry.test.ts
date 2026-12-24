@@ -127,7 +127,7 @@ describe("Test262 strict prepared entry", () => {
 
   it.each([
     ["closure", "export function make(x: number): () => number { return () => x; }"],
-    ["class", "export class Value { read(): number { return 3; } }"],
+    ["class", "export class Value { constructor(readonly x: number) {} }"],
   ])("keeps %s refusal separate from a frontend syntax rejection", async (_name, source) => {
     const forbidden = forbidDirectGenerators();
     const analysis = vi.spyOn(frontend, "analyzeMultiSource");

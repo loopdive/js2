@@ -184,12 +184,6 @@ describe("#7372 2a-2 — Annex B block functions of a script", () => {
     }
   });
 
-  it("refuses a script var of its name whose home is typed (a TypeScript annotation)", async () => {
-    expect(await preparedScriptRefusal("var f: number = 1; { function f() {} }", "test.ts", TEST262_SCRIPT)).toContain(
-      "shares its name with a script binding that has no dynamic home",
-    );
-  });
-
   // Review RV7466. B1: inside its block the name is the block binding, also under a local of the name (a catch
   // parameter). B2: a block home's storage key is one no source identifier can spell.
   it.each([

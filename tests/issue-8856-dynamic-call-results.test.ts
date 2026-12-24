@@ -5,9 +5,9 @@
 // got the dynamic value for it, and the function aborted (`assignment to "c" (f64) got dynamic`).
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  abortBodies,
   agreesWithNode,
   preparedOptions,
+  runPrepared,
   runnerOptions,
   slotTypes,
 } from "./helpers/prepared-node-agreement.js";
@@ -119,14 +119,13 @@ it(
   SLOW,
 );
 
+// (#9018) The closure's types are hints, so its result is dynamic.
 it(
-  "keeps a TypeScript local stored an annotated closure's result typed",
+  "runs a TypeScript local stored an annotated closure's result",
   async () => {
-    const source = `export function run(): number { const h = (x: number): number => x * 2; let c = 0;
-      for (let i = 0; i < 5; i++) c = c * 0.5 + h(i); return c; }`;
-    const options = { ...preparedOptions(), fileName: "test.ts", allowJs: false };
-    expect(await slotTypes(source, ["run.c"], options)).toEqual(["run.c:f64"]);
-    expect(await abortBodies(source, options)).toEqual([]);
+    const source = `function run(): number { const h = (x: number): number => x * 2; let c = 0;
+      for (let i = 0; i < 5; i++) c = c * 0.5 + h(i); return c; } if (run() !== 12.25) throw 1;`;
+    expect(await runPrepared(source, { ...preparedOptions(), fileName: "test.ts", allowJs: false })).toBe("returned");
   },
   SLOW,
 );

@@ -132,6 +132,7 @@ it(
 
 const typed = (result: string, body: string) => `function label(v: any): ${result} { ${body} }
 export function run(n: number): number { return n < 0 ? String(label(n)).length : n + 1; }`;
+// (#9018) An assertion is a hint.
 it.each([
   ["a Math result as a string", "string", "return Math.floor(v) as any;"],
   ["a Math result as a string, through a local", "string", "const y = Math.floor(v); return y as unknown as string;"],
@@ -139,12 +140,9 @@ it.each([
   ["a literal as a string", "string", "return 2 as any;"],
   ["a length as a string", "string", `return "abc".length as any;`],
 ])(
-  "an assertion that returns %s refuses the function, not the program",
-  async (_label, result, body) => {
-    expect(await abortBodies(typed(result, body), { ...preparedOptions(), fileName: "test.ts" })).toEqual([
-      `label: a number flows into ${result} without a conversion (ReturnStatement)`,
-    ]);
-  },
+  "an assertion that returns %s compiles",
+  async (_label, result, body) =>
+    expect(await abortBodies(typed(result, body), { ...preparedOptions(), fileName: "test.ts" })).toEqual([]),
   SLOW,
 );
 

@@ -4,7 +4,7 @@
 // type the checker gives it: the boolean, number or string a realm method returns is a dynamic value.
 import { expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it("the result of a realm method keeps its kind when read, returned, updated and passed on, as in node", async () => {
   await agreesWithNode(
@@ -91,11 +91,9 @@ it("a binding that only holds numbers keeps an f64 global", async () => {
   expect(await storage("let n = 'abc'.indexOf('c'); n++;")).toMatch(/^(any|extern)ref$/);
 }, 600_000);
 
-it("an annotated binding is a contract and stays refused", async () => {
-  const source = `const has: boolean = (new Set([1]) as any).has(1); function read() { return has; } read();`;
-  expect(await refusal(source, { ...runnerOptions(), fileName: "test.ts" })).toContain(
-    "local 'has' annotated as i32 but initializer is dynamic",
-  );
+it("an annotated binding holds it too", async () => {
+  const source = `const has: boolean = (new Set([1]) as any).has(1); function read() { return has; } if (read() !== true) throw 1;`;
+  expect(await runPrepared(source, { ...runnerOptions(), fileName: "test.ts" })).toBe("returned");
 }, 60_000);
 
 it("a bitwise operator on a dynamic operand that is a BigInt answers as in node", async () => {

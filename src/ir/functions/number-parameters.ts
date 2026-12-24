@@ -17,6 +17,7 @@
  * takes one too where every use of it applies ToNumber, or asks its truth: then the NaN the call makes of `undefined`
  * answers the same.
  */
+import type { TypeOracle } from "../../checker/oracle.js";
 import {
   type IdentifierWrite,
   identifierValueSymbol,
@@ -29,6 +30,7 @@ import { everyYieldedValue, yieldsOperandOrSum } from "../analysis/carrier-expre
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { isBitwiseOperator, isNumericArithmeticOperator } from "../analysis/operand-admissibility.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
+import { isNumberFact } from "../dynamic/proven-numbers.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
@@ -58,11 +60,15 @@ const UNSIGNED_SHIFTS: ReadonlySet<ts.SyntaxKind> = new Set([
 ]);
 const NUMBER_ARRAYS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 
-/** The parameters of `sources`, all files of the program, that only ever hold a number. */
+/**
+ * The parameters of `sources`, all files of the program, that only ever hold a number, and (#9018) the functions that
+ * only ever answer one where the checker does not see it: it calls the result of a recursive function `any`.
+ */
 export function numberParameters(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
-): readonly ts.ParameterDeclaration[] {
+  oracle: TypeOracle,
+): readonly (ts.ParameterDeclaration | NamedFunction)[] {
   const calls = callsInSight(checker, sources);
   if (calls.size === 0) return [];
   const isBuiltinMath = foldsBuiltinMember(checker, sources);
@@ -169,7 +175,12 @@ export function numberParameters(
       isNumber(argument) || (isNumberOrMissing(argument) && !showsMissing(parameter));
     return passedArguments(parameter, calls)?.every(isPassable) !== true || !onlyStores(name, isNumber);
   });
-  return [...calls.keys()].flatMap((fn) =>
-    (fn as NamedFunction).parameters.filter((parameter) => !parameterMayBeOther(parameter)),
-  );
+  const hasUnknownResult = (fn: NamedFunction): boolean =>
+    calls.get(fn)!.some((call) => !isNumberFact(oracle.typeFactOf(call))) &&
+    // Such a call answers the dynamic value, whatever the result's type is.
+    !calls.get(fn)!.some((call) => call.arguments.some(ts.isSpreadElement));
+  return ([...calls.keys()] as NamedFunction[]).flatMap((fn) => [
+    ...fn.parameters.filter((parameter) => !parameterMayBeOther(parameter)),
+    ...(fn.type || !hasUnknownResult(fn) || resultMayBeOther(fn) ? [] : [fn]),
+  ]);
 }

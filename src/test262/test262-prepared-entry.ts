@@ -554,7 +554,7 @@ function present(
         requireIsOrdinary: standalone,
         // (#8886) An unannotated parameter is the dynamic value there, unless every call passes a number.
         numberParameters: standalone ? numberParameters : undefined,
-        fixedWidthTypes: standalone,
+        typesAreHints: standalone,
         moduleGoal: options.moduleGoal || importable,
         // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
         platform: options.platform ?? (standalone ? "none" : undefined),

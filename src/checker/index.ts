@@ -16,8 +16,9 @@ import { buildModuleDecls } from "./node-capability-map.js";
 import { bindRequireResultsAsVariables } from "./ordinary-require.js";
 import { withDeclaredNumbers } from "./declared-numbers.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
-import { withFixedWidthTypes } from "./fixed-width-types.js";
+import { checkerOracleOf, type TypeOracle } from "./oracle.js";
 import { programTypeChecker } from "./program-type-checker.js";
+import { withoutTypeHints } from "./type-hints.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 import { asModule, parseUserSource } from "./parse-user-source.js";
@@ -390,9 +391,13 @@ export interface AnalyzeOptions {
   /** Skip semantic diagnostics collection (faster — checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
   /** (#8886) The parameters of a graph's files that surely hold numbers; the result's checker types them so. */
-  numberParameters?: (checker: ts.TypeChecker, sources: readonly ts.SourceFile[]) => readonly ts.ParameterDeclaration[];
-  /** (#8930) Annotations such as `: i32`, by an alias `type i32 = number`, convert what is stored under them. */
-  fixedWidthTypes?: boolean;
+  numberParameters?: (
+    checker: ts.TypeChecker,
+    sources: readonly ts.SourceFile[],
+    oracle: TypeOracle,
+  ) => readonly (ts.ParameterDeclaration | ts.FunctionDeclaration)[];
+  /** (#9018) Declared types do not reach the checker, except where a conversion makes them true (#8930). */
+  typesAreHints?: boolean;
   /**
    * Node API emulation (#2603), opt-in via `--emulate node`. Serves a synthetic
    * ambient `process` declaration so the checker resolves the Node globals
@@ -1264,11 +1269,13 @@ export function analyzeMultiSource(
   // #2815 — drop the benign "Cannot find name 'Deno'" on the natively-lowered
   // Deno stdio surface (this path injects no ambient `Deno` d.ts, unlike #2684).
   const diagnostics = filterRecognizedDenoStdioDiagnostics([...syntacticDiagnostics, ...semanticDiagnostics]);
-  const { program, refusals: fixedWidthRefusals } = analyzeOptions?.fixedWidthTypes
-    ? withFixedWidthTypes(written, compilerHost, ({ fileName, languageVersion }) =>
-        prepare(compilerHost.getSourceFile(fileName, languageVersion)!),
-      )
-    : { program: written, refusals: [] };
+  // A file with a syntax error is not compiled, and its parse has holes.
+  const { program, refusals: fixedWidthRefusals } =
+    analyzeOptions?.typesAreHints && syntacticDiagnostics.length === 0
+      ? withoutTypeHints(written, normalizedEntry, compilerHost, ({ fileName, languageVersion }) =>
+          prepare(compilerHost.getSourceFile(fileName, languageVersion)!),
+        )
+      : { program: written, refusals: [] };
 
   const entrySourceFile = program.getSourceFile(normalizedEntry)!;
 
@@ -1282,7 +1289,8 @@ export function analyzeMultiSource(
         ?.resolvedFileName,
   );
 
-  const numbers = analyzeOptions?.numberParameters?.(programTypeChecker(program), userSourceFiles) ?? [];
+  const checker = programTypeChecker(program);
+  const numbers = analyzeOptions?.numberParameters?.(checker, userSourceFiles, checkerOracleOf(checker)) ?? [];
   const declared = withDeclaredNumbers(program, compilerHost, numbers);
   return {
     sourceFiles: userSourceFiles,

@@ -65,33 +65,15 @@ const REFUSAL_CODE = 8930000;
 /** A file without an alias of one of the names has nothing to do. */
 const DECLARES_ALIAS = /\btype\s+[iuf]\d{1,2}\s*=/;
 
-/**
- * `program` with the conversions of its fixed-width types, and an error at each place that cannot be given its type.
- * `parse` answers a file of the program as it is before a program binds it.
- */
-export function withFixedWidthTypes(
-  program: ts.Program,
-  host: ts.CompilerHost,
-  parse: (source: ts.SourceFile) => ts.SourceFile,
-): { readonly program: ts.Program; readonly refusals: readonly ts.Diagnostic[] } {
-  const sources = program.getSourceFiles().filter((source) => !source.isDeclarationFile);
-  if (!sources.some((source) => DECLARES_ALIAS.test(source.text))) return { program, refusals: [] };
-  const planner = new Planner(program.getTypeChecker());
-  const edited = new Map<string, ts.SourceFile>();
-  for (const source of sources) {
-    const edits = planner.plan(source);
-    if (edits.size === 0) continue;
-    const fresh = parse(source);
-    edits.apply(fresh);
-    edited.set(source.fileName, fresh);
-  }
-  const refusals = planner.refusals();
-  if (edited.size === 0) return { program, refusals };
-  const getSourceFile = (name: string) => edited.get(name) ?? program.getSourceFile(name);
-  return {
-    program: ts.createProgram(program.getRootFileNames(), program.getCompilerOptions(), { ...host, getSourceFile }),
-    refusals,
-  };
+/** The edits of each of `sources` that has a fixed-width type, and an error at each place that cannot be given its type. */
+export function planFixedWidthTypes(
+  checker: ts.TypeChecker,
+  sources: readonly ts.SourceFile[],
+): { readonly edits: ReadonlyMap<ts.SourceFile, SourceEdits>; readonly refusals: readonly ts.Diagnostic[] } {
+  if (!sources.some((source) => DECLARES_ALIAS.test(source.text))) return { edits: new Map(), refusals: [] };
+  const planner = new Planner(checker);
+  const planned = sources.map((source) => [source, planner.plan(source)] as const);
+  return { edits: new Map(planned.filter(([, edits]) => edits.size > 0)), refusals: planner.refusals() };
 }
 
 class Planner {
@@ -182,11 +164,12 @@ class Planner {
    */
   private annotation(node: ts.TypeNode): void {
     const type = this.typeOf(node);
-    if (!type) return;
+    // A type without a conversion is a hint like any other.
+    if (!type?.convert) return;
     let place: ts.Node = node;
     while (ts.isParenthesizedTypeNode(place.parent)) place = place.parent;
     const { parent } = place;
-    if (ts.isPropertySignature(parent) && type.convert)
+    if (ts.isPropertySignature(parent))
       this.refuse(node, "a fixed-width number type on a property of an interface or an object type: use a class");
     const isErased = (ts.isVariableDeclaration(parent) || ts.isPropertyDeclaration(parent)) && type.base === "bigint";
     this.edits.add(place, isErased ? { kind: "drop" } : { kind: "type", text: type.base });

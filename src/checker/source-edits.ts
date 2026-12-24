@@ -25,10 +25,13 @@ export type Edit =
   /** Statements that run first in the body of a function. */
   | { readonly kind: "entry"; readonly text: string };
 
-const keyOf = (node: ts.Node): string => `${node.kind}:${node.pos}:${node.end}`;
+/** Names a node of a parse in another parse of the same text. */
+export const keyOf = (node: ts.Node): string => `${node.kind}:${node.pos}:${node.end}`;
 
 export class SourceEdits {
   private readonly byNode = new Map<string, Edit[]>();
+  /** The annotations the edits put into the file. */
+  readonly types = new Set<ts.Node>();
 
   get size(): number {
     return this.byNode.size;
@@ -46,7 +49,10 @@ export class SourceEdits {
     const visit = (node: ts.Node): void => {
       forEachChild(node, visit);
       let current: ts.Node = node;
-      for (const edit of this.byNode.get(keyOf(node)) ?? []) current = applyEdit(current, edit);
+      for (const edit of this.byNode.get(keyOf(node)) ?? []) {
+        current = applyEdit(current, edit);
+        if (edit.kind === "type") this.types.add(current);
+      }
     };
     visit(file);
   }
@@ -117,7 +123,7 @@ function withEntry(body: ts.Block, text: string): ts.Block {
   return body;
 }
 
-function replaceChild<T extends ts.Node | undefined>(parent: ts.Node, node: ts.Node, next: T): T {
+export function replaceChild<T extends ts.Node | undefined>(parent: ts.Node, node: ts.Node, next: T): T {
   if (next) (next as { parent: ts.Node }).parent = parent;
   for (const [key, value] of Object.entries(parent)) {
     if (key === "parent") continue;

@@ -185,58 +185,23 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
     ).toBe(1);
   });
 
+  // (#9018) A declared type is a hint: the value stays what it is.
   it.each([
-    // The one rule: an `any` expression whose contextual type is not `any` crosses into that type with no
-    // conversion the source wrote, and the Prepared path has no checked unbox yet.
-    ["a typed result", "function f(v: any): number { return v; }\n", "return f(3);", flow("number", "ReturnStatement")],
+    ["a typed result", "function f(v: any): number { return v; }\n", "return f(3);", 3],
     [
       "a typed result in a branch",
       "function f(c: boolean, v: any): number { if (c) return v; return 2; }\n",
       "return f(true, 3);",
-      flow("number", "ReturnStatement"),
+      3,
     ],
-    [
-      "a number parameter",
-      "function f(n: number): number { return n; }\n",
-      "return f(id(true));",
-      flow("number", "CallExpression"),
-    ],
-    // The other typed positions already refuse while lowering, each by its own name.
-    [
-      "a boolean parameter",
-      "function f(b: boolean): number { return b ? 1 : 0; }\n",
-      "return f(id(true));",
-      "arg 0 of call to f is dynamic, expected i32",
-    ],
-    [
-      "a typed local",
-      "",
-      "const n: number = id(1); return n;",
-      "local 'n' annotated as f64 but initializer is dynamic",
-    ],
-    [
-      "a typed local through a conditional",
-      "",
-      "const n: number = 1 > 0 ? id(1) : 2; return n;",
-      // (#7686) The conditional joins on the carrier; the refusal is the typed binding's.
-      "local 'n' annotated as f64 but initializer is dynamic",
-    ],
-    [
-      "a typed literal property",
-      "",
-      "const o: { a: number } = { a: id(1) }; return o.a;",
-      // (#7354 O1) The literal is an ordinary object now; the annotated binding is a typed position.
-      flow("{ a: number; }", "VariableDeclaration"),
-    ],
-    [
-      "a typed array element",
-      "",
-      "const a: number[] = [id(1)]; return a[0];",
-      // (#8369) The number vector is a representation of the annotation; the literal holds the dynamic value.
-      "local 'a' annotated as vec<f64>? but initializer is dynamic",
-    ],
-  ])("refuses a dynamic value flowing into %s", async (_label, helper, body, expected) => {
-    expect(await refusal(`${ID}${helper}export function main(): number {\n  ${body}\n}\n`)).toContain(expected);
+    ["a number parameter", "function f(n: number): number { return n; }\n", "return f(id(true));", 1],
+    ["a boolean parameter", "function f(b: boolean): number { return b ? 1 : 0; }\n", "return f(id(true));", 1],
+    ["a typed local", "", "const n: number = id(1); return n;", 1],
+    ["a typed local through a conditional", "", "const n: number = 1 > 0 ? id(1) : 2; return n;", 1],
+    ["a typed literal property", "", "const o: { a: number } = { a: id(1) }; return o.a;", 1],
+    ["a typed array element", "", "const a: number[] = [id(1)]; return a[0];", 1],
+  ])("runs a dynamic value flowing into %s", async (_label, helper, body, expected) => {
+    expect(await run(`${ID}${helper}export function main(): number {\n  ${body}\n}\n`)).toBe(expected);
   });
 
   // (#7833) On the standalone carrier-export projection no host calls an exported `any` contract: its export is its

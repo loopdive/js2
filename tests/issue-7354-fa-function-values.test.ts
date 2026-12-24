@@ -44,7 +44,7 @@ const LIB_PRINT =
 /** A closure pulls in the native realm, whose emission takes tens of seconds on a loaded box. */
 const SLOW = 240_000;
 
-async function run(source: string): Promise<"returned" | "threw"> {
+async function run(source: string, fileName = "test.js"): Promise<"returned" | "threw"> {
   for (const spy of [
     vi.spyOn(gc, "generateModule"),
     vi.spyOn(gc, "generateMultiModule"),
@@ -55,7 +55,7 @@ async function run(source: string): Promise<"returned" | "threw"> {
       throw new Error("strict request entered a direct generator");
     });
   await yieldToRpc();
-  const result = await compile(source, options());
+  const result = await compile(source, { ...options(), fileName });
   expect(messages(result).filter((message) => !LIB_PRINT.test(message))).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   try {
@@ -160,14 +160,12 @@ describe("#7354 Fa — function values on the Prepared path", () => {
   // The ABI join admits a closure only as a lifted closure body's `__self`: a nested function taking a captured
   // closure as a parameter (annotated TypeScript, so it reaches the join) still needs a boundary producer.
   it(
-    "refuses a closure in a callable contract anywhere but a closure body's `__self`",
+    "calls a typed closure from another function",
     async () => {
       const program =
         "function g(): number { const f = (a: number): number => a + 1; function inner(): number { return f(1); } " +
         "return inner(); } if (g() !== 2) throw 1;";
-      expect(await refusal(program, "standalone", "test.ts")).toContain(
-        "promise/reference callable contracts require an explicit boundary producer",
-      );
+      expect(await run(program, "test.ts")).toBe("returned");
     },
     SLOW,
   );

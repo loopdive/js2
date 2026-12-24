@@ -11,7 +11,6 @@ import {
   abortBodies,
   agreesWithNode,
   preparedOptions,
-  refusal,
   runPrepared,
   yieldToRpc,
 } from "./helpers/prepared-node-agreement.js";
@@ -223,11 +222,11 @@ describe("#7687 a local's storage is the join of its stores", () => {
     ]);
   }, 120_000);
 
-  it("a syntactically annotated local stored a dynamic value still refuses by name", async () => {
-    const message = await refusal(
-      `function f(state: any): number { var ch: number = 0; ch = state.current(); return ch; }\nvar r = f({ current: () => 1 });`,
-      { ...preparedOptions(), fileName: "test.ts", allowJs: false } as Test262CompileOptions,
-    );
-    expect(message).toContain('assignment to "ch" (f64) got dynamic');
+  // (#9018) Its type is a hint.
+  it("a syntactically annotated local holds a dynamic value", async () => {
+    const program =
+      "function f(state: any): number { var ch: number = 0; ch = state.current(); return ch; }\n" +
+      "if (f({ current: () => 'a' }) !== 'a') throw 1;";
+    expect(await runPrepared(program, { ...preparedOptions(), fileName: "test.ts", allowJs: false })).toBe("returned");
   }, 120_000);
 });
