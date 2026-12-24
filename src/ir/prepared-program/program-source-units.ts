@@ -413,7 +413,7 @@ function lowerUnitOnce(
   const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
   Object.assign(resolver, prepareSourceBuiltinResolvers(lowering, sourceRoots));
   const signature = lowering.signatures.get(unit.id);
-  const lowered = lowerFunctionAstToIr(declaration, {
+  const own = lowerFunctionAstToIr(declaration, {
     booleanReturnBoundary: sourceBooleanAnyResult(input.checker, declaration) ? declaration : undefined,
     ownerUnitId: unit.id,
     ...(lowering.sourceMap === undefined ? {} : { sourceMap: lowering.sourceMap(unit) }),
@@ -458,6 +458,7 @@ function lowerUnitOnce(
         ? "number"
         : undefined,
   });
+  const lowered = sealed ? sealed.withUnreached(unit.id, own, lowering.allocations) : own;
   assertSourceBooleanAnyReturns(input.checker, declaration, lowered.main);
   if (
     lowering.certifiedDelays.has(unit.id) &&
