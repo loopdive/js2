@@ -6,6 +6,7 @@ import * as emitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
@@ -189,3 +190,144 @@ it("keeps Boolean method bits private and resumes with the evaluated callee and 
     spy.mockRestore();
   }
 }, 120_000);
+
+const mixedSubject = `
+var Gate = function() { this.closed = false; };
+var methods = Gate.prototype;
+methods.maybe = function(flag) {
+  if (flag) {
+    if (this.closed) return false;
+    return true;
+  }
+  return undefined;
+};
+methods.test = function() {
+  var score = 0;
+  if (this.maybe(true)) score += 1;
+  if (this.maybe(false)) score += 2;
+  return score;
+};
+methods.expose = function(flag) { return this.maybe(flag); };
+export function run() {
+  var item = new Gate();
+  if (item.test() !== 1 || item.expose(true) !== true || item.expose(false) !== undefined) throw 1;
+  item.closed = true;
+  if (item.test() !== 0 || item.expose(true) !== false || item.expose(false) !== undefined) throw 2;
+  var token = {};
+  item.maybe = function() { return token; };
+  if (item.test() !== 3 || item.expose(false) !== token) throw 3;
+  item.maybe = function() { return ""; };
+  if (item.test() !== 0 || item.expose(true) !== "") throw 4;
+  return 42;
+}
+`;
+
+function assertMixedProjection(mod: WasmModule) {
+  const types = indexPhysicalTypes(mod.types).entries;
+  const entry = mod.functions.findIndex((fn) => fn.name.endsWith("__truth_bits"));
+  if (entry < 0) throw new Error("Missing private mixed-return truth entry");
+  const sig = types[mod.functions[entry]!.typeIdx]?.definition;
+  if (sig?.kind !== "func") throw new Error("Missing private signature");
+  expect(sig.params[1]?.kind).toBe("i32");
+  expect(sig.results.map((type) => type.kind)).toEqual(["i32"]);
+
+  let typedCalls = 0;
+  for (const fn of mod.functions) {
+    if (!fn.name.startsWith("__guarded_method_")) continue;
+    const block = fn.body[0];
+    if (block?.op !== "block") continue;
+    walkInstructionDag(block.body, (op) => {
+      if (op.op === "call" && absoluteFuncIndex(mod, op.funcIdx) === entry) typedCalls++;
+    });
+  }
+  expect(typedCalls).toBeGreaterThan(0);
+}
+
+it("keeps undefined exact in value calls while projecting a bit for mixed-return predicates", async () => {
+  const spy = vi.spyOn(emitter, "emitBinary");
+  try {
+    const result = await compileFixture(
+      mixedSubject,
+      'import { run } from "./scanner.mjs"; export function test(): number { return +run(); }',
+    );
+    expect(result.errors.map((error) => error.message)).toEqual([]);
+    expect(requiredPreparedEmission(result)?.target).toBe("standalone");
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+    const mod = new WebAssembly.Module(result.binary as BufferSource);
+    const { exports } = new WebAssembly.Instance(mod);
+    (exports.__module_init as () => void)();
+    expect((exports.test as () => number)()).toBe(42);
+    const captured = spy.mock.calls.at(-1)?.[0];
+    if (!captured) throw new Error("Missing Wasm emission");
+    assertMixedProjection(captured);
+  } finally {
+    spy.mockRestore();
+  }
+}, 120_000);
+
+it("forwards truth through guarded return wrappers and preserves arbitrary replacement values", async () => {
+  const subject = `
+    var Gate = function() { this.trace = 0; };
+    var methods = Gate.prototype;
+    methods.leaf = function(flag) { if (flag) return true; return false; };
+    methods.first = function(flag) { return this.leaf(flag); };
+    methods.second = function(flag) { return this.first(flag); };
+    var token = {};
+    function probe(row) {
+      var item = new Gate();
+      if (row === 2 || row === 7) item.leaf = function() { this.trace += 3; return token; };
+      if (row === 3) Object.defineProperty(item, "leaf", {
+        get: function() {
+          this.trace += 5;
+          return function() { this.trace += 7; return ""; };
+        }
+      });
+      if (row === 4) item.first = function() { this.trace += 11; return 0; };
+      if (row === 5) item.second = function() { this.trace += 13; return "truthy"; };
+      if (row === 6) Object.defineProperty(item, "leaf", {get: function() { this.trace += 17; throw 27; }});
+      try {
+        if (row === 7) return (item.second(true) === token ? 1 : 0) + 10 * item.trace;
+        return (item.second(row !== 1) ? 1 : 0) + 10 * item.trace;
+      } catch (e) { return e + 10 * item.trace; }
+    }
+  `;
+  const emit = vi.spyOn(emitter, "emitBinary");
+  try {
+    const result = await compileFixture(
+      subject + "\nexport { probe };",
+      'import { probe } from "./scanner.mjs"; export function test(row: number): number { return +probe(row); }',
+    );
+    expect(result.errors.map((error) => error.message)).toEqual([]);
+    expect(requiredPreparedEmission(result)?.target).toBe("standalone");
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+    const mod = emit.mock.calls.at(-1)?.[0];
+    if (!mod) throw new Error("Missing Wasm emission");
+    const privateReturns = mod.functions.filter(({ name }) => name.endsWith("__truth_bits"));
+    expect(privateReturns.length).toBeGreaterThanOrEqual(2);
+    const truth = mod.functions.findIndex(({ name }) => name === "__is_truthy");
+    for (const fn of privateReturns) {
+      const calls: number[] = [];
+      walkInstructionDag(fn.body, (op) => {
+        // (#8731) A call in return position is a tail call.
+        if (op.op === "call" || op.op === "return_call") calls.push(absoluteFuncIndex(mod, op.funcIdx));
+      });
+      expect(calls).not.toContain(truth);
+      expect(
+        calls.some(
+          (index) =>
+            mod.functions[index]?.name.startsWith("__guarded_method_") &&
+            mod.functions[index]?.name.includes("__truth"),
+        ),
+      ).toBe(true);
+    }
+    const module = new WebAssembly.Module(Uint8Array.from(result.binary));
+    const expected = runInNewContext(subject + "\nprobe") as (row: number) => number;
+    for (let row = 0; row < 8; row++) {
+      const { exports } = new WebAssembly.Instance(module);
+      (exports.__module_init as () => void)();
+      expect((exports.test as (row: number) => number)(row), "variant " + row).toBe(expected(row));
+    }
+  } finally {
+    emit.mockRestore();
+  }
+}, 60_000);

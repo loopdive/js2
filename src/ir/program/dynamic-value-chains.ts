@@ -4,11 +4,11 @@
  * (`dynamic-value-legalization.ts`): the kinds a value is proven to hold, the per-kind chains over the carrier, the
  * conversions (ToString, ToNumber). The pass decides which operation to rewrite; these build its replacement.
  */
-import type { irValueTypes } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } from "../core/intrinsics.js";
-import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { analyzePreparedValues, preparedCarrier, preparedTagProbe, type KnownKinds } from "./prepared-value-flow.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { ordinaryToPrimitive, type ToPrimitiveBuilders } from "./ordinary-to-primitive.js";
 import {
@@ -21,15 +21,7 @@ import {
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
 import { sharedCall } from "./shared-function-family.js";
-import {
-  hasBrand,
-  isArrayLiteralCall,
-  objectRoot,
-  plainError,
-  realmCall,
-  typeErrorThen,
-  whereInherits,
-} from "./dynamic-realm-calls.js";
+import { hasBrand, objectRoot, plainError, realmCall, typeErrorThen, whereInherits } from "./dynamic-realm-calls.js";
 import {
   BOOLEAN,
   CARRIER,
@@ -42,7 +34,6 @@ import {
   numberConst,
   statementIf,
 } from "./dynamic-value-types.js";
-import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, functionMethodTest, tagAnswer } from "./dynamic-builtin-methods.js";
@@ -58,7 +49,6 @@ import {
   TO_NUMBER_ARM,
   TO_STRING_ARM,
   TYPEOF_NAME,
-  carrierKindOf,
   holdsFamily,
   holdsRealmObject,
   objectKinds,
@@ -67,6 +57,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 
+export { knownKinds, valueDefinitions, type KnownKinds } from "./prepared-value-flow.js";
 export { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-types.js";
 /** Whether any of `tests` (at least one) holds, into the Boolean `result`. */
 export const anyOf = (b: Pick<ChainBuilders, "fresh">, tests: readonly Arm[]): Arm =>
@@ -111,40 +102,85 @@ export function byCode<K>(
   }, arm(last![0]));
 }
 
-/**
- * (#7354 Str2-c) The kind each value of `fn` is proven to hold: a box to the dynamic value proves its operand's, (F1)
- * the function-value projection its packed callable's, (F1b) a read of a declaration's home a function, (#7579) an
- * array literal and (#7609) a read of the global object an object, and the legalization records a concatenation's
- * result as a string and (F2) a
- * ToPrimitive's result as a primitive (`learn`). Any other value may hold every admitted kind.
- */
-export function knownKinds(
-  fn: IrFunction,
-  types: ReturnType<typeof irValueTypes>,
-  definitions: ReadonlyMap<IrValueId, IrInstr>,
-  admitted: readonly CarrierKind[],
-) {
-  const known = new Map<IrValueId, readonly CarrierKind[]>();
-  for (const block of fn.blocks)
-    for (const root of block.instrs)
-      forEachInstrDeep(root, (i) => {
-        const projected = functionValueOperand(i);
-        const kind =
-          i.kind === "box" && i.toType.kind === "dynamic"
-            ? carrierKindOf(i.value, types, definitions, i.toType.tag)
-            : projected !== undefined
-              ? carrierKindOf(projected, types, definitions)
-              : i.kind === "global.get" || isArrayLiteralCall(i) || i.kind === "dyn.global_object"
-                ? carrierKindOf(i.result!, types, definitions)
-                : undefined;
-        if (kind && kind !== "dynamic") known.set(i.result!, [kind]);
+/** Compute return and SSA facts together on the whole legalized Prepared IR.
+ * A nominal unit reference is an exact call; a prototype method name or a
+ * dispatcher operand is a prediction and grants no return fact. */
+export function specializePreparedKindTests(
+  functions: readonly IrFunction[],
+  unboxBoolean: boolean,
+): readonly IrFunction[] {
+  return analyzePreparedValues(functions).map(({ fn, types, path, boundsOf }) => {
+    let next = fn.valueCount;
+    let changed = false;
+    function rewrite(buffer: readonly IrInstr[], scope: ReturnType<typeof path>): IrInstr[] {
+      return buffer.flatMap((i): IrInstr[] => {
+        if (i.kind === "if" || i.kind === "if.stmt") {
+          return [
+            {
+              ...i,
+              then: i.then.length ? rewrite(i.then, scope.branch(i.cond, true)) : i.then,
+              else: i.else.length ? rewrite(i.else, scope.branch(i.cond, false)) : i.else,
+            },
+          ];
+        }
+        if (i.kind !== "intrinsic" && i.kind !== "unary")
+          return [mapNestedBuffers(i, (nested) => rewrite(nested, scope))];
+        const probe = preparedTagProbe(i);
+        let constant: boolean | undefined;
+        if (probe && preparedCarrier(types.get(probe.value))) {
+          const held = scope.kindsOf(probe.value);
+          if (!held.includes(probe.tag)) constant = false;
+          else if (held.length === 1) constant = true;
+        } else if (i.kind === "intrinsic" && !i.provider && i.id === "js.value.strict_eq" && i.args.length === 2) {
+          constant = scope.strictEqual(i.args[0]!, i.args[1]!);
+        } else if (
+          i.kind === "intrinsic" &&
+          !i.provider &&
+          i.id === "js.value.to_boolean" &&
+          i.args.length === 1 &&
+          preparedCarrier(types.get(i.args[0]!))
+        ) {
+          const held = scope.kindsOf(i.args[0]!);
+          const knownTruth = scope.truthOf(i.args[0]!);
+          if (knownTruth !== undefined) constant = knownTruth;
+          else if (held.every((kind) => kind === "undefined" || kind === "null")) constant = false;
+          else if (held.length === 1 && held[0] === "function") constant = true;
+          else if (held.length === 1 && (held[0] === "string" || held[0] === "number")) {
+            const bounds = boundsOf(i.args[0]!);
+            if (bounds?.min === 0 && bounds.max === 0) constant = false;
+            else if (bounds && (bounds.min > 0 || bounds.max < 0)) constant = true;
+          } else if (unboxBoolean && held.length === 1 && held[0] === "boolean") {
+            const value = next++ as IrValueId;
+            changed = true;
+            return [
+              { ...i, id: "js.boolean.unbox", result: value, resultType: BOOLEAN },
+              { kind: "unary", op: "i32.eqz", rand: value, result: next++ as IrValueId, resultType: I32 },
+              {
+                kind: "unary",
+                op: "i32.eqz",
+                rand: (next - 1) as IrValueId,
+                result: i.result,
+                resultType: i.resultType,
+              },
+            ];
+          }
+        }
+        if (constant === undefined) return [i];
+        changed = true;
+        return [
+          {
+            kind: "const",
+            value: { kind: "i32", value: Number(constant) },
+            result: i.result,
+            resultType: i.resultType,
+          },
+        ];
       });
-  return {
-    kindsOf: (value: IrValueId): readonly CarrierKind[] => known.get(value) ?? admitted,
-    learn: (value: IrValueId, kinds: readonly CarrierKind[]) => known.set(value, kinds),
-  };
+    }
+    const blocks = fn.blocks.map((block) => ({ ...block, instrs: rewrite(block.instrs, path(block.id)) }));
+    return changed ? { ...fn, blocks, valueCount: next } : fn;
+  });
 }
-export type KnownKinds = ReturnType<typeof knownKinds>;
 
 /** One arm of a chain or a branch: its instructions, answering into `result`. */
 export type Arm = (result: IrValueId) => IrInstr[];
@@ -415,7 +451,7 @@ export function chainBuilders(
   const answeringProxies = kindChains(true);
   /** (#7354 Str2) `typeof value`'s answer string into `result`; the caller first follows proxies to their targets. */
   const typeofText = (instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] =>
-    answeringProxies.kindChain(instr, value, result, (kind, r) => [text(TYPEOF_NAME[kind], r)]);
+    answeringProxies.kindChain(instr, value, result, (kind, r) => [text(TYPEOF_NAME[kind], r)], kinds.kindsOf(value));
   return {
     kinds,
     admitted,
