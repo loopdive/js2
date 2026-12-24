@@ -9,19 +9,19 @@
  * its sites call (`src/ir/objects/shared-functions.ts`), whose body the dynamic-value legalization writes as the algorithm.
  * The table below also names the built-in algorithms that are shared by themselves: the joins of an Array, (#8363)
  * `JSON.stringify`, (#8575) the two `from`, (#8822) `super(…)` of a built-in and (#8829) the rare receivers of a sloppy
- * `this`.
+ * `this`; and it holds the families of (#8541) the object operations and (#8863) the member accesses with a computed
+ * key.
  */
-import { irRuntimeFuncRef } from "../core/callable-bindings.js";
-import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
 import {
   IR_DYN_ADD_FN,
   NUMERIC_OPERATORS,
   UNARY_NUMERIC_OPERATORS,
 } from "../../shared/contracts/dynamic-operator-helpers.js";
-import { OBJECT_OPERATION_FUNCTIONS } from "./dynamic-object-operations.js";
+import { SHARED_OBJECT_OPERATION } from "./dynamic-object-operations.js";
+import { SHARED_MEMBER_ACCESS } from "./dynamic-shared-member-access.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, F64 } from "./dynamic-value-types.js";
+import type { SharedFunction } from "./shared-function-family.js";
 
 /**
  * A receiver of OrdinaryToPrimitive with a hint (§7.1.1: `string` for ToString, `number` for ToNumber, `default` for
@@ -111,13 +111,6 @@ const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(v
 export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant | undefined =>
   VARIANT_OF_HELPER.get(symbol);
 
-/** A shared function (`src/ir/objects/shared-functions.ts`): its dynamic parameters, and its result unless dynamic. */
-export interface SharedFunction {
-  readonly name: string;
-  readonly parameters: readonly string[];
-  readonly result?: IrType;
-}
-
 const VALUE: readonly string[] = ["value"];
 const FROM: readonly string[] = ["constructor", "items", "mapfn", "thisArg"];
 const OPERANDS: readonly string[] = ["left", "right"];
@@ -149,20 +142,9 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   ]),
   ...operatorRows(NUMERIC_OPERATORS, OPERANDS),
   ...operatorRows(UNARY_NUMERIC_OPERATORS, VALUE),
-  ...OBJECT_OPERATION_FUNCTIONS,
+  ...SHARED_OBJECT_OPERATION.functions,
+  ...SHARED_MEMBER_ACCESS.functions,
 ]);
 
 /** The shared conversion a helper symbol names, if it names one. ToNumber's slow arms answer a Number. */
 export const sharedConversionFunction = (symbol: string): SharedFunction | undefined => SHARED_CONVERSIONS.get(symbol);
-
-/** A conversion site's call of the shared helper `symbol` on `args`, into `result` of `resultType`. */
-export function sharedConversionCall(
-  instr: IrInstr,
-  symbol: string,
-  args: readonly IrValueId[],
-  result: IrValueId,
-  resultType: IrType,
-): IrInstr {
-  const site = instr.site === undefined ? {} : { site: instr.site };
-  return { kind: "call", target: irRuntimeFuncRef(symbol), args, result, resultType, ...site };
-}
