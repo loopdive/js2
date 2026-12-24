@@ -1,0 +1,1081 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-24T07:19:13.999Z",
+  "commit": "f7a27710be8d20a136f405604faf76abec0a8b3e",
+  "node": "v22.24.0",
+  "compilerPath": "ir",
+  "packages": [
+    {
+      "name": "@jridgewell/sourcemap-codec",
+      "version": "1.6.0",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "acorn",
+      "version": "8.19.2",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "ansi-regex",
+      "version": "6.6.0",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "ir/from-ast: unsupported expression kind TaggedTemplateExpression in <module-init>"
+    },
+    {
+      "name": "ansi-styles",
+      "version": "7.0.0",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 3,
+      "error": "aborted: dynamic operation Number.parseInt is not reachable on this path yet (#7350 B3bc) has no Prepared intrinsic"
+    },
+    {
+      "name": "arg",
+      "version": "5.0.2",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "argparse",
+      "version": "3.0.5",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 1,
+      "error": "class _AttributeHolder is in a program that reads `new.target`, which `super(…)` does not pass on yet (#8167)"
+    },
+    {
+      "name": "balanced-match",
+      "version": "5.0.2",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "base64-js",
+      "version": "1.5.1",
+      "outcome": "matches",
+      "matched": 3,
+      "total": 3,
+      "error": null
+    },
+    {
+      "name": "big.js",
+      "version": "7.0.1",
+      "outcome": "matches",
+      "matched": 3,
+      "total": 3,
+      "error": null
+    },
+    {
+      "name": "bignumber.js",
+      "version": "11.1.5",
+      "outcome": "matches",
+      "matched": 3,
+      "total": 3,
+      "error": null
+    },
+    {
+      "name": "brace-expansion",
+      "version": "5.1.6",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "braces",
+      "version": "3.0.3",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "ir/from-ast: direct call to \"flat\" has no exact AST-site plan in <module-init>__closure_11__closure_12"
+    },
+    {
+      "name": "bytes",
+      "version": "3.1.2",
+      "outcome": "matches",
+      "matched": 3,
+      "total": 3,
+      "error": null
+    },
+    {
+      "name": "camelcase",
+      "version": "10.0.1",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 3,
+      "error": "aborted: RegExp pattern outside the run-time compiler"
+    },
+    {
+      "name": "change-case",
+      "version": "5.4.4",
+      "outcome": "matches",
+      "matched": 3,
+      "total": 3,
+      "error": null
+    },
+    {
+      "name": "classnames",
+      "version": "2.5.1",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "clsx",
+      "version": "2.1.1",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "color",
+      "version": "5.0.3",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 2,
+      "error": "aborted: array spread over a string"
+    },
+    {
+      "name": "color-convert",
+      "version": "3.1.3",
+      "outcome": "stops",
+      "matched": 3,
+      "total": 4,
+      "error": "aborted: dynamic operation Number.parseInt is not reachable on this path yet (#7350 B3bc) has no Prepared intrinsic"
+    },
+    {
+      "name": "color-name",
+      "version": "2.1.1",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "color-string",
+      "version": "2.1.4",
+      "outcome": "stops",
+      "matched": 1,
+      "total": 3,
+      "error": "aborted: dynamic operation Number.parseInt is not reachable on this path yet (#7350 B3bc) has no Prepared intrinsic"
+    },
+    {
+      "name": "compare-versions",
+      "version": "6.1.1",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "content-type",
+      "version": "3.1.1",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "cookie",
+      "version": "2.0.2",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "crc-32",
+      "version": "1.2.2",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "csv-parse",
+      "version": "7.0.3",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 1,
+      "error": "module binding normalize_columns_array has no exact typed storage: unsupported"
+    },
+    {
+      "name": "date-fns",
+      "version": "4.4.0",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 2,
+      "error": "aborted: call through a value of a built-in the realm cannot call"
+    },
+    {
+      "name": "dayjs",
+      "version": "1.11.23",
+      "outcome": "stops",
+      "matched": 1,
+      "total": 2,
+      "error": "unreachable in native-realm:builtins:unmodelled:%Date.prototype%"
+    },
+    {
+      "name": "decamelize",
+      "version": "7.0.0",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "RegExp literal exceeds constant-array storage"
+    },
+    {
+      "name": "decimal.js",
+      "version": "10.6.0",
+      "outcome": "matches",
+      "matched": 3,
+      "total": 3,
+      "error": null
+    },
+    {
+      "name": "deepmerge",
+      "version": "4.3.1",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "define-properties",
+      "version": "1.2.1",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "dequal",
+      "version": "2.0.3",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "diff",
+      "version": "10.0.1",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "class WordDiff has a `super` reference other than a derived constructor's own `super(…)` call (#8167), which the Prepared path does not define yet"
+    },
+    {
+      "name": "dlv",
+      "version": "1.1.3",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "dot-prop",
+      "version": "10.2.0",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 3,
+      "error": "aborted: dynamic operation Number.parseInt is not reachable on this path yet (#7350 B3bc) has no Prepared intrinsic"
+    },
+    {
+      "name": "dset",
+      "version": "3.1.4",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "emoji-regex",
+      "version": "11.0.0",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 1,
+      "error": "p reads an export with no Prepared home"
+    },
+    {
+      "name": "entities",
+      "version": "9.0.0",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 3,
+      "error": "class HtmlEntityDecoder has a `super` reference other than a derived constructor's own `super(…)` call (#8167), which the Prepared path does not define yet"
+    },
+    {
+      "name": "es-errors",
+      "version": "1.3.0",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "escape-html",
+      "version": "1.0.3",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "escape-string-regexp",
+      "version": "5.0.0",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "esprima",
+      "version": "4.0.1",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 2,
+      "error": "aborted: a prototype change of or to an object that is no ordinary one"
+    },
+    {
+      "name": "estraverse",
+      "version": "5.3.0",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "esutils",
+      "version": "2.0.3",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "eventemitter3",
+      "version": "5.0.4",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 1,
+      "error": "`export default <expression>` is evaluated only for an importer's read of its home"
+    },
+    {
+      "name": "extend",
+      "version": "3.0.2",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "fast-deep-equal",
+      "version": "3.1.3",
+      "outcome": "matches",
+      "matched": 3,
+      "total": 3,
+      "error": null
+    },
+    {
+      "name": "fast-json-stable-stringify",
+      "version": "2.1.0",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "fastest-levenshtein",
+      "version": "1.0.16",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "fflate",
+      "version": "0.8.4",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 1,
+      "error": "ir/from-ast: direct call to \"createRequire\" has no exact AST-site plan in <module-init>"
+    },
+    {
+      "name": "fill-range",
+      "version": "7.1.1",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 3,
+      "error": "unknown thrown value: the module exports no exception tag"
+    },
+    {
+      "name": "flat",
+      "version": "6.0.1",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 2,
+      "error": "aborted: ir/from-ast: identifier \"keyIdentity\" is not in scope in flatten"
+    },
+    {
+      "name": "fraction.js",
+      "version": "5.3.4",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "ir/from-ast: identifier \"BigInt\" is not in scope in <module-init>"
+    },
+    {
+      "name": "function-bind",
+      "version": "1.1.2",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "fuse.js",
+      "version": "7.5.0",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 1,
+      "error": "ir/from-ast: compound assign RHS has no numeric carrier (got dynamic) in <module-init>__closure_109"
+    },
+    {
+      "name": "graphemer",
+      "version": "1.4.0",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "has-symbols",
+      "version": "1.1.0",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "hash-sum",
+      "version": "2.0.0",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "hasown",
+      "version": "2.0.4",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "he",
+      "version": "2.0.0",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 3,
+      "error": "p.encode() has no direct-call plan"
+    },
+    {
+      "name": "ieee754",
+      "version": "1.2.1",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "immer",
+      "version": "11.2.26",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 1,
+      "error": "class DraftMap is read before its definition may have run (`new DraftMap(target, parent)`, its TDZ: #7842)"
+    },
+    {
+      "name": "indent-string",
+      "version": "6.0.0",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "ini",
+      "version": "7.0.0",
+      "outcome": "stops",
+      "matched": 1,
+      "total": 2,
+      "error": "aborted: call through a value of a built-in the realm cannot call"
+    },
+    {
+      "name": "is-callable",
+      "version": "1.2.7",
+      "outcome": "stops",
+      "matched": 2,
+      "total": 3,
+      "error": "aborted: Function.prototype.toString without source"
+    },
+    {
+      "name": "is-extglob",
+      "version": "2.1.1",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "is-glob",
+      "version": "4.0.3",
+      "outcome": "matches",
+      "matched": 3,
+      "total": 3,
+      "error": null
+    },
+    {
+      "name": "is-number",
+      "version": "7.0.0",
+      "outcome": "matches",
+      "matched": 3,
+      "total": 3,
+      "error": null
+    },
+    {
+      "name": "is-plain-object",
+      "version": "5.1.0",
+      "outcome": "stops",
+      "matched": 1,
+      "total": 2,
+      "error": "aborted: member read 'constructor' of an object without it: Object.prototype's own, which the realm lacks"
+    },
+    {
+      "name": "is-regex",
+      "version": "1.2.1",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "module binding undefined has no exact typed storage: not-direct"
+    },
+    {
+      "name": "js-md5",
+      "version": "0.11.0",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "js-sha256",
+      "version": "1.1.0",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 2,
+      "error": "aborted: ir/from-ast: direct call to \"createHash\" has no exact AST-site plan in createNodeMethod__closure_0"
+    },
+    {
+      "name": "js-yaml",
+      "version": "5.6.1",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "ir/from-ast: unsupported expression kind TaggedTemplateExpression in <module-init>"
+    },
+    {
+      "name": "json-stringify-safe",
+      "version": "5.0.1",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "json5",
+      "version": "2.2.3",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 2,
+      "error": "aborted: call through a value of a built-in the realm cannot call"
+    },
+    {
+      "name": "kind-of",
+      "version": "6.0.3",
+      "outcome": "stops",
+      "matched": 5,
+      "total": 7,
+      "error": "unreachable in native-realm:builtins:unmodelled:%Map%"
+    },
+    {
+      "name": "klona",
+      "version": "2.0.6",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 1,
+      "error": "aborted: JSON.stringify of a Date needs Date.prototype.toJSON"
+    },
+    {
+      "name": "leven",
+      "version": "4.1.0",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "lines-and-columns",
+      "version": "2.0.4",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "lodash",
+      "version": "4.18.1",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 5,
+      "error": "dynamic operation ToPrimitive of an object in a program that names 'Symbol' has no Prepared intrinsic"
+    },
+    {
+      "name": "lodash.isequal",
+      "version": "4.5.0",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "dynamic operation ToPrimitive of an object in a program that names 'Symbol' has no Prepared intrinsic"
+    },
+    {
+      "name": "lodash.merge",
+      "version": "4.6.2",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 1,
+      "error": "dynamic operation ToPrimitive of an object in a program that names 'Symbol' has no Prepared intrinsic"
+    },
+    {
+      "name": "lru-cache",
+      "version": "11.6.6",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 1,
+      "error": "ir/from-ast: direct call to \"e\" has no exact AST-site plan in <module-init>"
+    },
+    {
+      "name": "markdown-it",
+      "version": "15.2.1",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 1,
+      "error": "the namespace object of a module that runs no top-level code (#8162)"
+    },
+    {
+      "name": "marked",
+      "version": "18.4.4",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "ir/from-ast: identifier \"r\" is not in scope in <module-init>__closure_116__closure_117"
+    },
+    {
+      "name": "md5",
+      "version": "2.3.0",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "micromatch",
+      "version": "4.0.8",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "ir/from-ast: direct call to \"flat\" has no exact AST-site plan in <module-init>__closure_11__closure_12"
+    },
+    {
+      "name": "mime",
+      "version": "4.1.2",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "min-indent",
+      "version": "1.0.1",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "minimatch",
+      "version": "11.0.22",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "ir/from-ast: redeclaration of 'n' in <module-init>__closure_15"
+    },
+    {
+      "name": "minimist",
+      "version": "1.2.8",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "mitt",
+      "version": "3.0.1",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "moment",
+      "version": "2.31.0",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "ms",
+      "version": "2.1.3",
+      "outcome": "matches",
+      "matched": 4,
+      "total": 4,
+      "error": null
+    },
+    {
+      "name": "murmurhash-js",
+      "version": "1.0.0",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "nanoevents",
+      "version": "10.0.0",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "object-assign",
+      "version": "4.1.1",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "object-hash",
+      "version": "3.0.0",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 1,
+      "error": "unknown thrown value: the module exports no exception tag"
+    },
+    {
+      "name": "pako",
+      "version": "3.0.3",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "papaparse",
+      "version": "5.7.2",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "parse-json",
+      "version": "8.3.0",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "dynamic operation member read 'captureStackTrace' of an Error constructor (V8's own property) has no Prepared intrinsic"
+    },
+    {
+      "name": "path-to-regexp",
+      "version": "9.0.1",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 2,
+      "error": "aborted: ir/from-ast: identifier \"combinations\" is not in scope in pathToRegexp__closure_0__closure_1"
+    },
+    {
+      "name": "picocolors",
+      "version": "1.1.1",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 2,
+      "error": "unknown thrown value: the module exports no exception tag"
+    },
+    {
+      "name": "picomatch",
+      "version": "4.0.7",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "ir/from-ast: direct call to \"create\" has no exact AST-site plan in <module-init>__closure_39__closure_41"
+    },
+    {
+      "name": "pluralize",
+      "version": "8.0.0",
+      "outcome": "matches",
+      "matched": 4,
+      "total": 4,
+      "error": null
+    },
+    {
+      "name": "postcss-value-parser",
+      "version": "4.2.0",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "punycode",
+      "version": "2.3.1",
+      "outcome": "matches",
+      "matched": 4,
+      "total": 4,
+      "error": null
+    },
+    {
+      "name": "qs",
+      "version": "6.17.2",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "module binding undefined has no exact typed storage: not-direct"
+    },
+    {
+      "name": "quick-lru",
+      "version": "8.0.0",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "ramda",
+      "version": "0.33.0",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 4,
+      "error": "a direct call of compose installs no receiver for its 'this'"
+    },
+    {
+      "name": "react",
+      "version": "19.3.1",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 3,
+      "error": "unreachable in native-realm:builtins:unmodelled:%console%"
+    },
+    {
+      "name": "react-is",
+      "version": "19.3.1",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "redux",
+      "version": "5.0.1",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 3,
+      "error": "aborted: Number.prototype.toString(radix) of a fraction the native formatter cannot print exactly (#7653)"
+    },
+    {
+      "name": "roman-numerals",
+      "version": "0.3.2",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "seedrandom",
+      "version": "3.0.5",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "semver",
+      "version": "7.8.6",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 4,
+      "error": "aborted: ir/from-ast: direct call to \"parseOptions\" has no exact AST-site plan in __cjs_body__closure_0"
+    },
+    {
+      "name": "slash",
+      "version": "5.1.0",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "smol-toml",
+      "version": "1.9.1",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "class TomlDate has a `super` reference other than a derived constructor's own `super(…)` call (#8167), which the Prepared path does not define yet"
+    },
+    {
+      "name": "source-map-js",
+      "version": "1.3.0",
+      "outcome": "stops",
+      "matched": 0,
+      "total": 1,
+      "error": "aborted: ir/from-ast: direct call to \"compareGenerated\" has no exact AST-site plan in __cjs_body__closure_10"
+    },
+    {
+      "name": "string-width",
+      "version": "9.0.0",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "ir/from-ast: unsupported expression kind TaggedTemplateExpression in <module-init>"
+    },
+    {
+      "name": "strip-ansi",
+      "version": "8.0.0",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "ir/from-ast: unsupported expression kind TaggedTemplateExpression in <module-init>"
+    },
+    {
+      "name": "strip-indent",
+      "version": "4.1.1",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "tiny-invariant",
+      "version": "1.3.3",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "tinycolor2",
+      "version": "1.6.0",
+      "outcome": "matches",
+      "matched": 3,
+      "total": 3,
+      "error": null
+    },
+    {
+      "name": "title-case",
+      "version": "4.3.2",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "to-regex-range",
+      "version": "5.0.1",
+      "outcome": "matches",
+      "matched": 2,
+      "total": 2,
+      "error": null
+    },
+    {
+      "name": "toposort",
+      "version": "2.0.2",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "uuid",
+      "version": "14.0.3",
+      "outcome": "stops",
+      "matched": 1,
+      "total": 2,
+      "error": "aborted: ir/from-ast: direct call to \"createHash\" has no exact AST-site plan in sha1"
+    },
+    {
+      "name": "wrap-ansi",
+      "version": "11.0.0",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 1,
+      "error": "ir/from-ast: unsupported expression kind TaggedTemplateExpression in <module-init>"
+    },
+    {
+      "name": "yallist",
+      "version": "5.0.0",
+      "outcome": "matches",
+      "matched": 1,
+      "total": 1,
+      "error": null
+    },
+    {
+      "name": "yaml",
+      "version": "2.9.1",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "class Pair is read before its definition may have run (`new Pair(k, v)`, its TDZ: #7842)"
+    },
+    {
+      "name": "yargs-parser",
+      "version": "22.0.1",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 1,
+      "error": "ir/from-ast: identifier \"argv\" is not in scope in YargsParser_parse__closure_0"
+    },
+    {
+      "name": "zod",
+      "version": "4.6.7",
+      "outcome": "refused",
+      "matched": 0,
+      "total": 2,
+      "error": "class Definition is read before its definition may have run (`newError(Definition)`, its TDZ: #7842)"
+    }
+  ]
+}

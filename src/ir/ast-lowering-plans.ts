@@ -92,7 +92,8 @@ export interface IrDirectCallSignature extends IrClosureSignature {
   readonly leadingFunctionObject?: true;
   /**
    * (#8167) A derived class's constructor takes its frame as leading parameters before `params`: the heritage, the
-   * object `new` made and the record of its `this` binding (`derived-constructors.ts`). Only its trampoline calls it.
+   * object `new` made, its `new.target` and the record of its `this` binding (`derived-constructors.ts`). Only its
+   * trampoline calls it.
    */
   readonly leadingDerivedFrame?: true;
   /**

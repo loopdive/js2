@@ -29,9 +29,9 @@ upstream `main`.
 **The goal is measured on the Prepared whole-program path (decision of
 2026-11-16).** "IR-only" means a test passes under `TEST262_COMPILER_PATH=ir`
 (front door `wholeProgram: { kind: "prepared-program-required" }`), the figure
-the merge queue gates on for the current edition
-(`scripts/test262-current-edition.json`, ES5: a pass → not-pass of that
-edition parks the PR, #7551) and CI measures daily for the whole corpus, which
+the merge queue gates on for every edition through `gatedThrough`
+(`scripts/test262-current-edition.json`, ES2015: a pass → not-pass of those
+editions parks the PR, #7551, #8864) and CI measures daily for the whole corpus, which
 is what the site publishes and shows by default (#7537), plus the current
 edition's figure from the newest landed merge when that is newer, with its own
 commit and date (#7616). On 2026-11-16 that
@@ -285,8 +285,9 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 **Cadence (#7551, owner decision 2026-11-26; #7537, 2026-11-27).**
 
 - **Merge queue:** the required `merge shard reports` check runs test262 on
-  the IR path (`TEST262_COMPILER_PATH=ir`, standalone), for the current
-  edition only (`scripts/test262-current-edition.json`, ES5, 102 shards).
+  the IR path (`TEST262_COMPILER_PATH=ir`, standalone), for every
+  edition through `gatedThrough` (`scripts/test262-current-edition.json`, ES5
+  and ES2015, 48 shards, #8864).
   - It diffs per test against the IR measurement of the group's base commit.
   - To move a test out of the edition on purpose, list it with a reason in
     `scripts/test262-edition-reclassified.json` in the same PR. Otherwise it

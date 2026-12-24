@@ -599,7 +599,7 @@ test("IR merge keeps the site-facing reports to the full scope and gates the edi
   const report = step("Report the edition against that baseline, re-checking what it would act on (#7551, #7537)");
   assert.match(
     report,
-    /scripts\/test262-edition-verdict\.sh ir-measurement\/results\.jsonl ir-measurement\/scope\.json current \\\s+ir-baseline ir-measurement\/prs\.json ir-measurement/,
+    /scripts\/test262-edition-verdict\.sh ir-measurement\/results\.jsonl ir-measurement\/scope\.json gated \\\s+ir-baseline ir-measurement\/prs\.json ir-measurement/,
   );
   assert.match(report, /GITHUB_STEP_SUMMARY/);
   // (#7537) The job that runs the measured code holds no write scope; the
@@ -641,10 +641,10 @@ test("IR shards take their partition from the plan and filter to the edition onl
     shard,
     /max-parallel: \$\{\{ fromJSON\(needs\.compiler-path-measurement-plan\.outputs\.max_parallel\) \}\}/,
   );
-  const select = shard.slice(shard.indexOf("      - name: Select the current edition's tests"));
+  const select = shard.slice(shard.indexOf("      - name: Select the gated editions' tests"));
   assert.match(select, /if: needs\.compiler-path-measurement-plan\.outputs\.scope == 'edition'/);
   assert.match(select, /TEST262_PATH_FILTER_FILE=/);
-  assert.ok(shard.indexOf("Select the current edition's tests") < shard.indexOf("      - name: Run shard"));
+  assert.ok(shard.indexOf("Select the gated editions' tests") < shard.indexOf("      - name: Run shard"));
 });
 // main's first-parent line, newest first: "head" landed after the full run's "source", "older" before it.
 const MAIN_LINE = ["head", "source", "older"];
@@ -658,7 +658,8 @@ const editionArtifact = (id, sha, created_at = "2026-11-27T12:00:00Z") => ({
   workflow_run: { id: `${sha}-run`, head_branch: `gh-readonly-queue/main/pr-1-${sha}`, head_sha: sha },
 });
 // What merge-ir-measurement writes for an edition run: rows of the edition, scope.json, the report.
-function editionRunFiles(sha, { scope = {}, report = {}, rows } = {}) {
+// `editionPaths`: the edition's own files, when the run measured later editions too (#8864).
+function editionRunFiles(sha, { scope = {}, report = {}, rows, editionPaths } = {}) {
   const results = rows ?? [
     { file: "test/a.js", status: "pass" },
     { file: "test/b.js", status: "pass" },
@@ -676,6 +677,7 @@ function editionRunFiles(sha, { scope = {}, report = {}, rows } = {}) {
     },
     "edition-report.json": { edition: "ES5", sourceSha: sha, counts: { pass: 2, total: results.length }, ...report },
     "results.jsonl": results.map((row) => JSON.stringify(row)).join("\n") + "\n",
+    ...(editionPaths ? { "edition-paths.txt": editionPaths.join("\n") + "\n" } : {}),
   };
 }
 const mainArtifact = (id) => ({
@@ -1133,6 +1135,10 @@ test("a wrong, unreadable or inconsistent edition artifact is refused with a war
           }),
       },
     ],
+    [
+      "an edition file without a row",
+      { editionRun: () => editionRunFiles("head", { editionPaths: ["test/a.js", "test/gone.js"] }) },
+    ],
     ["no scope.json", { editionRun: missing("scope.json") }],
     ["no edition report", { editionRun: missing("edition-report.json") }],
     ["no results", { editionRun: missing("results.jsonl") }],
@@ -1210,4 +1216,14 @@ test("the edition history keeps the newest edition measurement of each day", () 
 });
 test("the deploy publishes through the measurement script", () => {
   assert.match(pagesWorkflow, /run: node scripts\/test262-ir-site-measurements\.mjs\n/);
+});
+
+test("a queue run that also measured later editions shows only the current edition's rows (#8864)", () => {
+  const result = retrieveMeasurements([mainArtifact(100)], allCompileErrors, {
+    editionFiles: fullWithEditions,
+    editionArtifacts: [editionArtifact(500, "head")],
+    editionRun: () => editionRunFiles("head", { editionPaths: ["test/a.js", "test/d.js"] }),
+  });
+  const { edition, pass, fail, total } = publishedEditions(result).currentEdition;
+  assert.deepEqual({ edition, pass, fail, total }, { edition: "ES5", pass: 1, fail: 1, total: 2 });
 });
