@@ -350,6 +350,7 @@
         "src/backend/wasmgc/resources/native-values.ts",
         "src/backend/wasmgc/resources/native-string-number.ts",
         "src/backend/wasmgc/resources/native-json-reviver.ts",
+        "src/backend/wasmgc/resources/native-decimal-binary64.ts",
         "src/backend/wasmgc/resources/native-json-parse.ts",
         "src/backend/wasmgc/resources/native-string-flatten.ts",
         "src/backend/wasmgc/resources/native-argument-vectors.ts",
@@ -500,6 +501,7 @@
         "src/runtime/wasmgc/values/json-bodies.ts",
         "src/runtime/wasmgc/values/json-parse-errors.ts",
         "src/runtime/wasmgc/values/raw-json-body.ts",
+        "src/runtime/wasmgc/values/decimal-fast-binary64.ts",
         "src/runtime/wasmgc/values/decimal-to-binary64.ts",
         "src/runtime/wasmgc/values/json-parse-string.ts",
         "src/runtime/wasmgc/values/json-reviver-bodies.ts",
@@ -3255,6 +3257,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-decimal-binary64.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-json-parse.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -3361,6 +3368,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/raw-json-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/decimal-fast-binary64.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
