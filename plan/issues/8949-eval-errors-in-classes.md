@@ -51,3 +51,9 @@ Two of these rules were in no check, and the class value path refused every dire
 ### Not here
 
 A valid text (`new.target`, `super.x`, `this.#m`) runs in the caller's scope, which is a step of its own.
+
+## Result (2026-12-24)
+
+Of the 116 class files whose name says that the text is an error, 104 pass, each run alone on the IR path. The other 12
+have a valid text after all (`new.target` in a field), which issue 8949 leaves out: "Reach 100% test262 on IR path"
+builds it. Which texts are rejected agrees with node for every row of `tests/issue-8949-eval-errors-in-classes.test.ts`.
