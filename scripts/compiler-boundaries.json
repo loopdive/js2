@@ -170,6 +170,8 @@
         "src/ir/analysis/function-uses.ts",
         "src/ir/analysis/known-callers.ts",
         "src/ir/analysis/word-calls.ts",
+        "src/ir/analysis/index-conversions.ts",
+        "src/ir/analysis/wide-values.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts"
@@ -15844,6 +15846,14 @@
       "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
     },
     {
+      "path": "src/ir/passes/widen-integers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8964",
+      "nextBoundary": "The pass only reads clean analysis and core modules. It becomes an ir-passes root together with narrow-integers.ts, which it follows."
+    },
+    {
       "path": "src/ir/passes/narrow-integers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22448,6 +22458,16 @@
     },
     {
       "path": "src/ir/analysis/word-values.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/index-conversions.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/wide-values.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

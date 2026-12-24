@@ -1,0 +1,194 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * Which numbers of a function are computed as an i64 (#8964): an integer past int32 that f64 holds exactly, such as the
+ * index `x * 15 + i` of two int32, and an integer or NaN, such as an element of a typed array that may be missing.
+ *
+ * NaN is an i64 far below every safe integer. Adding to it leaves it there, and most comparisons answer for it what they
+ * answer for NaN. A number that some user takes as an f64 stays one.
+ */
+import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
+import {
+  forEachInstrDeep,
+  type IrBinop,
+  type IrFunction,
+  type IrInstr,
+  type IrInstrBinary,
+  type IrInstrUnary,
+  type IrValueId,
+} from "../core/nodes.js";
+import { asVal } from "../core/types.js";
+import { usesOf, type FunctionUses } from "./function-uses.js";
+import { indexConversionsOf } from "./index-conversions.js";
+import { int32Range, integersOf, safeRange, type NumberRange } from "./integer-range.js";
+import { leastFixpointOfQuestions } from "./least-fixpoint.js";
+import { isWordOperator } from "./operator-ranges.js";
+import type { IntegerRanges } from "./value-ranges.js";
+
+export const WIDE_ARITHMETIC: ReadonlyMap<IrBinop, IrBinop> = new Map([
+  ["f64.add", "i64.add"],
+  ["f64.sub", "i64.sub"],
+  ["f64.mul", "i64.mul"],
+]);
+
+/** These answer an integer as it is, and NaN too. */
+const ROUNDINGS: ReadonlySet<string> = new Set(["f64.trunc", "f64.floor", "f64.ceil"]);
+
+/**
+ * How far one sum may move NaN. It starts 2^62 below zero and is found below the safe integers, so it takes millions
+ * of sums to move it out of there, and the ones of a loop are kept from adding up.
+ */
+const MAX_NAN_STEP = 2 ** 40;
+
+export class WideValues {
+  private readonly uses: FunctionUses;
+  private readonly indexes: ReadonlySet<IrInstrUnary>;
+  private readonly loopWrites: ReadonlySet<IrInstr>;
+
+  constructor(
+    fn: IrFunction,
+    private readonly ranges: IntegerRanges,
+  ) {
+    this.uses = usesOf(fn);
+    this.indexes = indexConversionsOf(fn, ranges.defs);
+    this.loopWrites = loopWritesOf(fn);
+  }
+
+  canBeNaN(number: IrValueId): boolean {
+    return this.ranges.numbersOf(number)?.orNaN === true;
+  }
+
+  /** The number is computed as an i64. */
+  isWide(number: IrValueId): boolean {
+    return !this.isEitherWay(number) && !this.staysNumber(number);
+  }
+
+  isWideSlot(slot: number): boolean {
+    return !this.staysNumberSlot(slot);
+  }
+
+  /** The relation that `instr` asks of two i64. */
+  wideRelationOf({ op, lhs, rhs }: IrInstrBinary): NumberRelation | undefined {
+    const comparison = numberComparisonOf(op);
+    if (comparison?.operands !== "f64" || !(this.isWide(lhs) || this.isWide(rhs))) return undefined;
+    return this.staysNumber(lhs) || this.staysNumber(rhs) ? undefined : comparison.relation;
+  }
+
+  /** The conversion to an i32 only makes an index: what it answers for a number that is none does not count. */
+  isIndex(conversion: IrInstrUnary): boolean {
+    return this.indexes.has(conversion);
+  }
+
+  /** The conversion answers the low 32 bits of the number, or 0 for NaN. */
+  private isWordConversion({ op, rand }: IrInstrUnary): boolean {
+    const range = this.ranges.numbersOf(rand);
+    return op === "i32.trunc_sat_f64_s" && range !== undefined && int32Range(integersOf(range)) !== undefined;
+  }
+
+  isRounding(instr: IrInstr): boolean {
+    return instr.kind === "unary" && ROUNDINGS.has(instr.op);
+  }
+
+  /** A constant, or a number that was widened from an i32: it is there as an f64 and as an i64. */
+  private isEitherWay(number: IrValueId): boolean {
+    const def = this.ranges.defs.get(number);
+    if (def?.kind === "const") return true;
+    if (def?.kind === "unary") return def.op === "f64.convert_i32_s";
+    return def?.kind === "binary" && isWordOperator(def.op);
+  }
+
+  // As in `WordValues`, the questions look for a reason against the i64.
+  private readonly solved = leastFixpointOfQuestions();
+
+  private readonly staysNumber = this.solved((number: IrValueId): boolean => {
+    const def = this.ranges.defs.get(number);
+    if (!def?.resultType || asVal(def.resultType)?.kind !== "f64") return true;
+    if (!isExact(this.ranges.numbersOf(number))) return true;
+    if (this.isEitherWay(number)) return false;
+    if (this.isReadAsNumber(number)) return true;
+    switch (def.kind) {
+      case "slot.read":
+        return this.staysNumberSlot(def.slotIndex);
+      case "if":
+        return this.staysNumber(def.thenValue) || this.staysNumber(def.elseValue);
+      case "select":
+        return this.staysNumber(def.whenTrue) || this.staysNumber(def.whenFalse);
+      case "unary":
+        return !this.isRounding(def) || this.staysNumber(def.rand);
+      case "binary":
+        if (!WIDE_ARITHMETIC.has(def.op) || (this.canBeNaN(number) && this.losesNaN(def))) return true;
+        return this.staysNumber(def.lhs) || this.staysNumber(def.rhs);
+      default:
+        return true;
+    }
+  });
+
+  private readonly isReadAsNumber = this.solved(
+    (number: IrValueId): boolean =>
+      this.uses.passedOn.has(number) || (this.uses.users.get(number) ?? []).some((user) => this.takesNumber(user)),
+  );
+
+  private readonly staysNumberSlot = this.solved((slot: number): boolean => {
+    const { reads, writes } = this.uses.slots.get(slot)!;
+    if (!writes) return true;
+    return reads.some(this.isReadAsNumber) || writes.some(this.staysNumber);
+  });
+
+  /** Whether NaN, once in the variables of a loop, may be moved again by every pass. */
+  private readonly restsOnVariable = this.solved((number: IrValueId): boolean => {
+    if (!this.canBeNaN(number)) return false;
+    const def = this.ranges.defs.get(number);
+    if (def?.kind === "if") return this.restsOnVariable(def.thenValue) || this.restsOnVariable(def.elseValue);
+    if (def?.kind === "binary") return this.restsOnVariable(def.lhs) || this.restsOnVariable(def.rhs);
+    return def?.kind !== "const";
+  });
+
+  /** One operand moves the NaN of the other, by little. Two of them would add up, and `-NaN` is above every number. */
+  private losesNaN({ op, lhs, rhs }: IrInstrBinary): boolean {
+    const [moved, step] = op === "f64.add" && this.canBeNaN(rhs) ? [rhs, lhs] : [lhs, rhs];
+    if (op === "f64.mul" || !this.canBeNaN(moved) || this.canBeNaN(step)) return true;
+    const { min, max } = this.ranges.numbersOf(step)!;
+    return min < -MAX_NAN_STEP || max > MAX_NAN_STEP;
+  }
+
+  private takesNumber(user: IrInstr): boolean {
+    switch (user.kind) {
+      case "slot.write":
+        return this.movesNaNInLoop(user) || this.staysNumberSlot(user.slotIndex);
+      case "if":
+      case "select":
+        return this.staysNumber(user.result!);
+      case "unary":
+        if (this.isRounding(user)) return this.staysNumber(user.result!);
+        return !this.isIndex(user) && !this.isWordConversion(user);
+      case "binary":
+        if (isWordOperator(user.op)) return false;
+        if (WIDE_ARITHMETIC.has(user.op)) return this.staysNumber(user.result!);
+        return numberComparisonOf(user.op) === undefined || this.staysNumber(user.lhs) || this.staysNumber(user.rhs);
+      case "call":
+        return false;
+      default:
+        return true;
+    }
+  }
+
+  private movesNaNInLoop(write: IrInstr & { kind: "slot.write" }): boolean {
+    if (!this.loopWrites.has(write) || this.ranges.defs.get(write.value)?.kind === "slot.read") return false;
+    return this.restsOnVariable(write.value);
+  }
+}
+
+const isExact = (range: NumberRange | undefined): boolean =>
+  range !== undefined && (range.min > range.max || safeRange({ min: range.min, max: range.max }) !== undefined);
+
+function loopWritesOf(fn: IrFunction): ReadonlySet<IrInstr> {
+  const writes = new Set<IrInstr>();
+  for (const { instrs } of fn.blocks) {
+    for (const instr of instrs) {
+      forEachInstrDeep(instr, (outer) => {
+        if (outer.kind !== "while.loop" && outer.kind !== "for.loop") return;
+        forEachInstrDeep(outer, (inner) => inner.kind === "slot.write" && writes.add(inner));
+      });
+    }
+  }
+  return writes;
+}

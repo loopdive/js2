@@ -24,7 +24,15 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { I32_MAX, lastCounterValue } from "./counter-bounds.js";
-import { int32Range, rangeBetween, type IntegerRange } from "./integer-range.js";
+import {
+  int32Range,
+  integersOf,
+  ONLY_NAN,
+  rangeBetween,
+  withoutNaN,
+  type IntegerRange,
+  type NumberRange,
+} from "./integer-range.js";
 import { binaryRange, HOLDS, INT32, intrinsicRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
@@ -106,7 +114,7 @@ export class IntegerRanges {
       headers,
       reaching: this.reaching,
       rangeOf: (value) => this.rangeOf(value),
-      rangeOfDef: (def) => this.arriving(def) ?? undefined,
+      rangeOfDef: (def) => withoutNaN(this.arriving(def)),
       answersOf: (branch) => this.answersOf(branch),
     };
     for (let round = 0; round < NARROWING_ROUNDS && this.runRound(new LoopGrowth(known)); round++);
@@ -114,6 +122,11 @@ export class IntegerRanges {
 
   /** The integers `value` can be, or `undefined` when it may be anything else. */
   rangeOf(value: IrValueId): IntegerRange | undefined {
+    return withoutNaN(this.found(value));
+  }
+
+  /** The integers `value` can be beside NaN, or `undefined` when it may be anything else. */
+  numbersOf(value: IrValueId): NumberRange | undefined {
     return this.found(value) ?? undefined;
   }
 
@@ -170,8 +183,9 @@ export class IntegerRanges {
 
   /** `flowing`, as far as the passes of its loop can have moved the slot. */
   private withinGrowth(header: SlotMerge, flowing: Found | undefined, growth: LoopGrowth): Found | undefined {
-    const grown = flowing && header.loop && !int32Range(flowing) ? growth.rangeOf(header) : undefined;
-    return grown ? { min: Math.max(flowing!.min, grown.min), max: Math.min(flowing!.max, grown.max) } : flowing;
+    const integers = withoutNaN(flowing);
+    const grown = integers && header.loop && !int32Range(integers) ? growth.rangeOf(header) : undefined;
+    return grown ? { min: Math.max(integers!.min, grown.min), max: Math.min(integers!.max, grown.max) } : flowing;
   }
 
   private arriving(def: SlotDef): Found | undefined {
@@ -191,6 +205,7 @@ export class IntegerRanges {
       case "const": {
         if (def.value.kind !== "i32" && def.value.kind !== "f64") return null;
         const { value } = def.value;
+        if (Number.isNaN(value)) return ONLY_NAN;
         return Number.isSafeInteger(value) && !Object.is(value, -0) ? { min: value, max: value } : null;
       }
       case "vec.len":
@@ -209,18 +224,13 @@ export class IntegerRanges {
         const left = this.found(def.lhs);
         const right = this.found(def.rhs);
         if (left === undefined || right === undefined) return undefined;
-        if (right && this.isExactTest(def, right)) return HOLDS;
+        if (this.isExactTest(def, withoutNaN(right))) return HOLDS;
         return binaryRange(def, left ?? undefined, right ?? undefined) ?? null;
       }
       case "intrinsic": {
         const operands = def.args.map((arg) => this.found(arg));
         if (operands.includes(undefined)) return undefined;
-        return (
-          intrinsicRange(
-            def.id,
-            operands.map((operand) => operand ?? undefined),
-          ) ?? null
-        );
+        return intrinsicRange(def.id, operands.map(withoutNaN)) ?? null;
       }
       case "if":
         return unionOfFound(this.answersOf(def).map((answer) => this.found(answer)));
@@ -234,9 +244,9 @@ export class IntegerRanges {
   }
 
   /** The two tests of an index: `trunc(x) == x` holds for an integer, and `f64(i32(x)) == x` for an int32. */
-  private isExactTest({ op, lhs, rhs }: IrInstrBinary, tested: IntegerRange): boolean {
+  private isExactTest({ op, lhs, rhs }: IrInstrBinary, tested: IntegerRange | undefined): boolean {
     const whole = this.defs.get(lhs);
-    if (op !== "f64.eq" || whole?.kind !== "unary") return false;
+    if (!tested || op !== "f64.eq" || whole?.kind !== "unary") return false;
     if (whole.op === "f64.trunc") return whole.rand === rhs;
     if (whole.op !== "f64.convert_i32_s" || !int32Range(tested)) return false;
     const converted = this.defs.get(whole.rand);
@@ -248,21 +258,23 @@ export class IntegerRanges {
     return def ? this.arriving(def) : null;
   }
 
-  /** The integers of `def` that its test lets through. */
+  /** The numbers of `def` that its test lets through. */
   private letThrough({ def, test }: SlotGuard): Found | undefined {
-    const range = this.arriving(def);
-    if (!range) return range;
-    const bound = this.found(test.bound);
-    if (bound === undefined) return undefined;
-    const min = Math.max(range.min, lastLetThrough(test, this.limitOf(test, -1), -1) ?? range.min);
-    const max = Math.min(range.max, lastLetThrough(test, this.limitOf(test, 1), 1) ?? range.max);
-    // The test cannot have held for any of them.
-    return min <= max ? rangeBetween(min, max) : undefined;
+    const found = this.arriving(def);
+    if (!found) return found;
+    if (this.found(test.bound) === undefined) return undefined;
+    const range = integersOf(found);
+    const min = range && Math.max(range.min, lastLetThrough(test, this.limitOf(test, -1), -1) ?? range.min);
+    const max = range && Math.min(range.max, lastLetThrough(test, this.limitOf(test, 1), 1) ?? range.max);
+    const passing = min! <= max! ? rangeBetween(min!, max!) : undefined;
+    if (!found.orNaN || test.excludesNaN) return passing;
+    return passing ? { ...passing, orNaN: true } : ONLY_NAN;
   }
 
   /** The farthest the bound of a test can be on the way `direction`. A constant one may be a fraction. */
-  private limitOf({ bound, power }: SlotTest, direction: 1 | -1): number | undefined {
-    const range = this.rangeOf(bound);
+  private limitOf({ bound, power, excludesNaN }: SlotTest, direction: 1 | -1): number | undefined {
+    const found = this.numbersOf(bound);
+    const range = found && excludesNaN ? integersOf(found) : withoutNaN(found);
     // A square that is bounded from above bounds the slot on both ways.
     if (range) return direction > 0 || power === 2 ? range.max : range.min;
     const def = this.defs.get(bound);

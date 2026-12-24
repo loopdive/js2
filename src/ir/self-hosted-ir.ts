@@ -5,6 +5,7 @@
  * (`src/stdlib/`) for a module that owns its function space. Nothing here reads a `CodegenContext`, so the Prepared path
  * uses it without loading codegen; `codegen/stdlib-selfhost.ts` holds the half that registers the result in one.
  */
+import { ProgramRanges } from "./analysis/program-ranges.js";
 import { buildSelfHostedIrBody } from "../frontend/builtins/build-ir.js";
 import type { LibraryWords, SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
 import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/vector-store-helper.js";
@@ -258,7 +259,7 @@ export function buildSelfHostedIr(def: SelfHostedFuncDef, unitId: IrUnitId, from
   });
   // The passes of a program do not see a library function, so its int32 steps (the calendar's) get theirs here.
   const words = def.words === undefined ? ir : libraryWords(ir, def.words);
-  const template = selfHostedTemplate(deadCode(narrowIntegers([words])[0]!));
+  const template = selfHostedTemplate(deadCode(narrowIntegers([words], new ProgramRanges([words]))[0]!));
   if (def.memoKey !== undefined) irCache.set(def.memoKey, { fingerprint: fingerprint!, template });
   return materializeSelfHostedIr(template, unitId);
 }

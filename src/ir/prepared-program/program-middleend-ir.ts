@@ -3,6 +3,7 @@
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
+import { ProgramRanges } from "../analysis/program-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
@@ -18,6 +19,7 @@ import { inlineSmall } from "../passes/inline-small.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
+import { widenIntegers } from "../passes/widen-integers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { stringConcatManyArityCap } from "../runtime/manifest.js";
@@ -135,11 +137,13 @@ export function optimizePreparedIrProgramIr(
       tagged.errors.map((error) => `${error.unitId}: ${error.message}`).join("; "),
     );
   const batch = input.policy.stringConcatMany?.batch ?? "off";
+  const functions = tagged.module.functions.map(foldIntoArms);
+  const ranges = new ProgramRanges(functions);
   const ir = {
     ...inlined,
     ...tagged.module,
-    functions: narrowIntegers(tagged.module.functions.map(foldIntoArms)).map((fn) => {
-      const optimized = hygiene(unrollAndJam(hygiene(fn)));
+    functions: narrowIntegers(functions, ranges).map((fn) => {
+      const optimized = hygiene(widenIntegers(hygiene(unrollAndJam(hygiene(fn))), ranges));
       const batched =
         batch === "off"
           ? optimized

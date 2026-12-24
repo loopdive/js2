@@ -6,6 +6,7 @@ import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { forEachInstrDeep, irVal, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/nodes.js";
 import { constantFold } from "../src/ir/passes/constant-fold.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";
+import { ProgramRanges } from "../src/ir/analysis/program-ranges.js";
 import { narrowIntegers } from "../src/ir/passes/narrow-integers.js";
 import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
@@ -17,7 +18,7 @@ const ids = createTestIrFunctionIdentityFactory("forward-int32-words");
 const F64 = irVal({ kind: "f64" });
 const I32 = irVal({ kind: "i32" });
 
-const narrowed = (fn: IrFunction): IrFunction => narrowIntegers([fn])[0]!;
+const narrowed = (fn: IrFunction): IrFunction => narrowIntegers([fn], new ProgramRanges([fn]))[0]!;
 
 type Build = (b: IrFunctionBuilder, word: IrValueId, number: IrValueId) => IrValueId;
 function functionOf(build: Build): IrFunction {

@@ -6,7 +6,7 @@
  */
 import { I32_MAX } from "../analysis/counter-bounds.js";
 import { int32Range } from "../analysis/integer-range.js";
-import { ProgramRanges } from "../analysis/program-ranges.js";
+import type { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { WordCalls } from "../analysis/word-calls.js";
 import { isWordOperator } from "../analysis/operator-ranges.js";
@@ -32,8 +32,7 @@ const I32 = irVal({ kind: "i32" });
 const F64 = irVal({ kind: "f64" });
 
 /** `functions` are all of a program: what its globals can hold follows from what they write. */
-export function narrowIntegers(functions: readonly IrFunction[]): readonly IrFunction[] {
-  const program = new ProgramRanges(functions);
+export function narrowIntegers(functions: readonly IrFunction[], program: ProgramRanges): readonly IrFunction[] {
   const calls = new WordCalls(functions, program);
   return functions.map((fn) => (fn.asyncPlan ? fn : new IntegerNarrowing(fn, program.rangesOf(fn), calls).apply()));
 }

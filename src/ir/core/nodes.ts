@@ -326,6 +326,16 @@ export type IrBinop =
   | "i32.or"
   // Exact-bit comparison used by the numeric default-parameter sentinel.
   | "i64.eq"
+  // Integers past int32, as long as f64 holds them exactly (#8964).
+  | "i64.add"
+  | "i64.sub"
+  | "i64.mul"
+  | "i64.ne"
+  | "i64.lt_s"
+  | "i64.le_s"
+  | "i64.gt_s"
+  | "i64.ge_s"
+  | "i64.lt_u"
   // (#3758) Native i32 arithmetic — WRAPS modulo 2^32 on overflow, matching
   // ECMA-262 ToInt32's wrap semantics exactly (unlike `i32.trunc_sat_f64_s`,
   // which SATURATES to INT32_MIN/MAX instead — the distinction that made a
@@ -413,6 +423,9 @@ export type IrUnop =
   // production subset), exactly like `f64.abs` et al.
   | "f64.convert_i32_s"
   | "f64.convert_i64_s"
+  | "i32.wrap_i64"
+  | "i64.extend_i32_s"
+  | "i64.extend_i32_u"
   // (#1371) Math.* unary ops that map 1:1 to a Wasm f64 instruction.
   // The IR's `case "unary"` lowerer already passes the `op` tag through
   // verbatim (lower.ts line 770), so we only need to extend the type

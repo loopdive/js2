@@ -23,7 +23,7 @@ import {
 } from "../core/nodes.js";
 import { BUFFER_LAYOUTS, type IrNumberBuffer } from "../core/number-buffers.js";
 import { asVal } from "../core/types.js";
-import type { IntegerRange } from "./integer-range.js";
+import { int32Range, uint32Range, withoutNaN, type IntegerRange } from "./integer-range.js";
 import { functionsWithKnownCallers } from "./known-callers.js";
 import { INT32 } from "./operator-ranges.js";
 import { RangeJoin, unionOfFound, type Found } from "./range-join.js";
@@ -96,8 +96,23 @@ export class ProgramRanges {
   /** The integers that a function gets and returns, if all its callers are known. */
   callRangesOf(unitId: IrUnitId): CallRanges | undefined {
     const places = this.calls.get(unitId);
-    const rangeOf = (place: Place | undefined): IntegerRange | undefined => place?.join.found ?? undefined;
+    const rangeOf = (place: Place | undefined): IntegerRange | undefined => withoutNaN(place?.join.found);
     return places && { parameters: places.parameters.map(rangeOf), result: rangeOf(places.result) };
+  }
+
+  /** The ranges of a function of the program that has been narrowed: an argument or a result that is a word is an i32. */
+  rangesOfNarrowed(fn: IrFunction): IntegerRanges {
+    const asInt32 = (found: Found | undefined): Found | undefined =>
+      found && !found.orNaN && uint32Range(found) && !int32Range(found) ? INT32 : found;
+    const { stored, parameter, result } = this.placesOf(fn);
+    const ranges = new IntegerRanges(fn, {
+      stored,
+      parameter: (index) => asInt32(parameter(index)),
+      result: (call) => asInt32(result(call)),
+    });
+    ranges.grow();
+    ranges.narrow();
+    return ranges;
   }
 
   private placesOf({ unitId }: IrFunction): ProgramPlaces {
@@ -174,8 +189,12 @@ const numberPlace = (types: readonly IrType[]): Place | undefined =>
 
 /** What the function of `ranges` writes to a place. */
 function writtenBy(ranges: IntegerRanges, { writes, buffer }: Place): Found | undefined {
-  const written = writes.get(ranges)!.map((value) => ranges.found(value));
-  return unionOfFound(buffer ? written.map((found) => storedRange(buffer, found)) : written);
+  const written = writes.get(ranges)!.map((value) => {
+    const found = ranges.found(value);
+    const integers = found?.orNaN ? null : found;
+    return buffer ? storedRange(buffer, integers) : integers;
+  });
+  return unionOfFound(written);
 }
 
 const ZERO: Found = { min: 0, max: 0 };

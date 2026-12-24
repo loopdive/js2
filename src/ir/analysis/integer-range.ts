@@ -7,6 +7,34 @@ import { fitsInt32 } from "./counter-bounds.js";
 export interface IntegerRange {
   readonly min: number;
   readonly max: number;
+  readonly orNaN?: never;
+}
+
+/** The integers from `min` to `max`, and NaN where it says so (#8964). NaN alone has no integer: `min` is above `max`. */
+export type NumberRange = IntegerRange | { readonly min: number; readonly max: number; readonly orNaN: true };
+
+export const ONLY_NAN: NumberRange = { min: Infinity, max: -Infinity, orNaN: true };
+
+/** `range` where NaN is not in it. */
+export function withoutNaN(range: NumberRange | null | undefined): IntegerRange | undefined {
+  return range && !range.orNaN ? range : undefined;
+}
+
+/** The integers of `range`, if there are any, for a place where NaN has been ruled out. */
+export function integersOf({ min, max }: NumberRange): IntegerRange | undefined {
+  return min <= max ? { min, max } : undefined;
+}
+
+/** What an operator answers for the integers of its operands, and NaN where one of those can be NaN. */
+export function keepingNaN(
+  operands: readonly NumberRange[],
+  answer: (...integers: IntegerRange[]) => IntegerRange | undefined,
+): NumberRange | undefined {
+  if (operands.every((operand) => !operand.orNaN)) return answer(...(operands as readonly IntegerRange[]));
+  const integers = operands.flatMap((operand) => integersOf(operand) ?? []);
+  if (integers.length < operands.length) return ONLY_NAN;
+  const range = answer(...integers);
+  return range && { ...range, orNaN: true };
 }
 
 /**
@@ -61,6 +89,9 @@ export function isWordRange(range: IntegerRange | undefined): boolean {
 }
 
 /** The range of a value that is one of two. */
-export function unionRange(left: IntegerRange, right: IntegerRange): IntegerRange {
-  return { min: Math.min(left.min, right.min), max: Math.max(left.max, right.max) };
+export function unionRange(left: IntegerRange, right: IntegerRange): IntegerRange;
+export function unionRange(left: NumberRange, right: NumberRange): NumberRange;
+export function unionRange(left: NumberRange, right: NumberRange): NumberRange {
+  const range = { min: Math.min(left.min, right.min), max: Math.max(left.max, right.max) };
+  return left.orNaN || right.orNaN ? { ...range, orNaN: true } : range;
 }

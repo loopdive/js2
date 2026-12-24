@@ -11,9 +11,6 @@
  */
 import { numberComparisonOf } from "../../shared/contracts/number-comparisons.js";
 import {
-  collectTerminatorUses,
-  directUses,
-  forEachInstrDeep,
   type IrBinop,
   type IrBlock,
   type IrFunction,
@@ -24,7 +21,7 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { asVal, irTypeIsBoolean } from "../core/types.js";
-import { stateSlotsOf } from "./effects.js";
+import { usesOf, type FunctionUses } from "./function-uses.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
 import { isWordOperator } from "./operator-ranges.js";
 import type { IntegerRanges } from "./value-ranges.js";
@@ -220,47 +217,4 @@ function parameterTypesOf({ params, blocks }: IrFunction): ReadonlyMap<IrValueId
     blockArgs.map((value, index) => ({ value, type: blockArgTypes[index]! })),
   );
   return new Map([...params, ...passed].map(({ value, type }) => [value, type]));
-}
-
-interface SlotUses {
-  readonly reads: readonly IrValueId[];
-  /** Absent for a slot that is no f64, or that an instruction keeps its own state in. */
-  readonly writes?: readonly IrValueId[];
-}
-
-interface FunctionUses {
-  readonly users: ReadonlyMap<IrValueId, readonly IrInstr[]>;
-  readonly slots: ReadonlyMap<number, SlotUses>;
-  /** What a block hands on as an f64, to its successor or to the caller. */
-  readonly passedOn: ReadonlySet<IrValueId>;
-}
-
-/** `isPassedOn` tells the blocks whose terminator counts as a use of an f64. */
-function usesOf(fn: IrFunction, isPassedOn: (block: IrBlock) => boolean): FunctionUses {
-  const users = new Map<IrValueId, IrInstr[]>();
-  const reads = new Map<number, IrValueId[]>();
-  const writes = new Map<number, IrValueId[]>();
-  const state = new Set((fn.slots ?? []).flatMap((slot) => slot.stringBuilder?.presize?.boundSlot ?? []));
-  const add = <K, V>(lists: Map<K, V[]>, key: K, value: V): void => {
-    const list = lists.get(key);
-    if (list) list.push(value);
-    else lists.set(key, [value]);
-  };
-  for (const { instrs } of fn.blocks) {
-    for (const instr of instrs) {
-      forEachInstrDeep(instr, (nested) => {
-        for (const use of directUses(nested)) add(users, use, nested);
-        for (const slot of stateSlotsOf(nested)) state.add(slot);
-        if (nested.kind === "slot.read") add(reads, nested.slotIndex, nested.result!);
-        else if (nested.kind === "slot.write") add(writes, nested.slotIndex, nested.value);
-      });
-    }
-  }
-  const slots = new Map<number, SlotUses>();
-  for (const { index, type } of fn.slots ?? []) {
-    const isPlain = type.kind === "f64" && !state.has(index);
-    slots.set(index, { reads: reads.get(index) ?? [], writes: isPlain ? (writes.get(index) ?? []) : undefined });
-  }
-  const passedOn = new Set(fn.blocks.filter(isPassedOn).flatMap((block) => collectTerminatorUses(block)));
-  return { users, slots, passedOn };
 }
