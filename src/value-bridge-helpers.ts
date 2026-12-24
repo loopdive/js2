@@ -8,7 +8,12 @@ import { TYPED_ARRAY_NAMES, VALUE_BRIDGE_PREFIX as B, VALUE_KIND as K } from "./
 export type ParamType = "any" | "number" | "string" | "boolean" | "void" | "Map<any, any>" | "Set<any>";
 
 /** Writes one exported helper of the bridge. */
-type HelperWriter = (name: string, params: Readonly<Record<string, ParamType>>, result: string, body: string) => string;
+export type HelperWriter = (
+  name: string,
+  params: Readonly<Record<string, ParamType>>,
+  result: string,
+  body: string,
+) => string;
 
 /** What the bridge is written for: the entry's language, and which names the program's source mentions. */
 export interface PreludeTarget {
@@ -63,7 +68,7 @@ function usedBuiltins(names: PreludeTarget["names"]) {
   ].filter((builtin) => builtin.used);
 }
 
-function usedTypedArrays(names: PreludeTarget["names"]) {
+export function usedTypedArrays(names: PreludeTarget["names"]) {
   return TYPED_ARRAY_NAMES.filter((name) =>
     names(name === "Uint8Array" ? /\b(?:Uint8Array|TextEncoder)\b/ : new RegExp(`\\b${name}\\b`)),
   );

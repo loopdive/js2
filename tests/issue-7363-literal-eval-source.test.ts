@@ -41,7 +41,6 @@ const EVAL_LITERAL = "ir/from-ast: eval literal:";
 const NO_PROVIDER = "ir/from-ast: eval statement has no eval provider";
 /** The caller holds the text (`inline-eval-text.ts`). */
 const LOWERS = "";
-const DIRECT_CALL = 'ir/from-ast: direct call to "eval" has no exact AST-site plan';
 /** A qualifying site that is never lowered: the program compiles. */
 const DEAD_SITE = 'do { break; eval("throw 1;"); } while (false);';
 
@@ -134,7 +133,7 @@ describe("#7363 A2 — an excluded site adds no source, and its caller runs the 
     ["a text with export", 'eval("export default 1;");', NO_PROVIDER],
     ["a text with import.meta", 'eval("import.meta;");', NO_PROVIDER],
     ["a text that lowers in two chunks", `eval(${JSON.stringify("1;".repeat(17))});`, LOWERS],
-    ["a call with two arguments", 'eval("1", 2);', DIRECT_CALL],
+    ["a call with two arguments", 'eval("1", 2);', LOWERS],
   ])("%s", async (_label, source, gap) => {
     expect(literalEvalTexts("test.js", source)).toEqual([]);
     expect(await gaps(source)).toEqual(gap === LOWERS ? [] : [`${gap} in <module-init>`]);

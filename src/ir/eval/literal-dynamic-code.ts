@@ -246,6 +246,17 @@ export function literalDynamicCodeTexts(
   );
 }
 
+/** The literal `Function` texts of `file`, parsed, with the reference that each of their sites calls. */
+export function literalFunctionTexts(file: ts.SourceFile): readonly { callee: ts.Expression; source: ts.SourceFile }[] {
+  if (!file.text.includes("Function")) return [];
+  return qualifyingSites(file, true)
+    .filter(({ kind }) => kind === "function")
+    .map(({ site, name, text }) => ({
+      callee: literalSiteCallee(site),
+      source: ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS),
+    }));
+}
+
 /** Sloppy statement evals predate the standalone extension. Only a completion or an inherited-strict
  * statement needs the extended discovery rules when the compiler verifies the supplied sources. */
 function needsStandaloneGlobalEval(
@@ -790,6 +801,15 @@ function literalFunctionPieces(
   allowStringBindings: boolean,
 ): LiteralFunctionPieces | undefined {
   if (!calleeIsUnshadowedGlobal(site, "Function")) return undefined;
+  const texts = argumentTexts(site, allowStringBindings);
+  return texts && functionPieces(texts);
+}
+
+/** ToString of the arguments of `site`; undefined where one may run user code or is no known text. */
+export function argumentTexts(
+  site: ts.CallExpression | ts.NewExpression,
+  allowStringBindings: boolean,
+): readonly string[] | undefined {
   const texts: string[] = [];
   for (const piece of site.arguments ?? []) {
     const text =
@@ -798,7 +818,7 @@ function literalFunctionPieces(
     if (text === undefined) return undefined;
     texts.push(text);
   }
-  return functionPieces(texts);
+  return texts;
 }
 
 /** The parameters and the body the argument texts of a `Function` site make; undefined where they have no such spelling. */

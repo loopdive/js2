@@ -53,17 +53,22 @@ export function markWrittenOver(files: readonly ts.SourceFile[], byName: Readonl
   }
 }
 
-/** The text of `node` before its file was written over. A node that an edit brought in has the edit's text. */
-export function suppliedNodeText(node: ts.Node): string {
-  const file = node.getSourceFile();
+/** What `[start, end)` of `file` held before it was written over. A range that an edit brought in has the edit's text. */
+export function suppliedText(file: ts.SourceFile, start: number, end: number): string {
+  const written = file.text.slice(start, end);
   const made = writtenOver.get(file);
-  if (!made) return node.getText();
-  const start = placeBefore(made.edits, node.getStart(file));
-  const end = placeBefore(made.edits, node.end);
-  if (start !== undefined && end !== undefined) return made.source.slice(start, end);
-  const text = node.getText();
-  const marked = MARKED_TEXT.exec(text)?.[1];
-  return marked === undefined ? text.replace(NAME_MARKS, "$1") : unmarked(marked);
+  if (!made) return written;
+  const from = placeBefore(made.edits, start);
+  const to = placeBefore(made.edits, end);
+  if (from !== undefined && to !== undefined) return made.source.slice(from, to);
+  const marked = MARKED_TEXT.exec(written)?.[1];
+  return marked === undefined ? written.replace(NAME_MARKS, "$1") : unmarked(marked);
+}
+
+/** Whether an edit of `file` goes on after `at`. */
+export function isBroughtIn(file: ts.SourceFile, at: number): boolean {
+  const made = writtenOver.get(file);
+  return made !== undefined && placeBefore(made.edits, at) === undefined;
 }
 
 const unmarked = (marked: string): string =>

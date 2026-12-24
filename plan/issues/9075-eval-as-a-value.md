@@ -48,10 +48,23 @@ direct and an indirect call may hold are one type (`EvalTextSite`).
 
 ## Result
 
-Measured 2026-12-24 on the Prepared path, on top of #9071: 90 more ES5 files pass, 66 of 8,987 are left. None of the
-passing ones was lost.
+Measured 2026-12-24 on the Prepared path, standalone, against CI's run on main `cbb0964c`:
+
+- ES5, 8,987 files: 66 fail, 156 did with #9071. None of the passing ones is lost.
+- Control: of the 3,086 files that name `eval` or `Function` code, 3,076 ran. 869 newly pass with the pieces up to this one, 94
+  more than with #9071. Two `Function` files were lost (`S15.3.2.1_A3_T5`, `_T11`, a `void 0` argument beside a
+  variable); both pass again after the fix, run on their own.
+- A program whose inlined texts do not compile is compiled with its texts where they were, so a text that never runs
+  refuses nothing.
 
 ## Left out
 
 - A text only known at run time needs an interpreter; it aborts at the call.
 - `Function("return this.x")` before a `var x` of the script exists.
+- A further `eval` inside an argument of an `eval` call.
+
+## Review
+
+A review with fresh context compared programs with Node and found nine wrong answers. All are corrected, or the form is
+refused by name: the source text of a function that a rewritten text makes, among others. The rewrite was split into one
+module per form. Kept: `functionLeavingItsScope` stays in `literal-dynamic-code.ts` beside the parse it shares.

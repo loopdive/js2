@@ -8,7 +8,6 @@ import {
 } from "../compiler/realm-library-supply.js";
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
-import { numberParameters } from "../ir/functions/number-parameters.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
   multiFileScriptKind,
@@ -17,8 +16,8 @@ import {
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
-import { markWrittenOver, type WrittenOver } from "../shared/written-over-source.js";
-import { withInlinedEvals } from "./prepared-inlined-evals.js";
+import type { WrittenOver } from "../shared/written-over-source.js";
+import { type Graph, markedAsWritten, withInlinedEvals } from "./prepared-inlined-evals.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import {
   preparedFrontendRejectionObservation,
@@ -39,6 +38,7 @@ import {
 } from "../ir/eval/literal-dynamic-code.js";
 import { failResult } from "../compiler/output.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
+import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import { type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
@@ -564,21 +564,14 @@ function present(
       {
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-        // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
-        jsDocIsComment: standalone,
-        requireIsOrdinary: standalone,
-        // (#8886) An unannotated parameter is the dynamic value there, unless every call passes a number.
-        numberParameters: standalone ? numberParameters : undefined,
-        fixedWidthTypes: standalone,
         moduleGoal: options.moduleGoal || importable,
-        // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
-        platform: options.platform ?? (standalone ? "none" : undefined),
+        ...(standalone ? STANDALONE_SOURCE_ANALYSIS : {}),
+        ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
     );
     markLibrarySources(ast.sourceFiles, libraries);
-    markWrittenOver(ast.sourceFiles, writtenOver);
-    return ast;
+    return markedAsWritten(ast, writtenOver);
   };
   // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
   const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
@@ -599,42 +592,48 @@ function present(
   );
   const elidedFiles = elide(parserFiles, suppliedAst, profile, options, importable);
   const elidedAst = elidedFiles === parserFiles ? suppliedAst : analyze(elidedFiles);
-  const inlined = standalone && options.allowJs === true
-    ? withInlinedEvals(elidedFiles, elidedAst, analyze, options)
-    : { files: elidedFiles, ast: elidedAst, writtenOver };
-  const { files: analyzedFiles, ast: analyzedAst } = inlined;
-  writtenOver = inlined.writtenOver;
-  // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
-  // literal eval or Function text mentions; so the sites are the elided entry's.
-  const entryKey = Object.keys(analyzedFiles).find(
-    (key) => normalizeMultiFileName(key) === normalizeMultiFileName(entryFile),
-  )!;
-  // Module code is strict, so no direct eval in it runs as a sloppy Script, and a Script source beside a Module entry
-  // is a program shape this path does not take; a text is a JavaScript root, which only an allowJs program holds.
-  const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
-  const codeTexts =
-    options.inferModuleStrictArguments === true || options.allowJs !== true
-      ? []
-      : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!, isolatedEval);
-  // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
-  if (
-    codeTexts.some(({ kind }) => kind === "function") &&
-    analyzedAst.sourceFiles.some(usesReservedDynamicFunctionPrefix)
-  )
-    return adapterRefusal(
-      entryFile,
-      "prepared-reserved-dynamic-function-prefix",
-      "identifier uses the reserved dynamic-function prefix",
+  const compileWritten = ({ files: analyzedFiles, ast: analyzedAst, writtenOver: made }: Graph): CompileResult => {
+    [writtenOver, libraries] = [made, []];
+    // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
+    // literal eval or Function text mentions; so the sites are the elided entry's.
+    const entryKey = Object.keys(analyzedFiles).find(
+      (key) => normalizeMultiFileName(key) === normalizeMultiFileName(entryFile),
+    )!;
+    // Module code is strict, so no direct eval in it runs as a sloppy Script, and a Script source beside a Module entry
+    // is a program shape this path does not take; a text is a JavaScript root, which only an allowJs program holds.
+    const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
+    const codeTexts =
+      options.inferModuleStrictArguments === true || options.allowJs !== true
+        ? []
+        : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!, isolatedEval);
+    // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
+    if (
+      codeTexts.some(({ kind }) => kind === "function") &&
+      analyzedAst.sourceFiles.some(usesReservedDynamicFunctionPrefix)
+    )
+      return adapterRefusal(
+        entryFile,
+        "prepared-reserved-dynamic-function-prefix",
+        "identifier uses the reserved dynamic-function prefix",
+      );
+    const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable };
+    // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
+    if (singleSource && options.realmLibraries)
+      libraries = demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
+    const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
+    const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
+    return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
+      presentAnalyzed(request, graph, ast, added),
     );
-  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable };
-  // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
-  if (singleSource && options.realmLibraries)
-    libraries = demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
-  const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
-  const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
-  return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
-    presentAnalyzed(request, graph, ast, added),
-  );
+  };
+  const asSupplied: Graph = { files: elidedFiles, ast: elidedAst, writtenOver };
+  if (!standalone || options.allowJs !== true) return compileWritten(asSupplied);
+  // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
+  const inlined = withInlinedEvals(elidedFiles, elidedAst, analyze, options);
+  const result = compileWritten(inlined);
+  if (result.success || inlined.writtenOver.size === 0) return result;
+  const supplied = compileWritten(asSupplied);
+  return supplied.success ? supplied : result;
 }
 /** What `present` was asked, for each graph it compiles. */
 interface PresentRequest {

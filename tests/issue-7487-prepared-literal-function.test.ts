@@ -149,7 +149,7 @@ describe("#7487 — the virtual source", () => {
   // (#8958) The `this` of an indirect text is not the caller's, so the text is not written into its caller.
   it.each(SETTINGS)("one script per site, after the entry, beside the eval sources (%s)", async (_s, settings) => {
     const entry = deadSites('Function("a", "return a");', '(0, eval)("this;");', 'new Function("return 2");');
-    expect(await sourcesOf(entry, settings)).toEqual(["test.js", "<eval:0>.js", "<function:0>.js", "<function:1>.js"]);
+    expect(await sourcesOf(entry, settings)).toEqual(["test.js", "<function:0>.js", "<function:1>.js"]);
   });
 
   it.each(SETTINGS)("binds no name user code sees (%s)", async (_s, settings) => {
@@ -311,16 +311,14 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
   });
 
-  // (#8958) A text is written into its caller only where the call reaches the built-in.
+  // (#9071) The eval asks for its callee where it runs; the `Function` site does not.
   it.each([
     ["a computed key", 'Function("return this")()[key] = replacement;'],
     ["a member", 'Function("return this")().eval = replacement;'],
     ["Object.assign", 'Object.assign(new Function("return this")(), { eval: replacement });'],
-  ])("makes an eval site refuse when a dynamic body gives out the global object: %s", async (_label, write) => {
+  ])("refuses the Function site beside an eval when its result may replace either: %s", async (_label, write) => {
     const source = `var key = "ev" + "al"; function replacement() { return 7; } ${write} eval("1");`;
-    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([
-      "ir/from-ast: eval literal: the global eval is not pristine (#7363 A4) in <module-init>",
-    ]);
+    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
   });
 
   it("takes an eval beside a dynamic body whose `this` replaces nothing", async () => {
@@ -338,7 +336,7 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
   });
 
   it("keeps today's refusal for a site that is none", async () => {
-    for (const source of ["var p = 1;\nFunction(p);", `Function("'use strict'; 010");`, 'Function("l: l: ;");'])
+    for (const source of [`Function("'use strict'; 010");`, 'Function("l: l: ;");'])
       expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NO_DYNAMIC_FUNCTION]);
   });
 });

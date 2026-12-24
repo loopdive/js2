@@ -12,6 +12,7 @@ import { ts } from "../../ts-api.js";
 import { isBuiltInFunction } from "./eval-value-calls.js";
 import { guessedTexts } from "./guessed-texts.js";
 import { knownFunctionPieces } from "./known-function-texts.js";
+import { argumentTexts } from "./literal-dynamic-code.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 const CALLEE = `${WRITTEN_NAME_PREFIX}function`;
@@ -24,7 +25,7 @@ export function convertedFunctionCall(
 ): string | undefined {
   const passed = site.arguments ?? [];
   if (!isBuiltInFunction(site.expression, isBuiltin) || passed.some(ts.isSpreadElement)) return undefined;
-  const constants = constantTexts(passed);
+  const constants = constantTexts(passed) ?? argumentTexts(site, true);
   if (constants) return make(constants);
   const names = (of: string) => passed.map((_, index) => `${WRITTEN_NAME_PREFIX}${of}_${index}`);
   const [values, texts] = [names("value"), names("text")];

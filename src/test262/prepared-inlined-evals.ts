@@ -5,30 +5,26 @@ import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { nameBoundBelow } from "../ir/analysis/ast-scope.js";
 import type { InlineEvalFacts } from "../ir/eval/eval-rewrite.js";
 import { inlinedEvalEdits } from "../ir/eval/inline-eval-text.js";
-import { literalDynamicCodeTexts } from "../ir/eval/literal-dynamic-code.js";
+import { literalFunctionTexts } from "../ir/eval/literal-dynamic-code.js";
 import { mayWriteGlobalKey, pristineBuiltinGlobal } from "../ir/realm/builtin-global-binding.js";
-import { sourceMayWriteGlobalObject, sourceWritesMemberNamed } from "../shared/intrinsic-prototype-writes.js";
+import {
+  sourceMayWriteBindingUnseen,
+  sourceMayWriteGlobalObject,
+  sourceMayWriteUnspelledMember,
+  sourceWritesMemberNamed,
+} from "../shared/intrinsic-prototype-writes.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
-import { applyEdits, markWrittenOver, type WrittenOver } from "../shared/written-over-source.js";
+import { applyEdits, isBroughtIn, markWrittenOver, type WrittenOver } from "../shared/written-over-source.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { ts } from "../ts-api.js";
 import type { Test262CompileOptions } from "./test262-prepared-entry.js";
 
-interface Graph {
+export interface Graph {
   readonly files: Record<string, string>;
   readonly ast: MultiTypedAST;
   /** What each file written over was, for a later analysis of `files` to mark again. */
   readonly writtenOver: ReadonlyMap<string, WrittenOver>;
 }
-
-/** Whether code of `source`, or of a literal `Function` text in it (`Function("return this")()`), holds the global object. */
-const holdsGlobalObject = (source: ts.SourceFile): boolean =>
-  sourceMayWriteGlobalObject(source) ||
-  literalDynamicCodeTexts(source.fileName, source.text, true).some(
-    ({ kind, name, text }) =>
-      kind === "function" &&
-      sourceMayWriteGlobalObject(ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)),
-  );
 
 /** `$262.evalScript(…)` of the object that the harness gives a test, whose method has the host run a Script. */
 const runsScript = ({ expression }: ts.CallExpression): boolean =>
@@ -52,14 +48,40 @@ function declaresHarnessObject(file: ts.SourceFile): boolean {
 /** What an analysis says that the rewrite of its evals needs. */
 const factsOf = ({ checker, sourceFiles }: MultiTypedAST): Omit<InlineEvalFacts, "mayReplaceEval"> => ({
   isBuiltin: pristineBuiltinGlobal(checker, sourceFiles),
-  observesGlobalObject: sourceFiles.some(holdsGlobalObject),
+  observesGlobalObject: holdsGlobalObject(sourceFiles, sourceFiles.flatMap(literalFunctionTexts)),
   isOnlyScript: ownSources(sourceFiles).length === 1 && !sourceFiles.some(isModuleSourceFile),
   runsScript,
 });
 
+type FunctionTexts = ReturnType<typeof literalFunctionTexts>;
+
+/** Whether code of the sources, or of a literal `Function` text in them (`Function("return this")()`), holds the global object. */
+const holdsGlobalObject = (sources: readonly ts.SourceFile[], functions: FunctionTexts): boolean =>
+  [...sources, ...functions.map(({ source }) => source)].some(sourceMayWriteGlobalObject);
+
 /** Whether the code of the program, the written texts included, may replace the global `eval`. */
-const mayReplaceEval = ({ checker, sourceFiles }: MultiTypedAST): boolean =>
-  sourceFiles.some(holdsGlobalObject) && mayWriteGlobalKey(checker, sourceFiles, "eval", new Set());
+function mayReplaceEval({ checker, sourceFiles }: MultiTypedAST): boolean {
+  const functions = sourceFiles.flatMap(literalFunctionTexts);
+  if (!holdsGlobalObject(sourceFiles, functions)) return false;
+  const seen = new Set<ts.Node>(functions.map(({ callee }) => callee));
+  return (
+    mayWriteGlobalKey(checker, sourceFiles, "eval", seen) ||
+    functions.some(({ source }) => sourceMayWriteUnspelledMember(source) || sourceMayWriteBindingUnseen(source, "eval"))
+  );
+}
+
+/** What TypeScript says of the form a text gets: a comma without an effect on its left, an arrow function with the global `this`. */
+const FORM_DIAGNOSTICS: ReadonlySet<number> = new Set([2695, 7041]);
+
+/** `ast` with its files marked as made by `writtenOver`, and without the diagnostics that only the edits cause. */
+export function markedAsWritten(ast: MultiTypedAST, writtenOver: ReadonlyMap<string, WrittenOver>): MultiTypedAST {
+  if (writtenOver.size === 0) return ast;
+  markWrittenOver(ast.sourceFiles, writtenOver);
+  const diagnostics = ast.diagnostics.filter(
+    ({ code, file, start, length }) => !(FORM_DIAGNOSTICS.has(code) && file && isBroughtIn(file, start! + length!)),
+  );
+  return { ...ast, diagnostics };
+}
 
 /** The graph with the edits that `facts` allow, analyzed again; undefined where there are none. */
 function written(
@@ -79,9 +101,7 @@ function written(
     writtenOver.set(source.fileName, { source: source.text, edits });
   }
   if (writtenOver.size === 0) return undefined;
-  const result = analyze(inlined);
-  markWrittenOver(result.sourceFiles, writtenOver);
-  return { files: inlined, ast: result, writtenOver };
+  return { files: inlined, ast: markedAsWritten(analyze(inlined), writtenOver), writtenOver };
 }
 
 /**
