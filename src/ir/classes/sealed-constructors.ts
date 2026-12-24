@@ -11,7 +11,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayout, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
-import { codeOf, hasPlainBody } from "./sealed-callables.js";
+import { codeOf, hasPlainBody, isNothing } from "./sealed-callables.js";
 
 /** A constructor function whose instances are structs. */
 export interface SealedConstructor {
@@ -89,8 +89,7 @@ function isPlainConstructor(
   const { at } = instance.origin;
   const maker = flow.madeWith(instance, "function");
   if (typeof at === "string" || !maker) return false;
-  // (#9150) A class has no [[Call]] to fall back on, so its constructor needs a body for direct calls.
-  if (api.isClassLike(at) ? !isPlainClass(maker, known, receivesObject) : !isFunction(at)) return false;
+  if (hasGenericCall(instance) ? !isFunction(at) : !isPlainClass(maker, known, receivesObject)) return false;
   // `Reflect.construct` and others that get the function can make objects with it.
   if (maker.listed) return false;
   const given = flow.read(only(maker), "prototype", at);
@@ -105,12 +104,14 @@ function isPlainConstructor(
 
 const isFunction = (at: ts.Node): boolean => api.isFunctionDeclaration(at) || api.isFunctionExpression(at);
 
+/** (#9150) Whether `new` can run the constructor as a call. That of a class throws, so it needs a body for direct ones. */
+export const hasGenericCall = ({ origin }: AbstractObject): boolean => !api.isClassLike(origin.at as ts.Node);
+
 /** Whether `new` of the class only makes the object and runs constructors on it that can take direct calls. */
 function isPlainClass(maker: AbstractObject, known: KnownTypes, receivesObject: (fn: ts.Node) => boolean): boolean {
   const node = maker.origin.at as ts.ClassLikeDeclaration;
   if (runsInitializer(node, "instance") || !hasPlainBody(maker, known, receivesObject)) return false;
-  const { types, open } = known.declared(codeOf(node) as ts.ConstructorDeclaration);
-  if (open || [...types].some((type) => type !== "undefined")) return false;
+  if (!isNothing(known.declared(codeOf(node) as ts.ConstructorDeclaration))) return false;
   if (classHeritage(node) === undefined) return true;
   const parent = parentOf(maker);
   return parent !== undefined && isPlainClass(parent, known, receivesObject);

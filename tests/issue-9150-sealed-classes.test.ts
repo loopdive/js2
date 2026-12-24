@@ -12,8 +12,8 @@ class Circle extends Shape { constructor(r) { super("c"); this.r = r; } area() {
 
 /** The answer is the engine's, and no claim about the program is wrong in a run. */
 async function agrees(source: string): Promise<string[]> {
-  const checked = checkStructs(source.replace("function test", "export function test"), "test();");
-  expect(checked.wrong).toEqual([]);
+  const checked = checkStructs(source.replace("function test", "\nexport function test"), "test();");
+  expect(checked).toMatchObject({ wrong: [], thrown: undefined });
   const { answer, sealed } = await run(source);
   expect(answer).toBe(engineAnswerOf(source));
   return sealed;
@@ -96,6 +96,13 @@ describe("#9150 instances of classes are structs", { timeout: 120_000 }, () => {
       ["A"],
     ],
     // These keep ordinary objects.
+    [
+      "`this` in the arguments of `super`",
+      `var left; class A { constructor(a) { this.a = a; } m() { return 4; } } class B extends A { constructor(n) { super(this.b); this.b = n; } }
+       class C extends A { constructor(n) { super(n > 1 ? this.m() : 4); this.b = n; } } class D extends A { constructor() { super((left = this, 1)); this.b = 1; } }`,
+      "[caught(function () { return new B(1).b; }), caught(function () { return new C(2).b; }), new C(1).a, caught(function () { return new D().b; }), left]",
+      undefined,
+    ],
     [
       "`super` after another statement",
       `class A { constructor(a) { this.a = a; } } class B extends A { constructor(a) { var t = a + 1; super(t); this.b = t; } }`,

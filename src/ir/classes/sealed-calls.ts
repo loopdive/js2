@@ -147,8 +147,11 @@ export function sealedCallLowering(
       const then = builder.collectBodyInstrs(() => source.readMethod(access!, receiver!));
       builder.emitIfStmt({ cond, then, else: [] });
     }
-    const selfOf = (of: ts.Expression): IrValueId => (of === access?.expression ? receiver! : source.value(of));
-    const self = known.self === "own" ? own!.self : known.self && selfOf(known.self);
+    const selfOf = (self: SealedCall["self"]): IrValueId | undefined => {
+      if (self === "own") return own!.self;
+      return self && self === access?.expression ? receiver : self && source.value(self);
+    };
+    const self = selfOf(known.self);
     const given = known.args === "own" ? own!.parameters : known.args.map(source.value);
     const run = ({ callable }: SealedTarget): IrValueId => runBody(builder, bodies.get(callable)!, self, given);
     const [first, ...others] = known.targets;

@@ -16,7 +16,7 @@ import { constantVars } from "./constant-vars.js";
 import { generalUses, spelledKey } from "./general-uses.js";
 import { hasDirectText } from "./sealed-addends.js";
 import { codeOf, type SealedCallable, sealedCallables } from "./sealed-callables.js";
-import { isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
 import { type Access, type Places, placesIn } from "./sealed-places.js";
 
@@ -71,7 +71,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
   const layouts = sealedLayouts(known);
   const places = placesIn(source);
 
-  /** Whether nothing but the constructor's own form keeps `new` from running its body with these arguments. */
+  /** Whether the callee is one known function, never undefined or null, and no argument is spread. */
   const runsDirectly = (node: ts.NewExpression): boolean =>
     !node.arguments?.some(api.isSpreadElement) && known.expression(node.expression).types.size === 1;
 
@@ -83,7 +83,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
       instance &&
       isOnly(made, instance) &&
       isOnly(known.expression(node.expression), flow.madeWith(instance, "function")) &&
-      (!api.isClassLike(instance.origin.at as ts.Node) || runsDirectly(node));
+      (hasGenericCall(instance) || runsDirectly(node));
     return isDirect ? instance : undefined;
   };
   const madeOtherwise = new Set(

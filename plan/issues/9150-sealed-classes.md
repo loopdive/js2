@@ -36,11 +36,33 @@ One mechanism: a class is a function object whose code is its constructor (`code
 
 - `classes/sealed-callables.ts`: constructors and methods of a top-level class are typable. Their unit serves the
   function object with its dynamic contract, so the body for direct calls is always one *apart* (the `sealed-body` role
-  of 9117). No `super`, no private name.
+  of 9117). No private name, and no `super` but a leading `super(…)` whose arguments do not read `this`.
 - `classes/sealed-constructors.ts`: a class qualifies whose `new` only makes the object and runs the constructor. It has
   no [[Call]] to fall back on, so its constructor needs a body for direct calls, and so does each `new` of it.
 - `from-ast.ts`: `liftBodiesApart` serves the function expressions of 9117 and the units of class code.
-- Programs of several modules: each module without imports is analysed alone; its exports are handed out.
 - Classes with `extends`: `super(…)` is a direct call of the parent's body.
 
+Programs of several modules, which have no structs at all today, are a step of their own.
+
 **Quality criterion:** no arm that asks "function or class" outside `sealed-callables.ts` and `sealed-constructors.ts`.
+
+## Result (2026-12-24)
+
+One source file each, best of 9 runs in one process on a shared box, base 02be8a29e2:
+
+| Program | V8 | before | now |
+| --- | --- | --- | --- |
+| scheduler with seven classes, four of them derived | 20.1 | 589 | 56 ms |
+| binary trees | 4.0 | 60 | 4.1 ms |
+| six shapes with one method | 2.3 | 12.4 | 3.0 ms |
+| five bodies of seven Numbers in an array | 1.2 | 79 | 15.6 ms |
+
+The bodies spend what is left on the dynamic reads of the array's elements. 110 random programs of classes agree with
+the engine, but for two whose text conversion of an ordinary object traps on the base too.
+`tests/helpers/sealed-claims.ts` compares the claims about classes with a run as well.
+
+## Review
+
+A review with fresh context (75 written programs, 28 random ones) found one wrong answer, `this` inside the arguments of
+`super(…)`, fixed with a test, and points on structure: two copies of "gives no value", two of "can take a direct call",
+and a class question outside the two modules. All are applied.

@@ -111,9 +111,14 @@ export function sealedInvocations(
     const parent = parentOf(known.flow.madeAt(functionAround(node)!.parent, "function"));
     const callable = parent && callableOf(parent);
     if (!callable) return undefined;
-    const targets = [{ receivers: [], callable }];
-    const plain = { mayLackMethod: false, access: undefined, mayBeNullish: false } as const;
-    return { ...plain, targets, self: "own", args: node.arguments };
+    return {
+      targets: [{ receivers: [], callable }],
+      mayLackMethod: false,
+      access: undefined,
+      mayBeNullish: false,
+      self: "own",
+      args: node.arguments,
+    };
   };
 
   const steadyCall = ({ callee, self, args, isPlain }: Form): SealedCall | undefined => {
