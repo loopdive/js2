@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { strongComponents } from "../shared/contracts/strong-components.js";
 import type {
   IrSourceId,
   IrUnitId,
@@ -56,7 +57,7 @@ import {
 import { moduleEvaluationOrder } from "./modules/module-evaluation-order.js";
 import type { RequestsModule } from "./modules/module-requests.js";
 export { privateMemberMangledName } from "./classes/class-method-names.js";
-import { classDefinitionExpressions, directFunctionKey } from "./classes/class-definition-expressions.js";
+import { classDefinitionExpressions } from "./classes/class-definition-expressions.js";
 import { isLibrarySource } from "./realm-library/program-parts.js";
 import type { IrPreparationFailure } from "./outcomes.js";
 import type {
@@ -463,42 +464,9 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
   const bySourceFile = new Map(lexical.map((source) => [source.sourceFile, source]));
   const requested = (source: T): readonly T[] => sourceDependencies(source, byKey, bySourceFile, options);
   if (options.requestsModule) return moduleEvaluationOrder(lexical, requested);
-  const edges = new Map(lexical.map((source) => [source, [...requested(source)].sort(compareSource)]));
-  const indices = new Map<T, number>();
-  const lowLinks = new Map<T, number>();
-  const stack: T[] = [];
-  const onStack = new Set<T>();
-  const components: T[][] = [];
-  let nextIndex = 0;
-
-  const connect = (source: T): void => {
-    const index = nextIndex++;
-    indices.set(source, index);
-    lowLinks.set(source, index);
-    stack.push(source);
-    onStack.add(source);
-
-    for (const dependency of edges.get(source) ?? []) {
-      if (!indices.has(dependency)) {
-        connect(dependency);
-        lowLinks.set(source, Math.min(lowLinks.get(source)!, lowLinks.get(dependency)!));
-      } else if (onStack.has(dependency)) {
-        lowLinks.set(source, Math.min(lowLinks.get(source)!, indices.get(dependency)!));
-      }
-    }
-
-    if (lowLinks.get(source) !== indices.get(source)) return;
-    const component: T[] = [];
-    for (;;) {
-      const member = stack.pop()!;
-      onStack.delete(member);
-      component.push(member);
-      if (member === source) break;
-    }
-    components.push(component.sort(compareSource));
-  };
-  for (const source of lexical) if (!indices.has(source)) connect(source);
-  return components.flat();
+  return strongComponents(lexical, (source) => [...requested(source)].sort(compareSource)).flatMap((circle) =>
+    circle.sort(compareSource),
+  );
 }
 
 /** The unit kind of a class member with code: `static constructor() {}` is a static method named so (§15.7). */
@@ -742,14 +710,7 @@ class SourceInventoryBuilder {
         continue;
       }
       if (ts.isClassDeclaration(statement)) {
-        const result = this.processClass(
-          statement,
-          null,
-          null,
-          true,
-          this.compilerOrigin(statement),
-          startup !== undefined,
-        );
+        const result = this.processClass(statement, null, null, true, this.compilerOrigin(statement));
         if (result.firstStaticInitialization && firstStaticInitialization === undefined) {
           firstStaticInitialization = result.firstStaticInitialization;
         }
@@ -1010,7 +971,6 @@ class SourceInventoryBuilder {
     inheritedTerminalOwnerId: IrUnitId | null,
     topLevelDeclaration: boolean,
     compilerOrigin?: CompilerSourceOrigin,
-    hasStartup = false,
   ): {
     firstStaticInitialization?: ts.Node;
     deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[];
@@ -1068,12 +1028,12 @@ class SourceInventoryBuilder {
       else scan(inheritedTerminalOwnerId);
     };
     const definitionExpressions = classDefinitionExpressions(node).map((entry) => entry.expression);
+    // Where classes are values, the code around the class evaluates them, so it owns the functions they make.
     const scanDefinitionExpressions = (terminalOwnerId: IrUnitId | null): void => {
       for (const expression of definitionExpressions) {
-        if (classValues && (hasStartup || terminalOwnerId !== null) && directFunctionKey(expression)) {
-          if (topLevelDeclaration) deferredModuleInitScans.push((owner) => this.scanNode(expression, owner, owner));
-          else this.scanNode(expression, lexicalOwnerId ?? classRecord.id, terminalOwnerId);
-        } else this.scanNode(expression, classRecord.id, terminalOwnerId);
+        if (!classValues) this.scanNode(expression, classRecord.id, terminalOwnerId);
+        else if (topLevelDeclaration) deferredModuleInitScans.push((owner) => this.scanNode(expression, owner, owner));
+        else this.scanNode(expression, lexicalOwnerId ?? classRecord.id, terminalOwnerId);
       }
     };
     if (topLevelDeclaration) scanDefinitionExpressions(null);

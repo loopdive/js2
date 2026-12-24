@@ -1,4 +1,4 @@
-# The IR interchange contract — v5.4
+# The IR interchange contract — v5.5
 
 > **Normative.** The #3030 contract is the union of this document,
 > [`ir-module.schema.json`](ir-module.schema.json), and the exported
@@ -37,8 +37,11 @@ One JSON document per compiled module.
 
 ## D2 — Versioning
 
-`IR_FORMAT_VERSION = "5.4"` (exported from `src/ir/contract.ts`). Version 5.4
-adds an optional exact counted-append trip-count proof to the typed
+`IR_FORMAT_VERSION = "5.5"` (exported from `src/ir/contract.ts`). Version 5.5
+names the kinds of memory in the effect classification, adds its `creates`
+facet, and classifies `throw`, `br.label`, `early.return` and `string.repeat`
+as control that touches no memory (#9051); no serialized shape changes.
+Version 5.4 adds an optional exact counted-append trip-count proof to the typed
 `string.repeat` instruction. When present, it must match the instruction's
 exact `f64` constant definition and may select the native `(string, i32) ->
 string` provider without materializing a full-semantics adapter. Version 5.3
@@ -102,7 +105,7 @@ work, as recorded in the slice table below.
    classification") is part of this contract; instruction order within a
    block is program order, and any reordering the compiler performed
    respected the classification (#2134). Effects are _derived_ (published
-   table), not serialized per instruction in v5.4.
+   table), not serialized per instruction in v5.5.
 6. **Source positions.** Instructions and terminators may carry
    `site: {line, column}` (1-based line, 0-based column, in the `source`
    file named by the header). Alloc-site provenance rides on `alloc`
@@ -202,7 +205,7 @@ landed.
 
 ```
 IrModuleDocument
-├─ irVersion: "5.4"
+├─ irVersion: "5.5"
 ├─ source?: string
 ├─ coverage: [{unitId, name, carrier: "ir"|"legacy", exported, reason?}]   (D3.7)
 └─ functions: [IrFunctionDoc]           (exactly the carrier:"ir" entries)
@@ -278,7 +281,7 @@ must not diverge (T4 acceptance).
 | --------------- | ------------ | ----------------- | ---------------------------------------- | ------- |
 | `string.const`  | —            | `value: string`, `storage?: GlobalRef`, `materializer?: FuncRef` | ⇒ `string`; storage and materializer are mutually exclusive | pure    |
 | `string.concat` | `lhs`, `rhs` | —                 | operands `string` ⇒ `string`             | pure    |
-| `string.repeat` | `value`, `count` | `encodingEvidence: "ascii"\|"utf8-guaranteed"\|"wtf16"`, `provider: FuncRef`, `countedStringAppendSite?: IrCountedStringAppendSiteId`, `countedStringAppendTripCount?: number` | `value` is `string`, `count` is `val:f64` ⇒ `string`; ToIntegerOrInfinity; negative or +∞ throws RangeError (or the backend's documented trap where JS exceptions are unavailable) | full barrier |
+| `string.repeat` | `value`, `count` | `encodingEvidence: "ascii"\|"utf8-guaranteed"\|"wtf16"`, `provider: FuncRef`, `countedStringAppendSite?: IrCountedStringAppendSiteId`, `countedStringAppendTripCount?: number` | `value` is `string`, `count` is `val:f64` ⇒ `string`; ToIntegerOrInfinity; negative or +∞ throws RangeError (or the backend's documented trap where JS exceptions are unavailable) | control |
 | `string.eq`     | `lhs`, `rhs` | `negate: boolean` | operands `string` ⇒ `val:i32`            | pure    |
 | `string.len`    | `value`      | —                 | operand `string` ⇒ `val:f64` (JS Number) | pure    |
 
@@ -404,10 +407,14 @@ The per-kind classification lives in code at `src/ir/effects.ts`
 
 | facet                                   | meaning                                                                 |
 | --------------------------------------- | ----------------------------------------------------------------------- |
-| `readsHeap`                             | reads mutable heap state (fields, globals, elements, host objects)      |
-| `writesHeap`                            | writes heap state or has arbitrary effects (calls, iterator advance)    |
-| `control`                               | throw / await / async completion — may neither be reordered NOR dropped |
+| `reads`                                 | the kinds of mutable memory it reads (`src/ir/analysis/memory-kinds.ts`), or `any` |
+| `writes`                                | the kinds it writes; `any` for arbitrary effects (calls, iterator advance) |
+| `control`                               | throw / jump / await / async completion — neither reordered with an access to memory NOR dropped |
+| `creates`                               | creates an object with an identity of its own: two are never one        |
 | `allSlots` / `readSlots` / `writeSlots` | Wasm-local slot conflicts, precise per index                            |
+
+Two locations of different kinds never overlap. In the tables above, "reads
+heap" and "writes heap" stand for the instruction's kind of memory.
 
 Guarantee: within a block, the serialized instruction order is a valid
 program order under this classification. A consumer scheduling or reasoning
@@ -440,7 +447,7 @@ boxed, dynamic`.
 
 ## Slice status
 
-| Slice | What                                                        | Status at v5.4                                               |
+| Slice | What                                                        | Status at v5.5                                               |
 | ----- | ----------------------------------------------------------- | ------------------------------------------------------------ |
 | T1    | this document + schema + `IR_FORMAT_VERSION`                | **v5.3 counted `string.repeat` site provenance** (#3518)     |
 | T1.1  | exact counted-repeat trip proof                             | **v5.4 native counted-provider authentication** (#3518)      |

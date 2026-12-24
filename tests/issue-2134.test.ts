@@ -122,8 +122,11 @@ describe("#2134 — cross-table drift tripwire (scheduler table vs DCE facet)", 
 
   it("isSideEffecting ⇒ not scheduler-pure (representative kinds)", () => {
     for (const kind of representative) {
-      const i =
-        kind === "slot.write" ? ({ kind, result: null, slotIndex: 0 } as unknown as IrInstr) : instr(kind, null);
+      const i = {
+        ...instr(kind, null),
+        slotIndex: 0,
+        target: { binding: { kind: "support", bindingId: "ir-binding:v1:global:g" } },
+      } as IrInstr;
       expect(isSideEffecting(i), `${kind} should be side-effecting`).toBe(true);
       expect(effectsArePure(effectsOf(i)), `${kind} must not be scheduler-pure`).toBe(false);
     }
@@ -135,11 +138,12 @@ describe("#2134 — cross-table drift tripwire (scheduler table vs DCE facet)", 
     expect(effectsArePure(effectsOf(i))).toBe(true); // scheduler treats as fresh allocation
   });
 
-  it("control facet: throw/await/async.* are control effects and full barriers", () => {
-    for (const kind of ["throw", "await", "async.return", "async.throw"]) {
+  it("control facet: nothing that touches memory crosses a throw, a jump or a suspension", () => {
+    for (const kind of ["throw", "br.label", "await", "async.return", "async.throw"]) {
       const fx = effectsOf(instr(kind, null));
       expect(fx.control, `${kind}.control`).toBe(true);
-      expect(fx.readsHeap && fx.writesHeap, `${kind} full barrier`).toBe(true);
+      for (const other of ["class.get", "class.set", "call", "throw"])
+        expect(effectsConflict(fx, effectsOf(instr(other, null))), `${kind} and ${other}`).toBe(true);
     }
   });
 

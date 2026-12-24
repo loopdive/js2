@@ -68,7 +68,7 @@ f();
 
 it("keeps an unproved with binding out of the initializer route", async () => {
   const bodies = await abortBodies("function g(o){with(o){for(var key=2 in {}){}}} g({key:1});", runnerOptions());
-  expect(bodies).toEqual([expect.stringContaining("for-in initializer requires a hoisted function var")]);
+  expect(bodies).toEqual([expect.stringContaining("for-in initializer outside a sloppy function's hoisted var")]);
 }, 180000);
 it("does not mistake an existing script var for a function var", async () => {
   expect(await refusal("var key; for(var key=2 in {}) {}", runnerOptions())).toContain(
