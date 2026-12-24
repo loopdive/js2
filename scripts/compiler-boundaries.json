@@ -462,7 +462,13 @@
     {
       "id": "native-runtime",
       "status": "active",
-      "roots": ["src/runtime/wasmgc", "src/stdlib/date", "src/stdlib/library-function.ts"],
+      "roots": [
+        "src/runtime/wasmgc",
+        "src/stdlib/date",
+        "src/stdlib/library-function.ts",
+        "src/stdlib/number",
+        "src/stdlib/text.ts"
+      ],
       "required": true,
       "entries": [
         "src/runtime/wasmgc/async/microtask-queue-bodies.ts",
@@ -508,7 +514,7 @@
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
-        "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
+        "src/stdlib/number/exact-decimal.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/scan-proven-trivia.ts",
@@ -2158,6 +2164,10 @@
     }
   ],
   "moves": [
+    {
+      "from": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
+      "to": "src/stdlib/number/exact-decimal.ts"
+    },
     {
       "from": "src/codegen/regex-runtime/dsl.ts",
       "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts"
@@ -15358,6 +15368,14 @@
       "nextBoundary": "Number forwarding uses the mixed IR node aliases and the inliner operand walker. Separate their type closure and intrinsic signature checks before moving to ir-passes."
     },
     {
+      "path": "src/ir/passes/library-words.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8884",
+      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
+    },
+    {
       "path": "src/ir/passes/narrow-integers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17937,11 +17955,6 @@
     },
     {
       "path": "src/runtime/wasmgc/values/string-affix-body.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -21269,7 +21282,22 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/stdlib/date/text.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/stdlib/library-function.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/stdlib/number/exact-decimal.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/stdlib/text.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
