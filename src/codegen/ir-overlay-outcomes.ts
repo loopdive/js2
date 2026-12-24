@@ -87,8 +87,6 @@ export interface IrSkippedBodySlotViolation {
   readonly failure: IrPreparationFailure;
 }
 
-export type IrSkippedFunctionSlotViolation = IrSkippedBodySlotViolation;
-
 function invariant(
   code: "body-emission-evidence" | "duplicate-unit-outcome" | "selection-preparation-mismatch",
   detail: string,

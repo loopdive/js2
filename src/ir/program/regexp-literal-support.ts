@@ -52,6 +52,10 @@ function constructorSelectors(functions: readonly IrFunction[], table: CompiledR
   return selectors;
 }
 
+/** Whether `functions` still make a RegExp from a row of `table`. */
+export const usesRegExpLiterals = (functions: readonly IrFunction[], table: CompiledRegExpLiteralTable): boolean =>
+  constructorSelectors(functions, table).length > 0;
+
 export type RegExpLiteralValidationPhase = "source" | "optimized";
 
 // Typed preparation authenticates the unchanged bytecode table and the optimized selector occurrences separately.
