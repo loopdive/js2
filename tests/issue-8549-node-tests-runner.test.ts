@@ -68,6 +68,7 @@ const varargsMethods = [];`,
   "lib/punycode.js": "process.emitWarning('deprecated');",
   "lib/wasi.js": "if (process.version !== undefined) exports.WASI = class {};",
   "lib/util.js": "exports.inspector = () => process.features.inspector;",
+  "lib/internal/util/comparisons.js": "",
 };
 
 const observed = { missingModules: [], conditionalModules: [], unverified: [] };

@@ -11,7 +11,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { IR_CLOSURE_ARGUMENT_LIST, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";
-import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
+import type { BuiltinCall, Call, InPlaceCall } from "./builtin-method-algorithms.js";
 import {
   FUNCTION_PROTOTYPE_ID,
   FUNCTION_KINDS,
@@ -77,8 +77,10 @@ export type CallerRung = Pick<BuiltinRung, "name" | "ids"> & {
  */
 const LIST_LIMIT = 10_000;
 
+type ReceiverSite = Pick<InPlaceCall, "instr" | "receiver">;
+
 /** `then` where the call's `this` is callable, else a TypeError, into `result` (IsCallable(func), `apply`'s and `bind`'s step 2). */
-function whereCallable(b: ObjectStaticBuilders, call: BuiltinCall, then: Arm, result: IrValueId): IrInstr[] {
+function whereCallable(b: ObjectStaticBuilders, call: ReceiverSite, then: Arm, result: IrValueId): IrInstr[] {
   const callable = b.callable(call.instr, call.receiver);
   const notCallable: Arm = (r) =>
     typeErrorAnswer(b, call.instr, "Function.prototype method called on a value that is not a function", r);
@@ -86,7 +88,7 @@ function whereCallable(b: ObjectStaticBuilders, call: BuiltinCall, then: Arm, re
 }
 
 /** §20.2.3.5. Use the actual receiver even when the realm method was saved or borrowed: a proxy has no text of its own. */
-function functionToString(b: FunctionMethodBuilders, site: CallerCall, result: IrValueId): IrInstr[] {
+export function functionToString(b: ObjectStaticBuilders, site: ReceiverSite, result: IrValueId): IrInstr[] {
   const unknown: Arm = (r) => b.abort(site.instr, "Function.prototype.toString without source", r);
   return whereCallable(b, site, functionSourceText(b, site.receiver, unknown), result);
 }

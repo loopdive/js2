@@ -21,7 +21,8 @@ import { ARRAY_TO_LOCALE_STRING_HELPER, ARRAY_TO_STRING_HELPER } from "./to-prim
 import { sharedCall } from "./shared-function-family.js";
 import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
 
-import { appendText, emptyText } from "./slot-instrs.js";
+import { joinElement, separatorText } from "./joined-text.js";
+import { emptyText } from "./slot-instrs.js";
 
 const METHOD = "join";
 
@@ -116,34 +117,18 @@ function joinElements(
   object: IrValueId,
   separator: IrValueId | undefined,
   result: IrValueId,
-  convert = (element: IrValueId, text: IrValueId) => b.stringOf(instr, element, text),
+  convert?: (element: IrValueId, text: IrValueId) => IrInstr[],
 ): IrInstr[] {
-  const [length, separatorText, zero] = Array.from({ length: 3 }, b.fresh);
+  const [length, text, zero] = Array.from({ length: 3 }, b.fresh);
   const output = b.slot(`${METHOD} output`, { kind: "externref" });
-  const append = (text: IrValueId) => appendText(b, instr, output, text);
-  const defaultSeparator = (r: IrValueId) => [b.text(",", r)];
-  const separatorConversion = () => {
-    if (separator === undefined) return defaultSeparator(separatorText);
-    const missing = b.holds(instr, separator, ["undefined"]);
-    return [
-      ...missing.instrs,
-      b.branch(missing.cond, defaultSeparator, (r) => b.stringOf(instr, separator, r), separatorText),
-    ];
-  };
   const visit = (index: IrValueId): IrInstr[] => {
-    const [nonfirst, element, elementText] = Array.from({ length: 3 }, b.fresh);
-    const absent = b.holds(instr, element, ["undefined", "null"]);
-    return [
-      { kind: "binary", op: "f64.gt", lhs: index, rhs: zero, result: nonfirst, resultType: BOOLEAN },
-      statementIf(nonfirst, append(separatorText)),
-      ...getIndex(b, object, index, element),
-      ...absent.instrs,
-      statementIf(absent.cond, [], [...convert(element, elementText), ...append(elementText)]),
-    ];
+    const element = b.fresh();
+    const read = getIndex(b, object, index, element);
+    return joinElement(b, instr, { output, separator: text, index, zero }, element, read, convert);
   };
   return [
     ...lengthOf(object, length),
-    ...separatorConversion(),
+    ...separatorText(b, instr, separator, text),
     numberConst(0, zero),
     ...emptyText(b, output),
     ...indexLoop(b, `${METHOD} index`, zero, length, visit),

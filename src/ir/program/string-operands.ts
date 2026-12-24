@@ -31,7 +31,7 @@ export function argumentString(
   return [...argumentText(b, instr, value, text), carried(text, result)];
 }
 
-/** (#8903) ToNumber of a position or count argument into the Number `result`; one the call does not pass is 0. */
+/** (#9135) ToNumber of a position or count argument into the Number `result`; one the call does not pass is 0. */
 export const argumentNumber = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -92,7 +92,7 @@ export function codeUnitAt(
 }
 
 /** The first code unit of each surrogate half, how many each half spans, and the first code point of a pair. */
-const [LEADING, TRAILING, SURROGATES, SUPPLEMENTARY] = [0xd800, 0xdc00, 0x400, 0x10000];
+export const [LEADING_SURROGATE, TRAILING_SURROGATE, SURROGATE_COUNT, SUPPLEMENTARY] = [0xd800, 0xdc00, 0x400, 0x10000];
 
 /**
  * Append CodePointAt (§11.1.4) of the string carrier `text` at the i32 `at` to `body`: the code units there and after
@@ -107,9 +107,9 @@ function surrogatesAt(
 ) {
   const p = positions(b.fresh, body);
   const unit = codeUnitAt(b, body, text, at);
-  const leading = p.inRange(unit, LEADING, SURROGATES);
+  const leading = p.inRange(unit, LEADING_SURROGATE, SURROGATE_COUNT);
   const next = codeUnitAt(b, body, text, p.add(at, one));
-  const trailing = p.inRange(next, TRAILING, SURROGATES);
+  const trailing = p.inRange(next, TRAILING_SURROGATE, SURROGATE_COUNT);
   const choose = (pair: IrValueId, single: IrValueId): IrValueId =>
     p.select(leading, p.select(trailing, pair, single), single);
   return { unit, next, choose };
@@ -137,8 +137,8 @@ export function codePointValue(
   const p = positions(b.fresh, body);
   const { unit, next, choose } = surrogatesAt(b, body, text, at, p.constant(1));
   // UTF16SurrogatePairToCodePoint (§11.1.3), its constants folded into one.
-  const bias = p.constant(SUPPLEMENTARY - LEADING * SURROGATES - TRAILING);
-  return choose(p.add(p.add(p.times(unit, p.constant(SURROGATES)), next), bias), unit);
+  const bias = p.constant(SUPPLEMENTARY - LEADING_SURROGATE * SURROGATE_COUNT - TRAILING_SURROGATE);
+  return choose(p.add(p.add(p.times(unit, p.constant(SURROGATE_COUNT)), next), bias), unit);
 }
 
 /** Append the search of `literal` in the string carrier `haystack` from the i32 `start` to `body`: its position, or -1. */

@@ -10,15 +10,18 @@
 import { REALM_BRAND } from "../../runtime/contracts/native-realm-catalog.js";
 import { DATE_TO_JSON } from "../../shared/contracts/date-components.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { arrayBrandOfKind, brandOfKind, type Call } from "./builtin-method-algorithms.js";
+import { brandOfKind, type Call } from "./builtin-method-algorithms.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
 import { dateToJson } from "./date-to-json.js";
 import { emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { isArrayValue } from "./dynamic-array-species.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { UNPINNED_KEY, unlessUnpinned } from "./dynamic-member-access.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { getV, primitiveBase } from "./dynamic-member-reads.js";
+import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
+import { ownPropertyKeys, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   callbackCall,
   getNamed,
@@ -29,7 +32,7 @@ import {
   wrapperKindChain,
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, type CarrierKind } from "./dynamic-value-kinds.js";
+import { holdsFamily, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, STRING, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import {
@@ -42,7 +45,7 @@ import {
   type State,
 } from "./dynamic-json-text.js";
 import { forEachKey } from "./own-key-loop.js";
-import { ownKeyList } from "./own-property-guards.js";
+import { mayBeProxy } from "./proxy-target-checks.js";
 import { sharedCall } from "./shared-function-family.js";
 import { JSON_FORMAT_HELPER, JSON_SERIALIZE_HELPER } from "./to-primitive-variants.js";
 
@@ -89,15 +92,17 @@ export function root(b: ObjectStaticBuilders) {
 }
 
 /**
- * Step 2 of Str: `value`, or where it is an object with a callable `toJSON`, that method's answer for `key`. The one
- * built-in `toJSON`, `Date.prototype`'s, is known by identity where the program holds Dates and answered in place.
+ * Step 2 of Str: `value`, or where it is an object or (#9046) a BigInt with a callable `toJSON`, that method's answer
+ * for `key`. The one built-in `toJSON`, `Date.prototype`'s, is known by identity where the program holds Dates and
+ * answered in place.
  */
 function throughToJson(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, key: IrValueId): Step {
-  const object = holdsObject(b, instr, value);
-  if (object.known === false) return { instrs: [], value };
   const [method, converted] = [b.fresh(), b.fresh()];
   const callable = b.callable(instr, method);
-  const read = getNamed(b, value, DATE_TO_JSON, method);
+  const read = getNamedOf(b, value, DATE_TO_JSON, method);
+  const readsBigInt = b.admitted.includes("bigint") && primitiveBase(b.memberAccess, "bigint") !== undefined;
+  const reads = b.holds(instr, value, [...objectKinds(b.admitted), ...(readsBigInt ? (["bigint"] as const) : [])]);
+  if (reads.known === false) return { instrs: [], value };
   const itself: Arm = (r) => [carried(value, r)];
   const source: Arm = (r) => callbackCall(b, instr, METHOD, method, value, [key], r);
   const date = () =>
@@ -107,11 +112,11 @@ function throughToJson(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId
   const invoke = builtinMethodChain(b, holdsFamily(b.program, "date") ? [date] : [], source, CARRIER);
   const called: Arm = (r) => [
     ...read.instrs,
-    read.get,
+    ...(readsBigInt ? getV(b, instr, value, { key: read.key, name: DATE_TO_JSON }, ["bigint"], method) : [read.get]),
     ...callable.instrs,
     b.branch(callable.cond, invoke, itself, r, CARRIER),
   ];
-  return { value: converted, instrs: [...object.instrs, b.branch(object.cond, called, itself, converted, CARRIER)] };
+  return { value: converted, instrs: [...reads.instrs, b.branch(reads.cond, called, itself, converted, CARRIER)] };
 }
 
 /** (#8628) Step 3 of Str: ReplacerFunction's answer for `key` and `value`, called on the `holder`; `value` without one. */
@@ -168,6 +173,13 @@ export const textOfKind =
     return [...b.stringOf(instr, value, text, [kind]), carried(text, r)];
   };
 
+/** `value` as a value of `kind` alone. */
+function ofKnownKind(b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Step {
+  const known = b.fresh();
+  b.kinds.learn(known, [kind]);
+  return { value: known, instrs: [carried(value, known)] };
+}
+
 /** Steps 5 to 10 of Str: the JSON text of `value`, of `kind`, or `undefined` for a value without one. */
 function ofKind(
   b: ObjectStaticBuilders,
@@ -177,6 +189,7 @@ function ofKind(
   state: State,
   result: IrValueId,
 ): IrInstr[] {
+  const none: Arm = (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
   switch (kind) {
     case "null":
       return literal(b, "null", result);
@@ -200,9 +213,17 @@ function ofKind(
     case "undefined":
     case "function":
     case "symbol":
-      return [b.intrinsic(instr, "js.value.undefined", [], result)];
-    default:
-      return ofObject(b, instr, value, kind, state, result);
+      return none(result);
+    case "proxy": {
+      const proxy = ofKnownKind(b, value, kind);
+      const callable = b.callable(instr, value);
+      const container: Arm = (r) => [...proxy.instrs, ...containerText(b, instr, proxy.value, state, r)];
+      return [...callable.instrs, b.branch(callable.cond, none, container, result, CARRIER)];
+    }
+    default: {
+      const object = ofKnownKind(b, value, kind);
+      return [...object.instrs, ...ofObject(b, instr, object.value, kind, state, result)];
+    }
   }
 }
 
@@ -285,8 +306,9 @@ const property =
   (b: ObjectStaticBuilders, instr: IrInstr, text: Accumulator, object: IrValueId, state: State) =>
   (key: IrValueId): IrInstr[] => {
     const [value, quoted] = Array.from({ length: 2 }, b.fresh);
-    const read: Arm = (r) => [realmCall("js.object.get", [object, key, object], r)];
-    // A replacer's list may name a member that is no own one, also one the realm does not hold.
+    const read: Arm = (r) => [objectOperation(b, "get", [object, key, object], r)];
+    // A replacer's list may name a member that is no own one, also one the realm does not hold; a proxy's [[Get]] stops
+    // at one itself.
     const unheld: Arm = (r) => b.abort(instr, UNPINNED_KEY, r);
     const str = serialized(b, instr, value, key, state);
     const member = text.member([
@@ -296,7 +318,7 @@ const property =
       ...text.piece(str.text),
     ]);
     return [
-      ...(state.format === undefined
+      ...(state.format === undefined || mayBeProxy(b, object)
         ? read(value)
         : unlessUnpinned(b.memberAccess, object, key, "read", read, unheld, value, CARRIER)),
       ...str.instrs,
@@ -305,14 +327,13 @@ const property =
   };
 
 /**
- * JA (§25.5.2.6) of an object with the Array brand, else JO (§25.5.2.5), of `object` (of `kind`), into `result`:
+ * JA (§25.5.2.6) where IsArray(`object`), else JO (§25.5.2.5), of an object or a proxy, into `result`:
  * after the cycle check, with the object open on `stack` while its members serialize.
  */
-function container(
+function containerText(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
-  kind: CarrierKind,
   state: State,
   result: IrValueId,
 ): IrInstr[] {
@@ -331,7 +352,7 @@ function container(
       ...text.close("]"),
     ];
   };
-  const own = ownKeyList(b, instr, b.program, object, "js.object.own-enumerable-names");
+  const own = ownPropertyKeys(b, instr, object, "js.object.own-enumerable-names");
   const listed =
     (names: IrValueId): Arm =>
     (r) => {
@@ -348,14 +369,14 @@ function container(
   return [
     ...open.instrs,
     ...(lines?.instrs ?? []),
-    ...arrayBrandOfKind(b, object, kind)(array),
+    ...isArrayValue(b, instr, object, array),
     statementIf(array, elements(), properties()),
     ...open.close,
     text.read(result),
   ];
 }
 
-/** The JSON text of `object`, of `kind`: (#8360) a raw JSON object's own, else its {@link container}'s. */
+/** The JSON text of `object`, of `kind`: (#8360) a raw JSON object's own, else its {@link containerText}'s. */
 function ofObject(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -364,7 +385,7 @@ function ofObject(
   state: State,
   result: IrValueId,
 ): IrInstr[] {
-  const members: Arm = (r) => container(b, instr, object, kind, state, r);
+  const members: Arm = (r) => containerText(b, instr, object, state, r);
   if (!b.program.objects.rawJson) return members(result);
   const raw = b.fresh();
   const itsText: Arm = (r) => {
@@ -387,7 +408,7 @@ export function sharedJsonSerialize(b: ObjectStaticBuilders, instr: Call): IrIns
     ...converted.instrs,
     ...(answered?.instrs ?? []),
     ...primitive.instrs,
-    ...b.kindChain(instr, primitive.value, instr.result!, arm, b.admitted, CARRIER),
+    ...b.answeringProxies.kindChain(instr, primitive.value, instr.result!, arm, b.admitted, CARRIER),
   ];
 }
 

@@ -284,6 +284,7 @@ export type { IrModuleBindingRefusal, IrModuleBindingRefusalArm } from "./ir/mod
 export type { IrSourceId, IrUnitId } from "./ir/identity.js";
 import type { ExportSignature } from "./ir/types.js";
 import type { IrObservedOutcome } from "./ir/outcomes.js";
+import type { BuildPreference } from "./shared/contracts/build-preference.js";
 
 /**
  * The output of a `compile*` call: the compiled Wasm binary plus the artifacts
@@ -538,8 +539,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
    * (#8980) Compile on the IR path (default: false). It gives JavaScript's answer where the default path is known to be
-   * wrong, and refuses a program that it does not support. A function it cannot compile is a warning, and calling it
-   * stops the program. See docs/cli.md for what it does not do yet.
+   * wrong, and refuses a program that it does not support. Code it cannot compile is a warning, and throws an
+   * Error with the reason when it is reached. See docs/cli.md for what it does not do yet.
    */
   ir?: boolean;
   /**
@@ -920,6 +921,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  Requires either the 'binaryen' npm package or wasm-opt on PATH.
    *  Set to true for -O3 defaults, or pass a number (1-4) for a specific level. */
   optimize?: boolean | 1 | 2 | 3 | 4;
+  /**
+   * (#9027) What to prefer where speed costs size (default: a balance). `"fast"` copies more small functions into their
+   * callers. `"compact"` runs `wasm-opt -Oz` in place of the `optimize` level, and the IR path runs no nest of loops
+   * four iterations at once. Either one turns `optimize` on, unless that is `false`. It never changes a result.
+   */
+  prefer?: BuildPreference;
   /**
    * Experimental: route a narrow set of functions through the middle-end IR
    * (see `src/ir/`). Defaults to **on** since #1131 (the driver passes
@@ -1470,6 +1477,7 @@ export async function compileProject(entryFile: string, options?: CompileOptions
     if (effectiveOptions?.packageLinking === "merge") {
       const merged = mergePackageProviders(linkedAttempt.result, linkedAttempt.artifacts, {
         optimize: effectiveOptions.optimize,
+        prefer: effectiveOptions.prefer,
       });
       if (merged.kind === "merged") {
         linkedAttempt.result.binary = merged.bundle.binary;

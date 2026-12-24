@@ -74,15 +74,30 @@ it(
 );
 
 it(
-  "(#8903) a program that may override Symbol.match agrees with node, one that does not hold RegExp aborts at run time",
-  async () => {
-    await agreesWithNode(
+  "(#8903) a program that may override Symbol.match agrees with node",
+  async () =>
+    agreesWithNode(
       `function unused() { return Symbol.match; } function m(t) { return t.match(/a/); } var out = m("aa").join();`,
       true,
       deferred(),
-    );
-    await abortsAtRunTime(
+    ),
+  SLOW,
+);
+
+it(
+  "a match taken off a string by an object pattern agrees with node (#9085)",
+  async () =>
+    agreesWithNode(
       `var s = "aa"; for (var c of s); var { match } = s; function call(f) { return f.call(s, "a"); } var out = String(call(match));`,
+    ),
+  SLOW,
+);
+
+it(
+  "a program that does not hold RegExp aborts at run time",
+  async () => {
+    await abortsAtRunTime(
+      `var s = "aa"; for (var c of s); function take(v) { var { match } = v; return match; } function call(f) { return f.call(s, "a"); } var out = String(call(take(s)));`,
       deferred(),
       "String.prototype.match in a program that does not hold RegExp",
     );

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#8903) §22.1.3.16 / §22.1.3.17: `padEnd` and `padStart`, StringPad of the receiver's ToString. */
+/** (#9135) §22.1.3.16 / §22.1.3.17: `padEnd` and `padStart`, StringPad of the receiver's ToString. */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";

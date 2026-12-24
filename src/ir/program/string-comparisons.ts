@@ -1,12 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * (#8903) The String.prototype methods that compare the receiver's ToString with another string: `localeCompare`
- * (§22.1.3.12) and `isWellFormed` (§22.1.3.10).
- */
+/** (#8903) §22.1.3.12: `localeCompare`. */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall } from "./dynamic-realm-calls.js";
 import { COMPOSED_BELOW } from "./dynamic-string-normalize.js";
 import { BOOLEAN, CARRIER, booleanOf, carried } from "./dynamic-value-types.js";
 import { argumentText } from "./string-operands.js";
@@ -48,17 +44,5 @@ export function localeCompare(b: ObjectStaticBuilders, call: BuiltinCall, result
       result,
       CARRIER,
     ),
-  ];
-}
-
-/** Whether `toWellFormed` leaves the string as it is. */
-export function isWellFormed(b: ObjectStaticBuilders, { instr, receiver }: BuiltinCall, result: IrValueId): IrInstr[] {
-  const [text, carrier, wellFormed, same] = Array.from({ length: 4 }, b.fresh);
-  return [
-    ...b.stringOf(instr, receiver, text),
-    carried(text, carrier),
-    realmCall("js.object.string-to-well-formed", [carrier], wellFormed),
-    b.intrinsic(instr, "js.value.strict_eq", [carrier, wellFormed], same),
-    b.intrinsic(instr, "js.boolean.box", [same], result),
   ];
 }

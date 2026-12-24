@@ -19,11 +19,12 @@ import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js"
 import { codePointAt, stringAt } from "./dynamic-string-code-point.js";
 import { stringConcat } from "./dynamic-string-concat.js";
 import { createHtml } from "./dynamic-string-html.js";
-import { repeat } from "./dynamic-string-repeat.js";
 import { normalize } from "./dynamic-string-normalize.js";
 import { pad } from "./dynamic-string-pad.js";
+import { repeat } from "./dynamic-string-repeat.js";
 import { replace, replaceAll } from "./dynamic-string-replace.js";
 import { split } from "./dynamic-string-split.js";
+import { isWellFormed, toWellFormed } from "./dynamic-string-well-formed.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { regexpMatchOrSearch } from "./dynamic-regexp-test.js";
@@ -34,7 +35,7 @@ import type { Arm } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
-import { isWellFormed, localeCompare } from "./string-comparisons.js";
+import { localeCompare } from "./string-comparisons.js";
 import { argumentString } from "./string-operands.js";
 
 /** How a method converts an argument, and what it takes where the call passes none. */
@@ -87,6 +88,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   charCodeAt: { args: ["position"], native: "js.object.string-char-code-at", answer: "code-unit" },
   // §22.1.3.4 (`dynamic-string-code-point.ts`).
   codePointAt: { algorithm: codePointAt },
+  // (#9144) §22.1.3.1.
+  at: { algorithm: stringAt },
   // §22.1.3.25: the callable clamps both positions and orders them.
   substring: { args: ["position", "bound"], native: "js.object.string-substring", answer: "string" },
   // §22.1.3.2: empty where the position is no index.
@@ -137,20 +140,18 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   endsWith: { rejectsRegExp: true, args: ["string", "bound"], native: "js.object.string-ends-with", answer: "boolean" },
   // §22.1.3.18 (`dynamic-string-repeat.ts`).
   repeat: { algorithm: repeat, answer: "string" },
+  // (#9144) §22.1.3.10, §22.1.3.31 (`dynamic-string-well-formed.ts`).
+  isWellFormed: { algorithm: isWellFormed },
+  toWellFormed: { algorithm: toWellFormed, answer: "string" },
   // (#8411) §22.1.3.14 (`regexp-match-all.ts`).
   matchAll: { algorithm: stringMatchAll },
   // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).
   replaceAll: { algorithm: replaceAll },
-  // (#8903) `dynamic-string-code-point.ts`.
-  at: { algorithm: stringAt },
-  // (#8903) `dynamic-string-pad.ts`.
+  // (#9135) `dynamic-string-pad.ts`.
   padStart: { algorithm: pad(true), answer: "string" },
   padEnd: { algorithm: pad(false), answer: "string" },
-  // (#8903) `string-comparisons.ts`.
+  // (#8903) `string-comparisons.ts`, `dynamic-string-normalize.ts`.
   localeCompare: { algorithm: localeCompare },
-  isWellFormed: { algorithm: isWellFormed },
-  toWellFormed: { args: [], native: "js.object.string-to-well-formed", answer: "string" },
-  // (#8903) `dynamic-string-normalize.ts`.
   normalize: { algorithm: normalize, answer: "string" },
   // (#8588) §B.2.2.2–§B.2.2.14: CreateHTML of each method's tag (`dynamic-string-html.ts`).
   ...(Object.fromEntries(

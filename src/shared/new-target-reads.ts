@@ -5,6 +5,7 @@
  */
 import { forEachChild, ts } from "../ts-api.js";
 import { forEachOwnScopeUse } from "./body-references-own-this.js";
+import { isClassConstructor } from "./class-syntax.js";
 
 /** (#7844) The scope binding of a function's `new.target`, which an arrow inside it captures. */
 export const NEW_TARGET = "new.target";
@@ -20,6 +21,11 @@ export function isMetaPropertyName(identifier: ts.Identifier): boolean {
 /** A `new.target` meta property. */
 export function isNewTargetMeta(node: ts.Node): boolean {
   return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.NewKeyword && node.name.text === "target";
+}
+
+/** An `import.meta` meta property. */
+export function isImportMeta(node: ts.Node): node is ts.MetaProperty {
+  return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword && node.name.text === "meta";
 }
 
 const ownNewTargetCache = new WeakMap<ts.Node, boolean>();
@@ -59,5 +65,5 @@ export function isFunctionConstructor(fn: ts.Node): fn is ts.FunctionDeclaration
 export function isNewTargetObserver(
   fn: ts.Node,
 ): fn is ts.FunctionDeclaration | ts.FunctionExpression | ts.ConstructorDeclaration {
-  return (isFunctionConstructor(fn) || ts.isConstructorDeclaration(fn)) && referencesOwnNewTarget(fn);
+  return (isFunctionConstructor(fn) || isClassConstructor(fn)) && referencesOwnNewTarget(fn);
 }

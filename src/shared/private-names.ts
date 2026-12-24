@@ -23,10 +23,7 @@ export function isPrivateNamePosition(node: ts.PrivateIdentifier): boolean {
 }
 
 /** Whether `test` accepts a reference to a private name in `root`. */
-export const refersToPrivateName = (
-  root: ts.Node,
-  test: (name: ts.PrivateIdentifier) => boolean = () => true,
-): boolean =>
+export const refersToPrivateName = (root: ts.Node, test: (name: ts.PrivateIdentifier) => boolean): boolean =>
   (isPrivateNameReference(root) && test(root)) ||
   (ts.forEachChild(root, (child) => refersToPrivateName(child, test)) ?? false);
 

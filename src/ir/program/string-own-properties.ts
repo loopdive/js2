@@ -155,6 +155,20 @@ export function stringKeyRead(
   return byLiteral(b, instr, key, [["length", length]], index, b.carrier)(result);
 }
 
+/** The write under the string `key` to the string `recv`: `readOnly` where it owns the key, else `absent`. */
+export function stringKeyWrite(
+  b: MemberAccessBuilders,
+  instr: IrInstr,
+  recv: IrValueId,
+  key: IrValueId,
+  readOnly: Arm,
+  absent: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const index: Arm = (r) => stringIndexWrite(b, instr, recv, key, readOnly, absent, r);
+  return byLiteral(b, instr, key, [["length", readOnly]], index, b.carrier)(result);
+}
+
 /**
  * (#7350 B3c) HasOwnProperty of the string `object` with the string `key` (§10.4.3.5 StringGetOwnProperty), as a
  * boxed Boolean: an index below its length (enumerable), or its `length` (not enumerable).

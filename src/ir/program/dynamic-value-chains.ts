@@ -20,6 +20,7 @@ import {
   type ToPrimitiveHint,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
+import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { sharedCall } from "./shared-function-family.js";
 import { objectRoot, plainError, realmCall, typeErrorThen, whereInherits } from "./dynamic-realm-calls.js";
 import {
@@ -38,8 +39,10 @@ import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest
 import { DATE_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, functionMethodTest, tagAnswer } from "./dynamic-builtin-methods.js";
+import { functionToString } from "./dynamic-function-methods.js";
 import { functionSourceText } from "./dynamic-function-operations.js";
 import { unmodelledKeyPath } from "./dynamic-member-access.js";
+import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BIGINT_TO_NUMBER, bigintText } from "./dynamic-bigint.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
@@ -506,7 +509,14 @@ const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own propertie
 const FUNCTION_WITHOUT_TO_STRING =
   "ToPrimitive of a function whose chain lost Function.prototype's toString: Object.prototype's, which the realm lacks";
 /** The families whose objects reach the root's `toString` with a tag of their prototype's. */
-const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise", "disposableStack"] as const;
+const TAGGED_FAMILIES = [
+  "collection",
+  "weakHolder",
+  "buffer",
+  "generator",
+  "promise",
+  ...DISPOSABLE_STACK_FAMILIES,
+] as const;
 
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may
@@ -520,7 +530,8 @@ export function conversionBuilders(
   program: LegalizationProgram,
   statics: () => ObjectStaticBuilders,
 ) {
-  const { kinds, admitted, intrinsic, fresh, anyKind, text, branch, kindChain } = builders;
+  const { kinds, admitted, intrinsic, fresh, anyKind, text, branch, answeringProxies } = builders;
+  const { kindChain } = answeringProxies;
   const boxedNaN = (instr: IrInstr, result: IrValueId): IrInstr[] => {
     const nan = fresh();
     return [numberConst(NaN, nan), intrinsic(instr, "js.number.box", [nan], result)];
@@ -564,11 +575,12 @@ export function conversionBuilders(
   const ordinaryPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     const { hint } = variant;
     const unknownText: Arm = (r) => builders.abort(instr, SOURCE_TEXT[hint === "number" ? "default" : hint], r);
-    // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
-    const sourceText: Arm = (r) =>
-      hint === "number"
-        ? boxedNaN(instr, r)
-        : functionSourceText({ fresh, branch, text, program }, value, unknownText)(r);
+    // A function's own text is NaN to ToNumber; ToString and `+` need the text itself. A proxy's `this` may be no function.
+    const sourceText: Arm = (r) => {
+      if (variant.receiver === "proxy") return functionToString(statics(), { instr, receiver: value }, r);
+      if (hint === "number") return boxedNaN(instr, r);
+      return functionSourceText({ fresh, branch, text, program }, value, unknownText)(r);
+    };
     const b = {
       carrier: CARRIER,
       fresh,
@@ -576,12 +588,16 @@ export function conversionBuilders(
       branch,
       isCallable: admitted.includes("function") ? (method: IrValueId) => builders.callable(instr, method) : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
+      get: (key: IrValueId, method: IrValueId) =>
+        variant.receiver === "proxy"
+          ? sharedObjectOperation("get", [value, key, value], method)
+          : realmCall("js.object.get", [value, key, value], method),
       // ToNumber reads the root's "[object Function]" as NaN too.
       functionWithoutToString: (r: IrValueId) =>
         hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, FUNCTION_WITHOUT_TO_STRING, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) => [
         // (#8338) Function.prototype.toString, which the realm holds wherever a conversion reads the key.
-        ...(name === "toString" && variant.receiver === "function"
+        ...(name === "toString" && variant.receiver !== "object"
           ? [() => functionMethodTest(statics(), instr, name, method, sourceText)]
           : []),
         ...conversionMethodTests(statics(), program, name, {
@@ -667,36 +683,6 @@ export function conversionBuilders(
     result: IrValueId,
     held: readonly CarrierKind[] = kinds.kindsOf(value),
   ): IrInstr[] => kindChain(instr, value, result, (kind, r) => toStringArm(instr, kind, value, r), held);
-  /** {@link stringOf} as a carrier. */
-  const boxedStringOf: Conversion = (instr, value, result, held) => {
-    const string = fresh();
-    return [...stringOf(instr, value, string, held), carried(string, result)];
-  };
-  /**
-   * (#7934) ToPropertyKey (§7.1.19) of `value`, which holds no Symbol, as a carrier: its ToString, but (#8994) an
-   * object whose primitive is a Symbol is keyed by that Symbol.
-   */
-  const keyOf: Conversion = (instr, value, result, held = kinds.kindsOf(value)) => {
-    if (!answers.some(isSymbolKind)) return boxedStringOf(instr, value, result, held);
-    const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-      if (TO_STRING_ARM[kind] !== "to-primitive") return boxedStringOf(instr, value, r, [kind]);
-      const primitive = fresh();
-      return [
-        ...toPrimitive(instr, value, toPrimitiveVariant(kind, "string"), primitive),
-        ...builders.splitKinds(
-          instr,
-          primitive,
-          isSymbolKind,
-          (s) => [carried(primitive, s)],
-          (strings) => (s) => boxedStringOf(instr, primitive, s, strings),
-          r,
-          CARRIER,
-          answers,
-        ),
-      ];
-    };
-    return kindChain(instr, value, result, arm, held, CARRIER);
-  };
   // The shared function converts every kind but a Number, so a site calls it where its value may be any object.
   // Leave Symbol protocol checks in the converting function.
   const otherKinds = admitted.filter((kind) => kind !== "number");
@@ -783,6 +769,29 @@ export function conversionBuilders(
     return { instrs, value: result };
   };
   /**
+   * ToPropertyKey (§7.1.19) of `value`, a carrier: (#7934) a Symbol is its own key, (#9136) and so is the Symbol an
+   * object's ToPrimitive answers; any other primitive's ToString is.
+   */
+  const propertyKeyOf: Conversion = (instr, value, result, held = kinds.kindsOf(value)) => {
+    const primitive = primitiveOf(instr, value, "string", held);
+    const primitiveKinds = primitive.value === value ? held : kinds.kindsOf(primitive.value);
+    kinds.learn(result, ["string", ...primitiveKinds.filter(isSymbolKind)]);
+    const keyed = builders.splitKinds(
+      instr,
+      primitive.value,
+      isSymbolKind,
+      (r) => [carried(primitive.value, r)],
+      (strings) => (r) => {
+        const string = fresh();
+        return [...stringOf(instr, primitive.value, string, strings), carried(string, r)];
+      },
+      result,
+      CARRIER,
+      primitiveKinds,
+    );
+    return [...primitive.instrs, ...keyed];
+  };
+  /**
    * (#7354 L0a) The ToPrimitive of each once-evaluated operand in source order (`+`, the relational operators and
    * loose equality convert the left operand first): the instructions, then the primitives they answer. `hint` is
    * "number" for the numeric operators (§7.1.3) and "order" for the relational ones (§7.2.13).
@@ -800,5 +809,5 @@ export function conversionBuilders(
     const variant = toPrimitiveVariantOfHelper(symbol);
     if (variant !== undefined) return toPrimitiveBody(instr, instr.args[0]!, variant, instr.result!);
   };
-  return { stringOf, keyOf, toNumber, primitiveOf, primitivesOf, ordinaryPrimitive, sharedConversion };
+  return { stringOf, propertyKeyOf, toNumber, primitiveOf, primitivesOf, ordinaryPrimitive, sharedConversion };
 }

@@ -24,9 +24,13 @@ export function classHeritage(node: ts.ClassLikeDeclaration): ts.Expression | un
   return heritage && skipOuterExpressions(heritage.expression);
 }
 
+/** A class's `constructor`, its [[Construct]] code: not `static constructor() {}` ({@link isStaticCtorMethod}). */
+export const isClassConstructor = (node: ts.Node): node is ts.ConstructorDeclaration =>
+  ts.isConstructorDeclaration(node) && !isStaticElement(node);
+
 /** A derived class's explicit `constructor`, whose unit leads with the derived frame. */
 export function isDerivedConstructor(fn: ts.Node): fn is ts.ConstructorDeclaration {
-  return ts.isConstructorDeclaration(fn) && ts.isClassLike(fn.parent) && classHeritage(fn.parent) !== undefined;
+  return isClassConstructor(fn) && ts.isClassLike(fn.parent) && classHeritage(fn.parent) !== undefined;
 }
 /** (#8329) A class statement of the script or module itself, whose code reads module bindings alone. */
 export const isTopLevelClass = (node: ts.Node): node is ts.ClassDeclaration =>
@@ -158,7 +162,7 @@ export function classInitializerPlacement(kind: IrUnitKind): ClassPlacement | un
  * ordinary static METHOD whose PropName is "constructor", NOT the class's
  * [[Construct]] body. A class may legally carry both it and a real constructor.
  */
-export function isStaticCtorMethod(member: ts.ClassElement): boolean {
+export function isStaticCtorMethod(member: ts.Node): member is ts.ConstructorDeclaration {
   return ts.isConstructorDeclaration(member) && isStaticElement(member) && member.body !== undefined;
 }
 
@@ -167,7 +171,6 @@ export function findConstructorImplementation(
   declaration: ts.ClassDeclaration | ts.ClassExpression,
 ): ts.ConstructorDeclaration | undefined {
   return declaration.members.find(
-    (member): member is ts.ConstructorDeclaration =>
-      ts.isConstructorDeclaration(member) && member.body !== undefined && !isStaticCtorMethod(member),
+    (member): member is ts.ConstructorDeclaration => isClassConstructor(member) && member.body !== undefined,
   );
 }

@@ -3,8 +3,8 @@
 // (#8869) How the tables describe a function of the language, and what several of them share.
 import type ts from "typescript";
 import type { BuiltIns } from "../built-ins.js";
-import { isPrimitive, join, type Known, objectsOf, only, open, openPart, UNDEFINED } from "../known.js";
-import { argument, type Arguments } from "../objects.js";
+import { From, isPrimitive, join, type Known, objectsOf, only, open, openPart, UNDEFINED } from "../known.js";
+import { argument, type Arguments, INDEX } from "../objects.js";
 
 export interface Call {
   readonly self: Known;
@@ -26,13 +26,13 @@ export const element = (call: Call): Known => join(elementsOf(call), UNDEFINED);
 
 /** Puts `added` into the array, Map or Set that a method runs on. */
 export function insert({ self, in: { machine } }: Call, added: Known): void {
-  for (const { elements } of machine.outside.changed(self)) elements.add(added);
+  for (const { elements } of machine.outside.changed(self, INDEX)) elements.add(added);
 }
 
 /** ToObject of a value. */
 export const asObject = (value: Known, at: ts.Node): Known =>
   [...value.types].some(isPrimitive)
-    ? join(only(...objectsOf(value)), openPart(value), open("object made of a primitive value", at))
+    ? join(only(...objectsOf(value)), openPart(value), open("object made of a primitive value", at, From.given))
     : value;
 
 /** What a method gives that returns what it runs on. */

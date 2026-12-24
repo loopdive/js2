@@ -128,7 +128,6 @@ import {
 import { buildEscapeDefinition, buildUnescapeDefinition } from "../../../runtime/wasmgc/values/escape-bodies.js";
 import type { StringScanBindings, StringScanDefinition } from "../../../runtime/wasmgc/values/string-scan.js";
 import { buildStringNormalizedBelowDefinition } from "../../../runtime/wasmgc/values/string-normalized-below-body.js";
-import { buildToWellFormedDefinition } from "../../../runtime/wasmgc/values/string-well-formed-body.js";
 import {
   buildUriDecodeDefinition,
   buildUriEncodeDefinition,
@@ -201,6 +200,7 @@ import type { NativeObjectStorageReservations } from "./native-object-storage.js
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import { reserveStringCase, fillStringCase } from "./native-string-case.js";
+import { decimalScale } from "./native-decimal-binary64.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
 import {
   adoptRegExpMatcher,
@@ -910,19 +910,16 @@ const ROWS = {
   },
   "js.object.parse-float": {
     signature: { params: [EXTERNREF], results: [F64] },
-    body: (dependencies, tx) => {
-      const { powerArray, powerGlobal } = dependencies.scanner;
-      return buildParseFloatDefinition({
+    body: (dependencies, tx) =>
+      buildParseFloatDefinition({
         ...flatStringBindings(dependencies, tx),
-        powerResources: { arrayTypeIndex: powerArray.typeIndex, globalIndex: tx.physicalIndex(powerGlobal) },
-      });
-    },
+        scale: decimalScale(dependencies.scanner.decimal),
+      }),
   },
   // (#8400) Annex B escape / unescape of a string the IR has already converted (ToString).
   "js.object.escape": rewriteRow(buildEscapeDefinition),
   "js.object.unescape": rewriteRow(buildUnescapeDefinition),
-  // (#8903) toWellFormed alike.
-  "js.object.string-to-well-formed": rewriteRow(buildToWellFormedDefinition),
+  // (#8903) Whether every code unit of a string keeps its place in a normalization form.
   "js.object.string-normalized-below": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: (dependencies, tx) => buildStringNormalizedBelowDefinition(flatStringBindings(dependencies, tx)),
@@ -1427,7 +1424,7 @@ const ownedHelpers = ({
   toPropertyDescriptor,
 }: Owner): readonly FunctionReservation[] => [
   ...helpers.values(),
-  ...(json ? [...Object.values(json.f), ...Object.values(json.decimal), ...Object.values(json.reviver.f)] : []),
+  ...(json ? [...Object.values(json.f), ...Object.values(json.reviver.f)] : []),
   ...(casing?.functions ?? []),
   ...(random ? [random.next] : []),
   ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
@@ -1435,7 +1432,7 @@ const ownedHelpers = ({
 /** Physical types allocated only by the requested JSON and String algorithms. */
 export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
   const { json, casing } = requireOwner(tx, pack);
-  return [...(json ? [json.cursor, json.limbs, json.reviver.record] : []), ...(casing ? [casing.array] : [])];
+  return [...(json ? [json.cursor, json.reviver.record] : []), ...(casing ? [casing.array] : [])];
 }
 
 export function nativeSourceObjectGlobals(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {

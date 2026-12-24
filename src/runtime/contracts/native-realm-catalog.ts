@@ -16,9 +16,9 @@ import {
   type KeyedCollection,
 } from "../../shared/contracts/keyed-collections.js";
 import {
-  DISPOSABLE_STACK_FAMILY,
-  DISPOSABLE_STACK_METHODS,
-  DISPOSABLE_STACK_PROTOTYPE,
+  DISPOSABLE_STACKS,
+  type DisposableStackFamily,
+  type DisposableStackName,
 } from "../../shared/contracts/disposable-stacks.js";
 import { WEAK_HOLDERS, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
@@ -461,16 +461,16 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "includes",
   "startsWith",
   "endsWith",
+  "at",
   "repeat",
+  "isWellFormed",
+  "toWellFormed",
   "matchAll",
   "replaceAll",
-  "at",
   "padStart",
   "padEnd",
   "normalize",
   "localeCompare",
-  "isWellFormed",
-  "toWellFormed",
   ...STRING_HTML_METHOD_NAMES,
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
@@ -566,7 +566,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   ...Object.fromEntries(Object.values(ITERATOR_OBJECTS).map((row) => [row.prototype, ITERATOR_OBJECT_METHODS])),
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
-  [DISPOSABLE_STACK_PROTOTYPE]: DISPOSABLE_STACK_METHODS,
+  ...Object.fromEntries(Object.values(DISPOSABLE_STACKS).map(({ prototype, methods }) => [prototype, methods])),
   Proxy: PROXY_STATICS.map(([name]) => name),
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
@@ -723,10 +723,6 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
   ]),
   ["%String.prototype%", STRING_ITERATOR_ID],
 ]);
-/** (#8565) The owners of an `@@dispose`, each with the function it holds: the function object of `dispose`. */
-const DISPOSERS: ReadonlyMap<string, string> = new Map([
-  [intrinsicId(DISPOSABLE_STACK_PROTOTYPE), realmMethodId(DISPOSABLE_STACK_PROTOTYPE, "dispose")],
-]);
 /** (#8589) §23.1.3.41: the owner of an `@@unscopables` object, with the object. */
 const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.prototype%", ARRAY_UNSCOPABLES_ID]]);
 export const DATE_TO_PRIMITIVE_ID = "%Date.prototype[@@toPrimitive]%";
@@ -759,8 +755,8 @@ export const SPELLED_SYMBOL_KEYED_VALUES: ReadonlyMap<WellKnownSymbolName, Reado
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
  * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` and (#8565) a disposer's owner's
- * `@@dispose` (writable, configurable), (#8589) then an `@@unscopables` owner's object and (#8903) an `@@toPrimitive`
- * owner's method (read-only, configurable).
+ * `@@dispose` or `@@asyncDispose` (writable, configurable), (#8589) then an `@@unscopables` owner's object and (#8903)
+ * an `@@toPrimitive` owner's method (read-only, configurable).
  */
 function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
   return rows.map((row) => {
@@ -771,14 +767,22 @@ function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntri
     return own.length === 0 ? row : { ...row, properties: [...row.properties, ...own] };
   });
 }
-/** The owners of a value under a well-known symbol, each kind with the property its value takes. */
-const SYMBOL_KEYED_OWNERS: readonly (readonly [
-  ReadonlyMap<string, string>,
-  (value: string) => ReturnType<typeof symbolKeyed>,
-])[] = [
+/** The owners of a value under a well-known symbol, each with that value, and the property it takes. */
+type SymbolKeyedOwners = readonly [
+  owners: ReadonlyMap<string, string>,
+  property: (value: string) => NativeRealmProperty,
+];
+/** (#8565, #8898) A stack's prototype, which holds the function object of its disposer under the disposer's symbol. */
+const DISPOSERS = Object.values(DISPOSABLE_STACKS).map(
+  ({ prototype, disposer, symbol }): SymbolKeyedOwners => [
+    new Map([[intrinsicId(prototype), realmMethodId(prototype, disposer)]]),
+    (method) => symbolKeyed(reference("", method), `Symbol.${symbol}`),
+  ],
+);
+const SYMBOL_KEYED_OWNERS: readonly SymbolKeyedOwners[] = [
   [SPECIES_ROWS, (getter) => symbolKeyed(accessor("", getter), "Symbol.species")],
   [DEFAULT_ITERATORS, (iterator) => symbolKeyed(reference("", iterator), "Symbol.iterator")],
-  [DISPOSERS, (disposer) => symbolKeyed(reference("", disposer), "Symbol.dispose")],
+  ...DISPOSERS,
   [UNSCOPABLES_OBJECTS, (names) => symbolKeyed(reference("", names, false), "Symbol.unscopables")],
   [TO_PRIMITIVE_METHODS, (method) => symbolKeyed(reference("", method, false), "Symbol.toPrimitive")],
 ];
@@ -1397,7 +1401,7 @@ function dateRows(): NativeRealmIntrinsic[] {
 }
 /** A family's rows (`dateRows`' shape): an identity-only constructor, a tagged prototype, their members, `getters`. */
 function familyRows(
-  name: "BigInt" | "Symbol" | "Promise" | "DisposableStack" | WeakHolderName | `Intl.${IntlServiceName}`,
+  name: "BigInt" | "Symbol" | "Promise" | DisposableStackName | WeakHolderName | `Intl.${IntlServiceName}`,
   length: number,
   requires: readonly string[],
   statics: readonly Method[],
@@ -1480,8 +1484,12 @@ function abstractFunctionRows(
     heldWith: id,
   }));
 }
-/** (#8565) DisposableStack and its prototype. */
-const disposableStackRows = (): NativeRealmIntrinsic[] => familyRows(...DISPOSABLE_STACK_FAMILY);
+/** (#8565, #8898) A stack constructor and its prototype. */
+function disposableStackRows(family: DisposableStackFamily): NativeRealmIntrinsic[] {
+  const { name, rows, getter } = DISPOSABLE_STACKS[family];
+  const disposed = ["disposed", getter, ["RequireInternalSlot"]] as const;
+  return familyRows(name, 0, ["OrdinaryCreateFromConstructor", "NewDisposeCapability"], [], rows, [disposed]);
+}
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
 function bigintRows(): NativeRealmIntrinsic[] {
   const [ctor, ...rows] = familyRows(
@@ -2115,8 +2123,9 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...UNLISTED_MEMBER_ROWS,
     // (#8570) After them, so no earlier row moves.
     ...weakHolderRows(),
-    ...disposableStackRows(),
+    ...disposableStackRows("disposableStack"),
     ...BIGINT_ELEMENTS.flatMap(elementArrayRows),
+    ...disposableStackRows("asyncDisposableStack"),
   ]);
   return rows.map((row) => ({
     ...row,
@@ -2198,7 +2207,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...Object.values(KEYED_ELEMENT_FUNCTIONS).map(({ id }) => id),
   "%SuppressedError%",
   // (#8565) Next to the error its disposal throws.
-  ...disposableStackRows().map(({ id }) => id),
+  ...disposableStackRows("disposableStack").map(({ id }) => id),
   // (#8108) Appended, so no earlier selector moves.
   ...SPECIES_CONSTRUCTORS.filter((name) => name !== "SharedArrayBuffer").map(speciesGetterId),
   // (#8114) Appended, so no earlier selector moves.
@@ -2278,6 +2287,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ERROR_CAPTURE_STACK_TRACE_ID,
   // (#8847) Appended alike.
   REGEXP_ESCAPE_ID,
+  // (#8898) Appended alike.
+  ...disposableStackRows("asyncDisposableStack").map(({ id }) => id),
   // (#8994) Appended alike.
   SYMBOL_TO_PRIMITIVE_ID,
   // (#8903) Appended alike.
