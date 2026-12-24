@@ -151,6 +151,12 @@ export class DeclaredTypes {
         return false;
     }
   }
+  /** Whether a value of `type` can be the address of an object. */
+  isReference(type: ValType): boolean {
+    if (type.kind !== "ref" && type.kind !== "ref_null") return this.isValue(type);
+    if (type.typeIdx < 0) return true;
+    return this.primitive(type.typeIdx) === undefined && this.definition(type.typeIdx).kind !== "func";
+  }
   /** The core Wasm type of a local, global, parameter or result of `type`. */
   carrier(type: ValType): ValType {
     switch (type.kind) {

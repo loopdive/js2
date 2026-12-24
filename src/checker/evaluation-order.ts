@@ -12,7 +12,7 @@ export function inEvaluationOrder(
   program: ts.Program,
   entry: ts.SourceFile,
   roots: readonly string[],
-  resolve: (specifier: string, importer: string) => string | undefined,
+  resolve: (specifier: ts.StringLiteral, importer: string) => string | undefined,
 ): ts.SourceFile[] {
   const ordered = new Set<ts.SourceFile>();
   const seen = new Set<string>();
@@ -25,7 +25,7 @@ export function inEvaluationOrder(
       if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
       const { moduleSpecifier } = statement;
       const imported =
-        moduleSpecifier && ts.isStringLiteral(moduleSpecifier) ? resolve(moduleSpecifier.text, name) : undefined;
+        moduleSpecifier && ts.isStringLiteral(moduleSpecifier) ? resolve(moduleSpecifier, name) : undefined;
       if (imported) visit(imported);
     }
     if (file !== entry) ordered.add(file);

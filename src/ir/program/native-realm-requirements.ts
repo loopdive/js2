@@ -393,6 +393,14 @@ const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.regexp-split",
   "js.object.json-parse",
 ]);
+/** (#8902) The contracts whose bodies read the kernel's own-key list. */
+export const OWN_KEY_WALKS: ReadonlySet<string> = new Set([
+  ...OWN_KEY_LIST_CONTRACTS,
+  "js.object.for-in-keys",
+  "js.object.set-integrity",
+  "js.object.test-integrity",
+  "js.object.descriptors-define",
+]);
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
   creates: (use) => ARRAY_CONTRACTS.has(use.feature),
