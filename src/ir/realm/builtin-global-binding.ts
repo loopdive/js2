@@ -36,7 +36,7 @@ import { ANY, declaredBinding, mayIntroduceGlobal } from "./declared-name-bindin
 import { mayWriteGlobal, nameWrites } from "./name-writes.js";
 import { type CallsInSight, callsInSight } from "../functions/calls-in-sight.js";
 import { keyValues } from "../objects/key-values.js";
-import { isExactMathCallee } from "./math-method-table.js";
+import { isDirectMathCallee } from "./math-method-table.js";
 import {
   memberWrites,
   nameKeyValues,
@@ -350,7 +350,7 @@ function builtinGlobalFacts(
         member.expression === identifier &&
         writtenKeys?.has(member.name.text) === false &&
         !escaped.has(identifier.text) &&
-        (!(written.has(identifier.text) || writesArraysByKey) || isExactMathCallee(member)) &&
+        (!(written.has(identifier.text) || writesArraysByKey) || isDirectMathCallee(member)) &&
         pristine(identifier)
       );
     },
@@ -461,7 +461,7 @@ export function pristineBuiltinGlobal(
  * pristine, no reference of `X` lets its value escape ({@link keepsValue}), and no write in the sources may store or
  * define the key `k` on a realm object (`realm-member-writes.ts`). (#8832) Where the program writes another member of
  * `X` by a dot, or (#8890) an array that a constructor made by a key it does not spell, only a call whose direct form
- * covers every argument list folds ({@link isExactMathCallee}); any other (`Math.hypot(…)`, `JSON.stringify(v)`, whose
+ * covers every argument list folds ({@link isDirectMathCallee}); any other (`Math.hypot(…)`, `JSON.stringify(v)`, whose
  * direct form answers no `undefined`) goes through the realm, which runs calls the direct forms refuse. The writes
  * counted, by key unless their receiver is a fresh value (a literal, a function or class expression, what
  * `Object.create(…)` or an array's constructor answers) or a name only ever bound to one:
