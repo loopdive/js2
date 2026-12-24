@@ -67,8 +67,8 @@ export interface ExactClosureLoweringOptions {
   readonly hostOneShot?: boolean;
   /** Exact reusable callback admitted only by the standalone DOM authority. */
   readonly domCallbackAuthority?: IrDomCallbackAuthority;
-  /** (#7354 Fa) A parameter the body writes reads through a slot, as a planned member closure's always does. */
-  readonly writtenParameterSlots?: boolean;
+  /** (#8151) The entry takes the call's arguments by the Prepared lane's contract, so it can build its arguments object. */
+  readonly takesDynamicArguments?: boolean;
   /** Read the actual count and extras installed for this Prepared source closure. */
   readonly readsArgumentsEntry?: boolean;
   /** (#7354 C2) The closure's code strictness: a dynamic PutValue's failure rule. Absent → unknown. */

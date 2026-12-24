@@ -57,6 +57,7 @@ import {
   onPreparedDynamicLane,
   type LaneResolver,
 } from "./prepared-lane.js";
+import { functionSourceTextOf } from "./function-source-text.js";
 import { spreadArgumentList } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
@@ -229,14 +230,6 @@ function emitFunctionName(builder: IrFunctionBuilder, fn: FunctionObjectSource, 
   return prefix ? builder.emitStringConcat(builder.emitStringConst(prefix), name) : name;
 }
 
-/** The text `fn` keeps: its own, but a dynamic function's declaration stands under the `name` it is given (#7487). */
-function sourceTextUnder(fn: FunctionObjectSource, name: FunctionObjectName): string {
-  const text = fn.getText();
-  if (!ts.isFunctionDeclaration(fn) || !fn.name || typeof name !== "string" || name === fn.name.text) return text;
-  const start = fn.getStart();
-  return text.slice(0, fn.name.getStart() - start) + name + text.slice(fn.name.end - start);
-}
-
 /**
  * (#7354 F1b) A Prepared source function is a function object from its creation on: `js.object.init-function` gives
  * the fresh `closure`'s bag its `length` (OrdinaryFunctionCreate, the §15.1.5 count the legacy metadata uses), `name`
@@ -271,17 +264,7 @@ export function emitFunctionObjectInit(
   const ownsCaller = isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver);
   const identity = asciiPrefixMethodIdentity(fn);
   const object = builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature));
-  const source =
-    !identity &&
-    (ts.isFunctionExpression(fn) ||
-      ts.isArrowFunction(fn) ||
-      (ts.isFunctionDeclaration(fn) &&
-        fn.body &&
-        (fn.modifiers ?? []).every((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword))) &&
-    fn.pos >= 0 &&
-    (fn.flags & ts.NodeFlags.JavaScriptFile) !== 0
-      ? sourceTextUnder(fn, name)
-      : undefined;
+  const source = identity ? undefined : functionSourceTextOf(fn, name);
   const metadata = identity ?? source;
   builder.emitCall(
     irIntrinsicFuncRef(

@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
 import { isAsyncFunction } from "../async/generator-selection.js";
+import { neverCompletes } from "../control-flow/endless-loops.js";
 import { everyReturn, someReturnedValue, statementsThroughReturn } from "./function-returns.js";
 
 /**
  * (#7106 S1b) Does control always leave `body` through a `return` / `throw`?
  * `thenArmTerminates` covers return / throw / block / if-else; a tail
- * `switch` or `try` terminates by its own all-paths analysis (the SAME
+ * `switch`, `try` or endless loop terminates by its own all-paths analysis (the SAME
  * helpers the tail arms use), so a function ending in `try { return … }
  * catch (e) { throw e; }` is not mistaken for a fall-out.
  */
@@ -15,7 +16,7 @@ export function functionBodyAlwaysTerminates(body: ts.Block): boolean {
   if (last === undefined) return false;
   if (ts.isSwitchStatement(last)) return switchAllPathsTerminate(last);
   if (ts.isTryStatement(last)) return tryAllPathsTerminate(last);
-  return thenArmTerminates(last);
+  return thenArmTerminates(last) || neverCompletes(last);
 }
 
 /** (#8968) The expressions a call of `fn` may answer; `undefined` where it may end without one, or answers an object of its own. */
