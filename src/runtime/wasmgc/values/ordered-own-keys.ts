@@ -22,8 +22,8 @@ type Order = Pick<
 >;
 const nonnull = (id: number): NeutralInstr[] => [get(id), { op: "object.non_null" }];
 const inc = (id: number): NeutralInstr[] => [get(id), n(1), { op: "i32.add" }, set(id)];
-const until = (i: number, end: number, body: NeutralInstr[]) =>
-  whileLoopInstrs([get(i), get(end), { op: "i32.ge_u" }, { op: "br_if", depth: 1 }, ...body]);
+const until = (i: number, end: number, body: NeutralInstr[]): NeutralInstr[] =>
+  whileLoopInstrs<NeutralInstr>([get(i), get(end), { op: "i32.ge_u" }, { op: "br_if", depth: 1 }, ...body]);
 
 /** Merge adjacent sorted runs. Taking the left entry on ties preserves map scan order.
  * All indices are bounded by the number of live entries, including the final short run. */
@@ -75,7 +75,10 @@ function mergeRuns(d: Order, a: Slots): NeutralInstr[] {
       get(left),
       get(middle),
       { op: "i32.lt_u" },
-      ifEmpty([get(right), get(end), { op: "i32.lt_u" }, ifEmpty(compare, advance(left))], advance(right)),
+      ifEmpty<NeutralInstr>(
+        [get(right), get(end), { op: "i32.lt_u" }, ifEmpty(compare, advance(left))],
+        advance(right),
+      ),
       ...inc(out),
     ]),
   ];
@@ -199,7 +202,7 @@ export function orderedOwnKeys(d: Order, first: number) {
     set(previous),
   ];
   const next = () => before(previous, candidate, previous);
-  const small = whileLoopInstrs([
+  const small: NeutralInstr[] = whileLoopInstrs<NeutralInstr>([
     { op: "object.null", type: d.entryTypeIdx },
     set(best),
     ...scan([...next(), ifEmpty([...before(candidate, best, best), ifEmpty([get(candidate), set(best)])])]),

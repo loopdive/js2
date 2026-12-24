@@ -3,20 +3,23 @@
  * (#8328) String's statics the realm's built-in caller answers by identity (`dynamic-builtin-call.ts`), each over its
  * whole argument vector ({@link STATIC_ANSWERS}): §22.1.2.1 fromCharCode, §22.1.2.2 fromCodePoint and (#8215) §22.1.2.4
  * raw (`dynamic-string-raw.ts`). The first two convert the arguments left to right into one flat UTF-16 buffer
- * ({@link fromCodes}); they differ in the code units one argument writes.
+ * ({@link fromCodes}); they differ in the code units one argument writes. (#7682) A site that names fromCharCode with
+ * few arguments answers it over them, without a vector ({@link charCodeSiteTests}).
  */
 import { NATIVE_STRING_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { Call } from "./builtin-method-algorithms.js";
+import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
 import { stringStaticId, type NativeStringStatic } from "./builtin-prototype-keys.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
-import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
+import type { CallerCall, FunctionMethodBuilders } from "./dynamic-function-methods.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { stringRaw } from "./dynamic-string-raw.js";
-import { INDEX, forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { argumentCount, rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
+import { INDEX, callArguments, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
 import { I32 } from "./dynamic-value-chains.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { F64, booleanOf, carried, numberConst, numberOf, statementIf } from "./dynamic-value-types.js";
+import { LEADING_SURROGATE, SUPPLEMENTARY, SURROGATE_COUNT, TRAILING_SURROGATE } from "./string-operands.js";
 
 /** The statics a value of `program` may be: those its source names, where it reads the String constructor. */
 const heldStringStatics = (program: LegalizationProgram): readonly NativeStringStatic[] =>
@@ -54,15 +57,12 @@ function charCodeUnits(count: IrValueId, buffer: IrValueId): Units {
 }
 
 const LAST_CODE_POINT = 0x10ffff;
-const FIRST_SUPPLEMENTARY = 0x10000;
-const SURROGATE_SPAN = 0x400;
-const [LEAD_BASE, TRAIL_BASE] = [0xd800, 0xdc00];
 
 /**
  * §22.1.2.2 steps 2.b-d: a RangeError unless the Number is an integral code point, else UTF16EncodeCodePoint of it
  * (§11.1.1) at the write position, which a slot carries across arguments since an argument writes one unit or two.
  */
-function codePointUnits(b: FunctionMethodBuilders, instr: Call, count: IrValueId, buffer: IrValueId): Units {
+function codePointUnits(b: ObjectStaticBuilders, instr: Call, count: IrValueId, buffer: IrValueId): Units {
   const position = b.slot("fromCodePoint position", INDEX);
   const [capacity, zero, one, last, first, span, leadBase, trailBase] = Array.from({ length: 8 }, b.fresh);
   /** `units` from `at` on, then the position after them. */
@@ -94,10 +94,10 @@ function codePointUnits(b: FunctionMethodBuilders, instr: Call, count: IrValueId
       numberConst(0, zero),
       numberConst(1, one),
       numberConst(LAST_CODE_POINT, last),
-      numberConst(FIRST_SUPPLEMENTARY, first),
-      numberConst(SURROGATE_SPAN, span),
-      numberConst(LEAD_BASE, leadBase),
-      numberConst(TRAIL_BASE, trailBase),
+      numberConst(SUPPLEMENTARY, first),
+      numberConst(SURROGATE_COUNT, span),
+      numberConst(LEADING_SURROGATE, leadBase),
+      numberConst(TRAILING_SURROGATE, trailBase),
       writeSlot(position, zero),
     ],
     store: (numeric) => {
@@ -131,46 +131,56 @@ function codePointUnits(b: FunctionMethodBuilders, instr: Call, count: IrValueId
   };
 }
 
-type StaticAnswer = (b: FunctionMethodBuilders, instr: Call, vector: IrValueId, result: IrValueId) => IrInstr[];
-
 /** A static whose string is `unitsOf` each argument: the ToNumber of every argument in order, its units stored. */
 const fromCodes =
   (
     name: NativeStringStatic,
-    unitsOf: (b: FunctionMethodBuilders, instr: Call, count: IrValueId, buffer: IrValueId) => Units,
-  ): StaticAnswer =>
-  (b, instr, vector, result) => {
-    const [count, buffer, zero] = Array.from({ length: 3 }, b.fresh);
+    unitsOf: (b: ObjectStaticBuilders, instr: Call, count: IrValueId, buffer: IrValueId) => Units,
+  ) =>
+  (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
+    const { instr } = call;
+    const [count, buffer] = [b.fresh(), b.fresh()];
+    const input = callArguments(b, `${name} index`, call, count);
     const units = unitsOf(b, instr, count, buffer);
     return [
-      argumentCount(vector, count),
+      input.count,
       ...units.capacity.instrs,
       realmCall("js.object.string-buffer", [units.capacity.value], buffer),
       ...units.start,
-      numberConst(0, zero),
-      ...forEachArgument(b, `${name} index`, vector, zero, count, (argument, index) => {
+      ...input.each((argument, index) => {
         const numeric = b.fresh();
         return [...b.toNumber(instr, argument, numeric), ...units.store(numeric, index)];
       }),
       ...units.finish(result),
     ];
   };
+const fromCharCode = fromCodes("fromCharCode", (_b, _instr, count, buffer) => charCodeUnits(count, buffer));
+
+type StaticAnswer = (b: FunctionMethodBuilders, call: CallerCall, result: IrValueId) => IrInstr[];
 
 /** What each static answers for the call's argument vector. */
 const STATIC_ANSWERS: Readonly<Record<NativeStringStatic, StaticAnswer>> = {
-  fromCharCode: fromCodes("fromCharCode", (_b, _instr, count, buffer) => charCodeUnits(count, buffer)),
+  fromCharCode,
   fromCodePoint: fromCodes("fromCodePoint", codePointUnits),
-  raw: stringRaw,
+  raw: (b, { instr, argumentVector }, result) => stringRaw(b, instr, argumentVector, result),
 };
 
-/** The caller's rungs: `callee` is a held static, answered by its {@link STATIC_ANSWERS} of the call's `vector`. */
-export const stringStaticTests = (
-  b: FunctionMethodBuilders,
-  instr: Call,
-  callee: IrValueId,
-  vector: IrValueId,
-): (() => BuiltinMethodTest)[] =>
+/** The caller's rungs: the callee is a held static, answered by its {@link STATIC_ANSWERS} of the call's vector. */
+export const stringStaticTests = (b: FunctionMethodBuilders, call: CallerCall): (() => BuiltinMethodTest)[] =>
   heldStringStatics(b.program).map(
     (name) => () =>
-      identityTest(b, instr, stringStaticId(name), callee, (r) => STATIC_ANSWERS[name](b, instr, vector, r)),
+      identityTest(b, call.instr, stringStaticId(name), call.callee, (r) => STATIC_ANSWERS[name](b, call, r)),
   );
+
+/** The most arguments a site keeps as operands of its own; a longer list is a loop over the vector in the caller. */
+const SITE_ARGUMENTS = 2;
+
+/** (#7682) The rung of a site that calls the member `name` of its receiver, where that may be String.fromCharCode. */
+export const charCodeSiteTests = (
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  name: string | undefined,
+): (() => BuiltinMethodTest)[] =>
+  name === "fromCharCode" && call.args.length <= SITE_ARGUMENTS && heldStringStatics(b.program).includes(name)
+    ? [() => identityTest(b, call.instr, stringStaticId(name), call.callee, (result) => fromCharCode(b, call, result))]
+    : [];
