@@ -236,7 +236,13 @@ import {
   type SealedSignature,
 } from "./classes/sealed-calls.js";
 import type { SealedSites } from "./classes/sealed-instances.js";
-import { declareSealedLocal, readSealedLocal, typed, writeSealedLocal } from "./classes/sealed-locals.js";
+import {
+  declareEmptyLocal,
+  declareSealedLocal,
+  readSealedLocal,
+  typed,
+  writeSealedLocal,
+} from "./classes/sealed-locals.js";
 import type { SlotStorage } from "./classes/sealed-shapes.js";
 import { boxed, knownNullish, unboxed, valueType } from "./classes/sealed-values.js";
 import { staticMemberBindingIsUnsound } from "./classes/class-overrides.js";
@@ -5018,11 +5024,11 @@ function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst:
     cx.scope.set(name, { kind: "local", value: cx.builder.emitDynUndefined(), type: irDynamic() });
     return;
   }
-  bindUndefinedDynamicSlot(
-    name,
-    (initialize) => (isInLoopOfOwnFunction(d) ? cx.builder.emitAtBlockHead(initialize) : initialize()),
-    cx,
-  );
+  const place = (initialize: () => void): void =>
+    isInLoopOfOwnFunction(d) ? cx.builder.emitAtBlockHead(initialize) : initialize();
+  const content = cx.resolver?.sealedSites?.localStorage(d);
+  if (content) cx.scope.set(name, declareEmptyLocal(cx.builder, name, content, place));
+  else bindUndefinedDynamicSlot(name, place, cx);
 }
 
 /** A slot of the dynamic value bound to `name`, `undefined` where `place` emits its first write. */
