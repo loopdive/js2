@@ -14,7 +14,15 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedArray } from "./sealed-facts.js";
 import { F64, OPTIONAL_NUMBER, type ReferenceStorage, type SealedShapes } from "./sealed-shapes.js";
-import { boxed, emptyContent, fromContent, intoContent, fromReference, referenceIn } from "./sealed-values.js";
+import {
+  boxed,
+  emitNull,
+  emptyContent,
+  fromContent,
+  intoContent,
+  fromReference,
+  referenceIn,
+} from "./sealed-values.js";
 
 /** How a site's value becomes the content of an element, and how the vector holds that. */
 export interface ArrayElements {
@@ -53,7 +61,7 @@ const isPresent = (type: IrType): boolean =>
 function values(builder: IrFunctionBuilder, element: FieldType, { storageOf }: SealedShapes): ArrayElements {
   const holdsNull = element.nullable === "null" || element.nullable === "both";
   const storage = storageOf({ ...element, nullable: holdsNull ? "both" : "undefined" });
-  const ofNull = () => builder.emitBox(builder.emitConst({ kind: "null", ty: CARRIER }, CARRIER), irDynamic());
+  const ofNull = () => emitNull(builder);
   const ofUndefined = () => builder.emitDynUndefined();
   const where = (value: IrValueId, tag: typeof JS_TAG_IDS.Null, then: () => IrValueId, orElse: () => IrValueId) =>
     builder.emitIfElseValue(builder.emitTagTest(value, tag), then, orElse, irDynamic());

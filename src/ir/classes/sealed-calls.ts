@@ -172,6 +172,8 @@ export function sealedCallLowering(
 function commonStorage(results: readonly (SlotStorage | undefined)[]): SlotStorage {
   const [first, ...others] = results;
   if (!first || first.kind === "dynamic") return DYNAMIC;
+  if (first.kind === "optional-f64")
+    return others.every((other) => other?.kind === first.kind && other.absent === first.absent) ? first : DYNAMIC;
   if (first.kind !== "reference") return others.every((other) => other?.kind === first.kind) ? first : DYNAMIC;
   const isOneClass = (each: SlotStorage | undefined): each is ReferenceStorage =>
     each?.kind === "reference" && each.classId === first.classId;

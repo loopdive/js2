@@ -47,9 +47,17 @@ export interface ReferenceStorage {
   target(): StructShape;
 }
 
-/** How a slot, a parameter or a result holds its values. `optional-f64`: a number, or undefined as a hole. */
+/** A number, or the one nullish value `absent` as a hole. */
+export interface OptionalNumberStorage {
+  readonly kind: "optional-f64";
+  readonly type: IrType;
+  readonly absent: "null" | "undefined";
+}
+
+/** How a slot, a parameter or a result holds its values. */
 export type SlotStorage =
-  | { readonly kind: "f64" | "optional-f64" | "int32" | "boolean" | "string" | "dynamic"; readonly type: IrType }
+  | { readonly kind: "f64" | "int32" | "boolean" | "string" | "dynamic"; readonly type: IrType }
+  | OptionalNumberStorage
   | ReferenceStorage;
 
 /** What a struct holds that no site sees: a vector, and an object or null. */
@@ -100,7 +108,7 @@ const shapeOf = (
 
 /**
  * A number, a Boolean and a string have a slot of their own type, and an instance a reference to the closest class of
- * all the constructors that it can be from. A field with a second kind of value (a number that may be null) stays
+ * all the constructors that it can be from. A field with a second kind of value (a string that may be null) stays
  * dynamic: only that slot. So does a reference to an object without a struct.
  */
 function storageOf(type: FieldType, targetOf: (layouts: readonly SealedLayout[]) => Target | undefined): SlotStorage {
@@ -131,7 +139,8 @@ const referenceTo = (
 export const ELEMENTS_SLOT = "elements";
 export const OTHERS_SLOT = "others";
 /** An element of an array of numbers, and whatever else is a number or undefined. */
-export const OPTIONAL_NUMBER = { kind: "optional-f64", type: F64 } as const;
+export const OPTIONAL_NUMBER = { kind: "optional-f64", type: F64, absent: "undefined" } as const;
+const NULLABLE_NUMBER = { kind: "optional-f64", type: F64, absent: "null" } as const;
 const OBJECT_OR_NULL = { kind: "object", type: CARRIER } as const;
 
 function arrayShape(classId: IrClassId, element: IrType, header: IrClassShape): StructShape {
@@ -200,8 +209,9 @@ export function sealedShapes(
       return referenceTo(array.shape.classId, () => array, type.nullable);
     }
     // What the elements of these arrays give goes on into fields and variables.
-    const isOptionalNumber = (type.kind === "number" || type.kind === "int32") && type.nullable === "undefined";
-    if (isOptionalNumber && exist) return OPTIONAL_NUMBER;
+    const isNumeric = type.kind === "number" || type.kind === "int32";
+    if (isNumeric && type.nullable === "undefined" && exist) return OPTIONAL_NUMBER;
+    if (isNumeric && type.nullable === "null") return NULLABLE_NUMBER;
     return storageOf(type, targetOf);
   };
   /** The class of `target`: the slots of its family, and then those of `fields` that the family lacks. */

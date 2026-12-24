@@ -88,3 +88,17 @@ describe("#9151 constants kept as properties", { timeout: 240_000 }, () => {
       ["K"],
     ));
 });
+
+describe("#9151 equality of references", { timeout: 240_000 }, () => {
+  it("compares instances, null and undefined", () =>
+    same(`
+function A(n) { this.n = n; this.r = null; this.b = null; } function B(n) { this.k = 1; this.n = n; this.r = null; this.b = null; }
+function U() { this.u = undefined; if (this.u === 1) this.u = new A(0); }
+A.prototype.set = B.prototype.set = function (x) { this.r = x; return this; };
+A.prototype.only = B.prototype.only = function (x) { this.b = x; return this; };
+function t(x, y) { return [x.r == y.r, x.r != y.r, x.r === y.r, x.r !== y.r, x.b == y.b, x.b === y.b, x.r == x.r, x.r === x.r, x.b == x.r, x.b === y.r, x == y, x === y, x.r == null, x.r === undefined].map(Number).join(""); }
+function test() { var a = new A(1), b = new B(1), vs = [null, undefined, a, b, new A(1)], bs = [null, a, new A(1)], out = [];
+  for (var i = 0; i < 5; i++) for (var j = 0; j < 5; j++) for (var k = 0; k < 3; k++) { var x = new A(2), y = new B(3); x.set(vs[i]).only(bs[k]); y.set(vs[j]).only(bs[(k + i) % 3]); out.push(t(x, y)); if (x.r == y.r) out.push("e"); if (!(x.r != y.r)) out.push("f"); }
+  var u = new U(); out.push(u.u == a.r, u.u === a.r, a.set(undefined).r === u.u); return out.join(); }
+`));
+});

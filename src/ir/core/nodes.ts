@@ -384,7 +384,9 @@ export type IrBinop =
   | "js.bitxor"
   | "js.shl"
   | "js.shr_s"
-  | "js.shr_u";
+  | "js.shr_u"
+  // (#9151) Whether two references to structs are the same one, or both null.
+  | "ref.eq";
 
 /**
  * Typed unary primitive. `f64.neg` negates a number. `i32.eqz` implements

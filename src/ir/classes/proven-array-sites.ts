@@ -21,7 +21,16 @@ import type { SealedCallSource } from "./sealed-calls.js";
 import type { SealedArray, SealedArrays } from "./sealed-facts.js";
 import type { MemberSite } from "./sealed-members.js";
 import { ELEMENTS_SLOT, F64, I32, OPTIONAL_NUMBER, OTHERS_SLOT, type SealedShapes } from "./sealed-shapes.js";
-import { boxed, emptyContent, fromContent, intoContent, numberOf, provenInstance, unboxed } from "./sealed-values.js";
+import {
+  boxed,
+  emptyContent,
+  fromContent,
+  intoContent,
+  nullishTest,
+  numberOf,
+  provenInstance,
+  unboxed,
+} from "./sealed-values.js";
 
 /** Longer arrays keep the elements behind this index in the second array: 64 MiB of holes are the most a write makes. */
 const VECTOR_LIMIT = 1 << 23;
@@ -293,7 +302,7 @@ export class ProvenArrayMember implements MemberSite {
     const own = () => array.read(elementKey(builder, key!));
     if (isNumberAlone(builder, key!) || builder.numberContent(key!) !== undefined) return elements.from(own());
     // Nothing is stored under null.
-    const isNull = builder.emitTagTest(key!, JS_TAG_IDS.Null);
+    const isNull = nullishTest(builder, key!) ?? builder.emitTagTest(key!, JS_TAG_IDS.Null);
     return elements.from(builder.emitIfElseValue(isNull, elements.hole, own, elements.content));
   }
 

@@ -11,7 +11,7 @@ import { irBool } from "../numeric/boolean-brand.js";
 import { irOperandFamily } from "../analysis/ir-operand-family.js";
 import { nullishLeftDecides } from "../analysis/operand-admissibility.js";
 import { joinsOnCarrier } from "../dynamic/conditional-carrier-join.js";
-import { knownNullish } from "../classes/sealed-values.js";
+import { nullishTest } from "../classes/sealed-values.js";
 import type { LaneResolver } from "../functions/function-object-lowering.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 
@@ -26,7 +26,7 @@ export function literalLogicalTruth(expr: ts.Expression): boolean | undefined {
 
 /** Whether a `dynamic` value is `undefined` or `null`. */
 export function emitNullishTest(builder: IrFunctionBuilder, value: IrValueId): IrValueId {
-  const known = knownNullish(builder, value);
+  const known = nullishTest(builder, value);
   if (known !== undefined) return known;
   const isUndefined = builder.emitTagTest(value, JS_TAG_IDS.Undefined);
   return builder.emitBinary("i32.or", isUndefined, builder.emitTagTest(value, JS_TAG_IDS.Null), irVal({ kind: "i32" }));

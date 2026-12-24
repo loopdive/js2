@@ -245,7 +245,16 @@ import {
   typed,
 } from "./classes/sealed-locals.js";
 import type { SlotStorage } from "./classes/sealed-shapes.js";
-import { boxed, boxedLater, emptyContent, knownNullish, numberOf, valueType } from "./classes/sealed-values.js";
+import {
+  boxed,
+  boxedLater,
+  emptyContent,
+  knownNullish,
+  nullishTest,
+  numberOf,
+  sameReference,
+  valueType,
+} from "./classes/sealed-values.js";
 import { staticMemberBindingIsUnsound } from "./classes/class-overrides.js";
 import { countedStringAppendPlanIsCurrent } from "./analysis/counted-string-append.js";
 import { collectOwnedStringAppendSymbols, stringBuilderSlotPlan } from "./strings/string-builder-shape.js";
@@ -16041,7 +16050,7 @@ function tryFoldNullCompare(
   // can never hold `null` and folds to a constant.
   const family = irOperandFamily(otherType, other);
   const isNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
-  const nullish = isStrictEqualityOperator(op) ? undefined : knownNullish(cx.builder, v);
+  const nullish = isStrictEqualityOperator(op) ? undefined : nullishTest(cx.builder, v);
   if (nullish !== undefined) return { result: isNeq ? cx.builder.emitUnary("i32.eqz", nullish, IR_BOOL) : nullish };
   if (!nullComparisonFolds(op, family)) return { operand: other, lowered: v };
   if (family === "dynamic" || family === "externref") {
@@ -16069,6 +16078,9 @@ function tryLowerDynamicEq(
   const loose = op === ts.SyntaxKind.EqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
   if (!loose && !isStrictEqualityOperator(op)) return null;
   const negate = op === ts.SyntaxKind.ExclamationEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
+
+  const same = sameReference(cx.builder, lhs, rhs, loose);
+  if (same !== undefined) return negate ? cx.builder.emitUnary("i32.eqz", same, IR_BOOL) : same;
 
   const host = functionObjectLoweringHost(cx);
   const dynL = carrierOperand(lhs, expr.left, host);

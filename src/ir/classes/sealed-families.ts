@@ -17,17 +17,16 @@ export interface SealedFamily {
 
 const isSubset = <T>(set: ReadonlySet<T>, of: ReadonlySet<T>): boolean => [...set].every((each) => of.has(each));
 
-/** The type of a slot for values of both types, where it holds each as its own slot would. */
+/** The type of a slot for values of both types, where it holds each as well as its own slot would. */
 function joined(one: FieldType, other: FieldType): FieldType | undefined {
-  const isNumeric = [one, other].every(({ kind }) => kind === "int32" || kind === "number");
-  if (isNumeric && one.nullable === other.nullable)
-    return { kind: one.kind === other.kind ? one.kind : "number", nullable: one.nullable } as FieldType;
-  if (one.kind !== other.kind || one.nullable !== other.nullable) return undefined;
-  if (one.kind === "array") return other.kind === "array" && one.elements === other.elements ? one : undefined;
-  if (one.kind !== "instance" || other.kind !== "instance") return one;
-  return isSubset(new Set(one.layouts), new Set(other.layouts)) && one.layouts.length === other.layouts.length
-    ? one
-    : undefined;
+  const { nullable } = one;
+  if (nullable !== other.nullable) return undefined;
+  const kinds = new Set([one.kind, other.kind]);
+  if (kinds.has("int32") && kinds.has("number")) return { kind: "number", nullable };
+  if (one.kind === "instance" && other.kind === "instance")
+    return { kind: "instance", nullable, layouts: [...new Set([...one.layouts, ...other.layouts])] };
+  if (one.kind === "array" && other.kind === "array") return one.elements === other.elements ? one : undefined;
+  return one.kind === other.kind ? one : undefined;
 }
 
 /** The fields of every member that `known` lacks and that one slot can hold. */
