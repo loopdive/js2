@@ -84,6 +84,10 @@ files, 89 of the other 105 and all of a control set of 75. No file that passed a
 (`dynamic-own-properties.ts`) is gone, as main's walk in `dynamic-copy-properties.ts` does the same and runs a proxy's
 traps, so a proxy is an argument like any other object now.
 
+Measured on that merge, `TEST262_COMPILER_PATH=ir`, standalone, against main with PR 8490: of the 89 keyed files
+87 pass (0 on main); of 272 files (the keyed ones, `withResolvers` and every eighth of `built-ins/Promise`,
+`Object/assign` and `for-of`) 266 pass, 174 on main, none lost. The 805 programs of the byte-identity check are unchanged.
+
 ## Limits
 
 - An `arguments` object as the argument of `allKeyed` or `allSettledKeyed` traps, as `{ ...arguments }` does on main.
