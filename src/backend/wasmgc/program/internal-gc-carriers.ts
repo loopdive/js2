@@ -4,7 +4,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
-import { canonicalTypes } from "./canonical-gc-types.js";
+import { comparableCarriers } from "./comparable-carriers.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { liftInvocationContext } from "./invocation-context.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
@@ -13,6 +13,7 @@ import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
 import { replaceTailFrames } from "./tail-frames.js";
 import { outlineFailureArms } from "./cold-branches.js";
+import { keepsTypeIdentities } from "./type-identities.js";
 
 /** `WasmModule.javaScriptExports`, for the storage the projection works on. */
 type JavaScriptReadModule = PhysicalModuleStorage<NeutralInstr> & { readonly javaScriptExports?: ReadonlySet<string> };
@@ -26,8 +27,15 @@ export function finalizeInternalGcProgram<
 >(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {
   const closed = internalGcCarriers(mod);
   if (closed === mod) return shareLocalsAndProfile(replaceTailFrames(mod), profiling);
-  return fusePropertyReads(mod, liftInvocationContext(closed), profiling, (fused) =>
-    replaceTailFrames(specializeNumberRegions(mod, outlineFailureArms(fused))),
+  // A profile names the module that plain emission writes, which is the retyped one.
+  const training = profiling && {
+    ...profiling,
+    fingerprint: (plain: M) => profiling.fingerprint(comparableCarriers(plain)),
+  };
+  return comparableCarriers(
+    fusePropertyReads(mod, liftInvocationContext(closed), training, (fused) =>
+      replaceTailFrames(specializeNumberRegions(mod, outlineFailureArms(fused))),
+    ),
   );
 }
 
@@ -45,8 +53,6 @@ export function internalGcCarriers<M extends JavaScriptReadModule>(mod: M): M {
     return mod;
   const flat = indexPhysicalTypes(mod.types).entries;
   const publicTypes = new Set<number>();
-  const addressTaken = new Set<number>();
-  const addr = (index: number) => addressTaken.add(mod.functions[physicalFunctionIndex(mod, index)]!.typeIdx);
   for (const { name, desc } of mod.exports) {
     if (mod.javaScriptExports?.has(name)) continue;
     switch (desc.kind) {
@@ -112,9 +118,6 @@ export function internalGcCarriers<M extends JavaScriptReadModule>(mod: M): M {
         case "if":
           op = { ...op, then: body(op.then), ...(op.else && { else: body(op.else) }) };
           break;
-        case "function.value":
-          addr(op.function);
-          break;
         case "value.null":
           // eqref is a subtype of anyref and has the same null value.
           op = { op: "object.null", type: COMPARABLE_OBJECT };
@@ -131,32 +134,9 @@ export function internalGcCarriers<M extends JavaScriptReadModule>(mod: M): M {
     body: body(f.body),
   }));
   const globals = mod.globals.map((g) => ({ ...g, type: value(g.type), init: body(g.init) }));
-  const elements = mod.elements.map((e) => {
-    e.funcIndices.forEach(addr);
-    return { ...e, offset: body(e.offset) };
-  });
+  const elements = mod.elements.map((e) => ({ ...e, offset: body(e.offset) }));
   if (!eligible || !conversions) return mod;
 
-  // If two types become interchangeable, a cast or indirect call could start succeeding.
-  // Distinct direct-only function signatures can coalesce: no reference of either can reach such a test.
-  const groups = new Map<string, number[]>(),
-    next = { id: 0 };
-  const before = canonicalTypes(mod.types, groups, next),
-    after = canonicalTypes(types, groups, next);
-  if ([...publicTypes].some((i) => before[i] !== after[i])) return mod;
-  for (const i of addressTaken) {
-    const d = flat[i]!.definition;
-    if (d.kind === "sub" && d.superType !== null) addressTaken.add(d.superType);
-  }
-  const observable = new Set<number>();
-  const original = new Map<number, number>();
-  const collisions = new Set<number>();
-  for (const [i, id] of after.entries()) {
-    const d = flat[i]!.definition;
-    if ((d.kind === "sub" ? d.type : d).kind !== "func" || addressTaken.has(i)) observable.add(id);
-    if (original.has(id) && original.get(id) !== before[i]) collisions.add(id);
-    original.set(id, before[i]!);
-  }
-  if ([...collisions].some((id) => observable.has(id))) return mod;
+  if (!keepsTypeIdentities(mod, types, publicTypes)) return mod;
   return { ...mod, types, functions, globals, elements };
 }

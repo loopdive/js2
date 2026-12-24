@@ -361,6 +361,8 @@
         "src/backend/wasmgc/program/module-boundary.ts",
         "src/backend/wasmgc/program/property-read-profile.ts",
         "src/backend/wasmgc/program/inherited-layout-pair.ts",
+        "src/backend/wasmgc/program/comparable-carriers.ts",
+        "src/backend/wasmgc/program/type-identities.ts",
         "src/backend/wasmgc/program/internal-gc-carriers.ts",
         "src/backend/wasmgc/program/invocation-context-plan.ts",
         "src/backend/wasmgc/program/invocation-context.ts",
@@ -375,6 +377,11 @@
         "src/backend/wasmgc/program/compact-record-sites.ts",
         "src/backend/wasmgc/program/compact-record-storage.ts",
         "src/backend/wasmgc/program/compact-records.ts",
+        "src/backend/wasmgc/program/record-site-access.ts",
+        "src/backend/wasmgc/program/record-site-cache.ts",
+        "src/backend/wasmgc/program/record-shadowing.ts",
+        "src/backend/wasmgc/program/sloppy-receiver-prologue.ts",
+        "src/backend/wasmgc/program/global-locals.ts",
         "src/backend/wasmgc/program/cursor-guard-proofs.ts",
         "src/backend/wasmgc/program/chained-field-tests.ts",
         "src/backend/wasmgc/program/literal-field-tests.ts",
@@ -2853,6 +2860,16 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/comparable-carriers.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/type-identities.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/internal-gc-carriers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2919,6 +2936,31 @@
     },
     {
       "path": "src/backend/wasmgc/program/compact-records.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/record-site-access.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/record-site-cache.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/record-shadowing.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/sloppy-receiver-prologue.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/global-locals.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

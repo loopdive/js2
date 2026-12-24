@@ -5,12 +5,16 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { RECORD_WIDTH } from "./compact-record-storage.js";
+import { bindsReceiver, savedReceiver } from "./receiver-helper-sites.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
 type Site = readonly [NeutralInstr[], number];
 type RecordSlots = NonNullable<NativeReceiverSlots["records"]>;
 type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
+
+// Without site caches (`record-site-access.ts`) a smaller record costs more to search than it saves.
+const MIN_FIELDS = 3;
 
 // This pass only predicts the allocation cost. None of these observations can
 // discharge a JS guard, even for a binding with one syntactic assignment.
@@ -47,24 +51,19 @@ function smallConstructor(
 ) {
   // A constructor used as a value can have a forwarding entry before its receiver prologue.
   let fn = mod.functions[index]!;
-  if (target(mod, fn.body[1]) !== slots.receiver) {
+  if (!bindsReceiver(mod, slots, fn.body[1])) {
     const call = fn.body.findIndex((op) => op.op === "call");
     if (call < 1 || !fn.body.slice(0, call).every((op) => op.op === "local.get")) return;
     fn = mod.functions[target(mod, fn.body[call])!]!;
   }
-  const [arg, receiver, save] = fn.body;
-  if (arg?.op !== "local.get" || target(mod, receiver) !== slots.receiver || save?.op !== "local.set") return;
+  const receiver = savedReceiver(mod, slots, fn);
+  if (receiver === undefined) return;
   const keys: NeutralInstr[] = [];
   const definition = inspect(fn.body, (op, ops, i) => {
     if (target(mod, op) !== source.set) return;
     const base = ops[i - 4],
       owner = ops[i - 1];
-    if (
-      base?.op === "local.get" &&
-      base.index === save.index &&
-      owner?.op === "local.get" &&
-      owner.index === save.index
-    )
+    if (base?.op === "local.get" && base.index === receiver && owner?.op === "local.get" && owner.index === receiver)
       keys.push(ops[i - 3]!);
   });
   const distinct = new Set<number>();
@@ -74,7 +73,7 @@ function smallConstructor(
     if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) return;
     distinct.add(key.index);
   }
-  if (distinct.size >= 3 && distinct.size <= RECORD_WIDTH) return [...distinct];
+  if (distinct.size >= (slots.recordsOnly ? 0 : MIN_FIELDS) && distinct.size <= RECORD_WIDTH) return [...distinct];
 }
 
 // Collect the source closure registrations and allocations together. A closure
@@ -91,7 +90,7 @@ export function specializeRecordAllocations(
 ) {
   const readers = new Set<number>();
   const constructors = new Map<number, number | null>();
-  const candidates = new Map<number, Array<{ site: Site; binding: number }>>();
+  const candidates = new Map<number, Array<{ site: Site; binding: number | undefined }>>();
   for (const [index, fn] of mod.functions.entries()) {
     const writes: Site[] = [],
       allocations: Site[] = [];
@@ -143,9 +142,9 @@ export function specializeRecordAllocations(
       )
         continue;
       const callee = resolve(definition(base));
-      if (callee?.op !== "global.get") continue;
+      if (callee?.op !== "global.get" && !slots.recordsOnly) continue;
       const sites = candidates.get(index) ?? [];
-      sites.push({ site: [ops, i], binding: callee.index });
+      sites.push({ site: [ops, i], binding: callee?.op === "global.get" ? callee.index : undefined });
       candidates.set(index, sites);
     }
   }
@@ -159,10 +158,13 @@ export function specializeRecordAllocations(
       site: [ops, i],
       binding,
     } of sites) {
-      const entry = constructors.get(binding);
-      if (entry == null) continue;
-      if (!eligible.has(entry)) eligible.set(entry, smallConstructor(mod, slots, source, entry));
-      if (!eligible.get(entry)) continue;
+      // Without a known constructor nothing speaks against a record: a wide object leaves it at the first key too many.
+      const entry = binding === undefined ? undefined : constructors.get(binding);
+      if (entry == null && !slots.recordsOnly) continue;
+      if (entry != null) {
+        if (!eligible.has(entry)) eligible.set(entry, smallConstructor(mod, slots, source, entry));
+        if (!eligible.get(entry)) continue;
+      }
       const offsets = selected.get(ops) ?? new Set<number>();
       selected.set(ops, offsets.add(i));
       matched = true;

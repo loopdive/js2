@@ -1,0 +1,482 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * What one property site remembers of the last compact record it read. A shape fixes the own keys of a record, so with
+ * the shape known the site needs no search: an own key has a known slot, and an inherited one a known cell, as long as
+ * every prototype on the way to it still has the same parent and gained no property. The cell keeps its identity while
+ * the property is live, and its flags tell once it is deleted or an accessor.
+ *
+ * A site whose receiver is a variable of the module remembers an own cell of that one object instead: `Direction.UP`,
+ * `Strength.weaker`, a variable in the module's own scope object.
+ *
+ * A site keeps at most one shape and one prototype chain, or one such object, alive.
+ */
+import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
+import {
+  i32Const as n,
+  ifEmpty,
+  localGet as get,
+  localSet as set,
+  localSlotTable,
+  localTee as tee,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { OBJECT_FIELD as O, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import {
+  maskOwnDataEntryFlags,
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+} from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import {
+  field,
+  loadValue,
+  nil,
+  nullable,
+  recordSlots,
+  shapeKey,
+  store,
+  type RecordLayout,
+} from "./compact-record-storage.js";
+
+/** Prototypes that a cached inherited read can pass before it reaches the holder. */
+const PASSED = 2;
+const passed = Array.from({ length: PASSED }, (_, i) => i);
+const ret: NeutralInstr = { op: "return" };
+const i32 = { kind: "i32" } as const;
+
+const SITE = { shape: 0, slot: 1, proto: 2, cell: 3, owner: 4 } as const;
+/** The next prototype and the insertion count of the i-th prototype that lacks the key. */
+const nextField = (i: number) => 5 + 2 * i;
+const countField = (i: number) => 6 + 2 * i;
+
+export interface SiteTypes {
+  readonly site: number;
+  readonly fill: number;
+  readonly fillOwner: number;
+  readonly chain: number;
+  readonly slot: number;
+  readonly value: number;
+}
+
+export function siteType(d: RecordLayout): StructTypeDef {
+  const mutable = true;
+  return {
+    kind: "struct",
+    name: "$PropertySite",
+    final: true,
+    superTypeIdx: -1,
+    fields: [
+      { name: "shape", type: nullable(d.shape), mutable },
+      { name: "slot", type: i32, mutable },
+      { name: "proto", type: nullable(d.object), mutable },
+      { name: "cell", type: nullable(d.propEntry), mutable },
+      { name: "owner", type: { kind: "eqref" }, mutable },
+      ...passed.flatMap((i) => [
+        { name: "next" + i, type: nullable(d.object), mutable },
+        { name: "count" + i, type: i32, mutable },
+      ]),
+    ],
+  };
+}
+
+export function emptySite(d: RecordLayout, site: number): NeutralInstr[] {
+  return [
+    nil(d.shape),
+    n(0),
+    nil(d.object),
+    nil(d.propEntry),
+    { op: "object.null", type: COMPARABLE_OBJECT },
+    ...passed.flatMap(() => [nil(d.object), n(0)]),
+    { op: "record.new", type: site },
+  ];
+}
+
+const unknown: NeutralInstr[] = [n(0), ret];
+const eq = { op: "object.as", type: COMPARABLE_OBJECT } as const;
+const ready = (d: RecordLayout): NeutralInstr[] => [
+  { op: "global.get", index: d.state },
+  n(BUILTIN_REALM_INITIALIZED),
+  { op: "i32.ne" },
+  ifEmpty(unknown),
+];
+
+// Both functions that fill a site answer whether they did. The site then answers the read (`siteValue`): the original
+// call would turn a compact record into an ordinary object to look for an inherited property.
+
+/** Remember the own data cell of `key` (parameter 1) in the object of a module variable (parameter 0). */
+export function fillOwnerSite(d: RecordLayout, t: SiteTypes, typeIdx: number): WasmFunction<NeutralInstr> {
+  const [receiver, key, site] = [0, 1, 2];
+  const { at, locals } = localSlotTable(3, {
+    table: { name: "table", type: { kind: "anyref" } },
+    holder: { name: "holder", type: nullable(d.object) },
+    cell: { name: "cell", type: nullable(d.propEntry) },
+  });
+  const closure = d.records!.closure;
+  return {
+    name: "__fill_owner_site",
+    typeIdx,
+    exported: false,
+    locals,
+    body: [
+      ...ready(d),
+      get(site),
+      { op: "object.null", type: COMPARABLE_OBJECT },
+      store(t.site, SITE.owner),
+      get(receiver),
+      set(at.table),
+      ...(closure
+        ? [
+            get(receiver),
+            { op: "object.is", type: closure.root } as const,
+            ifEmpty([
+              get(receiver),
+              { op: "call", funcIdx: closure.match },
+              n(closure.source),
+              { op: "i32.ne" },
+              ifEmpty(unknown),
+              get(receiver),
+              { op: "object.as", type: closure.root },
+              field(closure.root, CLOSURE_BAG_FIELD_IDX),
+              set(at.table),
+            ]),
+          ]
+        : []),
+      get(at.table),
+      { op: "object.is", type: d.object },
+      { op: "i32.eqz" },
+      ifEmpty(unknown),
+      get(at.table),
+      { op: "object.as", type: d.object },
+      // A compact record has no table, and `fillSite` remembers its shape.
+      tee(at.holder),
+      field(d.object, O.props),
+      { op: "object.is_null" },
+      ifEmpty(unknown),
+      get(at.holder),
+      { op: "object.non_null" },
+      get(key),
+      { op: "call", funcIdx: d.findOwn },
+      tee(at.cell),
+      { op: "object.is_null" },
+      ifEmpty(unknown),
+      ...maskOwnDataEntryFlags(d.propEntry, at.cell),
+      ifEmpty(unknown),
+      get(site),
+      get(at.cell),
+      store(t.site, SITE.cell),
+      get(site),
+      nil(d.shape),
+      store(t.site, SITE.shape),
+      get(site),
+      get(receiver),
+      eq,
+      store(t.site, SITE.owner),
+      n(1),
+    ],
+  };
+}
+
+/** Remember where `key` (parameter 1) is for the receiver (parameter 0). It runs no JavaScript and changes no object. */
+export function fillSite(d: RecordLayout, t: SiteTypes, typeIdx: number): WasmFunction<NeutralInstr> {
+  const [receiver, key, site] = [0, 1, 2];
+  const { at, locals } = localSlotTable(3, {
+    owner: { name: "owner", type: nullable(d.record) },
+    shape: { name: "shape", type: nullable(d.shape) },
+    holder: { name: "holder", type: nullable(d.object) },
+    cell: { name: "cell", type: nullable(d.propEntry) },
+  });
+  const own = (i: number): NeutralInstr[] => [get(at.shape), shapeKey(d, i)];
+  const hash = field(d.hashedString, HASHED_STRING_HASH_FIELD);
+  const remember: NeutralInstr[] = [
+    get(site),
+    { op: "object.null", type: COMPARABLE_OBJECT },
+    store(t.site, SITE.owner),
+    get(site),
+    get(at.shape),
+    store(t.site, SITE.shape),
+  ];
+  // The realm resolves the properties of its own objects on demand. Only plain prototypes have a complete table.
+  const ordinary: NeutralInstr[] = [
+    get(at.holder),
+    { op: "object.is_null" },
+    ifEmpty(unknown),
+    ...(d.stringWrapper === undefined
+      ? []
+      : [get(at.holder), { op: "object.is", type: d.stringWrapper } as const, ifEmpty(unknown)]),
+    get(at.holder),
+    field(d.object, O.flags),
+    n(~flags.nullPrototype),
+    { op: "i32.and" },
+    ifEmpty(unknown),
+  ];
+  const find: NeutralInstr[] = [
+    ...ordinary,
+    get(at.holder),
+    { op: "object.non_null" },
+    get(key),
+    { op: "call", funcIdx: d.findOwn },
+    tee(at.cell),
+    { op: "object.is_null" },
+    { op: "i32.eqz" },
+    ifEmpty([
+      ...maskOwnDataEntryFlags(d.propEntry, at.cell),
+      ifEmpty(unknown),
+      get(site),
+      get(at.cell),
+      store(t.site, SITE.cell),
+      ...remember,
+      n(1),
+      ret,
+    ]),
+  ];
+  return {
+    name: "__fill_property_site",
+    typeIdx,
+    exported: false,
+    locals,
+    body: [
+      ...ready(d),
+      get(site),
+      nil(d.shape),
+      store(t.site, SITE.shape),
+      get(receiver),
+      { op: "object.is", type: d.record },
+      { op: "i32.eqz" },
+      ifEmpty(unknown),
+      get(receiver),
+      { op: "object.as", type: d.record },
+      tee(at.owner),
+      field(d.record, d.offset),
+      tee(at.shape),
+      // A record that became an ordinary object keeps the empty shape, whatever its keys are.
+      { op: "global.get", index: d.emptyShape },
+      { op: "object.same" },
+      ifEmpty(unknown),
+      ...recordSlots.flatMap((i): NeutralInstr[] => [
+        ...own(i),
+        get(key),
+        { op: "object.same" },
+        ifEmpty([
+          get(site),
+          n(i),
+          store(t.site, SITE.slot),
+          get(site),
+          nil(d.propEntry),
+          store(t.site, SITE.cell),
+          ...remember,
+          n(1),
+          ret,
+        ]),
+      ]),
+      // Two strings of one spelling are different references. Their equal hash rules out an absent key.
+      get(key),
+      hash,
+      { op: "i32.eqz" },
+      ifEmpty(unknown),
+      ...recordSlots.flatMap((i): NeutralInstr[] => [
+        ...own(i),
+        { op: "object.is_null" },
+        { op: "i32.eqz" },
+        ifEmpty([...own(i), hash, get(key), hash, { op: "i32.eq" }, ifEmpty(unknown)]),
+      ]),
+      get(at.owner),
+      field(d.object, O.proto),
+      set(at.holder),
+      get(site),
+      get(at.holder),
+      store(t.site, SITE.proto),
+      ...passed.flatMap((i): NeutralInstr[] => [get(site), nil(d.object), store(t.site, nextField(i))]),
+      ...find,
+      ...passed.flatMap((i): NeutralInstr[] => [
+        get(site),
+        get(at.holder),
+        field(d.object, O.nextSeq),
+        store(t.site, countField(i)),
+        get(site),
+        get(at.holder),
+        field(d.object, O.proto),
+        tee(at.holder),
+        store(t.site, nextField(i)),
+        ...find,
+      ]),
+      n(0),
+    ],
+  };
+}
+
+/** Whether every prototype between the first one and the holder is as it was when the site was filled. */
+export function sameChain(d: RecordLayout, t: SiteTypes, typeIdx: number): WasmFunction<NeutralInstr> {
+  const [site, cursor] = [0, 1];
+  return {
+    name: "__same_prototype_chain",
+    typeIdx,
+    exported: false,
+    locals: [{ name: "cursor", type: nullable(d.object) }],
+    body: [
+      get(site),
+      field(t.site, SITE.proto),
+      set(cursor),
+      ...passed.flatMap((i): NeutralInstr[] => [
+        get(site),
+        field(t.site, nextField(i)),
+        { op: "object.is_null" },
+        ifEmpty([n(1), ret]),
+        get(cursor),
+        field(d.object, O.nextSeq),
+        get(site),
+        field(t.site, countField(i)),
+        { op: "i32.ne" },
+        ifEmpty([n(0), ret]),
+        get(cursor),
+        field(d.object, O.proto),
+        tee(cursor),
+        get(site),
+        field(t.site, nextField(i)),
+        { op: "object.same" },
+        { op: "i32.eqz" },
+        ifEmpty([n(0), ret]),
+      ]),
+      n(1),
+    ],
+  };
+}
+
+/** The value of the read (parameter 0 is its receiver) that has just filled the site. */
+export function siteValue(d: RecordLayout, t: SiteTypes, typeIdx: number): WasmFunction<NeutralInstr> {
+  const [receiver, site, cell] = [0, 1, 2];
+  return {
+    name: "__property_site_value",
+    typeIdx,
+    exported: false,
+    locals: [{ name: "cell", type: nullable(d.propEntry) }],
+    body: [
+      get(site),
+      field(t.site, SITE.cell),
+      tee(cell),
+      { op: "object.is_null" },
+      ifEmpty([
+        get(receiver),
+        { op: "object.as", type: d.record },
+        get(site),
+        field(t.site, SITE.slot),
+        { op: "call", funcIdx: t.slot },
+        ret,
+      ]),
+      get(cell),
+      field(d.propEntry, PROP_ENTRY_FIELD.value),
+    ],
+  };
+}
+
+/** The value in the slot that parameter 1 numbers. */
+export function slotValue(d: RecordLayout, typeIdx: number): WasmFunction<NeutralInstr> {
+  const last = recordSlots.length - 1;
+  return {
+    name: "__record_slot",
+    typeIdx,
+    exported: false,
+    locals: [],
+    body: [
+      ...recordSlots
+        .slice(0, last)
+        .flatMap((i): NeutralInstr[] => [get(1), n(i), { op: "i32.eq" }, ifEmpty([...loadValue(d, 0, i), ret])]),
+      ...loadValue(d, 0, last),
+    ],
+  };
+}
+
+export interface SiteLocals {
+  readonly owner: number;
+  readonly shape: number;
+  readonly site: number;
+  readonly cell: number;
+  readonly value: number;
+}
+
+/** The value of a cell, or `br 0`. Only a null value can belong to a deleted property or an accessor, or be `null`. */
+function liveValue(d: RecordLayout, at: SiteLocals): NeutralInstr[] {
+  return [
+    get(at.cell),
+    field(d.propEntry, PROP_ENTRY_FIELD.value),
+    tee(at.value),
+    { op: "object.is_null" },
+    ifEmpty([...maskOwnDataEntryFlags(d.propEntry, at.cell), { op: "br_if", depth: 1 }]),
+    get(at.value),
+  ];
+}
+
+/** As `readSite`, for the object that `fillOwnerSite` remembers, but through `br 0`. Needs neither local set. */
+export function readOwnerSite(
+  d: RecordLayout,
+  t: SiteTypes,
+  site: number,
+  receiver: number,
+  at: SiteLocals,
+): NeutralInstr[] {
+  const miss: NeutralInstr = { op: "br_if", depth: 0 };
+  return [
+    {
+      op: "block",
+      blockType: { kind: "empty" },
+      body: [
+        get(receiver),
+        { op: "object.is", type: COMPARABLE_OBJECT },
+        { op: "i32.eqz" },
+        miss,
+        { op: "global.get", index: site },
+        tee(at.site),
+        field(t.site, SITE.owner),
+        get(receiver),
+        eq,
+        { op: "object.same" },
+        { op: "i32.eqz" },
+        miss,
+        get(at.site),
+        field(t.site, SITE.cell),
+        set(at.cell),
+        ...liveValue(d, at),
+        { op: "br", depth: 1 },
+      ],
+    },
+  ];
+}
+
+/** Leave the value of the read through `br 2`, or fall through with no value. `at.owner` and `at.shape` are set. */
+export function readSite(d: RecordLayout, t: SiteTypes, site: number, at: SiteLocals): NeutralInstr[] {
+  const miss: NeutralInstr = { op: "br_if", depth: 0 };
+  return [
+    { op: "global.get", index: site },
+    tee(at.site),
+    field(t.site, SITE.shape),
+    get(at.shape),
+    { op: "object.same" },
+    { op: "i32.eqz" },
+    miss,
+    get(at.site),
+    field(t.site, SITE.cell),
+    tee(at.cell),
+    { op: "object.is_null" },
+    ifEmpty([
+      get(at.owner),
+      get(at.site),
+      field(t.site, SITE.slot),
+      { op: "call", funcIdx: t.slot },
+      { op: "br", depth: 3 },
+    ]),
+    get(at.owner),
+    field(d.object, O.proto),
+    get(at.site),
+    field(t.site, SITE.proto),
+    { op: "object.same" },
+    { op: "i32.eqz" },
+    miss,
+    get(at.site),
+    field(t.site, nextField(0)),
+    { op: "object.is_null" },
+    { op: "i32.eqz" },
+    ifEmpty([get(at.site), { op: "call", funcIdx: t.chain }, { op: "i32.eqz" }, { op: "br_if", depth: 1 }]),
+    ...liveValue(d, at),
+    { op: "br", depth: 2 },
+  ];
+}
