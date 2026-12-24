@@ -52,11 +52,8 @@ const symbolMethod =
       rows: [heldAlone(callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires))],
     };
   };
-/** The global function `name`, which `Number` holds too (§21.1.2.12-13). */
-const globalFunction = (name: string, length: number): UnlistedMembers => ({
-  properties: [reference(name, `%${name}%`)],
-  rows: [heldAlone(callable(`%${name}%`, name, length, name, ["ToString"]))],
-});
+/** The global function `name`, which `Number` holds too (§21.1.2.12-13); the catalog has its row (#8213). */
+const globalFunction = (name: string): UnlistedMembers => ({ properties: [reference(name, `%${name}%`)], rows: [] });
 
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%AsyncIteratorPrototype%": [symbolMethod("AsyncIteratorPrototype")("asyncDispose", 0, ["GetMethod", "Call"])],
@@ -67,7 +64,7 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   ],
   "%IteratorPrototype%": [symbolMethod("IteratorPrototype")("dispose", 0, ["GetMethod", "Call"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
-  "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],
+  "%Number%": [globalFunction("parseFloat"), globalFunction("parseInt")],
   "%Symbol.prototype%": [symbolMethod("Symbol.prototype", false)("toPrimitive", 1, ["ThisSymbolValue"])],
 };
 
