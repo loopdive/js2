@@ -83,6 +83,7 @@ Options:
                     only.
   --ir              Compile on the IR path (#8980): fewer wrong answers, but it
                     refuses some programs and its code can be slower. Off by default.
+                    Not with --allocator arena-reset, --link, --wit, --utf8-storage.
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies

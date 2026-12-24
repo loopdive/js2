@@ -18,6 +18,7 @@ import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
+import { forwardedOptions, refusedOptions } from "./options.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -26,22 +27,20 @@ export interface IrPathProgram {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
-const FORWARDED = ["target", "platform", "skipSemanticDiagnostics", "allocator"] as const;
-const REFUSED = ["sourceMap", "wit", "link", "utf8Storage"] as const;
-
 function entryRow(file: string, message: string, severity: "error" | "warning"): CompileError {
   return { message, line: 1, column: 1, severity, file };
 }
 
 /** What the caller asked for and this path does not have. */
 function requestErrors({ files, entry }: IrPathProgram, options: CompileOptions): CompileError[] {
-  const reasons: string[] = REFUSED.filter((key) => options[key]).map((key) => `the option '${key}'`);
+  const reasons: string[] = [];
   if (requestedCompileTarget(options) === "wasi") reasons.push("the target 'wasi'");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.values(files).some((text) => text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
-  return reasons.map((reason) => entryRow(entry, `The IR path does not support ${reason} yet.`, "error"));
+  const messages = reasons.map((reason) => `The IR path does not support ${reason} yet.`);
+  return [...refusedOptions(options), ...messages].map((message) => entryRow(entry, message, "error"));
 }
 
 /** The checker's errors in the TypeScript sources, as the default path grades them. */
@@ -147,7 +146,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     entry,
     {
       allowJs: true,
-      ...Object.fromEntries(FORWARDED.flatMap((key) => (options[key] === undefined ? [] : [[key, options[key]]]))),
+      ...forwardedOptions(options),
       ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       unsupportedCode: "throw",
