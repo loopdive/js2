@@ -20,7 +20,6 @@ import {
   isStoreTarget,
   outermostParenthesized,
   skipOuterExpressions,
-  storedValue,
 } from "../../shared/binding-writes.js";
 import { identifierIndex } from "../../shared/callee-name-index.js";
 import { ts } from "../../ts-api.js";
@@ -37,7 +36,9 @@ import {
   type NumberBufferElement,
 } from "../core/number-buffers.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
+import type { MissingNumbers } from "./missing-numbers.js";
 import { isUpdate } from "./number-consumers.js";
+import { propertyBuffer, undefinedProperties } from "./undefined-property.js";
 
 export interface NumberBufferAccess {
   readonly buffer: IrNumberBuffer;
@@ -88,7 +89,7 @@ export const NO_NUMBER_BUFFERS: SourceNumberBuffers = {
   fillOf: () => undefined,
 };
 
-export interface NumberBufferProgram {
+export interface NumberBufferProgram extends MissingNumbers {
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
   readonly solved: FixpointQuestions;
@@ -96,10 +97,6 @@ export interface NumberBufferProgram {
   readonly isNumber: (value: ts.Expression) => boolean;
   /** ToNumber is all that is applied to the element. */
   readonly isReadAsNumber: (element: ts.ElementAccessExpression) => boolean;
-  /** The number may stand for a missing element. */
-  readonly mayBeMissing: (value: ts.Expression) => boolean;
-  /** The number may be NaN, and not for a missing element. */
-  readonly mayBeNaN: (value: ts.Expression) => boolean;
   /** The prototypes of arrays are what the realm made them: their elements, their iterator and their `length`. */
   readonly prototypesArePristine: () => boolean;
 }
@@ -171,6 +168,13 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     return start >= 0 && start % elementBytes === 0 ? elements : undefined;
   };
 
+  const property = undefinedProperties({
+    solved,
+    declarationOf,
+    mayBeMissing,
+    mayBeNaN,
+    usesOf: (declaration) => referencesTo((declaration.name as ts.Identifier).text, declaration.getSourceFile()),
+  });
   const isUsedOtherwise = solved((declaration: ts.VariableDeclaration): boolean => {
     const { allocator, source } = allocationIn(declaration.initializer!)!;
     // The elements of a table are inherited where it has none; a typed array takes them out of a literal by its iterator.
@@ -190,33 +194,15 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     if (!ts.isElementAccessExpression(access) || access.expression !== name || !isNumber(access.argumentExpression))
       return false;
     if (isStoreTarget(access) && (allocator === undefined || !storesNumber(access))) return false;
-    return !namesProperty(access) || isProvenProperty(access, allocator);
+    return !property.isNamedBy(access) || isProvenProperty(access, allocator);
   };
-  /** (#8993) The key may be missing, and a store under such a key may have made the property it names. */
-  const namesProperty = ({ expression, argumentExpression }: ts.ElementAccessExpression): boolean =>
-    mayBeMissing(argumentExpression) && hasProperty(declarationOf(expression)!);
-  const hasProperty = solved((declaration: ts.VariableDeclaration): boolean =>
-    storesInto(declaration).some(({ argumentExpression }) => mayBeMissing(argumentExpression)),
-  );
   /** Such a key is NaN only where it is missing, the array inherits no such property, and `undefined` is read as NaN. */
   const isProvenProperty = (access: ts.ElementAccessExpression, allocator: ts.Identifier | undefined): boolean =>
     !mayBeNaN(access.argumentExpression) && keepsMembers(allocator) && !answersUndefined(access);
-  const storesInto = (declaration: ts.VariableDeclaration): readonly ts.ElementAccessExpression[] =>
-    referencesTo((declaration.name as ts.Identifier).text, declaration.getSourceFile()).flatMap(({ parent }) =>
-      ts.isElementAccessExpression(parent) && declarationOf(parent.expression) === declaration && isStoreTarget(parent)
-        ? [parent]
-        : [],
-    );
-  const propertyMayBeNaN = solved((declaration: ts.VariableDeclaration): boolean =>
-    storesInto(declaration).some((store) => {
-      const value = storedValue(store);
-      return mayBeMissing(store.argumentExpression) && (value === undefined || mayBeNaN(value));
-    }),
-  );
   const holdsNaN = (array: ts.Expression): boolean => {
     const declaration = declarationOf(array);
     const buffer = declaration && described.get(declaration);
-    return !buffer || !(holdsIntegers(buffer) || buffer.contents) || propertyMayBeNaN(declaration);
+    return !buffer || !(holdsIntegers(buffer) || buffer.contents) || property.mayBeNaN(declaration);
   };
   const isProvenMember = (member: ts.PropertyAccessExpression, allocator: ts.Identifier | undefined): boolean => {
     if (!keepsMembers(allocator)) return false;
@@ -246,7 +232,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   const tellsMissingApart = (equality: ts.BinaryExpression): boolean =>
     comparedReads(equality).every((read) => {
       const buffer = read && bufferOf(read.expression);
-      return buffer !== undefined && holdsIntegers(buffer) && !namesProperty(read!);
+      return buffer !== undefined && holdsIntegers(buffer) && !property.isNamedBy(read!);
     });
   /** Where the read is an operand of such a comparison, the number above every element of both buffers. */
   const missingMarker = (read: ts.ElementAccessExpression): number | undefined => {
@@ -282,7 +268,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
       if (!buffer) return undefined;
       if (!ts.isElementAccessExpression(member)) return { buffer, missing: NaN };
       if (answersUndefined(member)) return { buffer, missing: "undefined" };
-      if (namesProperty(member)) return { buffer, missing: NaN, property: propertyOf(buffer) };
+      if (property.isNamedBy(member)) return { buffer, missing: NaN, property: propertyBuffer(buffer) };
       return { buffer, missing: missingMarker(member) ?? NaN };
     },
     fillOf: (call) => {
@@ -292,15 +278,6 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     },
   };
 }
-
-/** What the property "undefined" of the array holds: NaN stands for `undefined`, and so for no such property. */
-const propertyOf = ({ id, name }: IrNumberBuffer): IrNumberBuffer => ({
-  id: `${id}:undefined`,
-  name: `${name}.undefined`,
-  element: "float64",
-  length: 1,
-  contents: [NaN],
-});
 
 function comparedReads({ left, right }: ts.BinaryExpression): readonly (ts.ElementAccessExpression | undefined)[] {
   return [left, right].map((side) => {

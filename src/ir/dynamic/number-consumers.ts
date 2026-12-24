@@ -22,10 +22,12 @@ import {
 } from "../analysis/operand-admissibility.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
+import type { MissingNumbers } from "./missing-numbers.js";
 import { type InitializedLocal, isNumberFact } from "./proven-numbers.js";
 import type { VectorMethodCalls } from "./vector-method-calls.js";
 
-export interface NumberConsumption extends Pick<VectorMethodCalls, "answeredTo" | "argumentOf" | "isDiscarded"> {
+export interface NumberConsumption
+  extends MissingNumbers, Pick<VectorMethodCalls, "answeredTo" | "argumentOf" | "isDiscarded"> {
   readonly oracle: TypeOracle;
   readonly solved: FixpointQuestions;
   readonly isNumber: (value: ts.Expression) => boolean;
@@ -35,10 +37,6 @@ export interface NumberConsumption extends Pick<VectorMethodCalls, "answeredTo" 
   readonly holdsNumbers: (array: ts.Expression) => boolean;
   /** The array is one that keeps apart what a store under a missing key would make a property of it. */
   readonly isBuffer: (array: ts.Expression) => boolean;
-  /** The number may stand for a missing element. */
-  readonly mayBeMissing: (value: ts.Expression) => boolean;
-  /** The number may be NaN, and not for a missing element. */
-  readonly mayBeNaN: (value: ts.Expression) => boolean;
   /** Both operands of the equality are elements that differ from a missing one. */
   readonly tellsMissingApart: (equality: ts.BinaryExpression) => boolean;
 }
