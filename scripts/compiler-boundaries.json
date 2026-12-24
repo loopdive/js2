@@ -22385,6 +22385,22 @@
       "nextBoundary": "The per-iteration bindings of a `for` head over the IR builder (#8490); moves with the builder when pure IR contracts are separated from frontend and backend dependencies."
     },
     {
+      "path": "src/ir/functions/entry-lexicals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Which `let` and `const` names the entry of a block binds (#8477), read from the syntax; moves with the shared-binding rule when pure IR contracts are separated from frontend dependencies."
+    },
+    {
+      "path": "src/ir/functions/entry-lexical-cells.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The cells of the names a block binds at its entry, over the IR builder (#8477); moves with the builder when pure IR contracts are separated from frontend and backend dependencies."
+    },
+    {
       "path": "src/shared/contracts/bigint-arithmetic.ts",
       "state": "clean",
       "layer": "foundation"

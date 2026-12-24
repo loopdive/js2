@@ -83,7 +83,7 @@ import {
 } from "./source-dynamic-provenance.js";
 import { remembered } from "./remembered-answers.js";
 import { memberOwnersOf } from "./source-member-owners.js";
-import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
+import { hasNoAnnotation, syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { unsupportedLiteralSuper } from "../objects/literal-super.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
@@ -310,11 +310,10 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
       ts.isArrowFunction(expression) ||
       objectMember) &&
     !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
-    expression.type === undefined &&
+    hasNoAnnotation(expression) &&
     (expression.asteriskToken === undefined ||
       !ts.isFunctionDeclaration(expression) ||
-      isFunctionLocalDeclaration(expression)) &&
-    expression.parameters.every((parameter) => parameter.type === undefined && parameter.questionToken === undefined)
+      isFunctionLocalDeclaration(expression))
   );
 }
 
@@ -982,7 +981,7 @@ function refuseImplicitDynamicFlows(
   policy: LanePolicy,
   roots: readonly ts.Node[],
   { carries, preparedOrdinaryPropertyRead, numberVectors }: SourceDynamicProvenance,
-  aborted: RefusalOwners["aborted"],
+  runsNever: (fn: ts.FunctionLikeDeclaration) => boolean,
   globals: RealmGlobals,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
   landsReturn: (fn: ts.Node) => boolean,
@@ -1002,7 +1001,7 @@ function refuseImplicitDynamicFlows(
     isPlainAssignmentTarget(parent.left) &&
     numberVectors.buffers.bufferOf(parent.left.expression) !== undefined;
   const visit = (node: ts.Node): void => {
-    if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
+    if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && runsNever(node)) return;
     const { parent } = node;
     const converted =
       (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression !== node && converts(parent);
@@ -1222,14 +1221,20 @@ function legalizeSourceDynamicValues(
   legalized.forEach((fn) => refuseUnframedGenerator(fn, owners));
   if (program.catches) retargeted.forEach((fn) => ownedGap(fn, owners, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index])) {
+    const lowered = new Set<ts.Node>();
     const landingReturns = new Set<ts.Node>();
     for (const fn of retargeted) {
       const owner = owners.declarationOf(fn.unitId);
-      if (owner && ts.isFunctionLike(owner) && returnLands(checker, policy, fn, owner)) landingReturns.add(owner);
+      if (!owner || !ts.isFunctionLike(owner)) continue;
+      lowered.add(owner);
+      if (returnLands(checker, policy, fn, owner)) landingReturns.add(owner);
     }
+    // (#8477) No value flows in a declaration that only dead code would make.
+    const runsNever = (fn: ts.FunctionLikeDeclaration): boolean =>
+      owners.aborted(fn) || (ts.isFunctionDeclaration(fn) && isFunctionLocalDeclaration(fn) && !lowered.has(fn));
     // (#8537) The method that a callback in place answers takes a number, or converts the value to its truth.
     const landsReturn = (fn: ts.Node): boolean => landingReturns.has(fn) || isInPlace(fn);
-    refuseImplicitDynamicFlows(checker, policy, roots, provenance, owners.aborted, globals, converts, landsReturn);
+    refuseImplicitDynamicFlows(checker, policy, roots, provenance, runsNever, globals, converts, landsReturn);
   }
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;

@@ -7,7 +7,7 @@
 // function values in source order, and the `var`s they capture are hoisted with them, so a call before the
 // declaration, recursion, mutual recursion and redeclaration behave as in JavaScript.
 import { describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions());
 
@@ -41,8 +41,7 @@ describe("#7354 L0c — function declarations inside functions", () => {
     );
   });
 
-  // A `let`/`const` is never hoisted with the functions (its TDZ would be lost: node throws a ReferenceError where an
-  // `undefined` cell would answer).
+  // (#8477) The entry of the body binds the `let` too, and says that it has no value yet.
   it.each([
     [
       "a declaration reading a let before its binding",
@@ -52,8 +51,8 @@ describe("#7354 L0c — function declarations inside functions", () => {
       "a declaration writing a let before its binding",
       "function t(){ function g(){ x = 5; } var r='no'; try { g(); } catch(e){ r='tdz'; } let x; return r; }\nvar out = t();",
     ],
-  ])("ends at the run-time abort for %s, never a wrong value", async (_label, source) => {
-    await abortsAtRunTime(source, runnerOptions());
+  ])("throws the ReferenceError of %s", async (_label, source) => {
+    await agrees(source);
   });
 
   it.each([
