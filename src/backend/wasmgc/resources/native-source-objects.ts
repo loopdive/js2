@@ -80,7 +80,6 @@ import {
   type SourceObjectDefinition,
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import {
-  buildLinkConstructorHeritageDefinition,
   buildSourceFunctionInitDefinition,
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
@@ -1067,14 +1066,6 @@ const ROWS = {
     },
   },
   ...sourceFunctionRows(sourceFunctionInit, fail),
-  "js.object.link-constructor-heritage": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [] },
-    body: ({ kernel }, tx) => {
-      const operands = nativeBuiltinFunctionOperands(tx, kernel);
-      if (operands.derivedConstructorBag === undefined) fail("missing derived constructor bag");
-      return buildLinkConstructorHeritageDefinition(operands, operands.derivedConstructorBag);
-    },
-  },
   "js.object.has-source-closure-layout": {
     signature: { params: [EXTERNREF], results: [I32] },
     body: ({ kernel }, tx) => ({

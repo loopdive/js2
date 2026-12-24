@@ -503,17 +503,20 @@ export function reserveNativeProgramFoundation(
   return { vectorTypes, stringTypes, earlyStrings, realm };
 }
 
+const SOURCE_TEXT_SLOT = { name: "[[SourceText]]", type: { kind: "externref" }, mutable: true } as const;
+
 /**
  * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: (#8327) the bag of a
  * source function that keeps its text, the ASCII method bag, (#8167) a derived constructor's bag, Date's time value.
  * A cast sees their structure alone, also after `internalGcCarriers` has turned externref into anyref. So the text's
  * slot is mutable, though nothing writes it: no other carrier has that layout. The method's and the constructor's bag
- * do share theirs, which is a defect (#8842).
+ * do share theirs, which is a defect (#8842), but not where the realm keeps texts: (#8368) the constructor's then has the
+ * text's slot too.
  */
 const ORDINARY_SLOT_SUBTYPES = {
   "source-function-bag": {
     name: "$SourceFunctionBag",
-    slot: { name: "[[SourceText]]", type: { kind: "externref" }, mutable: true },
+    slot: SOURCE_TEXT_SLOT,
   },
   "ascii-method-bag": {
     name: "$AsciiMethodBag",
@@ -534,9 +537,10 @@ function reserveOrdinarySlotSubtype(
   key: string,
   object: TypeReservation,
   kind: keyof typeof ORDINARY_SLOT_SUBTYPES,
+  more: readonly (typeof SOURCE_TEXT_SLOT)[] = [],
 ): TypeReservation {
   const { name, slot } = ORDINARY_SLOT_SUBTYPES[kind];
-  return reserveSlotCarrier(tx, `${key}:${kind}`, name, object, [slot]);
+  return reserveSlotCarrier(tx, `${key}:${kind}`, name, object, [slot, ...more]);
 }
 
 /** (#8327) The features that write or read the text a source function keeps in its bag. */
@@ -765,7 +769,8 @@ function reserveKernelFamilies(
     ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "ascii-method-bag")
     : undefined;
   const derivedConstructorBag = holdsDerivedConstructors
-    ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "derived-constructor-bag")
+    ? // (#8368) The link replaces a function's bag, so it takes over the text the bag keeps.
+      reserveOrdinarySlotSubtype(tx, key, layouts.object, "derived-constructor-bag", sourceBag && [SOURCE_TEXT_SLOT])
     : undefined;
   return {
     collections,

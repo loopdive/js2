@@ -14,7 +14,7 @@ import { IR_CLOSURE_ARGUMENT_LIST, IR_CLOSURE_BIND } from "../core/closure-invoc
 import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
 import {
   FUNCTION_PROTOTYPE_ID,
-  GENERATOR_FUNCTIONS,
+  FUNCTION_KINDS,
   functionPrototypeMethodId,
   type FunctionPrototypeMethod,
 } from "./builtin-prototype-keys.js";
@@ -49,6 +49,7 @@ import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
   holdsFamily,
+  holdsOtherFunctionPrototypes,
   objectKinds,
   type CarrierKind,
   type LegalizationProgram,
@@ -225,38 +226,44 @@ function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrI
 }
 
 /**
- * (#8602) §10.4.1.3 step 1: the [[GetPrototypeOf]] of `bind`'s target, and `linked`, the bound function with it. Only a
- * proxy and a derived class may answer another than %Function.prototype%, which every fresh function has: a write of a
- * function's [[Prototype]] (`Object.setPrototypeOf`, `__proto__`) is an abort or a refusal. The realm links a function to
- * a function; any other prototype is the run-time abort, but for a generator function's, whose bound function keeps
- * %Function.prototype%.
+ * (#8602) §10.4.1.3 step 1: the [[GetPrototypeOf]] of `bind`'s target, and `linked`, the bound function with it. A fresh
+ * bound function has %Function.prototype%, so only a proxy's or (#8368) another function kind's needs a link
+ * ({@link holdsOtherFunctionPrototypes}): the realm links it to a function or to a kind's prototype. Any other prototype
+ * is the run-time abort; a write of a function's [[Prototype]] is an abort or a refusal of its own.
  */
 function targetPrototype(
   b: ObjectStaticBuilders,
   { instr, receiver }: CallerCall,
 ): { readonly instrs: IrInstr[]; readonly linked: (bound: IrValueId) => Arm } {
-  const derived = b.program.objects.derivedClasses === true;
+  const others = holdsOtherFunctionPrototypes(b.program);
   const answered =
     (bound: IrValueId): Arm =>
     (r) => [carried(bound, r)];
-  if (!derived && !b.admitted.includes("proxy")) return { instrs: [], linked: answered };
+  if (!others && !b.admitted.includes("proxy")) return { instrs: [], linked: answered };
   const prototype = b.fresh();
-  const implicit = [
-    FUNCTION_PROTOTYPE_ID,
-    ...GENERATOR_FUNCTIONS.flatMap(({ family, prototype: id }) => (holdsFamily(b.program, family) ? [id] : [])),
-  ];
+  const inherits =
+    (bound: IrValueId): Arm =>
+    (r) => [realmCall("js.object.link-constructor-heritage", [bound, prototype]), carried(bound, r)];
+  const kinds = FUNCTION_KINDS.filter(({ family }) => holdsFamily(b.program, family));
   const other =
     (bound: IrValueId) =>
     (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-      derived && kind === "function"
-        ? [realmCall("js.object.link-constructor-heritage", [bound, prototype]), carried(bound, r)]
+      others && kind === "function"
+        ? inherits(bound)(r)
         : b.abort(instr, "bind of a function whose [[Prototype]] is not Function.prototype", r);
   return {
     instrs: objectStatic(b, instr, "getPrototypeOf", [receiver], prototype),
     linked: (bound) =>
       builtinMethodChain(
         b,
-        implicit.map((id) => () => identityTest(b, instr, id, prototype, answered(bound))),
+        [
+          () => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, answered(bound)),
+          ...kinds.map(
+            ({ prototype: id }) =>
+              () =>
+                identityTest(b, instr, id, prototype, inherits(bound)),
+          ),
+        ],
         (r) => b.answeringProxies.kindChain(instr, prototype, r, other(bound), b.kinds.kindsOf(prototype), CARRIER),
         CARRIER,
       ),

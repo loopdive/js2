@@ -19,6 +19,7 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   beforeEffectiveWrite,
   abortWhereMarked,
+  branchIfShape,
   buildAccessorCall,
   findInStorage,
   ifSameValue,
@@ -234,7 +235,19 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
           ...marked(BUILTIN_IDENTITY_ONLY_FLAG, [
             ...symbolStorageIsComplete(d, cursor, key),
             { op: "i32.eqz" },
-            { op: "if", blockType: { kind: "empty" }, then: ownOrUnknown },
+            {
+              op: "if",
+              blockType: { kind: "empty" },
+              // (#8368) Where the realm stores every own key of an object (a function kind's prototype), a miss is known.
+              then: [
+                ...branchIfShape(
+                  d,
+                  cursor,
+                  d.partialObjectShapes.filter(({ whole }) => whole),
+                ),
+                ...ownOrUnknown,
+              ],
+            },
           ]),
           { op: "local.get", index: cursor },
           { op: "local.get", index: key },

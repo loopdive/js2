@@ -19,6 +19,7 @@ import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
 import {
+  FUNCTION_KINDS,
   FUNCTION_PROTOTYPE_METHODS,
   ITERATOR_OBJECT_FAMILIES,
   REALM_OBJECT_ROWS,
@@ -461,6 +462,18 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
  */
 export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): boolean =>
   (family === "error" && program.catches) || program.objects.realmFamilies.has(family);
+/** The realm families besides {@link FUNCTION_KINDS} that reach a constructor under another ({@link holdsOtherFunctionPrototypes}). */
+const CONSTRUCTOR_PARENT_FAMILIES = ["error", "promise", "typedArray"] as const;
+/**
+ * (#8368) Whether the program can hold a function whose [[Prototype]] is not %Function.prototype%: one of
+ * {@link FUNCTION_KINDS}, whose constructors' is %Function%; a derived class's constructor; an Error constructor
+ * (%Error%, §20.5.6.2), which a caught error or a promise's rejection reaches too; a TypedArray's (%TypedArray%, §23.2.6).
+ */
+export const holdsOtherFunctionPrototypes = (program: LegalizationProgram): boolean =>
+  program.objects.derivedClasses === true ||
+  [...FUNCTION_KINDS.map(({ family }) => family), ...CONSTRUCTOR_PARENT_FAMILIES].some((family) =>
+    holdsFamily(program, family),
+  );
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
   holdsIteratorFamily(program.objects.realmFamilies);

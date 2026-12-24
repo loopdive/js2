@@ -206,11 +206,12 @@ import {
   arrayFromMaps,
   arrayFromSetLength,
 } from "./dynamic-array-from-async.js";
-import { asyncFunctionRejected, asyncFunctionStart, asyncOutcome } from "./dynamic-async-functions.js";
+import { asyncFunction, asyncFunctionRejected, asyncFunctionStart, asyncOutcome } from "./dynamic-async-functions.js";
 import { asyncGeneratorFunction, asyncGeneratorStart } from "./dynamic-async-generator-objects.js";
 import {
   IR_DYN_ASYNC_GENERATOR_FUNCTION,
   IR_DYN_ASYNC_GENERATOR_START,
+  IR_DYN_ASYNC_FUNCTION,
   IR_DYN_ASYNC_REJECTED,
   IR_DYN_ASYNC_OUTCOME,
   IR_DYN_ASYNC_START,
@@ -342,6 +343,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
+  [IR_DYN_ASYNC_FUNCTION, asyncFunction],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
   [IR_DYN_ARRAY_FROM_MAPS, arrayFromMaps],
   [IR_DYN_ARRAY_FROM_CREATE, arrayFromCreate],
