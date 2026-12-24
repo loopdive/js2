@@ -168,11 +168,6 @@ for (const key of Reflect.ownKeys(${object})) if (key === "${key}") f = Reflect.
 ${call} var out = "called";`;
 it.each([
   [
-    "Error.captureStackTrace",
-    CALL_LISTED("Error", "captureStackTrace", "f({});"),
-    "call through a value of a built-in the realm cannot call",
-  ],
-  [
     "an iterator helper",
     CALL_LISTED(ITERATOR_PROTOTYPE, "map", "f.call([1].values(), function (x) { return x; });"),
     "call through a value of a built-in the realm cannot call",

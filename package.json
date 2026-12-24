@@ -301,6 +301,7 @@
     "typecheck": "node node_modules/typescript7/lib/tsc.js --noEmit -p tsconfig.ts7.json",
     "typecheck:ts5": "node node_modules/typescript/lib/tsc.js --noEmit",
     "typecheck:ts7": "pnpm run typecheck",
+    "generate:intl-data": "node scripts/generate-intl-locale-data.mjs && node scripts/generate-intl-stdlib-data.mjs",
     "compare:ts7": "tsx scripts/compare-ts-frontends.mts",
     "generate:editions": "npx tsx scripts/generate-editions.ts",
     "generate:feature-badges": "node scripts/derive-feature-badges.mjs",
