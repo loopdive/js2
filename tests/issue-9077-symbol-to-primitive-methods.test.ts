@@ -4,7 +4,14 @@
 import { afterEach, it, vi } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
-afterEach(() => vi.restoreAllMocks());
+// The programs run in this process too, where one deletes the two methods.
+const HOST_METHODS = [Date.prototype, Symbol.prototype].map(
+  (owner) => [owner, Object.getOwnPropertyDescriptor(owner, Symbol.toPrimitive)!] as const,
+);
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const [owner, method] of HOST_METHODS) Object.defineProperty(owner, Symbol.toPrimitive, method);
+});
 
 const PROGRAM = `
 var out = [];
