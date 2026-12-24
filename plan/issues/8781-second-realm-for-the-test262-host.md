@@ -4,7 +4,7 @@ title: "A second realm on standalone: `$262.createRealm` starts a second copy of
 status: in-progress
 assignee: ttraenkler/claude-8781-second-realm
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 priority: medium
 horizon: l
 feasibility: hard
@@ -273,5 +273,42 @@ pass the 30 s compile limit; main fails them too (`new other.Function()`, slice 
 
 805 ordinary programs keep their bytes (`prepared-byte-identity.mts`), and 110 files that name another part of `$262`
 keep their verdict.
+
+
+## Merged with main 0adeb0f6b3 (2026-12-24)
+
+No conflicts. A second, independent merge of main ef4490b73e into the head before the names commit resolved the ten
+conflicts the same way (differences only in formatting).
+
+Measured on this box, 2026-12-24, base main 0adeb0f6b3 (the 188 files on ef4490b73e: 0 pass), `prepared-census.mts --harness
+real --jobs 1`, no compile time limit:
+
+| What | Main | Branch |
+|---|---|---|
+| 188 createRealm files | 0 pass | **46 pass**, 0 lost |
+| ES5 sample files naming `$262` or `global` (230 of `s5.txt`) | 184 | 184 (0 lost, 0 won) |
+| 10 proving programs (`prepared-byte-identity.mts --to 10`) | | same bytes |
+| 60 test262 assemblies without `createRealm` (each tree's prelude) | | 36 same (6 of them refused on both), 24 keep `$262` and shrink 3,442 B |
+
+Holding every built-in instead (the merge without the names commit) passes 54 of the 188 here: the same 46, the 8
+`TypedArrayConstructors/internals/{Get,Set,Delete,HasProperty}/**/detached-buffer-realm.js` (`other[TA.name]`), and none
+the names version passes alone. With a 1 GB heap one of those 8 takes 61 s to compile and is 2,431,063 bytes; the
+names version takes 26 s, 1,462,156 bytes, and stops by name. So under the CI runner's 30 s compile limit the 8 are not
+expected to pass either way.
+
+Size of a program that makes a realm (bytes, unoptimized; compile time in a fresh `tsx` process, start-up included):
+
+| File | Main | Branch |
+|---|---|---|
+| RegExp/prototype/global/cross-realm.js | 159,282 | 643,053 (11.2 s) |
+| Symbol/for/cross-realm.js | 164,403 | 501,157 (10.9 s) |
+| harness/assert-throws-same-realm.js | 146,327 | 435,454 (9.3 s) |
+| Array/prototype/map/create-proto-from-ctor-realm-non-array.js | 241,087 | 729,583 (11.1 s) |
+
+Branch verdicts of the other 142: 64 `new` with a function `prototype` (slice 2), 37 the unmodelled row
+`%GlobalObject%` (includes the 8 composed names), 25 `%Proxy%`, 9 JavaScript exceptions, 3 "call through a value of a
+built-in the realm cannot call", 4 other. Per-file verdicts: `plan/log/8781-second-realm-20261223/census-slice1.tsv`.
+
+Open: slice 2 (GetFunctionRealm, `new other.Function()`), slice 3 (`other.eval`), composed names off another realm.
 
 Tests: `tests/issue-8781-second-realm.test.ts`.
