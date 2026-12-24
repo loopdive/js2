@@ -658,11 +658,11 @@
     },
     {
       "id": "standalone-platform",
-      "status": "planned",
-      "roots": ["src/runtime/platform/standalone"],
+      "status": "active",
+      "roots": ["src/runtime/platform"],
       "required": true,
-      "entries": ["src/runtime/platform/standalone/index.ts"],
-      "minModules": 1
+      "entries": ["src/runtime/platform/wasi/command-module.ts"],
+      "minModules": 4
     },
     {
       "id": "compiler",
@@ -2155,6 +2155,11 @@
       "layer": "backend-linear",
       "entries": ["src/backend/linear/bump-allocator.ts", "src/backend/linear/module-lowering.ts"],
       "minModules": 5
+    },
+    {
+      "layer": "standalone-platform",
+      "entries": ["src/runtime/platform/wasi/command-module.ts"],
+      "minModules": 4
     }
   ],
   "nonModules": [
@@ -21902,6 +21907,31 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/host-time.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/runtime/platform/wasi/command-module.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/wasi/host-area.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/wasi/host-time.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/wasi/stdout-flush.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
       "path": "src/shared/contracts/date-now.ts",
       "state": "clean",
       "layer": "foundation"
@@ -23119,6 +23149,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-private-elements.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-time.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

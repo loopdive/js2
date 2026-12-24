@@ -487,13 +487,13 @@ export {
 } from "./backend/wasmgc/program/property-read-profile.js";
 
 /**
- * Options controlling a compile: target backend, string representation,
- * optimization, diagnostics, host/platform surface, and output artifacts.
- * Every field is optional; the defaults produce a browser-oriented WasmGC
- * module.
+ * Options controlling a compile: target backend, string representation, optimization, diagnostics, host/platform
+ * surface, and output artifacts. Every field is optional; the default is a standalone WasmGC module.
  */
 export interface CompileOptions {
-  /** Train or consume a profile of guarded own data reads of a Prepared program without WASI. */
+  /** (#8920) Makes a Prepared program a WASI command (`TargetProfileInput`); `target: "wasi"` implies it. */
+  environment?: "wasi";
+  /** Train or consume a profile of guarded own data reads of a Prepared program. */
   propertyReadProfiling?: import("./backend/wasmgc/program/property-read-profile.js").PropertyReadProfiling;
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;

@@ -19,7 +19,12 @@
 import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders } from "./native-descriptor-readers.js";
-import { fillMathRandom, reserveMathRandom, type MathRandomReservations } from "./native-math-random.js";
+import {
+  fillMathRandom,
+  MATH_RANDOM_ROWS,
+  reserveMathRandom,
+  type MathRandomReservations,
+} from "./native-math-random.js";
 import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
@@ -198,6 +203,7 @@ import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./nativ
 import { PROPERTY_OPERATION_ROWS } from "./native-property-operations.js";
 import { PRIVATE_ELEMENT_ROWS } from "./native-realm-private-elements.js";
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
+import { TIME_ROWS } from "./native-realm-time.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -678,6 +684,8 @@ const ROWS = {
       buildBigIntToStringDefinition(bigIntCarriers(bigints), { narrow: narrow!, wide: wide! }),
   },
   ...DATE_ROWS,
+  ...TIME_ROWS,
+  ...MATH_RANDOM_ROWS,
   ...COLLECTION_STORAGE_ROWS,
   ...GENERATOR_STORAGE_ROWS,
   ...ITERATOR_STORAGE_ROWS,
@@ -906,14 +914,6 @@ const ROWS = {
   "js.object.unescape": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: (dependencies, tx) => buildUnescapeDefinition(flatStringBindings(dependencies, tx)),
-  },
-  // (#8402) Math.random: its one helper is the generator's step (`reserveMathRandom`), bound at reservation.
-  "js.object.math-random": {
-    signature: { params: [], results: [F64] },
-    body: (_dependencies, _tx, _helpers, [next]): SourceObjectDefinition => ({
-      locals: [],
-      body: [{ op: "call", funcIdx: next! }],
-    }),
   },
   "js.object.encode-uri": uriRow(buildUriEncodeDefinition, false),
   "js.object.encode-uri-component": uriRow(buildUriEncodeDefinition, true),

@@ -156,6 +156,8 @@ function strictOptions(defaults?: Test262CompileOptions, options?: Test262Compil
   // These are explicit strict-wrapper defaults, never a waiver for true.
   if (copy.sourceMap === undefined) copy.sourceMap = false;
   if (copy.optimize === undefined) copy.optimize = false;
+  // (#8920) A WASI host starts the program through an export.
+  if (copy.target === "wasi" || copy.environment === "wasi") copy.deferTopLevelInit = true;
   return freezePreparedIrValue(copy) as Test262CompileOptions;
 }
 function sourceGraph(files: Record<string, string>, entryFile: string): Record<string, string> {

@@ -54,10 +54,10 @@ export function requestedCompileTarget(options: { readonly target?: CompileTarge
 
 /**
  * The Prepared IR backend target of an output target. It says who provides the runtime: `standalone` is the program's
- * own, which linear memory has too (#8427), and gc presents as `host`.
+ * own, which linear memory (#8427) and a WASI command (#8920) have too, and gc presents as `host`.
  */
-export function preparedBackendTarget(target: CompileTarget): "standalone" | "wasi" | "host" {
-  return target === "gc" ? "host" : target === "wasi" ? "wasi" : "standalone";
+export function preparedBackendTarget(target: CompileTarget): "standalone" | "host" {
+  return target === "gc" ? "host" : "standalone";
 }
 
 /**
@@ -80,6 +80,11 @@ export function ambientPlatformOf(input: {
 
 export interface TargetProfileInput {
   readonly target?: CompileTarget;
+  /**
+   * (#8920) `"wasi"` makes a Prepared program a WASI command, which runs from `_start`, prints through `fd_write` and
+   * waits by the host's clock. `target: "wasi"` implies it; with `target: "linear"` its objects are in linear memory.
+   */
+  readonly environment?: "wasi";
   readonly ambientPlatform?: AmbientPlatform;
   readonly platform?: "web" | "node" | "deno";
   readonly emulateNode?: boolean;
@@ -172,7 +177,8 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
   const target = input.target ?? projected ?? DEFAULT_COMPILE_TARGET;
   if (target === "gc") throw jsHostModeRemovedError("Codegen option standalone: false");
   const backend: CompileBackend = target === "linear" ? "linear" : "wasmgc";
-  const environment: CompileEnvironment = target === "wasi" ? "wasi" : target === "standalone" ? "none" : "unknown";
+  const environment: CompileEnvironment =
+    input.environment ?? (target === "wasi" ? "wasi" : target === "standalone" ? "none" : "unknown");
 
   // Preserve #1524's exact compatibility rule: WASI enables the env-import
   // gate unless explicitly disabled. Standalone owns a separate hard no-host

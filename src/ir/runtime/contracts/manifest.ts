@@ -688,6 +688,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.regexp-adopt-matcher",
   "js.object.bind-export",
   "js.object.math-random",
+  "js.object.clock-now",
+  "js.object.agent-wait",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -954,6 +956,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.regexp-adopt-matcher",
   "native.js.object.bind-export",
   "native.js.object.math-random",
+  "native.js.object.clock-now",
+  "native.js.object.agent-wait",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 
