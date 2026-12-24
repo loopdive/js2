@@ -133,7 +133,10 @@ export function libraryFacts(id: string, text: string, standIn = false): Library
 const STAND_INS = fileURLToPath(new URL("runtime/lib/", import.meta.url));
 
 /** By a stand-in: the public module whose program holds Node's own file instead, because there it is more than asked. */
-const NOT_BESIDE: ReadonlyMap<string, string> = new Map([["internal/url", "url"]]);
+const NOT_BESIDE: ReadonlyMap<string, string> = new Map([
+  ["internal/process/task_queues", "timers"],
+  ["internal/url", "url"],
+]);
 
 /** The files of a Node checkout's `lib/`, each read once. */
 export class NodeLibrary {

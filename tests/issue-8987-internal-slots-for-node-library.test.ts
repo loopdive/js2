@@ -90,3 +90,22 @@ it.each([
 
 it("leaves the names to a program that binds them", async () =>
   answers(`function __js2wasm_has_slot(v, s) { return s + v; } var out = __js2wasm_has_slot(1, "x");`, "x1"));
+
+it(
+  "runs the queued jobs at once, also those that they queue, and nothing in a program without promises (#9098)",
+  async () => {
+    await answers(
+      `var seen = [];
+Promise.resolve().then(function () {
+  seen.push("a");
+  Promise.resolve().then(function () { seen.push("c"); __js2wasm_run_jobs(); seen.push("d"); });
+});
+Promise.resolve().then(function () { seen.push("b"); });
+seen.push(typeof __js2wasm_run_jobs());
+var out = seen.join();`,
+      "a,b,c,d,undefined",
+    );
+    await answers("var out = String(__js2wasm_run_jobs());", "undefined");
+  },
+  SLOW,
+);

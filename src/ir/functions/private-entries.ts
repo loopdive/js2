@@ -10,6 +10,7 @@ import { irBool } from "../numeric/boolean-brand.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
 import { HAS_SLOT_ENTRY, SLOT_ENTRY, slotHelper } from "../program/dynamic-internal-slots.js";
+import { RUN_JOBS_ENTRY } from "../program/dynamic-promise-jobs.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { ts } from "../../ts-api.js";
 
@@ -21,6 +22,12 @@ type Entry = (expr: ts.CallExpression, builder: IrFunctionBuilder, operand: Oper
 const detachArrayBuffer: Entry = ({ arguments: args }, builder, operand) => {
   const [buffer = builder.emitDynUndefined()] = args.map(operand);
   builder.emitCall(irRuntimeFuncRef(DETACH_ARRAY_BUFFER_ENTRY), [buffer], null);
+  return builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+};
+
+/** (#9098) The queued jobs of promises, run at once; it answers `undefined`. */
+const runJobs: Entry = (_expr, builder) => {
+  builder.emitCall(irRuntimeFuncRef(RUN_JOBS_ENTRY), [], null);
   return builder.emitDynUndefined(JS_TAG_IDS.Undefined);
 };
 
@@ -38,6 +45,7 @@ const internalSlot =
 
 const ENTRIES: ReadonlyMap<string, Entry> = new Map([
   [DETACH_ARRAY_BUFFER_ENTRY, detachArrayBuffer],
+  [RUN_JOBS_ENTRY, runJobs],
   [HAS_SLOT_ENTRY, internalSlot(HAS_SLOT_ENTRY)],
   [SLOT_ENTRY, internalSlot(SLOT_ENTRY)],
 ]);

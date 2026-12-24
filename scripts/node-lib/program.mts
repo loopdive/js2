@@ -21,8 +21,18 @@ const LOADER_ID = "internal/bootstrap/realm";
 
 export const wrap = (parameters: string, body: string): string => `function (${parameters}) {\n${body}\n}`;
 
-/** A file of `lib/` as the function Node makes of it. */
-export const wrapLibraryFile = (text: string): string => wrap(LIBRARY_PARAMETERS, text);
+/** The files Node runs for each context, before its loader, and what they get. */
+const PER_CONTEXT = "internal/per_context/";
+const PER_CONTEXT_PARAMETERS = "exports, primordials, privateSymbols, perIsolateSymbols";
+
+/** The file `id` of `lib/` as the function Node makes of it, for each context called as every other. */
+export const wrapLibraryFile = (text: string, id = ""): string =>
+  id.startsWith(PER_CONTEXT)
+    ? wrap(
+        LIBRARY_PARAMETERS,
+        `(${wrap(PER_CONTEXT_PARAMETERS, text)})(exports, primordials, internalBinding("util").privateSymbols, internalBinding("symbols"));`,
+      )
+    : wrap(LIBRARY_PARAMETERS, text);
 
 const runtimeSource = (name: string): string => readFileSync(join(RUNTIME, `${name}.js`), "utf8");
 
@@ -40,10 +50,14 @@ function bindingSource(name: string): string | undefined {
 }
 
 /**
- * js2's own functions that the bindings ask for the internal slots of a value (`dynamic-internal-slots.ts`), for a run
- * of the program in Node: no value has one.
+ * js2's own functions that its part of Node calls (`private-entries.ts`), for a run of the program in Node, which only
+ * loads it: no value has an internal slot, and no job waits.
  */
-const NO_SLOTS = { __js2wasm_has_slot: (): boolean => false, __js2wasm_slot: (): undefined => undefined };
+const OWN_FUNCTIONS = {
+  __js2wasm_has_slot: (): boolean => false,
+  __js2wasm_run_jobs: (): void => {},
+  __js2wasm_slot: (): undefined => undefined,
+};
 
 const PART_PARAMETERS = "module, absent, absentValues";
 const BINDING_PARAMETERS = `${PART_PARAMETERS}, requireBuiltin`;
@@ -62,8 +76,10 @@ function membersOf(source: string): Record<string, unknown> {
 /** Whether `object` has the member at `path`, or declares one on the way absent. */
 function answers(object: object, [name, ...rest]: readonly string[]): boolean {
   if (!(name! in object)) return false;
+  // A getter may ask for a module, which is not there yet.
+  if (rest.length === 0) return true;
   const value = Reflect.get(object, name!) as unknown;
-  return rest.length === 0 || value === undefined || answers(Object(value) as object, rest);
+  return value === undefined || answers(Object(value) as object, rest);
 }
 
 /**
@@ -109,6 +125,11 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["assert", ["internal/util/comparisons"]],
   // UTF-16, in a Node without ICU.
   ["internal/encoding", ["string_decoder"]],
+  ["internal/abort_controller", ["internal/per_context/domexception"]],
+  // `process` becomes an emitter when it loads.
+  ["internal/process/promises", WARNINGS],
+  ["internal/streams/end-of-stream", ["async_hooks"]],
+  ["internal/timers", ["internal/perf/utils", "internal/process/task_queues"]],
   // Every error with a code: `path.join(1)`.
   ["internal/errors", ["internal/v8/startup_snapshot"]],
 ]);
@@ -185,7 +206,7 @@ cwd,
 process: ${wrap(PROCESS_PARAMETERS, runtimeSource("process"))},
 bindings: ${table(bindings)},
 standIns: ${table(standIns!.map(({ id, text }) => [id, wrap(PART_PARAMETERS, text)]))},
-builtins: ${table(modules!.map(({ id, text }) => [id, wrapLibraryFile(text)]))},
+builtins: ${table(modules!.map(({ id, text }) => [id, wrapLibraryFile(text, id)]))},
 }, ${JSON.stringify(library.ids())});
 }`;
 }
@@ -198,7 +219,7 @@ export function provides(library: NodeLibrary, id: string): boolean {
   if (id === "process" || missingParts(library, id).length > 0) return false;
   const text = libraryText(library, [id]);
   try {
-    const program = runInNewContext(`(${text})`, { ...NO_SLOTS });
+    const program = runInNewContext(`(${text})`, { ...OWN_FUNCTIONS });
     (program as (gaps: string[], cwd: string) => (id: string) => unknown)([], "/")(id);
     return true;
   } catch {

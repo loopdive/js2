@@ -256,6 +256,13 @@ function runJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId): IrInst
   ];
 }
 
+/** (#9098) js2's own function that runs the queued jobs at once, for the callbacks of Node's timers and `nextTick`. */
+export const RUN_JOBS_ENTRY = "__js2wasm_run_jobs";
+
+/** Its legalized call: a program without promises queues none. */
+export const runJobs = (b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] =>
+  holdsFamily(b.program, "promise") ? drainJobs(b, instr) : [];
+
 /**
  * The legalized helper call `__ir_realm_drain_jobs()` that ends the initializer: the queued jobs run in order, those
  * they enqueue after them, until the queue stays empty (the script is done, §9.5: no execution context is running).

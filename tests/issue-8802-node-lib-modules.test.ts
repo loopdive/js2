@@ -367,6 +367,87 @@ describe("#8802 js2's bindings", () => {
     expect(gaps).toHaveLength(1);
   });
 
+  it("runs the callbacks of `nextTick` and the timers when Node's C++ does", async () => {
+    const log: string[] = [];
+    vi.stubGlobal("log", log);
+    const later: (() => void)[] = [];
+    vi.stubGlobal("later", later);
+    // As js2 without a host that tells the time.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+    vi.stubGlobal("__js2wasm_run_jobs", () => {});
+    const files = {
+      a: `const { tickInfo, setTickCallback } = internalBinding("task_queue");
+exports.timers = internalBinding("timers");
+exports.nextTick = (text) => { ticks.push(text); tickInfo[0] = 1; };
+const ticks = [];
+setTickCallback(() => { tickInfo[0] = 0; log.push(...ticks.splice(0)); });
+exports.end = require.endScript;
+require("internal/process/task_queues"); require("timers");`,
+      // Node's file answers when the next list is due: negative where nothing waits for it, 0 for none.
+      "internal/timers": `const due = [-20, 20, 0, 0];
+exports.immediateInfoFields = { kCount: 0, kRefCount: 1, kHasOutstanding: 2 };
+exports.getTimerCallbacks = () => ({
+  processTimers: () => (log.push("timers"), due.shift()),
+  processImmediate() {
+    log.push("immediates");
+    internalBinding("timers").immediateInfo[1] = 0;
+  },
+});`,
+      "internal/perf/utils": `exports.now = internalBinding("performance").now;`,
+      "internal/process/task_queues": `exports.setupTaskQueue = () => ({ runNextTicks: () => (log.push("queues"), later.pop()?.()) });`,
+      timers: "",
+    };
+    const { gaps, require } = load({ ...files, a: `require("internal/timers"); ${files.a}` }, "a");
+    const { timers, nextTick, end } = require("a");
+    const quiet = () => new Promise((done) => setTimeout(done, 60));
+    nextTick("script");
+    void Promise.resolve().then(() => log.push("job"));
+    end();
+    expect(log.splice(0)).toEqual(["script"]);
+    await quiet();
+    expect(log.splice(0)).toEqual(["job"]);
+    // Scheduled by a reaction: after those that are due.
+    void Promise.resolve()
+      .then(() => nextTick("late"))
+      .then(() => log.push("job"));
+    await quiet();
+    expect(log.splice(0)).toEqual(["job", "late"]);
+
+    timers.toggleTimerRef(true);
+    timers.scheduleTimer(1);
+    timers.immediateInfo[1] = 1;
+    timers.toggleImmediateRef(true);
+    await quiet();
+    expect(log.splice(0).sort()).toEqual(["immediates", "queues", "queues", "timers"]);
+    // The one that is due is not waited for until the program asks for it again, and no immediate runs meanwhile.
+    timers.toggleImmediateRef(true);
+    await quiet();
+    expect(log.splice(0)).toEqual([]);
+    // What a callback of the queues starts, after the last list was done.
+    const start = () => {
+      timers.scheduleTimer(1);
+      timers.toggleTimerRef(true);
+    };
+    later.push(start, () => {});
+    timers.toggleTimerRef(true);
+    await quiet();
+    expect(log.splice(0)).toEqual(["timers", "queues", "timers", "queues", "timers", "queues"]);
+    expect(timers.getLibuvNow()).toBe(21);
+    clock.mockRestore();
+    expect(gaps).toEqual([]);
+  });
+
+  it("keeps the ids of nested resources when Node's own stack of them is full", () => {
+    const { async_hook_fields, async_id_fields, constants, ...binding_ } = binding("async_wrap");
+    const { kExecutionAsyncId, kStackLength, kTriggerAsyncId } = constants;
+    async_hook_fields[kStackLength] = 16;
+    async_id_fields.set([7, 6], kExecutionAsyncId);
+    binding_.pushAsyncContext(9, 8);
+    expect([async_id_fields[kExecutionAsyncId], async_id_fields[kTriggerAsyncId]]).toEqual([9, 8]);
+    expect(async_hook_fields[kStackLength]).toBe(17);
+    expect([...binding("async_wrap").async_ids_stack]).toHaveLength(32);
+  });
+
   it("names what made an object whose prototypes do not tell", () => {
     vi.stubGlobal("nodeTypes", { isFloat16Array: () => false, ...nodeTypes });
     const files = {
