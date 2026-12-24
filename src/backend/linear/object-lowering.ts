@@ -8,9 +8,9 @@ import {
   ANY_OBJECT,
   COMPARABLE_OBJECT,
   type ObjectOperation,
+  NO_OBJECT,
   SMALL_INTEGER,
 } from "../../wasm/model/neutral-instructions.js";
-import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
 import { type DeclaredTypes, isNeverNull, withoutNull } from "./declared-types.js";
 import { call, get, I32, i32, i64, op, set, tee, trapIf } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
@@ -80,11 +80,11 @@ export class ObjectLowering {
   /** `[address] -> [jsvalue]`. */
   #box(type: number, nullable: boolean): Instr[] {
     const { nil } = this.#types.encoding;
-    const tag = this.#types.tag(type);
-    const { first, last } = this.#types.range(type);
-    if (tag >= JS_TAG.FLOAT64 && first !== last)
-      return boxSubtype(this.#locals.scratch("i32"), nullable ? nil : undefined);
-    return boxAddress(tag, nullable ? { scratch: this.#locals.scratch("i32"), nil } : undefined);
+    // The type's one value is null.
+    if (type === NO_OBJECT) return [op("drop"), i64(nil)];
+    const { first, last } = this.#types.tags(type);
+    if (first !== last) return boxSubtype(this.#locals.scratch("i32"), nullable ? nil : undefined);
+    return boxAddress(first, nullable ? { scratch: this.#locals.scratch("i32"), nil } : undefined);
   }
   popAs(stack: OperandStack, type: ValType): Operand {
     const operand = stack.pop();

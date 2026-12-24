@@ -5,20 +5,22 @@ import type { PhysicalModuleReservations } from "../src/wasm/physical/module-res
 import type { NeutralInstr as Op } from "../src/wasm/model/neutral-instructions.js";
 import type { ValType } from "../src/wasm/model/instructions.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
-import { BACKENDS, run, lower, I32, INPUT, constant, nullable } from "./helpers/neutral-programs.js";
+import {
+  BACKENDS,
+  run,
+  lower,
+  I32,
+  INPUT,
+  constant,
+  nullable,
+  reserveBodies,
+  reserveRecord,
+} from "./helpers/neutral-programs.js";
 
 function globals(tx: PhysicalModuleReservations) {
-  function record(name: string, types: ValType[], superTypeIdx = -1) {
-    return tx.reserveType(name, {
-      kind: "struct",
-      name,
-      superTypeIdx,
-      fields: types.map((type, i) => ({ name: "f" + i, type, mutable: true })),
-    }).typeIndex;
-  }
-  const base = record("base", [I32]);
-  const child = record("child", [I32, I32], base);
-  const sibling = record("sibling", [I32, { kind: "i64" }], base);
+  const base = reserveRecord(tx, "base", [I32]);
+  const child = reserveRecord(tx, "child", [I32, I32], base);
+  const sibling = reserveRecord(tx, "sibling", [I32, { kind: "i64" }], base);
   const array = tx.reserveType("array", { kind: "array", name: "array", element: I32, mutable: true }).typeIndex;
   const fixed = tx.reserveGlobal("fixed", "fixed", nullable(base), false);
   const changing = tx.reserveGlobal("changing", "changing", nullable(base), true);
@@ -45,20 +47,13 @@ function globals(tx: PhysicalModuleReservations) {
     length: [from(3), { op: "object.as", type: array }, { op: "sequence.length" }],
     nullRead: [from(2), cast, read],
   };
-  const functions = Object.entries(bodies).map(([name, body]) => ({
-    name,
-    body,
-    f: tx.reserveFunction("fn:" + name, name, { params: [I32], results: [I32] }),
-  }));
+  const fill = reserveBodies(tx, bodies);
   tx.freezeReservations();
   tx.fillGlobal(fixed, [constant(9), constant(11), { op: "record.new", type: child }]);
   tx.fillGlobal(changing, [constant(3), constant(7), { op: "record.new", type: child }]);
   tx.fillGlobal(empty, [{ op: "object.null", type: base }]);
   tx.fillGlobal(items, [constant(3), { op: "sequence.new_default", type: array }]);
-  for (const { f, name, body } of functions) {
-    tx.defineExport("export:" + name, name, f);
-    tx.fillFunction(f, { locals: [], body });
-  }
+  fill();
 }
 it.each(BACKENDS)("keeps mutable fields, nulls and replaced globals observable on %s", (backend) => {
   const e = run(backend, globals);

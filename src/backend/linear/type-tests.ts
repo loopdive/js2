@@ -5,7 +5,6 @@
 
 import type { Instr } from "../../wasm/model/instructions.js";
 import { SMALL_INTEGER } from "../../wasm/model/neutral-instructions.js";
-import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { get, I32, i32, op, tee, when } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
@@ -22,14 +21,15 @@ export class TypeTests {
     this.#functions = functions;
   }
 
-  /** Whether every object with `type`'s tag is a `type`. */
+  /** Whether every object with one of `type`'s tags is a `type`. */
   #decidedByTag(type: number): boolean {
     let decided = this.#tagDecides.get(type);
     if (decided === undefined) {
-      const tag = this.#types.tag(type);
-      decided = this.#types
-        .objects()
-        .every((other) => this.#types.tag(other) !== tag || this.#types.isSubtype(other, type));
+      const { first, last } = this.#types.tags(type);
+      decided = this.#types.objects().every((other) => {
+        const tag = this.#types.tags(other).first;
+        return tag < first || tag > last || this.#types.isSubtype(other, type);
+      });
       this.#tagDecides.set(type, decided);
     }
     return decided;
@@ -47,17 +47,13 @@ export class TypeTests {
     const { encoding } = this.#types;
     if (type === SMALL_INTEGER) return encoding.integer.test();
     if (type < 0) return [...isNull(encoding), op("i32.eqz")];
-    if (this.#types.role(type) === "string") return hasTag(JS_TAG.STRING, JS_TAG.STRING_ROPE);
     const primitive = this.#types.primitive(type);
     if (primitive) return PRIMITIVES[primitive].test(encoding);
-    const tag = this.#types.tag(type);
-    if (tag >= JS_TAG.FLOAT64) {
-      return hasTag(tag, JS_TAG.FLOAT64 + this.#types.range(type).last);
-    }
-    if (this.#decidedByTag(type)) return hasTag(tag);
+    const { first, last } = this.#types.tags(type);
+    if (this.#decidedByTag(type)) return hasTag(first, last);
     return [
       tee(scratch),
-      ...hasTag(tag),
+      ...hasTag(first, last),
       when([get(scratch), ...unboxAddress(), ...this.#hasNumber(type)], [i32(0)], I32),
     ];
   }

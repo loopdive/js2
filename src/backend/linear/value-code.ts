@@ -75,8 +75,6 @@ export function boxSubtype(scratch: number, nil?: bigint): Instr[] {
   const box = [
     get(scratch),
     ...load(HEADER_TYPE),
-    i32(JS_TAG.FLOAT64),
-    op("i32.add"),
     op("i64.extend_i32_u"),
     i64(32n),
     op("i64.shl"),

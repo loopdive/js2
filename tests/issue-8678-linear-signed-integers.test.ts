@@ -1,7 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it, expect } from "vitest";
-import { run, BACKENDS, constant, I32, INPUT, nullable } from "./helpers/neutral-programs.js";
-import { SMALL_INTEGER, type NeutralInstr as Op } from "../src/wasm/model/neutral-instructions.js";
+import {
+  run,
+  BACKENDS,
+  constant,
+  I32,
+  INPUT,
+  nullable,
+  reserveBodies,
+  reserveRecord,
+} from "./helpers/neutral-programs.js";
+import { NO_OBJECT, SMALL_INTEGER, type NeutralInstr as Op } from "../src/wasm/model/neutral-instructions.js";
 import { buildBoxNumberType, buildBoxBooleanType } from "../src/runtime/wasmgc/values/primitive-layouts.js";
 
 it.each(BACKENDS)("distinguishes integer zero, numbers, nulls and default storage on %s", (backend) => {
@@ -39,22 +48,9 @@ it.each(BACKENDS)("distinguishes integer zero, numbers, nulls and default storag
       defaultArray: [...array, INPUT, { op: "sequence.get", type }, nil],
       viaRef: [...integer, { op: "object.as", type: SMALL_INTEGER }, { op: "integer.unbox" }],
     };
-    const entries = Object.entries(bodies).map(([name, body]) => ({
-      name,
-      body,
-      fn: tx.reserveFunction(name, name, { params: [I32], results: [I32] }),
-    }));
+    const fill = reserveBodies(tx, bodies, [value, nullable(type)]);
     tx.freezeReservations();
-    for (const { name, body, fn } of entries) {
-      tx.defineExport("export:" + name, name, fn);
-      tx.fillFunction(fn, {
-        locals: [
-          { type: value, name: "v" },
-          { type: nullable(type), name: "array" },
-        ],
-        body,
-      });
-    }
+    fill();
   });
   for (const i of [0, 1, -1, 42, -42, 0x3fffffff, 0x40000000, 0x7fffffff, -0x40000000, -0x80000000]) {
     const signed = (i << 1) >> 1;
@@ -100,23 +96,39 @@ it.each([0, 5, -1, 0x40000000, -0x80000000])(
       const e = run("linear", (tx) => {
         const type = { kind: "anyref" } as const;
         const held = tx.reserveGlobal("held", "held", type, true);
-        const numeric = { params: [I32], results: [I32] };
-        const same = tx.reserveFunction("same", "same", numeric);
-        const read = tx.reserveFunction("read", "read", numeric);
-        const isNull = tx.reserveFunction("isNull", "isNull", numeric);
+        const global: Op = { op: "global.get", index: 0 };
+        const integer: Op = { op: "object.as", type: SMALL_INTEGER };
+        const fill = reserveBodies(tx, {
+          same: [global, INPUT, { op: "integer.box" }, { op: "object.same" }],
+          read: [global, integer, { op: "integer.unbox" }],
+          isNull: [global, { op: "object.is_null" }],
+        });
         const value = open && tx.reserveFunction("value", "value", { params: [], results: [type] });
         tx.freezeReservations();
         tx.fillGlobal(held, [constant(i), { op: "integer.box" }]);
-        const global: Op = { op: "global.get", index: 0 };
-        tx.fillFunction(same, { locals: [], body: [global, INPUT, { op: "integer.box" }, { op: "object.same" }] });
-        const integer: Op = { op: "object.as", type: SMALL_INTEGER };
-        tx.fillFunction(read, { locals: [], body: [global, integer, { op: "integer.unbox" }] });
-        tx.fillFunction(isNull, { locals: [], body: [global, { op: "object.is_null" }] });
-        if (value) tx.fillFunction(value, { locals: [], body: [global] });
-        for (const [name, fn] of Object.entries({ same, read, isNull, ...(value && { value }) }))
-          tx.defineExport(`export:${name}`, name, fn);
+        fill();
+        if (!value) return;
+        tx.fillFunction(value, { locals: [], body: [global] });
+        tx.defineExport("export:value", "value", value);
       });
       expect([e.same!(i), e.read!(0), e.isNull!(0)]).toEqual([1, (i << 1) >> 1, 0]);
     }
   },
 );
+
+it.each(BACKENDS)("stores the null of the type without objects in a field that takes any object on %s", (backend) => {
+  const e = run(backend, (tx) => {
+    const holder = reserveRecord(tx, "holder", [{ kind: "eqref" }]);
+    const fill = reserveBodies(tx, {
+      isNull: [
+        { op: "object.null", type: NO_OBJECT },
+        { op: "record.new", type: holder },
+        { op: "record.get", type: holder, field: 0 },
+        { op: "object.is_null" },
+      ],
+    });
+    tx.freezeReservations();
+    fill();
+  });
+  expect(e.isNull!(0)).toBe(1);
+});

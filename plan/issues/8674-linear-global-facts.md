@@ -48,6 +48,9 @@ still compares a word at a fixed address with the string type number
   compiler and V8. Check exact ASTs, tokens, API calls and mutations. Keep
   compiler time and binary size separate from parse time.
 
+The target structure and its acceptance criterion stand in [8647](8647-linear-private-type-tags.md),
+which lands together with this issue.
+
 ## Verification
 
 A non-null reference produced by the static image now supplies the existing

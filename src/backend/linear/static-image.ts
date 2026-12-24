@@ -135,7 +135,7 @@ export class StaticImage {
     if (!this.#types.isValue(type) || this.#types.isValue(from)) return value;
     if (value === 0) return this.#types.encoding.nil;
     // A constant has the type of the instruction that made it, never a supertype.
-    return jsValue(this.#types.tag((from as { typeIdx: number }).typeIdx), value as number);
+    return jsValue(this.#types.tags((from as { typeIdx: number }).typeIdx).first, value as number);
   }
 
   #record(typeIdx: number, values: readonly Constant[]): Constant {

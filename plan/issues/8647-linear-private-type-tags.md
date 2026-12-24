@@ -46,7 +46,22 @@ a known concrete type when first boxed.
 - Keep one type numbering and one interval check. No profile, function name or object
   shape in the compiler may identify the benchmark.
 
+### Target structure (this issue, 8674 and 8678)
+
+- `src/backend/linear/value-code.ts` owns the encoding: `PUBLIC_ENCODING` and `PRIVATE_ENCODING`
+  are two values of one `ValueEncoding` (null, record tags, small integers). A helper that depends
+  on the encoding takes it as an argument. None takes a flag, and no call site chooses.
+- `src/backend/linear/declared-types.ts` picks the encoding once and answers `tags(type)`. The type
+  number in a block header is the tag, so boxing a widened reference copies it.
+- Whether a type is a plain number is asked in one place, `isScalar` in
+  `src/wasm/physical/numeric-signatures.ts`, by both backends.
+- A constant keeps the type of the instruction that made it (`src/backend/linear/static-image.ts`),
+  so nothing reads a type back from the memory image.
+
 ## Acceptance Criteria
+
+- No branch on the encoding outside `value-code.ts` and the choice in `declared-types.ts`. The two
+  shortcuts for a zero null in `heap.ts` and `function-lowering.ts` ask `encoding.nil`.
 
 - A widened reference preserves identity, its concrete subtype and its null behavior.
   Writes into older objects keep the target alive across exported calls.

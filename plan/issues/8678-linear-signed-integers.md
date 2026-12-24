@@ -51,6 +51,9 @@ zero unless both representations change together.
   control. Measure module size and warm time separately, including V8
   and direct Wasm. Require exact ASTs, tokens, API and mutation outcomes.
 
+The target structure and its acceptance criterion stand in [8647](8647-linear-private-type-tags.md),
+which lands together with this issue.
+
 ## Result
 
 The linear backend now discards the top bit while boxing. The neutral

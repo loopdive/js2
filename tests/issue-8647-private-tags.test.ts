@@ -1,7 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // (#8647) Subtypes must keep their identity when they move between addresses and tagged values.
 import { it, expect } from "vitest";
-import { BACKENDS, run, I32, INPUT, constant, nullable } from "./helpers/neutral-programs.js";
+import {
+  BACKENDS,
+  run,
+  I32,
+  INPUT,
+  constant,
+  nullable,
+  reserveBodies,
+  reserveRecord,
+} from "./helpers/neutral-programs.js";
 import type { NeutralInstr as Op } from "../src/wasm/model/neutral-instructions.js";
 import type { ValType } from "../src/wasm/model/instructions.js";
 import { JS_TAG, JS_FLOAT64_ADDEND, BLOCK_HEADER } from "../src/shared/contracts/quickjs-layout.js";
@@ -12,18 +21,10 @@ const local = (index: number): Op => ({ op: "local.get", index });
 const set = (index: number): Op => ({ op: "local.set", index });
 it.each(BACKENDS)("keeps subtype, identity, null and old-to-new edges through a widened reference in %s", (backend) => {
   const e = run(backend, (tx) => {
-    function record(name: string, types: ValType[], superTypeIdx = -1) {
-      return tx.reserveType(name, {
-        kind: "struct",
-        name,
-        superTypeIdx,
-        fields: types.map((type, i) => ({ name: "f" + i, type, mutable: true })),
-      }).typeIndex;
-    }
-    const base = record("base", [I32]),
-      left = record("left", [I32, I32], base),
-      right = record("right", [I32, { kind: "i64" }], base);
-    const holder = record("holder", [dynamic]);
+    const base = reserveRecord(tx, "base", [I32]);
+    const left = reserveRecord(tx, "left", [I32, I32], base);
+    const right = reserveRecord(tx, "right", [I32, { kind: "i64" }], base);
+    const holder = reserveRecord(tx, "holder", [dynamic]);
     const number = tx.reserveType("number", buildBoxNumberType()).typeIndex;
     const global = tx.reserveGlobal("old", "old", nullable(holder), false);
     const initial = tx.reserveGlobal("initial", "initial", nullable(base), false);
@@ -59,11 +60,7 @@ it.each(BACKENDS)("keeps subtype, identity, null and old-to-new edges through a 
       initial: [{ op: "global.get", index: 2 }, asLeft, read],
       same: [{ op: "global.get", index: 1 }, { op: "global.get", index: 2 }, { op: "object.same" }],
     };
-    const fs = Object.entries(bodies).map(([name, body]) => ({
-      name,
-      body,
-      r: tx.reserveFunction("fn:" + name, name, { params: [I32], results: [I32] }),
-    }));
+    const fill = reserveBodies(tx, bodies, [nullable(base), dynamic]);
     tx.freezeReservations();
     tx.fillGlobal(global, [
       { op: "object.null", type: base },
@@ -71,16 +68,7 @@ it.each(BACKENDS)("keeps subtype, identity, null and old-to-new edges through a 
     ]);
     tx.fillGlobal(initial, [constant(417), constant(1), { op: "record.new", type: left }]);
     tx.fillGlobal(boxed, [{ op: "global.get", index: 1 }]);
-    for (const { name, r, body } of fs) {
-      tx.defineExport("export:" + name, name, r);
-      tx.fillFunction(r, {
-        locals: [
-          { name: "wide", type: nullable(base) },
-          { name: "tagged", type: dynamic },
-        ],
-        body,
-      });
-    }
+    fill();
   });
   expect(e.initial!(1)).toBe(417);
   expect(e.same!(1)).toBe(1);
@@ -96,7 +84,7 @@ it.each(BACKENDS)("keeps subtype, identity, null and old-to-new edges through a 
     const view = new DataView((e.memory as unknown as WebAssembly.Memory).buffer);
     const field = 16 + BLOCK_HEADER.size;
     const payload = view.getUint32(field, true);
-    privateTag = JS_TAG.FLOAT64 + view.getUint32(payload - BLOCK_HEADER.size + BLOCK_HEADER.blockIndex, true);
+    privateTag = view.getUint32(payload - BLOCK_HEADER.size + BLOCK_HEADER.blockIndex, true);
     expect(view.getUint32(field + 4, true)).toBe(privateTag);
   }
   for (let i = 0; i < 20; i++) expect(e.touch!(i)).toBe(i);
@@ -109,12 +97,7 @@ it.each(BACKENDS)("keeps subtype, identity, null and old-to-new edges through a 
 
 it("uses the external value encoding if a reference can cross the interface", () => {
   const e = run("linear", (tx) => {
-    const rec = tx.reserveType("t", {
-      kind: "struct",
-      name: "t",
-      superTypeIdx: -1,
-      fields: [{ name: "x", type: I32, mutable: true }],
-    }).typeIndex;
+    const rec = reserveRecord(tx, "t", [I32]);
     const fn = tx.reserveFunction("read", "read", { params: [I32], results: [dynamic] });
     tx.freezeReservations();
     tx.defineExport("export", "read", fn);
