@@ -30,20 +30,25 @@ const get = (index: number): PlainInstr => ({ op: "local.get", index });
 const set = (index: number): PlainInstr => ({ op: "local.set", index });
 const num = (value: number): PlainInstr => ({ op: "i32.const", value });
 const failIf: NeutralInstr = { op: "if", blockType: empty, then: [num(0), { op: "return" }] };
-const field = (d: Lookup, receiver: number, fieldIdx: number): NeutralInstr[] => [
+const field = (d: Pick<Lookup, "objectType">, receiver: number, fieldIdx: number): NeutralInstr[] => [
   get(receiver),
   { op: "record.get", type: d.objectType, field: fieldIdx },
 ];
 
-function guardOrdinaryObject(d: Lookup, receiver: number): NeutralInstr[] {
+/** Run `fail` unless the object in the local `receiver` is a plain one: the realm fills its own objects on demand. */
+export function guardOrdinaryObject(
+  d: Pick<Lookup, "objectType" | "stringWrapperType">,
+  receiver: number,
+  fail: NeutralInstr = failIf,
+): NeutralInstr[] {
   return [
     ...(d.stringWrapperType === undefined
       ? []
-      : [get(receiver), { op: "object.is", type: d.stringWrapperType } as const, failIf]),
+      : [get(receiver), { op: "object.is", type: d.stringWrapperType } as const, fail]),
     ...field(d, receiver, OBJECT_FIELD.flags),
     num(~flags.nullPrototype),
     { op: "i32.and" },
-    failIf,
+    fail,
   ];
 }
 
