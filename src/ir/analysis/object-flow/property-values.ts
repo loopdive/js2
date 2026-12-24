@@ -76,7 +76,8 @@ export class PropertyValues {
   }
 
   #certainBefore(name: string): [moment: number, Certainty][] {
-    const certain = [...(this.#properties.get(name)?.certain ?? [])];
-    return certain.filter((each): each is [number, Certainty] => each[1] !== false && each[0] < this.clock.now);
+    const certain = this.#properties.get(name)?.certain;
+    if (!certain?.size) return [];
+    return [...certain].filter((each): each is [number, Certainty] => each[1] !== false && each[0] < this.clock.now);
   }
 }

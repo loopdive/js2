@@ -6,11 +6,15 @@
  */
 import type { IrBindingId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
-import { knownTypes } from "../analysis/object-flow/known-types.js";
+import { ts as api } from "../../ts-api.js";
+import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
+import { whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
+import { importsFiles } from "../analysis/object-flow/source-index.js";
 import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
 import { createIrBindingId } from "../identity-values.js";
+import { isImportCall } from "../modules/dynamic-imports.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { type SealedConstructor, sealedFacts } from "./sealed-facts.js";
@@ -32,6 +36,23 @@ export interface SealedProgramStorage {
 }
 
 /**
+ * Whether the analysis of `source`, which costs about as much as checking its types, can find something: the source makes
+ * objects with a constructor of its own, and no other module can get them.
+ */
+const mayHaveSealed = (source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
+  !importsFiles(source) &&
+  contains(source, (node) => api.isNewExpression(node) && !isGlobalName(node.expression, source, checker)) &&
+  !contains(source, isImportCall);
+
+const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
+  isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;
+
+/** Whether `node` is a name that `source` does not declare, as in `new Map()`. */
+const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
+  api.isIdentifier(node) &&
+  !checker.getSymbolAtLocation(node)?.declarations?.some((declaration) => declaration.getSourceFile() === source);
+
+/**
  * Undefined where no constructor is sealed; the storage is then as it was. The analysis reads one file and takes it for
  * the whole program, so a program of several, or one that imports, has none.
  */
@@ -41,11 +62,11 @@ export function prepareSealedProgram(
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
 ): SealedProgram | undefined {
-  const [source] = sources;
-  // The analysis takes about as long as checking the types, so a program without a `new` does without it.
-  if (!source || sources.length > 1 || !/\bnew\b/.test(source.text) || /\bimport\b/.test(source.text)) return undefined;
-  const facts = sealedFacts(source, knownTypes(source, checker, { isCompiled: true }));
-  if (facts.constructors.length === 0) return undefined;
+  const [source, ...others] = sources;
+  if (!source || others.length > 0 || !mayHaveSealed(source, checker)) return undefined;
+  const known = knownTypesWhile(whileLayoutsArePossible(), source, checker, { isCompiled: true });
+  const facts = known && sealedFacts(source, known);
+  if (!facts?.constructors.length) return undefined;
   const unitOf = ({ layout }: SealedConstructor): IrUnitId => identity.unitIdByDeclaration.get(layout.declaration)!;
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.onlySpelledGlobals)

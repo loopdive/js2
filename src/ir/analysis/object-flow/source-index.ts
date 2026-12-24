@@ -134,6 +134,12 @@ export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolea
   );
 }
 
+/** Whether statements of the file import others. */
+export const importsFiles = ({ statements }: ts.SourceFile): boolean =>
+  statements.some(
+    (each) => api.isImportDeclaration(each) || (api.isExportDeclaration(each) && each.moduleSpecifier !== undefined),
+  );
+
 export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
   const { ambiguous, ...index } = collect(source, checker);
   const isScript = !api.isExternalModule(source);
@@ -168,11 +174,8 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
       : !isStoredByTopStatement(declaration);
   };
 
-  const importsFiles = source.statements.some(
-    (each) => api.isImportDeclaration(each) || (api.isExportDeclaration(each) && each.moduleSpecifier !== undefined),
-  );
   /** Other code gets it once the file has run; a file that imports others may be in a cycle with them. */
-  const isOnlyExported = (declaration: ts.Declaration): boolean => isExported(declaration) && !importsFiles;
+  const isOnlyExported = (declaration: ts.Declaration): boolean => isExported(declaration) && !importsFiles(source);
 
   /** Whether code outside the file, or code that does not spell the name, may take its value. */
   const isReachedOutside = (declaration: ts.Declaration): boolean =>

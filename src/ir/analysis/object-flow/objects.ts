@@ -3,7 +3,7 @@
 // (#8869) The objects a file creates, one for each place that creates them, and what is stored in their properties.
 import type ts from "typescript";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
-import type { Fields, Start } from "./constructor-fields.js";
+import { bothFields, type Fields, type Start } from "./constructor-fields.js";
 import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED } from "./known.js";
 
 import { type Certainty, PropertyValues } from "./property-values.js";
@@ -216,12 +216,14 @@ export class AbstractObject {
     this.always(name);
   }
 
-  /** The same for all that a constructor stores first, which can turn out to be less than it looked like. */
+  /**
+   * The same for all that a constructor stores first, which can turn out to be less than it looked like. Two calls in one
+   * round can give different fields; only those of both stay, or the rounds would go on for ever.
+   */
   startWith(names: Fields): void {
     const before = this.#start ?? "all";
-    const isLess = names !== "all" && (before === "all" || [...before].some((name) => !names.has(name)));
-    if (isLess) this.progress.growth.count++;
-    this.#start = names;
+    this.#start = bothFields(before, names);
+    if (this.#start !== before && (before === "all" || this.#start.size < before.size)) this.progress.growth.count++;
   }
 
   /** What the statement that runs now makes certain of the property: nothing where it may store in another object. */

@@ -34,11 +34,20 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
  * (#8948) `isCompiled`: the file is compiled as a program of its own, so nobody calls a function that it neither calls
  * nor exports, as others may in a library, and what it exports as a function can only be called.
  */
-export function knownTypes(
+export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
+  knownTypesWhile(() => true, source, checker, assumptions)!;
+
+/**
+ * The same, or undefined as soon as `isUseful` denies it: a refusal only ever gets more reasons, so a caller can tell
+ * long before the end that nothing it wants will come of it. It is asked after each round; what only an export reaches
+ * has run after those from outside.
+ */
+export function knownTypesWhile(
+  isUseful: (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean,
   source: ts.SourceFile,
   checker: ts.TypeChecker,
   { proven, isCompiled = false }: Assumptions = {},
-): KnownTypes {
+): KnownTypes | undefined {
   const index = indexSource(source, checker);
   const refine = (node: ts.Node, value: Known): Known => {
     const type = proven?.(node);
@@ -57,16 +66,19 @@ export function knownTypes(
   const { flow, names } = evaluation;
   const functions = index.nodes.filter(isFunction);
   const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
-  const settle = (): void => {
+  /** Whether the rounds went on to the end. */
+  const settle = (hasRunFromOutside: boolean): boolean => {
     for (let before = -1; before !== flow.growth.count; ) {
       before = flow.growth.count;
       evaluation.round(functions);
+      if (!isUseful(flow, hasRunFromOutside)) return false;
     }
+    return true;
   };
   // What is handed out here is called by others once the file has run, or by code that can run at any time.
   const since = index.isDynamic ? BEFORE_THE_FILE : AFTER_THE_FILE;
   for (let before = -1; before !== flow.growth.count; ) {
-    settle();
+    if (!settle(before >= 0)) return undefined;
     before = flow.growth.count;
     flow.outside.callFromOutside();
     if (before !== flow.growth.count) continue;

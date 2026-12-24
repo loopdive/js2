@@ -64,7 +64,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const constructorOf = new Map(facts.constructors.map((each) => [each.layout, each]));
   const wrong = new Set<string>();
   const made = new Map<object, SealedConstructor>();
-  const kept = new Map<string, unknown>();
+  /** What each constructor keeps: its `prototype`, and values on it. Two can have one name. */
+  const kept = new Map<SealedConstructor, Map<string, unknown>>();
   const nodes: ts.Node[] = [];
   let met = 0;
 
@@ -88,17 +89,20 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if ((isDone || Object.hasOwn(object, name)) && !holds(type, (object as Record<string, unknown>)[name]))
         wrong.add(`${layout.name}.${name} is no ${JSON.stringify(type.kind)}`);
   };
-  const keep = (what: string, value: unknown): void => {
-    if (kept.has(what) && kept.get(what) !== value) wrong.add(`${what} changes`);
-    kept.set(what, value);
+  const keep = (maker: SealedConstructor, what: string, value: unknown): void => {
+    if (!kept.has(maker)) kept.set(maker, new Map());
+    const own = kept.get(maker)!;
+    if (own.has(what) && !Object.is(own.get(what), value)) wrong.add(`${maker.layout.name}.${what} changes`);
+    own.set(what, value);
   };
   const runtime = {
-    entered(index: number, self: object, isNew: boolean): void {
+    entered(index: number, self: object, target: object | undefined): void {
       const maker = constructors.get(nodes[index]!);
       if (facts.receivesObject(nodes[index]!) && Object(self) !== self) wrong.add(`${place(nodes[index]!)}: this`);
-      if (!isNew || !maker) return;
+      // Behind `super(…)` it runs on the object of a class.
+      if (!target || !maker || /^class\b/.test(String(target))) return;
       made.set(self, maker);
-      if (maker.hasOnePrototype) keep(`${maker.layout.name}.prototype`, Object.getPrototypeOf(self));
+      if (maker.hasOnePrototype) keep(maker, "prototype", Object.getPrototypeOf(self));
     },
     receiver(index: number, value: unknown): unknown {
       const node = nodes[index]!;
@@ -119,7 +123,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       const field = maker.layout.fields.find(({ name }) => name === key);
       if (field && !isStoreOnly(node) && !holds(field.type, content))
         wrong.add(`${place(node)}: a field of another type`);
-      if (!field && maker.keptKeys.has(key)) keep(`${maker.layout.name}.prototype.${key}`, content);
+      if (!field && maker.keptKeys.has(key)) keep(maker, `prototype.${key}`, content);
       return value;
     },
     constructed(index: number, value: object): object {
@@ -151,7 +155,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
         (each) => ts.isExpressionStatement(each) && ts.isStringLiteral(each.expression),
       );
       const at = directives.at(-1)?.end ?? node.body!.getStart() + 1;
-      const open = `;__check.entered(${nodes.length},this,new.target!==undefined);`;
+      const open = `;__check.entered(${nodes.length},this,new.target);`;
       marks.push({ from: at, to: at, open, close: "" });
       nodes.push(node);
     }
