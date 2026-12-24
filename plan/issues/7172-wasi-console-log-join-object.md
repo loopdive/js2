@@ -1,7 +1,7 @@
 ---
 id: 7172
-title: "WASI: console.log(s.join()) prints [object] unless the value is first bound to a const"
-status: ready
+title: "console.log prints [object] (ordinary pipeline) or stops (Prepared path) instead of the object"
+status: in-progress
 sprint: current
 created: 2026-10-26
 updated: 2026-12-24
@@ -66,3 +66,48 @@ output provider) instead of adding more static cases.
 `null`, `undefined`, arrays and objects. Release 0.71.0 does the same for the
 ones tried. It is the only output most programs have outside Node, so the
 priority is now high. `process.stdout.write(String(x) + "\n")` works.
+
+## Prepared path (2026-12-24)
+
+Measured on main `be2e654e7`, standalone: `console.log` of an array, object or
+function stops at the run-time abort `console output of an object`; so does a
+`util.format` string (`"%d items"`). The ordinary pipeline prints `[object]`.
+This part fixes the Prepared path. The ordinary pipeline is unchanged: it is
+frozen, and whether it still gets this fix is a separate decision.
+
+### Implementation Plan
+
+- node's inspection is written once, in TypeScript, under `src/stdlib/console/`
+  (one module per concern: layout, keys, class names, one module per family of
+  built-in objects, format strings). It replaces the five console methods and
+  hands the realm's own method one finished string.
+- `scripts/build-realm-libraries.mjs` writes it as text parts to
+  `src/stdlib/generated/console-library.ts`; `--check` runs in the tests.
+- It joins a program as a realm library (#8373, `realm-library-supply.ts`), so
+  both backends get it without backend code.
+- Only a program that needs it gets it: its first compile holds a console abort
+  site, and its text passes `console` something whose type is not primitive
+  (`src/compiler/console-uses.ts`). Optional parts (Map and Set, Date, RegExp,
+  typed arrays, wrapper objects) join by the names in the program.
+
+Acceptance: node's output for every case of the test on both backends; a
+program that prints primitive types only is byte-identical; one module per
+concern, no backend arm.
+
+### Result
+
+- `tests/issue-7172-prepared-console-objects.test.ts`: all 43 argument lists
+  print as in node when node runs the library; samples of them on standalone
+  and linear memory. A local comparison of 64 compiled cases differed only in
+  `%o`, which prints as `%O` on purpose.
+- Cost, measured on standalone: `console.log({ a: 1 })` compiles in about 11 s
+  instead of 1 s and grows from 46 kB to 519 kB (338 kB after `wasm-opt -Oz`,
+  90 kB of that gzipped).
+- Not covered: a Promise prints `<state unknown>`, `%o` has no hidden
+  members, a Map or Set iterator shows `<items unknown>`, and `eval` text that
+  alone names `console` still stops. So does a program whose object the checker
+  takes for a number or string, or whose `%` directive is in text that is only
+  known at run time. The library reads some built-ins (`Array.prototype.push`)
+  when it prints, so a program that replaces one of those changes its output.
+- Libraries now also join programs of several files: `startupSources` of the
+  unit inventory runs them first and keeps the modules' own import order.

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
-import { librariesFirst, ownSources } from "../realm-library/program-parts.js";
+import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
@@ -1310,10 +1310,8 @@ function sourceInventoryOptions(
     checker: input.checker,
     classValues: createsFunctionObjects(input.policy),
     evaluatedClass: createsFunctionObjects(input.policy) ? classesEvaluatedAlone(input) : undefined,
-    resolvedDependencies: librariesFirst(input.sourceFiles, [
-      ...(input.inventoryOptions?.resolvedDependencies ?? []),
-      ...siteDependencies,
-    ]),
+    resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
+    startupSources: sourcesOfLibraries(input.sourceFiles),
   };
 }
 
