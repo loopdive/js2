@@ -4826,10 +4826,10 @@ function bindLocalName(
   cx: LowerCtx,
   { widenDynamic = false, promoteI32Slot = false, stringEncoding }: LocalNameStorage = {},
 ): void {
-  // (#8489) A local the functions inside share is bound as they need it, in a loop body once per iteration.
-  if (bindSharedLocal(declaration, name, () => value, cx, stringEncoding)) return;
   const inferred = cx.builder.typeOf(value);
   loweringTrace.typed(declaration, inferred);
+  // (#8489) A local the functions inside share is bound as they need it, in a loop body once per iteration.
+  if (bindSharedLocal(declaration, name, () => value, cx, stringEncoding)) return;
   if (bindOrdinaryDescriptorCapture(declaration, name, value, inferred, cx)) return;
   // Slice 6 part 2 (#1181): mutable `let` bindings whose name is
   // reassigned anywhere in the function body bind as a `slot`
