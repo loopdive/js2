@@ -28,7 +28,10 @@ describe("#9158 a key no built-in constructor has, by a value of it", () => {
       "an inherited and a deleted own key",
       `function read(o, k) { return typeof o[k]; } var of = Array.of; delete Array.of; var out = read(Array, "of") + read(Array, "toStringX") + read(Array, 0); Array.of = of;`,
     ],
-    ["a conversion to a string, which reads valueOf first", `var out = "" + Array + \`${Object}\`;`],
+    [
+      "a conversion to a string, which reads valueOf first",
+      `function add(o) { return "" + o + +o + (o < "g"); } var out = "" + Array + add(Date);`,
+    ],
     [
       "a conversion that looks for toJSON",
       `function Box(c) { this.c = c; } var out = JSON.stringify(new Box(Object)) + (Object.toJSON === undefined);`,
