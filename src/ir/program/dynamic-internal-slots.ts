@@ -9,6 +9,8 @@ import { REALM_BRAND, type RealmBrand } from "../../shared/contracts/realm-brand
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { brandOfKind, constant, undefinedAnswer, type Call } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { isPromise } from "./dynamic-promise-jobs.js";
+import { byLink } from "./dynamic-proxy.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -26,17 +28,34 @@ const branded =
   (b, instr, kind) =>
     brandOfKind(b, instr.args[0]!, kind, brand);
 
-const isPromise: SlotArm = (b, instr, kind) => {
-  if (!isOrdinaryObject(kind) || !holdsFamily(b.program, "promise")) return constant(false);
-  return (result) => {
-    const [state, none] = [b.fresh(), b.fresh()];
-    return [
-      realmCall("js.object.promise-state", [instr.args[0]!], state),
-      numberConst(PROMISE_STATE.none, none),
-      { kind: "binary", op: "f64.ne", lhs: state, rhs: none, result, resultType: BOOLEAN },
-    ];
+/** `found` where the value is a promise, from its state, else `none`. */
+const ofPromise =
+  (
+    found: (b: ObjectStaticBuilders, instr: Call, state: IrValueId) => Arm,
+    none: SlotArm,
+    resultType: IrType,
+  ): SlotArm =>
+  (b, instr, kind) => {
+    const other = none(b, instr, kind);
+    if (!isOrdinaryObject(kind) || !holdsFamily(b.program, "promise")) return other;
+    return (result) => {
+      const [state, valid] = [b.fresh(), b.fresh()];
+      return [
+        ...isPromise(b, instr.args[0]!, state, valid),
+        b.branch(valid, found(b, instr, state), other, result, resultType),
+      ];
+    };
   };
-};
+
+/** `found` where the value is a proxy, else `none`: so also an object whose prototype is one, which has its kind. */
+const ofProxy =
+  (found: (b: ObjectStaticBuilders, instr: Call) => Arm, none: SlotArm, resultType: IrType): SlotArm =>
+  (b, instr, kind) => {
+    const other = none(b, instr, kind);
+    return kind === "proxy" ? byLink(b, instr.args[0]!, () => other, found(b, instr), resultType) : other;
+  };
+
+const no: SlotArm = () => constant(false);
 
 /** By the name `HAS_SLOT_ENTRY` gives a slot: the test of a value of each kind. */
 const TESTS: SlotTable = {
@@ -44,41 +63,34 @@ const TESTS: SlotTable = {
   asyncGenerator: branded(REALM_BRAND.asyncGenerator),
   generator: branded(REALM_BRAND.generator),
   mapIterator: branded(REALM_BRAND.mapIterator),
-  promise: isPromise,
-  proxy: (_b, _instr, kind) => constant(kind === "proxy"),
+  promise: ofPromise(() => constant(true), no, BOOLEAN),
+  proxy: ofProxy(() => constant(true), no, BOOLEAN),
   setIterator: branded(REALM_BRAND.setIterator),
 };
 
-const proxySlot =
-  (feature: "js.object.proxy-target" | "js.object.proxy-handler"): SlotArm =>
-  (b, instr, kind) =>
-    kind === "proxy" ? (result) => [realmCall(feature, [instr.args[0]!], result)] : undefinedAnswer(b, instr);
+const proxySlot = (feature: "js.object.proxy-target" | "js.object.proxy-handler"): SlotArm =>
+  ofProxy((_b, instr) => (result) => [realmCall(feature, [instr.args[0]!], result)], undefinedAnswer, CARRIER);
 
-const promiseSlot =
-  (read: (b: ObjectStaticBuilders, instr: Call) => Arm): SlotArm =>
-  (b, instr, kind) => {
-    const none = undefinedAnswer(b, instr);
-    if (!isOrdinaryObject(kind) || !holdsFamily(b.program, "promise")) return none;
-    return (result) => {
-      const promise = b.fresh();
-      return [...isPromise(b, instr, kind)(promise), b.branch(promise, read(b, instr), none, result, CARRIER)];
-    };
-  };
+/** The result of the call's promise where `state` is a settled one's, else `undefined`. */
+const promiseResult = (b: ObjectStaticBuilders, instr: Call, state: IrValueId): Arm => {
+  const [pending, settled] = [b.fresh(), b.fresh()];
+  const read: Arm = (result) => [realmCall("js.object.promise-result", [instr.args[0]!], result)];
+  return (result) => [
+    numberConst(PROMISE_STATE.pending, pending),
+    { kind: "binary", op: "f64.ne", lhs: state, rhs: pending, result: settled, resultType: BOOLEAN },
+    b.branch(settled, read, undefinedAnswer(b, instr), result, CARRIER),
+  ];
+};
 
 /** By the name `SLOT_ENTRY` gives a slot: its value in a value of each kind. */
 const READS: SlotTable = {
   /** A number of `PROMISE_STATE`. */
-  promiseState: promiseSlot((b, instr) => (result) => {
-    const state = b.fresh();
-    return [
-      realmCall("js.object.promise-state", [instr.args[0]!], state),
-      b.intrinsic(instr, "js.number.box", [state], result),
-    ];
-  }),
-  /** Of a settled promise only. */
-  promiseResult: promiseSlot((_b, instr) => (result) => [
-    realmCall("js.object.promise-result", [instr.args[0]!], result),
-  ]),
+  promiseState: ofPromise(
+    (b, instr, state) => (result) => [b.intrinsic(instr, "js.number.box", [state], result)],
+    undefinedAnswer,
+    CARRIER,
+  ),
+  promiseResult: ofPromise(promiseResult, undefinedAnswer, CARRIER),
   proxyTarget: proxySlot("js.object.proxy-target"),
   /** (#8254) `undefined` where the proxy is revoked; its target stays. */
   proxyHandler: proxySlot("js.object.proxy-handler"),

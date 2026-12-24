@@ -55,11 +55,11 @@ module.exports.getOwnNonIndexProperties = function getOwnNonIndexProperties(obje
   );
 };
 /** `undefined` for no proxy, and a revoked proxy has neither target nor handler. */
-module.exports.getProxyDetails = function getProxyDetails(value, showProxy = true) {
+module.exports.getProxyDetails = function getProxyDetails(value, showProxy) {
   if (!__js2wasm_has_slot(value, "proxy")) return undefined;
   const handler = __js2wasm_slot(value, "proxyHandler");
   const target = handler === undefined ? null : __js2wasm_slot(value, "proxyTarget");
-  return showProxy ? [target, handler ?? null] : target;
+  return arguments.length === 1 || showProxy === true ? [target, handler ?? null] : target;
 };
 /** The state, a number of `constants`, and the result of a settled promise. */
 module.exports.getPromiseDetails = function getPromiseDetails(value) {

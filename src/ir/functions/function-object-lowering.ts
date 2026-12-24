@@ -632,8 +632,8 @@ export function lowerDynamicMemberCall(
  * The Prepared lane's call through the value of a callee that is neither an identifier nor a property access: an
  * element access (`o[k](…)`, its receiver is `this`), or (#7354 T) a callee that is no Reference — outer parentheses
  * skipped, so `(o.m)()` keeps its receiver while `(0, o.m)()`, `(c ? o.m : g)()`, `(o.m = g)()`, `f()()` and an IIFE
- * do not (§13.3.6.1) — called with `this` undefined as {@link lowerBindingCall} does; (#8168) the host's DetachArrayBuffer
- * entry. `undefined` elsewhere.
+ * do not (§13.3.6.1) — called with `this` undefined as {@link lowerBindingCall} does; a call of one of js2's
+ * own functions (`private-entries.ts`). `undefined` elsewhere.
  */
 export function lowerPreparedValueCallee(
   expr: ts.CallExpression,
@@ -652,6 +652,14 @@ export function lowerPreparedValueCallee(
     : undefined;
   if (entry) {
     const cx = host();
+    refuseCallShape(
+      expr,
+      false,
+      "call-resolution-unsupported",
+      `optional call of ${expr.expression.getText()}`,
+      cx,
+      false,
+    );
     return entry(expr, cx.builder, (argument) =>
       dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "host entry argument"),
     );

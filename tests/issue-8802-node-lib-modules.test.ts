@@ -225,6 +225,18 @@ describe("#8802 Node's modules behind js2's loader", () => {
     expect(gaps).toEqual(["internal/url.URL"]);
   });
 
+  it("holds what a module of the program loads at its first use, and starts `debuglog` as Node does", () => {
+    const files = {
+      "a/strict": `module.exports = require("util").equal();`,
+      util: `exports.equal = () => require("internal/util/comparisons").equal;`,
+      "internal/util/comparisons": `exports.equal = require("internal/util/debuglog").enabled();`,
+      "internal/util/debuglog": `let on; exports.initializeDebugEnv = (v) => { on = v; }; exports.enabled = () => String(on);`,
+    };
+    expect(load(files, "a/strict").require("a/strict")).toBe("undefined");
+    const { "internal/util/comparisons": _comparisons, ...without } = files;
+    expect(missingParts(library(without), "a/strict")).toEqual(["internal/util/comparisons"]);
+  });
+
   it("does not build a module that would read an undefined member or option", () => {
     expect(() => libraryText(library({ a: "const { gone } = internalBinding('util');" }), ["a"])).toThrow(
       "say nothing about a: internalBinding('util').gone",
@@ -255,9 +267,9 @@ describe("#8802 js2's bindings", () => {
     // Vitest hands a test a copy of a namespace object.
     const importModuleDynamically = vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER;
     const namespace = await vm.runInThisContext("import('node:path')", { importModuleDynamically });
-    const functions = [() => 0, async () => 0, function* () {}, async function* () {}];
-    expect(functions.map(types.isAsyncFunction)).toEqual([false, true, false, true]);
-    expect(functions.map(types.isGeneratorFunction)).toEqual([false, false, true, true]);
+    const functions = [() => 0, async () => 0, function* () {}, async function* () {}, (async () => 0).bind(null)];
+    expect(functions.map(types.isAsyncFunction)).toEqual([false, true, false, true, false]);
+    expect(functions.map(types.isGeneratorFunction)).toEqual([false, false, true, true, false]);
     const objects = [namespace, { __proto__: null }, {}, 1];
     expect(objects.map(types.isModuleNamespaceObject)).toEqual([true, false, false, false]);
     expect([Promise.resolve(), Object.create(Promise.prototype)].map(types.isPromise)).toEqual([true, false]);

@@ -3,7 +3,6 @@
  * The functions js2 has for the code around a program (the Test262 host, js2's part of Node), each under a name no
  * program binds. A call of one is a helper call of the same name, which the dynamic-value legalization writes.
  */
-import { hasSpreadArgument } from "./counted-arguments.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
@@ -18,8 +17,6 @@ import { ts } from "../../ts-api.js";
 type Operand = (argument: ts.Expression) => IrValueId;
 type Entry = (expr: ts.CallExpression, builder: IrFunctionBuilder, operand: Operand) => IrValueId;
 
-const refuse = (text: string): never => demoteToLegacy("call-resolution-unsupported", text);
-
 /** (#8168) DetachArrayBuffer of the argument (`dynamic-buffer.ts`); it answers `undefined`. */
 const detachArrayBuffer: Entry = ({ arguments: args }, builder, operand) => {
   const [buffer = builder.emitDynUndefined()] = args.map(operand);
@@ -31,9 +28,9 @@ const detachArrayBuffer: Entry = ({ arguments: args }, builder, operand) => {
 const internalSlot =
   (entry: typeof HAS_SLOT_ENTRY | typeof SLOT_ENTRY): Entry =>
   ({ arguments: [value, slot, ...rest] }, builder, operand) => {
-    const helper = slot && ts.isStringLiteral(slot) ? slotHelper(entry, slot.text) : undefined;
+    const helper = slot && ts.isStringLiteralLike(slot) ? slotHelper(entry, slot.text) : undefined;
     if (!value || helper === undefined || rest.length > 0)
-      return refuse(`${entry} takes a value and the literal name of an internal slot`);
+      demoteToLegacy("call-resolution-unsupported", `${entry} takes a value and the literal name of an internal slot`);
     const answer = (type: IrType) => builder.emitCall(irRuntimeFuncRef(helper), [operand(value)], type)!;
     if (entry === SLOT_ENTRY) return answer(irDynamic());
     return builder.emitBox(answer(irBool()), irDynamic(JS_TAG_IDS.Boolean));
@@ -45,12 +42,11 @@ const ENTRIES: ReadonlyMap<string, Entry> = new Map([
   [SLOT_ENTRY, internalSlot(SLOT_ENTRY)],
 ]);
 
-/** The lowering of a call of `callee`, if that names one of js2's functions and `isUnbound` in the program. */
-export function privateEntry(callee: ts.Identifier, isUnbound: (name: ts.Identifier) => boolean): Entry | undefined {
+/**
+ * The lowering of a call of `callee`, without a spread argument, if that names one of js2's functions and `isUnbound`
+ * in the program.
+ */
+export const privateEntry = (callee: ts.Identifier, isUnbound: (name: ts.Identifier) => boolean): Entry | undefined => {
   const entry = ENTRIES.get(callee.text);
-  if (entry === undefined || !isUnbound(callee)) return undefined;
-  return (expr, builder, operand) => {
-    if (expr.questionDotToken || hasSpreadArgument(expr)) return refuse(`optional or spread call of ${callee.text}`);
-    return entry(expr, builder, operand);
-  };
-}
+  return entry && isUnbound(callee) ? entry : undefined;
+};

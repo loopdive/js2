@@ -47,17 +47,21 @@ binding.isMapIterator = (value) => __js2wasm_has_slot(value, "mapIterator");
 binding.isPromise = (value) => __js2wasm_has_slot(value, "promise");
 binding.isProxy = (value) => __js2wasm_has_slot(value, "proxy");
 binding.isSetIterator = (value) => __js2wasm_has_slot(value, "setIterator");
-// V8 asks the kind of the function; js2 its prototype, which only `Object.setPrototypeOf` tells apart.
+// V8 asks the kind of the function; js2 its prototype, which a bound function shares and `Object.setPrototypeOf` changes.
 const { getPrototypeOf, getOwnPropertyDescriptor, isExtensible } = Reflect;
+const { toString } = Function.prototype;
 const kinds = {
   async: getPrototypeOf(async function () {}),
   generator: getPrototypeOf(function* () {}),
   asyncGenerator: getPrototypeOf(async function* () {}),
 };
-const ofKind = (value, kind) =>
-  typeof value === "function" &&
-  !binding.isProxy(value) &&
-  (getPrototypeOf(value) === kinds[kind] || getPrototypeOf(value) === kinds.asyncGenerator);
+const ofKind = (value, kind) => {
+  if (typeof value !== "function" || binding.isProxy(value)) return false;
+  const prototype = getPrototypeOf(value);
+  if (prototype !== kinds[kind] && prototype !== kinds.asyncGenerator) return false;
+  // Only a function without a body of its own, so a bound one, has this text.
+  return !apply(toString, value, []).endsWith("{ [native code] }");
+};
 binding.isAsyncFunction = (value) => ofKind(value, "async");
 binding.isGeneratorFunction = (value) => ofKind(value, "generator");
 // A module namespace object by its shape (§10.4.6): no prototype, not extensible, a fixed tag "Module".

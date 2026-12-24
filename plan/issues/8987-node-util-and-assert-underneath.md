@@ -23,7 +23,7 @@ related: [8549, 8802, 8976]
 After `path` (#8802), `util` and `assert` are the next modules of Node's own `lib/`. js2's part of Node
 (`scripts/node-lib/runtime/`) lacks for them:
 
-- the bindings `errors` and `trace_events`, and an answer for `process.stderr`;
+- the binding `trace_events`, and an answer for `process.stderr`;
 - `internal/url` and `internal/errors/error_source`, which pull in seven bindings, the source maps and `fs`, for one
   question each (`isURL`, the source line of an error);
 - `internal/util/comparisons`, which both load at the first use only, so the program did not hold it;
@@ -54,5 +54,8 @@ unchanged. Quality: no second copy of a brand test, no growth of `function-objec
 
 - `previewEntries`: the entries left in a `Map` or `Set` iterator, for printing one. It ends with "js2 does not provide".
 - `isAsyncFunction` and `isGeneratorFunction` ask the prototype of the function, so `Object.setPrototypeOf` misleads
-  them; V8 asks the kind of the function.
-- `assert.ok(false)` without a message leaves the expression out of its message: a js2 program does not hold its text.
+  them; V8 asks the kind of the function. `isModuleNamespaceObject` asks the shape: a frozen object without a prototype
+  and with the fixed tag "Module" passes for one.
+- `assert.ok(false)` without a message says "false == true" where Node quotes the expression: a js2 program does not
+  hold its text.
+- The two acceptance programs run by hand, against a checkout of Node; the committed tests have none.

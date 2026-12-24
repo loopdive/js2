@@ -37,7 +37,7 @@ import { forEachIterated } from "./dynamic-for-of.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callCapability, capabilityOf, invokeThen, newPromiseCapability } from "./dynamic-promise-capability.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
-import { promiseFunction, settlement } from "./dynamic-promise-jobs.js";
+import { isPromise, promiseFunction, settlement } from "./dynamic-promise-jobs.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   argumentOf,
@@ -84,7 +84,7 @@ export function promiseResolve(
   x: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const [state, none, isPromise, xCtor, same] = Array.from({ length: 5 }, b.fresh);
+  const [state, valid, xCtor, same] = Array.from({ length: 4 }, b.fresh);
   const read = getNamedOf(b, x, "constructor", xCtor);
   const resolved: Arm = (r) => {
     const capability = b.fresh();
@@ -99,12 +99,7 @@ export function promiseResolve(
     b.intrinsic(instr, "js.value.strict_eq", [xCtor, ctor], same),
     b.branch(same, (s) => [carried(x, s)], resolved, r, CARRIER),
   ];
-  return [
-    realmCall("js.object.promise-state", [x], state),
-    numberConst(PROMISE_STATE.none, none),
-    { kind: "binary", op: "f64.ne", lhs: state, rhs: none, result: isPromise, resultType: BOOLEAN },
-    b.branch(isPromise, promise, resolved, result, CARRIER),
-  ];
+  return [...isPromise(b, x, state, valid), b.branch(valid, promise, resolved, result, CARRIER)];
 }
 
 /** §27.2.4.7 Promise.resolve(x): PromiseResolve of `this`, which is a TypeError where it is no object. */

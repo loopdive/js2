@@ -94,20 +94,30 @@ function checkMembers(files: readonly LibraryFile[]): void {
 
 const withoutLoader = (files: readonly LibraryFile[]): LibraryFile[] => files.filter(({ id }) => id !== LOADER_ID);
 
-/** Modules that ordinary calls of a module load at their first use: `util.isDeepStrictEqual`, `assert.deepEqual`. */
+/** By a module of `lib/`: those that ordinary calls of it load at their first use (`util.isDeepStrictEqual`). */
 const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["util", ["internal/util/comparisons"]],
-  ["assert", ["internal/util/comparisons"]],
+  ["assert", ["internal/util/comparisons", "internal/v8/startup_snapshot"]],
 ]);
 
+/** The files a program with the modules `ids` holds, and the ids `lib/` has no file for. */
+function programFiles(library: NodeLibrary, ids: readonly string[]): ReturnType<NodeLibrary["closure"]> {
+  const firstUsed = library.closure(ids).files.flatMap(({ id }) => FIRST_USE.get(id) ?? []);
+  const { files, missing } = library.closure([...ids, ...firstUsed]);
+  return { files: withoutLoader(files), missing };
+}
+
 /** The files a program with the public modules `ids` holds; `runtime/loader.js` stands for Node's loader. */
-export const libraryFiles = (library: NodeLibrary, ids: readonly string[]): LibraryFile[] =>
-  withoutLoader(library.loadClosure(ids.flatMap((id) => [id, ...(FIRST_USE.get(id) ?? [])])));
+export function libraryFiles(library: NodeLibrary, ids: readonly string[]): LibraryFile[] {
+  const { files, missing } = programFiles(library, ids);
+  if (missing.length > 0) throw new Error(`Node's lib has no module ${missing.join(", ")}`);
+  return files;
+}
 
 /** What loading the module `id` asks for and js2 lacks: modules, and bindings as `internalBinding('x')`. */
 export function missingParts(library: NodeLibrary, id: string): string[] {
-  const { files, missing } = library.closure([id]);
-  const bindings = withoutLoader(files)
+  const { files, missing } = programFiles(library, [id]);
+  const bindings = files
     .flatMap((file) => file.bindings.filter(({ lazy }) => !lazy).map(({ name }) => name))
     .filter((name) => bindingSource(name) === undefined);
   return [...missing, ...new Set(bindings.map((name) => `internalBinding('${name}')`))];

@@ -32,8 +32,8 @@ class Sub extends Promise {}
 var out = [1, "s", null, undefined, true, 1n, Symbol("x"), {}, [], args, generator, args(1), generator(),
   asyncGenerator(), new Map().keys(), new Set().values(), [].values(), new Map(), Promise.resolve(1),
   new Sub(function () {}), Object.create(Promise.prototype), new Proxy({}, {}), new Proxy(args, {}),
-  new Proxy(Promise.resolve(1), {})].map(slots).join();`,
-      "-,-,-,-,-,-,-,-,-,-,-,a,g,G,m,s,-,-,p,p,-,x,x,x",
+  new Proxy(Promise.resolve(1), {}), Object.create(new Proxy({}, {}))].map(slots).join();`,
+      "-,-,-,-,-,-,-,-,-,-,-,a,g,G,m,s,-,-,p,p,-,x,x,x,-",
     ),
   SLOW,
 );
@@ -46,18 +46,20 @@ it(
 var revoked = Proxy.revocable(target, handler); revoked.revoke();
 var rejected = Promise.reject(7); rejected.catch(function () {});
 var state = function (v) { return String(__js2wasm_slot(v, "promiseState")); };
-var out = [__js2wasm_slot(proxy, "proxyTarget") === target, __js2wasm_slot(proxy, "proxyHandler") === handler,
+var pending = new Promise(function () {}), heir = Object.create(proxy);
+var out = [__js2wasm_slot(heir, "proxyTarget"), __js2wasm_slot(heir, "proxyHandler"),
+  __js2wasm_slot(pending, "promiseResult"), __js2wasm_slot(proxy, "proxyTarget") === target, __js2wasm_slot(proxy, "proxyHandler") === handler,
   __js2wasm_slot(revoked.proxy, "proxyHandler") === undefined, __js2wasm_slot(target, "proxyTarget") === undefined,
   state(Promise.resolve(5)), __js2wasm_slot(Promise.resolve(5), "promiseResult"), state(rejected),
-  __js2wasm_slot(rejected, "promiseResult"), state(new Promise(function () {})), state({}), state(1)].join();`,
-      "true,true,true,true,1,5,2,7,0,undefined,undefined",
+  __js2wasm_slot(rejected, "promiseResult"), state(pending), state({}), state(1)].join();`,
+      ",,,true,true,true,true,1,5,2,7,0,undefined,undefined",
     ),
   SLOW,
 );
 
 it("answers without the families: a program that holds no promise and no proxy", async () =>
   answers(
-    `var v = { a: 1 }; var out = [__js2wasm_has_slot(v, "promise"), __js2wasm_has_slot(v, "proxy")].join();`,
+    `var v = { a: 1 }; var out = [__js2wasm_has_slot(v, "promise"), __js2wasm_has_slot(v, \`proxy\`)].join();`,
     "false,false",
   ));
 
