@@ -4,7 +4,7 @@ import { nativeValueBufferSelected } from "./native-value-definitions.js";
 import { closureSignatureEquals, type IrInstr, type IrInstrCall, type IrType, type IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
-import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
+import { createsObject, irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import {
   assertNativeObjectAccessRequirementsCurrent,
   type NativeObjectAccessRequirements,
@@ -66,7 +66,7 @@ function prefixGap(access: NativeObjectAccessRequirements, creation: number, get
   if (buffer.root.kind !== "block" || buffer.path.length) return "nested ordinary Get needs its control/effect join";
   for (const instruction of buffer.instructions.slice(start.instructionIndex + 1, end.instructionIndex)) {
     const ordinary = feature(instruction);
-    if (ordinary?.startsWith("js.object.define-") || ordinary?.startsWith("js.object.create-")) continue;
+    if (ordinary?.startsWith("js.object.define-") || createsObject(ordinary)) continue;
     if (instruction.kind === "intrinsic" && ["js.number.box", "js.boolean.box"].includes(instruction.id)) continue;
     if (
       [
@@ -122,7 +122,7 @@ function selectDescriptor(
     if (!before(access, occurrence, getOccurrence)) continue;
     const definition = access.demands.occurrences[occurrence]!.instruction as IrInstrCall;
     const receiver = objectResultOriginal(definition.args[0]!, definitions);
-    if (!feature(receiver?.instruction)?.startsWith("js.object.create-"))
+    if (!createsObject(feature(receiver?.instruction)))
       return "preceding descriptor write lacks its actual receiver creation";
     if (receiver!.occurrence !== creationOccurrence) continue;
     const definedKey = literalKey(definition.args[1]!, definitions);

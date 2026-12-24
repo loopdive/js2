@@ -45,7 +45,8 @@ interface CheckedLoopContext<Binding> extends CounterPlan {
   readonly checkedBounds?: CheckedBounds;
   readonly resolver?: {
     resolveVec?(type: ValType): IrVecLowering | null;
-    isNumberVector?(name: ts.Identifier): boolean;
+    /** (#8655) No code sets the `length` of a proven number vector (#8369), so its elements are all in memory. */
+    readonly numberVectors?: { readonly isVector: (name: ts.Identifier) => boolean };
   };
 }
 
@@ -112,5 +113,5 @@ function kindOfName<Binding extends NumberBinding>(name: ts.Identifier, cx: Chec
   // On the Prepared path only a proven vector has this type. The other lanes also give it to an annotated `number[]`, whose
   // `length` the program may set, and have no proof. The type comes first: the proof goes by the text of the name, which
   // another array may share.
-  return cx.resolver?.isNumberVector?.(name) ? "short" : "numbers";
+  return cx.resolver?.numberVectors?.isVector(name) ? "short" : "numbers";
 }

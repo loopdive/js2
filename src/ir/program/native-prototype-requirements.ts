@@ -2,7 +2,7 @@
 import type { IrInstrCall, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { BUILTIN_BRAND_TABLE } from "../../runtime/contracts/builtin-brands.js";
-import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
+import { createsObject, irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import {
@@ -92,7 +92,7 @@ function chainReader(
         return { creations, end: { kind: "null" } };
       if (instruction?.kind !== "call") return { creations, end: { kind: "unresolved", value } };
       const feature = irOrdinaryObjectCallableDeclaration(instruction.target)?.feature;
-      if (!feature?.startsWith("js.object.create-")) return { creations, end: { kind: "unresolved", value } };
+      if (!createsObject(feature)) return { creations, end: { kind: "unresolved", value } };
       creations.push(definition!.occurrence);
       if (feature === "js.object.create-null") return { creations, end: { kind: "null" } };
       if (feature === "js.object.create-default")
@@ -137,7 +137,7 @@ function calculate(access: NativeObjectAccessRequirements): Data {
     for (const use of access.uses.filter((candidate) => candidate.ownerUnitId === owner.unitId)) {
       const current = callAt(access, use.occurrence),
         original = callAt(access, use.semanticOccurrence);
-      const creation = use.feature.startsWith("js.object.create-");
+      const creation = createsObject(use.feature);
       const currentValue = creation ? current.result : current.args[0];
       const originalValue = creation ? original.result : original.args[0];
       if (currentValue == null || originalValue == null) invalid("property operation lost its target");

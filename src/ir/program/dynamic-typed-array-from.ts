@@ -6,7 +6,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
-import { getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { lengthOfArrayLike } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { iterableOrArrayLike, mapperOf, sharedFrom, sharedFromBody, type Mapping } from "./dynamic-array-from.js";
 import { whereConstructor } from "./dynamic-function-operations.js";
 import { callArguments, indexLoop } from "./dynamic-index-loop.js";

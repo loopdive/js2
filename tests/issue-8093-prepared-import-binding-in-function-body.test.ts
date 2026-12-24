@@ -167,6 +167,16 @@ log = log * 10 + 3;
     });
   });
 
+  it("throws a TypeError at a write of a default import, and leaves one that does not run alone", async () => {
+    for (const [name, body] of [
+      ["write-default", "try { d = 5; } catch (e) { return -1; } return d + n;"],
+      ["unrun-write-default", "if (n > 100) d++; return d + n;"],
+    ] as const)
+      await expectNodeResult(name, `import d from "./m.mjs";\nexport function run(n) { ${body} }`, {
+        "m.mjs": `export default 6 * 7;`,
+      });
+  });
+
   describe("refuses at planning what it cannot answer as Node does (never an abort body)", () => {
     async function expectRefusal(driver: string, files: Files, reason: RegExp) {
       const program = typedEntryProgram(driver, [{ name: "run", arity: 1 }]);
@@ -190,14 +200,18 @@ log = log * 10 + 3;
       await expectRefusal(
         nsRun("mid.mjs", "return (ns.x === undefined ? 1 : ns.x) + n;"),
         ambiguous,
-        /resolves to no binding \(ambiguous\)/,
+        /namespace object of a module that runs no top-level code/,
       );
-      await expectRefusal(nsRun("mid.mjs", "return ns.f() + n;"), ambiguous, /resolves to no binding \(ambiguous\)/);
+      await expectRefusal(
+        nsRun("mid.mjs", "return ns.f() + n;"),
+        ambiguous,
+        /namespace object of a module that runs no top-level code/,
+      );
       const named = `import { x } from "./mid.mjs";\nexport function run(n) { return x + n; }`;
       await expectRefusal(named, ambiguous, /import of x resolves to no binding \(ambiguous\)/);
     });
 
-    it("a namespace member that resolves to no binding: missing through a star cycle, or a namespace binding", async () => {
+    it("a namespace member that resolves to no binding, missing through a star cycle", async () => {
       const cycle = {
         "a.mjs": `export * from "./b.mjs"; export let x = 1;`,
         "b.mjs": `export * from "./a.mjs"; export let z = 5;`,
@@ -205,37 +219,17 @@ log = log * 10 + 3;
       await expectRefusal(
         nsRun("a.mjs", "return (ns.y === undefined ? 1 : 2) + n;"),
         cycle,
-        /ns\.y resolves to no binding \(missing\)/,
-      );
-      const inner = { "m.mjs": `export * as inner from "./a.mjs";`, "a.mjs": `export let x = 9;` };
-      await expectRefusal(
-        nsRun("m.mjs", "return ns.inner.x + n;"),
-        inner,
-        /ns\.inner resolves to no binding \(unmodelled\)/,
+        /ns reads an export with no Prepared home/,
       );
     });
 
-    it("a write, update or delete of a namespace member (its [[Set]] and [[Delete]] answer false)", async () => {
-      for (const write of ["ns.x = 5;", "ns.x++;", "ns.x += 1;", "delete ns.x;"])
-        await expectRefusal(
-          nsRun("a.mjs", `try { ${write} return 1; } catch (e) { return -1; }`),
-          { "a.mjs": `export let x = 9;` },
-          /writes a namespace object's member/,
-        );
-    });
-
-    it("a namespace member call with no direct-call plan (an anonymous default that reads `this`)", async () => {
+    it("the namespace of a module that runs no top-level code, read as a value", async () => {
       const files = { "m.mjs": `export default function () { return this; }` };
       await expectRefusal(
         nsRun("m.mjs", "return (ns.default() === ns ? 1 : 2) + n;"),
         files,
-        /ns\.default\(\) has no direct-call plan/,
+        /namespace object of a module that runs no top-level code/,
       );
-    });
-
-    it("a namespace import read as a value: there is no namespace object yet (#8162)", async () => {
-      for (const body of ["return Object.keys(ns).length + n;", 'return ns["words"]("a").length + n;'])
-        await expectRefusal(nsRun("pkg.mjs", body), { "pkg.mjs": PKG }, /ns is a namespace import read as a value/);
     });
 
     it("a namespace member call of a function that reads `this` (the namespace object)", async () => {
@@ -286,23 +280,6 @@ log = log * 10 + 3;
       const yEntry = y.replace("./x.mjs", "./bench.mjs");
       const r = `import d from "./l.mjs";\nexport function g() { return d; }\n`;
       await expectRefusal(onCycle, { "y.mjs": yEntry, "r.mjs": r, "l.mjs": `export default 40;` }, EARLY_READ);
-    });
-
-    it("a write of a default import (an immutable binding: a TypeError)", async () => {
-      for (const body of ["try { d = 5; } catch (e) { return -1; } return d + n;", "if (n > 100) d++; return d + n;"])
-        await expectRefusal(
-          `import d from "./m.mjs";\nexport function run(n) { ${body} }`,
-          { "m.mjs": `export default 6 * 7;` },
-          /d writes an import binding, which is not writable/,
-        );
-    });
-
-    it("a default import of `export default <namespace import>`: there is no namespace object yet (#8162)", async () => {
-      await expectRefusal(
-        `import d from "./a.mjs";\nexport function run(n) { return d.k + n; }`,
-        { "a.mjs": `import * as x from "./b.mjs";\nexport default x;\n`, "b.mjs": `export const k = 6;\n` },
-        /d reads `export default x`, a namespace import/,
-      );
     });
 
     it("a default import of `export default <identifier>` whose binding is written (Node reads the snapshot)", async () => {

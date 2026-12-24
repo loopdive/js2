@@ -9,6 +9,7 @@
  *     `catch (f)` parameter in between would take an identifier write).
  */
 import { ts } from "../../ts-api.js";
+import { blockScopeStatements } from "../../shared/annexb-block-functions.js";
 import type { BlockFunctionHomeRefs } from "./annexb-block-function-values.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
@@ -37,10 +38,7 @@ export interface BlockFunctionLoweringHost {
  * unbound there first.
  */
 export function instantiateBlockFunctions(scope: ts.Block | ts.CaseBlock, host: BlockFunctionLoweringHost): void {
-  const statements: readonly ts.Statement[] = ts.isBlock(scope)
-    ? scope.statements
-    : scope.clauses.flatMap((clause) => clause.statements);
-  const declared = statements.filter(
+  const declared = blockScopeStatements(scope).filter(
     (statement): statement is ts.FunctionDeclaration =>
       ts.isFunctionDeclaration(statement) && host.homesOf(statement) !== undefined,
   );
