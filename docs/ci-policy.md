@@ -243,7 +243,8 @@ The test262 workflows:
     #8975): the last entry measures, the others defer to it, and they land
     together. An entry behind a run that is already measuring waits for it and
     shares the next one (#8956); if its own change cannot move test262, it then
-    measures nothing. A depth of up to 4 therefore costs one full run, not four.
+    measures nothing. An entry behind a failed one waits too, because the queue
+    will rebuild it (#9068). A depth of up to 4 therefore costs one full run, not four.
     The plan job `select IR standalone measurement scope` can run for
     up to 20 minutes. The passages below that call the depth 1 describe
     the queue before that change.

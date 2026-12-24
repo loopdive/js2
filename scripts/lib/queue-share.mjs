@@ -50,6 +50,17 @@ export function queueChain(repo) {
 }
 
 /**
+ * The commits of `chain` in front of the first one that failed: only they can
+ * land. A failed entry keeps its place until everything ahead of it has landed;
+ * then the queue drops it and rebuilds the entries behind it.
+ */
+function beforeFailure(chain, state) {
+  const commits = chain.map(commitOf);
+  const failed = commits.findIndex((commit) => state(commit) === "red");
+  return failed < 0 ? commits : commits.slice(0, failed);
+}
+
+/**
  * What an entry's test262 run means for the entries it contains:
  * `covers` (measuring, or measured green), `undecided` (still in its plan step),
  * `deferred`, `red`, or `absent`. Only a first attempt can defer.
@@ -85,19 +96,22 @@ export function planStep(repo, own, { ownChangeIsNeutral, waiting, freeFor, expi
   if (position < 0) return { action: "measure" };
   const chain = queueChain(repo);
   const mayWait = !expired;
+  const ahead = beforeFailure(chain.slice(0, position), state);
+  // Behind a failed entry a run is wasted, because this entry gets rebuilt (#9068).
+  if (ahead.length < position && (ahead.length < chain.length || entries[chain.length].state === "UNMERGEABLE"))
+    return { action: mayWait ? "wait" : "measure" };
   // Main and the queue positions do not move in one step, so a wait goes on.
   if (position >= chain.length) return { action: waiting && mayWait ? "wait" : "measure" };
   if (position === 0 && ownChangeIsNeutral) return { action: "skip" };
-  if (mayWait && chain.slice(0, position).some((entry) => state(commitOf(entry)) === "covers")) {
+  if (mayWait && ahead.some((commit) => state(commit) === "covers")) {
     // The second of only two entries has nobody to share with later: waiting would only add time.
     const worthWaiting = waiting || ownChangeIsNeutral || position > 1 || entries.length > 2;
     return { action: worthWaiting ? "wait" : "measure" };
   }
   // The last undecided entry finds no such entry behind it, so it measures.
-  const tip = chain
-    .slice(position + 1)
-    .map(commitOf)
-    .findLast((commit) => ["covers", "undecided"].includes(state(commit)));
+  const tip = beforeFailure(chain.slice(position + 1), state).findLast((commit) =>
+    ["covers", "undecided"].includes(state(commit)),
+  );
   if (tip) return { action: "defer", tip };
   const nextIsComing = waiting && entries.length > position + 1 && freeFor() < BUILD_GRACE;
   return { action: nextIsComing && mayWait ? "wait" : "measure" };
@@ -109,7 +123,7 @@ export function planStep(repo, own, { ownChangeIsNeutral, waiting, freeFor, expi
  * not started yet may still cover them; `deferredAt(commit)` bounds that.
  */
 export function commitToResume(repo, { state, deferredAt, now }) {
-  const chain = queueChain(repo).map(commitOf);
+  const chain = beforeFailure(queueChain(repo), state);
   const last = chain.findLast((commit) => state(commit) === "deferred");
   if (!last) return null;
   if (!chain.some((commit) => ["covers", "undecided", "absent"].includes(state(commit)))) return last;
