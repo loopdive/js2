@@ -71,23 +71,26 @@ compile slower.
 
 ## Result
 
-Time against V8 for the same source (2026-12-24, Node 22.24.0, a shared 4-core cloud machine where two runs of one binary
-differ by up to 40 %, `wasm-opt -O4`, before is the head of #8888):
+Time against V8 for the same source (2026-12-24 04:20Z, Node 22.24.0, a shared 4-core cloud machine where two runs of one
+binary differ by up to 40 %, `wasm-opt -O4`; before is the head of #8888, after is this change on main 6c8d06ab0; two
+runs):
 
 | Program | Before | After |
 |---|---|---|
-| sha256-merkle | 7.0x | 1.3x |
-| lz77-codec | 7.3x | 4.0x |
-| btree-index | 3.2x to 3.8x | 2.9x to 3.5x |
-| raytracer, nbody-sim, expr-eval | 0.6x, 1.0x, 28x to 38x | the same, within the noise |
+| sha256-merkle | 5.7x, 5.8x | 1.2x, 0.9x |
+| lz77-codec | 7.5x, 7.8x | 6.1x, 4.9x |
+| btree-index | 2.3x, 3.2x | 2.0x, 3.4x |
+| raytracer, nbody-sim, expr-eval | 0.6x, 1.1x, 31x | 0.5x, 1.0x, 30x |
 
 **Size** (`wasm-opt -O4`, linear memory): sha256-merkle 7,484 to 4,732 bytes, btree-index 87,439 to 83,828, lz77-codec
-122,355 to 120,124, the others the same. Acorn, unoptimised: 2,569,837 to 2,565,507 bytes on linear memory, 1,862,054 to
-1,859,841 on WasmGC. Compiling it takes as long as before (26.5 s and 26.1 s; 24.2 s and 23.9 s, one run each).
+122,355 to 119,019, expr-eval 77,669 to 77,098, the other two the same. Acorn, unoptimised, against main 6c8d06ab0:
+2,569,882 to 2,566,537 bytes on linear memory, 1,862,057 to 1,860,210 on WasmGC. Compiling it takes as long as before
+(36.3 s and 33.0 s; 28.8 s and 30.6 s, one run each on a busy machine).
 
 **Random programs.** 120 programs of 14 functions each, with typed arrays, globals, loops at the edges of int32 and uint32
 and 9 pairs of arguments, ran on both backends and in Node. 116 answered the same after every call. The other 4 stop at a
-refusal that the compiler has without this change too (`typed-array-numeric-key-of-more-than-15-digits`).
+refusal that the compiler has without this change too (`typed-array-numeric-key-of-more-than-15-digits`). After the last
+merge of main, 44 further programs (10 or 40 functions each) all answered the same.
 
 **Not done.** `(i * -3) | 0` stays an f64 product, since one that may be `-0` has no range. Parameters and results of
 functions have no range. A global that only holds int32 is still stored as an f64
