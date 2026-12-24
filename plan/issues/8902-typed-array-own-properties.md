@@ -1,10 +1,11 @@
 ---
 id: 8902
 title: "IR: the elements of a typed array are its own properties"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-24
 updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: s
 complexity: M
@@ -66,3 +67,41 @@ keeps its bytes; what is still not modelled stops by name.
 
 **Code quality:** one test of the key for all sites, no arm per kernel entry, no second walk over own keys, the three
 new modules under 100 lines each.
+
+## Result
+
+Measured on 2026-12-24 with the IR path's test262 runner (standalone, `JS2WASM_EVAL_ENGINE=interpreter`), per file:
+
+| | Before (main 93444e9a1) | After |
+|---|---|---|
+| gap list, 88 files | 0 pass | 80 pass |
+| guard list, 120 files that pass on main | 106 pass, 14 timed out | 120 pass |
+
+The machine was overloaded. The run before timed out on 69 of the 208 files (55 of the gap list, all of which fail in the
+CI report), so the runs after had 150 s per file instead of 30 s, and the 20 files that did not pass the first of them
+(three had timed out) ran again after the change to proxies. The guard list was not run again after that change.
+
+**Bytes.** All 805 programs of `scripts/prepared-byte-identity.mts` are the same as before. A program that holds a typed
+array grows by about 0.4 % (92,475 to 92,901 bytes, not optimised), and one that also defines through a proxy by 2.3 %
+(202,209 to 206,924).
+
+**Left, 8 files:**
+
+| Files | Why |
+|---|---|
+| 5 `Object/seal/seal-{arrow,async,asyncarrow,asyncgenerator,generator}function` | `new Function()` of code text: another work item |
+| `TypedArray/prototype/buffer/this-inherits-typedarray`, `with/set-mutable-binding-…-typed-array-in-proto-chain-strict-mode` | a typed array as another object's prototype still stops by name: the ordinary walk up the chain would need the element steps at each link |
+| `TypedArrayConstructors/ctors/no-species` | reads `__proto__` of an object, which needs the accessor of `Object.prototype` |
+
+`Object.defineProperties` on a typed array, `Object.isFrozen` and `Object.isSealed` of a proxy, a key of more than 15 digits
+and a view on a resizable buffer also still stop by name.
+
+**Where Node 22 differs.** It lets `Object.seal` of a typed array with elements succeed and calls it sealed. An element's
+`configurable` cannot be `false`, so the specification has a TypeError, which test262 and this path follow. It also calls a
+frozen typed array on a detached buffer not frozen. The test asserts the specification's answers for these.
+
+## Tests
+
+`tests/issue-8902-typed-array-own-properties.test.ts`: 9 programs that agree with Node, one with the specification's
+answers, 2 stops by name. Six older tests pinned stops that are answers now (#7978, #8166, #8370, #8507, #8586, #8651):
+four compare with Node instead, two dropped the case, which the new test has; the one in #8158 names a proxy operation that still stops.
