@@ -60,6 +60,8 @@ function isAmbiguous(declarations: readonly ts.Declaration[], isScript: boolean)
 /** Every declaration and store of a file. */
 function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean) {
   const stores = new Map<ts.Symbol, IdentifierWrite[]>();
+  /** The identifiers of each name. */
+  const mentions = new Map<string, ts.Identifier[]>();
   /** The functions whose parameters may change through `arguments`. */
   const aliased = new Set<ts.Node>();
   const nodes: Solved[] = [];
@@ -80,6 +82,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
     if (api.isPropertyAccessExpression(node)) members.add(node.name.text);
     if (api.isStringLiteralLike(node)) members.add(node.text);
     if (api.isExportSpecifier(node) || api.isExportAssignment(node) || isExported(node)) hasExports = true;
+    if (api.isIdentifier(node)) push(mentions, node.text, node);
     const scope = varScopeOf(node, isScript);
     const name = scope && (node as ts.FunctionDeclaration | Binding).name?.getText();
     if (scope && name) {
@@ -105,13 +108,15 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
   visit(source, undefined);
   const declared = [...shared.values()].flatMap((names) => [...names.values()]);
   const ambiguous = new Set(declared.filter((each) => isAmbiguous(each, isScript)).flat());
-  return { nodes, declarations, stores, members, ambiguous, aliased, hasExports };
+  return { nodes, declarations, stores, mentions, members, ambiguous, aliased, hasExports };
 }
 
 export const hasModifier = (node: ts.Node, flag: ts.ModifierFlags): boolean =>
   api.canHaveModifiers(node) && (api.getCombinedModifierFlags(node as ts.Declaration) & flag) !== 0;
 
-const isExported = (node: ts.Node): boolean => hasModifier(node, api.ModifierFlags.Export);
+/** The `export` of a variable stands at its statement, so `hasModifier` does not see it. */
+const isExported = (node: ts.Node): boolean =>
+  (api.getCombinedModifierFlags(node as ts.Declaration) & api.ModifierFlags.Export) !== 0;
 
 const isScope = (node: ts.Node): boolean =>
   api.isBlock(node) || api.isCaseBlock(node) || api.isFunctionLike(node) || api.isIterationStatement(node, false);
@@ -162,7 +167,8 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isSc
     const list = declaration.parent;
     if (!api.isVariableDeclarationList(list)) return false;
     if (api.isForInStatement(list.parent) || api.isForOfStatement(list.parent)) return isVarDeclarationList(list);
-    if (!declaration.initializer) return !isStoredBeforeRead(declaration, checker);
+    if (!declaration.initializer)
+      return !isStoredBeforeRead(declaration, index.mentions.get(declaration.name.getText()) ?? [], checker);
     if (!isVarDeclarationList(list)) return false;
     return api.isIdentifier(declaration.name) && api.findAncestor(declaration, api.isFunctionLike)
       ? isHoistedVar(declaration, checker)
