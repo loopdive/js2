@@ -57,15 +57,14 @@ drops the String special case because the realm's indexed reads serve String obj
 functions a rung. I stays refused here.
 
 Main gained parts of this while the lane was open, and main's version is the one that stays: `RegExp.escape` and the
-match indices (B, H: #8847), `codePointAt` (#8859), the texts of `toString` and `toISOString` (#8884).
+match indices (B, H: #8847), `codePointAt` (#8859), the texts of `toString` and `toISOString` (#8884), `padStart` and
+`padEnd` (#9135, taken from here), `at`, `isWellFormed` and `toWellFormed` (#9144), keys that convert to a Symbol (part of
+I: #9136). For E both wrote the steps of #9080; those here stay, in `string-symbol-protocol.ts`.
 `Symbol.prototype[@@toPrimitive]` (part of C) is #8994's.
 
 | Part | Where | Reuses | Old code it is taken from |
 |---|---|---|---|
 | A rows | `string-method-algorithms.ts` (`METHODS`) | the row table, `positions`, `argumentString` | `src/stdlib/strings.ts` |
-| `at` | `src/ir/program/dynamic-string-code-point.ts` | the position step of `codePointAt` (#8859) | `src/codegen/string-ops.ts` |
-| `padStart`, `padEnd` | new `src/ir/program/dynamic-string-pad.ts` | `js.object.string-repeat`, `-substring`, the length limit of `repeat` | `src/stdlib/strings.ts` |
-| `isWellFormed`, `toWellFormed` | new `src/runtime/wasmgc/values/` body over `stringScan` | the scan of `escape` | `src/codegen/wellformed-native.ts` |
 | Date texts | new `src/ir/program/date-texts.ts` | parts of the text of `toString` (`src/stdlib/date/text.ts`, #8884) | none |
 | `toJSON` | new `date-to-json.ts` | ToPrimitive, the method call | `src/codegen/date-*` |
 | `Date.prototype[@@toPrimitive]` | the catalog's "value under a well-known symbol" rows, `date-to-primitive.ts` | `ordinaryToPrimitive` | none |
@@ -78,12 +77,17 @@ bytes. Quality: no second copy of a scan, a surrogate test or a length limit; ne
 
 ## Result
 
-Measured 2026-12-24 with `TEST262_COMPILER_PATH=ir`, standalone. The merge is 58a421f64d, of main a55b4a82d5.
+Measured 2026-12-24 with `TEST262_COMPILER_PATH=ir`, standalone. The first merge is 58a421f64d, of main a55b4a82d5; the
+second cdda881ab6, of main 1684a0b177.
 
-| List | Base 93444e9a1 | The lane alone | After the merge of main |
-|---|---|---|---|
-| The gap (199 files) | 0 | 181 | 182 |
-| The guard (120 files) | not run | 120 | 120 |
+| List | Base 93444e9a1 | The lane alone | After the first merge | After the second |
+|---|---|---|---|---|
+| The gap (199 files) | 0 | 181 | 182 | 183 |
+| The guard (120 files) | not run | 120 | 120 | 120 |
+
+Two files of the gap that passed after the first merge do not after the second, and fail on main 1684a0b177 alike:
+`RegExp/match-indices/indices-array-{unicode,non-unicode}-match`, whose compilation runs out of the
+worker's 512 MB heap.
 
 `Symbol.prototype[@@toPrimitive]` came from #8994, which this issue is merged with.
 
@@ -101,10 +105,10 @@ Measured 2026-12-24 with `TEST262_COMPILER_PATH=ir`, standalone. The merge is 58
 |---|---|
 | `Function/prototype/{apply,call}/S15.3.4.{3,4}_A1_T{1,2}`, `bind/15.3.4.5-2-1` (5) | `new` of a function whose `prototype` is a function |
 | `Function/prototype/bind/{S15.3.4.5_A5,instance-length-default-value}` (2) | `new` of a bound `Date`; `bind` of a function whose `length` was redefined or deleted |
-| `Array/prototype/{indexOf,lastIndexOf}/calls-only-has-on-prototype-after-length-zeroed`, `splice/create-proxy`, `isPrototypeOf/arg-is-proxy`, `Symbol.hasInstance/value-get-prototype-of-err`, `__proto__/set-cycle-shadowed` (6) | a Proxy as prototype, callee or species result |
+| `Array/prototype/{indexOf,lastIndexOf}/calls-only-has-on-prototype-after-length-zeroed`, `__proto__/set-cycle-shadowed` (3) | a Proxy as prototype |
 | `String/prototype/normalize/return-normalized-string{,-from-coerced-form}` (2) | the Unicode normalization tables are not on the IR path; a string a form may change stops by name, unified ideographs excepted |
 | `String/prototype/replace/regexp-capture-by-index` (1) | a replacement template beyond the native one |
-| `Symbol/prototype/Symbol.toPrimitive/{prop-desc,this-val-symbol}` (2) | see #8994 |
+| `Symbol/prototype/Symbol.toPrimitive/prop-desc` (1) | see #8994 |
 
 Limits no file of the gap shows:
 
