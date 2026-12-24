@@ -674,6 +674,29 @@ describe("#1167b — inlineSmall (unit)", () => {
     expect(registry.resolve(donorAllocation)?.origin).toEqual(donorSite);
   });
 
+  it("copies a function whose own call was replaced with a live allocation site for that call", () => {
+    const registry = new AllocSiteRegistry();
+    const build = (name: string, body: (builder: IrFunctionBuilder) => IrValueId): IrFunction => {
+      const builder = new IrFunctionBuilder(irIdentities.next(name), [STRING], false, registry);
+      builder.openBlock();
+      builder.terminate({ kind: "return", values: [body(builder)] });
+      return builder.finish();
+    };
+    const callOf = (callee: IrFunction) => (builder: IrFunctionBuilder) =>
+      builder.emitCall(irUnitFuncRef(callee), [], STRING)!;
+    const text = build("text", (builder) => builder.emitStringConst("chosen"));
+    const middle = build("middle", callOf(text));
+    const outer = build("outer", callOf(middle));
+    const replaced = [middle, outer].map((fn) => fn.blocks[0]!.instrs[0]!.alloc!);
+
+    const [, copied, chained] = inlineSmall({ functions: [text, middle, outer] }, registry).functions;
+    expect(copied!.blocks[0]!.instrs[0]).toMatchObject({ kind: "string.const" });
+    const call = chained!.blocks[0]!.instrs[0]!;
+    expect(call.kind).toBe("call");
+    expect(registry.resolve(call.alloc!)).not.toBeNull();
+    expect(replaced.map((site) => registry.resolve(site))).toEqual([null, null]);
+  });
+
   it("counts both arms against the callee size budget", () => {
     const base = makeStructuredAbsCallee();
     const block = base.blocks[0]!;

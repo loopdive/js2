@@ -167,13 +167,16 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry): IrModu
     return size;
   };
 
+  const replacedCalls: IrInstrCall[] = [];
   const functions = mapArray(mod.functions, (fn) =>
     // Moving a provenance-bearing repeat across terminal owners requires an explicit ownership-transfer receipt. Until
     // that exists, inline neither from nor into such a function.
     provenanceBearingUnitIds.has(fn.unitId)
       ? fn
-      : inlineIntoFunction(fn, recursiveSet.has(fn.unitId), byUnitId, getInlineSize, registry),
+      : inlineIntoFunction(fn, recursiveSet.has(fn.unitId), byUnitId, getInlineSize, replacedCalls, registry),
   );
+  // Only now: a function whose call a copy replaced is itself copied with that call, and the copy forks its site.
+  for (const call of replacedCalls) retireAllocsIn(call, registry);
   return functions === mod.functions ? mod : { functions };
 }
 
@@ -186,6 +189,7 @@ function inlineIntoFunction(
   isRecursive: boolean,
   byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
   getInlineSize: (callee: IrFunction) => number | null,
+  replacedCalls: IrInstrCall[],
   registry?: AllocSiteRegistry,
 ): IrFunction {
   const originalSize = countInstrs(caller);
@@ -232,8 +236,7 @@ function inlineIntoFunction(
       });
     }
     if (call.result !== null) callerRename.set(call.result, mapId(calleeRename, terminator.values[0]!));
-    // The removed call has its own analysis site, separate from the fresh callee allocations.
-    retireAllocsIn(call, registry);
+    replacedCalls.push(call);
     currentSize += calleeSize;
     return instrs.map((instr) =>
       finishInlineClone(
