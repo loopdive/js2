@@ -8,7 +8,6 @@ import {
 } from "../compiler/realm-library-supply.js";
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
-import { numberParameters } from "../ir/functions/number-parameters.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
   multiFileScriptKind,
@@ -32,15 +31,16 @@ import {
   type LiteralDynamicCodeSource,
   type LiteralDynamicCodeText,
   literalDynamicCodeTexts,
-  literalFunctionDeclaration,
   pairLiteralDynamicCodeSources,
-  usesReservedDynamicFunctionPrefix,
+  sourcesBesideEntry,
 } from "../ir/eval/literal-dynamic-code.js";
+import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from "../ir/eval/function-site-texts.js";
 import { failResult } from "../compiler/output.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
+import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
-import { type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
+import { type LocatePlace, type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
 
 type DeadBindingElision = typeof elideDeadBindings;
 type UnlowerableBodies = "abort" | "refuse" | "throw";
@@ -533,6 +533,7 @@ function present(
   singleSource = false,
   elide: DeadBindingElision = elideDeadBindings,
   unlowerableBodies: UnlowerableBodies = options.unsupportedCode ?? "abort",
+  located?: LocatePlace,
 ): CompileResult {
   const importable = importableNames(options.importableModules);
   const exactFiles = sourceGraph({ ...files, ...options.importableModules }, entryFile);
@@ -564,20 +565,14 @@ function present(
       {
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-        // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
-        jsDocIsComment: standalone,
-        requireIsOrdinary: standalone,
-        // (#8886) An unannotated parameter is the dynamic value there, unless every call passes a number.
-        numberParameters: standalone ? numberParameters : undefined,
-        fixedWidthTypes: standalone,
         moduleGoal: options.moduleGoal || importable,
-        // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
-        platform: options.platform ?? (standalone ? "none" : undefined),
+        ...(standalone ? STANDALONE_SOURCE_ANALYSIS : {}),
+        ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
     );
     markLibrarySources(ast.sourceFiles, libraries);
-    return ast;
+    return withoutDiagnostics(ast, isPrivateChainDiagnostic);
   };
   // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
   const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
@@ -609,7 +604,12 @@ function present(
   const codeTexts =
     options.inferModuleStrictArguments === true || options.allowJs !== true
       ? []
-      : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!, isolatedEval);
+      : literalDynamicCodeTexts(
+          entryKey,
+          analyzedFiles[entryKey]!,
+          isolatedEval,
+          sourcesBesideEntry(analyzedAst.sourceFiles, analyzedAst.entryFile),
+        );
   // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
   if (
     codeTexts.some(({ kind }) => kind === "function") &&
@@ -620,7 +620,7 @@ function present(
       "prepared-reserved-dynamic-function-prefix",
       "identifier uses the reserved dynamic-function prefix",
     );
-  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable };
+  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
   if (singleSource && options.realmLibraries)
     libraries = demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
@@ -639,11 +639,22 @@ interface PresentRequest {
   readonly singleSource: boolean;
   readonly profile: ReturnType<typeof resolveCompileTargetProfile>;
   readonly unlowerableBodies: UnlowerableBodies;
+  readonly located?: LocatePlace;
   /** The modules only an `import()` loads. */
   readonly importable: ReadonlySet<string>;
   /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
 }
+/** `ast` without the diagnostics that refuse valid JavaScript. */
+function withoutDiagnostics(ast: MultiTypedAST, refusesValidCode: (diagnostic: ts.Diagnostic) => boolean): MultiTypedAST {
+  const kept = <T extends ts.Diagnostic>(diagnostics: readonly T[]): T[] => diagnostics.filter((d) => !refusesValidCode(d));
+  return { ...ast, diagnostics: kept(ast.diagnostics), syntacticDiagnostics: kept(ast.syntacticDiagnostics) };
+}
+/**
+ * (#9032) TS18030, "An optional chain cannot contain private identifiers": valid since ES2022 (§13.3). The direct
+ * AST path has no lowering for it and keeps the refusal.
+ */
+const isPrivateChainDiagnostic = (diagnostic: ts.Diagnostic): boolean => diagnostic.code === 18030;
 /**
  * (#7487) `ast` without TypeScript's TS2300 on a repeated parameter name of a `function` source: sloppy duplicate
  * parameters are valid JavaScript (`Function("a,a", "return a")`), and a strict body's are no source at all.
@@ -657,11 +668,11 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
     literalFunctionDeclaration(diagnostic.file).parameters.some(
       (parameter) => parameter.name.getStart(diagnostic.file) === diagnostic.start,
     );
-  return ast.diagnostics.some(duplicate) ? { ...ast, diagnostics: ast.diagnostics.filter((d) => !duplicate(d)) } : ast;
+  return withoutDiagnostics(ast, duplicate);
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -698,7 +709,7 @@ function presentAnalyzed(
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
   const errors: CompileError[] = [];
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
-  const throws = unlowerableBodies === "throw" ? new UnsupportedThrows() : undefined;
+  const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located) : undefined;
   const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies() : undefined);
   const outcome = withForcedMisses(options.forcedMisses, () => runPreparedIrPipelinePresentation(
     {
@@ -834,13 +845,15 @@ export async function compile(
   const file = captured.fileName ?? "input.ts";
   return present({ [file]: source }, file, captured, true, elide, unlowerableBodies);
 }
+/** `located`: the user's places in what `unsupportedCode` throws and lists. No option, because options are data only. */
 export async function compileMulti(
   files: Record<string, string>,
   entryFile: string,
   options?: Test262CompileOptions,
+  located?: LocatePlace,
 ): Promise<CompileResult> {
   if (!selected(options)) return legacy.compileMulti(files, entryFile, options);
-  return present(files, entryFile, strictOptions(undefined, options));
+  return present(files, entryFile, strictOptions(undefined, options), false, undefined, undefined, located);
 }
 /** Strict calls reanalyze the complete graph; no stale per-unit preparation is reused. */
 export function createIncrementalCompiler(defaultOptions?: Test262CompileOptions): {

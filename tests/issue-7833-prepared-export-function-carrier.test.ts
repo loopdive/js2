@@ -68,18 +68,31 @@ g.tag = "t";
 if (count !== 1 || g.tag !== "t" || typeof g !== "function") throw 1;
 `;
       const { types, exports, aborts } = await compiled(source);
+      expect(aborts).toEqual([]);
       expect(types).toMatchObject({ g: "(mut externref)", default: "(mut externref)" });
       for (const name of ["g", "default"]) expect((exports[name] as WebAssembly.Global).value).not.toBeNull();
-      // Calling a generator is a separate wall: each generator's own body is an abort body on purpose (the program
-      // makes and exports the function objects, and never runs the bodies). Nothing else aborts.
-      expect(aborts.map((row) => [row.name, row.detail])).toEqual([
-        ["g", expect.stringContaining("generator g needs host-only")],
-        ["<unnamed:0>", expect.stringContaining("generator <unnamed:0> needs host-only")],
-      ]);
       const named = await compiled("export default function* G() {}\nG.foo = '';\n");
       expect(named.types.default).toBe("(mut externref)");
       expect((named.exports.default as WebAssembly.Global).value).not.toBeNull();
-      expect(named.aborts.map((row) => row.name)).toEqual(["G"]);
+    },
+    SLOW,
+  );
+
+  it(
+    "exports async functions and async generators as their function values, which the module calls (#8900)",
+    async () => {
+      const { types, exports, aborts } = await compiled(`export async function f(x) { return x; }
+export async function* g(x) { yield* [x, arguments.length]; }
+export default async function* () {}
+f.tag = "t";
+export var out = "";
+f("a").then((x) => { out += x + f.tag; });
+g("b", 1).next().then((r) => { out += r.value; });
+Promise.resolve().then(() => {}).then(() => {}).then(() => {}).then(() => { if (out !== "atb") throw 1; else out = null; });
+`);
+      expect(types).toMatchObject({ f: "(mut externref)", g: "(mut externref)", default: "(mut externref)" });
+      expect((exports.out as WebAssembly.Global).value).toBeNull();
+      expect(aborts).toEqual([]);
     },
     SLOW,
   );
@@ -97,14 +110,15 @@ if (count !== 1 || g.tag !== "t" || typeof g !== "function") throw 1;
     SLOW,
   );
 
-  // An async declaration keeps the presentation's Promise branch (`exportsAsValue`): with a non-primitive signature,
-  // async functions and async generators keep their refusal at the declaration capture. A `--wit` program has no
+  // An async function with a written result keeps its typed contract (`exportsAsValue`). A `--wit` program has no
   // carrier-export projection: an `export function` keeps its direct export and its refusal.
   const witOptions = () => ({ ...moduleOptions(), wit: true }) as ReturnType<typeof moduleOptions>;
   it.each([
-    ["an async function", "export async function f(x) { return x; }", moduleOptions],
-    ["an async generator", "export async function* g() {}", moduleOptions],
-    ["an anonymous default async generator", "export default async function* () {}", moduleOptions],
+    [
+      "an async function with a written result",
+      "export async function f(x: string): Promise<string> { return x; }",
+      () => ({ ...moduleOptions(), fileName: "test.mts" }),
+    ],
     ["a function under --wit", "export function f(x) { return x; }", witOptions],
   ])(
     "keeps refusing %s at the declaration capture",

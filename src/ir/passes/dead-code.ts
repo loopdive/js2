@@ -11,14 +11,8 @@
 //      `blocks[i].id === i` (verify.ts:41-45 invariant).
 //   2. Dead values — SSA results produced by pure instructions that are
 //      never referenced by any reachable instruction, terminator, or
-//      side-effecting op. The spec lists `const`, `prim`, `unary`, `binary`
-//      as removable; we extend to every provably-pure instruction kind
-//      (`select`, `box`, `unbox`, `tag.test`, `global.get`).
-//
-// Side-effecting instructions (`raw.wasm`, `call`, `global.set`) are
-// ALWAYS live, regardless of result use count, because their execution
-// may mutate observable state. The issue spec is explicit: `raw.wasm`
-// must be treated as always-live.
+//      side-effecting op. What is side-effecting, and so always live, is
+//      `isSideEffecting` in the effect model.
 //
 // Distinct from the backend `dead-elimination.ts` in `src/codegen/` which
 // operates on Wasm imports / type definitions, not IR values.
@@ -39,11 +33,7 @@ import {
 import { successorsOf } from "../core/node-questions.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
-// #2134 slice 1 — the DCE side-effect facet moved (verbatim) into the unified
-// effect model (`../effects.ts`, beside the scheduler's `effectsOf` table).
-// Re-exported so existing importers keep working.
 import { isSideEffecting, type IrEffects } from "../effects.js";
-export { isSideEffecting };
 
 /**
  * Run dead-code elimination on an IR function. Returns the same reference

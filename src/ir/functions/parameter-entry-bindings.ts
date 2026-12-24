@@ -5,7 +5,8 @@
 // conditional that takes a default. from-ast owns the initializer's lowering, the pattern's and the scope.
 import { emitBindingReferenceError } from "../realm/throw-reference-error.js";
 import { ts } from "../../ts-api.js";
-import { identifierWritesOf, isNonReferenceName } from "../../shared/binding-writes.js";
+import { identifierWritesOf } from "../../shared/binding-writes.js";
+import { readsPendingName } from "../bindings/binding-evaluation-order.js";
 import { collectReferencedIdentifiers } from "../analysis/ast-scope.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
@@ -49,34 +50,16 @@ function readsParameterInTdz(
   parameters: readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[],
   direct?: Map<ts.Node, string>,
 ): boolean {
-  let reads = false;
   const uninitialized = parameterNames(parameters);
-  const readsUninitialized = (node: ts.Node): boolean =>
-    ts.isIdentifier(node)
-      ? uninitialized.has(node.text) && !isNonReferenceName(node)
-      : (ts.forEachChild(node, (child) => readsUninitialized(child) || undefined) ?? false);
-  const evaluate = (expression: ts.Node | undefined): void => {
-    reads ||= expression !== undefined && readsUninitialized(expression);
-  };
-  const bind = (name: ts.BindingName, initializer: ts.Expression | undefined): void => {
-    evaluate(initializer);
-    if (ts.isIdentifier(name)) uninitialized.delete(name.text);
-    else
-      for (const element of name.elements) {
-        if (ts.isOmittedExpression(element)) continue;
-        if (element.propertyName && ts.isComputedPropertyName(element.propertyName))
-          evaluate(element.propertyName.expression);
-        bind(element.name, element.initializer);
-      }
-  };
-  for (const parameter of parameters) {
-    const init = parameter.initializer;
-    if (direct && ts.isIdentifier(parameter.name) && init && ts.isIdentifier(init) && uninitialized.has(init.text)) {
+  return parameters.some((parameter) => {
+    const { name, initializer: init } = parameter;
+    if (direct && ts.isIdentifier(name) && init && ts.isIdentifier(init) && uninitialized.has(init.text)) {
       direct.set(parameter, init.text);
-      uninitialized.delete(parameter.name.text);
-    } else bind(parameter.name, init);
-  }
-  return reads;
+      uninitialized.delete(name.text);
+      return false;
+    }
+    return readsPendingName(name, init, uninitialized);
+  });
 }
 
 /** Record direct defaults for dynamic entries. Refuse every unhandled TDZ read before binding. */

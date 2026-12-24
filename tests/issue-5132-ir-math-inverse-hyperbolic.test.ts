@@ -150,7 +150,7 @@ describe("#5132 exact ambient inverse-hyperbolic Math IR ownership", () => {
     }
   });
 
-  it("attaches all three providers to one deduplicated Math_log dependency", () => {
+  it("attaches all three providers", () => {
     const analysis = analyzeSource(`
       export function inverseHyperbolic(value: number): number {
         return Math.asinh(value) + Math.acosh(value) + Math.atanh(value);
@@ -179,22 +179,12 @@ describe("#5132 exact ambient inverse-hyperbolic Math IR ownership", () => {
       "math.asinh",
       "math.atanh",
     ]);
-    expect(prepared.manifest.features).toEqual(["math.acosh", "math.asinh", "math.atanh", "math.log"]);
+    expect(prepared.manifest.features).toEqual(["math.acosh", "math.asinh", "math.atanh"]);
     expect(prepared.manifest.hostCapabilities).toEqual([]);
-    const dependencies = Object.fromEntries(
-      prepared.manifest.providers.map((provider) => [provider.feature, provider.dependencies]),
-    );
-    expect(dependencies).toEqual({
-      "math.acosh": ["math.log"],
-      "math.asinh": ["math.log"],
-      "math.atanh": ["math.log"],
-      "math.log": [],
-    });
     expect(new Set(prepared.manifest.providers.map((provider) => provider.id))).toEqual(
-      new Set(["selfhost.math.acosh", "selfhost.math.asinh", "selfhost.math.atanh", "selfhost.math.log"]),
+      new Set(["selfhost.math.acosh", "selfhost.math.asinh", "selfhost.math.atanh"]),
     );
     expect(prepared.manifest.providerComponents.map((component) => component.features)).toEqual([
-      ["math.log"],
       ["math.acosh"],
       ["math.asinh"],
       ["math.atanh"],
@@ -207,7 +197,7 @@ describe("#5132 exact ambient inverse-hyperbolic Math IR ownership", () => {
     }
   });
 
-  it("is bit-identical to the direct path across domains, cancellation, and inherited overflow edges", async () => {
+  it("is bit-identical to the direct path across domains, cancellation, and overflow edges", async () => {
     const source = `
       export function asinh(value: number): number { return Math.asinh(value); }
       export function acosh(value: number): number { return Math.acosh(value); }
@@ -289,15 +279,6 @@ describe("#5132 exact ambient inverse-hyperbolic Math IR ownership", () => {
         expect(Object.is(irFn(value), directFn(value)), `${method} parity for ${String(value)}`).toBe(true);
       }
     }
-
-    const irAsinh = irExports.asinh as (value: number) => number;
-    const irAcosh = irExports.acosh as (value: number) => number;
-    const irAtanh = irExports.atanh as (value: number) => number;
-    expect(Object.is(irAsinh(Number.MIN_VALUE), 0)).toBe(true);
-    expect(Object.is(irAsinh(-Number.MIN_VALUE), -0)).toBe(true);
-    expect(irAsinh(nextUp(squareOverflow))).toBe(Number.POSITIVE_INFINITY);
-    expect(irAcosh(nextUp(squareOverflow))).toBe(Number.POSITIVE_INFINITY);
-    expect(Object.is(irAtanh(-Number.MIN_VALUE), 0)).toBe(true);
   });
 
   it("pins established native-Math safe-range envelopes on IR-only bodies", async () => {

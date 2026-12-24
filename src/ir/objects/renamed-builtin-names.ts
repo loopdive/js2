@@ -6,7 +6,7 @@
  * answer: the realm's built-in caller aborts by name on a built-in the program does not hold.
  */
 import { ts } from "../../ts-api.js";
-import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
+import { takenPropertyName } from "../bindings/destructuring-pattern-shape.js";
 import {
   isNativeStringStatic,
   isRealmCatalogKey,
@@ -39,11 +39,7 @@ function namesProperty(node: ts.Node): node is ts.Identifier | ts.StringLiteralL
   if (ts.isStringLiteralLike(node)) return /^\w+$/.test(node.text);
   if (!ts.isIdentifier(node)) return false;
   const { parent } = node;
-  if (ts.isBindingElement(parent))
-    return ts.isObjectBindingPattern(parent.parent) && (parent.propertyName ?? parent.name) === node;
-  if (ts.isShorthandPropertyAssignment(parent) || ts.isPropertyAssignment(parent))
-    return parent.name === node && isAssignmentPatternPart(parent.parent);
-  return ts.isPropertyAccessExpression(parent) && parent.name === node;
+  return (ts.isPropertyAccessExpression(parent) ? parent.name : takenPropertyName(parent)) === node;
 }
 
 /** The methods whose names `sourceFiles` spell behind a prefix as the name of a property. */
@@ -56,4 +52,40 @@ export function renamedBuiltinNames(sourceFiles: readonly ts.SourceFile[]): Read
   };
   sourceFiles.forEach(visit);
   return names;
+}
+
+/** Whether `key` is spelled: a string, or a member (`Symbol.iterator`, `keys.a`), which is no key of a loop. */
+const isSpelledKey = (key: ts.Expression): boolean => ts.isStringLiteralLike(key) || ts.isPropertyAccessExpression(key);
+
+/** Whether `call` reads the property descriptor of a key it does not spell (Node: `ReflectGetOwnPropertyDescriptor`). */
+function readsUnspelledDescriptor(call: ts.Expression | undefined): boolean {
+  if (call === undefined || !ts.isCallExpression(call)) return false;
+  const { expression } = call;
+  const name = ts.isPropertyAccessExpression(expression) ? expression.name : expression;
+  const key = call.arguments[1];
+  return (
+    ts.isIdentifier(name) && /getOwnPropertyDescriptor$/i.test(name.text) && key !== undefined && !isSpelledKey(key)
+  );
+}
+
+/**
+ * (#8976) Whether `sourceFiles` call, or pass to a call, the `value` of a variable that holds such a descriptor: Node's
+ * `makeSafe` calls each method of `Map.prototype` that takes no argument. Variables are told apart by name alone, so
+ * one too many may count. A program that lists own keys and names a keyed collection then holds the collections'
+ * methods; a call this misses, or of another built-in's method, aborts by name.
+ */
+export function usesUnspelledMethods(sourceFiles: readonly ts.SourceFile[]): boolean {
+  const descriptors = new Set<string>();
+  const used = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && readsUnspelledDescriptor(node.initializer))
+      descriptors.add(node.name.text);
+    if (ts.isPropertyAccessExpression(node) && node.name.text === "value" && ts.isIdentifier(node.expression)) {
+      const method = ts.isPropertyAccessExpression(node.parent) ? node.parent : node;
+      if (ts.isCallExpression(method.parent)) used.add(node.expression.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  sourceFiles.forEach(visit);
+  return [...used].some((name) => descriptors.has(name));
 }

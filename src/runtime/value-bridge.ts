@@ -57,6 +57,15 @@ class ValueBridge {
   }
 
   call(wrapper: Function, hasRest: boolean, result: string, args: readonly unknown[]): unknown {
+    try {
+      const value = this.callWithValues(wrapper, hasRest, args);
+      return result === "any" ? value : asTypedArray(value, result);
+    } finally {
+      this.release();
+    }
+  }
+
+  private callWithValues(wrapper: Function, hasRest: boolean, args: readonly unknown[]): unknown {
     const count = passedCount(args);
     const seen = new Map<object, Handle>();
     const params: Handle[] = [];
@@ -65,13 +74,24 @@ class ValueBridge {
     for (let index = 0; index < slots; index++) {
       params.push(this.toModule(index < restAt ? args[index] : args.slice(index), seen));
     }
-    const handle = wrapper(count, ...params);
+    const handle = this.run(wrapper, count, ...params);
     const threw = this.invoke("take_threw") === 1;
-    let value = this.toHost(handle, new Map());
-    if (result !== "any") value = asTypedArray(value, result);
+    const value = this.toHost(handle, new Map());
     this.checkpoint();
     if (threw) throw value;
     return value;
+  }
+
+  /** Says so when a program on the IR path reaches a gap in that path's own runtime: it traps there. */
+  private run(code: Function, ...args: unknown[]): Handle {
+    try {
+      return code(...args);
+    } catch (error) {
+      // Only that path's bridge runs the module's jobs.
+      const onIrPath = `${VALUE_BRIDGE_PREFIX}run_jobs` in this.exports;
+      if (!onIrPath || !(error instanceof WebAssembly.RuntimeError) || !/unreachable/i.test(error.message)) throw error;
+      throw new Error("The program reached something that the IR path cannot compile yet", { cause: error });
+    }
   }
 
   /** The typed form: only strings need carrying, every other argument crosses as it is. */
@@ -210,7 +230,7 @@ class ValueBridge {
       case K.array:
         return this.elements(this.invoke("list", handle), seen, remember([]));
       case K.bytes:
-        return remember(Uint8Array.from(this.elements(handle, seen) as number[]));
+        return remember(this.typedArray(handle, seen));
       case K.map: {
         const map = remember(new Map());
         const entries = this.elements(this.invoke("map_entries", handle), seen);
@@ -231,6 +251,11 @@ class ValueBridge {
       default:
         return this.properties(handle, remember({}), seen);
     }
+  }
+
+  private typedArray(handle: Handle, seen: Map<Handle, unknown>): unknown {
+    const name = this.exports[`${VALUE_BRIDGE_PREFIX}view_name`]?.(handle);
+    return asTypedArray(this.elements(handle, seen), name === undefined ? "Uint8Array" : this.text(name));
   }
 
   private read(handle: Handle, key: string, seen: Map<Handle, unknown>): unknown {
@@ -271,8 +296,18 @@ class ValueBridge {
     });
   }
 
+  /** A module that names its values by number forgets them after a call, up to the last one a promise waits for. */
+  private release(): void {
+    const release = this.exports[`${VALUE_BRIDGE_PREFIX}release`];
+    if (!release) return;
+    const kept = this.pending.map(({ state }) => (state as number) + 1);
+    release(Math.max(0, ...kept));
+  }
+
   private checkpoint(): void {
     scheduleNativeMicrotaskCheckpoint(this.exports);
+    const jobs = this.exports[`${VALUE_BRIDGE_PREFIX}run_jobs`];
+    if (jobs) this.run(jobs);
     if (this.pending.length > 0) queueMicrotask(() => this.settle());
   }
 
@@ -292,6 +327,9 @@ class ValueBridge {
         entry.reject(error);
       }
     }
+    // A settled promise can hold another one, which nothing has looked at yet.
+    if (this.pending.some((entry) => !waiting.includes(entry))) this.checkpoint();
+    this.release();
   }
 }
 

@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { walkChildren, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { numericProjection, type NumericProjection } from "./number-projection.js";
+import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
 interface Demand {
   flag?: number;
   payload?: number;
@@ -15,6 +15,102 @@ interface Fact {
   proven: boolean;
 }
 type Facts = Map<number, Fact>;
+
+type I32Range = readonly [min: number, max: number];
+type Ranges = Map<number, I32Range>;
+type Relation = "eq" | "ne" | "lt" | "le" | "gt" | "ge";
+const I32_SIGN = 0x80000000;
+const SIGNED_I32: I32Range = [-I32_SIGN, I32_SIGN - 1];
+const reversed: Record<Relation, Relation> = { eq: "eq", ne: "ne", lt: "gt", le: "ge", gt: "lt", ge: "le" };
+const negated: Record<Relation, Relation> = { eq: "ne", ne: "eq", lt: "ge", le: "gt", gt: "le", ge: "lt" };
+const comparison: Partial<Record<NeutralInstr["op"], Relation>> = {
+  "i32.eq": "eq",
+  "i32.ne": "ne",
+  "i32.lt_s": "lt",
+  "i32.lt_u": "lt",
+  "i32.le_s": "le",
+  "i32.le_u": "le",
+  "i32.gt_s": "gt",
+  "i32.gt_u": "gt",
+  "i32.ge_s": "ge",
+  "i32.ge_u": "ge",
+};
+
+function comparisonBounds(relation: Relation, value: number, low: number, high: number): I32Range[] {
+  switch (relation) {
+    case "eq":
+      return [[value, value]];
+    case "ne":
+      return [
+        [low, value - 1],
+        [value + 1, high],
+      ];
+    case "lt":
+      return [[low, value - 1]];
+    case "le":
+      return [[low, value]];
+    case "gt":
+      return [[value + 1, high]];
+    case "ge":
+      return [[value, high]];
+  }
+}
+
+function narrowI32(range: I32Range, relation: Relation, constant: number, unsigned: boolean): I32Range | undefined {
+  let min = Infinity,
+    max = -Infinity;
+  function intersect(left: number, right: number) {
+    const low = Math.max(left, range[0]),
+      high = Math.min(right, range[1]);
+    if (low <= high) {
+      min = Math.min(min, low);
+      max = Math.max(max, high);
+    }
+  }
+  const [low, high] = unsigned ? [0, 2 * I32_SIGN - 1] : SIGNED_I32;
+  for (const [left, right] of comparisonBounds(relation, unsigned ? constant >>> 0 : constant | 0, low, high)) {
+    if (unsigned) {
+      // An unsigned interval can straddle the sign boundary. Intersect both
+      // pieces with the existing signed fact before taking their hull.
+      intersect(left, Math.min(right, I32_SIGN - 1));
+      intersect(Math.max(left, I32_SIGN) - 2 * I32_SIGN, right - 2 * I32_SIGN);
+    } else intersect(left, right);
+  }
+  return min <= max ? [min, max] : undefined;
+}
+
+/** Only an adjacent, effect-free condition can refine the Local on its two edges. */
+function i32Condition(ops: NeutralInstr[], branch: number) {
+  let at = branch - 1,
+    invert = false;
+  while (ops[at]?.op === "i32.eqz") {
+    invert = !invert;
+    at--;
+  }
+  const op = ops[at],
+    left = ops[at - 2],
+    right = ops[at - 1];
+  if (!op) return;
+  const relation = comparison[op.op];
+  const condition = (local: number, constant: number, relation: Relation, unsigned: boolean) => ({
+    local,
+    constant,
+    relation: invert ? negated[relation] : relation,
+    unsigned,
+  });
+  if (relation && left?.op === "local.get" && right?.op === "i32.const")
+    return condition(left.index, right.value, relation, op.op.endsWith("_u"));
+  if (relation && left?.op === "i32.const" && right?.op === "local.get")
+    return condition(right.index, left.value, reversed[relation], op.op.endsWith("_u"));
+  if (at < branch - 1 && op.op === "local.get") return condition(op.index, 0, "ne", false);
+}
+
+function refineI32(ranges: Ranges, condition: ReturnType<typeof i32Condition>, taken: boolean): Ranges {
+  if (!condition) return ranges;
+  const { local, constant, relation, unsigned } = condition;
+  const proof = narrowI32(ranges.get(local) ?? SIGNED_I32, taken ? relation : negated[relation], constant, unsigned);
+  return proof ? new Map(ranges).set(local, proof) : ranges;
+}
 
 /** Model the closed primitive guard used by ToNumber. The only bypassed
  * instructions are primitive tests on one local and a numeric unbox. The
@@ -56,7 +152,7 @@ function localEffects(body: NeutralInstr[], native: NumericProjection) {
   const writes = new WeakMap<NeutralInstr[], Set<number>>();
   const shared = new WeakSet<NeutralInstr[]>();
   const tested = new Set<number>();
-  let boxesLiteral = false;
+  let boxesNumber = false;
   function visit(ops: NeutralInstr[]): Set<number> {
     const prior = writes.get(ops);
     if (prior) {
@@ -68,7 +164,7 @@ function localEffects(body: NeutralInstr[], native: NumericProjection) {
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
       if (op.op === "local.get" && native.isNumber(ops[i + 1])) tested.add(op.index);
-      if (op.op === "f64.const" && native.isBox(ops[i + 1])) boxesLiteral = true;
+      if ((op.op === "f64.const" || op.op === "f64.convert_i32_s") && native.isBox(ops[i + 1])) boxesNumber = true;
       if (op.op === "local.set" || op.op === "local.tee") targets.add(op.index);
       walkChildren(op, (child) => {
         for (const index of visit(child)) targets.add(index);
@@ -79,12 +175,16 @@ function localEffects(body: NeutralInstr[], native: NumericProjection) {
   visit(body);
   return {
     tested,
-    boxesLiteral,
+    boxesNumber,
     shared,
-    invalidate(op: NeutralInstr, facts: Facts) {
-      if (op.op === "local.set" || op.op === "local.tee") facts.delete(op.index);
+    invalidate(op: NeutralInstr, facts: Facts, ranges: Ranges) {
+      function forget(index: number) {
+        facts.delete(index);
+        ranges.delete(index);
+      }
+      if (op.op === "local.set" || op.op === "local.tee") forget(op.index);
       walkChildren(op, (child) => {
-        for (const index of writes.get(child)!) facts.delete(index);
+        for (const index of writes.get(child)!) forget(index);
       });
     },
   };
@@ -95,8 +195,8 @@ function specialize(
   paramCount: number,
   native: NumericProjection,
 ): WasmFunction<NeutralInstr> {
-  const { tested, boxesLiteral, shared, invalidate } = localEffects(fn.body, native);
-  if (!tested.size && !boxesLiteral) return fn;
+  const { tested, boxesNumber, shared, invalidate } = localEffects(fn.body, native);
+  if (!tested.size && !boxesNumber) return fn;
   const locals = fn.locals.slice();
   function add(kind: "i32" | "f64") {
     const index = paramCount + locals.length;
@@ -105,10 +205,11 @@ function specialize(
   }
 
   const cache = new WeakMap<NeutralInstr[], NeutralInstr[]>();
-  function rewrite(ops: NeutralInstr[], incoming: Facts): NeutralInstr[] {
+  function rewrite(ops: NeutralInstr[], incoming: Facts, incomingRanges: Ranges): NeutralInstr[] {
     const old = cache.get(ops);
     if (old) return old;
     const facts: Facts = shared.has(ops) ? new Map() : new Map(incoming);
+    const ranges: Ranges = !boxesNumber || shared.has(ops) ? new Map() : new Map(incomingRanges);
     const out: NeutralInstr[] = [];
     // Resolve each producer only after all dominated consumers have been
     // visited. An unrelated unbox of a later definition cannot demand a payload.
@@ -128,6 +229,15 @@ function specialize(
     }
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
+      if (op.op === "f64.convert_i32_s" && native.isBox(ops[i + 1])) {
+        const source = ops[i - 1];
+        const range = source?.op === "local.get" ? ranges.get(source.index) : undefined;
+        out.push(
+          range && range[0] >= -0x40000000 && range[1] < 0x40000000 ? { op: "integer.box" } : native.boxSignedI32(),
+        );
+        i++;
+        continue;
+      }
       // Fold only the immediate signed i31 arm of buildBoxNumberBody.
       // Negative zero needs its original f64 sign bit.
       if (
@@ -159,7 +269,7 @@ function specialize(
             then: [get((demand.payload ??= add("f64")))],
             else: ops.slice(i, convert.end + 1),
           });
-          invalidate(convert.op, facts);
+          invalidate(convert.op, facts, ranges);
           i = convert.end;
           continue;
         }
@@ -171,21 +281,42 @@ function specialize(
             yes.set(index, { demand: fact.demand, proven: true });
             out.push({
               ...branch,
-              then: rewrite(branch.then, yes),
-              ...(branch.else && { else: rewrite(branch.else, facts) }),
+              then: rewrite(branch.then, yes, ranges),
+              ...(branch.else && { else: rewrite(branch.else, facts, ranges) }),
             });
-            invalidate(branch, facts);
+            invalidate(branch, facts, ranges);
             i += 2;
           } else i++;
           continue;
         }
       }
-      // A backedge can reach the child after a partial write.
+      // A backedge or exception can reach the child after a partial write.
       // All child writes are also barriers at the normal join. Calls cannot
       // mutate this activation's locals or the immutable Number payload.
-      if (op.op === "loop") invalidate(op, facts);
-      out.push(rewriteChildren(op, (child) => rewrite(child, facts)));
-      invalidate(op, facts);
+      if (op.op === "loop" || op.op === "try_table") {
+        invalidate(op, facts, ranges);
+        ranges.clear();
+      }
+      const condition = boxesNumber && op.op === "if" ? i32Condition(ops, i) : undefined;
+      out.push(
+        rewriteChildren(op, (child) =>
+          rewrite(child, facts, refineI32(ranges, condition, op.op === "if" && child === op.then)),
+        ),
+      );
+      invalidate(op, facts, ranges);
+      switch (op.op) {
+        case "br":
+        case "br_if":
+        case "br_table":
+        case "br_on_non_null":
+        case "return":
+        case "return_call":
+        case "function.tail_call":
+        case "throw":
+        case "rethrow":
+        case "unreachable":
+          ranges.clear();
+      }
     }
     const result: NeutralInstr[] = [];
     for (let i = 0; i < out.length; i++) {
@@ -197,18 +328,23 @@ function specialize(
     cache.set(ops, result);
     return result;
   }
-  const body = rewrite(fn.body, new Map());
+  const body = rewrite(fn.body, new Map(), new Map());
   return { ...fn, body, locals };
 }
 
 /** Share only proven Number projections, never the result of JS coercion. */
-export function specializeNumberRegions<M extends PhysicalModuleStorage<NeutralInstr>>(original: M, closed: M): M {
+export function specializeNumberRegions<M extends PhysicalModuleStorage<NeutralInstr>>(
+  original: M,
+  closed: M,
+  onProject?: (index: number) => void,
+): M {
   const native = numericProjection(original, closed);
   if (!native) return closed;
-  return native.finish(
-    closed.functions.map((fn, index) => {
-      const type = native.signature(index);
-      return type ? specialize(fn, type.params.length, native) : fn;
-    }),
-  );
+  const functions = closed.functions.map((fn, index) => {
+    const type = native.signature(index);
+    return type ? specialize(fn, type.params.length, native) : fn;
+  });
+  const projector = native.projector();
+  if (projector !== undefined) onProject?.(projector);
+  return native.finish(functions);
 }
