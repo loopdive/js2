@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8579 — the built-ins that the library calls, taken once when it starts, before the program can replace one. No
+// #8579 — the built-ins that the libraries call, taken once when they start, before the program can replace one. No
 // function of another module names a built-in or uses syntax that calls one through a property (`for...of`, spread, array patterns).
 
 const apply = Reflect.apply;
@@ -34,10 +34,10 @@ export function getSlots<Slots>(map: SlotMap<Slots>, object: object): Slots | un
   return apply(weakMapGet, map, [object]);
 }
 
-/** RequireInternalSlot: the slots of `object`, or a TypeError where it is not a Temporal object of the type `name`. */
+/** RequireInternalSlot: the slots of `object`, or a TypeError where it is not of the type `name`. */
 export function requireSlots<Slots>(map: SlotMap<Slots>, object: object, name: string): Slots {
   const slots = getSlots(map, object);
-  if (slots === undefined) throw typeError(`receiver is not a Temporal.${name}`);
+  if (slots === undefined) throw typeError(`receiver is not a ${name}`);
   return slots;
 }
 
