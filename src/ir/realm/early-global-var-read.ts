@@ -107,7 +107,7 @@ function varsOfRealmGlobals(
  * The answer takes the code to look at: `declaration`, which may be called before any statement runs, or without one the
  * top level of all `sources`, each in the order it is evaluated in. (#8373) A function of no source in `sources`, a
  * realm library's, reads names of its own. So a unit is asked about before it is lowered. A
- * function whose body is the abort (`aborted`) reads nothing.
+ * function whose body is the abort, or (#9021) a statement its throw (`aborted`), reads nothing.
  */
 export function earlyGlobalVarReads(
   scripts: readonly ts.SourceFile[],
@@ -115,7 +115,7 @@ export function earlyGlobalVarReads(
   repeated: RepeatedGlobals,
 ): (
   declaration: ts.FunctionLikeDeclaration | undefined,
-  aborted: (fn: ts.FunctionLikeDeclaration) => boolean,
+  aborted: (node: ts.Node) => boolean,
 ) => ts.Identifier | undefined {
   const vars = varsOfRealmGlobals(scripts, repeated);
   if (vars.size === 0) return () => undefined;
@@ -129,7 +129,7 @@ export function earlyGlobalVarReads(
     const visit = (nodes: readonly ts.Node[], stored: Set<string>): ts.Identifier | undefined => {
       for (const node of nodes) {
         if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) continue;
-        if (ts.isFunctionLike(node) && aborted(node as ts.FunctionLikeDeclaration)) continue;
+        if (aborted(node)) continue;
         if (ts.isIdentifier(node)) {
           if (!vars.has(node.text) || stored.has(node.text) || resolvesBelowScript(node)) continue;
           if (stores(node)) stored.add(node.text);

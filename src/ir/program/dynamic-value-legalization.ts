@@ -108,6 +108,7 @@ import { sharedRegExpToString } from "./regexp-to-string.js";
 import { dynamicJsonStringify, sharedJsonSerialize } from "./dynamic-json-stringify.js";
 import {
   ARRAY_TO_LOCALE_STRING_HELPER,
+  APPEND_ITERATED_HELPER,
   ARRAY_TO_STRING_HELPER,
   BIND_THIS_HELPER,
   JSON_FORMAT_HELPER,
@@ -157,7 +158,12 @@ import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
 import { sharedArrayFrom } from "./dynamic-array-from.js";
 import { sharedTypedArrayFrom } from "./dynamic-typed-array-from.js";
-import { appendArrayElement, spreadArrayElements, dynamicArrayLiteral } from "./dynamic-array-constructors.js";
+import {
+  appendArrayElement,
+  appendIterated,
+  spreadArrayElements,
+  dynamicArrayLiteral,
+} from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { ELEMENT_OPERATION_ALGORITHMS } from "./dynamic-typed-array-define.js";
@@ -332,6 +338,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [PREPARED_WITH_BINDING, dynamicWithBinding],
   [ARRAY_APPEND_HELPER, appendArrayElement],
   [ARRAY_SPREAD_HELPER, spreadArrayElements],
+  [APPEND_ITERATED_HELPER, appendIterated],
   [IR_DYN_FOR_OF_ARRAY, dynamicForOfArray],
   [IR_DYN_LENGTH_OF_ARRAY_LIKE, dynamicLengthOfArrayLike],
   [IR_DYN_ITERATOR_OPEN, dynamicIteratorOpen],
