@@ -2,7 +2,7 @@
 import { dynamicImportHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { COLLECTION_FILL_ALGORITHMS } from "./dynamic-collections.js";
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
-import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./dynamic-proxy.js";
+import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
 import { throughProxies } from "./proxy-target-checks.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";

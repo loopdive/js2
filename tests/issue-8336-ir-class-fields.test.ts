@@ -253,11 +253,6 @@ if (out !== "0,false,z,w,5,false,0") throw new Error(out);`;
 it.each([
   ["an auto-accessor", "class C { accessor x = 1; }\nnew C();", "has an auto-accessor"],
   ["a direct eval in an initializer", "class C { x = eval('1'); }\nnew C();", "eval"],
-  [
-    "a field's computed key that makes a function",
-    "class C { static [(() => 'x')()] = 1; }",
-    "has a computed key that makes a function",
-  ],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),

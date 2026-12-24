@@ -16,7 +16,6 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import {
   hasDynamicScope,
-  isNonReferenceName,
   isPlainAssignmentTarget,
   isDeleteOperand,
   isStoreTarget,
@@ -24,12 +23,12 @@ import {
   skipOuterExpressions,
   storedValue,
 } from "../../shared/binding-writes.js";
-import { identifierIndex } from "../../shared/callee-name-index.js";
 import { ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { suspends } from "../analysis/loop-counter.js";
 import { isEqualityOperator, isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
+import { type ArrayFill, fillStatement, isOnlyConstructed, referencesTo } from "../arrays/typed-array-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import {
   BUFFER_LAYOUTS,
@@ -73,10 +72,8 @@ export interface NumberBufferAccess {
   readonly property?: IrNumberBuffer;
 }
 
-export interface NumberBufferFill {
+export interface NumberBufferFill extends ArrayFill {
   readonly memory: NumberMemory;
-  readonly array: ts.Expression;
-  readonly value: ts.Expression;
 }
 
 export interface SourceNumberBuffers {
@@ -279,11 +276,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   };
   /** The members of a typed array are its prototype's, which other uses of its constructor reach. */
   const keepsMembers = (allocator: ts.Identifier | undefined): boolean =>
-    allocator === undefined ||
-    (prototypesArePristine() &&
-      sourceFiles.every((file) =>
-        referencesTo(allocator.text, file).every(({ parent }) => ts.isNewExpression(parent) || ts.isTypeNode(parent)),
-      ));
+    allocator === undefined || (prototypesArePristine() && isOnlyConstructed(allocator.text, sourceFiles));
   /** The store converts the value to a number, so it may be anything the checker types a number. */
   const storesAsNumber = (value: ts.Expression): boolean =>
     oracle.typeFactOf(value).kind === "number" || isNumber(value);
@@ -366,20 +359,6 @@ function isInitializedFor(use: ts.Expression, declaration: ts.Declaration): bool
   if (ts.isParameter(declaration)) return true;
   const block = ts.findAncestor(declaration, ts.isVariableStatement)?.parent;
   return use.pos >= declaration.end && !(block && ts.isCaseOrDefaultClause(block));
-}
-
-/** `array.fill(value);` */
-function fillStatement(call: ts.Node): Omit<NumberBufferFill, "memory"> | undefined {
-  if (!ts.isCallExpression(call) || ts.isOptionalChain(call) || !ts.isExpressionStatement(call.parent))
-    return undefined;
-  const { expression: callee, arguments: args } = call;
-  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== "fill") return undefined;
-  const [value] = args;
-  return value && args.length === 1 && !ts.isSpreadElement(value) ? { array: callee.expression, value } : undefined;
-}
-
-function referencesTo(name: string, file: ts.SourceFile): readonly ts.Identifier[] {
-  return (identifierIndex(file).get(name) ?? []).filter((identifier) => !isNonReferenceName(identifier));
 }
 
 /** `const X = …` of a module, which exports it nowhere here and has no code that finds names at run time. */
