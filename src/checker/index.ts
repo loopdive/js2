@@ -20,7 +20,7 @@ import { withFixedWidthTypes } from "./fixed-width-types.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
-import { parseUserSource } from "./parse-user-source.js";
+import { asModule, parseUserSource } from "./parse-user-source.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
 // This module no longer probes `typeof window` / `typeof process` directly
@@ -489,12 +489,12 @@ export interface AnalyzeOptions {
    */
   requireIsOrdinary?: boolean;
   /**
-   * Every source is a Module (§16.2), even one that imports and exports nothing: its top level is strict, its
+   * Every source, or (#8894) each of these files, is a Module (§16.2), even one that imports and exports nothing: its top level is strict, its
    * bindings are its own, and `await` is a keyword there, so `await /1/` awaits a regular expression.
    *
    * Only consumed by `analyzeMultiSource`.
    */
-  moduleGoal?: boolean;
+  moduleGoal?: boolean | ReadonlySet<string>;
 }
 
 /**
@@ -1188,6 +1188,7 @@ export function analyzeMultiSource(
     }
   }
 
+  const moduleGoal = analyzeOptions?.moduleGoal;
   const normalizedEntry = normalizeMultiFileName(entryFile);
   const rootNames = Array.from(normalizedFiles.keys());
 
@@ -1200,7 +1201,8 @@ export function analyzeMultiSource(
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
-        return parseUserSource(name, userContent, languageVersion, true, multiFileScriptKind(name));
+        const goal = moduleGoal instanceof Set && moduleGoal.has(name) ? asModule(languageVersion) : languageVersion;
+        return parseUserSource(name, userContent, goal, true, multiFileScriptKind(name));
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;
@@ -1240,7 +1242,7 @@ export function analyzeMultiSource(
     noEmit: true,
     // Enable JSX parsing when any input file is .tsx/.jsx (#1531).
     ...(hasJsxFile ? { jsx: ts.JsxEmit.ReactJSX } : {}),
-    ...(analyzeOptions?.moduleGoal ? { moduleDetection: ts.ModuleDetectionKind.Force } : {}),
+    ...(moduleGoal === true ? { moduleDetection: ts.ModuleDetectionKind.Force } : {}),
   };
   if (analyzeOptions?.allowJs) {
     compilerOptions.allowJs = true;

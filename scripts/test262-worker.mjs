@@ -1,5 +1,6 @@
 import {
   capturePreparedJobRequest,
+  preparedJobOptions,
   compileResultHasErrors,
   refusePreparedArtifactPaths,
   observePreparedExecutionJobResult,
@@ -2166,7 +2167,7 @@ process.on("message", async (msg) => {
       temporal,
       linkedHarness,
       msg.scriptGoal === true,
-      preparedRequest && { ...preparedRequest, moduleGoal: msg.inferModuleStrictArguments === true },
+      preparedRequest && { ...preparedRequest, ...preparedJobOptions(msg, fixtureGraph) },
     );
     preparedResult = result;
     preparedCompilationSucceeded = !compileResultHasErrors(result);

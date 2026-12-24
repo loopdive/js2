@@ -89,7 +89,7 @@ const COMPLETE_CONSTRUCTORS = [
 export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([
   ...COMPLETE_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
   // Proxy has no `prototype`.
-  ...["%Math%", "%JSON%", "%Reflect%", "%Proxy%", "%Error%"],
+  ...["%Math%", "%JSON%", "%Reflect%", "%Atomics%", "%Proxy%", "%Error%"],
   ...["%IteratorPrototype%", "%GeneratorPrototype%", "%GeneratorFunction.prototype%"],
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
   ...LAZY_ITERATOR_KINDS.map(lazyIteratorPrototypeId),

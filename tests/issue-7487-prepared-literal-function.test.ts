@@ -336,23 +336,23 @@ describe("#7487 — claimed only when the source's unit lowered (#7363 A4's admi
 
   // RV-PR7556 finding 5: a failing Function text must not take the eval texts with it.
   it.each(SETTINGS)("keeps the eval texts when a Function text fails (%s)", async (_setting, settings) => {
-    // The dynamic import is a valid Function body whose IR unit cannot lower.
-    const source = 'eval("1;");\ndo { break; Function("specifier", "return import(specifier)"); } while (false);';
+    // The tagged template is a valid Function body whose IR unit cannot lower.
+    const source = 'eval("1;");\ndo { break; Function("tag", "return tag`x`"); } while (false);';
     expect(await sourcesOf(source, settings)).toEqual(["test.js", "<eval:0>.js"]);
   });
 
   it("compiles a never-run site whose body does not lower exactly as without the site", async () => {
     // The parenthesized parameter string prevents the comparison source from becoming a literal site.
-    const site = await binary(deadSites('Function("specifier", "return import(specifier)");'));
-    const none = await binary(deadSites('Function(("specifier"), "return import(specifier)");'));
+    const site = await binary(deadSites('Function("tag", "return tag`x`");'));
+    const none = await binary(deadSites('Function(("tag"), "return tag`x`");'));
     expect(site).toBeDefined();
     expect(site).toEqual(none);
   });
 
   it("answers a reached site whose body does not lower with the body's own refusal", async () => {
-    expect(
-      errorsOf(await compile('Function("specifier", "return import(specifier)")();', options, undefined, "refuse")),
-    ).toEqual(["ir/from-ast: unsupported expression kind ImportKeyword in __js2wasm_dynamic_function_0"]);
+    expect(errorsOf(await compile('Function("tag", "return tag`x`")();', options, undefined, "refuse"))).toEqual([
+      "ir/from-ast: unsupported expression kind TaggedTemplateExpression in __js2wasm_dynamic_function_0",
+    ]);
   });
 });
 
