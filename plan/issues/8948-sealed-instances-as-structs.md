@@ -55,8 +55,22 @@ has the same fields, each of one type, and nothing in the program looks at the o
   same TypeError as before.
 - **Quality criterion:** outside `sealed-*.ts` no code knows a sealed class; no module above 400 lines; programs without
   a sealed constructor keep their bytes.
+- **When the proof runs:** `sealedLayoutsOf` of [8940](8940-sealed-layouts.md) takes about as long as checking the types,
+  so only a program that spells `new` runs it.
 - **Check:** programs against node with every kind of field, null receivers, `instanceof`, twin constructors of equal
   fields, dynamic use; `scripts/prepared-byte-identity.mts` for the others.
+
+## Result
+
+CPU time of one run on 2026-12-24, best of many, on a busy machine, against main of the same day; `wasm-opt` not used:
+
+| Program   | main     | typed fields | Bytes             |
+| --------- | -------- | ------------ | ----------------- |
+| richards  | 2,775 us | 1,180 us     | 210,859 → 203,855 |
+| deltablue | 4,880 us | 2,360 us     | 243,559 → 235,262 |
+
+Not done: an `int32` field is stored as `f64`; class constructors are open in 8940; a method call goes through
+`__call_fn_method_N` with its function kept in a global; a local that is assigned twice boxes a field's number.
 
 ## Typed calls (the next step)
 

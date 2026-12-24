@@ -5,12 +5,14 @@
  * in every `new`, and the one function that a method's key always finds. Only the first use looks it up.
  */
 import type { IrBindingId, IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type { ts } from "../../ts-api.js";
+import { sealedLayoutsOf } from "../analysis/object-flow/sealed-objects.js";
 import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
 import { createIrBindingId } from "../identity-values.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
-import type { SealedConstructorId, SealedLayouts, SealedSource } from "../program/sealed-layouts.js";
+import type { SealedConstructorId, SealedSource } from "../program/sealed-layouts.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { type SealedHomes, sealedSites, type SealedSites } from "./sealed-instances.js";
 import { sealedShapes } from "./sealed-shapes.js";
@@ -33,10 +35,14 @@ const NO_SITES: SealedSource = { accesses: new Map(), constructions: new Map() }
 
 /** Undefined where no constructor is sealed; the storage is then as it was. */
 export function prepareSealedProgram(
-  layouts: SealedLayouts,
-  identity: Pick<IrPlanningIdentityContext, "unitByUnitId" | "declarationByUnitId">,
+  sources: readonly ts.SourceFile[],
+  checker: ts.TypeChecker,
+  identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
 ): SealedProgram | undefined {
+  // The proof takes about as long as checking the types, so a program without a `new` does without it.
+  if (!sources.some(({ text }) => /\bnew\b/.test(text))) return undefined;
+  const layouts = sealedLayoutsOf(sources, checker, identity);
   const shapes = sealedShapes(layouts, (id) => identity.unitByUnitId.get(id as IrUnitId)?.displayName);
   if (!shapes) return undefined;
   const homes = new Map<string, IrGlobalRef>();

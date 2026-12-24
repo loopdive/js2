@@ -156,17 +156,20 @@ export class SealedMember {
 
   /** The [[Get]]: a number, a Boolean or a string where every receiver holds one, else the dynamic value. */
   read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
-    const { key, hasOtherReceivers } = this.access;
-    const generic = (object: IrValueId) => builder.emitDynMemberGet(object, namedKey(builder, key));
-    const found = this.access.target === "field" ? this.fields(builder, receiver) : this.methods(builder, receiver);
-    if (!found) return generic(this.prototypeOf(builder, receiver));
+    const { key, hasOtherReceivers, receivers, target } = this.access;
+    const found = target === "method" ? this.methods(builder, receiver) : this.fields(builder, receiver);
+    const isComplete = found.length === receivers.length;
     const [first, ...others] = found.map(({ type }) => type);
-    const result = !hasOtherReceivers && others.every((type) => irTypeEquals(type, first!)) ? first! : irDynamic();
+    const isOneType = isComplete && !hasOtherReceivers && others.every((type) => irTypeEquals(type, first!));
+    const result = isOneType ? first! : irDynamic();
     const into = (value: IrValueId) =>
       result.kind === "dynamic" ? boxed(builder, value) : unboxed(builder, value, result);
     const from = (index: number): IrValueId => {
       const alternative = found[index];
-      if (!alternative) return into(generic(receiver));
+      if (!alternative) {
+        const start = isComplete ? receiver : this.prototypeOf(builder, receiver);
+        return into(builder.emitDynMemberGet(start, namedKey(builder, key)));
+      }
       const own = () => into(alternative.read());
       if (this.isLast(index)) return own();
       const isInstance = builder.emitClassInstanceOf(receiver, alternative.shape);
@@ -183,11 +186,11 @@ export class SealedMember {
     }));
   }
 
-  /** The method of each receiver, or undefined where a lookup is needed. */
-  private methods(builder: IrFunctionBuilder, receiver: IrValueId): Alternative[] | undefined {
-    const { key, receivers, target } = this.access;
-    const homes = target === "method" ? receivers.map((id) => this.homes.method(id, key)) : [];
-    if (!homes.length || homes.includes(undefined)) return undefined;
+  /** The method of each receiver, or none where one needs a lookup. */
+  private methods(builder: IrFunctionBuilder, receiver: IrValueId): Alternative[] {
+    const { key, receivers } = this.access;
+    const homes = receivers.map((id) => this.homes.method(id, key));
+    if (homes.includes(undefined)) return [];
     const find = () =>
       builder.emitDynMemberGet(prototypeSlot(builder, receiver, this.shapes.header), namedKey(builder, key));
     return receivers.map((id, index) => ({
@@ -203,8 +206,8 @@ export class SealedMember {
 
   /** The [[Set]] of `value`, which was evaluated after the receiver. */
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean): void {
-    const { key, target } = this.access;
-    const slots = target === "field" ? this.slots() : [];
+    const { key } = this.access;
+    const slots = this.slots();
     const from = (index: number): void => {
       const slot = slots[index];
       if (!slot) {
@@ -226,10 +229,12 @@ export class SealedMember {
     from(0);
   }
 
+  /** The slots of the receivers that have the key as a field. */
   private slots(): Slot[] {
-    return this.access.receivers.map((id) => {
+    return this.access.receivers.flatMap((id) => {
       const { shape, fields } = this.shapes.byConstructor.get(id)!;
-      return { shape, storage: fields.get(this.access.key)!.storage };
+      const field = fields.get(this.access.key);
+      return field ? [{ shape, storage: field.storage }] : [];
     });
   }
 
