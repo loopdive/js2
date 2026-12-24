@@ -53,8 +53,10 @@ module exports keep their types, because the host calls them by those.
 On that path the option `trustTypes` (off by default) lets the compiler believe
 the types of fields, methods and functions. Class-based programs get up to 45 %
 smaller and sometimes a little faster. A value that came through `any`, an
-assertion (`as`, `!`), an optional or a deleted field, or a file with an error or
-a `@ts-ignore` is not trusted: its type stays a hint.
+assertion (`as`, `!`), an element read, an optional or a deleted field is not
+trusted: its type stays a hint. If TypeScript reports an error in any file of the
+program, or a comment such as `@ts-ignore` silences one, no field or method is
+trusted.
 
 What TypeScript accepts without any of these can still be wrong, and then the
 program silently computes with another value than JavaScript would, for example
@@ -66,7 +68,9 @@ program silently computes with another value than JavaScript would, for example
   `{ x: number }`), or `{ x: 1, ...other }` takes another `x`
 - a class only declares the field: `declare x: number`, or an interface of the
   same name
-- a method runs on an object that is not of its class, taken by a computed name
+- a property that is added to a function is read before it is stored
+- a method claims `this is …` about its object
+- a method runs on an object that got it by a spread: `{ ...other }`
 
 ### The one opt-in exception: `type i32 = number`
 

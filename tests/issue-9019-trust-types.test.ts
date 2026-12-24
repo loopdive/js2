@@ -123,6 +123,24 @@ const MEMBERS: Record<string, string> = {
     "class A { m(): number { return 1; } } class B extends A { m(): any { return 'abc'; } } export function run(): number { const a: A = new B(); return kind(a.m()); }",
   "an overriding field with any":
     "class A { v: number = 1; } class B extends A { v: any = 'abc'; } export function run(): number { const a: A = new B(); return kind(a.v); }",
+  "a spread of any":
+    'interface C { w: number } function load(s: string): C { return { w: 1, ...JSON.parse(s) }; } export function run(): number { const z = load(\'{"w":"5"}\'); const w = z.w; return kind(w); }',
+  "a constructor that returns early":
+    "class P { x!: number; constructor(k: number) { if (k === 1) return; this.x = k; } g(): number { const q = this.x; return kind(q); } } export function run(): number { return new P(1).g(); }",
+  "a constructor behind an object":
+    "class P { x: number; constructor(x: number) { this.x = x; } g(): number { const q = this.x; return kind(q); } } export function run(): number { const a = new P(1); const C: any = a.constructor; return new C('s').g(); }",
+  "a constructor behind this":
+    "class P { x: number; static made: P; static { this.made = new (this as any)('s'); } constructor(x: number) { this.x = x; } g(): number { const q = this.x; return kind(q); } } export function run(): number { return P.made.g() * 10 + new P(1).g(); }",
+  "a method taken by a pattern":
+    "class P { m(v: number): number { const q = v; return kind(q); } } export function run(): number { const p = new P(); let f: any; ({ m: f } = p); return f('s') * 10 + p.m(1); }",
+  "a method taken by a key":
+    "class P { m(v: number): number { const q = v; return kind(q); } } export function run(): number { const p = new P(); const k = 'm' + ''; const f: any = (p as any)[k]; return f('s') * 10 + p.m(1); }",
+  "a method taken from its class":
+    "class A { x: number = 1; toString(): string { const q = this.x; return q === undefined ? 'none' : 'k'; } } export function run(): number { const a = new A(); const o: { toString(): string } = { toString: a.toString }; return o.toString().length * 10 + a.toString().length; }",
+  "an object made from a prototype":
+    "class P { x: number = 1; g(): number { const q = this.x; return kind(q); } } export function run(): number { const p = new P(); return Object.create(Object.getPrototypeOf(p)).g() * 10 + p.g(); }",
+  "a variable that later takes an element":
+    "class S { lo: number = 1; a: number[] = [4, 9]; max(): number { let m = this.lo; for (let i = 0; i < 2; i++) { if (this.a[i] > m) m = this.a[i]; } return m; } } export function run(): number { return new S().max(); }",
   "a silenced error":
     "export function run(): number { const p = { x: 1 };\n// @ts-ignore\nconst o: { x: number } = {};\nreturn kind(o.x) * 10 + p.x; }",
   "an error TypeScript reports":

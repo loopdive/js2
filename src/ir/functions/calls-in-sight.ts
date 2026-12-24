@@ -67,9 +67,16 @@ export function passedArguments(
   calls: CallsInSight,
 ): readonly ts.Expression[] | undefined {
   const { parent: fn, initializer } = parameter;
-  const index = (fn as NamedFunction).parameters.indexOf(parameter);
-  const passes = calls.get(fn)?.map((call) => call.arguments);
-  if (!passes?.length || initializer) return undefined;
+  const known = initializer ? undefined : calls.get(fn);
+  return known?.length ? argumentsAt((fn as NamedFunction).parameters.indexOf(parameter), known) : undefined;
+}
+
+/** The argument each of `calls` passes at `index`, or `undefined` where one passes none or spreads an array. */
+export function argumentsAt(
+  index: number,
+  calls: readonly (ts.CallExpression | ts.NewExpression)[],
+): readonly ts.Expression[] | undefined {
   const isPassed = (args: readonly ts.Expression[]): boolean => index < args.length && !args.some(ts.isSpreadElement);
+  const passes = calls.map((call) => call.arguments ?? []);
   return passes.every(isPassed) ? passes.map((args) => args[index]!) : undefined;
 }

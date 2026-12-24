@@ -16,16 +16,19 @@ import { unwrapTypeErasedExpression } from "../../shared/transparent-expressions
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
-import { isBitwiseOperator, isNumericArithmeticOperator } from "../analysis/operand-admissibility.js";
+import { yieldsOperand, yieldsRight } from "../analysis/carrier-expression.js";
+import {
+  isBitwiseOperator,
+  isComparisonResultOperator,
+  isNumericArithmeticOperator,
+} from "../analysis/operand-admissibility.js";
 import { returnedExpressions } from "../functions/function-body-shape.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import type { PassedValues } from "./program-calls.js";
 import type { ProgramStores } from "./program-stores.js";
+import { isFunctionValue, type Primitive, soundMembers } from "./sound-members.js";
 
-/** A type that every value of it shows by itself. */
-export type Primitive = "number" | "string" | "boolean";
-
-export function primitiveOf(fact: TypeFact): Primitive | undefined {
+function primitiveOf(fact: TypeFact): Primitive | undefined {
   if (fact.kind === "number" || fact.kind === "string" || fact.kind === "boolean") return fact.kind;
   if (fact.kind !== "union" || fact.nullable || fact.undefinable) return undefined;
   const [first, ...others] = fact.parts.map(primitiveOf);
@@ -35,27 +38,15 @@ export function primitiveOf(fact: TypeFact): Primitive | undefined {
 /** The type of a value, if it is one of the three and surely right. */
 export type SoundPrimitive = (value: ts.Expression) => Primitive | undefined;
 
-export interface SoundnessProgram {
+interface SoundnessProgram {
   readonly checker: ts.TypeChecker;
   readonly oracle: TypeOracle;
   readonly stores: ProgramStores;
   readonly passed: PassedValues;
   /** The name reads the built-in of that name. */
   readonly isBuiltin: (name: ts.Identifier) => boolean;
-  /** TypeScript has checked the file and accepts it. */
-  readonly isChecked: (source: ts.SourceFile) => boolean;
 }
 
-const COMPARISONS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ...[ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken],
-  ...[ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken],
-  ...[ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken],
-  ...[ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken],
-  ...[ts.SyntaxKind.InKeyword, ts.SyntaxKind.InstanceOfKeyword],
-]);
-const CHOICES: ReadonlySet<ts.SyntaxKind> = new Set([
-  ...[ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken],
-]);
 const ALWAYS_SOUND: ReadonlySet<ts.SyntaxKind> = new Set([
   ...[ts.SyntaxKind.NumericLiteral, ts.SyntaxKind.StringLiteral, ts.SyntaxKind.NoSubstitutionTemplateLiteral],
   ...[ts.SyntaxKind.TemplateExpression, ts.SyntaxKind.TypeOfExpression],
@@ -66,30 +57,17 @@ const ALWAYS_SOUND: ReadonlySet<ts.SyntaxKind> = new Set([
 const CONVERSIONS: ReadonlySet<string> = new Set([
   ...["Number", "String", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite"],
 ]);
-const PRIMITIVE_KEYWORDS: ReadonlySet<ts.SyntaxKind | undefined> = new Set([
-  ...[ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.StringKeyword, ts.SyntaxKind.BooleanKeyword],
-]);
 
-export function soundValues({
-  checker,
-  oracle,
-  stores,
-  passed,
-  isBuiltin,
-  isChecked,
-}: SoundnessProgram): SoundPrimitive {
+export function soundValues({ checker, oracle, stores, passed, isBuiltin }: SoundnessProgram): SoundPrimitive {
   const solved = leastFixpointOfQuestions();
   const primitiveAt = (node: ts.Node): Primitive | undefined => primitiveOf(oracle.typeFactOf(node));
   const mayLie = solved((value: ts.Expression): boolean => !isSoundExpression(value));
   const isSound = (value: ts.Expression): boolean => !mayLie(value);
   const isSoundOf = (value: ts.Expression, type: Primitive | undefined): boolean =>
     type !== undefined && primitiveAt(value) === type && isSound(value);
-  /** `value` is what a place of the type `held` says. Of an object only TypeScript knows whether it fits the place. */
+  /** `value` is what a place of the type `held` says. That an object fits its place only a TypeScript file shows. */
   const isSoundAs = (value: ts.Expression, held: Primitive | undefined): boolean =>
-    held ? isSoundOf(value, held) : isSound(value) && isChecked(value.getSourceFile());
-  /** An element store or call by a key that is no number may have any name. */
-  const mayHideName = solved((all: ProgramStores): boolean => !all.keys.every((key) => isSoundOf(key, "number")));
-
+    held ? isSoundOf(value, held) : isSound(value) && isTypeScript(value.getSourceFile());
   const isSoundExpression = (written: ts.Expression): boolean => {
     const value = ts.isParenthesizedExpression(written) ? skipOuterExpressions(written) : written;
     const asserted = unwrapTypeErasedExpression(value);
@@ -100,17 +78,17 @@ export function soundValues({
     if (ts.isBinaryExpression(value)) return isSoundBinary(value);
     if (ts.isConditionalExpression(value)) return isSound(value.whenTrue) && isSound(value.whenFalse);
     if (ts.isIdentifier(value)) return isSoundName(value);
-    if (ts.isPropertyAccessExpression(value)) return !value.questionDotToken && isSoundProperty(value);
+    if (ts.isPropertyAccessExpression(value)) return !value.questionDotToken && members.isSoundProperty(value);
     if (ts.isNewExpression(value)) return isSoundNew(value);
     if (ts.isCallExpression(value)) return !value.questionDotToken && isSoundCall(value);
-    return value.kind === ts.SyntaxKind.ThisKeyword && isSoundThis(value);
+    return value.kind === ts.SyntaxKind.ThisKeyword && members.isSoundThis(value);
   };
   const isSoundPrefix = ({ operator, operand }: ts.PrefixUnaryExpression): boolean =>
     operator === ts.SyntaxKind.ExclamationToken || operator === ts.SyntaxKind.PlusToken || isSoundOf(operand, "number");
   const isSoundBinary = (value: ts.BinaryExpression): boolean => {
     const { left, right } = value;
     const { kind } = value.operatorToken;
-    if (COMPARISONS.has(kind)) return true;
+    if (isComparisonResultOperator(kind)) return true;
     // A BigInt beside a Number throws, so one operand decides.
     if (isNumericArithmeticOperator(kind) || isBitwiseOperator(kind) || isNumericCompoundAssignment(kind))
       return isSoundOf(left, "number") || isSoundOf(right, "number");
@@ -118,11 +96,11 @@ export function soundValues({
       return primitiveAt(value) === "string"
         ? isSoundOf(left, "string") || isSoundOf(right, "string")
         : isSoundOf(left, "number") && isSoundOf(right, "number");
-    if (CHOICES.has(kind)) {
+    if (yieldsOperand(kind)) {
       const type = primitiveAt(value);
       return isSoundOf(left, type) && isSoundOf(right, type);
     }
-    return (kind === ts.SyntaxKind.CommaToken || kind === ts.SyntaxKind.EqualsToken) && isSound(right);
+    return yieldsRight(value) && isSound(right);
   };
 
   /**
@@ -167,38 +145,15 @@ export function soundValues({
     const { name, initializer, questionToken } = parameter;
     if (!ts.isIdentifier(name) || initializer || questionToken || !onlySoundStores(name)) return true;
     const values = passed(parameter);
-    return !values || mayHideName(stores) || !values.every((value) => isSoundAs(value, primitiveAt(name)));
+    return !values || !members.areCallsKnown() || !values.every((value) => isSoundAs(value, primitiveAt(name)));
   });
 
-  const isSoundProperty = ({ expression, name }: ts.PropertyAccessExpression): boolean =>
-    isSound(expression) &&
-    !mayHideName(stores) &&
-    (isLibraryMember(name) ? stores.storesTo(name.text).length === 0 : isSoundMember(name));
-  /** Whatever object it is read from: every store to a property of this name is sound and of one type. */
-  const isSoundMember = (name: ts.MemberName): boolean => {
-    const [declared] = oracle.declarationsOf(name);
-    const held = stores.storesTo(name.text);
-    const type = primitiveAt(name);
-    if (!declared || held.length === 0 || !isDeclaredType(name, declared)) return false;
-    return held.every((store) => store && !ts.isMethodDeclaration(store) && isSoundAs(store, type));
-  };
-  const isLibraryMember = (name: ts.MemberName): boolean => {
-    const declarations = oracle.declarationsOf(name);
-    return (
-      declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile)
-    );
-  };
-  const isSoundThis = (value: ts.Expression): boolean => {
-    if (!stores.keepsReceivers || mayHideName(stores)) return false;
-    const owner = ts.findAncestor(value, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
-    return owner !== undefined && (ts.isMethodDeclaration(owner) || ts.isConstructorDeclaration(owner));
-  };
   const isSoundNew = ({ expression }: ts.NewExpression): boolean =>
     ts.isIdentifier(expression) && isSoundName(expression);
 
   const isSoundCall = (call: ts.CallExpression): boolean => {
     const callee = call.expression;
-    if (ts.isPropertyAccessExpression(callee)) return isSoundMethodCall(callee, primitiveAt(call));
+    if (ts.isPropertyAccessExpression(callee)) return members.isSoundMethodCall(callee, primitiveAt(call));
     if (!ts.isIdentifier(callee)) return false;
     const declaration = oracle.aliasedValueDeclarationOf(callee);
     if (!declaration) return false;
@@ -208,23 +163,6 @@ export function soundValues({
     const { initializer } = declaration;
     return initializer !== undefined && isFunctionValue(initializer) && answers(initializer, primitiveAt(call));
   };
-  const isSoundMethodCall = (
-    { expression, name }: ts.PropertyAccessExpression,
-    type: Primitive | undefined,
-  ): boolean => {
-    if (!isSound(expression) || mayHideName(stores)) return false;
-    const held = stores.storesTo(name.text);
-    if (isLibraryMember(name)) return held.length === 0 && answersPrimitive(name);
-    return (
-      held.length > 0 &&
-      held.every((store) => store && (ts.isMethodDeclaration(store) || isFunctionValue(store)) && answers(store, type))
-    );
-  };
-  /** The library promises it, whatever the type arguments are. */
-  const answersPrimitive = (name: ts.MemberName): boolean =>
-    oracle
-      .declarationsOf(name)
-      .every((declaration) => ts.isMethodSignature(declaration) && PRIMITIVE_KEYWORDS.has(declaration.type?.kind));
   const resultMayLie = solved((fn: ts.FunctionLikeDeclaration): boolean => {
     // The signatures of an overloaded function are not checked against its body.
     if (!fn.body || (fn.name && oracle.declarationsOf(fn.name).length > 1)) return true;
@@ -235,8 +173,8 @@ export function soundValues({
     !resultMayLie(fn) &&
     (type === undefined || returnedExpressions(fn)?.every((value) => primitiveAt(value) === type) === true);
 
+  const members = soundMembers({ oracle, stores, solved, primitiveAt, isSound, isSoundAs, isDeclaredType, answers });
   return (value) => (isSound(value) ? primitiveAt(value) : undefined);
 }
 
-const isFunctionValue = (value: ts.Expression): value is ts.ArrowFunction | ts.FunctionExpression =>
-  ts.isArrowFunction(value) || ts.isFunctionExpression(value);
+const isTypeScript = (source: ts.SourceFile): boolean => (source.flags & ts.NodeFlags.JavaScriptFile) === 0;

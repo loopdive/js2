@@ -3,7 +3,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import { isTypePosition } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { type CallsInSight, passedArguments } from "../functions/calls-in-sight.js";
+import { argumentsAt, type CallsInSight, passedArguments } from "../functions/calls-in-sight.js";
 import type { ProgramStores } from "./program-stores.js";
 
 type Call = ts.CallExpression | ts.NewExpression;
@@ -25,15 +25,17 @@ export function passedValues(
   return (parameter) => {
     const fn = parameter.parent;
     if (ts.isFunctionDeclaration(fn)) return passedArguments(parameter, functions);
+    // A `this` parameter takes no argument.
     const index = fn.parameters.filter(({ name }) => name.getText() !== "this").indexOf(parameter);
-    const passed = callsOf(fn)?.map(({ arguments: args }) =>
-      args?.some(ts.isSpreadElement) ? undefined : args?.[index],
-    );
-    return passed?.every((argument) => argument !== undefined) ? (passed as ts.Expression[]) : undefined;
+    const calls = callsOf(fn);
+    return calls && argumentsAt(index, calls);
   };
 }
 
-/** Every `new C(…)`, for the classes that the program names for nothing else. One that is extended is a value. */
+/**
+ * Every `new C(…)`, for the classes that the program uses for nothing else: one that is extended is a value, and one
+ * whose static member reads `this` other than for a property is too.
+ */
 function constructionsInSight(
   sources: readonly ts.SourceFile[],
   oracle: TypeOracle,
@@ -65,3 +67,6 @@ function constructionsInSight(
   for (const declaration of usedAsValues) found.delete(declaration);
   return found;
 }
+
+const isFunctionWithThis = (node: ts.Node): boolean =>
+  ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isObjectLiteralElementLike(node);

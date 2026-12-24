@@ -35,10 +35,12 @@ A value the source marks as unsure stays dynamic, also after it went through var
 
 - `any`, an assertion (`as`, `!`), a user-written type guard, or a narrowing that a later write may outdate
 - an element read (`a[i]` may be missing), a destructured value, an optional field or parameter
-- `JSON.parse`, an object a library makes, a JavaScript file, a file with an error, `@ts-ignore` or `@ts-nocheck`
+- `JSON.parse`, an object a library makes, an object from a JavaScript file
 - a field that any object of the program stores something else in. Fields are compared by name
-- `Object.assign`, `defineProperty`, `prototype`, `Proxy`, `eval` and stores under a computed name switch the trust in
-  fields and methods off for the program, since a store could then have any name
+- fields and methods are not trusted at all in a program with an error in a TypeScript file, with `@ts-ignore`,
+  `@ts-expect-error` or `@ts-nocheck`, with `Object.assign`, `defineProperty`, `getPrototypeOf`, `prototype`,
+  `.constructor`, `Proxy` or `eval`, with a store under a computed name, or with an unsure object in a spread
+- the parameters and `this` of a method that is read without a call, by name, in a pattern or by a computed name
 
 For the `string` and `boolean` annotations of plain functions the rule is stricter: the source shows the type of every
 value itself (a literal, a comparison, `+` of strings, a trusted parameter or call). No known program goes wrong there.
@@ -54,15 +56,15 @@ wrong memory access. Known, found by a review:
 - an object of a wider type: `{}` stored for `{ x: number }`, a method that overrides one with a wider parameter, an
   object spread that brings another `x`, a guard `this is …`
 - `declare x: number` without a value, an interface merged with a class
-- `this` of a method that is taken by a computed name, or copied by a rest or spread property
+- `this` of a method that a spread property copies
 
 The project lead chose this over an option without such cases (2026-12-24). `docs/faq.md` lists them for users.
 
 ## Implementation Plan
 
 - `src/ir/soundness/program-stores.ts`: every store and call by property name. `program-calls.ts`: what the calls pass;
-  for functions it asks `calls-in-sight.ts`. `sound-values.ts`: the proof, a least fixpoint of "may lie" questions
-  (`analysis/least-fixpoint.ts`). `trusted-members.ts`: the reads to convert.
+  for functions it asks `calls-in-sight.ts`. `sound-values.ts` and `sound-members.ts`: the proof, a least fixpoint of
+  "may lie" questions (`analysis/least-fixpoint.ts`). `trusted-members.ts`: the reads to convert.
 - `src/ir/functions/trusted-annotations.ts`, beside `number-parameters.ts`: the annotations of plain functions to keep.
 - It works on the source, like #9018: a believed read is written `+x` or `!!x`. No change to the IR, and none without the
   option.
@@ -87,6 +89,9 @@ Node on a noisy VM, best of 60, `wasm-opt -O3`, standalone, 2026-12-24:
 
 Fields still hold dynamic values, so number code on objects stays far behind V8. Fields and arrays with typed storage are
 not part of this issue; neither are exported functions, closures and strings of fields.
+
+A read that is known to be a number gives the variable it starts an f64 slot, so this rests on #9109: before it, a later
+store of an element or of a loop's value was refused, in plain JavaScript too.
 
 One program stops compiling with the option: a trusted `boolean` parameter used as the position of a string method
 (`"abc".charAt(b as any)`). The path refuses `"abc".charAt(1 < 2)` without the option too.

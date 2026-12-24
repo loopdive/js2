@@ -109,7 +109,7 @@ function yieldedValues(
 }
 
 /** `&&` / `||` / `??`: the value is one of the operands. */
-function yieldsOperand(op: ts.SyntaxKind): boolean {
+export function yieldsOperand(op: ts.SyntaxKind): boolean {
   return (
     op === ts.SyntaxKind.AmpersandAmpersandToken ||
     op === ts.SyntaxKind.BarBarToken ||

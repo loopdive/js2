@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9019) The property reads, method calls and method parameters whose declared `number` or `boolean` the option
- * `trustTypes` believes: TypeScript's own checks vouch for them, and nothing the source marks as unsure reaches them
- * (`sound-values.ts`). Such a read is converted to its type, which shows the type to the compiler and changes nothing
+ * `trustTypes` believes: TypeScript's own checks vouch for them, and no value the source marks as unsure is known to reach
+ * them (`sound-values.ts`). Such a read is converted to its type, which shows the type to the compiler and changes nothing
  * about a value that has it. So a program whose types do not hold may get a wrong answer, never a wrong memory access.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
@@ -15,7 +15,7 @@ import { passedValues } from "./program-calls.js";
 import { programStores } from "./program-stores.js";
 import { soundValues } from "./sound-values.js";
 
-export type ConvertedMembers = ReadonlyMap<ts.Expression, "number" | "boolean">;
+type ConvertedMembers = ReadonlyMap<ts.Expression, "number" | "boolean">;
 
 export function trustedMembers(
   program: ts.Program,
@@ -24,17 +24,17 @@ export function trustedMembers(
 ): ConvertedMembers {
   const checker = program.getTypeChecker();
   const converted = new Map<ts.Expression, "number" | "boolean">();
-  const stores = sources.some(hasDynamicScope) ? undefined : programStores(sources);
-  if (!stores) return converted;
   const typescript = sources.filter((source) => (source.flags & ts.NodeFlags.JavaScriptFile) === 0);
-  const accepted = new Set(typescript.filter((source) => isAccepted(program, source)));
+  // One wrong object anywhere may be read anywhere.
+  if (sources.some(hasDynamicScope) || !typescript.every((source) => isAccepted(program, source))) return converted;
+  const stores = programStores(sources);
+  if (!stores) return converted;
   const primitiveOf = soundValues({
     checker,
     oracle,
     stores,
     passed: passedValues(sources, oracle, stores, callsInSight(checker, sources)),
     isBuiltin: pristineBuiltinGlobal(checker, sources),
-    isChecked: (source) => accepted.has(source),
   });
   const visit = (node: ts.Node): void => {
     if (ts.isTypeNode(node)) return;

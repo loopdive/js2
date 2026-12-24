@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9019) What a program stores under each property name, and how it calls and constructs, by names alone: a type may
+ * (#9019) What a program stores under each property name, and which methods it calls or takes, by names alone: a type may
  * lie about the object, so no question here rests on one.
  */
 import {
-  assignedValue,
-  isAssignmentOperator,
   isDeleteOperand,
   isStoreTarget,
+  outermostParenthesized,
   skipOuterExpressions,
+  storedValue,
 } from "../../shared/binding-writes.js";
+import { objectLiteralDataPropertyName } from "../../shared/property-key-fold.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
 import { forEachChild, ts } from "../../ts-api.js";
 
@@ -25,12 +26,17 @@ export interface ProgramStores {
   readonly keepsReceivers: boolean;
   /** The keys of the stores and calls `o[key]`. One that is no number may be any name. */
   readonly keys: readonly ts.Expression[];
+  /** The other reads `o[key]`, which may take a method. */
+  readonly elementReads: readonly ts.ElementAccessExpression[];
+  /** What the object literals spread: its properties may have any name. */
+  readonly spreads: readonly ts.Expression[];
 }
 
 /** A program that names one of these may store or call by a route that no name shows. */
 const HIDDEN_ROUTES: ReadonlySet<string> = new Set([
   ...["assign", "defineProperty", "defineProperties", "setPrototypeOf", "__proto__", "prototype", "Reflect", "Proxy"],
-  ...["eval", "Function", "__defineGetter__", "__defineSetter__"],
+  ...["getPrototypeOf", "getOwnPropertyDescriptor", "getOwnPropertyDescriptors", "constructor", "eval", "Function"],
+  ...["__defineGetter__", "__defineSetter__"],
 ]);
 const RECEIVER_CHANGES: ReadonlySet<string> = new Set(["call", "apply", "bind"]);
 /** The language and the library call these. */
@@ -42,9 +48,11 @@ const CALLED_BY_LANGUAGE: ReadonlySet<string> = new Set([
 export function programStores(sources: readonly ts.SourceFile[]): ProgramStores | undefined {
   const stores = new Map<string, Store[]>();
   const calls = new Map<string, ts.CallExpression[]>();
-  const taken = new Set<string>(CALLED_BY_LANGUAGE);
+  const taken = new Set<string>();
   const methods = new Set<string>();
   const keys: ts.Expression[] = [];
+  const elementReads: ts.ElementAccessExpression[] = [];
+  const spreads: ts.Expression[] = [];
   let keepsReceivers = true;
   const store = (name: string | undefined, value: Store): boolean => {
     if (name === undefined) return false;
@@ -53,6 +61,7 @@ export function programStores(sources: readonly ts.SourceFile[]): ProgramStores 
     else stores.set(name, [value]);
     return true;
   };
+  const take = (name: string | undefined): boolean => name !== undefined && taken.add(name) !== undefined;
   /** Whether every store at and below `node` is known. */
   const isKnown = (node: ts.Node): boolean => {
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return true;
@@ -61,8 +70,11 @@ export function programStores(sources: readonly ts.SourceFile[]): ProgramStores 
     return isOwnKnown(node) && forEachChild(node, (child) => !isKnown(child)) !== true;
   };
   const isOwnKnown = (node: ts.Node): boolean => {
-    if (ts.isPropertyAssignment(node)) return store(nameOf(node.name), node.initializer);
-    if (ts.isShorthandPropertyAssignment(node)) return store(node.name.text, node.name);
+    if (ts.isSpreadAssignment(node) && !isStoreTarget(node.parent)) spreads.push(node.expression);
+    if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
+      if (isStoreTarget(node.parent)) return take(nameOf(node.name));
+      return store(nameOf(node.name), ts.isPropertyAssignment(node) ? node.initializer : node.name);
+    }
     if (ts.isPropertyDeclaration(node)) return storeField(node);
     if (ts.isMethodDeclaration(node)) {
       if (!node.body) return true;
@@ -74,9 +86,9 @@ export function programStores(sources: readonly ts.SourceFile[]): ProgramStores 
     if (ts.isParameterPropertyDeclaration(node, node.parent))
       return store(nameOf(node.name as ts.Identifier), undefined);
     if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
-      const name = nameOf(node.propertyName ?? (node.name as ts.Identifier));
-      if (name !== undefined) taken.add(name);
-      return node.dotDotDotToken !== undefined || name !== undefined;
+      // The rest is another object with the same methods.
+      if (node.dotDotDotToken) keepsReceivers = false;
+      return node.dotDotDotToken !== undefined || take(nameOf(node.propertyName ?? (node.name as ts.Identifier)));
     }
     if (ts.isPropertyAccessExpression(node)) return access(node, node.name.text);
     if (ts.isElementAccessExpression(node)) return element(node);
@@ -96,51 +108,41 @@ export function programStores(sources: readonly ts.SourceFile[]): ProgramStores 
       else calls.set(name, [parent]);
       return true;
     }
-    // `[o.x = 1] = values` stores what the pattern takes, not only the default.
-    if (isAssignment(parent) && parent.left === node && !isStoreTarget(parent))
-      return store(name, parent.operatorToken.kind === ts.SyntaxKind.EqualsToken ? assignedValue(parent) : parent);
-    if ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) && isUpdate(parent))
-      return store(name, parent);
-    // A pattern, the head of a loop, `delete`.
-    if (isStoreTarget(node) || isDeleteOperand(node)) return store(name, undefined);
-    taken.add(name);
-    return true;
+    if (isStoreTarget(node) || isDeleteOperand(node)) return store(name, ownStoredValue(node));
+    return take(name);
   };
   const element = (node: ts.ElementAccessExpression): boolean => {
     const key = skipOuterExpressions(node.argumentExpression);
     if (ts.isStringLiteralLike(key)) return !HIDDEN_ROUTES.has(key.text) && access(node, key.text);
     const isCalled = ts.isCallExpression(node.parent) && node.parent.expression === node;
     if (isCalled || isStoreTarget(node) || isDeleteOperand(node)) keys.push(node.argumentExpression);
+    else elementReads.push(node);
     return true;
   };
   if (!sources.every(isKnown)) return undefined;
-  if ([...methods].some((name) => taken.has(name) && !CALLED_BY_LANGUAGE.has(name))) keepsReceivers = false;
+  if ([...methods].some((name) => taken.has(name))) keepsReceivers = false;
   return {
     storesTo: (name) => stores.get(name) ?? [],
-    callsOf: (name) => (taken.has(name) ? undefined : (calls.get(name) ?? [])),
+    callsOf: (name) => (taken.has(name) || CALLED_BY_LANGUAGE.has(name) ? undefined : (calls.get(name) ?? [])),
     keepsReceivers,
     keys,
+    elementReads,
+    spreads,
   };
 }
 
-const isAssignment = (node: ts.Node): node is ts.BinaryExpression =>
-  ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind);
-const isUpdate = ({ operator }: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): boolean =>
-  operator === ts.SyntaxKind.PlusPlusToken || operator === ts.SyntaxKind.MinusMinusToken;
-
-/** The name of a member; `undefined` for a computed one. */
-function nameOf(name: ts.PropertyName): string | undefined {
-  if (
-    ts.isIdentifier(name) ||
-    ts.isPrivateIdentifier(name) ||
-    ts.isStringLiteralLike(name) ||
-    ts.isNumericLiteral(name)
-  )
-    return name.text;
-  return ts.isComputedPropertyName(name) && ts.isStringLiteralLike(name.expression) ? name.expression.text : undefined;
+/** The value the program spells for a store: none for a part of a pattern, the head of a loop or `delete`. */
+function ownStoredValue(target: ts.Expression): ts.Expression | undefined {
+  const { parent: use } = outermostParenthesized(target);
+  // `[o.x = 1] = values` stores what the pattern takes, not only the default.
+  return ts.isBinaryExpression(use) && isStoreTarget(use) ? undefined : storedValue(target);
 }
 
-/** The constructor stores `this.field = …` as a statement of its own, and uses `this` for nothing else. */
+/** The name of a member; `undefined` for a computed one. */
+const nameOf = (name: ts.PropertyName): string | undefined =>
+  ts.isPrivateIdentifier(name) ? name.text : (objectLiteralDataPropertyName(name) ?? undefined);
+
+/** The constructor stores `this.field = …` as a statement it always reaches, and uses `this` for nothing else. */
 function isSetByConstructor(field: ts.PropertyDeclaration): boolean {
   const maker = field.parent.members.find(ts.isConstructorDeclaration);
   if (!maker?.body) return false;
@@ -154,8 +156,10 @@ function isSetByConstructor(field: ts.PropertyDeclaration): boolean {
       left.name.text === nameOf(field.name)
     );
   };
-  const hidesThis = (node: ts.Node): boolean =>
-    (node.kind === ts.SyntaxKind.ThisKeyword && !isStoredField(node.parent)) || forEachChild(node, hidesThis) === true;
+  const mayLeaveUnset = (node: ts.Node): boolean =>
+    ts.isReturnStatement(node) ||
+    (node.kind === ts.SyntaxKind.ThisKeyword && !isStoredField(node.parent)) ||
+    forEachChild(node, mayLeaveUnset) === true;
   const isStoredField = (node: ts.Node): boolean => ts.isPropertyAccessExpression(node) && isStoreTarget(node);
-  return maker.body.statements.some(isOwnStore) && !hidesThis(maker.body);
+  return maker.body.statements.some(isOwnStore) && !mayLeaveUnset(maker.body);
 }

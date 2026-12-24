@@ -16706,6 +16706,14 @@
       "nextBoundary": "New #9019 module (what a program stores under each property name, asked before the IR is built); it moves with src/ir/functions/trusted-annotations.ts when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
+      "path": "src/ir/soundness/sound-members.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9019 module (which properties and methods surely have the type TypeScript gives them, asked before the IR is built); it moves with src/ir/functions/trusted-annotations.ts when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
       "path": "src/ir/soundness/sound-values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
