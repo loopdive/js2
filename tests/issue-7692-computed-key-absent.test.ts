@@ -158,9 +158,8 @@ ${runTimeKey("k", "map")} put(Object.prototype, k); var out = typeof read([], k)
     // does not spell it, so the realm leaves its accessor out.
     ["an error's V8 stack", `var e = new Error("m"); ${runTimeKey("k", "stack")} var out = typeof e[k];`],
     [
-      "the Error constructor's V8 statics",
-      `function get(r, k) { return r[k]; }
-var out = typeof get(Error, "captureStackTrace") + typeof get(Error, "stackTraceLimit");`,
+      "the Error constructor's V8 static that the realm does not hold",
+      `function get(r, k) { return r[k]; } var out = typeof get(Error, "prepareStackTrace");`,
     ],
     [
       "a write of an error's V8 stack",

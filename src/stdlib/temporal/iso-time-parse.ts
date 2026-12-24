@@ -2,8 +2,8 @@
 //
 // #8504 — the parts of an ISO 8601 string that tell a time: Time and UTCOffset. Each `take` function parses one
 // nonterminal at the cursor and answers undefined where the text does not match.
-import { rangeError } from "./intrinsics.js";
-import { min } from "./mathematical.js";
+import { rangeError } from "../shared/intrinsics.js";
+import { min } from "../shared/mathematical.js";
 import {
   type TextCursor,
   atDecimalSeparator,
