@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7354 O2b, F1, F2) OrdinaryToPrimitive (§7.1.1.1) of the object and function kinds, decided at run time: the one
+ * (#7354 O2b, F1, F2) OrdinaryToPrimitive (§7.1.1.1) of the object, function and (#9103) proxy kinds, decided at run time: the one
  * builder ToString, ToNumber and `+` share (`TO_STRING_ARM`, `TO_NUMBER_ARM`, `ADD_ROLE`).
  *
  * For each name in hint order the method is Got; a callable one is called with the object as `this` (the native
@@ -65,8 +65,8 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
    * `object`, a carrier string into `result`, or the run-time abort where its chain may not end at the root.
    */
   readonly rootToString?: (object: IrValueId, result: IrValueId) => IrInstr[];
-  /** Where the program holds Dates: whether the object is one (its brand), or a proxy of one, into the i32 `result`. */
-  readonly isDate?: (result: IrValueId) => IrInstr[];
+  /** Where the program holds Dates: whether `object` is one (its brand), into the i32 `result`. */
+  readonly isDate?: (object: IrValueId, result: IrValueId) => IrInstr[];
 }
 
 /**
@@ -109,10 +109,10 @@ export function ordinaryToPrimitive(
   };
   // (#8297) A Date answers the default hint as String (ES5 §8.12.8, §21.4.4.45 Date.prototype[@@toPrimitive]), any
   // other object as Number.
-  if (hint !== "default" || kind === "function" || !b.isDate) return step(order(hint === "string"), 0, result);
+  if (hint !== "default" || kind !== "object" || !b.isDate) return step(order(hint === "string"), 0, result);
   const date = b.fresh();
   return [
-    ...b.isDate(date),
+    ...b.isDate(object, date),
     b.branch(
       date,
       (r) => step(order(true), 0, r),

@@ -270,7 +270,7 @@ function wrapperMethodTest(
 function errorToString(b: ChainBuilders, call: ConversionCall, wrappers: boolean): Arm {
   const { instr, receiver } = call;
   const object: Arm = (r) => [realmCall("js.object.error-to-string", [receiver], r)];
-  if (!wrappers && call.detached !== true) return object;
+  if (!wrappers && call.detached !== true && !thisKinds(b, call).includes("proxy")) return object;
   return (r) =>
     b.kindChain(
       instr,

@@ -187,6 +187,7 @@ function ofKind(
   state: State,
   result: IrValueId,
 ): IrInstr[] {
+  const none: Arm = (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
   switch (kind) {
     case "null":
       return literal(b, "null", result);
@@ -210,12 +211,11 @@ function ofKind(
     case "undefined":
     case "function":
     case "symbol":
-      return [b.intrinsic(instr, "js.value.undefined", [], result)];
+      return none(result);
     case "proxy": {
       const proxy = ofKnownKind(b, value, kind);
       const callable = b.callable(instr, value);
       const container: Arm = (r) => [...proxy.instrs, ...containerText(b, instr, proxy.value, state, r)];
-      const none: Arm = (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
       return [...callable.instrs, b.branch(callable.cond, none, container, result, CARRIER)];
     }
     default: {

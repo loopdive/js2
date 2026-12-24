@@ -35,3 +35,10 @@ conversions refuse the proxy kind, and the serializer reads its container by the
 
 Acceptance: answers and the order of traps equal node's; no test262 file is lost; no second conversion or serializer
 body for proxies; programs without a proxy keep their bytes, but for those that serialize JSON.
+
+## Result
+
+Measured on 2026-12-24 (IR path, standalone): 6 `Function/prototype/toString/proxy-*` files and 4 `JSON/stringify/*proxy*`
+files newly pass. Still aborts by name: a proxy as a property key (`o[p]`), a proxy of a Date (its `@@toPrimitive` and
+`toJSON` are issue 8903), of a Symbol object, of an error and of a RegExp as text, and a `JSON.parse` reviver that meets a
+proxy.

@@ -28,6 +28,8 @@ t(function(){ var r=Proxy.revocable({},{}); r.revoke(); return ""+r.proxy; });
 t(function(){ var p=new Proxy([1,[2]],{}); return p+""+[p,p]; });
 t(function(){ var p=new Proxy(function(){return 1},{}); return p*1; });
 t(function(){ var p=new Proxy({},{}); return \`\${p}\`; });
+t(function(){ var p=new Proxy(new Date(0),{get:function(t,k){ if(k===Symbol.toPrimitive) return undefined; return k==="valueOf"?function(){return 5}:function(){return "s"}; }}); return p+""; });
+t(function(){ var p=new Proxy(new Number(7),{get:function(t,k){ var v=t[k]; return typeof v==="function"?v.bind(t):v; }}); return p+1; });
 `;
 const TEXTS = `
 t(function(){ return JSON.stringify(new Proxy({a:1,b:[2]},{})); });

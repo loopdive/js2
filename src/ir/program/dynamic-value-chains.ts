@@ -51,7 +51,6 @@ import { functionSourceText } from "./dynamic-function-operations.js";
 import { unmodelledKeyPath } from "./dynamic-member-access.js";
 import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { proxyBase } from "./proxy-target-checks.js";
 import { BIGINT_TO_NUMBER, bigintText } from "./dynamic-bigint.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
 import {
@@ -526,7 +525,7 @@ export function conversionBuilders(
   const toPrimitiveBody = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     const { hint } = variant;
     const unknownText: Arm = (r) => builders.abort(instr, SOURCE_TEXT[hint === "number" ? "default" : hint], r);
-    // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
+    // A function's own text is NaN to ToNumber; ToString and `+` need the text itself. A proxy's `this` may be no function.
     const sourceText: Arm = (r) => {
       if (variant.receiver === "proxy") return functionToString(statics(), { instr, receiver: value }, r);
       if (hint === "number") return boxedNaN(instr, r);
@@ -572,11 +571,7 @@ export function conversionBuilders(
         : { rootToString: rootToString(instr) }),
       ...(holdsFamily(program, "date")
         ? {
-            isDate: (r: IrValueId) => {
-              const { base, instrs } =
-                variant.receiver === "proxy" ? proxyBase(statics(), instr, value) : { base: value, instrs: [] };
-              return [...instrs, ...hasBrand(builders, base, REALM_BRAND.date, r)];
-            },
+            isDate: (object: IrValueId, r: IrValueId) => hasBrand(builders, object, REALM_BRAND.date, r),
           }
         : {}),
     };

@@ -30,7 +30,7 @@ import type { SharedFunction } from "./shared-function-family.js";
  * `+`). Without a symbol protocol or (#8297) a Date, an ordinary object shares the numeric method order for default.
  * A custom method observes the exact hint. A function can also expose its source text, which ToNumber reads as NaN; the
  * relational operators and ToBigInt ask with hint `number` too, but read the text itself, so `order` is their
- * function's variant.
+ * function's variant. (#9103) A proxy has none: what it is a proxy of answers its text.
  */
 export type ToPrimitiveHint = "string" | "number" | "default" | "order";
 
