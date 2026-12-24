@@ -32,6 +32,7 @@ import { annexBBlockFunctions, scopeBindsName, type AnnexBBlockFunction } from "
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import {
   declarationValueBindings,
+  globalObjectBinding,
   moduleInitDynamicHome,
   type FunctionValueGlobal,
   type ValueDeclaration,
@@ -174,11 +175,7 @@ export function blockFunctionBindings(
       firstOrdinal,
       "block-function",
     ),
-    ...vars.map((binding, index) =>
-      ownsVar(firstOfEach[index]!)
-        ? Object.freeze({ ...binding, objectProperty: true as const, globalBindingId: null })
-        : binding,
-    ),
+    ...vars.map((binding, index) => (ownsVar(firstOfEach[index]!) ? globalObjectBinding(binding) : binding)),
   ];
 }
 

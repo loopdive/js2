@@ -16299,6 +16299,14 @@
       "nextBoundary": "The keys a source declares on the global object, as data for the realm (#8718); moves with script-var-properties.ts under frontend/ts."
     },
     {
+      "path": "src/ir/realm/script-function-properties.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8897",
+      "nextBoundary": "Source plan of the Script functions a program observes as global object properties (#8897); moves with script-var-properties.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/script-var-properties.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -14,15 +14,10 @@ area: ir
 language_feature: global-object
 goal: ir-full-coverage
 sprint: current
-depends_on: [8679, 8718]
-related: [8143, 8213, 8414, 8551, 8572, 8135]
+parent: 8896
+depends_on: [8679, 8718, 8213]
+related: [8143, 8414, 8551, 8572, 8135]
 assignee: "ttraenkler/lane-globals"
-loc-budget-allow:
-  # 2026-12-24 (#8897): the rows and selectors of the four number functions, next to the text functions' in the one
-  # catalog that lists the realm's rows.
-  - src/runtime/contracts/native-realm-catalog.ts
-  # 2026-12-24 (#8897): one more quantifier rule of the ambient-binding predicate this module owns.
-  - src/ir/modules/module-bindings.ts
 ---
 
 # #8897 — keys of the global object the Prepared path still lacks

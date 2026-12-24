@@ -156,6 +156,8 @@ export interface DeclarationValueFacts {
   /** The declaration's parameters let it have a home where none is required. */
   readonly canHaveHome: (declaration: ts.FunctionDeclaration) => boolean;
   readonly exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean;
+  /** (#8897) The Script functions whose binding is their property of the global object. */
+  readonly globalProperties: ReadonlySet<ts.FunctionDeclaration>;
   /** The modules whose namespace object an `import()` answers. */
   readonly namespaces: ReadonlySet<ts.SourceFile>;
 }
@@ -182,7 +184,15 @@ export interface DeclarationValueFacts {
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
-  { calledByName, moduleExports, isStrict, canHaveHome, exportedAsValue, namespaces }: DeclarationValueFacts,
+  {
+    calledByName,
+    moduleExports,
+    isStrict,
+    canHaveHome,
+    exportedAsValue,
+    globalProperties,
+    namespaces,
+  }: DeclarationValueFacts,
 ): readonly ValueDeclaration[] {
   const multiple = startupSources.length > 1;
   const modules = startupSources.every(ts.isExternalModule);
@@ -248,6 +258,7 @@ export function declarationsReadAsValues(
   const hasOwnHome = (declaration: ts.FunctionDeclaration): boolean =>
     (!multiple || supportsModuleHome(declaration)) &&
     (read.has(declaration) ||
+      globalProperties.has(declaration) ||
       (declaration.name !== undefined &&
         (declarationsStoreInto(declaration.name) ||
           isGeneratorDeclaration(declaration) ||
@@ -346,6 +357,22 @@ export function declarationValueBindings(
       end: declaration.end,
     });
   });
+}
+
+/** The binding of a declaration the global object's property holds: it has no global of its own. */
+export const globalObjectBinding = (binding: IrModuleInitBindingIntent): IrModuleInitBindingIntent =>
+  Object.freeze({ ...binding, objectProperty: true as const, globalBindingId: null });
+
+/** (#8897) The bindings of the function declarations of `values` that are the global object's properties (`owns`). */
+export function globalFunctionBindings(
+  sourceFile: ts.SourceFile,
+  sourceId: IrSourceId,
+  values: readonly ValueDeclaration[],
+  firstOrdinal: number,
+  owns: (declaration: ts.FunctionDeclaration) => boolean = () => false,
+): IrModuleInitBindingIntent[] {
+  const functions = values.filter(ts.isFunctionDeclaration).filter(owns);
+  return declarationValueBindings(sourceFile, sourceId, functions, firstOrdinal).map(globalObjectBinding);
 }
 
 /**
@@ -561,12 +588,17 @@ export interface FunctionValueHost extends LiftedFunctionHost {
   readonly resolver?: Parameters<typeof emitFunctionObjectInit>[3];
 }
 
-/** The module-init prologue: each declaration's closure, stored in its home. */
+/** The module-init prologue: each declaration's closure, stored in its home and handed to `store`. */
 export function emitFunctionDeclarationValues(
   cx: FunctionValueHost,
   values: readonly FunctionDeclarationValue[],
+  store: (declaration: FunctionDeclarationValue["declaration"], object: IrValueId) => void,
 ): void {
-  for (const value of values) cx.builder.emitGlobalSet(value.home.globalRef, emitSourceCallableObject(cx, value));
+  for (const value of values) {
+    const object = emitSourceCallableObject(cx, value);
+    cx.builder.emitGlobalSet(value.home.globalRef, object);
+    store(value.declaration, object);
+  }
 }
 
 /**

@@ -98,6 +98,7 @@ import {
 } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { earlyGlobalVarReads } from "../realm/early-global-var-read.js";
+import { scriptFunctionProperties } from "../realm/script-function-properties.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { scriptVarEntries } from "../realm-library/demand.js";
 import { libraryGlobals, ownSources, partOf, programParts } from "../realm-library/program-parts.js";
@@ -637,6 +638,7 @@ function declarationReceivers(
     beside,
     moduleExports,
     exportedAsValue,
+    globalProperties,
     runsTopLevelCode,
     imports,
   }: {
@@ -645,6 +647,7 @@ function declarationReceivers(
     readonly beside: readonly ts.SourceFile[];
     readonly moduleExports: ModuleExports;
     readonly exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean;
+    readonly globalProperties: ReadonlySet<ts.FunctionDeclaration>;
     readonly runsTopLevelCode: (file: ts.SourceFile) => boolean;
     readonly imports: DynamicImports;
   },
@@ -668,6 +671,7 @@ function declarationReceivers(
           isStrict,
           canHaveHome: (fn) => runsTopLevelCode(fn.getSourceFile()) && takesDynamicValues(checker, policy, fn),
           exportedAsValue,
+          globalProperties,
           namespaces: imports.importable,
         }),
       )
@@ -733,16 +737,6 @@ export function programDynamicContracts(
   const ownStartup = ownSources(startupSources);
   // (#8894) A module an `import()` runs has bindings of its own and reaches the Script's names through its global object.
   const beside = own.filter((source) => !imports.deferred.has(source));
-  const { declarationValues, undefinedReceiver, receivesGlobalObject } = declarationReceivers(input, policy, {
-    startupSources,
-    beside,
-    moduleExports,
-    exportedAsValue,
-    runsTopLevelCode: (file) => identity.moduleInitUnitIdBySourceFile.has(file),
-    imports,
-  });
-  const receiverFree = (code: ts.Node): boolean =>
-    literalCode.isolatedEvalOwners?.has(code) === true || undefinedReceiver(code);
   const blockFunctions = functionObjects ? scriptBlockFunctions(ownStartup) : [];
   const sourceGoal = planSourceGoal(input.entrySource ?? ownStartup[0], input.entrySourceGoal, ownStartup);
   // Every verified global eval text executes against the entry's global object. Only the
@@ -757,6 +751,19 @@ export function programDynamicContracts(
   const scriptReceiverWrites = isScript && !globalEvalSources.size && onlyEntryAnd(literalFunctions);
   const ownsGlobalObject =
     nativeDynamicLane(policy) && ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites);
+  const globalProperties: ReadonlySet<ts.FunctionDeclaration> =
+    ownsGlobalObject && isScript && functionObjects ? scriptFunctionProperties(entry, own) : new Set();
+  const { declarationValues, undefinedReceiver, receivesGlobalObject } = declarationReceivers(input, policy, {
+    startupSources,
+    beside,
+    moduleExports,
+    exportedAsValue,
+    globalProperties,
+    runsTopLevelCode: (file) => identity.moduleInitUnitIdBySourceFile.has(file),
+    imports,
+  });
+  const receiverFree = (code: ts.Node): boolean =>
+    literalCode.isolatedEvalOwners?.has(code) === true || undefinedReceiver(code);
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
@@ -775,6 +782,7 @@ export function programDynamicContracts(
         scriptGoal: isScript,
         evalGlobalNames,
         libraryNames: libraryGlobals(sourceFiles),
+        functions: globalProperties,
         receivesGlobalObject,
       })
     : undefined;

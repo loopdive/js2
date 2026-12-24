@@ -10,7 +10,7 @@ import { REALM_BRAND, TYPED_ARRAY_ID } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, identityTest, requireBrand } from "./dynamic-builtin-methods.js";
 import { constructValue, whereConstructor } from "./dynamic-function-operations.js";
 import { requireInBounds } from "./dynamic-array-like.js";
-import { unlessBuiltinSpecies } from "./dynamic-array-species.js";
+import { abortsBuiltinSpecies, unlessBuiltinSpecies } from "./dynamic-array-species.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
@@ -115,7 +115,12 @@ export function typedArraySpeciesCreate(
   const fromConstructor: Arm = (r) => {
     const realm = realmElementOf(b, instr, ctor);
     const other = (then: Arm) =>
-      unlessAbstract(b, instr, ctor, unlessBuiltinSpecies(b, instr, ctor, then, "TypedArraySpeciesCreate"));
+      unlessAbstract(
+        b,
+        instr,
+        ctor,
+        unlessBuiltinSpecies(b, instr, ctor, then, abortsBuiltinSpecies(b, instr, "TypedArraySpeciesCreate")),
+      );
     if (!readsSpecies(b))
       return [...realm.instrs, b.branch(realm.found, create(realm.element), other(fallback), r, CARRIER)];
     const checked = b.fresh();

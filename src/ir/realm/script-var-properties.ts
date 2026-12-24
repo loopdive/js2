@@ -37,6 +37,8 @@ export interface ScriptVarPropertyInput {
   readonly evalGlobalNames: ReadonlySet<string>;
   /** (#8373) The names the realm's libraries define on the global object. */
   readonly libraryNames: readonly string[];
+  /** (#8897) The function declarations whose binding is their property too (`script-function-properties.ts`). */
+  readonly functions: ReadonlySet<ts.FunctionDeclaration>;
   /** (#8813) Some call reaches the sloppy function without a receiver: its `this` is the global object there. */
   readonly receivesGlobalObject: (fn: ts.Node) => boolean;
 }
@@ -52,9 +54,11 @@ export function scriptVarProperties({
   scriptGoal,
   evalGlobalNames,
   libraryNames,
+  functions,
   receivesGlobalObject,
 }: ScriptVarPropertyInput) {
-  const declarations = new Set<ts.VariableDeclaration>();
+  // The `var`s and (#8897) `functions` whose binding is their property.
+  const declarations = new Set<ts.Node & { readonly name?: ts.Node }>();
   const names = new Set<string>();
   // (#8373) The `var`s of a realm library's global: they bind nothing, and a write of one stores into the property.
   const libraryVars = new Set<ts.Node>();
@@ -77,6 +81,8 @@ export function scriptVarProperties({
     const receiverWrites = new Map<string, Set<ts.Node>>();
     const otherMemberUses = new Set<string>();
     let dynamicScope = false;
+    // (#8897) `with (globalThis)`: a name in its body reads the object, so every var is its property.
+    let withGlobalObject = false;
     let dynamicCode = false;
     let globalDescriptor = false;
     let globalEscapes = false;
@@ -114,7 +120,8 @@ export function scriptVarProperties({
         for (const key of PROPERTY_DESCRIPTOR_FIELDS) observed.add(key);
       }
       if (ts.isIdentifier(node) && node.text === "eval" && !isNonReferenceName(node)) dynamicCode = true;
-      if (ts.isWithStatement(node)) dynamicScope = true;
+      dynamicScope ||= ts.isWithStatement(node);
+      withGlobalObject ||= ts.isWithStatement(node) && isGlobalObject(skipOuterExpressions(node.expression));
       if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
         const receiver = skipOuterExpressions(node.expression);
         const key = literalFieldName(node);
@@ -210,16 +217,12 @@ export function scriptVarProperties({
           createdSymbols.add(symbol);
           continue;
         }
-        if (dynamicScope || !(globalEscapes || observed.has(name.text))) continue;
+        if ((dynamicScope && !withGlobalObject) || !(globalEscapes || observed.has(name.text))) continue;
         if (
           isProvidedGlobalName(name.text) ||
           REALM_GLOBAL_NAMES.has(name.text) ||
           name.text === "globalThis" ||
-          !ts.isVariableDeclaration(declaration) ||
-          !isModuleInitVarList(declaration.parent, "with-for-in-of-heads") ||
-          !ts.isVariableStatement(declaration.parent.parent) ||
-          declaration.parent.parent.parent !== script ||
-          declaration.type ||
+          !isTopLevelVar(declaration) ||
           moduleDeclares(script, name.text, true) ||
           annexBWritesScriptBinding(script, name.text) ||
           !symbol?.declarations?.includes(declaration)
@@ -240,6 +243,10 @@ export function scriptVarProperties({
     for (const name of blockVars.names) names.add(name);
     for (const declaration of declarations)
       if (!names.has((declaration.name as ts.Identifier).text)) declarations.delete(declaration);
+    for (const declaration of functions) {
+      declarations.add(declaration);
+      names.add(declaration.name!.text);
+    }
     // ToPropertyDescriptor consults the live object, including fields absent until a write creates them.
     // These are property keys only. A reference to eval still prevents claiming bare identifiers.
     if (globalDescriptor && !dynamicScope) {
@@ -313,9 +320,7 @@ export function scriptVarProperties({
     names,
     libraryVars,
     owns: (declaration: ts.Node) =>
-      libraryVars.has(declaration) ||
-      (ts.isVariableDeclaration(declaration) && declarations.has(declaration)) ||
-      blockVars?.owns(declaration) === true,
+      libraryVars.has(declaration) || declarations.has(declaration) || blockVars?.owns(declaration) === true,
     resolves: (node: ts.Identifier) => {
       if (resolvesImplicit(node)) return true;
       if (!names.has(node.text) || isNonReferenceName(node)) return false;
@@ -325,7 +330,7 @@ export function scriptVarProperties({
       // The checker can prefer a declaration-file global over a real Script var.
       // An intervening source binding still keeps its own scope.
       return (
-        resolved.some((declaration) => ts.isVariableDeclaration(declaration) && declarations.has(declaration)) ||
+        resolved.some((declaration) => declarations.has(declaration)) ||
         (conversions.has(node.text) && resolved.every((declaration) => declaration.getSourceFile().isDeclarationFile))
       );
     },
@@ -338,6 +343,17 @@ export function scriptVarProperties({
     readsUnstoredKey: (receiverMayEscape: boolean): boolean =>
       readsUnstoredKey || (receiverMayEscape && receiverProperties.size > 0),
   };
+}
+
+/** Whether `node` is a declarator without a type of a `var` statement at its source's top level. */
+function isTopLevelVar(node: ts.Node): boolean {
+  return (
+    ts.isVariableDeclaration(node) &&
+    isModuleInitVarList(node.parent, "with-for-in-of-heads") &&
+    ts.isVariableStatement(node.parent.parent) &&
+    ts.isSourceFile(node.parent.parent.parent) &&
+    !node.type
+  );
 }
 
 export function excludedGlobalKey(name: string): boolean {

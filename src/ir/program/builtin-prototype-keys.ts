@@ -292,9 +292,17 @@ export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
 export const rowsHeldWith = (id: string): readonly string[] =>
   NATIVE_REALM_CATALOG.intrinsics.filter(({ heldWith }) => heldWith === id).map((row) => row.id);
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
+/** (#8572) A global function the realm holds as a value and calls through it. */
+interface HeldGlobalFunction {
+  readonly name: string;
+  readonly id: string;
+  readonly family: "globalFunction";
+}
+const HELD_GLOBAL_FUNCTIONS: ReadonlyMap<string, HeldGlobalFunction> = new Map(
+  HELD_STRING_FUNCTION_NAMES.map((name) => [name, { name, id: intrinsicId(name), family: "globalFunction" }]),
+);
 /** (#8572) The catalog id of the global function `name`, if the realm holds it as a value. */
-export const heldGlobalFunction = (name: string): string | undefined =>
-  HELD_STRING_FUNCTION_NAMES.some((held) => held === name) ? intrinsicId(name) : undefined;
+export const heldGlobalFunction = (name: string): string | undefined => HELD_GLOBAL_FUNCTIONS.get(name)?.id;
 /** The realm's plain object the global `name` names, if it names one. */
 export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
 /**
@@ -763,11 +771,12 @@ export const realmOwnsGlobal = (name: string): boolean => standaloneGlobalNames.
  * (#8551) The built-ins a read of the global object by a computed name holds, by name. Not a plain object whose members the
  * realm holds only where the source names one (`console`).
  */
-export const HELD_GLOBALS: ReadonlyMap<string, RealmConstructor | RealmObject> = new Map(
-  [...REALM_CONSTRUCTORS.values(), ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined)].map((row) => [
-    row.name,
-    row,
-  ]),
+export const HELD_GLOBALS: ReadonlyMap<string, RealmConstructor | RealmObject | HeldGlobalFunction> = new Map(
+  [
+    ...REALM_CONSTRUCTORS.values(),
+    ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined),
+    ...HELD_GLOBAL_FUNCTIONS.values(),
+  ].map((row) => [row.name, row]),
 );
 
 /**
@@ -777,7 +786,7 @@ export const HELD_GLOBALS: ReadonlyMap<string, RealmConstructor | RealmObject> =
 export const GLOBAL_NAME_PROPERTIES: readonly NativeRealmProperty[] = [
   ...REALM_CONSTRUCTORS.values(),
   ...REALM_OBJECT_ROWS,
-  ...HELD_STRING_FUNCTION_NAMES.map((name) => ({ name, id: intrinsicId(name) })),
+  ...HELD_GLOBAL_FUNCTIONS.values(),
   { name: "globalThis", id: GLOBAL_OBJECT_ID },
 ]
   .filter(({ name }) => !realmStringKeys(GLOBAL_OBJECT_ID).has(name))
