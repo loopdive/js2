@@ -13,11 +13,14 @@ import {
 } from "../functions/function-object-lowering.js";
 import { irDynamic, type IrInstr, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
+import type { CallableReference } from "../lowering/reference-forms.js";
 import { emitNullishTest } from "./logical-select.js";
 
 export interface OptionalChainHost extends FunctionObjectLoweringHost {
   /** The instructions of `lower`, run under a host of its own because a branch may skip them. */
   readonly lowerSkippableBody: (lower: (cx: OptionalChainHost) => void) => IrInstr[];
+  /** (#8901) The Reference of a `super` property, whose object is no expression; `undefined` for any other member. */
+  readonly superReference: (member: ts.Expression) => CallableReference | undefined;
 }
 
 type MemberLink = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -84,6 +87,8 @@ function lowerLinks(
 /** `a?.b`, `a?.[k]`, `a?.()`, `o.m?.()` and every longer chain, on operands of any type. */
 export function lowerOptionalChain(chain: ts.OptionalChain, cx: OptionalChainHost): IrValueId {
   const links = chainLinks(chain, cx);
+  const callee = isMemberLink(links[0]!) ? cx.superReference(links[0]) : undefined;
+  if (callee) return lowerLinks(links.slice(1), callee.read(), callee.base, cx);
   const base = links[0]!.expression;
   return lowerLinks(links, functionObjectDynamicValue(cx.lowerExpression(base), base, cx), undefined, cx);
 }

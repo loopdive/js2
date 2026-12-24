@@ -139,6 +139,11 @@ export interface GlobalObjectKeys {
    * the object by a key the source does not spell, (#8679) else those the source spells beside it.
    */
   readonly builtins: "all" | readonly string[];
-  /** (#8679) The stored built-ins a bare name reads from the object, so a write may replace them. */
+  /**
+   * The names whose bare reads ask the object, so a write may replace what it stores: (#8679) of `builtins`, and (#8213)
+   * the global functions of its catalog row.
+   */
   readonly live: readonly string[];
+  /** (#8213) The global functions of its catalog row whose property it lacks, so that an access of one aborts. */
+  readonly unseeded: readonly string[];
 }

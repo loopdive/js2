@@ -52,16 +52,17 @@ function snapshot(api, repository) {
         throw Error("main moved during queue lookup");
       repo = page;
       for (const { mergeQueueEntry: entry } of page.pullRequests.nodes) {
-        if (!entry || entry.position > MAX_ENTRIES) continue;
-        if (nodes[entry.position - 1]) throw Error("ambiguous queue position");
-        nodes[entry.position - 1] = entry;
+        if (!entry) continue;
+        if (nodes.some(({ position }) => position === entry.position)) throw Error("ambiguous queue position");
+        nodes.push(entry);
       }
       const { hasNextPage, endCursor } = page.pullRequests.pageInfo;
       if (!hasNextPage) break;
       if (!endCursor || endCursor === cursor) throw Error("invalid PR cursor");
       cursor = endCursor;
     } while (true);
-    repo.mergeQueue = { entries: { nodes } };
+    nodes.sort((x, y) => x.position - y.position);
+    repo.mergeQueue = { entries: { nodes: nodes.slice(0, MAX_ENTRIES) } };
   }
 
   // The GraphQL configuration field can require elevated permissions.
@@ -86,6 +87,14 @@ function readJobs(api, root, runId) {
     .split(/\r?\n/)
     .filter(Boolean)
     .map((line) => JSON.parse(line));
+}
+/** One line for the job's log: without it, nobody can tell why an entry measured on its own. */
+function describeQueue(repo) {
+  const entries = repo.mergeQueue.entries.nodes.map(
+    ({ position, state, headCommit }) =>
+      `${position} ${state} ${headCommit?.oid.slice(0, 9)} on ${headCommit?.parents.nodes[0]?.oid.slice(0, 9)}`,
+  );
+  return `main ${repo.defaultBranchRef.target.oid.slice(0, 9)}; queue: ${entries.join(", ")}`;
 }
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -152,6 +161,7 @@ function plan(env, api, root, writeOutput, clock) {
   if (env.GITHUB_EVENT_NAME !== "merge_group" || env.GITHUB_RUN_ATTEMPT !== "1") return;
   const runs = runReader(api, root);
   const { action, tip, repo } = awaitStep(env, api, runs.state, clock);
+  console.log("Step: " + action + "; " + describeQueue(repo));
   if (action === "skip") {
     console.log("Everything below this entry has landed and its own change cannot move Test262.");
     writeOutput(env.GITHUB_OUTPUT, "neutral=true\n");
