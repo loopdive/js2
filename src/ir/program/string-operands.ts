@@ -7,7 +7,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { carried } from "./dynamic-value-types.js";
+import { carried, numberConst } from "./dynamic-value-types.js";
 import { positions } from "./string-positions.js";
 
 /** ToString of an argument into the native string `result`. */
@@ -28,6 +28,14 @@ export function argumentString(
   const text = b.fresh();
   return [...argumentText(b, instr, value, text), carried(text, result)];
 }
+
+/** (#9135) ToNumber of a position or count argument into the Number `result`; one the call does not pass is 0. */
+export const argumentNumber = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId | undefined,
+  result: IrValueId,
+): IrInstr[] => (value === undefined ? [numberConst(0, result)] : b.toNumber(instr, value, result));
 
 /** The substring of the string carrier `text` between the i32 positions `start` and `end`, a native string. */
 export function substringText(
