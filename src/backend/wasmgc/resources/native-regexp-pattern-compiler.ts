@@ -21,7 +21,7 @@ import {
   type RxFnBody,
   type RxFnName,
 } from "../../../runtime/wasmgc/values/regexp-pattern-compiler/env.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -36,11 +36,9 @@ export function reserveNativeRegExpPatternCompiler(
     readonly words: TypeReservation;
     readonly carrier: TypeReservation;
     readonly flatten: NativeStringFlattenReservations;
-    /** The caller observes an exec result, whose indices array is still unavailable. */
-    readonly refusesUnbuiltMatchParts: boolean;
   },
 ) {
-  const { words, carrier, flatten, refusesUnbuiltMatchParts } = inputs;
+  const { words, carrier, flatten } = inputs;
   const { layout } = flatten.stringPack;
   const state = tx.reserveType(key + ":state", buildRxStateType(words.typeIndex, layout.nativeStrDataTypeIdx));
   const helpers: { token: FunctionReservation; body: () => RxFnBody }[] = [];
@@ -78,7 +76,7 @@ export function reserveNativeRegExpPatternCompiler(
     results: [matcher],
   });
 
-  function fill(dependencies: { readonly exceptionTag: number; readonly throwSyntax: () => Instr[] }): void {
+  function fill(dependencies: { readonly exceptionTag: number; readonly throwSyntax: () => NeutralInstr[] }): void {
     tag = dependencies.exceptionTag;
     for (const { token, body } of helpers) tx.fillFunction(token, body());
     tx.fillFunction(
@@ -117,7 +115,6 @@ export function reserveNativeRegExpPatternCompiler(
     layout,
     driver,
     flagBits,
-    rejectIndices: refusesUnbuiltMatchParts,
     fill,
     types: Object.freeze([state]),
     functions,

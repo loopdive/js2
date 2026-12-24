@@ -436,8 +436,8 @@ export function fillNativeObjectRealmDeclarations(
       type.kind === "i32"
         ? [{ op: "i32.const", value: 0 }]
         : type.kind === "ref_null"
-          ? [{ op: "ref.null", typeIdx: type.typeIdx }]
-          : [{ op: "ref.null.extern" }],
+          ? [{ op: "object.null", type: type.typeIdx }]
+          : [{ op: "value.null" }],
     );
   }
   owner.filled = true;

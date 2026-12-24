@@ -1,0 +1,152 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#8373) Which realm libraries a program needs, those one of whose keys its code names, and whether they can join it. */
+import { ts } from "../../ts-api.js";
+import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
+import {
+  identifierValueSymbol,
+  isJsPropertyDeclarationTarget,
+  isNonReferenceName,
+  outermostParenthesized,
+} from "../../shared/binding-writes.js";
+import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
+import { planTopLevelThis } from "../functions/this-binding.js";
+import { moduleDeclares } from "../modules/module-declares.js";
+import { moduleBindingLexicalFlags, moduleInitBindings } from "../modules/module-init-vars.js";
+import { globalObjectEscapesAt, globalFunctionThisBinder } from "../realm/global-object-escape.js";
+import { libraryGlobals, ownSources, programParts } from "./program-parts.js";
+
+/** A built-in written in JavaScript: what it adds to the realm, not where its code comes from. */
+export interface RealmLibrary {
+  readonly name: string;
+  /** The properties of the global object it defines. */
+  readonly globals: readonly string[];
+  /** The keys it defines on objects the realm already holds (`Date.prototype.toTemporalInstant`). */
+  readonly members: readonly string[];
+}
+
+/**
+ * Whether the code of `entry` or of its literal dynamic-code `texts` names a key of `library`: a global by an
+ * identifier the entry declares nowhere but as a Script's `var`, any key as the name of a property it accesses, a member
+ * by its literal or as the name of a property it defines, which no other data spells, and a global so where the code
+ * holds the global object as a value. A key that is computed at run time (`"Tem" + "poral"`) names nothing: such a
+ * program sees a realm without the library.
+ */
+export function namesLibrary(
+  checker: ts.TypeChecker,
+  entry: ts.SourceFile,
+  texts: readonly ts.SourceFile[],
+  scriptGoal: boolean,
+  { globals, members }: RealmLibrary,
+): boolean {
+  // A Script's function of the name replaces the property (§16.1.7): of that global there is nothing left to read.
+  const keys = new Set([...globals.filter((name) => !(scriptGoal && moduleDeclares(entry, name, true))), ...members]);
+  const files = [entry, ...texts];
+  let holdsGlobal: boolean | undefined;
+  const namesKey = (node: ts.Node): boolean => {
+    if (!(ts.isStringLiteralLike(node) || ts.isIdentifier(node)) || !keys.has(node.text)) return false;
+    if (isPropertyKey(node)) return true;
+    // Data that code may use as a key.
+    if ((ts.isStringLiteralLike(node) || definesProperty(node)) && mayBeUsedAsKey(node.text)) return true;
+    return ts.isIdentifier(node) && globals.includes(node.text) && readsGlobal(checker, entry, node, scriptGoal);
+  };
+  const mayBeUsedAsKey = (key: string): boolean =>
+    members.includes(key) || (holdsGlobal ??= files.some(holdsGlobalObject));
+  const visit = (node: ts.Node): boolean => namesKey(node) || ts.forEachChild(node, visit) === true;
+  return (
+    files.some(({ text }) => text.includes("\\") || [...keys].some((key) => text.includes(key))) && files.some(visit)
+  );
+}
+
+const topLevelThis = planTopLevelThis();
+
+/** Whether the code below `node` uses the global object as more than the receiver of a member it spells. */
+function holdsGlobalObject(node: ts.Node): boolean {
+  if (
+    (ts.isIdentifier(node) && node.text === "globalThis") ||
+    topLevelThis(node as ts.Expression) === "script" ||
+    globalFunctionThisBinder(node) !== undefined
+  ) {
+    const { parent } = outermostParenthesized(node as ts.Expression);
+    const isReceiver = ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent);
+    if (!isReceiver || globalObjectEscapesAt(node as ts.Expression, () => true)) return true;
+  }
+  return ts.forEachChild(node, holdsGlobalObject) === true;
+}
+
+/** `o.k`, `o["k"]`, `{ k } = o`, `{ k: x } = o`: a property of some object is read or written by this name. */
+function isPropertyKey(node: ts.Identifier | ts.StringLiteralLike): boolean {
+  const name = ts.isComputedPropertyName(node.parent) ? node.parent : node;
+  const { parent } = name;
+  if (ts.isPropertyAccessExpression(parent)) return parent.name === name;
+  if (ts.isElementAccessExpression(parent)) return parent.argumentExpression === name && !ts.isIdentifier(name);
+  if (ts.isBindingElement(parent))
+    return ts.isObjectBindingPattern(parent.parent) && (parent.propertyName ?? parent.name) === name;
+  return (
+    (ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) &&
+    parent.name === name &&
+    isAssignmentPatternPart(parent.parent)
+  );
+}
+
+/** `{ k: v }`, `{ k() {} }`, `class { k; }`: enumeration hands the name to code as a string. */
+const definesProperty = (node: ts.Identifier): boolean =>
+  (ts.isObjectLiteralElement(node.parent) || ts.isClassElement(node.parent)) && node.parent.name === node;
+
+function readsGlobal(checker: ts.TypeChecker, entry: ts.SourceFile, node: ts.Identifier, scriptGoal: boolean): boolean {
+  if (isNonReferenceName(node)) return false;
+  // A text is not in the checker's program yet: any reference of the name there may be to the global.
+  if (node.getSourceFile() !== entry) return true;
+  const declared = identifierValueSymbol(checker, node)?.declarations?.filter(
+    (declaration) => !declaration.getSourceFile().isDeclarationFile && !isJsPropertyDeclarationTarget(declaration),
+  );
+  return !declared?.length || (scriptGoal && declared.every((declaration) => isScriptVar(entry, declaration)));
+}
+
+/** The `var`s of `script`: their names and declarations. */
+export const scriptVarEntries = (script: ts.SourceFile) =>
+  script.statements
+    .flatMap((statement) => moduleInitBindings(statement, "with-for-in-of-heads"))
+    .flatMap((entry) => ("name" in entry && moduleBindingLexicalFlags(entry.declaration) === 0 ? [entry] : []));
+
+const isScriptVar = (script: ts.SourceFile, node: ts.Declaration): boolean =>
+  scriptVarEntries(script).some(({ declaration }) => declaration === node);
+
+/**
+ * Why a library among `sources` cannot join the program, if so. The checker has one global scope for both: a library
+ * would read a Script's binding (`var Math`) instead of the realm's built-in. And of a library's own global a Script's
+ * declaration shares the property only as a top-level `var x` statement.
+ */
+export function libraryConflict(
+  checker: ts.TypeChecker,
+  sources: readonly ts.SourceFile[],
+  entry: ts.SourceFile,
+  scriptGoal: boolean,
+): string | undefined {
+  const own = ownSources(sources);
+  const declaredByProgram = (node: ts.Node): string | undefined =>
+    ts.isIdentifier(node) &&
+    !isNonReferenceName(node) &&
+    identifierValueSymbol(checker, node)?.declarations?.some(
+      (declaration) => own.includes(declaration.getSourceFile()) && !isJsPropertyDeclarationTarget(declaration),
+    )
+      ? node.text
+      : ts.forEachChild(node, declaredByProgram);
+  for (const library of programParts(sources).slice(1).flat()) {
+    const name = declaredByProgram(library);
+    if (name !== undefined) return `the program declares ${name}, a global a realm library reads`;
+  }
+  const name = scriptGoal ? libraryGlobals(sources).find((global) => declaresUnshared(entry, global)) : undefined;
+  return (
+    name && `the program declares ${name}, a realm library's global, in a form that has no storage in the realm yet`
+  );
+}
+
+const isStatementVar = (script: ts.SourceFile, { parent: { parent } }: ts.Node): boolean =>
+  ts.isVariableStatement(parent) && parent.parent === script;
+
+const declaresUnshared = (script: ts.SourceFile, global: string): boolean =>
+  moduleDeclares(script, global, true) ||
+  annexBWritesScriptBinding(script, global) ||
+  scriptVarEntries(script).some(
+    ({ name, declaration }) => name.text === global && !isStatementVar(script, declaration),
+  );

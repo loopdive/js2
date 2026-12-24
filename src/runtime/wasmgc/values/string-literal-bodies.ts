@@ -2,6 +2,7 @@
 
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { madeOnceBody } from "./made-once-body.js";
 import { NATIVE_STR_FIELD_DATA, type NativeStringLayout } from "./string-layouts.js";
 import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 export { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
@@ -103,9 +104,17 @@ export function buildNativeWtf16LiteralInitializer(layout: NativeStringLayout, v
  * layout has one, so a keyed read never re-hashes a literal, else a plain flat string.
  */
 function wrapNativeWtf16Literal(layout: NativeStringLayout, value: string): NeutralInstr[] {
+  return wrapNativeWtf16String(layout, layout.hashedStrTypeIdx < 0 ? 0 : nativeStringLiteralHash(value));
+}
+
+/** The first lookup computes a zero hash. The checked slot hint starts empty. */
+export function wrapNativeWtf16String(
+  layout: Pick<NativeStringLayout, "nativeStrTypeIdx" | "hashedStrTypeIdx">,
+  hash: number,
+): NeutralInstr[] {
   if (layout.hashedStrTypeIdx < 0) return [{ op: "record.new", type: layout.nativeStrTypeIdx }];
   return [
-    { op: "i32.const", value: nativeStringLiteralHash(value) },
+    { op: "i32.const", value: hash },
     { op: "i32.const", value: 0 },
     { op: "object.null" },
     { op: "object.null" },
@@ -212,18 +221,8 @@ export function buildOversizedNativeStringFlat(
     { op: "i32.const", value: 0 },
     { op: "local.get", index: 0 },
     ...wrapNativeWtf16Literal(layout, chunks.join("")),
-    { op: "global.set", index: flatGlobal },
   ];
-  return {
-    locals: [{ name: "data", type: { kind: "ref", typeIdx: data } }],
-    body: [
-      { op: "global.get", index: flatGlobal },
-      { op: "object.is_null" },
-      { op: "if", blockType: { kind: "empty" }, then: build },
-      { op: "global.get", index: flatGlobal },
-      { op: "object.non_null" },
-    ],
-  };
+  return madeOnceBody(flatGlobal, [{ name: "data", type: { kind: "ref", typeIdx: data } }], build);
 }
 
 /**

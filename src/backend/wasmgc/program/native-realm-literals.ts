@@ -10,12 +10,13 @@ import {
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
 import {
   ARRAY_BUFFER_PROTOTYPE_ID,
+  BIGINT_ARRAY_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_SOURCE,
   regexpGetterId,
   TYPED_ARRAY_PROTOTYPE_ID,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { REALM_BUFFER_LITERALS } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
-import { REALM_TYPED_ARRAY_LITERALS } from "../../../runtime/wasmgc/values/realm-typed-array-bodies.js";
+import { realmTypedArrayLiterals } from "../../../runtime/wasmgc/values/realm-typed-array-bodies.js";
 import { NATIVE_BUILTIN_FUNCTION_LITERALS } from "../resources/native-builtin-function-requests.js";
 import { NATIVE_OBJECT_DESCRIPTOR_LITERALS } from "../resources/native-object-descriptors.js";
 import { nativeSourceObjectLiterals } from "../resources/native-source-objects.js";
@@ -35,6 +36,14 @@ const cache = new WeakMap<NativeRealmRequirements, Map<boolean, NativeRealmLiter
 function fail(detail: string): never {
   throw Error("native realm literals: " + detail);
 }
+/** (#8847) Whether `exec` builds the `d` flag's indices: a literal has the flag, or a RegExp is made at run time. */
+export function buildsMatchIndices({ program, description: { features } }: NativeRealmRequirements): boolean {
+  return (
+    features.includes("js.object.regexp-exec") &&
+    (features.includes("js.object.construct-regexp") ||
+      program.runtimeSupport?.regexpLiterals?.rows.some(({ flags }) => flags.includes("d")) === true)
+  );
+}
 /** Authenticate before a cache hit; the cache does not grant currentness. */
 export function planNativeRealmLiterals(
   requirements: NativeRealmRequirements,
@@ -45,6 +54,7 @@ export function planNativeRealmLiterals(
   const prior = cache.get(requirements)?.get(utf8Storage);
   if (prior) return prior;
   const heldRows = heldCatalogRows(requirements.description);
+  const heldIds = new Set(heldRows.map(({ id }) => id));
   const unheld = unheldKeysOf(requirements.description);
   const texts = [
     ...new Set([
@@ -52,24 +62,30 @@ export function planNativeRealmLiterals(
       "Value is not callable",
       ...NATIVE_BUILTIN_FUNCTION_LITERALS,
       ...NATIVE_OBJECT_DESCRIPTOR_LITERALS,
-      ...(requirements.description.scriptProperties ?? []),
-      ...(requirements.description.createdProperties ?? []),
-      ...Object.values(requirements.description.globalEnumeration ?? {}).flat(),
+      ...(requirements.description.globalKeys?.declared.map(({ name }) => name) ?? []),
+      ...(requirements.description.globalKeys?.realm ?? []),
       ...nativeSourceObjectLiterals(requirements.description.features),
       // (#7692) The keys the realm left out, where the program asks whether a key names one.
       ...(unheld ? [...unheld.anyReceiver, ...unheld.objects.flatMap(({ keys }) => keys)] : []),
       // (#7354 A1) The array define's messages, where the realm holds arrays.
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
       // (#7932) The buffer bodies' messages, where the realm holds the buffer family.
-      ...(heldRows.some((row) => row.id === ARRAY_BUFFER_PROTOTYPE_ID) ? Object.values(REALM_BUFFER_LITERALS) : []),
+      ...(heldIds.has(ARRAY_BUFFER_PROTOTYPE_ID) ? Object.values(REALM_BUFFER_LITERALS) : []),
       // (#7978) The TypedArray bodies' messages and tags, where the realm holds the TypedArrays.
-      ...(heldRows.some((row) => row.id === TYPED_ARRAY_PROTOTYPE_ID) ? REALM_TYPED_ARRAY_LITERALS : []),
+      ...(heldIds.has(TYPED_ARRAY_PROTOTYPE_ID)
+        ? realmTypedArrayLiterals(
+            heldIds.has(BIGINT_ARRAY_PROTOTYPE_ID),
+            requirements.description.features.includes("js.object.set-integrity"),
+          )
+        : []),
       // (#7739) The `source` getter's answer for %RegExp.prototype%.
-      ...(heldRows.some((row) => row.id === regexpGetterId("source")) ? [REGEXP_PROTOTYPE_SOURCE] : []),
+      ...(heldIds.has(regexpGetterId("source")) ? [REGEXP_PROTOTYPE_SOURCE] : []),
+      ...(buildsMatchIndices(requirements) ? ["indices"] : []),
       // (#7934) The `description` getter's answers for the well-known symbols.
       ...(holdsSymbolDescriptionGetter(requirements.description.intrinsics) ? WELL_KNOWN_SYMBOL_DESCRIPTIONS : []),
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.
       ...heldCatalogRowTexts(heldRows),
+      ...Object.values(requirements.description.ownMisses ?? {}).flat(),
     ]),
   ];
   const selected = texts.map((value) =>

@@ -9,7 +9,7 @@ import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js
 import { forEachInstrDeep } from "../nodes.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
 import { classifyIrFailure } from "../outcomes.js";
-import { preparedIrProgramOwner } from "./program.js";
+import { preparedIrProgramOwners } from "./program.js";
 import type { PreparedIrProgramFailure, PreparedIrProgramProducerInput } from "../program/prepared-contracts.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
@@ -53,6 +53,7 @@ export function prepareWholeProgramAsyncFunctions(
   const populationFailure = checkFunctionPopulation(input);
   if (populationFailure) return populationFailure;
   const functions: IrFunction[] = [];
+  const ownerOf = preparedIrProgramOwners(input);
   const derivedUnits = [...input.derivedUnits];
   const reservedIds = new Set([...input.ir.functions.map((fn) => fn.unitId), ...derivedUnits.map((unit) => unit.id)]);
   for (const fn of input.ir.functions) {
@@ -94,7 +95,7 @@ export function prepareWholeProgramAsyncFunctions(
           detail: `${fn.funcKind}-plan producer cannot represent the complete body of ${fn.name}`,
         });
       }
-      const owner = preparedIrProgramOwner(input, fn.unitId)!;
+      const owner = ownerOf(fn.unitId)!;
       if (prepared.stateFunctions.length !== prepared.provenance.length) {
         return invariant(input, fn.unitId, `async state provenance is incomplete for ${fn.name}`);
       }

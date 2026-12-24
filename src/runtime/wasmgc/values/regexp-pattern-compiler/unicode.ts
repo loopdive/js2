@@ -46,6 +46,7 @@ import {
   shrU,
   sub,
   whileLoop,
+  between,
   type X,
 } from "./dsl.js";
 import { isAsciiLetter, isDigit, peek, syntax, unsupported } from "./core.js";
@@ -117,7 +118,7 @@ function propertyNameTable(): number[] {
 
 const fixedArray = (E: RxEnv, values: readonly number[]): X => [
   ...values.map((value): X[number] => ({ op: "i32.const", value: value | 0 })),
-  { op: "array.new_fixed", typeIdx: E.arr, length: values.length },
+  { op: "sequence.new_fixed", type: E.arr, length: values.length },
 ];
 
 export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
@@ -157,10 +158,16 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
 
   const spans = E.propertySpans;
   if (spans === null) {
+    defineRxFn(E, "isIdentifier", [I32, I32], [I32], () => [...unsupported(E), ...c(0)]);
     defineRxFn(E, "propMask", [I32, I32], [I32], () => c(0));
     defineRxFn(E, "gcRanges", [I32], [], () => []);
+    defineRxFn(E, "gcSpans", [], [{ kind: "ref", typeIdx: E.arr }], () => fixedArray(E, []));
     return;
   }
+
+  // gcSpans(st) -> the span table, which only this body holds.
+  defineRxFn(E, "gcSpans", [], [{ kind: "ref", typeIdx: E.arr }], () => fixedArray(E, spans));
+  defineIsIdentifier(E);
 
   // propMask(st, start, len) -> category mask (bit 30 = ASCII), 0 if unknown.
   defineRxFn(E, "propMask", [I32, I32], [I32], (L) => {
@@ -183,7 +190,7 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
     };
     return [
       ...set(TAB, fixedArray(E, propertyNameTable())),
-      ...set(N, [...get(TAB), { op: "array.len" }]),
+      ...set(N, [...get(TAB), { op: "sequence.length" }]),
       ...set(EQ_AT, c(-1)),
       ...whileLoop("findEq", lt(get(I), get(LEN)), [
         ...if_(eq(src(E, add(get(START), get(I))), c(0x3d)), [...set(EQ_AT, get(I)), ...brk("findEq")]),
@@ -233,8 +240,8 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
       : sel(I32, hasNext, beforeNext, maxCodePoint);
     return [
       ...if_(ge(get(MASK), c(ASCII_BIT)), [...call(fn.range, ST, c(0), c(0x7f)), ...ret()]),
-      ...set(TAB, fixedArray(E, spans)),
-      ...set(N, [...get(TAB), { op: "array.len" }]),
+      ...set(TAB, call(fn.gcSpans, ST)),
+      ...set(N, [...get(TAB), { op: "sequence.length" }]),
       ...set(S, sg(E, F_RLEN)),
       ...whileLoop("spans", lt(get(I), get(N)), [
         ...set(E_, ag(E, get(TAB), get(I))),
@@ -248,6 +255,57 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
           call(fn.range, ST, get(LO), get(HI)),
         ),
       ]),
+    ];
+  });
+}
+
+const IDENTIFIER_START = leafMask("Lu", "Ll", "Lt", "Lm", "Lo", "Nl");
+const IDENTIFIER_PART = IDENTIFIER_START | leafMask("Mn", "Mc", "Nd", "Pc");
+/**
+ * What UAX #31 adds to those categories, by code point: Other_ID_Start, and Other_ID_Continue with the joiners a
+ * RegExp's name admits. U+2E2F, a letter by category, is Pattern_Syntax. The tests compare the sets with the host's
+ * `\p{ID_Start}` and `\p{ID_Continue}`.
+ */
+const OTHER_START: readonly (readonly [number, number])[] = [
+  [0x1885, 0x1886],
+  [0x2118, 0x2118],
+  [0x212e, 0x212e],
+  [0x309b, 0x309c],
+];
+const OTHER_PART: readonly (readonly [number, number])[] = [
+  [0xb7, 0xb7],
+  [0x387, 0x387],
+  [0x1369, 0x1371],
+  [0x19da, 0x19da],
+  [0x200c, 0x200d],
+  [0x30fb, 0x30fb],
+  [0xff65, 0xff65],
+];
+const VERTICAL_TILDE = 0x2e2f;
+
+/** isIdentifier(st, cp, first) (#8847): whether the non-ASCII `cp` may stand in a group name, as its first or later. */
+function defineIsIdentifier(E: RxEnv): void {
+  const { fn } = E;
+  defineRxFn(E, "isIdentifier", [I32, I32], [I32], (L) => {
+    const [CP, FIRST] = [1, 2];
+    const TAB = L.add("tab", { kind: "ref", typeIdx: E.arr });
+    const LOW = L.add("low");
+    const HIGH = L.add("high");
+    const MIDDLE = L.add("middle");
+    const span = (at: X): X => ag(E, get(TAB), at);
+    const inRanges = (ranges: typeof OTHER_PART): X => anyOf(...ranges.map(([lo, hi]) => between(get(CP), lo, hi)));
+    return [
+      ...if_(eq(get(CP), c(VERTICAL_TILDE)), ret(c(0))),
+      ...if_(inRanges(OTHER_START), ret(c(1))),
+      ...if_(allOf(eqz(get(FIRST)), inRanges(OTHER_PART)), ret(c(1))),
+      ...set(TAB, call(fn.gcSpans, ST)),
+      // The span that holds `cp` is the last that does not start after it.
+      ...set(HIGH, [...get(TAB), { op: "sequence.length" }]),
+      ...whileLoop("search", gt(sub(get(HIGH), get(LOW)), c(1)), [
+        ...set(MIDDLE, shrU(add(get(LOW), get(HIGH)), c(1))),
+        ...if_(gt(shrU(span(get(MIDDLE)), c(5)), get(CP)), set(HIGH, get(MIDDLE)), set(LOW, get(MIDDLE))),
+      ]),
+      ...and(shrU(sel(I32, get(FIRST), c(IDENTIFIER_START), c(IDENTIFIER_PART)), and(span(get(LOW)), c(31))), c(1)),
     ];
   });
 }

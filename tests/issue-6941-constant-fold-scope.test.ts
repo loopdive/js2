@@ -1,0 +1,146 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * #6941 — constant folding costs what a function holds, not its constants times its nested buffers: a copy of the
+ * enclosing constants per buffer made box2d's module body allocate gigabytes. Work is counted in map writes, which
+ * `new Map(entries)` makes through `Map.prototype.set` too, because wall-clock limits flake.
+ */
+import { expect, it, vi } from "vitest";
+
+import {
+  asBlockId,
+  asValueId,
+  irVal,
+  verifyIrFunction,
+  type IrFunction,
+  type IrInstr,
+  type IrType,
+} from "../src/ir/index.js";
+import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
+import { constantFold } from "../src/ir/passes/constant-fold.js";
+import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+
+const identities = createTestIrFunctionIdentityFactory("issue-6941");
+const I32: IrType = irVal({ kind: "i32" });
+const F64: IrType = irVal({ kind: "f64" });
+const CONDITION = 0;
+
+const constant = (id: number, value: number): IrInstr => ({
+  kind: "const",
+  value: { kind: "f64", value },
+  result: asValueId(id),
+  resultType: F64,
+});
+const sum = (id: number, lhs: number, rhs: number): IrInstr => ({
+  kind: "binary",
+  op: "f64.add",
+  lhs: asValueId(lhs),
+  rhs: asValueId(rhs),
+  result: asValueId(id),
+  resultType: F64,
+});
+const concat = (id: number, lhs: number, rhs: number): IrInstr => ({
+  kind: "string.concat",
+  lhs: asValueId(lhs),
+  rhs: asValueId(rhs),
+  result: asValueId(id),
+  resultType: { kind: "string" },
+});
+const text = (id: number, value: string): IrInstr => ({
+  kind: "string.const",
+  value,
+  result: asValueId(id),
+  resultType: { kind: "string" },
+});
+const branch = (then: IrInstr[], otherwise: IrInstr[] = []): IrInstr =>
+  ({
+    kind: "if",
+    cond: asValueId(CONDITION),
+    then,
+    else: otherwise,
+    result: null,
+    resultType: null,
+  }) as unknown as IrInstr;
+
+const functionOf = (instrs: IrInstr[], valueCount: number): IrFunction => ({
+  ...identities.next("f"),
+  params: [{ value: asValueId(CONDITION), type: I32, name: "c" }],
+  resultTypes: [I32],
+  exported: true,
+  valueCount,
+  blocks: [
+    {
+      id: asBlockId(0),
+      blockArgs: [],
+      blockArgTypes: [],
+      instrs,
+      terminator: { kind: "return", values: [asValueId(CONDITION)] },
+    },
+  ],
+});
+
+/** `size` pairs of a constant and an `if` whose arm holds one more. */
+function pairs(size: number): IrFunction {
+  const instrs = Array.from({ length: size }, (_, i) => [
+    constant(2 * i + 1, i),
+    branch([constant(2 * i + 2, i)]),
+  ]).flat();
+  return functionOf(instrs, 2 * size + 1);
+}
+
+function mapWrites(fn: IrFunction): number {
+  expect(verifyIrFunction(fn)).toEqual([]);
+  const set = vi.spyOn(Map.prototype, "set");
+  try {
+    expect(constantFold(fn)).toBe(fn);
+    return set.mock.calls.length;
+  } finally {
+    set.mockRestore();
+  }
+}
+
+it("writes each constant once, however many buffers follow it", () => {
+  expect(mapWrites(pairs(50))).toBe(100);
+  expect(mapWrites(pairs(400))).toBe(800);
+});
+
+it.each([
+  {
+    of: "strings",
+    outer: text(1, "a"),
+    own: text(2, "b"),
+    join: concat,
+    folded: { kind: "string.const", value: "ab", result: 3 },
+  },
+  {
+    of: "numbers",
+    outer: constant(1, 40),
+    own: constant(2, 2),
+    join: sum,
+    folded: { kind: "const", value: { kind: "f64", value: 42 }, result: 3 },
+  },
+])(
+  "forgets the constants of a buffer at its end, and keeps the enclosing ones: $of",
+  ({ outer, own, join, folded }) => {
+    // const a = …; if (c) { const b = …; if (c) { a + b } } else { a + b(of the other arm) }
+    const sibling = join(4, 1, 2);
+    const fn = functionOf([outer, branch([own, branch([join(3, 1, 2)])], [sibling])], 5);
+    const [, arms] = constantFold(fn).blocks[0]!.instrs as [IrInstr, Extract<IrInstr, { kind: "if" }>];
+    const nested = arms.then[1] as Extract<IrInstr, { kind: "if" }>;
+    expect(nested.then[0]).toMatchObject(folded);
+    expect(arms.else[0]).toBe(sibling);
+  },
+);
+
+it("takes the arm that a constant decides where it is asked to, and retires the allocations of the other (#8891)", () => {
+  const registry = new AllocSiteRegistry();
+  const allocated = (id: number, value: string) => ({
+    ...text(id, value),
+    alloc: registry.fresh("string", { kind: "string" }),
+  });
+  const [taken, dropped] = [allocated(1, "a"), allocated(2, "b")];
+  const always: IrInstr = { ...constant(CONDITION, 1), value: { kind: "bool", value: true }, resultType: I32 };
+  const fn = { ...functionOf([always, branch([taken], [dropped])], 3), params: [] };
+  expect(constantFold(fn, registry)).toBe(fn);
+  expect(constantFold(fn, registry, "take-arm").blocks[0]!.instrs).toEqual([always, taken]);
+  expect([taken, dropped].map(({ alloc }) => registry.resolve(alloc)?.id)).toEqual([taken.alloc, undefined]);
+});

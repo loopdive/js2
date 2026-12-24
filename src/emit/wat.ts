@@ -60,7 +60,7 @@ function computeInlineableTypes(mod: WasmModule): Set<number> {
     bump(f.typeIdx);
     // Scan instructions for call_indirect, call_ref, and block-type refs
     walkInstrs(f.body, (instr) => {
-      if (instr.op === "call_indirect") markNonFunc(instr.typeIdx);
+      if (instr.op === "call_indirect" || instr.op === "return_call_indirect") markNonFunc(instr.typeIdx);
       if (instr.op === "call_ref" || instr.op === "return_call_ref") markNonFunc(instr.typeIdx);
     });
     walkBlockTypes(f.body, (bt) => {
@@ -464,6 +464,8 @@ function formatInstr(instr: Instr, _depth: number): string {
       return `br ${instr.depth}`;
     case "br_if":
       return `br_if ${instr.depth}`;
+    case "br_on_non_null":
+      return `br_on_non_null ${instr.depth}`;
     case "br_table":
       return `br_table ${[...instr.targets, instr.defaultDepth].join(" ")}`;
     case "call":
@@ -471,7 +473,8 @@ function formatInstr(instr: Instr, _depth: number): string {
     case "return_call":
       return `return_call ${resolveFuncIdx(instr.funcIdx)}`;
     case "call_indirect":
-      return `call_indirect (type ${instr.typeIdx})`;
+    case "return_call_indirect":
+      return `${instr.op} (type ${instr.typeIdx})`;
     case "struct.new":
       return `struct.new ${instr.typeIdx}`;
     case "struct.get":
@@ -512,6 +515,8 @@ function formatInstr(instr: Instr, _depth: number): string {
       return "any.convert_extern";
     case "extern.convert_any":
       return "extern.convert_any";
+    case "ref.test_null.eq":
+      return "ref.test (ref null eq)";
     case "ref.test":
       return `ref.test (ref ${instr.typeIdx})`;
     case "ref.func":

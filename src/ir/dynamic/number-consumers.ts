@@ -1,0 +1,131 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8369, #8886) Who takes a missing element as the number NaN. Memory of numbers has no `undefined` to answer, so a
+ * read that may find no element answers NaN: the same value once ToNumber is applied to it, a different one to
+ * `=== undefined`, `typeof` or a copy.
+ */
+import type { TypeOracle } from "../../checker/oracle.js";
+import {
+  isPlainAssignmentTarget,
+  isStoreTarget,
+  outermostParenthesized,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
+import { isPassedAsNumber } from "../../shared/passed-as-number.js";
+import { forEachChild, ts } from "../../ts-api.js";
+import { isCondition } from "../analysis/i32-slots.js";
+import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
+import {
+  isEqualityOperator,
+  isNumberCompoundAssignOperator,
+  isNumericReaderOperator,
+} from "../analysis/operand-admissibility.js";
+import { vectorMethodCall } from "../arrays/vector-methods.js";
+import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
+import type { MissingNumbers } from "./missing-numbers.js";
+import { type InitializedLocal, isNumberFact } from "./proven-numbers.js";
+import type { VectorMethodCalls } from "./vector-method-calls.js";
+
+export interface NumberConsumption
+  extends MissingNumbers, Pick<VectorMethodCalls, "answeredTo" | "argumentOf" | "isDiscarded"> {
+  readonly oracle: TypeOracle;
+  readonly solved: FixpointQuestions;
+  readonly isNumber: (value: ts.Expression) => boolean;
+  readonly isInitializedLocal: (declaration: ts.VariableDeclaration) => declaration is InitializedLocal;
+  readonly onlyHoldsNumbers: (local: InitializedLocal) => boolean;
+  /** The array is memory of numbers. */
+  readonly holdsNumbers: (array: ts.Expression) => boolean;
+  /** The array is one that keeps apart what a store under a missing key would make a property of it. */
+  readonly isBuffer: (array: ts.Expression) => boolean;
+  /** Both operands of the equality are elements that differ from a missing one. */
+  readonly tellsMissingApart: (equality: ts.BinaryExpression) => boolean;
+}
+
+/**
+ * Whether ToNumber is all the user of a value applies to it, or its truth: `undefined` and NaN agree. (#8993) A local
+ * that takes the value is such a user if all of its own are.
+ */
+export function numberConsumers(program: NumberConsumption): (value: ts.Expression) => boolean {
+  const { oracle, solved, isNumber, holdsNumbers, mayBeMissing, mayBeNaN, tellsMissingApart } = program;
+  const { answeredTo, argumentOf, isDiscarded, isBuffer, isInitializedLocal, onlyHoldsNumbers } = program;
+
+  const isConsumedAsNumber = (consumed: ts.Expression): boolean => {
+    const value = outermostParenthesized(consumed);
+    const user = value.parent;
+    // What a method answers for no element is `undefined` in its type too.
+    if (!ts.isCallExpression(consumed) && !isNumberFact(oracle.typeFactOf(consumed))) return false;
+    const local = localTaking(value);
+    if (local) return onlyHoldsNumbers(local) && !hasOtherUser(local);
+    if (ts.isPrefixUnaryExpression(user)) return !isUpdate(user);
+    if (ts.isConditionalExpression(user) && user.condition !== value) return isConsumedAsNumber(user);
+    const answered = answeredTo(value);
+    if (answered !== undefined) return answered !== "number";
+    if (isCondition(value)) return true;
+    // A value stored into such an array: it reads it back as a number.
+    if (ts.isCallExpression(user))
+      return ["stored", "converted"].includes(argumentOf(value) as string) || isPassedAsNumber(value, oracle);
+    // Neither key names an element, but a store creates the property `undefined` names.
+    if (ts.isElementAccessExpression(user))
+      return user.argumentExpression === value && (isStoreTarget(user) ? isBuffer : holdsNumbers)(user.expression);
+    if (!ts.isBinaryExpression(user)) return false;
+    const operator = user.operatorToken.kind;
+    const other = user.left === value ? user.right : user.left;
+    // The assignment's own value is still the element.
+    if (operator === ts.SyntaxKind.EqualsToken)
+      return (
+        user.right === value &&
+        isDiscarded(user) &&
+        ts.isElementAccessExpression(other) &&
+        holdsNumbers(other.expression)
+      );
+    if (isNumberCompoundAssignOperator(operator)) return user.right === value && isNumber(other);
+    // Two missing elements are equal; two NaN are not.
+    if (isEqualityOperator(operator)) {
+      const tellsApart = !mayBeMissing(value) || !mayBeMissing(other) || (!mayBeNaN(value) && !mayBeNaN(other));
+      return tellsMissingApart(user) || (isNumber(other) && tellsApart);
+    }
+    return (operator === ts.SyntaxKind.PlusToken || isNumericReaderOperator(operator)) && isNumber(other);
+  };
+
+  /** The local `value` goes to and nowhere else. */
+  const localTaking = (value: ts.Expression): InitializedLocal | undefined => {
+    const user = value.parent;
+    let local = ts.isVariableDeclaration(user) ? user : undefined;
+    if (ts.isBinaryExpression(user) && user.right === value && isPlainAssignmentTarget(user.left) && isDiscarded(user))
+      local = ts.isIdentifier(user.left) ? oracle.variableDeclarationOf(user.left) : undefined;
+    return local && isInitializedLocal(local) ? local : undefined;
+  };
+  const hasOtherUser = solved((local: InitializedLocal): boolean => {
+    const isOtherUse = (node: ts.Node): boolean =>
+      (ts.isIdentifier(node) &&
+        node.text === local.name.text &&
+        node !== local.name &&
+        oracle.variableDeclarationOf(node) === local &&
+        !isUpdateOf(node) &&
+        !isConsumedAsNumber(node)) ||
+      forEachChild(node, isOtherUse) === true;
+    return isOtherUse(enclosingFunctionBody(local)!);
+  });
+  /** The use stores into the local, and reads no more than ToNumber of it. */
+  const isUpdateOf = (name: ts.Identifier): boolean => {
+    const user = name.parent;
+    if (isPlainAssignmentTarget(name) || isUpdate(user)) return true;
+    return (
+      ts.isBinaryExpression(user) &&
+      user.left === name &&
+      isNumberCompoundAssignOperator(user.operatorToken.kind) &&
+      isNumber(user.right)
+    );
+  };
+
+  return isConsumedAsNumber;
+}
+
+/** `v++`, `--v`. */
+export function isUpdate(node: ts.Node): boolean {
+  return (
+    ts.isPostfixUnaryExpression(node) ||
+    (ts.isPrefixUnaryExpression(node) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken))
+  );
+}

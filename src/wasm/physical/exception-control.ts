@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { BlockType, Instr, TryTableCatch, ValType } from "../model/instructions.js";
-import type { LoweredInstr } from "../model/neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../model/neutral-instructions.js";
 
 function walkChildren(instr: LoweredInstr, visit: (children: LoweredInstr[]) => void): void {
   const nested = instr as LoweredInstr & {
@@ -48,7 +48,7 @@ function bumpBranches(instrs: LoweredInstr[], delta: number, includeLegacyTryLab
     const targetsLegacyTryOrOuter = (depth: number): boolean =>
       includeLegacyTryLabel ? depth >= localDepth : depth > localDepth;
 
-    if (op === "br" || op === "br_if") {
+    if (op === "br" || op === "br_if" || op === "br_on_non_null") {
       if (targetsLegacyTryOrOuter(instr.depth)) instr.depth += delta;
     } else if (op === "br_table") {
       for (let i = 0; i < instr.targets.length; i++) {
@@ -66,16 +66,6 @@ function bumpBranches(instrs: LoweredInstr[], delta: number, includeLegacyTryLab
       // trapped on resume.
       for (const clause of instr.catches) {
         if (targetsLegacyTryOrOuter(clause.depth)) clause.depth += delta;
-      }
-    }
-
-    // (#5139) A raw `try_table`'s catch clauses carry a `depth`, not a `body`,
-    // so `walkChildren` cannot see them. Their label indices resolve in the
-    // context OUTSIDE the try_table (same reference frame as a `br` sitting
-    // where the instruction sits), so they shift exactly like one.
-    if (op === "try_table") {
-      for (const clause of (instr as LoweredInstr & { catches?: TryTableCatch[] }).catches ?? []) {
-        if (typeof clause.depth === "number" && targetsLegacyTryOrOuter(clause.depth)) clause.depth += delta;
       }
     }
 
@@ -106,6 +96,11 @@ function bumpBranches(instrs: LoweredInstr[], delta: number, includeLegacyTryLab
  * observe the real label depths.
  */
 export function buildStandardTryTable(blockType: BlockType, body: Instr[], handlers: StandardEhHandler[]): Instr;
+export function buildStandardTryTable(
+  blockType: BlockType,
+  body: NeutralInstr[],
+  handlers: StandardEhHandler<NeutralInstr>[],
+): NeutralInstr;
 export function buildStandardTryTable(
   blockType: BlockType,
   body: LoweredInstr[],
@@ -157,6 +152,11 @@ export function buildStandardTryTable(
   return { op: "block", blockType, body: nested };
 }
 
+interface TaggedCatch<I> {
+  tagIdx: number;
+  body: I[];
+}
+
 /**
  * Lower tagged catch clauses (externref payload) to standardized EH. (#6979
  * S7-f) The `{ wasi, standalone }` target and its legacy `try` arm are gone:
@@ -165,9 +165,20 @@ export function buildStandardTryTable(
 export function buildTargetTaggedTry(
   blockType: BlockType,
   body: Instr[],
-  catches: { tagIdx: number; body: Instr[] }[],
+  catches: TaggedCatch<Instr>[],
   catchAll?: Instr[],
-): Instr {
+): Instr;
+export function buildTargetTaggedTry(
+  blockType: BlockType,
+  body: NeutralInstr[],
+  catches: TaggedCatch<NeutralInstr>[],
+  catchAll?: NeutralInstr[],
+): NeutralInstr;
+export function buildTargetTaggedTry(
+  blockType: BlockType,
+  body: LoweredInstr[],
+  catches: TaggedCatch<LoweredInstr>[],
+): LoweredInstr {
   return buildStandardTryTable(
     blockType,
     body,

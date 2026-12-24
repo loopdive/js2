@@ -17,6 +17,7 @@ import * as linearCodegen from "../src/codegen-linear/index.js";
 import { emitBinary } from "../src/emit/binary.js";
 import type { WasmModule, ExportSignature } from "../src/ir/types.js";
 import type { CompileOptions } from "../src/index.js";
+import { gcModule } from "./helpers/gc-module.js";
 const BACKENDS = ["wasmgc", "linear"] as const;
 type Backend = (typeof BACKENDS)[number];
 type Input = Parameters<typeof runPreparedIrPipelinePresentation>[0];
@@ -64,7 +65,7 @@ function physicalSnapshot(module: WasmModule) {
   return {
     module,
     state: structuredClone(physical),
-    bytes: emitBinary(module),
+    bytes: emitBinary(gcModule(module)),
     collections: {
       functions: module.functions,
       types: module.types,
@@ -171,7 +172,7 @@ function generatedHelper(result: ArtifactResult, body: string): unknown {
   try {
     const original = result.artifacts.importsHelper;
     const runtime = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
-    const helper = original.replace('from "js2wasm"', `from ${JSON.stringify(runtime)}`);
+    const helper = original.replace('from "@loopdive/js2/runtime"', `from ${JSON.stringify(runtime)}`);
     expect(helper).not.toBe(original);
     writeFileSync(join(dir, "module.imports.mjs"), helper);
     writeFileSync(join(dir, "module.wasm"), result.artifacts.binary);
@@ -200,7 +201,7 @@ afterEach(async () => {
 });
 describe("#3525 genuine prepared Boolean materialization boundary", () => {
   for (const backend of BACKENDS) {
-    it(`executes true/false, identity, constants, comparison and mixed slots through the original ${backend}/host helper`, async () => {
+    it(`executes true/false, identity, constants, comparison and mixed slots through the original ${backend}/standalone helper`, async () => {
       const result = artifacts(BOOLEAN, backend);
       const { instance, wrapped } = await instantiated(result);
       expect(callable(instance.exports, "negate")(0)).toBe(1);
@@ -235,7 +236,7 @@ describe("#3525 genuine prepared Boolean materialization boundary", () => {
         type: "boolean",
       });
     });
-    it(`never falls back to any attached legacy generator for genuine Boolean ${backend}/host output`, () => {
+    it(`never falls back to any attached legacy generator for genuine Boolean ${backend}/standalone output`, () => {
       const poison = () => {
         throw new Error("attached Boolean legacy generator poison");
       };
@@ -254,7 +255,7 @@ describe("#3525 genuine prepared Boolean materialization boundary", () => {
       ).toEqual({ atTrue: false, atFalse: true, type: "boolean" });
       for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     });
-    it(`uses source ToBoolean including missing and truthy coercion counterexamples without hooks on ${backend}/host`, () => {
+    it(`uses source ToBoolean including missing and truthy coercion counterexamples without hooks on ${backend}/standalone`, () => {
       const result = artifacts(BOOLEAN, backend);
       const observed = generatedHelper(result, TRUTHINESS);
       expect(observed).toEqual({
@@ -286,7 +287,7 @@ describe("#3525 genuine prepared Boolean materialization boundary", () => {
         missingType: "boolean",
       });
     });
-    it(`preserves all physical identities, bytes and exact branded ABI slots while attaching ${backend}/host metadata`, () => {
+    it(`preserves all physical identities, bytes and exact branded ABI slots while attaching ${backend}/standalone metadata`, () => {
       const original = consumer.emitAcceptedIrProgram;
       let before: ReturnType<typeof physicalSnapshot> | undefined;
       let receipts: ReturnType<typeof consumer.emittedSupportFunctionReceipts> | undefined;
@@ -356,7 +357,7 @@ describe("#3525 genuine prepared Boolean materialization boundary", () => {
           expect(policies.result).toEqual({ kind: "boolean", policy: "primitive-value" });
       }
     });
-    it(`leaves numeric and void artifacts unmarked and their original ${backend}/host helpers unchanged`, () => {
+    it(`leaves numeric and void artifacts unmarked and their original ${backend}/standalone helpers unchanged`, () => {
       const result = artifacts(
         "export function calculate(value:number):number{return value*3+2;} export function finish(value:number):void{if(value>0)return;return;}",
         backend,
@@ -371,7 +372,7 @@ describe("#3525 genuine prepared Boolean materialization boundary", () => {
         ),
       ).toEqual({ at7: 23, at11: 35, voidType: "undefined", isUndefined: true });
     });
-    it(`preserves specifically marked __ user names, own __proto__ and constructor through ${backend}/host clone, policy and original helper`, async () => {
+    it(`preserves specifically marked __ user names, own __proto__ and constructor through ${backend}/standalone clone, policy and original helper`, async () => {
       const result = artifacts(SPECIAL, backend);
       const manifest = result.artifacts.adapterManifest;
       if (!manifest) throw new Error("actual special-name manifest missing");
@@ -401,57 +402,61 @@ describe("#3525 genuine prepared Boolean materialization boundary", () => {
       );
       expect(result.startup).toEqual({ kind: "none", hasTopLevelStatements: false });
     });
-    for (const [name, source] of [
-      ["string", "export function bad(flag:string):boolean{return flag.length>0;}"],
-      ["Boolean object", "export function bad(flag:Boolean):boolean{return !!flag;}"],
-      ["Boolean global", "export var flag:boolean=true;export function read():boolean{return flag;}"],
-      ["default parameter", "export function bad(flag:boolean=true):boolean{return !flag;}"],
-      ["optional parameter", "export function bad(flag?:boolean):boolean{return flag===true;}"],
-      ["rest parameter", "export function bad(...flags:boolean[]):boolean{return flags.length>0;}"],
-    ] as const)
-      // (#8116) Passed on the gc target, fails on standalone (wasmgc rows): expected to fail until the gap is closed.
-      (backend === "wasmgc" && name !== "Boolean global" ? it.fails : it)(
-        `retains genuine unsupported ${name} source on ${backend}/host`,
-        () => {
-          artifacts("export function negate(flag:boolean):boolean{return !flag;}", backend);
-          const result = runPreparedIrPipelinePresentation(input({ "./entry.ts": source }, backend));
-          expect(result.kind).toBe("presentation-unsupported");
-          if (result.kind !== "presentation-unsupported") throw new Error("unsupported source unexpectedly admitted");
-          expect(result.gaps).toContainEqual(
-            expect.objectContaining({ field: "declaration", code: "non-numeric-boundary" }),
-          );
-        },
+    const TYPED_VALUE = "read as a value has a typed parameter";
+    const UNSUPPORTED_TYPE = "unsupported type in Phase 1 (bad)";
+    it.each([
+      ["string", "export function bad(flag:string):boolean{return flag.length>0;}", TYPED_VALUE],
+      ["Boolean object", "export function bad(flag:Boolean):boolean{return !!flag;}", UNSUPPORTED_TYPE],
+      ["default parameter", "export function bad(flag:boolean=true):boolean{return !flag;}", TYPED_VALUE],
+      ["optional parameter", "export function bad(flag?:boolean):boolean{return flag===true;}", TYPED_VALUE],
+      ["rest parameter", "export function bad(...flags:boolean[]):boolean{return flags.length>0;}", UNSUPPORTED_TYPE],
+    ])(`refuses a %s source before presentation on ${backend}/standalone`, (_name, source, detail) => {
+      artifacts("export function negate(flag:boolean):boolean{return !flag;}", backend);
+      const result = runPreparedIrPipelinePresentation(input({ "./entry.ts": source }, backend));
+      expect(result).toMatchObject({ kind: "unsupported", failure: { detail: expect.stringContaining(detail) } });
+    });
+    it(`retains genuine unsupported Boolean global source on ${backend}/standalone`, () => {
+      const source = "export var flag:boolean=true;export function read():boolean{return flag;}";
+      const result = runPreparedIrPipelinePresentation(input({ "./entry.ts": source }, backend));
+      expect(result.kind).toBe("presentation-unsupported");
+      if (result.kind !== "presentation-unsupported") throw new Error("unsupported source unexpectedly admitted");
+      expect(result.gaps).toContainEqual(
+        expect.objectContaining({ field: "declaration", code: "non-numeric-boundary" }),
       );
+    });
     for (const mutation of ["unbranded", "conflicting", "wrong-carrier", "wrong-arity", "wrong-index"] as const)
       // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-      it.fails(`keeps authentic earlier C physical refusal for ${mutation} Boolean evidence on ${backend}/host`, () => {
-        artifacts("export function negate(flag:boolean):boolean{return !flag;}", backend);
-        const original = consumer.emitAcceptedIrProgram;
-        vi.spyOn(consumer, "emitAcceptedIrProgram").mockImplementationOnce((accepted) => {
-          const emitted = original(accepted);
-          const exp = emitted.module.exports.find((row) => row.name === "negate");
-          if (!exp || exp.desc.kind !== "func") throw new Error("healthy bound export missing");
-          if (mutation === "wrong-index") {
-            exp.desc.index = emitted.module.functions.length + 10;
+      it.fails(
+        `keeps authentic earlier C physical refusal for ${mutation} Boolean evidence on ${backend}/standalone`,
+        () => {
+          artifacts("export function negate(flag:boolean):boolean{return !flag;}", backend);
+          const original = consumer.emitAcceptedIrProgram;
+          vi.spyOn(consumer, "emitAcceptedIrProgram").mockImplementationOnce((accepted) => {
+            const emitted = original(accepted);
+            const exp = emitted.module.exports.find((row) => row.name === "negate");
+            if (!exp || exp.desc.kind !== "func") throw new Error("healthy bound export missing");
+            if (mutation === "wrong-index") {
+              exp.desc.index = emitted.module.functions.length + 10;
+              return emitted;
+            }
+            const fn = emitted.module.functions[exp.desc.index];
+            if (!fn) throw new Error("healthy function missing");
+            const type = emitted.module.types[fn.typeIdx];
+            if (type?.kind !== "func") throw new Error("healthy type missing");
+            if (mutation === "unbranded") type.params[0] = { kind: "i32" };
+            if (mutation === "conflicting") type.params[0] = { kind: "i32", boolean: true, int32: true };
+            if (mutation === "wrong-carrier") type.params[0] = { kind: "f64" };
+            if (mutation === "wrong-arity") type.params.push({ kind: "i32", boolean: true });
             return emitted;
-          }
-          const fn = emitted.module.functions[exp.desc.index];
-          if (!fn) throw new Error("healthy function missing");
-          const type = emitted.module.types[fn.typeIdx];
-          if (type?.kind !== "func") throw new Error("healthy type missing");
-          if (mutation === "unbranded") type.params[0] = { kind: "i32" };
-          if (mutation === "conflicting") type.params[0] = { kind: "i32", boolean: true, int32: true };
-          if (mutation === "wrong-carrier") type.params[0] = { kind: "f64" };
-          if (mutation === "wrong-arity") type.params.push({ kind: "i32", boolean: true });
-          return emitted;
-        });
-        expect(() =>
-          runPreparedIrPipelinePresentation(
-            input({ "./entry.ts": "export function negate(flag:boolean):boolean{return !flag;}" }, backend),
-          ),
-        ).toThrow(/^physical module reservations:/);
-      });
-    it(`refuses injected pre-existing Boolean metadata instead of accepting observer authority on ${backend}/host`, () => {
+          });
+          expect(() =>
+            runPreparedIrPipelinePresentation(
+              input({ "./entry.ts": "export function negate(flag:boolean):boolean{return !flag;}" }, backend),
+            ),
+          ).toThrow(/^physical module reservations:/);
+        },
+      );
+    it(`refuses injected pre-existing Boolean metadata instead of accepting observer authority on ${backend}/standalone`, () => {
       artifacts("export function negate(flag:boolean):boolean{return !flag;}", backend);
       const original = consumer.emitAcceptedIrProgram;
       vi.spyOn(consumer, "emitAcceptedIrProgram").mockImplementationOnce((accepted) => {

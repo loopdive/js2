@@ -2,8 +2,133 @@
 
 ## Unreleased
 
-Nothing yet. Add a `## vX.Y.Z - YYYY-MM-DD` section for the next release **before** running
-`node scripts/release.mjs X.Y.Z` — the script refuses to cut a version that has no entry here.
+Draft of the notes for v0.72.0. Turn this section into `## v0.72.0 - YYYY-MM-DD` **before** running
+`node scripts/release.mjs 0.72.0`: the script refuses to cut a version that has no entry here.
+
+**This release has breaking changes.** The compiler now only produces modules
+that run without a JavaScript host. If you compile for the browser or Node.js
+and call host APIs from the compiled code, stay on 0.71.0 or use the branch
+[`js-host-mode`](https://github.com/loopdive/js2/tree/js-host-mode).
+
+### Breaking changes
+
+- **The default target is `standalone`.** Before, the default module needed
+  `result.importObject`. Now you instantiate it with `{}`.
+- **Values are copied through `wrapExports`.** Numbers, BigInts and booleans
+  (returned as `0` and `1` by a module that exchanges nothing else) cross by
+  themselves. Strings, arrays, plain objects, `Map`, `Set`, `Date`, typed arrays,
+  promises and thrown errors need the wrapped exports: `wrapExports`, or
+  `instantiateBytes` of the generated `.imports.js`. A class instance arrives as a
+  plain object. A function or a symbol cannot cross. Give a default export a name:
+  `export default (s) => s` cannot take or return a string.
+- **The targets `gc`, `web`, `node` and `deno` are gone**, and so are the CLI
+  options `--allow-fs` and `--semantic-providers`. Naming one of these targets is
+  an error that says what to use instead. The targets are `standalone`, `wasi`
+  and `linear`.
+- **`nativeStrings: false` is an error** on the WasmGC backend. Strings are
+  always native.
+- **Code strings are denied by default.** The runtime helper's `dynamicCode`
+  policy is now `"deny"`: a string passed to `eval` or `new Function` at run time
+  throws `EvalError` instead of running in the host.
+- **An invalid module is a compile error.** `compile()` checks the binary with
+  the engine and returns `success: false`. Turn it off with `validate: false`.
+  `CompileError.code` can now be a string.
+
+### New: the IR path as an option
+
+- **`compile(source, { ir: true })`, or `js2wasm --ir`, uses the new compiler
+  core.** It gives JavaScript's answer for 26 of 28 everyday programs that the
+  default path still gets wrong (see "Known limits"), and stops with an error on
+  the other two. It works with `standalone` and `linear`. It refuses some
+  programs, its modules are larger, and typed arrays and recursive number
+  functions run 8 to 9 times slower than on the default path.
+  [`docs/cli.md`](docs/cli.md) lists what it does not do yet.
+
+### Fixed: wrong results
+
+- 0.71.0 computed a **wrong SHA-256** for a program that keeps its state in a
+  `Uint32Array`. This release computes the right one.
+- BigInt values beyond 64 bits are exact. `(2n ** 70n) % 1000n` was `0`, now `424`.
+- Date strings with a time zone name, such as `EST`, are no longer hours off.
+- `s?.toUpperCase()`, `a?.push(3)` and `m?.set(k, v)` on a value that exists call
+  the method. They returned `undefined`.
+- `Math.pow`, `**`, `Math.sin`, `Math.cos` and `Math.tan` follow V8's algorithms.
+- An optional number that is missing is `undefined` with `-O2` and `-O3` too. In
+  some programs it became `NaN`.
+- Parsed JSON read through an `interface` has its values. Arrays of objects
+  trapped, and optional numbers were `NaN`.
+- `Object.keys`, `for…in` and spread see the properties of an object that is typed
+  with an `interface` and passed on as `any`.
+
+### Test262
+
+| Standalone | v0.71.0 | now | Change |
+| --- | ---: | ---: | ---: |
+| Official tests | 33,687 / 48,232 (69.8 %) | **42,506 / 48,232 (88.1 %)** | **+8,819** |
+
+ES5 passes completely (8,987 of 8,987), ES2015 11,594 of 11,729 (98.8 %).
+
+Sources: v0.71.0 from its release notes (snapshot `35d7edf5`), the new figure from the
+full run of 2026-12-24 at `cbb0964c`
+(`benchmarks/results/test262-standalone-current.json`).
+
+### New
+
+- **`Temporal` works without a host**, for example
+  `Temporal.PlainDate.from("2026-12-24").add({ days: 1 })`.
+- **CLI:** `--skip-semantic-diagnostics` compiles plain JavaScript packages that
+  TypeScript would reject, and `--cache-dir` sets where compiled packages are
+  cached. The CLI starts faster because Node caches the compiled compiler.
+- **Smaller modules.** Optimized with `-O3`: a module with one `add` function went
+  from 22.6 KB to 11.4 KB, and five of six larger test programs shrank by 18 to
+  32 %. The sixth stayed the same size.
+
+### Known limits
+
+- **`--target wasi` prints `[object]`** when `console.log` gets a value whose
+  static type is not a plain string, number or boolean, for example
+  `console.log("caught: " + e.message)`. A few programs that printed correctly
+  with 0.71.0 are affected
+  ([issue 7172](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7172-wasi-console-log-join-object)).
+  Assigning the text to a `const` first avoids it in this example.
+- **The default path still gives wrong answers for some everyday programs**, and
+  `ir: true` gets them right:
+  - `list.push(...more)` on an array of numbers loses elements, and on an array of
+    strings it traps (*).
+  - Linked objects: reversing a linked list of class instances traps (*), and a
+    `null` property that gets an object in a loop can stay `null`.
+  - `join` on an array with mixed values and a `null` (*).
+  - `o[k]++` with a computed key changes nothing.
+  - A string stored in a number array becomes `NaN`. Reading past its end, and
+    `find` without a match, give `NaN` instead of `undefined`. Past the
+    end of a typed array it is `0` (*).
+  - `join` on a `Uint32Array` writes values from 2^31 on as negative numbers (*).
+  - `JSON.stringify` writes an `undefined` property as `null`.
+  - Data typed with an `interface`: a missing optional number is right in
+    comparisons and with `??`, but prints as `NaN`, and a `null` in a `number`
+    property reads as `0`. A callback with a typed parameter on untyped parsed
+    JSON traps, as in `data.lines.filter((l: Line) => …)`
+    ([issue 8916](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8916-parsed-json-read-through-a-declared-type)).
+  - `++` on an `Int32Array` element does not wrap around.
+
+  0.71.0 fails on all of them too with `target: "standalone"`. **Those with (*) worked with
+  its default target**, so check them when you upgrade.
+  [Issue 8937](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8937-ordinary-pipeline-wrong-results)
+  has the whole list. Tagged templates with your own function, and
+  `JSON.stringify` of a `Date` inside an object, work on neither path.
+- **`eval` and `new Function` with a string built at run time** need a provider
+  module that the package does not contain. Such a module does not instantiate
+  with `{}`.
+- `Intl` is limited to `Intl.ListFormat`.
+- **Timers do not work.** With `standalone`, `setTimeout` needs a host import. With
+  `wasi`, a program that waits for `new Promise((r) => setTimeout(r, ms))` ends
+  without an error and without the rest of its output
+  ([issue 8917](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8917-wasi-timer-with-promise-resolver)).
+  With `ir: true`, `setTimeout` is not defined.
+- With `--target wasi` a module is a program: its exports do not take or return
+  strings, arrays or objects.
+- `--target linear` supports a small part of the language on the default path. With
+  `--ir` it runs the same programs as `standalone`, without input or output.
 
 ## Historical sprint tags
 

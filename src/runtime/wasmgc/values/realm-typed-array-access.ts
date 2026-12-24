@@ -4,84 +4,305 @@
  * kernel entry whose first parameter is the object gets an arm that answers a TypedArray's element key
  * (`js.object.typed-array-key`) before the ordinary body runs.
  *
- * [[Get]], [[Set]], [[HasProperty]], [[GetOwnProperty]]'s presence and [[Delete]] are answered from the elements. A
- * [[Set]] of a value that is no Number refuses by name: its ToNumber may call the program, which the kernel does not
- * (the IR converts first, `typedArrayElementWrite`). What the realm does not model of a TypedArray refuses by name
- * instead of answering as an ordinary object would: its own descriptors and definitions of element keys, its own-key
- * lists, its integrity levels, and a TypedArray as another object's [[Prototype]] (whose [[Get]] would read elements
- * the ordinary walk cannot see).
+ * [[Get]], [[Set]], [[HasProperty]], [[GetOwnProperty]] and [[Delete]] are answered from the elements; (#8902) the
+ * descriptor and the own-key list where the kernel's own `ownDescriptor` and `ownKeys` ask for them
+ * ({@link buildOwnElementDefinition}, {@link buildOwnElementCountDefinition}), so every walk over own keys sees them. A
+ * [[Set]] of a value that is no Number, or (#8653) not of the TypedArray's [[ContentType]], refuses by name: its
+ * conversion may call the program, which the kernel does not (the IR converts first, `typedArrayElementWrite`). What the
+ * realm does not model of a TypedArray refuses by name instead of answering as an ordinary object would: a definition
+ * of an element key that no step of the IR took (`defineTypedArrayElement` converts the value), one of a map of
+ * properties, and a TypedArray as another object's [[Prototype]] (whose [[Get]] would read elements the ordinary walk
+ * cannot see).
  */
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { f64Const as f64, i32Const as i32, ifEmpty, localGet as get } from "./emit-idioms.js";
-import { carrierOf, isBranded, type CarrierOperands, type Definition } from "./realm-buffer-bodies.js";
-import { isValidIndex } from "./realm-typed-array-bodies.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { isOfContentType } from "./realm-bigint-array-bodies.js";
+import {
+  carrierOf,
+  isBranded,
+  resizable,
+  viewedBuffer,
+  type CarrierOperands,
+  type Definition,
+} from "./realm-buffer-bodies.js";
+import {
+  ELEMENT_INDEX,
+  INTEGRITY,
+  isValidIndex,
+  liveElementCount,
+  type RealmTypedArrayOperands,
+} from "./realm-typed-array-bodies.js";
+
+/** The entries that refuse a TypedArray outright, by the parameter it is: the object, or the prototype linked to it. */
+const UNMODELLED = { "object-unmodelled": 0, "prototype-unmodelled": 1 } as const;
 
 /** How a TypedArray changes a kernel entry `(object, key, …)` or `(object, …)`. */
-export type TypedArrayAccess = "get" | "set" | "has" | "delete" | "element-unmodelled" | "object-unmodelled";
+export type TypedArrayAccess =
+  | "get"
+  | "set"
+  | "has"
+  | "delete"
+  | "integrity"
+  | "element-unmodelled"
+  | keyof typeof UNMODELLED;
 
-export interface TypedArrayAccessOperands extends CarrierOperands {
-  readonly key: FuncHandle;
-  readonly elementGet: FuncHandle;
+/** What the write of a converted value to an element reads. */
+export interface ElementSetOperands extends CarrierOperands {
   readonly elementSet: FuncHandle;
   readonly isNumber: FuncHandle;
   readonly unboxNumber: FuncHandle;
-  /** The named aborts: an element write of an unconverted value, and an internal method the realm does not model. */
+  /** (#8653) Where the realm holds the BigInt arrays: a BigInt's test and the write of a value of either content type. */
+  readonly bigints?: { readonly isBigInt: FuncHandle; readonly convertedSet: FuncHandle };
+  /** The named abort of an element write of an unconverted value. */
   readonly unconvertedWrite: FuncHandle;
+}
+
+export interface TypedArrayAccessOperands extends ElementSetOperands {
+  readonly key: FuncHandle;
+  readonly elementGet: FuncHandle;
+  /** The named abort of an internal method the realm does not model. */
   readonly unmodelled: FuncHandle;
+  /** (#8902) {@link buildElementIntegrityDefinition}, where the program sets an integrity level. */
+  readonly integrity?: FuncHandle;
 }
 
 const [OBJECT, KEY, VALUE] = [0, 1, 2];
-const abort = (handle: FuncHandle): Instr[] => [{ op: "call", funcIdx: handle }, { op: "unreachable" }];
+const abort = (handle: FuncHandle): NeutralInstr[] => [{ op: "call", funcIdx: handle }, { op: "unreachable" }];
+
+/** The [[Set]] arm: the write of a value the TypedArray's element holds as it is, else the named abort. */
+function elementSetArm(d: ElementSetOperands, index: number): NeutralInstr[] {
+  const { isNumber, bigints } = d;
+  const [test, write]: readonly [NeutralInstr[], NeutralInstr[]] = bigints
+    ? [
+        isOfContentType(d, { isNumber, isBigInt: bigints.isBigInt }, OBJECT, VALUE),
+        [{ op: "call", funcIdx: bigints.convertedSet }],
+      ]
+    : [
+        [get(VALUE), { op: "call", funcIdx: isNumber }],
+        [
+          { op: "call", funcIdx: d.unboxNumber },
+          { op: "call", funcIdx: d.elementSet },
+        ],
+      ];
+  return [
+    ...test,
+    { op: "i32.eqz" },
+    ifEmpty(abort(d.unconvertedWrite)),
+    get(OBJECT),
+    get(index),
+    get(VALUE),
+    ...write,
+    i32(1),
+  ];
+}
+
+/** What the own-property bodies below read: the TypedArrays' operands, the key's test and an element's [[Get]]. */
+export interface OwnElementOperands extends RealmTypedArrayOperands {
+  readonly key: FuncHandle;
+  readonly elementGet: FuncHandle;
+}
+
+/** What {@link buildOwnElementDefinition} answers of a key: the TypedArray's element, none, or no element key. */
+export const OWN_ELEMENT = { absent: 0, present: 1, ordinary: 2 } as const;
+
+/**
+ * (#8902) `(object, key) -> (status, value)`: [[GetOwnProperty]] of a TypedArray's element key (§10.4.5.1), whose
+ * attributes are fixed: an {@link OWN_ELEMENT} status and the element, `undefined` where there is none.
+ */
+export function buildOwnElementDefinition(d: OwnElementOperands): Definition {
+  const index = 2;
+  return {
+    locals: [{ name: "index", type: { kind: "f64" } }],
+    body: [
+      get(OBJECT),
+      get(KEY),
+      { op: "call", funcIdx: d.key },
+      { op: "local.tee", index },
+      f64(-2),
+      { op: "f64.eq" },
+      ifEmpty([i32(OWN_ELEMENT.ordinary), ...d.undefinedValue, { op: "return" }]),
+      // An invalid index is absent, and an element's [[Get]] answers `undefined` of it. The statuses are the test's.
+      ...isValidIndex(d, carrierOf(d, OBJECT), index),
+      get(OBJECT),
+      get(index),
+      { op: "call", funcIdx: d.elementGet },
+    ],
+  };
+}
+
+/**
+ * `definition`, the kernel's `ownDescriptor` `(object, key) -> (present, word, value, getter, setter)`, behind the
+ * answer of `ownElement` ({@link buildOwnElementDefinition}) for a TypedArray's element key.
+ */
+export function withOwnElement(
+  definition: Definition,
+  ownElement: FuncHandle | undefined,
+  undefinedValue: NeutralInstr[],
+): Definition {
+  if (ownElement === undefined) return definition;
+  const [status, element] = [2 + definition.locals.length, 3 + definition.locals.length];
+  return {
+    locals: [
+      ...definition.locals,
+      { name: "elementStatus", type: { kind: "i32" } },
+      { name: "element", type: { kind: "externref" } },
+    ],
+    body: [
+      get(OBJECT),
+      get(KEY),
+      { op: "call", funcIdx: ownElement },
+      { op: "local.set", index: element },
+      { op: "local.tee", index: status },
+      i32(OWN_ELEMENT.ordinary),
+      { op: "i32.ne" },
+      ifEmpty([
+        get(status),
+        // The word of an absent key is 0.
+        i32(flags.writable | flags.enumerable | flags.configurable),
+        i32(0),
+        get(status),
+        { op: "select" },
+        get(element),
+        ...undefinedValue,
+        ...undefinedValue,
+        { op: "return" },
+      ]),
+      ...definition.body,
+    ],
+  };
+}
+
+/**
+ * (#8902) `(object, key, value, word) -> defined`: the kernel's data define of a TypedArray's element key, 0 of any
+ * other key. It throws the TypeError of an index the TypedArray has not, as every data define does where it fails. The
+ * element takes a value of the TypedArray's [[ContentType]]; one that needs a conversion, which may call the program,
+ * is a named abort, and so is a descriptor `word` other than CreateDataProperty's.
+ */
+export function buildElementDefineDefinition(
+  d: RealmTypedArrayOperands & ElementSetOperands & Pick<TypedArrayAccessOperands, "key" | "unmodelled">,
+): Definition {
+  const [word, index] = [3, 4];
+  return {
+    locals: [{ name: "index", type: { kind: "f64" } }],
+    body: [
+      get(OBJECT),
+      get(KEY),
+      { op: "call", funcIdx: d.key },
+      { op: "local.tee", index },
+      f64(-2),
+      { op: "f64.eq" },
+      ifEmpty([i32(0), { op: "return" }]),
+      get(word),
+      f64(FULL_DATA_DESCRIPTOR),
+      { op: "f64.ne" },
+      ifEmpty(abort(d.unmodelled)),
+      ...isValidIndex(d, carrierOf(d, OBJECT), index),
+      { op: "i32.eqz" },
+      ifEmpty(d.throwTypeError(ELEMENT_INDEX)),
+      ...elementSetArm(d, index),
+    ],
+  };
+}
+
+/** (#8902) `(object) -> count`: how many integer indices [[OwnPropertyKeys]] (§10.4.5.7) lists; 0 of no TypedArray. */
+export const buildOwnElementCountDefinition = (d: CarrierOperands): Definition => ({
+  locals: [],
+  body: [
+    ...isBranded(d, OBJECT, REALM_BRAND.typedArray),
+    { op: "i32.eqz" },
+    ifEmpty([i32(0), { op: "return" }]),
+    ...liveElementCount(d, carrierOf(d, OBJECT)),
+  ],
+});
+
+/**
+ * (#8902) `(object, frozen)`: SetIntegrityLevel (§7.3.15) of a TypedArray up to its elements: [[PreventExtensions]], then
+ * the TypeError where it has one, as an element's `configurable` cannot be false. Nothing for any other object. A view
+ * on a resizable buffer is the named abort.
+ */
+export function buildElementIntegrityDefinition(
+  d: RealmTypedArrayOperands,
+  { preventExtensions, unmodelled }: Record<"preventExtensions" | "unmodelled", FuncHandle>,
+): Definition {
+  const frozen = 1;
+  const view = carrierOf(d, OBJECT);
+  return {
+    locals: [],
+    body: [
+      ...isBranded(d, OBJECT, REALM_BRAND.typedArray),
+      { op: "i32.eqz" },
+      ifEmpty([{ op: "return" }]),
+      ...(d.viewByteLength === undefined ? [] : [...resizable(d, viewedBuffer(d, view)), ifEmpty(abort(unmodelled))]),
+      get(OBJECT),
+      { op: "call", funcIdx: preventExtensions },
+      { op: "drop" },
+      ...liveElementCount(d, view),
+      ifEmpty([
+        get(frozen),
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: d.throwTypeError(INTEGRITY.frozen),
+          else: d.throwTypeError(INTEGRITY.sealed),
+        },
+      ]),
+    ],
+  };
+}
 
 /** The arm of `access` on an element key, whose f64 index (-1 past the elements) is in the local `index`. */
-function elementArm(d: TypedArrayAccessOperands, access: TypedArrayAccess, index: number): Instr[] {
+function elementArm(
+  d: TypedArrayAccessOperands,
+  access: Exclude<TypedArrayAccess, "integrity" | keyof typeof UNMODELLED>,
+  index: number,
+): NeutralInstr[] {
   const valid = isValidIndex(d, carrierOf(d, OBJECT), index);
   switch (access) {
     case "get":
       return [get(OBJECT), get(index), { op: "call", funcIdx: d.elementGet }];
     case "set":
-      return [
-        get(VALUE),
-        { op: "call", funcIdx: d.isNumber },
-        { op: "i32.eqz" },
-        ifEmpty(abort(d.unconvertedWrite)),
-        get(OBJECT),
-        get(index),
-        get(VALUE),
-        { op: "call", funcIdx: d.unboxNumber },
-        { op: "call", funcIdx: d.elementSet },
-        i32(1),
-      ];
+      return elementSetArm(d, index);
     case "has":
       return valid;
     case "delete":
       return [...valid, { op: "i32.eqz" }];
     case "element-unmodelled":
-    case "object-unmodelled":
       return abort(d.unmodelled);
   }
 }
 
 /**
  * `definition`, the body of a kernel entry with `params` parameters, behind the arm of `access`: where the object is a
- * realm TypedArray and (but for `object-unmodelled`) the key names an element.
+ * realm TypedArray and (but for the {@link UNMODELLED}) the key names an element. (#8782) The arm stands after the
+ * definition's `ordinaryHits`, the leading instructions that return only what is right for a TypedArray too.
  */
 export function withTypedArrayAccess(
   d: TypedArrayAccessOperands,
   access: TypedArrayAccess,
   params: number,
-  definition: Definition,
+  definition: Definition & { readonly ordinaryHits?: number },
 ): Definition {
-  if (access === "object-unmodelled")
+  if (access === "integrity")
+    return { ...definition, body: [get(OBJECT), get(1), { op: "call", funcIdx: d.integrity! }, ...definition.body] };
+  if (access === "object-unmodelled" || access === "prototype-unmodelled")
     return {
       ...definition,
-      body: [...isBranded(d, OBJECT, REALM_BRAND.typedArray), ifEmpty(abort(d.unmodelled)), ...definition.body],
+      body: [
+        ...isBranded(d, UNMODELLED[access], REALM_BRAND.typedArray),
+        ifEmpty(abort(d.unmodelled)),
+        ...definition.body,
+      ],
     };
+  const { body, ordinaryHits = 0 } = definition;
   const index = params + definition.locals.length;
   return {
     locals: [...definition.locals, { name: "elementIndex", type: { kind: "f64" } }],
     body: [
+      ...body.slice(0, ordinaryHits),
       get(OBJECT),
       get(KEY),
       { op: "call", funcIdx: d.key },
@@ -89,7 +310,7 @@ export function withTypedArrayAccess(
       f64(-2),
       { op: "f64.gt" },
       ifEmpty([...elementArm(d, access, index), { op: "return" }]),
-      ...definition.body,
+      ...body.slice(ordinaryHits),
     ],
   };
 }

@@ -20,6 +20,8 @@ interface NativeValueSelection {
   readonly booleans?: NativeBooleanSelection;
   readonly dynamicValues?: NativeDynamicValueSelection;
   readonly equality: boolean;
+  /** The length of a string is read, which the program may have computed without any literal. */
+  readonly lengths: boolean;
   /** A closure is called, so the TypeError of a value that is not callable has its text. */
   readonly calls: boolean;
   readonly generatorFrames: boolean;
@@ -34,6 +36,7 @@ interface NativeValueSelection {
 const REGEXP_MATCHING: ReadonlySet<string> = new Set([
   "js.object.is-regexp",
   "js.object.construct-regexp",
+  "js.object.regexp-adopt-matcher",
   "js.object.regexp-global",
   ...REGEXP_MATCH_CONTRACTS,
 ]);
@@ -69,6 +72,7 @@ export function selectNativeValueResources(
   const executable = demands.occurrences
     .filter((_, occurrence) => isProjected(demands, occurrence))
     .map((row) => row.instruction);
+  const performs = (kind: "string.eq" | "string.len") => executable.some((instruction) => instruction.kind === kind);
   const calls = invokes || executable.some(callsClosure);
   const generatorFrames = demandsGeneratorFrames(demands);
   const dynamicValues = selectNativeDynamicValues(
@@ -89,7 +93,8 @@ export function selectNativeValueResources(
     numbers: calls || !!booleans || !!dynamicValues || executable.some(needsNumbers),
     ...(booleans ? { booleans } : {}),
     ...(dynamicValues ? { dynamicValues } : {}),
-    equality: !!dynamicValues?.strictEqStrings || executable.some((instruction) => instruction.kind === "string.eq"),
+    equality: !!dynamicValues?.strictEqStrings || performs("string.eq"),
+    lengths: performs("string.len"),
     calls,
     generatorFrames,
     ...(regexpPrograms ? { regexpPrograms } : {}),

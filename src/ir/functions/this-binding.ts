@@ -10,12 +10,17 @@
  * lane only a function with [[Construct]] that reads it (`isNewTargetObserver`) binds. A function with a `__self` of
  * its own (a function expression, a nested declaration) takes [[Construct]]'s record at entry (`enterClosure`); one
  * without (a top-level declaration's unit, a class constructor's) receives its trampoline's take as a leading
- * parameter (`newTargetParameter`), and a direct call passes `undefined`. Every other function's `new.target` is
- * `undefined`.
+ * parameter (`newTargetParameter`), a derived class's constructor in its frame (`derived-constructors.ts`), and a
+ * direct call passes `undefined`. Every other function's `new.target` is `undefined`.
  */
-import { functionLikeReferencesOwnThis, isReceiverBindingFunction } from "../../shared/body-references-own-this.js";
+import {
+  functionLikeReferencesOwnThis,
+  isReceiverBindingFunction,
+  ownThisBinder,
+} from "../../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import {
+  NEW_TARGET,
   isFunctionConstructor,
   isNewTargetMeta,
   isNewTargetObserver,
@@ -23,6 +28,7 @@ import {
 } from "../../shared/new-target-reads.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { IR_CLOSURE_TAKE_NEW_TARGET } from "../core/closure-invocation-callables.js";
+import { isDerivedConstructor, isInitializerElement } from "../../shared/class-syntax.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
@@ -30,7 +36,15 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
 import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { demoteToLegacy, IrInvariantError } from "../outcomes.js";
-import { derivedFrameParameters, derivedThisRecord, derivedThisRead } from "../classes/derived-constructors.js";
+import { classInitializerParameters, type ClassInitializer } from "../classes/class-initializer-units.js";
+import { classRecordParameter, takesClassRecord } from "../classes/class-record.js";
+import {
+  derivedFrameParameters,
+  derivedThisRecord,
+  derivedThisRead,
+  THIS_BINDINGS,
+  type FrameScope,
+} from "../classes/derived-constructors.js";
 
 interface LocalThis {
   readonly kind: "local";
@@ -47,16 +61,14 @@ export function bindEntryThis(
   scope.set("this", { kind: "local", value: builder.emitDynCurrentThis(strict), type: irDynamic() });
 }
 
-/** (#7844) The scope binding of a function's `new.target`, which an arrow inside it captures. */
-const NEW_TARGET = "new.target";
-
 /**
  * The environment-record fields (§9.1.1.3) an arrow reads from its function's, which it captures like a binding
- * (`analyseClosureCaptures`): `this`, and (#7844) `new.target` where that function binds one.
+ * (`analyseClosureCaptures`): `this`, (#8901) in a derived constructor the record of its binding, and (#7844)
+ * `new.target` where that function binds one.
  */
 export function arrowInheritedBindings(fn: ts.ArrowFunction): readonly string[] {
   const names: string[] = [];
-  if (functionLikeReferencesOwnThis(fn)) names.push("this");
+  if (functionLikeReferencesOwnThis(fn)) names.push(...THIS_BINDINGS);
   if (referencesOwnNewTarget(fn)) names.push(NEW_TARGET);
   return names;
 }
@@ -65,11 +77,13 @@ type EntryScope = { set(name: string, binding: LocalThis): unknown };
 
 /**
  * (#7844) Whether `fn`'s unit takes its `new.target` as a leading parameter: on the Prepared lane (`lane`), an
- * observer without a `__self` of its own, a top-level function declaration or a class constructor. The one ABI rule
- * its contract (`newTargetContract`), its lowering (`leadingEnvironment`) and its presentation read.
+ * observer without a `__self` of its own, a top-level function declaration or a class constructor, but no derived one,
+ * whose frame holds it (`derived-constructors.ts`). The one ABI rule its contract (`newTargetContract`), its lowering
+ * (`leadingEnvironment`) and its presentation read.
  */
 export function newTargetParameter(fn: ts.Node, lane: boolean): boolean {
-  return lane && isNewTargetObserver(fn) && (ts.isConstructorDeclaration(fn) || ts.isSourceFile(fn.parent));
+  if (!lane || !isNewTargetObserver(fn)) return false;
+  return ts.isConstructorDeclaration(fn) ? !isDerivedConstructor(fn) : ts.isSourceFile(fn.parent);
 }
 
 /** (#7844) The part of `fn`'s unit contract {@link newTargetParameter} decides (`IrDirectCallSignature`). */
@@ -79,22 +93,27 @@ export function newTargetContract(fn: ts.Node, lane: boolean): { readonly leadin
 
 /**
  * A unit's leading environment parameters, which come first, before any other: the scope entries that bind them, which
- * a function's scope starts with. (#7844) Its `new.target`, where it has one; (#8167) a derived constructor's frame.
+ * a function's scope starts with. (#7844) Its `new.target`, where it has one; (#8167) a derived constructor's frame;
+ * (#8336) an initializer unit's receiver and its class's record; (#8385) any other unit's class record, where it takes
+ * one.
  */
 export function leadingEnvironment(
   fn: ts.Node,
-  resolver: LaneResolver,
+  { resolver, classInitializer }: { readonly resolver?: LaneResolver; readonly classInitializer?: ClassInitializer },
   builder: IrFunctionBuilder,
   derivedFrame: boolean,
 ): readonly (readonly [string, LocalThis])[] {
+  const lane = onPreparedDynamicLane(resolver);
   const newTarget = (): LocalThis => ({
     kind: "local",
     value: builder.addParam("__new_target", irDynamic()),
     type: irDynamic(),
   });
   return [
-    ...(newTargetParameter(fn, onPreparedDynamicLane(resolver)) ? [[NEW_TARGET, newTarget()] as const] : []),
+    ...(newTargetParameter(fn, lane) ? [[NEW_TARGET, newTarget()] as const] : []),
     ...(derivedFrame ? derivedFrameParameters(builder) : []),
+    ...(classInitializer ? classInitializerParameters(classInitializer, builder) : []),
+    ...(takesClassRecord(fn, lane) ? [classRecordParameter(fn.parent as ts.ClassLikeDeclaration, builder)] : []),
   ];
 }
 
@@ -114,7 +133,7 @@ export function enterClosure(
   at: (emit: () => void) => void,
 ): void {
   const lane = onPreparedDynamicLane(resolver);
-  const takes = lane && isNewTargetObserver(fn) && !newTargetParameter(fn, lane);
+  const takes = lane && isNewTargetObserver(fn) && !ts.isConstructorDeclaration(fn);
   if (thisStrict === undefined && !takes) return;
   at(() => {
     if (thisStrict !== undefined) bindEntryThis(scope, builder, thisStrict);
@@ -173,15 +192,20 @@ export function planSourceGoal(
   };
 }
 
-/** The goal of the source whose top-level `this` `node` is; undefined for any other node. */
-export function planTopLevelThis(sourceGoal: SourceGoalPlan = planSourceGoal()): TopLevelThisPlan {
+/**
+ * The goal of the source whose top-level `this` `node` is; undefined for any other node. (#8813) In a function whose
+ * receiver is always `undefined` (`undefinedReceiver`), `this` is what it is at a module's top level.
+ */
+export function planTopLevelThis(
+  sourceGoal: SourceGoalPlan = planSourceGoal(),
+  undefinedReceiver: (code: ts.Node) => boolean = () => false,
+): TopLevelThisPlan {
   return (node) => {
     if (node.kind !== ts.SyntaxKind.ThisKeyword) return undefined;
-    for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
-      if (ts.isSourceFile(parent)) return sourceGoal(parent);
-      if ((ts.isFunctionLike(parent) && !ts.isArrowFunction(parent)) || ts.isClassLike(parent)) return undefined;
-    }
-    return undefined;
+    const binder = ownThisBinder(node);
+    if (binder === undefined) return undefined;
+    if (ts.isSourceFile(binder)) return sourceGoal(binder);
+    return undefinedReceiver(binder) ? "module" : undefined;
   };
 }
 
@@ -217,17 +241,25 @@ export function environmentRead(
 function newTargetOwner(expr: ts.Expression): ts.Node | undefined {
   return ts.findAncestor(
     expr.parent,
-    (node) =>
-      (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) ||
-      ts.isPropertyDeclaration(node) ||
-      ts.isClassStaticBlockDeclaration(node),
+    (node) => (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) || isInitializerElement(node),
   );
 }
 
-/**
- * The value of the `this` expression `expr`, from the binding `scope` holds ((#8167) a derived constructor's through
- * its record) or the script's global object.
- */
+/** The `this` that `scope` binds: a local, or (#8167) a derived constructor's, read through its record. */
+export function boundThis({
+  scope,
+  builder,
+}: {
+  scope: FrameScope;
+  builder: IrFunctionBuilder;
+}): IrValueId | undefined {
+  const record = derivedThisRecord(scope);
+  if (record !== undefined) return derivedThisRead(builder, record);
+  const bound = scope.get("this");
+  return bound?.kind === "local" ? bound.value : undefined;
+}
+
+/** The value of the `this` expression `expr`: the one its scope binds ({@link boundThis}) or the script's global object. */
 function lowerThis(
   expr: ts.Expression,
   cx: {
@@ -237,8 +269,8 @@ function lowerThis(
     readonly funcName: string;
   },
 ): IrValueId {
-  const record = derivedThisRecord(cx.scope);
-  if (record !== undefined) return derivedThisRead(cx.builder, record);
+  const value = boundThis(cx);
+  if (value !== undefined) return value;
   const bound = cx.scope.get("this");
   if (bound === undefined) {
     const goal = cx.resolver?.topLevelThis?.(expr);
@@ -251,10 +283,5 @@ function lowerThis(
         : `ir/from-ast: 'this' reference outside an instance method body (${cx.funcName})`,
     );
   }
-  if (bound.kind !== "local")
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: unexpected 'this' binding kind ${bound.kind} in ${cx.funcName}`,
-    );
-  return bound.value;
+  demoteToLegacy("body-shape-rejected", `ir/from-ast: unexpected 'this' binding kind ${bound.kind} in ${cx.funcName}`);
 }

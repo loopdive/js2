@@ -5,7 +5,9 @@
  * participate, with `index`, `input` and `groups`. A substring is a view over the flat subject's code units (its
  * length, offset and data). A named result has a fresh null-prototype groups object, and an unnamed one has undefined.
  */
-import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { appendToFreshArray, type FreshArrayAppend } from "./dense-array-bodies.js";
 import {
   counterLoopInstrs,
   i32Const as int,
@@ -14,23 +16,28 @@ import {
   localTee as tee,
 } from "./emit-idioms.js";
 import { createArrayDataProperty } from "./realm-array-bodies.js";
-import { REGEXP_PREPARED_NAMES_FIELD, RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
-import { namedRegExpCaptures } from "./regexp-named-captures.js";
+import { regExpFlagSet } from "./regexp-shared-instrs.js";
+import { RE_FLAG_D } from "../../contracts/regexp-bytecode.js";
+import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
+import { regExpCaptureNames } from "./regexp-named-captures.js";
+import { regExpMatchIndices } from "./regexp-match-indices.js";
 import type { RegExpBuiltinExecOperands, RegExpBuiltinMatch } from "./regexp-test-body.js";
 
 export interface RegExpResultOperands extends Omit<RegExpBuiltinExecOperands, "search"> {
   /** The ToString'd subject as a carrier value: the result's `input`. */
-  readonly input: readonly Instr[];
-  readonly undefinedValue: readonly Instr[];
-  readonly key: (text: string) => readonly Instr[];
+  readonly input: readonly NeutralInstr[];
+  readonly undefinedValue: readonly NeutralInstr[];
+  readonly key: (text: string) => readonly NeutralInstr[];
   readonly boxNumber: FuncHandle;
-  /** The realm's ArrayCreate `(f64) -> array`, its array define and its index key `(i32) -> key`. */
+  /** The realm's ArrayCreate `(f64) -> array` and its array define. */
   readonly createArray: FuncHandle;
   readonly defineArray: FuncHandle;
-  readonly indexKey: FuncHandle;
+  readonly arrays: FreshArrayAppend;
   readonly createNull: FuncHandle;
   readonly defineData: FuncHandle;
   readonly units: number;
+  /** (#8847) Whether a RegExp of the program can have the `d` flag, so the result may need `indices`. */
+  readonly indices: boolean;
 }
 
 const EXTERNREF = { kind: "externref" } as const;
@@ -41,23 +48,23 @@ export function regExpExecResult(
   d: RegExpResultOperands,
   { matched, captures }: RegExpBuiltinMatch,
   local: (name: string, type: ValType) => number,
-): Instr[] {
+): NeutralInstr[] {
   const [array, group, start] = [local("result", EXTERNREF), local("group", I32), local("start", I32)];
-  const slot = (offset: number): Instr[] => [
+  const slot = (offset: number): NeutralInstr[] => [
     get(captures),
     get(group),
     int(2),
     { op: "i32.mul" },
     ...(offset ? [int(offset), { op: "i32.add" } as const] : []),
-    { op: "array.get", typeIdx: d.words },
+    { op: "sequence.get", type: d.words },
   ];
-  const subjectField = (fieldIdx: number): Instr[] => [
+  const subjectField = (fieldIdx: number): NeutralInstr[] => [
     get(d.subject),
-    { op: "struct.get", typeIdx: d.flatString, fieldIdx },
+    { op: "record.get", type: d.flatString, field: fieldIdx },
   ];
-  const define = (key: readonly Instr[], value: readonly Instr[]): Instr[] =>
+  const define = (key: readonly NeutralInstr[], value: readonly NeutralInstr[]): NeutralInstr[] =>
     createArrayDataProperty(d.defineArray, [get(array)], structuredClone(key), structuredClone(value));
-  const capture: Instr[] = [
+  const capture: NeutralInstr[] = [
     ...slot(0),
     tee(start),
     int(0),
@@ -74,13 +81,13 @@ export function regExpExecResult(
         get(start),
         { op: "i32.add" },
         ...subjectField(2),
-        { op: "struct.new", typeIdx: d.flatString },
-        { op: "extern.convert_any" },
+        { op: "record.new", type: d.flatString },
+        { op: "value.from_object" },
       ],
     },
   ];
-  const names = namedRegExpCaptures(d, group, capture, local);
-  const groups = (): Instr[] => [get(d.regexp), { op: "struct.get", typeIdx: d.carrier, fieldIdx: RE_FIELD_NGROUPS }];
+  const names = regExpCaptureNames(d, group, local);
+  const groups = (): NeutralInstr[] => [get(d.regexp), { op: "record.get", type: d.carrier, field: RE_FIELD_NGROUPS }];
   return [
     get(matched),
     {
@@ -96,20 +103,33 @@ export function regExpExecResult(
         ...counterLoopInstrs({
           i: group,
           bound: groups(),
-          body: define([get(group), { op: "call", funcIdx: d.indexKey }], capture),
+          body: appendToFreshArray(d.arrays, [get(array)], structuredClone(capture)),
         }),
         ...define(d.key("index"), [
           get(captures),
           int(0),
-          { op: "array.get", typeIdx: d.words },
+          { op: "sequence.get", type: d.words },
           { op: "f64.convert_i32_s" },
           { op: "call", funcIdx: d.boxNumber },
         ]),
         ...define(d.key("input"), d.input),
-        ...define(d.key("groups"), names),
+        ...define(d.key("groups"), names.object(capture)),
+        ...(d.indices
+          ? [
+              ...regExpFlagSet(d.regexp, d.carrier, RE_FLAG_D),
+              {
+                op: "if" as const,
+                blockType: { kind: "empty" as const },
+                then: define(
+                  d.key("indices"),
+                  regExpMatchIndices(d, { group, slot, groupCount: groups, names, local }),
+                ),
+              },
+            ]
+          : []),
         get(array),
       ],
-      else: [{ op: "ref.null.extern" }],
+      else: [{ op: "value.null" }],
     },
   ];
 }

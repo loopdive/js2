@@ -88,18 +88,15 @@ it.each([true, false])("emits a void publication before the following plan const
   b.terminate({ kind: "return", values: [] });
   const prepared = prepareLinearSuspendingIrFunction(b.finish(), GENERATOR_SUSPENSION);
   expect(prepared?.stateFunctions.flatMap((h) => h.blocks.flatMap((block) => block.instrs.map((i) => i.kind)))).toEqual(
-    held
-      ? [
-          "refcell.new",
-          "coerce.to_externref",
-          "coerce.from_externref",
-          "refcell.set",
-          "coerce.from_externref",
-          "closure.new",
-          "coerce.to_externref",
-          "coerce.from_externref",
-          "call",
-        ]
-      : ["refcell.new", "refcell.set", "closure.new", "call"],
+    // (#8595) The frame holds every reference at its external view, whichever kind the builder had.
+    [
+      "refcell.new",
+      "coerce.to_externref",
+      "coerce.from_externref",
+      "refcell.set",
+      "coerce.from_externref",
+      "closure.new",
+      "call",
+    ],
   );
 });

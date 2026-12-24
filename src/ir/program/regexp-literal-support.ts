@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import type { IrFunction, IrInstr, IrValueId } from "../core/nodes.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 
@@ -18,21 +19,15 @@ function constructorSelectors(functions: readonly IrFunction[], table: CompiledR
   for (const fn of functions) {
     const definitions = new Map<IrValueId, IrInstr>();
     const calls: Extract<IrInstr, { kind: "call" }>[] = [];
-    const scan = (buffer: readonly IrInstr[]): void => {
-      for (const root of buffer) {
-        forEachInstrDeep(root, (instruction) => {
-          if (instruction.result !== null) definitions.set(instruction.result, instruction);
-          if (
-            instruction.kind === "call" &&
-            instruction.target.binding.kind === "intrinsic" &&
-            instruction.target.binding.symbol === "js.object.create-regexp"
-          )
-            calls.push(instruction);
-        });
-      }
-    };
-    for (const block of fn.blocks) scan(block.instrs);
-    for (const state of fn.asyncPlan?.states ?? []) scan(state.body);
+    forEachBodyInstruction(fn, (instruction) => {
+      if (instruction.result !== null) definitions.set(instruction.result, instruction);
+      if (
+        instruction.kind === "call" &&
+        instruction.target.binding.kind === "intrinsic" &&
+        instruction.target.binding.symbol === "js.object.create-regexp"
+      )
+        calls.push(instruction);
+    });
     for (const call of calls) {
       const definition = call.args.length === 1 ? definitions.get(call.args[0]!) : undefined;
       if (

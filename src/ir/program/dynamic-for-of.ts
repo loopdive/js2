@@ -11,12 +11,15 @@
  * - `IR_DYN_LENGTH_OF_ARRAY_LIKE` is LengthOfArrayLike (§7.3.18), which `next` reads on every step.
  *
  * (#8083) {@link iteratorMethodOf} also answers a built-in that reads an object without an iterator as an array-like
- * (Array.from, a TypedArray constructor), and (#8097) {@link forEachIterated} one that iterates (the Map and Set
- * constructors, the Promise combinators), each over a default iterator's indices or a program iterator's protocol
- * (`dynamic-iterator-protocol.ts`).
+ * (Array.from, a TypedArray constructor), and (#8097) `forEachIterated` (`dynamic-iterator-record.ts`) one that
+ * iterates (the Map and Set constructors, the Promise combinators), each over a default iterator's indices or a
+ * program iterator's protocol (`dynamic-iterator-protocol.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { COLLECTION_BRAND } from "../../shared/contracts/keyed-collections.js";
+import {
+  ASYNC_GENERATOR_PROTOTYPE_ID,
+  ASYNC_ITERATOR_PROTOTYPE_ID,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ARRAY_ITERATOR_NEXT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
@@ -30,16 +33,11 @@ import {
   type IterationKind,
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
-import {
-  byIndexedFamily,
-  elementAt,
-  iteratedLength,
-  lengthOfArrayLike,
-  type IndexedFamily,
-} from "./dynamic-array-like.js";
+import { byIndexedFamily, iteratedLength, lengthOfArrayLike, type IndexedFamily } from "./dynamic-array-like.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { createStringIterator } from "./dynamic-string-iterators.js";
 import { branded, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { slotLoop, successor } from "./dynamic-index-loop.js";
 import {
   closingDefaultIterator,
@@ -52,9 +50,11 @@ import {
 } from "./dynamic-iterator-protocol.js";
 import { keyPathReaches, unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import {
+  IS_OBJECT,
   article,
   holdsFamily,
   holdsIteratorPrototype,
@@ -86,15 +86,20 @@ export function getIterator(
   iterated: Iterated,
   result: IrValueId,
 ): IrInstr[] {
-  const notIterable: Arm = (r) => typeErrorAnswer(b, instr, "object is not iterable", r);
   return byIterableKind(b, instr, value, what, (kind) =>
-    iteratorMethodOf(b, instr, value, kind, what, iterated, notIterable),
+    iteratorMethodOf(b, instr, value, kind, what, iterated, notIterable(b, instr)),
   )(result);
 }
 
+/** GetIterator's TypeError for an object without `@@iterator`. */
+export const notIterable =
+  (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
+  (r) =>
+    typeErrorAnswer(b, instr, "object is not iterable", r);
+
 /**
  * GetMethod(`value`, @@iterator)'s dispatch on the kind of `value` (§7.3.10), for `what`: `undefined` and `null` are
- * its TypeError, an object (a function too) and (#8129) a String where the program holds String iterators are
+ * its TypeError, an object (a function or a proxy too) and (#8129) a String where the program holds String iterators are
  * `iterate`'s, other primitives read through the wrapper prototype or root the program can reach.
  */
 export function byIterableKind(
@@ -110,7 +115,7 @@ export function byIterableKind(
       ? iterate(kind)(r)
       : b.abort(instr, `${what} over ${article(kind)}`, r);
   };
-  return (r) => b.kindChain(instr, value, r, arm, b.kinds.kindsOf(value), CARRIER);
+  return (r) => b.answeringProxies.kindChain(instr, value, r, arm, b.kinds.kindsOf(value), CARRIER);
 }
 
 /**
@@ -127,24 +132,6 @@ export function defaultIteratedArray(
   const iterated = (_: ValueLoop, family: IteratedFamily): Arm =>
     family === "array" ? (r) => [carried(value, r)] : abort;
   return getIterator(b, instr, value, "for-of", iterated, result);
-}
-
-/**
- * (#8097) `step` of each value `iterable` yields (GetIterator, then IteratorStepValue until done), for `what`: a
- * default iterator's walk over indices or a program iterator's protocol, whose `step` closes it where it throws.
- * The kind chain joins its arms at a value: the loop answers `undefined`, which no caller reads.
- */
-export function forEachIterated(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  iterable: IrValueId,
-  what: string,
-  step: ValueStep,
-): IrInstr[] {
-  const iterated =
-    (values: ValueLoop): Arm =>
-    (r) => [...values(step), b.intrinsic(instr, "js.value.undefined", [], r)];
-  return getIterator(b, instr, iterable, what, iterated, b.fresh());
 }
 
 /** `IR_DYN_LENGTH_OF_ARRAY_LIKE(array)`: the Number LengthOfArrayLike of an array the precondition passed. */
@@ -172,7 +159,7 @@ export type Iterated = (values: ValueLoop, family: IteratedFamily, record?: () =
  * Get of the index while it is below; the index lives in the slot `${what} index`. What `step` throws closes the
  * iterator (`closingDefaultIterator`).
  */
-const indexedValues =
+export const indexedValues =
   (b: ObjectStaticBuilders, instr: IrInstr, what: string, object: IrValueId, family: IndexedFamily): ValueLoop =>
   (step) => {
     const zero = b.fresh();
@@ -188,7 +175,7 @@ const indexedValues =
       ...slotLoop(b, b.slot(`${what} index`, { kind: "f64" }), zero, below, (index, next) => {
         const value = b.fresh();
         return [
-          ...elementAt(b, object, index, value),
+          ...getIndex(b, object, index, value),
           ...closingDefaultIterator(b, instr, what, step(value, index)),
           ...successor(b, index, next),
         ];
@@ -237,9 +224,10 @@ const byProtocol =
  * answers the object itself (§27.1.2.1); (#8126) Map.prototype's `entries` and Set.prototype's `values`, on a
  * collection of their kind, create its iterator, which runs by the protocol; (#8129) String.prototype's creates a
  * String iterator over ToString(`object`), which runs by the protocol, and is the one default a String (`kind`) runs in
- * place: any other method is called with it. Only an ordinary object carries a realm brand.
+ * place: any other method is called with it. Only an ordinary object carries a realm brand: a function or (#8687) a
+ * proxy walks the indices by its own reads.
  */
-function iterationByMethod(
+export function iterationByMethod(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
@@ -251,7 +239,7 @@ function iterationByMethod(
   const brands = isOrdinaryObject(kind);
   const byRecord = (iterator: Arm): Arm => byProtocol(b, instr, what, iterated, () => recordOf(b, iterator));
   const fromMethod: Arm = (r) => iteratorFromMethod(b, instr, what, object, method, r);
-  if (!brands && kind !== "function" && kind !== "string") return byRecord(fromMethod);
+  if (!IS_OBJECT[kind] && kind !== "string") return byRecord(fromMethod);
   const created =
     (family: IteratorObjectKind, iteration: IterationKind): Arm =>
     (r) =>
@@ -267,13 +255,7 @@ function iterationByMethod(
             DEFAULT_ITERATORS.get(`%${name}.prototype%`)!,
             method,
             brands
-              ? branded(
-                  b,
-                  object,
-                  COLLECTION_BRAND[name],
-                  created(name, COLLECTION_DEFAULT_ITERATION[name]),
-                  fromMethod,
-                )
+              ? branded(b, object, REALM_BRAND[name], created(name, COLLECTION_DEFAULT_ITERATION[name]), fromMethod)
               : fromMethod,
           ),
       )
@@ -316,15 +298,12 @@ function iterationByMethod(
 }
 
 /**
- * (#8083) GetMethod(`object`, @@iterator) (§7.3.10) for a built-in that iterates an object with an iterator and reads
- * any other as an array-like (Array.from), as far as the realm answers it. A method that is `undefined` or `null` is
- * `arrayLike`, any other answers {@link iterationByMethod}. `iterated` is told the loop over the values and the
- * family of the iterator. A walk through an identity-only object is the run-time abort for `what`, except (#8097) a
- * generator object's that reaches %GeneratorPrototype%, whose @@iterator is %IteratorPrototype%'s. `kind` is the object's: a function carries no realm
- * brand (`js.object.has-brand` reads an ordinary object's flags), so it is neither a TypedArray nor a generator object;
- * (#8129) a String's method is String.prototype's @@iterator, read with the String as the receiver.
+ * (#8083) GetMethod(`object`, @@iterator) for a built-in that iterates an object with an iterator and reads any other as
+ * an array-like (Array.from), as far as the realm answers it ({@link symbolMethodOf}). A method that is `undefined` or
+ * `null` is `arrayLike`, any other answers {@link iterationByMethod}. `iterated` is told the loop over the values and the
+ * family of the iterator.
  */
-export function iteratorMethodOf(
+export const iteratorMethodOf = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
@@ -332,23 +311,63 @@ export function iteratorMethodOf(
   what: string,
   iterated: Iterated,
   arrayLike: Arm,
+): Arm => {
+  const iterate = (method: IrValueId): Arm => iterationByMethod(b, instr, object, kind, what, iterated, method);
+  return symbolMethodOf(b, instr, object, kind, what, "iterator", iterate, arrayLike);
+};
+
+/** The generator families, whose objects walk through an identity-only object: the prototype the walk must reach, and the
+ * one below it that holds the family's iterator symbol. */
+const GENERATOR_ROOTS = [
+  {
+    family: "generator",
+    brand: REALM_BRAND.generator,
+    prototype: GENERATOR_PROTOTYPE_ID,
+    holder: ITERATOR_PROTOTYPE_ID,
+    symbols: ["iterator", "asyncIterator"],
+  },
+  {
+    family: "asyncGenerator",
+    brand: REALM_BRAND.asyncGenerator,
+    prototype: ASYNC_GENERATOR_PROTOTYPE_ID,
+    holder: ASYNC_ITERATOR_PROTOTYPE_ID,
+    symbols: ["asyncIterator"],
+  },
+] as const;
+
+/**
+ * GetMethod(`object`, @@`name`) (§7.3.10): `absent` where the method is `undefined` or `null`, else `present` of it. A walk
+ * through an identity-only object is the run-time abort for `what`, except (#8097) a generator object's that reaches its
+ * family's prototype ({@link GENERATOR_ROOTS}). `kind` is the object's: a function carries no realm brand
+ * (`js.object.has-brand` reads an ordinary object's flags), so it is neither a TypedArray nor a generator object;
+ * (#8129) a String's method is String.prototype's, read with the String as the receiver; (#8687) a proxy's is its
+ * [[Get]]'s answer (`objectOperation`, which itself stops at a member the realm lacks).
+ */
+export function symbolMethodOf(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  kind: CarrierKind,
+  what: string,
+  name: "iterator" | "asyncIterator",
+  present: (method: IrValueId) => Arm,
+  absent: Arm,
 ): Arm {
   const key = b.fresh();
-  const brands = isOrdinaryObject(kind);
   const byValue =
     (read: (value: IrValueId) => IrInstr[]): Arm =>
     (r) => {
-      const [value, absent] = [b.fresh(), b.fresh()];
+      const [value, none] = [b.fresh(), b.fresh()];
       return [
         ...read(value),
-        ...b.anyKind(instr, ["undefined", "null"], value, absent),
-        b.branch(absent, arrayLike, iterationByMethod(b, instr, object, kind, what, iterated, value), r, CARRIER),
+        ...b.anyKind(instr, ["undefined", "null"], value, none),
+        b.branch(none, absent, present(value), r, CARRIER),
       ];
     };
-  const method = byValue((value) => wellKnownSymbolGet(b.memberAccess, instr, object, "iterator", key, value));
+  const method = byValue((value) => wellKnownSymbolGet(b.memberAccess, instr, object, name, key, value));
   const modelled: Arm = (r) => {
     const path = unmodelledKeyPath(b, instr, object, key, false);
-    const unknown: Arm = (s) => b.abort(instr, `${what}: an object whose @@iterator the realm does not know`, s);
+    const unknown: Arm = (s) => b.abort(instr, `${what}: an object whose @@${name} the realm does not know`, s);
     return [...path.instrs, b.branch(path.unmodelled, unknown, method, r, CARRIER)];
   };
   const inherited = (id: string) =>
@@ -356,18 +375,27 @@ export function iteratorMethodOf(
       const prototype = b.fresh();
       return [...b.realmIntrinsic(id, prototype), realmCall("js.object.get", [prototype, key, object], value)];
     });
-  if (kind === "string") return (r) => [...wellKnownSymbol(b, "iterator", key), ...inherited(STRING_PROTOTYPE)(r)];
-  if (!brands && kind !== "function") {
-    const base = primitiveBase(b.memberAccess, kind);
-    return base === undefined ? arrayLike : (r) => [...wellKnownSymbol(b, "iterator", key), ...inherited(base)(r)];
+  if (kind === "proxy") {
+    const trapped = byValue((value) => [objectOperation(b, "get", [object, key, object], value)]);
+    return (r) => [...wellKnownSymbol(b, name, key), ...trapped(r)];
   }
-  const reaches: Arm = (r) => {
-    const walk = keyPathReaches(b, object, GENERATOR_PROTOTYPE_ID, key);
-    return [...walk.instrs, b.branch(walk.precedes, inherited(ITERATOR_PROTOTYPE_ID), modelled, r, CARRIER)];
-  };
-  const generator: Arm =
-    holdsFamily(b.program, "generator") && brands
-      ? branded(b, object, REALM_BRAND.generator, reaches, modelled)
-      : modelled;
-  return (r) => [...wellKnownSymbol(b, "iterator", key), ...generator(r)];
+  if (kind === "string") return (r) => [...wellKnownSymbol(b, name, key), ...inherited(STRING_PROTOTYPE)(r)];
+  if (!isOrdinaryObject(kind) && kind !== "function") {
+    const base = primitiveBase(b.memberAccess, kind);
+    return base === undefined ? absent : (r) => [...wellKnownSymbol(b, name, key), ...inherited(base)(r)];
+  }
+  const reaching =
+    (prototype: string, holder: string): Arm =>
+    (r) => {
+      const walk = keyPathReaches(b, object, prototype, key);
+      return [...walk.instrs, b.branch(walk.precedes, inherited(holder), modelled, r, CARRIER)];
+    };
+  const generator = GENERATOR_ROOTS.filter(
+    ({ family, symbols }) =>
+      isOrdinaryObject(kind) && holdsFamily(b.program, family) && symbols.some((symbol) => symbol === name),
+  ).reduce<Arm>(
+    (otherwise, { brand, prototype, holder }) => branded(b, object, brand, reaching(prototype, holder), otherwise),
+    modelled,
+  );
+  return (r) => [...wellKnownSymbol(b, name, key), ...generator(r)];
 }

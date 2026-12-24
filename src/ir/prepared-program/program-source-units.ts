@@ -3,6 +3,10 @@
 // The body producer of `prepareIrProgramSources`: one terminal unit (a function declaration or a script's module-init)
 // lowered from its AST and legalized, against the program-wide plans the producer prepared before any body.
 
+import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
+import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
+import { type DynamicImports, isImportCall } from "../modules/dynamic-imports.js";
+import { type ImportCallPlan, liftDynamicImport } from "../modules/import-call-lowering.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import {
   supportsIrBackendTargetCapability,
@@ -20,8 +24,11 @@ import {
   type ProgramDynamicContracts,
   type RefusalOwners,
 } from "../dynamic/source-dynamic-contracts.js";
-import { generatorLoweringOption } from "../async/generator-selection.js";
+import { generatorLoweringOption, suspendsAtAwait } from "../async/generator-selection.js";
+import type { IrVecLowering } from "../backend/handles.js";
 import type { IrDerivedUnitProvenance } from "../identity.js";
+import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
+import type { ValType } from "../../wasm/model/instructions.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
 import { liftSharedFunctions } from "../objects/shared-functions.js";
@@ -32,7 +39,8 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
-import { makeModuleInitSynthetic } from "../modules/module-init.js";
+import { makeModuleInitSynthetic, makeUnitSynthetic } from "../modules/module-init.js";
+import { moduleNamespaceObject } from "../modules/module-namespace-objects.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import {
   bigIntOperandOption,
@@ -43,21 +51,20 @@ import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "../ast-lower
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
 import { irDynamic, irVal, type IrType } from "../core/types.js";
 import { demoteToLegacy } from "../outcomes.js";
-import { irUnitFuncRef } from "../core/callable-bindings.js";
+import { irRuntimeFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import { sourceCallableUnit, type FunctionValueGlobal } from "../functions/function-declaration-values.js";
+import { readsInnerClassName } from "../classes/class-binding-reads.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
+import { classInitializerCode, classInitializerOf } from "../classes/class-initializer-units.js";
 import {
   isLiteralFunctionSite,
   literalFunctionDeclaration,
   type LiteralDynamicCodeReceipt,
 } from "../eval/literal-dynamic-code.js";
 import type { SourceClosureInvocationPlan } from "../functions/source-closure-invocation.js";
-import { prepareOrdinaryObjectAccessResolver } from "../../frontend/builtins/prepare-ordinary-object-access.js";
-import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
-import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import type { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import { prepareNativeStringOutputResolver } from "../../frontend/builtins/prepare-string-output.js";
 import type { NativeAsyncSourceFamilies } from "./program-native-async-source.js";
@@ -101,6 +108,8 @@ export interface SourceUnitLowering {
   readonly functionValues: ReturnType<NonNullable<IrFromAstResolver["moduleInitFunctionValues"]>>;
   readonly blockFunctionHomes: BlockFunctionHomes | undefined;
   readonly directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>;
+  /** (#8855) `receiverlessFunctions` of the direct calls. */
+  readonly receiverless: ReadonlySet<ts.Node>;
   readonly nativeFamily: NativeAsyncSourceFamilies | undefined;
   readonly nativeStringValues: boolean;
   readonly nativeStringOutput: boolean;
@@ -111,16 +120,21 @@ export interface SourceUnitLowering {
   readonly sourceMap: ((unit: TerminalUnit) => IrFunctionSourceMapContext) | undefined;
   /** (#7354 U) The `unlowerableBodies` policy, when switched on. */
   readonly abortBodies: AbortBodies | undefined;
+  /** (#8894) What the program's `import()` calls load. */
+  readonly imports: DynamicImports;
   /** (#7363, #7487) Each literal eval site's called source and each `Function` site's source. */
   readonly literalCode: Pick<
     LiteralDynamicCodeReceipt,
+    | "sources"
     | "typeErrorEvalSites"
     | "evalCalls"
+    | "localEvalVars"
     | "privateEvalSites"
     | "syntaxErrorEvalSites"
     | "syntaxErrorFunctionSites"
-    | "guardedCalls"
+    | "guardedSites"
     | "functionSites"
+    | "knownFunctionSites"
     | "completionSources"
     | "lexicalBlockEvalSources"
     | "publishingEvalSources"
@@ -133,6 +147,17 @@ type LoweredSourceUnit = {
   readonly functions: readonly IrFunction[];
 };
 
+/** (#8722) The sources that run code at startup, in order, without what an `eval`, `Function` or `import()` call runs. */
+const startupSourcesOf = ({ identity, literalCode, imports }: SourceUnitLowering): readonly ts.SourceFile[] =>
+  identity.inventory.sources
+    .map(({ id }) => identity.sourceFileBySourceId.get(id)!)
+    .filter(
+      (source) =>
+        identity.moduleInitUnitIdBySourceFile.has(source) &&
+        !literalCode.sources.has(source) &&
+        !imports.deferred.has(source),
+    );
+
 /** `unit`'s body lowered from its AST, and its functions legalized. */
 export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit): LoweredSourceUnit {
   const { identity, nativeFamily } = lowering;
@@ -142,10 +167,11 @@ export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit
   const abortBodies = family || lowering.certifiedDelays.has(unit.id) ? undefined : lowering.abortBodies;
   if (!abortBodies) return lowerUnitOnce(lowering, unit, family, undefined);
   // A script's module-init has no declaration: a refusal no function inside it owns stays the program's.
-  const result = abortBodies.lower(lowering.allocations, identity.declarationByUnitId.get(unit.id), () =>
+  const declaration = identity.declarationByUnitId.get(unit.id);
+  const result = abortBodies.lower(lowering.allocations, declaration, () =>
     lowerUnitOnce(lowering, unit, family, abortBodies),
   );
-  abortBodies.report(result.functions, (id) => identity.declarationByUnitId.get(id));
+  abortBodies.report(result.functions, sourceFunctionOf(identity, result.lowered.liftedUnitProvenance));
   return result;
 }
 
@@ -157,11 +183,11 @@ function lowerUnitOnce(
 ): LoweredSourceUnit {
   const { input, identity, dynamicContracts } = lowering;
   const source = identity.sourceFileBySourceId.get(unit.sourceId)!;
-  // A home as this unit reads it.
-  const unitBinding = (global: SourceUnitLowering["globals"][number]): ModuleBindingGlobal => ({
+  // A home as this unit reads it; `initialized`: the read comes after the binding's initialization.
+  const unitBinding = (global: SourceUnitLowering["globals"][number], initialized = false): ModuleBindingGlobal => ({
     ...global.binding,
     ownerUnitId: unit.id,
-    ...(lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),
+    ...(initialized || lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),
   });
   const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
     const shorthand = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
@@ -198,9 +224,10 @@ function lowerUnitOnce(
       declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean) ??
       scriptLexical();
     if (!global) return undefined;
-    if (writeValue && (imported || !global.identity.mutable))
+    if (writeValue && !global.identity.mutable)
       demoteToLegacy("type-resolution-unsupported", `write to immutable module binding ${node.text}`);
-    return unitBinding(global);
+    const inner = declarations.some((home) => home && readsInnerClassName(input.checker, node, home));
+    return unitBinding(global, inner);
   };
   const resolver: IrFromAstResolver = {
     sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
@@ -212,11 +239,11 @@ function lowerUnitOnce(
         declaration && isResolvedBinding(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
       return global && unitBinding(global);
     },
-    defaultExportHome: (statement) => {
+    declarationHome: (statement) => {
       const global = lowering.globalByDeclaration.get(statement);
       return global && unitBinding(global);
     },
-    ownsScriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
+    ownsScriptVarProperty: dynamicContracts.declaresGlobalProperty,
     readsScriptVarProperty: (node) =>
       dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
     readsEvalGlobalProperty: (node) => dynamicContracts.evalGlobalNames.has(node.text),
@@ -236,6 +263,11 @@ function lowerUnitOnce(
     // (#7363) This script's: a called eval source makes none, so a call of it never remakes a function object.
     moduleInitFunctionValues: () =>
       lowering.functionValues.filter((value) => value.declaration.getSourceFile() === source),
+    moduleInitNamespaceObject: () =>
+      moduleNamespaceObject(source, lowering.moduleExports, (declaration) => {
+        const global = lowering.globalByDeclaration.get(declaration);
+        return global && unitBinding(global);
+      }),
     isLexicalEvalBlockFunction: (fn) =>
       lowering.literalCode.lexicalBlockEvalSources.has(fn.getSourceFile()) ||
       lowering.literalCode.publishingEvalSources.has(fn.getSourceFile()),
@@ -252,6 +284,7 @@ function lowerUnitOnce(
         inputs: evaluation.inputs,
       };
     },
+    literalLocalEvalVar: (call) => lowering.literalCode.localEvalVars.get(call),
     literalEvalCalledInit: (call) => {
       const outcome = lowering.literalCode.privateEvalSites.get(call);
       if (outcome) return { init: null, completion: false, tdz: outcome === "tdz" };
@@ -285,16 +318,29 @@ function lowerUnitOnce(
         })),
       };
     },
+    importCall: (call) =>
+      isImportCall(call) && lowering.imports.sitesOf.has(source)
+        ? irRuntimeFuncRef(importCallHelper(sourceIndex(identity, source)))
+        : undefined,
     literalEvalTypeError: (site) => lowering.literalCode.typeErrorEvalSites.has(site),
     literalSyntaxError: (site) => {
       const { syntaxErrorEvalSites, syntaxErrorFunctionSites } = lowering.literalCode;
       if (ts.isCallExpression(site) && syntaxErrorEvalSites.has(site)) return "Invalid eval source";
       return syntaxErrorFunctionSites.has(site) ? "Invalid function source" : undefined;
     },
-    guardFunctionCall: (site) => lowering.literalCode.guardedCalls?.has(site) === true,
-    literalFunctionUnit: (site) => {
-      const source = lowering.literalCode.functionSites.get(site);
-      return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
+    literalFunction: (site) => {
+      const { functionSites, knownFunctionSites, guardedSites } = lowering.literalCode;
+      const source = functionSites.get(site);
+      const sources = source ? [{ pieces: undefined, source }] : knownFunctionSites?.get(site);
+      return (
+        sources && {
+          guarded: !source || guardedSites?.has(site) === true,
+          candidates: sources.map(({ pieces, source }) => ({
+            pieces,
+            unit: sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source)),
+          })),
+        }
+      );
     },
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
@@ -308,17 +354,33 @@ function lowerUnitOnce(
     },
     ...family?.resolver,
     ...dynamicContracts.resolver,
-    ...(abortBodies ? { abortedBody: (fn) => abortBodies.has(fn) } : {}),
+    endsStartup: () => source === startupSourcesOf(lowering).at(-1),
+    // A source that awaits is a module, also without an import or export: a Script that does is refused.
+    errorEndsStartup: () =>
+      (ts.isExternalModule(source) || suspendsAtAwait(source)) && startupSourcesOf(lowering).includes(source),
+    ...(abortBodies && {
+      abortedBody: (fn) => abortBodies.has(fn),
+      refusedCode: (node) => abortBodies.messageOf(node),
+    }),
   };
   const moduleInit = unit.kind === "module-init";
   // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
   const population = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : undefined;
+  // (#8336) An initializer unit runs its class's field initializers, and is lowered from no source function.
+  const initializer = classInitializerOf(identity, unit);
   const declaration = population
     ? makeModuleInitSynthetic(lowering.moduleInitStatements.get(source)!)
-    : identity.declarationByUnitId.get(unit.id)!;
+    : initializer
+      ? makeUnitSynthetic(unit.displayName, [])
+      : identity.declarationByUnitId.get(unit.id)!;
   if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
-  const sourceRoots = population ?? declaration;
+  if (lowering.receiverless.has(declaration) && !abortBodies?.has(declaration))
+    demoteToLegacy(
+      "type-resolution-unsupported",
+      `a direct call of ${unit.displayName} installs no receiver for its 'this'`,
+    );
+  const sourceRoots = population ?? (initializer ? classInitializerCode(initializer) : declaration);
   const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
   Object.assign(resolver, prepareSourceBuiltinResolvers(lowering, sourceRoots));
   const signature = lowering.signatures.get(unit.id);
@@ -328,7 +390,9 @@ function lowerUnitOnce(
     ...(lowering.sourceMap === undefined ? {} : { sourceMap: lowering.sourceMap(unit) }),
     funcName: unit.displayName,
     exported: lowering.exportedUnits.has(unit.id),
-    ...dynamicContracts.codeStrictness(moduleInit ? source : declaration),
+    ...(initializer
+      ? { classInitializer: initializer, functionCodeStrict: true }
+      : dynamicContracts.codeStrictness(moduleInit ? source : declaration)),
     identityContext: identity,
     checker: input.checker,
     oracle: input.oracle,
@@ -377,27 +441,37 @@ function lowerUnitOnce(
   const functions = dynamicContracts.legalize(
     sourceRoots,
     [lowered.main, ...lowered.lifted],
-    refusalOwners(lowering, abortBodies),
+    refusalOwners(lowering, abortBodies, lowered.liftedUnitProvenance, source),
     (call) =>
       isLiteralFunctionSite(lowering.literalCode, call) ||
-      (ts.isCallExpression(call) &&
-        ([
-          resolver.preparedIsNaNCall,
-          resolver.preparedIsFiniteCall,
-          resolver.preparedNumberCall,
-          resolver.preparedBooleanCall,
-        ].some((plan) => plan?.(call) === true) ||
-          resolver.preparedStringFunctionCall?.(call) !== undefined ||
-          (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true))),
+      (ts.isCallExpression(call) && dynamicContracts.conversions.preparedConversionCall(call)),
   );
   return { lowered, functions };
 }
 
-const refusalOwners = ({ identity }: SourceUnitLowering, abortBodies: AbortBodies | undefined): RefusalOwners => ({
-  declarationOf: (id) => identity.declarationByUnitId.get(id),
-  aborted: (fn) => abortBodies?.has(fn) === true,
-  abortSite: (fn, reason, shared) => abortBodies?.site(fn, reason, shared),
-});
+/**
+ * (#8402) The source function the body of a lowered unit is written in: the unit's own declaration or, for a body the
+ * lowering lifted out of another (`lifted`), the one its nearest parent has. None for top-level code.
+ */
+const sourceFunctionOf = (
+  identity: SourceUnitLowering["identity"],
+  lifted: readonly IrDerivedUnitProvenance[],
+): ((unit: IrUnitId) => ts.Node | undefined) => nearestKnownUnit(lifted, identity.declarationByUnitId);
+
+const refusalOwners = (
+  { identity }: SourceUnitLowering,
+  abortBodies: AbortBodies | undefined,
+  lifted: readonly IrDerivedUnitProvenance[],
+  source?: ts.SourceFile,
+): RefusalOwners => {
+  const sourceOf = sourceFunctionOf(identity, lifted);
+  return {
+    declarationOf: (id) => identity.declarationByUnitId.get(id),
+    sourceOf,
+    aborted: (node) => abortBodies?.has(node) === true,
+    abortSite: (fn, reason, shared) => abortBodies?.site(fn, reason, shared, sourceOf(fn.unitId) ?? source),
+  };
+};
 
 /** Preserve exact original lifted provenance before admitting derived records. */
 export function appendLiftedSourceProvenance(
@@ -425,7 +499,7 @@ export function appendLiftedSourceProvenance(
 
 /**
  * (#7777) The lowered `functions` with the program's shared functions (`shared-functions.ts`), lifted
- * into the entry's initializer `owner`, and the helpers' provenance. A derived unit's id is its parent and ordinal,
+ * into their unit `owner` (`sharedFunctionOwners`), and the helpers' provenance. A derived unit's id is its parent and ordinal,
  * and `derivedUnits` holds every one the initializer's own lowering made, so the ordinals past its greatest are free
  * (a source closure numbered from the same counter is an inventory unit, with an id of its own).
  */
@@ -437,15 +511,48 @@ export function liftSourceSharedFunctions(
 ): { readonly functions: IrFunction[]; readonly provenance: readonly IrDerivedUnitProvenance[] } {
   const ordinals = derivedUnits.filter((unit) => unit.parentId === owner).map((unit) => unit.ordinal);
   const host: LiftedFunctionHost = {
-    ownerUnitId: owner,
+    builder: { id: { unitId: owner } },
     liftedCounter: { value: Math.max(-1, ...ordinals) + 1 },
     lifted: [],
     liftedUnitProvenance: [],
     allocRegistry: lowering.allocations,
   };
-  const owners = refusalOwners(lowering, lowering.abortBodies);
+  // No source function holds a helper: it is the program's, not a unit's.
+  const owners = refusalOwners(lowering, lowering.abortBodies, []);
   const legalize = (helper: IrFunction) => lowering.dynamicContracts.legalizeDerived(helper, owners);
-  return { functions: liftSharedFunctions(functions, host, legalize), provenance: host.liftedUnitProvenance };
+  const plan = importCallPlan(lowering);
+  const liftImport = (symbol: string) => liftDynamicImport(host, symbol, plan);
+  return {
+    functions: liftSharedFunctions(functions, host, legalize, liftImport),
+    provenance: host.liftedUnitProvenance,
+  };
+}
+
+const sourceIndex = ({ inventory, sourceIdBySourceFile }: SourceUnitLowering["identity"], source: ts.SourceFile) =>
+  inventory.sources.findIndex(({ id }) => id === sourceIdBySourceFile.get(source));
+
+/** (#8894) The program's modules as its `import()` functions reach them. The refusals admit none without a namespace. */
+function importCallPlan({ identity, imports, globalByDeclaration }: SourceUnitLowering): ImportCallPlan {
+  const sourceAt = (index: number) => identity.sourceFileBySourceId.get(identity.inventory.sources[index]!.id)!;
+  const namespaceOf = (module: ts.SourceFile) => globalByDeclaration.get(module)!.binding;
+  return {
+    importsOf: (source) => {
+      const { targets, takeOptions } = imports.sitesOf.get(sourceAt(source))!;
+      const modules = targets.map(({ module, specifiers }) => ({
+        specifiers,
+        type: moduleTypeOf(module.fileName),
+        namespace: namespaceOf(module),
+        evaluates: imports.evaluationOrder(module).map((evaluated) => sourceIndex(identity, evaluated)),
+      }));
+      return { modules, takeOptions };
+    },
+    deferredModule: (source) => {
+      const module = sourceAt(source);
+      const unitId = identity.moduleInitUnitIdBySourceFile.get(module)!;
+      const initializer = irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName });
+      return { initializer, namespace: namespaceOf(module) };
+    },
+  };
 }
 
 const PREPARED_LANE: IrBackendTargetProfile = Object.freeze({ backend: "wasmgc", target: "standalone" });
@@ -454,26 +561,30 @@ const PREPARED_LANE_CAPABILITIES: ReadonlySet<IrBackendTargetCapability> = new S
   "native-dynamic-to-number",
 ]);
 
+/**
+ * (#8369) from-ast asks for a layout before it types a vector. The physical plan reserves the types after lowering
+ * (`native-vector-resources.ts`), so a vector stays logical here: its indices name no type.
+ */
+function logicalNumberVector(element: ValType): IrVecLowering | null {
+  if (element.kind !== "f64") return null;
+  return { vecStructTypeIdx: -1, arrayTypeIdx: -1, lengthFieldIdx: 0, dataFieldIdx: 1, elementValType: element };
+}
+
 /** Combine source-owned call/read plans; no physical provider is selected here. */
 function prepareSourceBuiltinResolvers(
   { input, dynamicContracts: provenance, objectCreate }: SourceUnitLowering,
-  roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  roots: ts.FunctionLikeDeclaration | readonly ts.Node[],
 ) {
   return {
-    ...prepareConversionResolvers(
-      input.checker,
-      input.sourceFiles,
-      roots,
-      pristineBuiltinGlobal(input.checker, input.sourceFiles),
-    ),
-    ...prepareOrdinaryObjectAccessResolver(input.checker, input.sourceFiles, roots, {
-      carries: provenance.carries,
-      needsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-      realmOwnsLiterals: nativeDynamicLane(input.policy),
-    }),
+    ...provenance.conversions,
+    preparedOrdinaryPropertyRead: provenance.preparedOrdinaryPropertyRead,
+    preparedRealmLiteral: provenance.preparedRealmLiteral,
     ...(objectCreate
       ? {
           ...objectCreate.resolver(roots),
+          resolveVecForElement: logicalNumberVector,
+          elementExists: provenance.numberVectors.hasElement,
+          numberVectors: provenance.numberVectors,
           // The lane capabilities this path binds, through the backend legality rule; every other one stays
           // unanswered. (#7354 T) The native number formatter (Str2-c): a `+` of a string and a number converts the
           // number like a template does. (#7375) ToNumber of a boxed boolean / string compound right-hand side.

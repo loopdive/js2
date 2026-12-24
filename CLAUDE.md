@@ -8,7 +8,7 @@ in [docs/ci-policy.md](docs/ci-policy.md), agent commit rules in `AGENTS.md`.
 
 ## Coordination across sessions
 
-Read the latest comments in [coordination PR #7526](https://github.com/loopdive/js2/pull/7526)
+Read the latest comments in [coordination PR #8775](https://github.com/loopdive/js2/pull/8775)
 at session start. Sync there after each task and before restructuring a shared
 module, changing CI or merge policy, or updating, closing or releasing another
 lane's PR. The coordination PR stays open as a draft.
@@ -111,8 +111,8 @@ How it is enforced:
 **The goal is measured on the Prepared whole-program path.** "IR-only" means a
 test passes under `TEST262_COMPILER_PATH=ir` (front door
 `wholeProgram: { kind: "prepared-program-required" }`). The merge queue gates
-on that figure for the current edition (`scripts/test262-current-edition.json`,
-ES5: a pass → not-pass of that edition parks the PR), and CI measures it daily
+on that figure for ES5 through ES2015 (`scripts/test262-current-edition.json`:
+a pass → not-pass of those editions parks the PR), and CI measures it daily
 for the whole corpus. That path shares only `lowerFunctionAstToIr` with the
 ordinary pipeline, not the selector or the codegen-backed resolver, so a file
 with zero legacy units in the ordinary pipeline does not count. Current plan:
@@ -249,7 +249,7 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
   autolinks to an unrelated PR):
   `[#NNNN](https://js2wasm.loopdive.com/dashboard/issue.html?slug=<issue-file-basename-without-.md>)`.
   Commit messages keep plain `#NNNN`.
-- **Coordination thread: PR #7526** (standing draft, never merged). Read its
+- **Coordination thread: PR #8775** (standing draft, never merged). Read its
   newest comments at session start. Post there every project-lead decision and
   every change that affects other lanes (CI, a rule in this file, a shared
   module you restructure, another lane's PR you touch).
@@ -297,8 +297,11 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
   the merged state. Read the cited run and name the failing gate before you
   touch the label; fix on the branch. It is not your own manual `hold`. A held
   PR is never picked up again automatically.
-- The queue's test262 gate is the IR path on the current edition, per test,
-  against the base commit. To move a test out of the edition on purpose, list
+- The queue's test262 gate is the IR path on every edition through ES2015
+  (`gatedThrough` in `scripts/test262-current-edition.json`), per test,
+  against the base commit. Every other test that was ever green is measured
+  after the merge (`test262-protected.yml`, #8864): a loss labels the PR
+  `post-merge-regression`. To move a test out of the edition on purpose, list
   it with a reason in `scripts/test262-edition-reclassified.json` in the same PR.
 - Do not run the full test262 or the full vitest suite locally as a dev agent:
   run scoped checks.

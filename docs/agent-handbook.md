@@ -29,9 +29,9 @@ upstream `main`.
 **The goal is measured on the Prepared whole-program path (decision of
 2026-11-16).** "IR-only" means a test passes under `TEST262_COMPILER_PATH=ir`
 (front door `wholeProgram: { kind: "prepared-program-required" }`), the figure
-the merge queue gates on for the current edition
-(`scripts/test262-current-edition.json`, ES5: a pass → not-pass of that
-edition parks the PR, #7551) and CI measures daily for the whole corpus, which
+the merge queue gates on for every edition through `gatedThrough`
+(`scripts/test262-current-edition.json`, ES2015: a pass → not-pass of those
+editions parks the PR, #7551, #8864) and CI measures daily for the whole corpus, which
 is what the site publishes and shows by default (#7537), plus the current
 edition's figure from the newest landed merge when that is newer, with its own
 commit and date (#7616). On 2026-11-16 that
@@ -285,8 +285,9 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 **Cadence (#7551, owner decision 2026-11-26; #7537, 2026-11-27).**
 
 - **Merge queue:** the required `merge shard reports` check runs test262 on
-  the IR path (`TEST262_COMPILER_PATH=ir`, standalone), for the current
-  edition only (`scripts/test262-current-edition.json`, ES5, 102 shards).
+  the IR path (`TEST262_COMPILER_PATH=ir`, standalone), for every
+  edition through `gatedThrough` (`scripts/test262-current-edition.json`, ES5
+  and ES2015, 48 shards, #8864).
   - It diffs per test against the IR measurement of the group's base commit.
   - To move a test out of the edition on purpose, list it with a reason in
     `scripts/test262-edition-reclassified.json` in the same PR. Otherwise it
@@ -323,13 +324,13 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
   - Phase 1 is **label and alarm only**. The PR the push merged gets
     `post-merge-regression`. When the push carried several PRs, all of them
     get `post-merge-regression-unattributed`.
-    - One comment on each, and one on #7526, posted by the separate
+    - One comment on each, and one on #8775, posted by the separate
       `post-merge test262 alarm (#7537)` job (the only job with write scopes;
       it runs no measured code).
     - A later push that only finds the same rows labels nothing.
     - With no earlier measurement, the completed rule (every row passes but
       the ratchet's exceptions) is the baseline: a failure still fails the
-      run, but no PR is labelled; one "not attributed" notice goes to #7526.
+      run, but no PR is labelled; one "not attributed" notice goes to #8775.
     - The alarm trusts no number in the report: PR numbers must be merges on
       main's history, and a repeat's origin is re-read from the baseline run.
   - **The lead reverts by hand, after 24 h:** the author has 24 h from the
@@ -343,7 +344,7 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
   the old 02:23 slot) and dispatch:**
   the full legacy matrix runs with its gates (high-water floor, edition
   ratchet, #1897 guard), then baseline promotion, plus the full-corpus IR
-  measurement. Both matrices are capped at `max-parallel: 40`, so the queue
+  measurement. Both matrices are capped at `max-parallel: 20`, so the queue
   keeps runners.
   - A regression in the legacy lane, or in another edition, is therefore
     **detected after the fact, not blocked**. The scheduled run fails, and its
@@ -787,7 +788,7 @@ Sprint planning is a collaborative process, not a solo tech lead activity:
   - **Do NOT rely on `git log --grep="#N"` alone.** PR numbers and issue ids share ONE sequence, so it matches `Merge pull request #N` and reads as "already merged" when it is not (hit 2026-07-25 on #3571).
   - **It caught nothing that day because the old gate could not.** All three hand checks PASSED for #3571 while #3603's S1 slice was the same work, actively claimed by another lane — overlap by _idiom_, not by id, with neither issue citing the other.
   - **REMAINING BLIND SPOT the script cannot close:** a lane that has started but not yet claimed or pushed leaves no trace in main, open PRs, or the claim ref. **Claim at DISPATCH time** (`claim-issue.mjs <id> <agent> --branch <b>`), not at first push, or the next dispatcher is unprotected. `claim-issue.mjs` exit 0 is advisory (shared slug). Where the environment pushes to a personal fork, push there so GitHub rejects dup PRs. This is the fix for the 2026-07-17 duplication (#3310/#3311/#3341/#3308 re-implemented by both lanes).
-- **Open-PR file overlap — advisory, automatic (#7559).** `node scripts/pr-file-overlap.mjs` lists every open PR that changes the files of your branch (default), of `--paths a b` (before you start), or of an issue's Implementation Plan (`--issue <id>`). It never blocks: the pre-dispatch gate reports an overlap as a caution (exit 2) and the pre-push hook prints a ≤10-line summary; a last line `NOT CHECKED` means GitHub was unreachable and you do not know. Example: on 2026-11-27 two PRs that changed `src/ir/from-ast.ts` landed first and put four PRs of another lane into conflict, and neither lane knew. Settle an overlap with the other lane on the standing coordination PR #7526. It replaces the retired lock table `plan/method/file-locks.md`.
+- **Open-PR file overlap — advisory, automatic (#7559).** `node scripts/pr-file-overlap.mjs` lists every open PR that changes the files of your branch (default), of `--paths a b` (before you start), or of an issue's Implementation Plan (`--issue <id>`). It never blocks: the pre-dispatch gate reports an overlap as a caution (exit 2) and the pre-push hook prints a ≤10-line summary; a last line `NOT CHECKED` means GitHub was unreachable and you do not know. Example: on 2026-11-27 two PRs that changed `src/ir/from-ast.ts` landed first and put four PRs of another lane into conflict, and neither lane knew. Settle an overlap with the other lane on the standing coordination PR #8775. It replaces the retired lock table `plan/method/file-locks.md`.
 - **Tech lead populates TaskList** — devs self-serve from it. No per-task dispatch messages needed.
 - **Owner pins + scope are how the auto-dispatcher is steered.** The native agent-teams auto-dispatcher only auto-offers tasks with **no `owner`**, and it does **not** read role. So the tech lead encodes routing in two places the dispatcher/agents actually honor:
   - **Set `owner` immediately** on any task pinned to a specific agent (e.g. an in-flight `[CONFLICT]` for a named senior-dev, or a one-PR migration). An ownerless `in_progress` task is the #1 mis-route cause — the dispatcher re-offers it. Reconcile (`TaskUpdate status=completed` the moment a PR merges) so stale entries never get re-offered.
@@ -886,8 +887,11 @@ tail does not.** "Always get PRs into the queue" is satisfied by making them
 backstop rules under "PR-queue shepherd" for the only sanctioned manual enqueue,
 which is one-shot, PAT-authenticated, and never repeated.
 
-**Coordination thread: PR #7526 (project-lead order, 2026-11-27).** It is a
-standing draft PR that is never merged. Read its newest comments at session
+**Coordination thread: PR #8775 (project-lead order, 2026-11-27).** It is a
+standing draft PR that is never merged. It continues #7526: GitHub closes a
+pull request's comments at 2,500. The next successor is a new draft PR; its
+number goes into `scripts/lib/coordination-pr.mjs` and everywhere
+`git grep '#8775'` finds the current one. Read its newest comments at session
 start. Post a comment there for every project-lead decision and every change
 that affects other lanes: CI and merge-queue behaviour, a rule in this file, a
 shared module you are about to restructure, another lane's PR you are about to

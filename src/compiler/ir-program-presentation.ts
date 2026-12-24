@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isAsyncFunction } from "../ir/async/generator-selection.js";
 import {
   createsFunctionObjects,
   exportCarrierProjection,
+  keepsTypedAsyncContract,
   nativeDynamicLane,
 } from "../ir/dynamic/source-dynamic-contracts.js";
 import {
@@ -11,13 +13,13 @@ import {
   valueBindingName,
 } from "../ir/functions/function-declaration-values.js";
 import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
+import { runsInitializer } from "../shared/class-syntax.js";
 import { newTargetParameter } from "../ir/functions/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
-import { absoluteFuncIndex } from "../emit/resolve-layout.js";
 import { ts } from "../ts-api.js";
 import { checkPreparedPresentationProfile } from "./prepared-pipeline-boundary.js";
 import type { PipelineOutputContext } from "../compiler.js";
-import type { CompileResult } from "../index.js";
+import type { CompileOptions, CompileResult } from "../index.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import {
   freezePreparedIrValue,
@@ -26,18 +28,21 @@ import {
   type EmittedPreparedIrProgram,
 } from "../ir/prepared-program/program.js";
 import {
+  emittedModuleBoundary,
   emittedNativeRealmSlots,
   emittedPhysicalSetupPlan,
   emittedProgramBindingIndex,
-  emittedStartupAdapterIndex,
   emittedSupportFunctionReceipts,
 } from "../ir/prepared-program/program-consumer.js";
 import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
 import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
-import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/prepared-program/program-physical-plan.js";
+import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
+import { abiEntryIndex } from "../ir/program/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
-import { hasStartupWork, runsAtStartup } from "../ir/program/startup.js";
+import { hasStartupWork, moduleEnforcesStartup, runsAtStartup } from "../ir/program/startup.js";
+import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
+import { importCount } from "../wasm/physical/validate-module.js";
 import type { WasmModule } from "../ir/types.js";
 import type { PreparedIrFunction } from "../ir/runtime/contracts/prepared.js";
 import type { IrType } from "../ir/core/types.js";
@@ -45,7 +50,13 @@ import { runIrProgramDriver } from "./ir-program-driver.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
-import { callableCarried, runtimeCensus, unjoinedSupport, type NativeSetupSlots } from "./prepared-provider-census.js";
+import {
+  preparedNumberFormatOptions,
+  callableCarried,
+  runtimeCensus,
+  unjoinedSupport,
+  type NativeSetupSlots,
+} from "./prepared-provider-census.js";
 import {
   finalizationFailure,
   observedWideningMembership,
@@ -55,7 +66,68 @@ import {
 } from "./prepared-finalization-observations.js";
 import { copyNumberSlots, registerNumberSlots } from "../backend/wasmgc/program/number-projection.js";
 import { copyPropertyReadSlots, registerPropertyReadSlots } from "../backend/wasmgc/program/fused-property-read.js";
+import {
+  copyBuiltinSingletonReads,
+  registerBuiltinSingletonReads,
+} from "../backend/wasmgc/program/builtin-singleton-reads.js";
 import { nativePublishedExportNames } from "../backend/wasmgc/program/native-string-values.js";
+import { copyTruthinessProfile, registerTruthinessProfile } from "../backend/wasmgc/program/truthiness-profile.js";
+import { bundleArtifactHash } from "../bundle-manifest.js";
+import {
+  copyCallTargetProfile,
+  guardedCallFacts,
+  registerCallTargetProfile,
+} from "../backend/wasmgc/program/call-target-profile.js";
+import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
+import { buildLinearOptions } from "./linear-options.js";
+import {
+  boundaryEntryTarget,
+  moduleGuardHolds,
+  startupAdapterCalls,
+  type ModuleBoundaryReceipt,
+} from "../backend/wasmgc/program/module-boundary.js";
+
+export interface PreparedProfileOptions {
+  /** Map final Prepared ToBoolean sites or consume native Boolean training counts. */
+  truthinessProfiling?: import("../backend/wasmgc/program/truthiness-profile.js").TruthinessProfiling;
+  /** Profiled source targets for the guarded native Function.prototype.call path. */
+  callTargetProfiling?: import("../backend/wasmgc/program/call-target-profile.js").CallTargetProfile;
+  /** Train or consume a profile of guarded own data reads of a Prepared program without WASI. */
+  propertyReadProfiling?: import("../backend/wasmgc/program/property-read-profile.js").PropertyReadProfiling;
+  /** Outline closed arms observed cold in every replay of an exact raw Prepared WasmGC build. */
+  coldRegionProfile?: import("../backend/wasmgc/program/outline-cold-regions.js").ColdRegionProfile;
+  /** Order private fields after cold outlining in closed Prepared executables without WASI. */
+  fieldOrderProfile?: import("../backend/wasmgc/program/profiled-field-order.js").FieldOrderProfile;
+  /** Attach an offline Wasm branch profile after async optimization. Requires `optimize`.
+   * Compilation does not train the profile or instantiate the module. */
+  wasmBranchProfile?: import("../emit/branch-hints.js").WasmBranchProfile;
+  /**
+   * Enable the two-prototype absence cache for eligible records of a Prepared program without WASI.
+   * Enabled by default. Set to false to compile without the cache.
+   */
+  experimentalCompactRecordParentCache?: boolean;
+}
+
+export function preparedBackendOptions(
+  options: CompileOptions,
+  backend: PreparedIrBackendOptions["backend"],
+  target: PreparedIrBackendOptions["target"],
+): PreparedIrBackendOptions {
+  const native = backend === "wasmgc" && target === "standalone";
+  return {
+    ...(options.exceptionKindExport === true && native ? { exceptionKindExport: true as const } : {}),
+    backend,
+    target,
+    sharedExceptionTag: options.sharedExceptionTag === true,
+    utf8Storage: options.utf8Storage === true,
+    sourceMap: options.sourceMap === true,
+    moduleName: options.moduleName ?? "module",
+    ...(options.truthinessProfiling && native ? { mapTruthinessSites: true as const } : {}),
+    ...(options.callTargetProfiling && native ? { mapCallTargetSites: true as const } : {}),
+    ...preparedNumberFormatOptions(target),
+    ...(backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
+  };
+}
 
 export interface IrProgramPresentationRequest {
   readonly preparation: IrWholeProgramPreparationInput;
@@ -373,13 +445,14 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       if (!ts.isVariableStatement(statement)) continue;
       // (#7354 G) Only an exported global has a host contract; any other is the IR's own storage (#7188 S1). An
       // `export { name }` of one is refused at the export join, whose witness must have a slot.
-      const exported = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
+      // (#8162) Another source's export is internal linkage, as a function's is.
+      const modified = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
       for (const declaration of statement.declarationList.declarations) {
         if (!ts.isIdentifier(declaration.name)) continue;
         // A Boolean global keeps its own `i32` storage, which no global export presents.
         const kind = primitiveKind(input.checker.getTypeAtLocation(declaration));
         const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
-        if (exported && !slot)
+        if (modified && exportLeavesProgram(declaration, input) && !slot)
           gap(
             "declaration",
             "non-numeric-boundary",
@@ -390,8 +463,12 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       }
     }
     const visit = (node: ts.Node): void => {
-      // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it.
-      if (isClassMemberDeclaration(node))
+      // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it. (#8336) Nor do
+      // the units that define a class's fields, which its own span names.
+      if (
+        isClassMemberDeclaration(node) ||
+        (ts.isClassLike(node) && (runsInitializer(node, "instance") || runsInitializer(node, "static")))
+      )
         declarations.push(
           Object.freeze({ sourceFile: source.fileName, start: node.getStart(source), end: node.end, slots: "none" }),
         );
@@ -399,14 +476,19 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
         // (#7844) A unit that leads with `new.target` presents no slot: its value's trampoline or a direct call fills it.
         const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
-        const presented = leadsWithNewTarget ? undefined : primitiveSignature(input.checker, node);
+        const signature = leadsWithNewTarget ? undefined : primitiveSignature(input.checker, node);
         const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
-        // (#8038) A sync generator is a function value too: its call answers a generator object.
-        const synchronous = !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
         // (#8050) Another source's export is internal linkage: its declaration follows the unexported rule.
         const hostExport = exported && exportLeavesProgram(node, input);
-        if (!presented && (hostExport ? exportsAsValue(input.checker, node, input) : synchronous))
+        // (#8330) A Promise result is a host export's presentation: inside the program its declaration is a function
+        // value whose call answers the promise object.
+        const typedAsync = keepsTypedAsyncContract(input.policy, node);
+        const presented = signature?.result === "promise" && !hostExport && !typedAsync ? undefined : signature;
+        // (#8038, #8386) A generator is a function value too: its call answers a generator object; (#8330) so is an
+        // async function where the lane makes function objects.
+        const value = createsFunctionObjects(input.policy) ? !typedAsync : !isAsyncFunction(node);
+        if (!presented && (hostExport ? exportsAsValue(input.checker, node, input) : value))
           declarations.push(Object.freeze({ ...loc, slots: "none" }));
         else if (!presented)
           gap(
@@ -486,7 +568,8 @@ function checkAbiExports(
 ): Set<string> {
   const mod = emission.module;
   const { globals } = capture;
-  const entries = new Map(program.abi.entries.map((entry) => [entry.plan.id, entry]));
+  const guard = emittedModuleBoundary(emission)?.guard;
+  const entries = abiEntryIndex(program.abi.entries).byId;
   if (entries.size !== program.abi.entries.length)
     gap("abi", "duplicate-binding", "prepared ABI binding identities are not unique");
   const joinedExports = new Set<string>(nativePublishedExportNames(emittedPhysicalSetupPlan(emission).nativeStrings));
@@ -495,12 +578,15 @@ function checkAbiExports(
   const dynamic = (type: IrType | undefined) => native && type?.kind === "val" && type.val.kind === "externref";
   const carried = (type: IrType) => (type.kind === "val" && numeric(type.val)) || dynamic(type);
   const inCall = (type: IrType) => type.kind === "string" || carried(type);
+  const closureBodies = new Set<IrUnitId | undefined>(
+    native ? program.ir.functions.filter((fn) => fn.closureSubtype).map((fn) => fn.unitId) : [],
+  );
   for (const entry of program.abi.entries) {
     const { plan, contract } = entry;
     if (contract.kind === "callable") {
       const unitId =
         plan.intent.kind === "callable" && plan.intent.origin === "source" ? plan.intent.unitId : undefined;
-      if (contract.promise || !callableCarried(program, contract, inCall, native ? unitId : undefined))
+      if (contract.promise || !callableCarried(program, contract, inCall, closureBodies.has(unitId)))
         gap(
           "abi.callable",
           "non-numeric-contract",
@@ -565,10 +651,7 @@ function checkAbiExports(
             row.name === binding.binding.names[0] &&
             row.slot !== undefined,
         );
-      const global =
-        slot?.space === "global"
-          ? mod.globals[slot.index - mod.imports.filter((row) => row.desc.kind === "global").length]
-          : undefined;
+      const global = slot?.space === "global" ? mod.globals[slot.index - importCount(mod, "global")] : undefined;
       const type = target.contract.type;
       if (
         !binding ||
@@ -579,7 +662,10 @@ function checkAbiExports(
         physical.length !== 1 ||
         physical[0]!.desc.kind !== "global" ||
         physical[0]!.desc.index !== slot.index ||
-        !physicalSlotMatches(witnesses[0]!.slot!, global.type, type) ||
+        // (#8569) A binding the checker types a number is exported in the dynamic carrier its reads need.
+        !(dynamic(type)
+          ? global.type.kind === "externref"
+          : physicalSlotMatches(witnesses[0]!.slot!, global.type, type)) ||
         global.mutable !== target.contract.mutable
       )
         gap(
@@ -608,7 +694,7 @@ function checkAbiExports(
       slot.space !== "function" ||
       exports.length !== 1 ||
       exports[0]!.desc.kind !== "func" ||
-      exports[0]!.desc.index !== slot.index
+      !exportReaches(mod, guard, exports[0]!.desc.index, slot.index)
     )
       gap(
         "exports",
@@ -618,7 +704,7 @@ function checkAbiExports(
       );
     else {
       const callable = target.contract;
-      const fn = mod.functions[slot.index - functionImportCount(mod)];
+      const fn = mod.functions[slot.index - importCount(mod, "func")];
       const signature = fn && mod.types[fn.typeIdx];
       if (
         !signature ||
@@ -686,9 +772,9 @@ const asyncDemand = (fn: Pick<PreparedIrFunction, "asyncPlan" | "asyncRuntime">)
   fn.asyncPlan?.kind !== "generator" && Boolean(fn.asyncPlan || fn.asyncRuntime);
 /**
  * The numeric presentation contract. (#7354 R) An authenticated native setup (standalone) owns reference values:
- * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens a data copy and
- * authenticates the post-state while the Prepared self-checks are on, so the emission the receipts check stays the
- * completed one. Answers whether it is needed.
+ * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens the module and,
+ * while the Prepared self-checks are on, authenticates the post-state against a copy, so the emission the receipts check
+ * stays the completed one. Answers whether it is needed.
  */
 function checkResourceDemand(
   program: PreparedIrProgram,
@@ -764,7 +850,12 @@ function joinStartup(
       "startup-census",
       "source order, executable evaluations and startup policy must be complete and consistent",
     );
-  const adapterIndex = emittedStartupAdapterIndex(emission);
+  const boundary = emittedModuleBoundary(emission);
+  const adapterIndex = boundary?.startup;
+  if (Boolean(boundary?.guard) !== executable.some((row) => moduleEnforcesStartup(row.invocation)))
+    gap("startup", "startup-guard", "start-up and exports are guarded exactly when the host calls start-up itself");
+  if (preparedValidationEnabled() && boundary?.guard && !moduleGuardHolds(mod, boundary))
+    gap("startup", "startup-guard", "the module state must be private, start fresh and be set only by start-up");
   let startup: IrProgramPresentationStartup = Object.freeze({ kind: "none", hasTopLevelStatements: false });
   if (executable.length === 0) {
     if (
@@ -780,7 +871,7 @@ function joinStartup(
   } else {
     const unitIds = Object.freeze(executable.flatMap((row) => (row.unitId ? [row.unitId] : [])));
     if (adapterIndex !== undefined) {
-      const adapter = mod.functions[adapterIndex - functionImportCount(mod)];
+      const adapter = mod.functions[adapterIndex - importCount(mod, "func")];
       const signature = adapter && mod.types[adapter.typeIdx];
       const slots = unitIds.map((unitId) => {
         const matches = program.abi.entries.filter(
@@ -791,20 +882,14 @@ function joinStartup(
         );
         return matches.length === 1 ? emittedProgramBindingIndex(emission, matches[0]!.plan.id) : undefined;
       });
+      const calls = adapter && startupAdapterCalls(mod, adapter, boundary?.guard);
       if (
         !signature ||
         signature.kind !== "func" ||
         signature.params.length ||
         signature.results.length ||
-        !adapter ||
-        adapter.locals.length ||
-        adapter.body.length !== unitIds.length ||
-        adapter.body.some(
-          (instruction, index) =>
-            instruction.op !== "call" ||
-            slots[index]?.space !== "function" ||
-            absoluteFuncIndex(mod, instruction.funcIdx) !== slots[index]?.index,
-        )
+        calls?.length !== unitIds.length ||
+        calls.some((index, at) => slots[at]?.space !== "function" || index !== slots[at]?.index)
       )
         gap(
           "startup",
@@ -815,7 +900,7 @@ function joinStartup(
     if (
       unitIds.length !== executable.length ||
       adapterIndex === undefined ||
-      !mod.functions[adapterIndex - functionImportCount(mod)]
+      !mod.functions[adapterIndex - importCount(mod, "func")]
     )
       gap("startup", "startup-adapter", "executable source units require a genuine completed physical startup adapter");
     else if (
@@ -861,10 +946,39 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   };
   const capture = capturePresentation(request, gap);
   if (gaps.length) return unsupported(gaps);
-  const result = runIrProgramDriver(capture.input, capture.backend);
+  const { callTargetProfiling: callTargets, truthinessProfiling: truthiness } = capture.context.options;
+  const hashesByFile = new Map(
+    capture.backend.mapCallTargetSites || capture.backend.mapTruthinessSites
+      ? [...capture.context.sourcesContent].map(([file, text]) => [
+          file,
+          bundleArtifactHash(new TextEncoder().encode(text)),
+        ])
+      : [],
+  );
+  const input =
+    callTargets && capture.backend.mapCallTargetSites && callTargets.sites.some((site) => site.kind === "unit")
+      ? { ...capture.input, inlineProfile: { profile: callTargets, hashesByFile } }
+      : capture.input;
+  const result = runIrProgramDriver(input, capture.backend);
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;
+  if ((truthiness && capture.backend.mapTruthinessSites) || (callTargets && capture.backend.mapCallTargetSites)) {
+    const sourceHashes = new Map(
+      program.inventory.sources.map((source) => [source.id, hashesByFile.get(source.originalFileName)]),
+    );
+    const sites = new Map(
+      [...program.inventory.allUnits, ...program.derivedUnits].flatMap((unit) => {
+        const sourceSha256 = sourceHashes.get(unit.sourceId);
+        return sourceSha256 === undefined ? [] : [[unit.id, { sourceId: unit.sourceId, sourceSha256 }] as const];
+      }),
+    );
+    if (truthiness && capture.backend.mapTruthinessSites) registerTruthinessProfile(mod.types, truthiness, sites);
+    if (callTargets && capture.backend.mapCallTargetSites) {
+      const facts = guardedCallFacts(callTargets, () => preparedCallPlan(program.ir.functions).edges.values());
+      registerCallTargetProfile(mod.types, callTargets, sites, facts);
+    }
+  }
   const physical = emittedPhysicalSetupPlan(emission);
   if (physical.backend !== capture.backend.backend || physical.target !== capture.backend.target)
     gap("backend", "physical-profile", "completed physical plan must belong to the selected backend and target");
@@ -928,12 +1042,19 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   }
   if (gaps.length) return unsupported(gaps);
   if (Object.keys(signatures).length) mod.exportSignatures = Object.freeze(signatures);
-  emittedSupportFunctionReceipts(emission);
+  const support = emittedSupportFunctionReceipts(emission);
   if (capture.backend.target === "standalone") {
     const normalizer = program.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base");
     const normalize = normalizer && emittedProgramBindingIndex(emission, irUnitCallableBindingId(normalizer.id));
     const runtime = emittedNativeRealmSlots(emission);
     if (runtime?.numericCarriers) registerNumberSlots(mod.types, runtime.numericCarriers);
+    if (runtime?.builtinSingletons) {
+      const nonProgram = new Set(support.map(({ index }) => index));
+      const startupAdapter = emittedModuleBoundary(emission)?.startup;
+      if (startupAdapter !== undefined) nonProgram.add(startupAdapter);
+      const program = new Set(mod.functions.flatMap((_, index) => (nonProgram.has(index) ? [] : [index])));
+      registerBuiltinSingletonReads(mod.types, { ...runtime.builtinSingletons, program });
+    }
     const slots = runtime?.sourceObjects;
     const get = slots?.find((row) => row.feature === "js.object.get");
     const guard = slots?.find((row) => row.feature === "js.object.is-ordinary-carrier");
@@ -943,13 +1064,19 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       const probes = slots!
         .filter(
           ({ feature }) =>
-            feature === "js.object.try-array-index-read" || feature === "js.object.try-element-field-read",
+            feature === "js.object.get-index" ||
+            feature === "js.object.try-element-field-read" ||
+            feature === "js.object.try-read-string-prototype-data" ||
+            feature === "js.object.try-read-function-prototype-data",
         )
         .map(({ index }) => index);
       const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes };
       if (guard && normalize?.space === "function")
         registerPropertyReadSlots(mod.types, { ...reads, guard: guard.index, normalize: normalize.index });
-      else if (probes.length || (receiverLayout && (!receiverLayout.recordsOnly || receiverLayout.cursor)))
+      else if (
+        probes.length ||
+        (receiverLayout && (!receiverLayout.recordsOnly || receiverLayout.cursor || receiverLayout.hintedLookups))
+      )
         registerPropertyReadSlots(mod.types, reads);
     }
   }
@@ -994,8 +1121,16 @@ function promiseContractMatches(
       : sourceSlotMatches(declaration.fulfillment, promise.fulfillmentType ?? undefined)),
   );
 }
-function functionImportCount(mod: WasmModule): number {
-  return mod.imports.filter((row) => row.desc.kind === "func").length;
+/** (#8016) An export names its unit, or, in a module that guards its exports, the unit's entry. */
+function exportReaches(
+  mod: WasmModule,
+  guard: ModuleBoundaryReceipt["guard"],
+  exported: number,
+  unit: number,
+): boolean {
+  if (!guard) return exported === unit;
+  const entry = mod.functions[exported - importCount(mod, "func")];
+  return entry !== undefined && boundaryEntryTarget(mod, entry, guard) === unit;
 }
 export interface PreparedPresentationFinalization {
   readonly outputModule: WasmModule;
@@ -1063,11 +1198,13 @@ function copyModuleData(module: WasmModule): WasmModule {
   const output = copy(module) as WasmModule;
   copyNumberSlots(module.types, output.types);
   copyPropertyReadSlots(module.types, output.types);
+  copyBuiltinSingletonReads(module.types, output.types);
+  copyTruthinessProfile(module.types, output.types);
+  copyCallTargetProfile(module.types, output.types);
   return output;
 }
 function wideningSlots(mod: WasmModule): ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>> {
   const result = new Map<object, Map<PropertyKey, ValType>>();
-  if (mod.neutral) return result;
   const add = (parent: object, key: PropertyKey, type: ValType): void => {
     if (type.kind !== "ref") return;
     const slots = result.get(parent) ?? new Map<PropertyKey, ValType>();
@@ -1136,7 +1273,9 @@ export function beginPreparedPresentationFinalization(
   const { plan, original } = record;
   for (const row of original) verifyDataObservation(row);
   if (emittedPhysicalSetupPlan(presentation.emission) !== plan) finalizationFailure("invalid-presentation");
-  const outputModule = copyModuleData(releaseOwnedFunctions(presentation.emission.module));
+  const released = releaseOwnedFunctions(presentation.emission.module);
+  // (#8794) The copy keeps the original comparable; without observations of it the finalizers rewrite the module itself.
+  const outputModule = original.length > 0 ? copyModuleData(released) : released;
   const token = Object.freeze({ outputModule });
   finalizations.set(token, {
     presentation,

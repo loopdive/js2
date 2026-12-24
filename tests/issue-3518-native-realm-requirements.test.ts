@@ -69,14 +69,19 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object%",
       "%Function%",
       // (#7354 O1) the Object statics whose call form the Prepared path lowers
+      "%Object.assign%",
       "%Object.create%",
       "%Object.defineProperties%",
       "%Object.defineProperty%",
+      "%Object.entries%",
       "%Object.freeze%",
+      "%Object.fromEntries%",
       "%Object.getOwnPropertyDescriptor%",
+      "%Object.getOwnPropertyDescriptors%",
       "%Object.getOwnPropertyNames%",
       "%Object.getOwnPropertySymbols%",
       "%Object.getPrototypeOf%",
+      "%Object.groupBy%",
       "%Object.hasOwn%",
       "%Object.is%",
       "%Object.isExtensible%",
@@ -85,6 +90,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.keys%",
       "%Object.preventExtensions%",
       "%Object.seal%",
+      "%Object.setPrototypeOf%",
+      "%Object.values%",
       // (#7354 P1) the Object.prototype methods the realm holds as function objects
       "%Object.prototype.hasOwnProperty%",
       "%Object.prototype.isPrototypeOf%",
@@ -92,14 +99,25 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.prototype.toLocaleString%",
       "%Object.prototype.toString%",
       "%Object.prototype.valueOf%",
+      // (#8725) its legacy accessor methods
+      "%Object.prototype.__defineGetter__%",
+      "%Object.prototype.__defineSetter__%",
+      "%Object.prototype.__lookupGetter__%",
+      "%Object.prototype.__lookupSetter__%",
       "%Function.prototype.apply%",
       "%Function.prototype.bind%",
       "%Function.prototype.call%",
+      "%Function.prototype.toString%",
+      // (#8589) OrdinaryHasInstance, held where the program reads @@hasInstance
+      "%Function.prototype[@@hasInstance]%",
       // (#7354 G1) the Error family: the constructors and Error.prototype.toString
       "%Error%",
       "%Error.prototype.toString%",
       // (#8353) Error.isError
       "%Error.isError%",
+      // (#8686) the accessor Error.prototype.stack
+      "%get Error.prototype.stack%",
+      "%set Error.prototype.stack%",
       "%EvalError%",
       "%RangeError%",
       "%ReferenceError%",
@@ -113,16 +131,21 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
       "%String.fromCharCode%",
+      "%String.fromCodePoint%",
+      "%String.raw%",
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
+      "%String.prototype.codePointAt%",
       "%String.prototype.concat%",
       "%String.prototype.endsWith%",
       "%String.prototype.includes%",
       "%String.prototype.indexOf%",
       "%String.prototype.lastIndexOf%",
       "%String.prototype.match%",
+      "%String.prototype.matchAll%",
       "%String.prototype.repeat%",
       "%String.prototype.replace%",
+      "%String.prototype.replaceAll%",
       "%String.prototype.search%",
       "%String.prototype.slice%",
       "%String.prototype.split%",
@@ -134,6 +157,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.toString%",
       "%String.prototype.toUpperCase%",
       "%String.prototype.trim%",
+      "%String.prototype.trimEnd%",
+      "%String.prototype.trimStart%",
       "%String.prototype.valueOf%",
       // (#7693) substr, Annex B, follows the §22.1.3 members
       "%String.prototype.substr%",
@@ -170,18 +195,25 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array%",
       // (#8083) Array.from and Array.of, in §23.1.2 order
       "%Array.from%",
+      "%Array.fromAsync%",
       "%Array.isArray%",
       "%Array.of%",
       // (#8512) Array.prototype.at, shift and unshift
       "%Array.prototype.at%",
       "%Array.prototype.concat%",
+      "%Array.prototype.copyWithin%",
       // (#8114) entries, keys and values create an array iterator
       "%Array.prototype.entries%",
       "%Array.prototype.every%",
+      "%Array.prototype.fill%",
       "%Array.prototype.filter%",
       // (#8100) Array.prototype.find, findIndex, lastIndexOf, map, reduce, reduceRight and some
       "%Array.prototype.find%",
       "%Array.prototype.findIndex%",
+      "%Array.prototype.findLast%",
+      "%Array.prototype.findLastIndex%",
+      "%Array.prototype.flat%",
+      "%Array.prototype.flatMap%",
       "%Array.prototype.forEach%",
       // (#8122) Array.prototype.includes
       "%Array.prototype.includes%",
@@ -201,9 +233,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.some%",
       // (#8122) Array.prototype.sort
       "%Array.prototype.sort%",
+      "%Array.prototype.splice%",
       "%Array.prototype.toLocaleString%",
+      "%Array.prototype.toReversed%",
+      "%Array.prototype.toSorted%",
+      "%Array.prototype.toSpliced%",
       "%Array.prototype.unshift%",
       "%Array.prototype.values%",
+      "%Array.prototype.with%",
       "%Date%",
       "%Date.UTC%",
       "%Date.prototype.getTime%",
@@ -227,13 +264,50 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMinutes%",
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
+      "%Date.prototype.toISOString%",
+      // (#8297) ToDateString's method, which ToPrimitive of a Date calls
+      "%Date.prototype.toString%",
+      // (#8621) the component setters
+      "%Date.prototype.setDate%",
+      "%Date.prototype.setMilliseconds%",
+      "%Date.prototype.setUTCDate%",
+      "%Date.prototype.setUTCMilliseconds%",
+      "%Date.prototype.setMonth%",
+      "%Date.prototype.setSeconds%",
+      "%Date.prototype.setUTCMonth%",
+      "%Date.prototype.setUTCSeconds%",
+      "%Date.prototype.setFullYear%",
+      "%Date.prototype.setMinutes%",
+      "%Date.prototype.setUTCFullYear%",
+      "%Date.prototype.setUTCMinutes%",
+      "%Date.prototype.setHours%",
+      "%Date.prototype.setUTCHours%",
       "%Date.prototype.getYear%",
       "%Date.prototype.setYear%",
+      // (#8402) the Math members whose intrinsic is exact, and random
+      "%Math.abs%",
+      "%Math.sqrt%",
+      "%Math.floor%",
+      "%Math.fround%",
+      "%Math.ceil%",
+      "%Math.clz32%",
+      "%Math.imul%",
       "%Math.max%",
       "%Math.min%",
       "%Math.trunc%",
+      "%Math.asin%",
+      "%Math.acos%",
+      "%Math.atan%",
+      "%Math.round%",
+      "%Math.sign%",
+      "%Math.sin%",
+      "%Math.cos%",
+      "%Math.tan%",
+      "%Math.exp%",
+      "%Math.log%",
       "%Math.pow%",
       "%Math.atan2%",
+      "%Math.random%",
       // (#8359) Math.sumPrecise
       "%Math.sumPrecise%",
       "%console.log%",
@@ -254,8 +328,12 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Reflect.ownKeys%",
       "%Reflect.preventExtensions%",
       "%Reflect.set%",
+      "%Reflect.setPrototypeOf%",
       // (#7732) the BigInt family: the constructor and thisBigIntValue's two methods
       "%BigInt%",
+      // (#8502) its two statics
+      "%BigInt.asUintN%",
+      "%BigInt.asIntN%",
       "%BigInt.prototype.toString%",
       "%BigInt.prototype.valueOf%",
       "%Symbol%",
@@ -273,6 +351,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Promise.race%",
       "%Promise.reject%",
       "%Promise.resolve%",
+      // (#8420) Promise.try, (#8586) withResolvers and the keyed combinators
+      "%Promise.try%",
+      "%Promise.withResolvers%",
+      "%Promise.allKeyed%",
+      "%Promise.allSettledKeyed%",
       // (#8071) then, catch and the resolving functions' built-ins
       "%Promise.prototype.catch%",
       "%Promise.prototype.finally%",
@@ -292,8 +375,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%PromiseThrowerFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
+      // (#8847) RegExp.escape
+      "%RegExp.escape%",
       "%RegExp.prototype.exec%",
       "%RegExp.prototype.test%",
+      "%RegExp.prototype.compile%",
       // (#7739) RegExp.prototype's getter-only accessors
       "%get RegExp.prototype.flags%",
       "%get RegExp.prototype.hasIndices%",
@@ -329,6 +415,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Set.prototype.forEach%",
       "%Set.prototype.values%",
       "%Set.prototype.add%",
+      // (#8407) the Set methods
+      "%Set.prototype.difference%",
+      "%Set.prototype.intersection%",
+      "%Set.prototype.isDisjointFrom%",
+      "%Set.prototype.isSubsetOf%",
+      "%Set.prototype.isSupersetOf%",
+      "%Set.prototype.symmetricDifference%",
+      "%Set.prototype.union%",
       "%get Set.prototype.size%",
       "%WeakMap%",
       "%WeakMap.prototype.delete%",
@@ -341,6 +435,22 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
+      // (#8358, #8371) Iterator.prototype's helpers, %Iterator%'s statics and the two accessors' getters
+      "%IteratorPrototype.drop%",
+      "%IteratorPrototype.every%",
+      "%IteratorPrototype.filter%",
+      "%IteratorPrototype.find%",
+      "%IteratorPrototype.flatMap%",
+      "%IteratorPrototype.forEach%",
+      "%IteratorPrototype.map%",
+      "%IteratorPrototype.reduce%",
+      "%IteratorPrototype.some%",
+      "%IteratorPrototype.take%",
+      "%IteratorPrototype.toArray%",
+      "%Iterator.from%",
+      "%Iterator.concat%",
+      "%get IteratorPrototype.constructor%",
+      "%get IteratorPrototype.Symbol.toStringTag%",
       // (#8138) %GeneratorFunction%, held as an identity whose call refuses
       "%GeneratorFunction%",
       // (#8038) %GeneratorPrototype%'s methods, each a resume of the receiver's frame
@@ -355,12 +465,28 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%SetIteratorPrototype.next%",
       // (#8129) %StringIteratorPrototype%.next
       "%StringIteratorPrototype.next%",
-      // (#8039) the Proxy constructor (`revocable` is a function object without an algorithm yet)
+      "%RegExpStringIteratorPrototype.next%",
+      // (#8361) the methods of the iterator helper objects
+      "%IteratorHelperPrototype.next%",
+      "%IteratorHelperPrototype.return%",
+      // (#8371) the methods of Iterator.from's wrapper
+      "%WrapForValidIteratorPrototype.next%",
+      "%WrapForValidIteratorPrototype.return%",
+      // (#8039) the Proxy constructor, (#8254) `revocable` and the revokers' algorithm
       "%Proxy%",
+      "%Proxy.revocable%",
+      "%Proxy.revoker%",
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",
+      // (#8571) the getters of a buffer's state, and the transfers, (#8692) and resize
+      "%get ArrayBuffer.prototype.detached%",
+      "%get ArrayBuffer.prototype.maxByteLength%",
+      "%get ArrayBuffer.prototype.resizable%",
       "%ArrayBuffer.prototype.slice%",
+      "%ArrayBuffer.prototype.transfer%",
+      "%ArrayBuffer.prototype.transferToFixedLength%",
+      "%ArrayBuffer.prototype.resize%",
       "%ArrayBuffer.isView%",
       "%DataView%",
       "%get DataView.prototype.buffer%",
@@ -382,6 +508,13 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%DataView.prototype.setFloat32%",
       "%DataView.prototype.getFloat64%",
       "%DataView.prototype.setFloat64%",
+      // (#8419) binary16
+      "%DataView.prototype.getFloat16%",
+      "%DataView.prototype.setFloat16%",
+      "%DataView.prototype.getBigInt64%",
+      "%DataView.prototype.setBigInt64%",
+      "%DataView.prototype.getBigUint64%",
+      "%DataView.prototype.setBigUint64%",
       // (#7978) %TypedArray%, its prototype's getters and the nine constructors
       "%TypedArray%",
       "%get TypedArray.prototype.buffer%",
@@ -439,6 +572,30 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Float32Array%",
       "%Float64Array%",
       "%Uint8ClampedArray%",
+      "%AwaitFulfilledFunctions%",
+      "%AwaitRejectedFunctions%",
+      // (#8386) the async generators
+      "%AsyncIteratorPrototype[@@asyncIterator]%",
+      "%AsyncGeneratorFunction%",
+      "%AsyncGeneratorPrototype.next%",
+      "%AsyncGeneratorPrototype.return%",
+      "%AsyncGeneratorPrototype.throw%",
+      "%AsyncGeneratorResumeFunctions%",
+      "%AsyncGeneratorSettleFunctions%",
+      "%AsyncGeneratorServeFunctions%",
+      "%PromiseAllKeyedResolveElementFunctions%",
+      "%PromiseAllSettledKeyedResolveElementFunctions%",
+      "%PromiseAllSettledKeyedRejectElementFunctions%",
+      // (#8368) the constructor of async functions
+      "%AsyncFunction%",
+      // (#8572) the URI functions
+      "%decodeURI%",
+      "%decodeURIComponent%",
+      "%encodeURI%",
+      "%encodeURIComponent%",
+      // (#8612) Annex B's string functions
+      "%escape%",
+      "%unescape%",
       // (#8108) the constructors' `get [Symbol.species]`
       "%get Array[@@species]%",
       "%get ArrayBuffer[@@species]%",
@@ -447,11 +604,47 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
-      // (#8365) SharedArrayBuffer's species, itself, and its prototype's getter and slice
+      // (#8365) SharedArrayBuffer's species, itself, and its prototype's getters ((#8929) `growable`, `maxByteLength`),
+      // slice and grow
       "%get SharedArrayBuffer[@@species]%",
       "%SharedArrayBuffer%",
       "%get SharedArrayBuffer.prototype.byteLength%",
+      "%get SharedArrayBuffer.prototype.growable%",
+      "%get SharedArrayBuffer.prototype.maxByteLength%",
       "%SharedArrayBuffer.prototype.slice%",
+      "%SharedArrayBuffer.prototype.grow%",
+      // (#8540) the Atomics functions
+      "%Atomics.add%",
+      "%Atomics.and%",
+      "%Atomics.compareExchange%",
+      "%Atomics.exchange%",
+      "%Atomics.isLockFree%",
+      "%Atomics.load%",
+      "%Atomics.notify%",
+      "%Atomics.or%",
+      "%Atomics.pause%",
+      "%Atomics.store%",
+      "%Atomics.sub%",
+      "%Atomics.wait%",
+      "%Atomics.waitAsync%",
+      "%Atomics.xor%",
+      // (#8570) the weak holders
+      "%WeakRef%",
+      "%WeakRef.prototype.deref%",
+      "%FinalizationRegistry%",
+      "%FinalizationRegistry.prototype.register%",
+      "%FinalizationRegistry.prototype.unregister%",
+      // (#8565) DisposableStack
+      "%DisposableStack%",
+      "%DisposableStack.prototype.adopt%",
+      "%DisposableStack.prototype.defer%",
+      "%DisposableStack.prototype.dispose%",
+      "%DisposableStack.prototype.move%",
+      "%DisposableStack.prototype.use%",
+      "%get DisposableStack.prototype.disposed%",
+      // (#8653) the arrays of BigInt elements
+      "%BigInt64Array%",
+      "%BigUint64Array%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
@@ -515,7 +708,24 @@ describe("semantic native realm catalog and real selected demands", () => {
       enumerable: false,
       configurable: false,
     });
-    expect(intrinsic("%Function.prototype[@@hasInstance]%").callable?.initialName).toBe("[Symbol.hasInstance]");
+    expect(intrinsic("%Function.prototype[@@hasInstance]%").callable).toMatchObject({
+      initialName: "[Symbol.hasInstance]",
+      length: 1,
+    });
+    // (#8589) §23.1.3.41: a read-only, configurable reference to a null-prototype object of `true` properties.
+    expect(property("%Array.prototype%", "Symbol.unscopables")).toMatchObject({
+      value: { kind: "intrinsic", id: "%Array.prototype[@@unscopables]%" },
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
+    expect(intrinsic("%Array.prototype[@@unscopables]%")).toMatchObject({ prototype: null, extensible: true });
+    expect(property("%Array.prototype[@@unscopables]%", "flat")).toMatchObject({
+      value: { kind: "boolean", value: true },
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
     for (const name of ["__proto__", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"])
       expect(property("%Object.prototype%", name)).toMatchObject({ normativeOptional: true, legacy: true });
     expect(intrinsic("%Function.prototype%").aliases).toContain("Function.prototype");

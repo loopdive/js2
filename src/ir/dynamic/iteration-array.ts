@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { irRuntimeFuncRef } from "../callable-bindings.js";
-import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
-import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
 
 const F64 = irVal({ kind: "f64" });
@@ -21,54 +18,30 @@ export interface IterationSteps {
   readonly value: (at: () => IrValueId) => IrValueId;
 }
 
-/** Collect values as own data properties, bypassing inherited index setters for both rest and spread. */
-export function iterationArray(builder: IrFunctionBuilder) {
-  const zero = builder.emitConst({ kind: "f64", value: 0 }, F64);
+/**
+ * A rest element (§8.6.2 BindingRestElement): a new realm array of the values the steps from position `from` on yield,
+ * each one created as an own data property (CreateDataPropertyOrThrow), so a setter on %Array.prototype% is not called.
+ */
+export function arrayRest(steps: IterationSteps, from: number, builder: IrFunctionBuilder): IrValueId {
+  const number = (value: number) => builder.emitConst({ kind: "f64", value }, F64);
+  const zero = number(0);
   const rest = builder.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [zero], irDynamic())!;
   const count = builder.declareSlot("__iteration_count", { kind: "f64" });
   builder.emitSlotWrite(count, zero);
+  const countPlus = (value: number) => builder.emitBinary("f64.add", builder.emitSlotRead(count), number(value), F64);
+  const position = () => countPlus(from);
 
-  // The index key as an external reference: the string and its conversion stay in one generator helper, so only
-  // the reference has to survive an iterator value read that suspends.
-  const key = () =>
-    builder.emitCoerceToExternref(
-      builder.emitDynToString(builder.emitBox(builder.emitSlotRead(count), irDynamic(JS_TAG_IDS.NumberF64))),
-    );
-  const define = (keyRef: IrValueId, value: IrValueId) =>
-    emitDefineDataProperty(
-      builder,
-      builder.emitCoerceToExternref(rest),
-      keyRef,
-      builder.emitCoerceToExternref(value),
-      FULL_DATA_DESCRIPTOR,
-    );
-  const advance = () => {
-    const one = builder.emitConst({ kind: "f64", value: 1 }, F64);
-    builder.emitSlotWrite(count, builder.emitBinary("f64.add", builder.emitSlotRead(count), one, F64));
-  };
-  const append = (value: IrValueId) => {
-    define(key(), value);
-    advance();
-  };
-  const consume = (steps: IterationSteps, from = 0) => {
-    const position = () =>
-      builder.emitBinary(
-        "f64.add",
-        builder.emitSlotRead(count),
-        builder.emitConst({ kind: "f64", value: from }, F64),
-        F64,
-      );
-    let condValue!: IrValueId;
-    const cond = builder.collectBodyInstrs(() => {
-      condValue = steps.step(position);
-    });
-    // The key reference is made before the value read, and the count moves in the loop's update (main's #8344).
-    const body = builder.collectBodyInstrs(() => {
-      const keyRef = key();
-      define(keyRef, steps.value(position));
-    });
-    const update = builder.collectBodyInstrs(advance);
-    builder.emitForLoop({ cond, condValue, body, update, loopLabel: builder.freshLoopLabel() });
-  };
-  return { array: rest, append, consume, length: () => builder.emitSlotRead(count) };
+  let condValue!: IrValueId;
+  const cond = builder.collectBodyInstrs(() => {
+    condValue = steps.step(position);
+  });
+  const body = builder.collectBodyInstrs(() => {
+    const element = builder.emitCoerceToExternref(steps.value(position));
+    const array = builder.emitCoerceToExternref(rest);
+    builder.emitCall(irIntrinsicFuncRef("js.object.create-index"), [array, builder.emitSlotRead(count), element], null);
+  });
+  // The count moves in the loop's update (main's #8344).
+  const update = builder.collectBodyInstrs(() => builder.emitSlotWrite(count, countPlus(1)));
+  builder.emitForLoop({ cond, condValue, body, update, loopLabel: builder.freshLoopLabel() });
+  return rest;
 }

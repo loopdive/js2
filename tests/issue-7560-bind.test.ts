@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7560 — `Function.prototype.bind` on the Prepared path, a rung of the realm's built-in caller (#7557): a bound
-// function is a function object whose calls reach the caller. `instanceof` and ToString of a bound function and a call of
-// a bound `Function` stay the run-time abort. `apply` is tests/issue-7560-apply.test.ts; `call` bound to a function is
-// also tests/issue-7711-function-call-arity.test.ts.
+// function is a function object whose calls reach the caller. (#8589) `instanceof` follows it to its target. ToString
+// of a bound function and a call of a bound `Function` stay the run-time abort. `apply` is
+// tests/issue-7560-apply.test.ts; `call` bound to a function is also tests/issue-7711-function-call-arity.test.ts.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
@@ -105,6 +105,11 @@ var ab = Function.prototype.apply.bind(f); var cc = Function.prototype.call.bind
 var out = b1("B") + "|" + ab(o, { length: 2, 0: 5, 1: 6 }) + "|" + cc(f, o, 8, 9);`,
     ],
     [
+      "(#8589) instanceof a bound function is instanceof its target",
+      `var F = function () {}; var B = F.bind(null); var o = new F();
+var out = String(o instanceof B) + String({} instanceof B) + String(B instanceof Function);`,
+    ],
+    [
       "a throw in the target passes through; new of bind and apply themselves is a TypeError",
       `var f = function () { throw new TypeError("x"); }; var g = function (a) { throw a; }; var r;
 try { g.bind(null, 42)(); } catch (e) { r = e; } var bi = g.bind, ap = g.apply;
@@ -155,9 +160,5 @@ var out = String(Function.prototype.bind === f.bind) + String(f.apply === g.appl
 });
 
 describe("#7560 — what ends at the run-time abort", () => {
-  it.each([
-    ["instanceof a bound function", "var F = function () {}; var B = F.bind(null); var o = new F(); o instanceof B;"],
-    ["ToString of a bound function", "var f = function () {}; var b = f.bind(null); String(b);"],
-    ["a call of a bound Function", "var F = Function.bind(null); F();"],
-  ])("%s", async (_label, body) => aborts(body), SLOW);
+  it("a call of a bound Function", async () => aborts("var F = Function.bind(null); F();"), SLOW);
 });

@@ -143,9 +143,9 @@ function prepared(files: Record<string, string>, backend: Backend) {
     for (const generator of generators) expect(generator).not.toHaveBeenCalled();
     expect(result.program.sealed).toBe(true);
     expect(result.program.inventory.sources).toHaveLength(Object.keys(files).length);
-    const projection = result.program.runtime.find((row) => row.backend === backend && row.target === "host");
+    const projection = result.program.runtime.find((row) => row.backend === backend && row.target === "standalone");
     expect(projection).toBeDefined();
-    if (!projection) throw new Error("missing prepared host projection");
+    if (!projection) throw new Error("missing prepared projection");
     expect(projection.prepared.functions.length).toBeGreaterThan(0);
     expect(result.emission.emittedUnitIds).toEqual(projection.prepared.functions.map((fn) => fn.unitId));
     expect(new Set(result.emission.emittedUnitIds).size).toBe(result.emission.emittedUnitIds.length);
@@ -253,7 +253,7 @@ async function execute(artifact: Artifact, calls: readonly Call[]) {
   const dir = mkdtempSync(join(tmpdir(), "ir-return-helper-"));
   try {
     const runtime = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
-    const helper = artifact.importsHelper.replace('from "js2wasm"', `from ${JSON.stringify(runtime)}`);
+    const helper = artifact.importsHelper.replace('from "@loopdive/js2/runtime"', `from ${JSON.stringify(runtime)}`);
     expect(helper).not.toBe(artifact.importsHelper);
     writeFileSync(join(dir, "module.imports.mjs"), helper);
     writeFileSync(join(dir, "module.wasm"), artifact.binary);
@@ -373,35 +373,27 @@ describe("#3525 genuine prepared Linear early returns", () => {
     }
   });
   for (const backend of BACKENDS) {
-    // (#8116) Passed on the gc target, fails on standalone (wasmgc rows): expected to fail until the gap is closed.
-    (backend === "wasmgc" ? it.fails : it)(
-      `executes the complete five-function eight-call application through ${backend} prepared and legacy binaries and helpers`,
-      async () => {
-        const result = prepared(APPLICATION, backend);
-        expect(result.program.units.size).toBe(5);
-        expect(result.emission.emittedUnitIds).toHaveLength(5);
-        const actual = await execute(result.artifacts, APPLICATION_CALLS);
-        const legacy = await directLegacy(APPLICATION, backend);
-        const original = await execute(legacy, APPLICATION_CALLS);
-        for (const rows of [actual.direct, actual.helper, original.direct, original.helper])
-          valuesEqual(rows, APPLICATION_VALUES);
-      },
-    );
+    it(`executes the complete five-function eight-call application through ${backend} prepared and legacy binaries and helpers`, async () => {
+      const result = prepared(APPLICATION, backend);
+      expect(result.program.units.size).toBe(5);
+      expect(result.emission.emittedUnitIds).toHaveLength(5);
+      const actual = await execute(result.artifacts, APPLICATION_CALLS);
+      const legacy = await directLegacy(APPLICATION, backend);
+      const original = await execute(legacy, APPLICATION_CALLS);
+      for (const rows of [actual.direct, actual.helper, original.direct, original.helper])
+        valuesEqual(rows, APPLICATION_VALUES);
+    });
     for (const fixture of SEMANTICS) {
-      // (#8116) Passed on the gc target, fails on standalone (wasmgc rows): expected to fail until the gap is closed.
-      (backend === "wasmgc" ? it.fails : it)(
-        `preserves ${fixture.name} on ${backend} native and original generated-helper paths`,
-        async () => {
-          const files = { "./entry.ts": fixture.source };
-          valuesEqual(native(files, fixture.calls), fixture.values);
-          const result = prepared(files, backend);
-          const actual = await execute(result.artifacts, fixture.calls);
-          const legacy = await directLegacy(files, backend);
-          const original = await execute(legacy, fixture.calls);
-          for (const rows of [actual.direct, actual.helper, original.direct, original.helper])
-            valuesEqual(rows, fixture.values);
-        },
-      );
+      it(`preserves ${fixture.name} on ${backend} native and original generated-helper paths`, async () => {
+        const files = { "./entry.ts": fixture.source };
+        valuesEqual(native(files, fixture.calls), fixture.values);
+        const result = prepared(files, backend);
+        const actual = await execute(result.artifacts, fixture.calls);
+        const legacy = await directLegacy(files, backend);
+        const original = await execute(legacy, fixture.calls);
+        for (const rows of [actual.direct, actual.helper, original.direct, original.helper])
+          valuesEqual(rows, fixture.values);
+      });
     }
   }
   it("accepts healthy deeply nested value and void return controls independently of legality", () => {

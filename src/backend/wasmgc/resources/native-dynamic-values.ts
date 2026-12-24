@@ -14,6 +14,8 @@ import type {
   GlobalReservation,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import { I31_DIFFERENCE_MISS } from "../../../shared/contracts/dynamic-operator-helpers.js";
+import { i32Const, localGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { IrInstrIntrinsic } from "../../../ir/core/nodes.js";
 import type { NativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
 import { buildObjectSameValueBody } from "../../../runtime/wasmgc/values/object-same-value-body.js";
@@ -48,6 +50,7 @@ import {
   type NativeValueDependencies,
   type NativeValueReservations,
 } from "./native-values.js";
+import { SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 
 /** Which of the functions the projection's intrinsics demand. */
 export interface NativeDynamicValueSelection {
@@ -56,6 +59,7 @@ export interface NativeDynamicValueSelection {
   readonly strictEqStrings: boolean;
   /** (#7354 L0a) Two string-kinded values ordered by code units (a relational operator's string arm). */
   readonly stringCompare: boolean;
+  readonly i31Difference: boolean;
   readonly toBoolean: boolean;
   readonly undefinedValue: boolean;
   readonly isUndefined: boolean;
@@ -100,6 +104,7 @@ export function selectNativeDynamicValues(
     strictEq: has("js.value.strict_eq"),
     strictEqStrings: (wholeRuntime || stringsCarried) && has("js.value.strict_eq"),
     stringCompare: has("js.value.string_compare"),
+    i31Difference: has("js.value.try_i31_difference"),
     toBoolean,
     undefinedValue: realm.undefinedValue || has("js.value.undefined"),
     isUndefined:
@@ -125,6 +130,7 @@ const I32 = { kind: "i32" } as const;
 const ROWS = [
   ["strictEq", "strict-eq", "__js_strict_eq", { params: [EXTERNREF, EXTERNREF], results: [I32] }],
   ["stringCompare", "string-compare", "__js_string_compare", { params: ["any-string", "any-string"], results: [I32] }],
+  ["i31Difference", "i31-difference", "__js_try_i31_difference", { params: [EXTERNREF, EXTERNREF], results: [I32] }],
   ["toBoolean", "to-boolean", "__is_truthy", { params: [EXTERNREF], results: [I32] }],
   ["undefinedValue", "undefined-value", "__js_undefined", { params: [], results: [EXTERNREF] }],
   ["isUndefined", "is-undefined", "__extern_is_undefined", { params: [EXTERNREF], results: [I32] }],
@@ -179,6 +185,7 @@ export function declareNativeDynamicValueResources(
 export interface NativeDynamicValueReservations {
   readonly strictEq?: FunctionReservation;
   readonly stringCompare?: FunctionReservation;
+  readonly i31Difference?: FunctionReservation;
   readonly toBoolean?: FunctionReservation;
   readonly undefinedValue?: FunctionReservation;
   readonly isUndefined?: FunctionReservation;
@@ -189,20 +196,17 @@ export interface NativeDynamicValueReservations {
   readonly unsupportedAt?: FunctionReservation;
   readonly unsupportedSite?: GlobalReservation;
 }
-/**
- * The issued string resources the dynamic value's string operations call: the layout and the flatten, which
- * (#7354 L0a) the string compare and (Str) strict equality's string arm read, and `equals`, which only that arm calls
- * (issued where a native string can reach the carrier and strict equality is selected).
- */
+/** Issued native string resources. Ordering uses flatten directly; strict equality delegates to equals,
+ * which is issued when native strings can reach the carrier and strict equality is selected. */
 export interface NativeDynamicValueStrings {
   readonly layout: NativeStringLayout;
   readonly flatten: FunctionReservation;
   readonly equals: FunctionReservation | undefined;
 }
-/** Strict equality's string arm: the strings' type, flatten and `equals`, where `equals` was issued. */
+/** Strict equality delegates flattening to the issued string equality helper. */
 const stringEquality = (strings: NativeDynamicValueStrings, equals: FunctionReservation) => ({
   anyStrTypeIdx: strings.layout.anyStrTypeIdx,
-  strFlattenIdx: strings.flatten.handle,
+  strFlattenIdx: undefined,
   strEqualsIdx: equals.handle,
 });
 /** No string arm: no native string reaches the carrier. */
@@ -284,13 +288,15 @@ export function reserveNativeDynamicValueResources(
 
 /**
  * `closureRoot` is the source closures' wrapper root, when the program has a closure; (#7732) `bigints` the realm's
- * BigInt carriers, which strict equality's BigInt arm and ToBoolean's read.
+ * BigInt carriers, which strict equality's BigInt arm and ToBoolean read. The reserved ordinary object root
+ * proves identity comparison for native ordinary objects and their subtypes.
  */
 export function fillNativeDynamicValueResources(
   tx: PhysicalModuleReservations,
   pack: NativeDynamicValueReservations,
   closureRoot: TypeReservation | undefined,
   bigints: NativeBigIntReservations | undefined,
+  ordinaryObject: TypeReservation | undefined,
 ): void {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx) fail("foreign resource owner");
@@ -317,11 +323,47 @@ export function fillNativeDynamicValueResources(
         unboxNumIdx: values.functions.unboxNumber.handle,
         unboxBoolIdx: booleans!.unboxBoolean.handle,
         numberEquality: "number-equal",
+        i31NumberEquality: true,
+        ...(ordinaryObject && closureRoot
+          ? { identityCarriers: { ordinary: tx.physicalIndex(ordinaryObject), closure: tx.physicalIndex(closureRoot) } }
+          : {}),
         ...(strings?.equals ? stringEquality(strings, strings.equals) : NO_STRING_EQUALITY),
         ...(bigIntArms ? bigIntEquality(bigIntArms) : NO_BIGINT_EQUALITY),
       }),
     });
   }
+  if (pack.i31Difference)
+    tx.fillFunction(pack.i31Difference, {
+      locals: [
+        { name: "lhs", type: { kind: "anyref" } },
+        { name: "rhs", type: { kind: "anyref" } },
+      ],
+      body: [
+        localGet(0),
+        { op: "value.to_object" },
+        { op: "local.tee", index: 2 },
+        { op: "object.is", type: SMALL_INTEGER },
+        localGet(1),
+        { op: "value.to_object" },
+        { op: "local.tee", index: 3 },
+        { op: "object.is", type: SMALL_INTEGER },
+        { op: "i32.and" },
+        {
+          op: "if",
+          blockType: { kind: "val", type: I32 },
+          then: [
+            localGet(2),
+            { op: "object.as", type: SMALL_INTEGER },
+            { op: "integer.unbox" },
+            localGet(3),
+            { op: "object.as", type: SMALL_INTEGER },
+            { op: "integer.unbox" },
+            { op: "i32.sub" },
+          ],
+          else: [i32Const(I31_DIFFERENCE_MISS)],
+        },
+      ],
+    });
   // The reservation passes `strings` whenever the string compare is selected (native-string-values.ts).
   if (pack.stringCompare)
     tx.fillFunction(pack.stringCompare, buildStringCompareDefinition(strings!.layout, strings!.flatten.handle));
@@ -345,7 +387,7 @@ export function fillNativeDynamicValueResources(
   if (pack.undefinedValue)
     tx.fillFunction(pack.undefinedValue, {
       locals: [],
-      body: [{ op: "global.get", index: tx.physicalIndex(values.globals.undefined) }, { op: "extern.convert_any" }],
+      body: [{ op: "global.get", index: tx.physicalIndex(values.globals.undefined) }, { op: "value.from_object" }],
     });
   if (pack.isUndefined)
     tx.fillFunction(pack.isUndefined, {
@@ -363,7 +405,7 @@ export function fillNativeDynamicValueResources(
   if (pack.asString)
     tx.fillFunction(pack.asString, {
       locals: [],
-      body: [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: anyStrTypeIdx }],
+      body: [{ op: "local.get", index: 0 }, { op: "value.to_object" }, { op: "object.as", type: anyStrTypeIdx }],
     });
   // (#7354 Fa) A function value enters the carrier as a source closure or (G1) as a built-in the realm holds, and every
   // such carrier descends from the wrapper root: the source closures', or without them the realm's own. A program with

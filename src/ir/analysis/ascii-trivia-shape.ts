@@ -2,6 +2,7 @@
 
 import { ts } from "../../ts-api.js";
 import { isBindingSiteName } from "../../shared/binding-writes.js";
+import { propertyRead, thisRead } from "./property-patterns.js";
 
 export interface TriviaLoopShape {
   readonly options: string;
@@ -70,17 +71,9 @@ function localNames(statement: ts.Statement | undefined): string[] {
 }
 
 function thisOption(expression: ts.Expression | undefined) {
-  if (!expression || !ts.isPropertyAccessExpression(expression) || expression.questionDotToken) return;
-  const parent = expression.expression;
-  if (
-    ts.isPropertyAccessExpression(parent) &&
-    !parent.questionDotToken &&
-    parent.expression.kind === ts.SyntaxKind.ThisKeyword &&
-    ts.isIdentifier(parent.name) &&
-    ts.isIdentifier(expression.name)
-  ) {
-    return { options: parent.name.text, field: expression.name.text };
-  }
+  const read = propertyRead(expression, "none");
+  const options = thisRead(read?.owner, "none");
+  if (read && options !== undefined) return { options, field: read.key };
 }
 
 function simpleMethod(clause: ts.CaseOrDefaultClause | undefined): string | undefined {

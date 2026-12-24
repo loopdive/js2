@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+"use strict";
+// The command line of a js2 program has no Node options, so every option has its default; the build refuses
+// a module that reads one not listed.
+module.exports.getCLIOptionsValues = function getCLIOptionsValues() {
+  return {
+    "--abort-on-uncaught-exception": false,
+    "--async-context-frame": true,
+    "--enable-source-maps": false,
+    "--experimental-print-required-tla": false,
+    // `--no-X` answers for the option `--X`.
+    "--no-deprecation": false,
+    "--pending-deprecation": false,
+    "--permission": false,
+    "--unhandled-rejections": "",
+  };
+};
+absent(module.exports, [
+  "getCLIOptionsInfo",
+  "getEmbedderOptions",
+  "getEnvOptionsInputType",
+  "getNamespaceOptionsInputType",
+  "getOptionsAsFlags",
+  "parseNodeOptionsEnvVar",
+]);
+absentValues(module.exports, ["envSettings", "types"]);

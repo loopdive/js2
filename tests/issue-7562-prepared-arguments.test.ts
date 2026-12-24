@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { materializesStableArguments, ownArgumentsObjectUse } from "../src/ir/analysis/ast-scope.js";
 import { ts } from "../src/ts-api.js";
-import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -33,6 +33,22 @@ describe("#7562 — arguments.length", () => {
       "a function expression inside a block with `let arguments`",
       "function p(a) { if (a) { let arguments = 'abcde'; var q = function (b) { return arguments.length; };" +
         " return '' + q(1); } return ''; } var g = p; var out = g(1, 2);",
+    ],
+    [
+      "a nested function declaration inside a function with a parameter `arguments`, called as a method",
+      "function p(arguments) { function q(b) { return arguments.length; } var o = { m: q }; return '' + o.m(1); }" +
+        " var g = p; var out = g(5, 6);",
+    ],
+    [
+      "an arrow's inherited arguments, a getter's too (#8900)",
+      "function f(a) { return (() => arguments.length)(); } var g = f;" +
+        " var o = { get x() { return (() => arguments.length)(); } }; var out = '' + g(1, 2) + o.x;",
+    ],
+    [
+      // A non-arrow function's own `arguments` hides every outer binding of that name.
+      "three levels deep, constructed with `new` (#8900)",
+      "function p(arguments) { var q = function () { var C = function (c) { this.n = arguments.length; };" +
+        " return new C(1, 2, 3).n; }; return '' + q(); } var g = p; var out = g(5);",
     ],
     ["a getter's arguments (#8464)", "var o = { get x() { return arguments.length; } }; var out = String(o.x);"],
     [
@@ -155,7 +171,6 @@ describe("#7562 — arguments.length", () => {
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
   it.each([
-    ["an arrow's inherited arguments", "function f(a) { return (() => arguments.length)(); } var g = f; g(1, 2);"],
     [
       "an absent index with an inherited property",
       "function f(a) { return arguments[0]; } var g = f; Object.prototype[0] = 42;" +
@@ -165,30 +180,11 @@ describe("#7562 — arguments.length", () => {
       "a for-head `var arguments`",
       "function f(a) { for (var arguments in { x: 1 }) {} return arguments; } var g = f; g(1);",
     ],
-    // A non-arrow function's own `arguments` hides every outer binding of that name.
-    [
-      "a nested function declaration, called as a method",
-      "function p(arguments) { function q(b) { return arguments.length; } var o = { m: q }; return '' + o.m(1); }" +
-        " var g = p; g(5, 6);",
-    ],
-    [
-      "three levels deep, constructed with `new`",
-      "function p(arguments) { var q = function () { var C = function (c) { this.n = arguments.length; };" +
-        " return new C(1, 2, 3).n; }; return '' + q(); } var g = p; g(5);",
-    ],
     [
       "a read inside `with`",
       "function f(o) { with (o) { return arguments.length; } } var g = f; g({ arguments: 'abc' });",
     ],
   ])("%s ends at the run-time abort", (_label, source) => abortsAtRunTime(source, runnerOptions()), SLOW);
-
-  it.each([["an arrow's arguments in a getter", "var o = { get x() { return (() => arguments.length)(); } }; o.x;"]])(
-    "%s refuses",
-    async (_label, source) => {
-      expect(await refusal(source, runnerOptions())).not.toBe("");
-    },
-    SLOW,
-  );
 
   /** `f`'s use of its own arguments object; the question is lexical, as the path asks it of the source. */
   const useOfF = (source: string): string => {
@@ -273,7 +269,7 @@ describe("#7562 — first-class arguments with zero formals", () => {
     "(a){var g=function(){return a;};return arguments;}",
     "(a){function a(){}return arguments;}",
     "(a){(function(){eval('a=5');})();return arguments;}",
-    "(){return ()=>arguments;}",
+    "(){arguments=1;return ()=>arguments;}",
     "(){(eval)('arguments=1');return arguments;}",
     "(){with({}){return arguments;}}",
   ])("keeps a binding needing a parameter map, dynamic lookup or capture outside this representation (%s)", (body) => {

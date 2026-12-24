@@ -41,8 +41,9 @@ import type { IrTypeRef } from "../core/types.js";
 import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../program/abi.js";
 import { preparedIrCallableSignature, preparedIrTypeKey, preparedIrDataKey } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor } from "../program-runtime-abi.js";
+import { abiEntryIndex } from "../program/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../program/data.js";
-import { runsAtStartup } from "../program/startup.js";
+import { moduleEnforcesStartup, runsAtStartup } from "../program/startup.js";
 import {
   assertNativeStringValuePlanIssued,
   nativePublishedExportNames,
@@ -81,6 +82,7 @@ import {
   freezePreparedIrValue,
   locatedFailure,
   PreparedIrProgramInvariantError,
+  type IntrinsicGap,
   type PreparedIrAbiEntry,
   type PreparedIrBackendOptions,
   type PreparedIrProgram,
@@ -176,6 +178,8 @@ export interface PhysicalImportedGlobal extends PhysicalDefinedGlobal {
 export interface PhysicalExport {
   readonly externalName: string;
   readonly targetBindingId: IrBindingId;
+  /** (#8016) Where the alias chain ends: the consumer reserves an export's entry before the ABI map exists. */
+  readonly canonicalBindingId: IrBindingId;
   /** Index space of the canonical target, decided at planning. */
   readonly space: "function" | "global";
 }
@@ -184,6 +188,8 @@ export interface PhysicalStartup {
   /** Executable startup bodies in semantic module-evaluation order. */
   readonly units: readonly IrUnitId[];
   readonly adapter: "none" | "wasm-start" | "deferred-export";
+  /** (#8016) Start-up runs once and a failed one closes the module: `moduleEnforcesStartup`. */
+  readonly guarded: boolean;
 }
 
 export interface PhysicalExceptionTag {
@@ -341,7 +347,6 @@ function validateNativeNumberFormatInput(
 ): void {
   const { requirements } = input;
   if (
-    options.backend !== "wasmgc" ||
     options.target !== "standalone" ||
     requirements.program !== program ||
     requirements.projection !== projection ||
@@ -362,7 +367,7 @@ function validateNativeNumberFormatInput(
   if (expected.functions.length !== 1) nativeInvalid("formatter preparation must retain exactly one support body");
   const body = expected.functions[0]!;
   if (body.asyncPlan || body.asyncRuntime) nativeInvalid("formatter support unexpectedly acquired async state");
-  const errors = verifyIrBackendLegality(body, options.backend);
+  const errors = verifyIrBackendLegality(body, "wasmgc");
   if (errors.length)
     nativeInvalid(`formatter support cannot be lowered: ${errors.map((error) => error.message).join("; ")}`);
 }
@@ -553,7 +558,7 @@ function nativeStringSetup(
     program,
     resources: input.plan,
     abi,
-    entries: new Map(program.abi.entries.map((row) => [row.plan.id, row])),
+    entries: abiEntryIndex(program.abi.entries).byId,
   };
   const anchor = preparedIrRuntimeAbiAnchor(program.inventory);
   let baseOrder = 0;
@@ -565,7 +570,8 @@ function nativeStringSetup(
   const bindings: NativeStringValueAbiBinding[] = [];
   let formatterScratch: Extract<IrType, { kind: "support-ref" }> | undefined;
   const owners = new Map<string, IrBindingId>(),
-    keys = new Map<IrBindingId, string>();
+    keys = new Map<IrBindingId, string>(),
+    added = new Map<string, Set<string>>();
   const add = (binding: NativeStringValueAbiBinding) => {
     const owner = owners.get(binding.resourceKey),
       key = keys.get(binding.entry.id);
@@ -573,14 +579,10 @@ function nativeStringSetup(
       nativeInvalid("two independent required roots cannot own one token, or one root two tokens");
     owners.set(binding.resourceKey, binding.entry.id);
     keys.set(binding.entry.id, binding.resourceKey);
-    if (
-      !bindings.some(
-        (row) =>
-          row.resourceKey === binding.resourceKey &&
-          nativeReferenceKey(row.reference) === nativeReferenceKey(binding.reference),
-      )
-    )
-      bindings.push(binding);
+    const references = added.get(binding.resourceKey) ?? new Set();
+    const reference = nativeReferenceKey(binding.reference);
+    if (!references.has(reference)) bindings.push(binding);
+    added.set(binding.resourceKey, references.add(reference));
   };
   if (program.runtimeSupport?.batches.length) {
     const integerBeforeScratch = options.numberFormat?.integerBeforeScratch;
@@ -721,7 +723,7 @@ function nativeFormatterLayoutSetup(
   const resources = planNativeNumberFormatStringLayout(requirements, options.utf8Storage);
   const scratch = planNativeNumberFormatScratch(requirements, resources.key, resources);
   const baseOrder = nativeSupplementalOrder(program);
-  const entries = new Map(program.abi.entries.map((row) => [row.plan.id, row]));
+  const entries = abiEntryIndex(program.abi.entries).byId;
   const abi = new ProgramAbiMap(program.inventory, program.derivedUnits);
   for (const row of program.abi.entries) abi.plan(row.plan);
   abi.sealPlan();
@@ -729,7 +731,7 @@ function nativeFormatterLayoutSetup(
   const bindings: NativeStringValueAbiBinding[] = [];
   for (const [index, declaration] of resources.declarations.entries()) {
     const internal = internalNativeBinding(program, declaration, baseOrder + index);
-    const existing = program.abi.entries.find((row) => row.plan.id === internal.entry.id);
+    const existing = entries.get(internal.entry.id);
     if (declaration === scratch.declaration) {
       if (scratch.entry.structuralReferenceKey !== irTypeBindingKey(scratch.reference.binding))
         nativeInvalid("formatter scratch structural key differs");
@@ -787,13 +789,14 @@ function nativeFormatterSetup(
     strings.resources,
   );
   const canonical = numberFormatRadixSupportDeclarations(anchor.id);
+  const entries = abiEntryIndex(program.abi.entries).byId;
   const bindings: NativeStringValueAbiBinding[] = [];
   for (const association of numberFormatSetupAssociations(program.inventory)) {
     const declaration = declarationForRole(resources, association.role);
     if (declaration.space !== "function") nativeInvalid("formatter callable role does not name a function");
-    const candidates = program.abi.entries.filter((row) => row.plan.id === association.bindingId);
-    if (candidates.length !== 1) nativeInvalid("formatter callable is missing its unique existing ABI entry");
-    const { plan, contract } = candidates[0]!;
+    const candidate = entries.get(association.bindingId);
+    if (!candidate) return nativeInvalid("formatter callable is missing its existing ABI entry");
+    const { plan, contract } = candidate;
     if (
       plan.slotPolicy !== "required" ||
       plan.slotSpace !== "function" ||
@@ -836,7 +839,7 @@ function nativeFormatterSetup(
   for (const [index, declaration] of resources.declarations.entries()) {
     if (bindings.some((row) => row.resourceKey === declaration.key)) continue;
     const internal = internalNativeBinding(program, declaration, baseOrder + index);
-    const existing = program.abi.entries.find((row) => row.plan.id === internal.entry.id);
+    const existing = entries.get(internal.entry.id);
     if (existing)
       nativeSame(
         existing.plan,
@@ -892,7 +895,7 @@ function physicalSignatureConverter(
           program,
           resources: native.resources,
           abi,
-          entries: new Map(program.abi.entries.map((row) => [row.plan.id, row])),
+          entries: abiEntryIndex(program.abi.entries).byId,
         }
       : undefined;
   return (types: readonly IrType[], where: string, unitId?: IrUnitId): PhysicalSignatureType[] => {
@@ -1027,6 +1030,7 @@ function appendAsyncPhysicalResources(
       ...frame.callbacks.map((row) => ({
         externalName: row.externalName,
         targetBindingId: row.targetBindingId,
+        canonicalBindingId: row.targetBindingId,
         space: "function" as const,
       })),
     );
@@ -1075,15 +1079,11 @@ function planSourceClosureSetup(
   expected?: NativeSourceClosureRequirements,
 ): NativeSourceClosureRequirements | undefined {
   const sourceClosures =
-    options.backend === "wasmgc" && options.target === "standalone"
+    options.target === "standalone"
       ? (expected ?? planNativeSourceClosureRequirements(program, projection))
       : undefined;
   if (sourceClosures) {
     for (const gap of sourceClosures.gaps) gaps.add(gap.detail, gap.unitId);
-    // (#7354 L0c) A cell type is issued under the closure root a signature declares: a cell whose capturing closure
-    // the lowering never created (it sat in dead code) has none.
-    if (sourceClosures.refCells.length > 0 && sourceClosures.signatures.length === 0)
-      gaps.add("a mutable capture cell needs a closure root, and the program creates no closure");
     for (const unit of sourceClosures.units) {
       const fn = bodies.get(unit.unitId);
       if (fn?.asyncPlan || fn?.asyncRuntime)
@@ -1116,11 +1116,13 @@ function planPhysicalStartup(
   // 4. Startup: executable units in semantic order, one adapter.
   const startupUnits: IrUnitId[] = [];
   let adapter: PhysicalStartup["adapter"] = "none";
+  let guarded = false;
   for (const plan of program.startup) {
     if (!runsAtStartup(plan) || plan.unitId === null) continue;
     if (!bodies.has(plan.unitId))
       gaps.add(`startup source ${plan.sourceId} has no physical initializer body`, plan.unitId);
     startupUnits.push(plan.unitId);
+    guarded ||= moduleEnforcesStartup(plan.invocation);
     const kind = plan.invocation.kind;
     if (kind === "wasm-start" || kind === "deferred-export") {
       if (adapter !== "none" && adapter !== kind) {
@@ -1135,7 +1137,7 @@ function planPhysicalStartup(
     gaps.add("deferred startup export __module_init collides with a program export of the same name");
   }
 
-  return { units: startupUnits, adapter };
+  return { units: startupUnits, adapter, guarded };
 }
 
 /** Exact materialization guard after canonical native bindings have been authenticated. */
@@ -1166,13 +1168,12 @@ function missingIntrinsicMaterialization(
 }
 
 /**
- * (#8381) What a program with strings in linear memory cannot have yet: the lowering has no arm for a second string
- * storage or an exception, and an import would have to exchange strings with a host.
+ * (#8381) What a program with objects in linear memory cannot have: the lowering has no second string storage, and an
+ * import would have to exchange objects with a host.
  */
-function addLinearStringGaps(options: PreparedIrBackendOptions, imports: number, exceptionTag: boolean, gaps: Gaps) {
+function addLinearObjectGaps(options: PreparedIrBackendOptions, imports: number, gaps: Gaps) {
   if (options.utf8Storage) gaps.add("linear memory strings have no UTF-8 storage");
-  if (imports > 0) gaps.add(`linear memory strings with ${imports} import(s) are not materializable`);
-  if (exceptionTag) gaps.add("linear memory strings with an exception tag are not materializable");
+  if (imports > 0) gaps.add(`linear memory objects with ${imports} import(s) are not materializable`);
 }
 
 /**
@@ -1192,7 +1193,7 @@ export function planPhysicalSetup(
   const gaps = new Gaps();
   const physical = projection.prepared.functions;
   const bodies = new Map<IrUnitId, IrFunction>(physical.map((fn) => [fn.unitId, fn] as const));
-  const entries = new Map<IrBindingId, PreparedIrAbiEntry>(program.abi.entries.map((entry) => [entry.plan.id, entry]));
+  const entries = abiEntryIndex(program.abi.entries).byId;
   const vectors = planNativeVectorResources(program, options, projection);
   if (formatter) validateNativeNumberFormatInput(program, options, projection, formatter);
   let nativeStrings = native ? nativeStringSetup(program, options, projection, native) : undefined;
@@ -1277,6 +1278,7 @@ export function planPhysicalSetup(
         exports.push({
           externalName: contract.externalName,
           targetBindingId: contract.targetId,
+          canonicalBindingId: target.plan.id,
           space: target.plan.slotSpace,
         });
       } else {
@@ -1310,9 +1312,8 @@ export function planPhysicalSetup(
         });
         continue;
       }
-      if (vectors.helper?.bindingId === plan.id && vectors.helper.referenceKey === irCallableBindingKey(binding)) {
-        continue;
-      }
+      const vectorKey = irCallableBindingKey(binding);
+      if (vectors.helpers.some((helper) => helper.bindingId === plan.id && helper.referenceKey === vectorKey)) continue;
       gaps.add(`${binding.kind} callable ${contract.ref.name} needs runtime function materialization`);
       continue;
     }
@@ -1360,7 +1361,7 @@ export function planPhysicalSetup(
   const reserved = new Set<string>([
     ...functions.map((slot) => irCallableBindingKey({ kind: "unit", unitId: slot.unitId })),
     ...importedFunctions.map((fn) => fn.referenceKey),
-    ...(vectors.helper ? [vectors.helper.referenceKey] : []),
+    ...vectors.helpers.map((helper) => helper.referenceKey),
     // A body may call only a leaf the program's own ABI declares; a provider reaches the others.
     ...f64Leaves.filter((leaf) => entries.has(leaf.entry.id)).map((leaf) => leaf.entry.structuralReferenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "func").map((row) => nativeReferenceKey(row.reference)),
@@ -1369,6 +1370,7 @@ export function planPhysicalSetup(
     ...[...importedGlobals, ...definedGlobals].map((global) => global.referenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "global").map((row) => nativeReferenceKey(row.reference)),
   ]);
+  const intrinsicGaps: IntrinsicGap[] = [];
   let exceptionRequired = vectors.exceptionRequired || holdsFrames(asyncFrames) || Boolean(errorOwner);
   for (const fn of [...physical, ...(formatter ? formatter.support.functions : [])]) {
     const diagnosticUnit =
@@ -1396,10 +1398,9 @@ export function planPhysicalSetup(
         const provider = instruction.provider!;
         const leaf = provider.kind === "callable" && leafKeys.has(irCallableBindingKey(provider.target.binding));
         if (!leaf && missingIntrinsicMaterialization(instruction, provider, reserved, projection, nativeStrings)) {
-          gaps.add(
-            `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`,
-            diagnosticUnit,
-          );
+          const detail = `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`;
+          gaps.add(detail, diagnosticUnit);
+          intrinsicGaps.push({ unitId: fn.unitId, intrinsic: instruction.id, detail });
         }
       } else if (instruction.kind === "throw" || instruction.kind === "try") {
         exceptionRequired = true;
@@ -1413,19 +1414,13 @@ export function planPhysicalSetup(
     shared: options.sharedExceptionTag,
   };
 
-  // 5. Linear physical needs beyond scalar and string bodies.
-  if (options.backend === "linear") {
-    const sites = program.allocations.entries.filter(
-      (row) => row.state === "live" && row.site.kind !== "string",
-    ).length;
-    if (sites > 0) gaps.add(`linear memory plan for ${sites} allocation site(s) is not materializable`);
-    if (nativeStrings)
-      addLinearStringGaps(options, importedFunctions.length + importedGlobals.length, exceptionTag.required, gaps);
-  }
+  // 5. Linear physical needs beyond scalar bodies.
+  if (options.backend === "linear" && nativeStrings)
+    addLinearObjectGaps(options, importedFunctions.length + importedGlobals.length, gaps);
 
   // Preserve the existing first refusal while making missing inventory evidence
   // part of ordinary acceptance. Runtime configuration is not yet forwarded.
-  if (options.backend === "wasmgc" && options.target === "standalone") {
+  if (options.target === "standalone") {
     const inventory = planNativePromiseInventoryPreflight(program, options, projection, native, undefined);
     if (inventory.kind === "unavailable")
       for (const row of inventory.obligations)
@@ -1446,7 +1441,7 @@ export function planPhysicalSetup(
         gaps.rows.length === 1 ? "" : "s"
       }): ${gaps.rows.map((row) => row.detail).join("; ")}`,
     };
-    return locatedFailure(program, unitId, failure);
+    return Object.freeze({ ...locatedFailure(program, unitId, failure), intrinsicGaps });
   }
 
   const plan: PhysicalSetupPlan = {

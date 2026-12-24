@@ -228,7 +228,13 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
       // (#7354 O1) The literal is an ordinary object now; the annotated binding is a typed position.
       flow("{ a: number; }", "VariableDeclaration"),
     ],
-    ["a typed array element", "", "const a: number[] = [id(1)]; return a[0];", "resolver cannot register vec"],
+    [
+      "a typed array element",
+      "",
+      "const a: number[] = [id(1)]; return a[0];",
+      // (#8369) The number vector is a representation of the annotation; the literal holds the dynamic value.
+      "local 'a' annotated as vec<f64>? but initializer is dynamic",
+    ],
   ])("refuses a dynamic value flowing into %s", async (_label, helper, body, expected) => {
     expect(await refusal(`${ID}${helper}export function main(): number {\n  ${body}\n}\n`)).toContain(expected);
   });
@@ -365,8 +371,8 @@ describe("#7354 D1 — the legalization pass", () => {
   it.each([
     ["a Boolean unbox", { kind: "unbox", value: 0, tagId: JS_TAG_IDS.Boolean, result: 1, resultType: i32 }, "unbox"],
     [
-      "a number tag test",
-      { kind: "tag.test", value: 0, tagId: JS_TAG_IDS.NumberF64, result: 1, resultType: i32 },
+      "a Boolean tag test",
+      { kind: "tag.test", value: 0, tagId: JS_TAG_IDS.Boolean, result: 1, resultType: i32 },
       "tag",
     ],
   ])("refuses %s, which has no source producer here", (_label, instr, name) => {
@@ -434,6 +440,7 @@ describe("#7354 D1 — the native dynamic-value resources", () => {
       strictEq: false,
       strictEqStrings: false,
       stringCompare: false,
+      i31Difference: false,
       toBoolean: false,
       undefinedValue: false,
       isUndefined: true,
@@ -446,12 +453,12 @@ describe("#7354 D1 — the native dynamic-value resources", () => {
     });
   });
 
-  it("admits the js.value family only on standalone WasmGC", () => {
+  it("admits the js.value family only on the standalone target", () => {
     expect(dynamicValuePolicyMismatch("js.value.strict_eq", { backend: "wasmgc", target: "standalone" } as never)).toBe(
       undefined,
     );
     expect(dynamicValuePolicyMismatch("js.value.strict_eq", { backend: "wasmgc", target: "host" } as never)).toBe(
-      "js.value.strict_eq requires standalone WasmGC",
+      "js.value.strict_eq requires the standalone target",
     );
     expect(dynamicValuePolicyMismatch("js.number.box", { backend: "wasmgc", target: "host" } as never)).toBe(undefined);
   });

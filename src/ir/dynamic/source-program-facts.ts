@@ -5,10 +5,11 @@
  * own (#8374) cannot read its consumer, so the two must agree on these facts. The group a fact stands in says how.
  */
 import { ts } from "../../ts-api.js";
-import { NATIVE_WRAPPER_CONSTRUCTORS } from "../../runtime/contracts/native-realm-catalog.js";
+import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { isNonReferenceName } from "../../shared/binding-writes.js";
+import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import {
   isReceiverBindingFunction,
   ownThisEscapes,
@@ -18,6 +19,7 @@ import {
 } from "../../shared/body-references-own-this.js";
 import { sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.js";
 import { materializesStableArguments, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
+import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
 import {
   literalDynamicCodeCallees,
@@ -27,20 +29,18 @@ import {
 import type { CodeStrictness } from "../from-ast.js";
 import type { SourceGoalPlan, TopLevelThisPlan } from "../functions/this-binding.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
+import { usesSuperProperty } from "../objects/super-syntax.js";
 import { programObjects, type ProgramLane } from "../objects/source-plain-objects.js";
 import { callsBuiltinsThroughValues, type ProgramObjects } from "../program/dynamic-value-kinds.js";
-import {
-  foldsBuiltinMember,
-  GLOBAL_ALIASES,
-  mayWriteGlobalKey,
-  pristineBuiltinGlobal,
-} from "../realm/builtin-global-binding.js";
+import { foldsBuiltinMember, mayWriteGlobalKey, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
+import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import type { RealmGlobals } from "../realm/realm-static-call.js";
+import { isLibrarySource, perPart } from "../realm-library/program-parts.js";
 
 interface ProgramFacts {
   /**
    * What the program's realm and objects hold: a consumer takes its library's. `ProgramObjects` also says what the
-   * sources do that the realm cannot serve (`regexpUnbuiltMatchParts`, a `Symbol` it does not hold): there a consumer
+   * sources do that the realm cannot serve (a `Symbol` it does not hold): there a consumer
    * answers for itself.
    */
   readonly held: ProgramObjects;
@@ -60,8 +60,8 @@ interface ProgramFacts {
 }
 
 interface ProgramCosts {
-  /** (#7557) The realm's built-in caller exists. The dispatcher calls it as a source closure: it implies `held.functions`. */
-  readonly builtinCaller: boolean;
+  /** (#7557) A call through a value may reach a built-in. It needs the dispatcher, as a source closure's does: it implies `held.functions`. */
+  readonly valueCallsReachBuiltins: boolean;
   /** Some source reads a catch binding (`readsCatchPayload`). */
   readonly catches: boolean;
   /** A class or a function that reads `new.target` ({@link receiverBindings}). */
@@ -78,25 +78,29 @@ interface ProgramAbsences {
   readonly isolatedSymbolBinding: (node: ts.Identifier) => boolean;
 }
 
-/** The absences the script variables are planned from, before the rest of the facts. */
+/**
+ * The absences the script variables are planned from, before the rest of the facts. (#7672) A `var` in `repeatedGlobals`
+ * leaves its global unchanged. (#8373) Each part of the program is asked alone.
+ */
 export function programAbsences(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   sourceGoal: SourceGoalPlan,
   functionObjects: boolean,
+  repeatedGlobals: RepeatedGlobals,
 ): ProgramAbsences {
   const globals: RealmGlobals = {
-    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
-    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals),
+    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
   };
-  let isolated: boolean | undefined;
+  const symbolIsIsolated = perPart(sourceFiles, (part) => {
+    let isolated: boolean | undefined;
+    return () => (isolated ??= programIsolatesSymbol(checker, part, sourceGoal));
+  });
   return {
     globals,
     isolatedSymbolBinding: (node) =>
-      functionObjects &&
-      node.text === "Symbol" &&
-      globals.isPristineGlobal(node) &&
-      (isolated ??= programIsolatesSymbol(checker, sourceFiles, sourceGoal)),
+      functionObjects && node.text === "Symbol" && globals.isPristineGlobal(node) && symbolIsIsolated(node),
   };
 }
 
@@ -108,15 +112,15 @@ export const boundCodeStrictness =
   (
     codeStrictness: ProgramLane["codeStrictness"],
     bindsThis: boolean,
-    receiverFree: LiteralDynamicCodeSites["isolatedEvalOwners"],
+    receiverFree: (code: ts.Node) => boolean,
   ): CodeStrictness =>
   (code) => {
     const functionCodeStrict = codeStrictness?.(code);
     return bindsThis &&
       functionCodeStrict !== undefined &&
       isReceiverBindingFunction(code) &&
-      !receiverFree?.has(code) &&
-      readsAmbientThisGlobal(code)
+      !receiverFree(code) &&
+      (readsAmbientThisGlobal(code) || usesSuperProperty(code))
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
@@ -131,6 +135,8 @@ export interface ProgramFactsInput {
   readonly functionObjects: boolean;
   /** The program reads one of its functions as a value. */
   readonly holdsFunctionValues: boolean;
+  /** The function takes no receiver, though its code may read `this`. */
+  readonly receiverFree: (code: ts.Node) => boolean;
   readonly topLevelThis: TopLevelThisPlan;
   readonly resolvesScriptVar: ((node: ts.Identifier) => boolean) | undefined;
   readonly lane: ProgramLane;
@@ -143,6 +149,7 @@ export function programFacts({
   absent,
   functionObjects,
   holdsFunctionValues,
+  receiverFree,
   topLevelThis,
   resolvesScriptVar,
   lane,
@@ -156,8 +163,8 @@ export function programFacts({
     resolvesScriptVar,
     lane,
   );
-  const builtinCaller = functionObjects && callsBuiltinsThroughValues(spelled);
-  const functions = spelled.functions || builtinCaller;
+  const valueCallsReachBuiltins = functionObjects && callsBuiltinsThroughValues(spelled);
+  const functions = spelled.functions || valueCallsReachBuiltins;
   const {
     coercesReceiver,
     ambientThisMayBeGlobal,
@@ -167,7 +174,7 @@ export function programFacts({
   } = receiverBindings(
     checker,
     sourceFiles,
-    boundCodeStrictness(lane.codeStrictness, functionObjects && functions, literalCode.isolatedEvalOwners),
+    boundCodeStrictness(lane.codeStrictness, functionObjects && functions, receiverFree),
     literalCode,
   );
   return {
@@ -178,12 +185,12 @@ export function programFacts({
           functions,
           present: true,
           globalObject: true,
-          wrappers: new Set(NATIVE_WRAPPER_CONSTRUCTORS),
+          wrappers: new Set(PRIMITIVE_OBJECT_CONSTRUCTORS),
           mayHoldStringObjects: true,
         }
       : { ...spelled, functions },
     costs: {
-      builtinCaller,
+      valueCallsReachBuiltins,
       catches: sourceFiles.some(readsCatchPayload),
       observesNewTarget,
       closuresBindReceivers,
@@ -267,7 +274,13 @@ function receiverBindings(
   let coercesReceiver = false;
   const visit = (node: ts.Node): void => {
     observesNewTarget ||= isClassDefinition(node) || isNewTargetObserver(node);
-    if (checksEval && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
+    if (
+      checksEval &&
+      !isLibrarySource(node.getSourceFile()) &&
+      ts.isIdentifier(node) &&
+      GLOBAL_ALIASES.has(node.text) &&
+      !isNonReferenceName(node)
+    )
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     // (#8383) A rest parameter's Array is made of the entry's count and extras, an arrow's too.
     closuresReadArgumentsEntry ||= ts.isParameter(node) && node.dotDotDotToken !== undefined;
@@ -297,22 +310,4 @@ function receiverBindings(
     observesNewTarget,
     coercesReceiver,
   };
-}
-
-/**
- * `node` holds a `catch` clause whose binding reads the payload: a destructuring pattern, or the bound name anywhere
- * in the clause's block but as the operand of a rethrow (`throw e;` passes the payload on unread).
- */
-function readsCatchPayload(node: ts.Node): boolean {
-  if (ts.isCatchClause(node) && node.variableDeclaration && readsBinding(node.variableDeclaration.name, node.block))
-    return true;
-  return ts.forEachChild(node, readsCatchPayload) === true;
-}
-
-function readsBinding(name: ts.BindingName, block: ts.Block): boolean {
-  if (!ts.isIdentifier(name)) return true;
-  const named = (node: ts.Node): boolean => ts.isIdentifier(node) && node.text === name.text;
-  const reads = (node: ts.Node): boolean =>
-    !(ts.isThrowStatement(node) && named(node.expression)) && (named(node) || ts.forEachChild(node, reads) === true);
-  return reads(block);
 }

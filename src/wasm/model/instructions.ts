@@ -147,6 +147,7 @@ type InstrBase =
   | { op: "i32.shr_s" }
   | { op: "i32.shr_u" }
   | { op: "i32.clz" }
+  | { op: "i64.ctz" }
   | { op: "i32.wrap_i64" }
   | { op: "i32.trunc_f64_u" }
   | { op: "i32.trunc_sat_f64_s" }
@@ -180,16 +181,24 @@ type InstrBase =
   | { op: "if"; blockType: BlockType; then: Instr[]; else?: Instr[] }
   | { op: "br"; depth: number }
   | { op: "br_if"; depth: number }
+  | { op: "br_on_non_null"; depth: number }
   // #2952 slice 4 — full payload (was a stub the encoder rejected, #1939):
   // pops an i32 selector; branches to targets[selector], or defaultDepth
   // when the selector is out of range. Field names match the depth-bump
   // walker in codegen/statements/exceptions.ts (targets / defaultDepth).
   | { op: "br_table"; targets: number[]; defaultDepth: number }
-  | { op: "return" }
+  // (#8731) `properTail`: a call before this return gives up the function's frame (§15.10).
+  | { op: "return"; properTail?: true }
   | { op: "end" }
-  | { op: "call"; funcIdx: FuncHandle; prototypeMethod?: string }
+  | {
+      op: "call";
+      funcIdx: FuncHandle;
+      prototypeMethod?: string;
+      truthProfile?: { unitId: string; value: number };
+      callTargetProfile?: { unitId: string; value: number };
+    }
   | { op: "return_call"; funcIdx: FuncHandle }
-  | { op: "call_indirect"; typeIdx: TypeHandle; tableIdx: number }
+  | { op: "call_indirect" | "return_call_indirect"; typeIdx: TypeHandle; tableIdx: number }
   | { op: "drop" }
   | { op: "select" }
   | { op: "unreachable" }
@@ -216,6 +225,7 @@ type InstrBase =
   | { op: "ref.cast"; typeIdx: TypeHandle }
   | { op: "ref.cast_null"; typeIdx: TypeHandle }
   | { op: "ref.test"; typeIdx: TypeHandle }
+  | { op: "ref.test_null.eq" }
   | { op: "ref.eq" }
   | { op: "ref.func"; funcIdx: FuncHandle }
   | { op: "call_ref"; typeIdx: TypeHandle }
@@ -300,6 +310,7 @@ type InstrBase =
   | { op: "i8x16.sub" }
   | { op: "i8x16.min_u" }
   | { op: "i8x16.max_u" }
+  | { op: "i8x16.narrow_i16x8_s" }
   // i16x8
   | { op: "i16x8.splat" }
   | { op: "i16x8.extract_lane_s"; lane: number }

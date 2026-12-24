@@ -64,11 +64,12 @@ format, no encoder and no linker. Those are the second pull request.
 compiled with `wholeRuntime`: dispatchers for 0 to 15 parameters, all dynamic signatures, all kernel parts. A function with
 more parameters that is called through a value changes the dispatcher and is refused by name.
 
-**A library has no start and no exports.** Its startup units are in `__library_init`, under a fixed key. A program on it always starts
-itself; asking for a deferred start is refused. Only the driver says which of the two an emission is.
+**A library has no start and no exports.** Its startup units are in `__library_init`, under a fixed key. A program on it calls that
+first. Only the driver says which of the two an emission is.
 
-**Not in this pull request.** The names a script puts on the global object are inside kernel bodies (`builtins:findOwn` and others).
-A program on a library that needs them there is refused by name. Issue 8718 makes them data.
+**What the program knows and the library reads.** The names a script puts on the global object are a table in a mutable global since
+issue 8718. The program's start stores its own table there (`__library_values`) before `__library_init` runs. The ledger collects such
+values: `fillProgramGlobal` instead of `fillGlobal`. A constant global is refused.
 
 ### Acceptance
 
@@ -120,3 +121,9 @@ library's records; the vector helper had a key of its source; a deferred start w
 dropped `wholeRuntime`; the field alone made a program a library; a library on a library had wrong digests; tests that accepted
 too much. Not done here: a prefix is not checked for alterations while it stays in memory. The stored format of the second pull
 request does that.
+
+**After the merge with main and PR 8393 (2026-12-24).** The names of the global object are data (issue 8718 is on main), so a script with
+names of its own compiles on a library, and a start the host calls works too. Found by the new cases: a program without any function
+failed on a library. 805 rows of `scripts/prepared-byte-identity.mts` against f8fa2a2bc8 are equal, so ordinary programs have the same
+bytes. Simplified: reserving and filling the start is one module instead of a part of `program-consumer.ts`, and `emissionFailed` exists
+once.

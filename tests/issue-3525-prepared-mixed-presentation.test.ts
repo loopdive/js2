@@ -29,6 +29,7 @@ import { emitBinary } from "../src/emit/binary.js";
 import { ts } from "../src/ts-api.js";
 import type { CompileOptions } from "../src/index.js";
 import type { WasmModule, TypeDef, Instr, ValType } from "../src/ir/types.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 const ORIGINAL_MIXED = {
   "./a.ts": "export let left: number = 1; left = left + 1;",
@@ -79,12 +80,12 @@ function request(current: Input, backend: "wasmgc" | "linear" = "wasmgc"): IrPro
       sourceFiles: ast.sourceFiles,
       entrySource: ast.entryFile,
       checker: ast.checker,
-      policy: { backend, target: "host" },
+      policy: { backend, target: "standalone" },
       deferTopLevelInit: false,
     },
     backendOptions: {
       backend,
-      target: "host",
+      target: "standalone",
       sharedExceptionTag: false,
       utf8Storage: false,
       sourceMap: false,
@@ -170,7 +171,7 @@ async function helperObservations(artifact: Pick<Artifact["artifacts"], "binary"
   const dir = mkdtempSync(join(tmpdir(), "prepared-mixed-helper-"));
   try {
     const runtime = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
-    const helper = artifact.importsHelper.replace('from "js2wasm"', `from ${JSON.stringify(runtime)}`);
+    const helper = artifact.importsHelper.replace('from "@loopdive/js2/runtime"', `from ${JSON.stringify(runtime)}`);
     expect(helper).not.toBe(artifact.importsHelper);
     writeFileSync(join(dir, "module.imports.mjs"), helper);
     writeFileSync(join(dir, "module.wasm"), artifact.binary);
@@ -298,7 +299,7 @@ function compareGraphs(
 function finish(current: Prepared) {
   const plan = emittedPhysicalSetupPlan(current.emission);
   const before = snapshot(current.emission.module);
-  const binary = emitBinary(current.emission.module);
+  const binary = emitBinary(gcModule(current.emission.module));
   const token = beginPreparedPresentationFinalization(current);
   compareGraphs(current.emission.module, token.outputModule, new Set());
   const slots = wideningSlots(current.emission.module);
@@ -314,7 +315,7 @@ function finish(current: Prepared) {
     originalEmissionUnchanged: true,
   });
   expect(snapshot(current.emission.module)).toBe(before);
-  expect(emitBinary(current.emission.module)).toEqual(binary);
+  expect(emitBinary(gcModule(current.emission.module))).toEqual(binary);
   expect(emittedPhysicalSetupPlan(current.emission)).toBe(plan);
   expect(emittedSupportFunctionReceipts(current.emission).length).toBeGreaterThan(0);
   return { token, receipt, plan };
@@ -345,7 +346,7 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
       const begin = vi.spyOn(presentation, "beginPreparedPresentationFinalization").mockImplementation((value) => {
         handoff = value;
         handoffSnapshot = snapshot(value.emission.module);
-        handoffBinary = emitBinary(value.emission.module);
+        handoffBinary = emitBinary(gcModule(value.emission.module));
         return originalBegin(value);
       });
       const result = artifacts(current);
@@ -354,7 +355,7 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
       expect(result.program).toBe(handoff!.program);
       expect(result.emission).toBe(handoff!.emission);
       expect(snapshot(result.emission.module)).toBe(handoffSnapshot);
-      expect(emitBinary(result.emission.module)).toEqual(handoffBinary);
+      expect(emitBinary(gcModule(result.emission.module))).toEqual(handoffBinary);
       expect(result.program.inventory.sources).toHaveLength(3);
       expect(result.program.inventory.terminalUnits).toHaveLength(7);
       expect(result.emission.emittedUnitIds).toHaveLength(14);
@@ -455,7 +456,7 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
       expect(token.outputModule).not.toBe(original);
       functions.forEach((fn, i) => expect(original.functions[i]).toBe(fn));
       types.forEach((type, i) => expect(original.types[i]).toBe(type));
-      expect(emitBinary(token.outputModule)).not.toEqual(emitBinary(original));
+      expect(emitBinary(gcModule(token.outputModule))).not.toEqual(emitBinary(gcModule(original)));
       const provenance = original.platformCapabilityImportProvenance;
       if (provenance) {
         expect(provenance.size).toBe(0);
@@ -477,27 +478,25 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
       "export function value(x:number):number{return x+2;}",
       "export function value(x:boolean):boolean{return !x;}",
     ])
-      // (#8116) Passed on the gc target, fails on standalone (wasmgc rows): expected to fail until the gap is closed.
-      (backend === "wasmgc" ? it.fails : it)(
-        `keeps ${backend} ${source.includes("boolean") ? "Boolean" : "numeric"} output on its existing no-copy fast path`,
-        () => {
-          const begin = vi.spyOn(presentation, "beginPreparedPresentationFinalization");
-          const files = { "./entry.ts": source };
-          const leaf = prepareIrProgramPresentation(request(input(files, backend), backend));
-          expect(leaf.kind).toBe("prepared-presentation");
-          expect(leaf).not.toHaveProperty("requiresDetachedFinalization");
-          const result = artifacts(input(files, backend));
-          expect(result).not.toHaveProperty("finalization");
-          expect(begin).not.toHaveBeenCalled();
-          expect(emittedPhysicalSetupPlan(result.emission)).toBeDefined();
-        },
-      );
-  it("retains genuine Linear promise capability refusal for the same complete original sources", () => {
-    const result = runPreparedIrPipelinePresentation(input(ORIGINAL_MIXED, "linear"));
-    expect(result.kind).toBe("unsupported");
-    if (result.kind !== "unsupported") throw Error(snapshot(result));
-    expect(result.failure.detail).toMatch(/promise\.capability\.create has no linear adapter/);
-    expect(result.failure.sourceFile).toBe("entry.ts");
+      it(`keeps ${backend} ${source.includes("boolean") ? "Boolean" : "numeric"} output on its existing no-copy fast path`, () => {
+        const begin = vi.spyOn(presentation, "beginPreparedPresentationFinalization");
+        const files = { "./entry.ts": source };
+        const leaf = prepareIrProgramPresentation(request(input(files, backend), backend));
+        expect(leaf.kind).toBe("prepared-presentation");
+        expect(leaf).not.toHaveProperty("requiresDetachedFinalization");
+        const result = artifacts(input(files, backend));
+        expect(result).not.toHaveProperty("finalization");
+        expect(begin).not.toHaveBeenCalled();
+        expect(emittedPhysicalSetupPlan(result.emission)).toBeDefined();
+      });
+  it("refuses the complete original sources by the same async gaps on both backends", () => {
+    const refusals = (["wasmgc", "linear"] as const).map((backend) => {
+      const result = runPreparedIrPipelinePresentation(input(ORIGINAL_MIXED, backend));
+      if (result.kind !== "unsupported") throw Error(snapshot(result));
+      expect(result.failure.detail).toContain(`async frames do not support ${backend}:standalone`);
+      return { ...result.failure, detail: result.failure.detail.replaceAll(`${backend}:`, "") };
+    });
+    expect(refusals[1]).toEqual(refusals[0]);
   });
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
   it.fails("executes the unchanged formerly refused zero-suspension body through its genuine prepared helper", () => {
@@ -514,7 +513,10 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
     const dir = mkdtempSync(join(tmpdir(), "prepared-zero-suspension-transition-"));
     try {
       const runtime = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
-      const helper = result.artifacts.importsHelper.replace('from "js2wasm"', `from ${JSON.stringify(runtime)}`);
+      const helper = result.artifacts.importsHelper.replace(
+        'from "@loopdive/js2/runtime"',
+        `from ${JSON.stringify(runtime)}`,
+      );
       expect(helper).not.toBe(result.artifacts.importsHelper);
       writeFileSync(join(dir, "module.imports.mjs"), helper);
       writeFileSync(join(dir, "module.wasm"), result.artifacts.binary);
@@ -660,7 +662,7 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
   it.fails("keeps C's separate direct-original-mutation poison permanent after exact restoration", () => {
     const current = prepared();
     const plan = emittedPhysicalSetupPlan(current.emission);
-    const before = emitBinary(current.emission.module);
+    const before = emitBinary(gcModule(current.emission.module));
     const slots = [...wideningSlots(current.emission.module)].map((path) => {
       const keys = path.split(".").slice(1);
       const key = keys.pop()!;
@@ -673,7 +675,7 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
     widenNonDefaultableTypes(current.emission.module);
     expect(() => emittedPhysicalSetupPlan(current.emission)).toThrow(/physical module reservations:/);
     for (const slot of slots) slot.record[slot.key] = slot.value;
-    expect(emitBinary(current.emission.module)).toEqual(before);
+    expect(emitBinary(gcModule(current.emission.module))).toEqual(before);
     expect(() => emittedPhysicalSetupPlan(current.emission)).toThrow(
       /physical module reservations: completion requested in failed/,
     );

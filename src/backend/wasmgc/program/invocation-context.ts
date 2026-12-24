@@ -2,20 +2,24 @@
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
+import { freeName } from "./function-names.js";
 import { guardSourceEntries } from "./guarded-prototype-methods.js";
 import { planInvocationContext } from "./invocation-context-plan.js";
+import type { CallTargetPlan } from "./call-target-profile.js";
 import { contextFields, extendSignature, selectedFields } from "./invocation-families.js";
 
-/** Apply only to the closed scalar-ABI projection produced by internalGcCarriers. */
-export function liftInvocationContext<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
-  mod: M,
-): M {
+/** Apply only to the closed projection produced by internalGcCarriers: of its exports, only those JavaScript alone
+ * reads (`javaScriptExports`) may hold a reference. */
+export function liftInvocationContext<
+  M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
+>(mod: M, profile?: CallTargetPlan): M {
   const slots = mod.invocationContext;
   if (!slots) return mod;
-  const plan = planInvocationContext(mod, slots);
+  const plan = planInvocationContext(mod, slots, profile);
   if (!plan || !plan.functionMasks.some(Boolean)) return mod;
   const { entries, privateMask, local, functionMasks, typeMasks, semanticTypeMasks, carriers } = plan;
   const signature = (idx: number) => {
@@ -36,7 +40,7 @@ export function liftInvocationContext<M extends PhysicalModuleStorage & { invoca
     }
     return variants.get(key)!;
   };
-  const functions = mod.functions.map((fn, f): WasmFunction => {
+  const functions = mod.functions.map((fn, f): WasmFunction<NeutralInstr> => {
     const mask = functionMasks[f]!,
       own = local[f]!;
     if (!(mask | own) && !plan.adaptCalls.has(f) && !plan.consumers.has(f))
@@ -52,17 +56,17 @@ export function liftInvocationContext<M extends PhysicalModuleStorage & { invoca
       const i = params.indexOf(field);
       return i >= 0 ? arity + i : own & (1 << field) ? scratch(carriers[field]!) : -1;
     });
-    const pass = (required: number, semantic: number): Instr[] =>
+    const pass = (required: number, semantic: number): NeutralInstr[] =>
       selectedFields(required).map((field) => {
         if (semantic & (1 << field)) return { op: "local.get", index: register[field]! };
-        return field === 1 ? { op: "i32.const", value: -1 } : { op: "ref.null.eq" };
+        return field === 1 ? { op: "i32.const", value: -1 } : { op: "object.null", type: COMPARABLE_OBJECT };
       });
     const targets = new Map<number, number>();
-    const memo = new WeakMap<Instr[], Instr[]>();
-    function body(ops: Instr[]): Instr[] {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    function body(ops: NeutralInstr[]): NeutralInstr[] {
       const seen = memo.get(ops);
       if (seen) return seen;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       memo.set(ops, out);
       for (let op of ops) {
         switch (op.op) {
@@ -84,7 +88,8 @@ export function liftInvocationContext<M extends PhysicalModuleStorage & { invoca
             }
             out.push({ ...op, op: get ? "local.get" : "local.set", index: register[field]! });
             const t = mod.globals[slots!.globals[field]!]!.type;
-            if (get && field === 2 && t.kind === "ref_null") out.push({ op: "ref.cast_null", typeIdx: t.typeIdx });
+            if (get && field === 2 && t.kind === "ref_null")
+              out.push({ op: "object.as", type: t.typeIdx, nullable: true });
             continue;
           }
           case "call":
@@ -97,22 +102,23 @@ export function liftInvocationContext<M extends PhysicalModuleStorage & { invoca
                 if (privateMask & 2 && register[1]! >= 0)
                   out.push({ op: "i32.const", value: -1 }, { op: "local.set", index: register[1]! });
                 if (privateMask & 4 && register[2]! >= 0)
-                  out.push({ op: "ref.null.eq" }, { op: "local.set", index: register[2]! });
+                  out.push({ op: "object.null", type: COMPARABLE_OBJECT }, { op: "local.set", index: register[2]! });
                 continue;
               }
             }
             break;
-          case "call_ref":
-          case "return_call_ref":
+          case "function.call":
+          case "function.tail_call":
           case "call_indirect": {
-            const need = typeMasks[op.typeIdx]!;
+            const callee = "type" in op ? op.type : op.typeIdx;
+            const need = typeMasks[callee]!;
             if (!need) break;
             // Stack order: original operands, target. Spill only the target.
-            const key = op.op === "call_indirect" ? -1 : op.typeIdx;
+            const key = op.op === "call_indirect" ? -1 : callee;
             if (!targets.has(key))
               targets.set(key, scratch(key < 0 ? { kind: "i32" } : { kind: "ref_null", typeIdx: key }));
             const index = targets.get(key)!;
-            out.push({ op: "local.set", index }, ...pass(need, semanticTypeMasks[op.typeIdx]!), {
+            out.push({ op: "local.set", index }, ...pass(need, semanticTypeMasks[callee]!), {
               op: "local.get",
               index,
             });
@@ -129,7 +135,8 @@ export function liftInvocationContext<M extends PhysicalModuleStorage & { invoca
       ...fn,
       typeIdx: variant(fn.typeIdx, mask),
       locals,
-      body: body((privateMask === 7 && plan.ownedBodies.get(f)) || fn.body),
+      // An adapter that clears the construct record on a throw keeps its handler for that.
+      body: body((privateMask === 7 && slots.constructRecord.length === 0 && plan.ownedBodies.get(f)) || fn.body),
     };
   });
   const wrappers = new Map<number, number>();
@@ -143,17 +150,14 @@ export function liftInvocationContext<M extends PhysicalModuleStorage & { invoca
       sig = signature(fn.typeIdx);
     const index = functions.length;
     wrappers.set(f, index);
-    let name = fn.name + "__public";
-    while (functionNames.has(name)) name += "_";
-    functionNames.add(name);
     functions.push({
-      name,
+      name: freeName(functionNames, `${fn.name}__public`),
       exported: true,
       typeIdx: variant(fn.typeIdx, 0),
       locals: [],
       body: [
-        ...sig.params.map((_, index): Instr => ({ op: "local.get", index })),
-        ...selectedFields(mask).map((field): Instr => ({ op: "global.get", index: slots.globals[field] })),
+        ...sig.params.map((_, index): PlainInstr => ({ op: "local.get", index })),
+        ...selectedFields(mask).map((field): PlainInstr => ({ op: "global.get", index: slots.globals[field] })),
         { op: "call", funcIdx: handle },
       ],
     });

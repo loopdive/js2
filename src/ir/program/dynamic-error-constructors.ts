@@ -10,8 +10,7 @@
  * ToString is the same; ToString(message) runs once and only for a message that is not `undefined` (the program's
  * `stringOf`: a message object's `toString` is called, and its throw is catchable); the realm's `js.object.create-error`
  * defines `message` (or none). A call and a construct answer alike (step 1: NewTarget is the active function). (#8108)
- * A second argument is `options`, whose `cause` InstallErrorCause defines ({@link installErrorCause}). Any other callee
- * holding the constructor (through a variable) reaches the dispatcher, whose built-in arm is the run-time abort.
+ * A second argument is `options`, whose `cause` InstallErrorCause defines ({@link installErrorCause}).
  *
  * (#8096) AggregateError (§20.5.7.1.1) takes `errors`, `message` and `options`: after the message and its cause,
  * IterableToList of `errors` (the realm's iteration, `forEachIterated`: an iterable other than a realm array is its
@@ -28,16 +27,18 @@
 import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId, type RealmConstructor } from "./builtin-prototype-keys.js";
-import { createDataElement, emptyArray } from "./dynamic-array-like.js";
-import { forEachIterated } from "./dynamic-for-of.js";
-import { computedMemberAccess } from "./dynamic-member-access.js";
+import { emptyArray } from "./dynamic-array-like.js";
+import { createIndex } from "./dynamic-index-operations.js";
+import { forEachIterated } from "./dynamic-iterator-record.js";
 import { hasProperty, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import { namedKey, operand, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, holdsObject, type ChainBuilders } from "./dynamic-value-chains.js";
 import { objectKinds } from "./dynamic-value-kinds.js";
-import { numberConst, statementIf } from "./dynamic-value-types.js";
+import { nullConst, numberConst, statementIf } from "./dynamic-value-types.js";
 
 const AGGREGATE_ERROR = realmConstructorId("AggregateError") as RealmConstructor<"error">;
+const SUPPRESSED_ERROR = realmConstructorId("SuppressedError") as RealmConstructor<"error">;
 /** (#8459) SuppressedError's operands before `message`, each its own property of that name. */
 const SUPPRESSED_ERROR_KEYS = ["error", "suppressed"] as const;
 
@@ -46,14 +47,6 @@ type ErrorBuilders = Pick<ChainBuilders, "fresh" | "text" | "selectorCall">;
 /** A new error of `ctor` with the `message` carrier (null: none) into `result` (`js.object.create-error`). */
 const createError = (b: ErrorBuilders, ctor: RealmConstructor<"error">, message: IrValueId, result: IrValueId) =>
   b.selectorCall("js.object.create-error", [message], ctor.selector, result);
-
-/** The null carrier, `js.object.create-error`'s message where none was given. */
-const noMessage = (result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "null", ty: CARRIER },
-  result,
-  resultType: CARRIER,
-});
 
 /** CreateNonEnumerableDataPropertyOrThrow(`error`, `key`, `value`) (§20.5.8.1, §20.5.7.1.1 step 5). */
 function defineHidden(b: ErrorBuilders, error: IrValueId, key: IrValueId, value: IrValueId): IrInstr[] {
@@ -92,7 +85,7 @@ function installErrorCause(
       ...instrs,
       ...hasProperty(b, instr, target, key, has, "cause"),
       statementIf(has, [
-        ...computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read" } }, cause),
+        objectOperation(b, "get", [target, key, target], cause),
         ...defineHidden(b, error, key, cause),
       ]),
     ]),
@@ -103,9 +96,32 @@ function installErrorCause(
 export function aggregateError(b: ErrorBuilders, errors: IrValueId, result: IrValueId): IrInstr[] {
   const absent = b.fresh();
   return [
-    noMessage(absent),
+    nullConst(absent),
     ...createError(b, AGGREGATE_ERROR, absent, result),
     ...defineOwn(b, result, "errors", errors),
+  ];
+}
+
+/** `error`'s own `error` and `suppressed`, in the order of {@link SUPPRESSED_ERROR_KEYS}. */
+const defineSuppression = (b: ErrorBuilders, error: IrValueId, values: readonly IrValueId[]): IrInstr[] =>
+  SUPPRESSED_ERROR_KEYS.flatMap((name, index) => defineOwn(b, error, name, values[index]!));
+
+/**
+ * (#8565) A new SuppressedError of `error`, thrown by a disposal while `suppressed` was pending, into `result`. Its
+ * message is V8's: the specification leaves it open.
+ */
+export function suppressedError(
+  b: ErrorBuilders,
+  error: IrValueId,
+  suppressed: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [text, message] = [b.fresh(), b.fresh()];
+  return [
+    b.text("An error was suppressed during disposal", text),
+    carried(text, message),
+    ...createError(b, SUPPRESSED_ERROR, message, result),
+    ...defineSuppression(b, result, [error, suppressed]),
   ];
 }
 
@@ -119,7 +135,7 @@ function errorWithMessage(
 ): IrInstr[] {
   const none = (r: IrValueId): IrInstr[] => {
     const absent = b.fresh();
-    return [noMessage(absent), ...createError(b, ctor, absent, r)];
+    return [nullConst(absent), ...createError(b, ctor, absent, r)];
   };
   const converted =
     (held: IrValueId) =>
@@ -141,9 +157,7 @@ function ownErrors(
   return [
     ...source.instrs,
     ...emptyArray(b, list),
-    ...forEachIterated(b, instr, source.value, "AggregateError", (value, index) =>
-      createDataElement(b, list, index, value),
-    ),
+    ...forEachIterated(b, instr, source.value, "AggregateError", (value, index) => [createIndex(list, index, value)]),
     ...defineOwn(b, error, "errors", list),
   ];
 }
@@ -155,10 +169,15 @@ function ownSuppression(
   error: IrValueId,
   operands: readonly IrValueId[],
 ): IrInstr[] {
-  return SUPPRESSED_ERROR_KEYS.flatMap((name, index) => {
-    const { value, instrs } = operand(b, instr, operands[index]);
-    return [...instrs, ...defineOwn(b, error, name, value)];
-  });
+  const own = SUPPRESSED_ERROR_KEYS.map((_, index) => operand(b, instr, operands[index]));
+  return [
+    ...own.flatMap(({ instrs }) => instrs),
+    ...defineSuppression(
+      b,
+      error,
+      own.map(({ value }) => value),
+    ),
+  ];
 }
 
 /**

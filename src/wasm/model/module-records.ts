@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { RecordRole } from "./record-roles.js";
 import type { FuncHandle, TypeHandle, ValType, LocalDef, Instr } from "./instructions.js";
 
 export type TypeDef = FuncTypeDef | StructTypeDef | ArrayTypeDef | RecGroupDef | SubTypeDef;
@@ -18,12 +19,14 @@ export interface StructTypeDef {
   superTypeIdx?: TypeHandle;
   /** When true and superTypeIdx is set, emit sub_final instead of sub (leaf types in hierarchy) */
   final?: boolean;
+  role?: RecordRole;
 }
 export interface ArrayTypeDef {
   kind: "array";
   name: string;
   element: ValType;
   mutable: boolean;
+  role?: RecordRole;
 }
 export interface RecGroupDef {
   kind: "rec";
@@ -83,28 +86,47 @@ export interface FieldDef {
   optional?: true;
 }
 
+/** Prepared strict equality and its linked native String arm. */
+export interface LiteralStringEqualitySlots {
+  readonly strictEq: FuncHandle;
+  readonly equals: FuncHandle;
+  readonly string: TypeHandle;
+  readonly hashedString: TypeHandle;
+}
+
 /** Physical slots owned by Prepared native invocation. Scoped adapters save and restore
  * these slots around calls, including exceptional exits. Unscoped writers publish
  * values for subsequent calls and must retain that effect. */
 export interface InvocationContextSlots {
+  /** The registered native TypeError constructor and its JavaScript exception tag. */
+  typeError?: { construct: FuncHandle; tag: number };
   /** Pure ToBoolean and the interned, non-allocating Boolean constructor. */
   booleanDemand?: { check: FuncHandle; box: FuncHandle };
   globals: readonly [number, number, number];
+  /** (#8782) [[Construct]]'s target and callee, where the program has them: an adapter clears them, in this order, on a throw. */
+  constructRecord: readonly number[];
   adapters: readonly FuncHandle[];
   argumentHelpers?: readonly FuncHandle[];
   /** Source targets whose actual native method arm passes and returns JavaScript values without conversion. */
   sourceMethods?: {
     readonly undefinedGlobal: number;
     readonly dispatchers: readonly { handle: FuncHandle; arity: number }[];
-    readonly targets: readonly { handle: FuncHandle; allocation: TypeHandle; self: TypeHandle; arity: number }[];
+    readonly targets: readonly {
+      handle: FuncHandle;
+      allocation: TypeHandle;
+      self: TypeHandle;
+      arity: number;
+      unitId?: string;
+    }[];
   };
 }
 
-export interface WasmFunction {
+/** `I`: what the bodies are written in, `NeutralInstr` before the backend lowers a Prepared program. */
+export interface WasmFunction<I = Instr> {
   name: string;
   typeIdx: TypeHandle;
   locals: LocalDef[];
-  body: Instr[];
+  body: I[];
   exported: boolean;
 }
 
@@ -135,14 +157,14 @@ export interface Table {
   min: number;
   max?: number;
 }
-export interface Element {
+export interface Element<I = Instr> {
   tableIdx: number;
-  offset: Instr[];
+  offset: I[];
   funcIndices: FuncHandle[];
 }
-export interface GlobalDef {
+export interface GlobalDef<I = Instr> {
   name: string;
   type: ValType;
   mutable: boolean;
-  init: Instr[];
+  init: I[];
 }

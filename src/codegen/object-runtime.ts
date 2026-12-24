@@ -1,3 +1,4 @@
+import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import ts from "typescript";
 import { installableReceiverInstrs } from "./helpers/undefined-receiver.js";
 import { buildClosureResultBoxing } from "./closures/result-boxing.js";
@@ -221,6 +222,7 @@ import {
   canonicalUndefinedExternInstrs,
   undefinedExternInstrs,
   undefinedSingletonActive,
+  ensureAnyToExternHelper,
 } from "./any-helpers.js";
 import { reserveClassToPrimitive } from "./class-to-primitive.js";
 import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S2/S3) positional-read chokepoint + stable-regime minting
@@ -234,6 +236,7 @@ import { buildStrictSetHelper } from "./object-runtime-strict-set.js"; // (#3983
 import { exposedClosedStructFieldName, isOpenDescriptorShape } from "./property-descriptor-shape.js";
 import type { PresenceSlot } from "./fnctor-presence-bits.js"; // (#3780) packed own-presence flags
 import { presenceSlotOf, presenceTestInstrs } from "./fnctor-presence-bits.js";
+import { optionalFieldPresentInstrs } from "./object-model/struct-optional-widen.js";
 import {
   buildArrayLikeToLengthFromExternref,
   buildObjectEnumerationHelpers,
@@ -337,6 +340,7 @@ import type {
 } from "../runtime/wasmgc/values/to-primitive-method-bodies.js";
 import { requireHelper } from "./helpers/required-helper.js";
 import { collectTupleArrayCarrierTypeIdxs } from "./array/tuple-array-carrier.js"; // (#7020)
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const restOnlyApplyServices = {
   get classifyClosureDispatchRest() {
@@ -1496,12 +1500,14 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
   const numToStringIdx = ctx.funcMap.get("number_toString")!;
   const unboxNumberIdx = ctx.funcMap.get("__unbox_number")!;
   const boxNumTypeIdx = ctx.nativeBoxNumberTypeIdx;
-  const tpkBody: Instr[] = buildObjectPropertyKeyPrefix({
-    anyStrTypeIdx,
-    boxNumTypeIdx,
-    unboxNumberIdx,
-    numToStringIdx,
-  });
+  const tpkBody: Instr[] = neutralToGc(
+    buildObjectPropertyKeyPrefix({
+      anyStrTypeIdx,
+      boxNumTypeIdx,
+      unboxNumberIdx,
+      numToStringIdx,
+    }),
+  );
   registerNative(
     "__to_property_key",
     [{ kind: "externref" }],
@@ -1520,7 +1526,7 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
   // The coercion is itself guarded (`__to_property_key` fast-returns an
   // already-$AnyString key) so the common string-key path pays one `ref.test`.
   const withKeyCoercion = (keyParamIdx: number, body: Instr[]): Instr[] =>
-    prependObjectKeyCoercion(toPropertyKeyIdx, keyParamIdx, body);
+    neutralToGc(prependObjectKeyCoercion(toPropertyKeyIdx, keyParamIdx, gcFragment(body)));
 
   // ── $__obj_hash(externref key) -> i32 ────────────────────────────────────
   //
@@ -1530,11 +1536,13 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
   //
   // locals: 1=str(ref $NativeString) 2=data(ref $strData) 3=len 4=off 5=i 6=h
   {
-    const body: Instr[] = buildObjectHashBody({
-      ...keyResources,
-      hashedStrTypeIdx: ctx.hashedStrTypeIdx,
-      nativeFirst: !symbolKeysEnabled,
-    });
+    const body: Instr[] = neutralToGc(
+      buildObjectHashBody({
+        ...keyResources,
+        hashedStrTypeIdx: ctx.hashedStrTypeIdx,
+        nativeFirst: !symbolKeysEnabled,
+      }),
+    );
     registerNative(
       "__obj_hash",
       [{ kind: "externref" }],
@@ -1572,7 +1580,7 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
   //     fails the `ref.test $AnyString` and is skipped (cross-kind keys collide
   //     in the table only by hash, never by equality).
   if (symbolKeysEnabled) {
-    const keyEqualsBody: Instr[] = buildObjectKeyEqualsBody(keyResources);
+    const keyEqualsBody: Instr[] = neutralToGc(buildObjectKeyEqualsBody(keyResources));
     registerNative(
       "__key_equals",
       [{ kind: "anyref" }, { kind: "i32" }, { kind: "i32" }, { kind: "ref_null", typeIdx: nativeStrTypeIdx }],
@@ -1598,18 +1606,22 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
     symIdLocal: number,
     fkeyLocal: number,
   ): Instr[] =>
-    buildObjectKeyClassification(keyResources, keyParamIdx, searchAnyLocal, isSymLocal, symIdLocal, fkeyLocal);
+    neutralToGc(
+      buildObjectKeyClassification(keyResources, keyParamIdx, searchAnyLocal, isSymLocal, symIdLocal, fkeyLocal),
+    );
 
   // (#2866) Leave an i32 (1/0) on the stack: does `entryLocal`'s (non-null) key
   // match the classified search key? Routes through `__key_equals` when symbol
   // keys are in play; a `ref.cast $AnyString` string-only path otherwise.
   const emitKeyMatch = (entryLocal: number, isSymLocal: number, symIdLocal: number, fkeyLocal: number): Instr[] =>
-    buildObjectKeyMatch(
-      { ...keyResources, propEntryTypeIdx, keyEqualsIdx },
-      entryLocal,
-      isSymLocal,
-      symIdLocal,
-      fkeyLocal,
+    neutralToGc(
+      buildObjectKeyMatch(
+        { ...keyResources, propEntryTypeIdx, keyEqualsIdx },
+        entryLocal,
+        isSymLocal,
+        symIdLocal,
+        fkeyLocal,
+      ),
     );
 
   // ── __new_plain_object() -> externref ────────────────────────────────────
@@ -1617,11 +1629,13 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
   // struct.new $Object { proto: null, props: new $PropMap[INITIAL_CAP], count:
   // 0, tombstones: 0, flags: 0, nextSeq: 0 }, then extern.convert_any.
   {
-    const body: Instr[] = buildOrdinaryObjectCreateBody({
-      objectTypeIdx,
-      propMapTypeIdx,
-      initialCapacity: INITIAL_CAP,
-    });
+    const body: Instr[] = neutralToGc(
+      buildOrdinaryObjectCreateBody({
+        objectTypeIdx,
+        propMapTypeIdx,
+        initialCapacity: INITIAL_CAP,
+      }),
+    );
     registerNative("__new_plain_object", [], [{ kind: "externref" }], [], withProtoLinkNull(body, objectTypeIdx));
   }
 
@@ -1635,15 +1649,17 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
   // params: 0=o(ref $Object) 1=key(externref)
   // locals: 2=arr(ref $PropMap) 3=cap 4=mask 5=i 6=e(ref null $PropEntry) 7=fkey(ref $NativeString)
   {
-    const body: Instr[] = buildObjectFindBody({
-      ...keyResources,
-      objectTypeIdx,
-      propMapTypeIdx,
-      propEntryTypeIdx,
-      keyEqualsIdx,
-      objHashIdx,
-      tombstoneFlag: FLAG_TOMBSTONE,
-    });
+    const body: Instr[] = neutralToGc(
+      buildObjectFindBody({
+        ...keyResources,
+        objectTypeIdx,
+        propMapTypeIdx,
+        propEntryTypeIdx,
+        keyEqualsIdx,
+        objHashIdx,
+        tombstoneFlag: FLAG_TOMBSTONE,
+      }),
+    );
     registerNative(
       "__obj_find",
       [objRef, { kind: "externref" }],
@@ -1968,8 +1984,8 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
       missingPrototype,
       invalidPrototype,
       objectProtoMiss: objectProtoIndexGetMiss,
-      getterMiss,
-      terminalMiss,
+      getterMiss: gcFragment(getterMiss),
+      terminalMiss: gcFragment(terminalMiss),
     });
     registerNative(
       "__extern_get",
@@ -1996,7 +2012,7 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
           ? []
           : ([{ name: "nullProtoRoot", type: objRefNull }] as { name: string; type: ValType }[])),
       ],
-      body,
+      neutralToGc(body),
     );
   }
 
@@ -2106,17 +2122,19 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
   // params: 0=o(ref $Object) 1=key(externref) 2=value(anyref) 3=flags 4=seq
   // locals: 5=arr(ref $PropMap) 6=cap 7=mask 8=i 9=e(ref null $PropEntry) 10=fkey(ref $NativeString) 11=keyStr(ref $AnyString)
   {
-    const body: Instr[] = buildOrdinaryObjectInsertBody({
-      ...keyResources,
-      objectTypeIdx,
-      propMapTypeIdx,
-      propEntryTypeIdx,
-      keyEqualsIdx,
-      objHashIdx,
-      tombstoneFlag: FLAG_TOMBSTONE,
-      noneHeap: NONE_HEAP,
-      nonExtensibleFlag: OBJ_FLAG_NONEXTENSIBLE,
-    });
+    const body: Instr[] = neutralToGc(
+      buildOrdinaryObjectInsertBody({
+        ...keyResources,
+        objectTypeIdx,
+        propMapTypeIdx,
+        propEntryTypeIdx,
+        keyEqualsIdx,
+        objHashIdx,
+        tombstoneFlag: FLAG_TOMBSTONE,
+        noneHeap: NONE_HEAP,
+        nonExtensibleFlag: OBJ_FLAG_NONEXTENSIBLE,
+      }),
+    );
     registerNative(
       "__obj_insert",
       [objRef, { kind: "externref" }, { kind: "anyref" }, { kind: "i32" }, { kind: "i32" }],
@@ -2315,7 +2333,7 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
     tombstoneFlag: FLAG_TOMBSTONE,
     objHashIdx,
   });
-  registerNative("__obj_grow", [objRef], [], grow.locals, grow.body);
+  registerNative("__obj_grow", [objRef], [], grow.locals, neutralToGc(grow.body));
   const objGrowIdx = ctx.funcMap.get("__obj_grow")!;
   // #4504 is a standalone runtime slice.  Keeping the gate here (rather than
   // only at individual callers) prevents descriptor-bearing host/native-first
@@ -3448,14 +3466,20 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
 
   // Canonical ObjVec bodies, registered at the historical new-before-push points.
   const argumentVectorLayout = { objVecArrTypeIdx, objVecTypeIdx };
-  registerNative("__objvec_new", [], [{ kind: "externref" }], [], buildArgumentVectorNewBody(argumentVectorLayout));
+  registerNative(
+    "__objvec_new",
+    [],
+    [{ kind: "externref" }],
+    [],
+    neutralToGc(buildArgumentVectorNewBody(argumentVectorLayout)),
+  );
   const objVecNewIdx = ctx.funcMap.get("__objvec_new")!;
   registerNative(
     "__objvec_push",
     [{ kind: "externref" }, { kind: "externref" }],
     [],
     buildArgumentVectorPushLocals(argumentVectorLayout),
-    buildArgumentVectorPushBody(argumentVectorLayout),
+    neutralToGc(buildArgumentVectorPushBody(argumentVectorLayout)),
   );
   const objVecPushIdx = ctx.funcMap.get("__objvec_push")!;
 
@@ -3499,12 +3523,14 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
     const body: Instr[] = [
       ...hasOwnNpcArm,
       ...stringExoticHasOwnPrologue(strExoticHasOwnIdx),
-      ...buildOwnPropertyBody({
-        objectTypeIdx,
-        findOwnIdx: objFindIdx,
-        builtinMetadataIdx: bfnGetMetaIdx,
-        nonObjectArm: bagHasIfAbsent(ctx),
-      }),
+      ...neutralToGc(
+        buildOwnPropertyBody({
+          objectTypeIdx,
+          findOwnIdx: objFindIdx,
+          builtinMetadataIdx: bfnGetMetaIdx,
+          nonObjectArm: gcFragment([bagHasIfAbsent(ctx)]),
+        }),
+      ),
     ];
     registerNative(
       name,
@@ -3544,7 +3570,7 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
         { name: "any", type: { kind: "anyref" } },
         { name: "e", type: entryRefNull },
       ],
-      body,
+      neutralToGc(body),
     );
   }
 
@@ -4092,13 +4118,13 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
       return {
         boxSymbolIdx,
         applyClosureIdx,
-        defaultHint: stringExtern("default"),
-        defaultHintNative: nativeStringLiteralInstrs(ctx, "default"),
+        defaultHint: gcFragment(stringExtern("default")),
+        defaultHintNative: gcFragment(nativeStringLiteralInstrs(ctx, "default")),
         errors: [
-          stringExtern(typeErrorMessage),
-          stringExtern(typeErrorMessage),
-          stringExtern(typeErrorMessage),
-          stringExtern(typeErrorMessage),
+          gcFragment(stringExtern(typeErrorMessage)),
+          gcFragment(stringExtern(typeErrorMessage)),
+          gcFragment(stringExtern(typeErrorMessage)),
+          gcFragment(stringExtern(typeErrorMessage)),
         ],
       };
     })();
@@ -4116,11 +4142,11 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
     const captureMethod = (name: "valueOf" | "toString", fallback: boolean): ToPrimitiveMethodLiterals => {
       const lookup = stringExtern(name);
       const missingLookup = stringExtern(name);
-      const defaultObject = fallback ? stringExtern("[object Object]") : undefined;
-      const primitiveKey = captureWrapperPrimitiveKey(WRAPPER_PRIMITIVE_KEY, stringExtern);
+      const defaultObject = fallback ? gcFragment(stringExtern("[object Object]")) : undefined;
+      const primitiveKey = gcFragment(captureWrapperPrimitiveKey(WRAPPER_PRIMITIVE_KEY, stringExtern));
       return {
-        lookup,
-        missingLookup,
+        lookup: gcFragment(lookup),
+        missingLookup: gcFragment(missingLookup),
         defaultObject,
         wrapperIntrinsic:
           name === "valueOf"
@@ -4130,13 +4156,13 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
     };
     const body = buildToPrimitiveBody({
       core,
-      hintLiteral,
+      hintLiteral: gcFragment(hintLiteral),
       inputTypes,
       array,
       symbol,
       stringFirst: [captureMethod("toString", true), captureMethod("valueOf", false)],
       numberFirst: [captureMethod("valueOf", false), captureMethod("toString", true)],
-      terminalError: stringExtern(typeErrorMessage),
+      terminalError: gcFragment(stringExtern(typeErrorMessage)),
     });
 
     registerNative(
@@ -4152,7 +4178,7 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
         { name: "methodPresent", type: { kind: "i32" } },
         { name: "methodCursor", type: objRefNull },
       ],
-      body,
+      neutralToGc(body),
     );
 
     const toPrimitiveIdx = ctx.funcMap.get("__to_primitive")!;
@@ -4227,11 +4253,11 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
         toPrimitiveIdx,
         symbolKeysEnabled,
         symbolTypeIdx,
-        stringHintInstrs: stringExtern("string"),
+        stringHintInstrs: gcFragment(stringExtern("string")),
       });
       // Splice before the last instruction (the unchanged-key fallthrough, which
       // now only serves genuine Symbol keys under symbolKeysEnabled).
-      tpkBodyRef.splice(tpkBodyRef.length - 1, 0, ...nonSymbolToStringArm);
+      tpkBodyRef.splice(tpkBodyRef.length - 1, 0, ...neutralToGc(nonSymbolToStringArm));
     }
   }
 
@@ -6237,7 +6263,7 @@ export function fillApplyClosure(ctx: CodegenContext): void {
             dataLocal: objArgDataLocal,
             lengthLocal: objArgLenLocal,
           },
-          undefinedValue: applyUndefinedInstrs(ctx, undefined),
+          undefinedValue: gcFragment(applyUndefinedInstrs(ctx, undefined)),
         }
       : undefined;
     const direct = fastDirectArgs
@@ -6248,16 +6274,18 @@ export function fillApplyClosure(ctx: CodegenContext): void {
             dataLocal: directArgDataLocal,
             lengthLocal: directArgLenLocal,
           },
-          undefinedValue: applyUndefinedInstrs(ctx, undefined),
+          undefinedValue: gcFragment(applyUndefinedInstrs(ctx, undefined)),
         }
       : undefined;
-    return buildClosureApplyArgument(k, {
-      genericIndex: hasGenericArgsReader ? externGetIdxArr : undefined,
-      fallbackUndefined,
-      object,
-      direct,
-      nullishUndefined: applyUndefinedInstrs(ctx, undefined),
-    });
+    return neutralToGc(
+      buildClosureApplyArgument(k, {
+        genericIndex: hasGenericArgsReader ? externGetIdxArr : undefined,
+        fallbackUndefined: gcFragment(fallbackUndefined),
+        object,
+        direct,
+        nullishUndefined: gcFragment(applyUndefinedInstrs(ctx, undefined)),
+      }),
+    );
   };
 
   const buildArm = (n: number): Instr[] => {
@@ -6268,9 +6296,9 @@ export function fillApplyClosure(ctx: CodegenContext): void {
       // a valid body: return the undefined sentinel.
       return linkedFallback();
     }
-    const argumentsBody: Instr[][] = [];
-    for (let k = 0; k < n; k++) argumentsBody.push(ARG_OF(k));
-    return buildClosureApplyCallArm(idx, argumentsBody);
+    const argumentsBody: NeutralInstr[][] = [];
+    for (let k = 0; k < n; k++) argumentsBody.push(gcFragment(ARG_OF(k)));
+    return neutralToGc(buildClosureApplyCallArm(idx, argumentsBody));
   };
 
   // if n==0 .. n==APPLY_CLOSURE_MAX_ARITY else undefined. Nest as if/else chain.
@@ -6364,7 +6392,7 @@ export function fillApplyClosure(ctx: CodegenContext): void {
   // them into synthetic arguments, while over-arity calls still populate the
   // canonical extras vector in `__call_fn_method_N`.
   const body: Instr[] = [
-    ...computeN,
+    ...neutralToGc(computeN),
     { op: "local.tee", index: 3 },
     { op: "global.set", index: argcGlobalIdx },
     ...buildVariadicNativeApplyDispatch(ctx, variadicNativeApply, objVecTypeIdx, objVecArrTypeIdx),
@@ -6414,7 +6442,7 @@ export function fillApplyClosure(ctx: CodegenContext): void {
   const proxyApplyIdx = ctx.funcMap.get("__proxy_apply_dispatch");
   const proxyGuardTypeIdx = ctx.objectRuntimeTypes?.proxyTypeIdx;
   if (proxyApplyIdx !== undefined && proxyGuardTypeIdx !== undefined) {
-    body.unshift(...buildClosureApplyProxyGuard(proxyGuardTypeIdx, proxyApplyIdx));
+    body.unshift(...neutralToGc(buildClosureApplyProxyGuard(proxyGuardTypeIdx, proxyApplyIdx)));
   }
 
   // (#6420) A standalone linked peer knows whether a foreign value has
@@ -7204,7 +7232,7 @@ export function boxVecElementToExternref(ctx: CodegenContext, elemType: ValType)
     // it by tag (`__any_to_extern`) so a vec reader hands on the value the
     // element read (`any-value-element-read.ts`) does. `extern.convert_any` of
     // the box leaked it — `ToNumber` and the `===` identity arm do not know it.
-    const anyToExtern = ti >= 0 && ti === ctx.anyValueTypeIdx ? ctx.funcMap.get("__any_to_extern") : undefined;
+    const anyToExtern = ti >= 0 && ti === ctx.anyValueTypeIdx ? ensureAnyToExternHelper(ctx) : undefined;
     if (anyToExtern !== undefined) return [{ op: "call", funcIdx: anyToExtern }];
     // (#3244) GENERALISED from the string-only arm this replaces. A homogeneous
     // reference-element array — `[{ x: 777 }]` (element = object STRUCT ref) or a
@@ -8381,7 +8409,8 @@ export function fillClosedStructHasOwnArms(ctx: CodegenContext): void {
  * properties. Keep the screen: sharing without it is what #4071 correctly
  * reverted.
  */
-type EnumOwnField = { name: string; presenceSlot?: PresenceSlot; cold?: ColdFieldLocation };
+/** `present`: consumes the struct ref, leaves whether the instance owns the property. */
+type EnumOwnField = { name: string; present?: Instr[]; cold?: ColdFieldLocation };
 type EnumShapeEntry = {
   typeIdx: number;
   fields: EnumOwnField[];
@@ -8398,6 +8427,13 @@ type EnumShapeEntry = {
   classTags?: number[];
   structName?: string;
 };
+
+/** How many supertypes a struct type has. */
+function structDepth(ctx: CodegenContext, typeIdx: number): number {
+  const type = ctx.mod.types[typeIdx];
+  const parent = type?.kind === "struct" ? type.superTypeIdx : undefined;
+  return parent === undefined || parent < 0 ? 0 : 1 + structDepth(ctx, parent);
+}
 
 /**
  * (#3920) The ONE authority for "which names does a closed struct enumerate".
@@ -8429,13 +8465,13 @@ function collectClosedStructEnumerationEntries(ctx: CodegenContext, emptyTypeIdx
     if (typeIdx === undefined) continue;
 
     const byName = new Map<string, EnumOwnField>();
-    for (const field of fields) {
+    for (const [fieldIdx, field] of fields.entries()) {
       if (field?.name === undefined || isInternalStructFieldName(ctx, structName, field.name)) continue;
       const presenceSlot = presenceSlotOf(fields, field.name);
-      byName.set(field.name, {
-        name: field.name,
-        ...(presenceSlot ? { presenceSlot } : {}),
-      });
+      const present = presenceSlot
+        ? presenceTestInstrs(typeIdx, presenceSlot)
+        : optionalFieldPresentInstrs(ctx, typeIdx, fieldIdx, field);
+      byName.set(field.name, { name: field.name, present });
     }
     // (#3927) Split-out names still enumerate — `for…in` / `Object.keys` over an
     // AST node must not shrink because a slot moved to the tail. Acorn's
@@ -8450,7 +8486,10 @@ function collectClosedStructEnumerationEntries(ctx: CodegenContext, emptyTypeIdx
     // the family — layout-independent by construction (issue §6 constraint).
     for (const layoutField of fnctorLayoutOwnFieldsFor(ctx, structName)) {
       if (!byName.has(layoutField.name)) {
-        byName.set(layoutField.name, { name: layoutField.name, presenceSlot: layoutField.presenceSlot });
+        byName.set(layoutField.name, {
+          name: layoutField.name,
+          present: presenceTestInstrs(typeIdx, layoutField.presenceSlot),
+        });
       }
     }
     // (#7149) A shape with no enumerable own field (`class C { #x = 1 }`) has
@@ -8474,7 +8513,8 @@ function collectClosedStructEnumerationEntries(ctx: CodegenContext, emptyTypeIdx
     });
   }
   assignEnumerationArmTags(ctx, entries);
-  return entries;
+  // An interface that extends another is its subtype: its arm has to come first.
+  return entries.sort((a, b) => structDepth(ctx, b.typeIdx) - structDepth(ctx, a.typeIdx));
 }
 
 /**
@@ -8525,14 +8565,14 @@ function buildClosedStructEnumerationArms(
           ...coldFieldPresenceInstrs(field.cold, [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }]),
           { op: "if", blockType: { kind: "empty" }, then: pushLive },
         );
-      } else if (field.presenceSlot === undefined) {
+      } else if (field.present === undefined) {
         pushFields.push(...pushLive);
       } else {
         pushFields.push(
           { op: "local.get", index: 0 },
           { op: "any.convert_extern" },
           { op: "ref.cast", typeIdx: entry.typeIdx },
-          ...presenceTestInstrs(entry.typeIdx, field.presenceSlot),
+          ...structuredClone(field.present),
           { op: "if", blockType: { kind: "empty" }, then: pushLive },
         );
       }

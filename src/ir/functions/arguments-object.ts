@@ -12,10 +12,11 @@ import {
   argumentsUsePlan,
   hasArgumentsFrame,
   ownArgumentsObjectUse,
+  hasClassArgumentsFrame,
   materializesStableArguments,
   mappedArgumentNames,
+  needsArgumentsObject,
   rebindsStableArguments,
-  type ArgumentsFrameOwner,
 } from "../analysis/ast-scope.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
@@ -54,9 +55,8 @@ interface ComputedReads {
 export interface ArgumentsFrame {
   /** The entry count: an object frame takes it itself (after the extras), the caller takes every other frame's. */
   count?: IrValueId;
-  /** An object frame's arguments, as the vector its object was made of. */
+  /** An object frame's arguments, as the vector its object was made of; the scope binds the object (`arguments`). */
   readonly vector?: IrValueId;
-  readonly object?: { owner: ArgumentsFrameOwner; value: IrValueId };
   readonly indexed?: {
     owner: ts.SignatureDeclaration;
     incoming: readonly IrValueId[];
@@ -74,8 +74,8 @@ export interface ArgumentsFrame {
  * vector: (#7929) the first `count` formals' incoming values, then the extras, taken before the count consumes them.
  * `callee` reads the invocation's function object: a closure's own, or (#8151) a top-level declaration's home. (#8269)
  * A body that rebinds the name gets the object in a slot marked as its `var`, which a `var` declaration names. No
- * function can capture it: a nested function has its own `arguments`, and an arrow naming it keeps the entry from
- * building the object (`mappedArgumentNames`).
+ * function can capture the slot: a nested function has its own `arguments`, and an arrow naming it keeps the entry from
+ * building the object (`mappedArgumentNames`). (#8900) An arrow captures the object of any other body.
  */
 export function entryArgumentsObject(
   owner: ts.SignatureDeclaration,
@@ -101,7 +101,7 @@ export function entryArgumentsObject(
     scope.set("arguments", binding);
   } else scope.set("arguments", { kind: "local", value, type: irDynamic() });
   const mapped = mappedArgumentNames(owner);
-  if (strict || !mapped || !mapped.size) return { count, vector: argv, object: { owner, value } };
+  if (strict || !mapped || !mapped.size) return { count, vector: argv };
   const parameters = new Set<string>();
   // Duplicate parameter names are resolved before consulting the actual arity (§10.4.4.7).
   // An absent rightmost duplicate has an independent undefined binding even when an earlier index was supplied.
@@ -117,7 +117,7 @@ export function entryArgumentsObject(
     parameters.add(name);
     scope.set(name, { kind: "mappedParameter", cell, type: irDynamic(), bodyVar: owner.body });
   }
-  return { count, vector: argv, object: { owner, value } };
+  return { count, vector: argv };
 }
 
 /** The entry's count and its arguments as a vector: the extras are taken before the count consumes them. */
@@ -186,13 +186,18 @@ function requireDynamicIncoming(incoming: readonly IrValueId[], builder: IrFunct
     demoteToLegacy("body-shape-rejected", ENTRY_REQUIRED);
 }
 
+/** (#8229) Whether the entry of a class member that has a frame builds it: on the Prepared path, in strict code. */
+const servesClassMembers = (options: Pick<AstToIrOptions, "unselected" | "functionCodeStrict">): boolean =>
+  options.unselected === true && options.functionCodeStrict === true;
+
 /**
  * Everything an indexed read takes at entry, before a nested call can replace it. (#7717, #8464) A function
- * expression's, an object method's and an accessor's frame is a declaration's; only synchronous generators take a class method frame.
+ * expression's, an object method's and an accessor's frame is a declaration's; (#8229) a class member's is served on the
+ * Prepared path only.
  *
  * The caller sets `count` (`emitDynArgumentsLength`) after this returns, never before: reading the count clears the
  * published extras (`__extra_args`) this frame takes. The count stays the caller's because a declaration reads it only
- * once its parameter preamble has run, and a constructor takes no count.
+ * once its parameter preamble has run, and a typed _init constructor takes no count.
  */
 export function functionArgumentsFrame(
   fn: ts.SignatureDeclaration,
@@ -201,6 +206,7 @@ export function functionArgumentsFrame(
   builder: IrFunctionBuilder,
 ): ArgumentsFrame | undefined {
   if (!hasArgumentsFrame(fn)) return undefined;
+  if (hasClassArgumentsFrame(fn) && !servesClassMembers(options)) return undefined;
   const { use, writes, deletes, extras, computedReads } = argumentsUsePlan(fn);
   if (use === "indexed" && options.unselected && options.functionCodeStrict !== undefined) {
     const slots = new Map<number, MutablePosition>();
@@ -249,7 +255,12 @@ export function declarationArgumentsFrame(
   funcName: string,
 ): ArgumentsFrame | undefined {
   const home = options.ownFunctionObject;
-  const read = home && (() => builder.emitGlobalGet(home.globalRef, home.type));
+  // Class code is strict. CreateUnmappedArgumentsObject installs the throwing
+  // callee accessor, so the mapped callee operand is never observed.
+  const read =
+    hasClassArgumentsFrame(fn) && servesClassMembers(options)
+      ? () => builder.emitDynUndefined()
+      : home && (() => builder.emitGlobalGet(home.globalRef, home.type));
   const cx = { builder, resolver: options.resolver, funcName };
   const object = read && entryArgumentsObject(fn, options.functionCodeStrict, read, incoming, cx, scope);
   if (object) return object;
@@ -263,20 +274,26 @@ export function entryCount(frame: ArgumentsFrame): IrValueId {
   return frame.count;
 }
 
+/** What a read of an arguments object asks of the function it is in. */
+export interface ArgumentsReader {
+  readonly argumentsFrame?: ArgumentsFrame;
+  readonly scope: ReadonlyMap<string, ScopeBinding>;
+  readonly funcName: string;
+}
+
 /**
  * The value of `expr` when it reads `arguments.length` of an arguments object: `entry`, the count the reading
  * function took at entry. `undefined` when `expr` reads no arguments object (a property of anything else, or of a
- * declared binding named `arguments`).
+ * declared binding named `arguments`), or one the owner's entry built, whose `length` is a property.
  */
 export function argumentsLengthRead(
   expr: ts.PropertyAccessExpression | ts.ElementAccessExpression,
-  frame: ArgumentsFrame | undefined,
-  funcName: string,
+  { argumentsFrame, scope, funcName }: ArgumentsReader,
 ): IrValueId | undefined {
   const receiver = argumentsLengthReceiver(expr);
   const owner = receiver && argumentsObjectOwner(receiver);
-  if (owner === undefined || frame?.object?.owner === owner) return undefined;
-  const entry = frame?.count;
+  if (owner === undefined || (needsArgumentsObject(owner) && scope.has("arguments"))) return undefined;
+  const entry = argumentsFrame?.count;
   const use = ownArgumentsObjectUse(owner);
   if (entry === undefined || (use !== "length" && use !== "indexed"))
     demoteToLegacy(
@@ -288,6 +305,6 @@ export function argumentsLengthRead(
 
 /** A body needing a materialized arguments object stays on the Prepared run-time abort path. */
 export function refuseArgumentsObjectUse(fn: ts.SignatureDeclaration, unselected: true | undefined, funcName: string) {
-  if (unselected && ownArgumentsObjectUse(fn) === "other")
+  if (unselected && needsArgumentsObject(fn))
     demoteToLegacy("body-shape-rejected", `ir/from-ast: arguments object beyond arguments.length (${funcName})`);
 }

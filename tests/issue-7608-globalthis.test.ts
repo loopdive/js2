@@ -77,20 +77,33 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it(
-    "refuses a script var without an initializer, which keeps the global object's own property (§16.1.7)",
+    "(#7672) a script var without an initializer keeps the global object's own property (§16.1.7)",
+    () =>
+      agreesWithNode(
+        "var globalThis; var out = typeof globalThis + (globalThis === this);",
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+
+  it(
+    "refuses a write of the name by name",
     async () =>
-      expect(await refusal("var globalThis; var out = typeof globalThis;", runnerOptions())).toContain(
-        "script var 'globalThis' binds the global's existing globalThis",
+      expect(await refusal("globalThis = 1; var out = 'w';", runnerOptions())).toContain(
+        'assignment to undeclared identifier "globalThis"',
       ),
     SLOW,
   );
 
   it.each([
-    ["the name", "globalThis = 1; var out = 'w';", 'assignment to undeclared identifier "globalThis"'],
-    ["a member through it", "globalThis.x = 1; var out = 'w';", 'identifier "globalThis" is not in scope'],
+    "globalThis.x = 1; var out = 'w';",
+    "globalThis.x = 1; var out = String(globalThis.x) + ('x' in globalThis);",
+    "globalThis.f = function () { return 2; }; var out = String(globalThis.f());",
   ])(
-    "refuses a write of %s by name",
-    async (_label, source, message) => expect(await refusal(source, runnerOptions())).toContain(message),
+    "(#9014) stores a member through it: %s",
+    (source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut),
     SLOW,
   );
 });

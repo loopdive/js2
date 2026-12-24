@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
-import { dateTimeClip, dateTimeValue } from "./date-time-clip.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 
 interface CalendarDefinition {
   readonly locals: LocalDef[];
-  readonly body: Instr[];
+  readonly body: NeutralInstr[];
 }
 
 // ─── Packed civil-date decode (negative-year safe) ──────────────────────────
@@ -23,12 +23,17 @@ interface CalendarDefinition {
 // on the stack (consumed) and write the requested field. They assume the value
 // is `__date_civil_from_days`'s output so `mmdd` is non-negative.
 
+/** A neutral or a GC body: both take plain instructions. */
+interface PlainSink {
+  push(...instrs: PlainInstr[]): unknown;
+}
+
 /**
  * Emit `floor(packed / 10000)` (the calendar year) from a packed civil value
  * on the stack. `tmpLocal` is a scratch i64 local. Leaves the year i64 on the
  * stack.
  */
-export function emitPackedYear(out: Instr[], tmpLocal: number): void {
+export function emitPackedYear(out: PlainSink, tmpLocal: number): void {
   // tmp = packed
   out.push({ op: "local.tee", index: tmpLocal });
   // q = packed / 10000  (trunc toward zero)
@@ -57,7 +62,7 @@ export function emitPackedYear(out: Instr[], tmpLocal: number): void {
  * holds the packed value; `yearTmp` is a scratch i64 local for the floored
  * year. Leaves the `mmdd` i64 on the stack.
  */
-export function emitPackedMmdd(out: Instr[], tmpLocal: number, yearTmp: number): void {
+export function emitPackedMmdd(out: PlainSink, tmpLocal: number, yearTmp: number): void {
   emitPackedYear(out, tmpLocal); // floor year on stack; packed in tmpLocal
   out.push({ op: "local.set", index: yearTmp });
   // mmdd = packed - year*10000
@@ -72,7 +77,7 @@ export function emitPackedMmdd(out: Instr[], tmpLocal: number, yearTmp: number):
 
 /** Howard Hinnant civil_from_days on days since the epoch: `year * 10000 + month * 100 + day` (month 1-12). */
 export function buildDateCivilFromDays(): CalendarDefinition {
-  const body: Instr[] = [];
+  const body: NeutralInstr[] = [];
 
   // z += 719468  (shift epoch from 1970-01-01 to 0000-03-01)
   body.push(
@@ -241,7 +246,7 @@ export function buildDateCivilFromDays(): CalendarDefinition {
 
 /** Howard Hinnant days_from_civil on integral year, 1-based month, and day. */
 export function buildDateDaysFromCivil(): CalendarDefinition {
-  const body: Instr[] = [];
+  const body: NeutralInstr[] = [];
 
   // y -= (m <= 2) ? 1 : 0
   body.push(
@@ -342,120 +347,5 @@ export function buildDateDaysFromCivil(): CalendarDefinition {
       { name: "$doe", type: { kind: "i64" } },
     ],
     body,
-  };
-}
-
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const f64 = (value: number): Instr => ({ op: "f64.const", value });
-const i64 = (value: bigint): Instr => ({ op: "i64.const", value });
-
-/** MakeDay, MakeTime, MakeDate and TimeClip over seven already coerced values. */
-export function buildDateUTC(daysFromCivil: FuncHandle): CalendarDefinition {
-  const year = 7,
-    month = 8,
-    remainder = 9,
-    normalizedYear = 10,
-    combined = 11,
-    clipped = 12;
-  const reject = (test: Instr[]): Instr[] => [
-    ...test,
-    { op: "if", blockType: { kind: "empty" }, then: [f64(NaN), { op: "return" }] },
-  ];
-  const part = (index: number, scale: number): Instr[] => [
-    get(index),
-    { op: "f64.trunc" },
-    f64(scale),
-    { op: "f64.mul" },
-  ];
-  const time = [
-    ...part(3, 3600000),
-    ...part(4, 60000),
-    { op: "f64.add" } as Instr,
-    ...part(5, 1000),
-    { op: "f64.add" } as Instr,
-    get(6),
-    { op: "f64.trunc" } as Instr,
-    { op: "f64.add" } as Instr,
-  ];
-  return {
-    locals: [
-      { name: "year", type: { kind: "f64" } },
-      { name: "month", type: { kind: "i64" } },
-      { name: "remainder", type: { kind: "i64" } },
-      { name: "normalizedYear", type: { kind: "f64" } },
-      { name: "combined", type: { kind: "f64" } },
-      { name: "clipped", type: { kind: "i64" } },
-    ],
-    body: [
-      ...Array.from({ length: 7 }, (_, index) =>
-        reject([get(index), { op: "f64.abs" }, f64(Number.MAX_VALUE), { op: "f64.le" }, { op: "i32.eqz" }]),
-      ).flat(),
-      get(0),
-      { op: "f64.trunc" },
-      set(year),
-      get(year),
-      f64(0),
-      { op: "f64.ge" },
-      get(year),
-      f64(99),
-      { op: "f64.le" },
-      { op: "i32.and" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [get(year), f64(1900), { op: "f64.add" }, set(year)],
-      },
-      // Month normalization needs the exact integer remainder, including negative months.
-      ...reject([get(1), { op: "f64.abs" }, f64(2 ** 63), { op: "f64.ge" }]),
-      get(1),
-      { op: "i64.trunc_f64_s" },
-      set(month),
-      get(month),
-      i64(12n),
-      { op: "i64.rem_s" },
-      set(remainder),
-      get(year),
-      get(month),
-      i64(12n),
-      { op: "i64.div_s" },
-      get(remainder),
-      i64(0n),
-      { op: "i64.lt_s" },
-      { op: "i64.extend_i32_s" },
-      { op: "i64.sub" },
-      { op: "f64.convert_i64_s" },
-      { op: "f64.add" },
-      set(normalizedYear),
-      // Within this bound the first day of the balanced month is exactly representable as a Number.
-      ...reject([get(normalizedYear), { op: "f64.abs" }, f64(2 ** 44), { op: "f64.gt" }]),
-      get(normalizedYear),
-      { op: "i64.trunc_f64_s" },
-      get(remainder),
-      i64(12n),
-      { op: "i64.add" },
-      get(remainder),
-      get(remainder),
-      i64(0n),
-      { op: "i64.lt_s" },
-      { op: "select" },
-      i64(1n),
-      { op: "i64.add" },
-      i64(1n),
-      { op: "call", funcIdx: daysFromCivil },
-      { op: "f64.convert_i64_s" },
-      get(2),
-      { op: "f64.trunc" },
-      { op: "f64.add" },
-      f64(1),
-      { op: "f64.sub" },
-      f64(86400000),
-      { op: "f64.mul" },
-      ...time,
-      { op: "f64.add" },
-      ...dateTimeClip(combined),
-      set(clipped),
-      ...dateTimeValue(clipped),
-    ],
   };
 }

@@ -4,12 +4,14 @@
 // reference, which `JSValue` tag a record has, and the number that tells its type at run time.
 //
 // A reference that can hold any JavaScript value or object is a NaN-boxed QuickJS `JSValue` in an i64. So is a
-// reference to a string of unknown form, because only the tag tells a rope from a flat string. A reference to a record
-// or sequence of one other type is its address in an i32, and a function is its slot in the function table.
+// reference to a string of unknown form, because only the tag tells a rope from a flat string. (#8427) A number and a
+// Boolean have no record: the `JSValue` is all there is. A reference to a record or sequence of one other type is its
+// address in an i32, and a function is its slot in the function table.
 
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { ArrayTypeDef, FuncTypeDef, StructTypeDef, TypeDef } from "../../wasm/model/module-records.js";
-import type { RecordRole, RecordRoles } from "../../wasm/model/record-roles.js";
+import { NO_OBJECT } from "../../wasm/model/neutral-instructions.js";
+import type { RecordRole } from "../../wasm/model/record-roles.js";
 import { canonicalTypes } from "../../wasm/physical/canonical-types.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
@@ -17,27 +19,37 @@ import { I32, I64 } from "./emit.js";
 
 type Definition = FuncTypeDef | StructTypeDef | ArrayTypeDef;
 
+/** Whether a declared type says that its values are never null. */
+export const isNeverNull = (type: ValType): boolean => type.kind === "ref" || type.kind === "ref_extern";
+/** The type of a variable: it starts as null whatever its declaration says. */
+export const withNull = (type: ValType): ValType =>
+  type.kind === "ref" ? { ...type, kind: "ref_null" } : type.kind === "ref_extern" ? { kind: "externref" } : type;
+export const withoutNull = (type: ValType): ValType => (type.kind === "ref_null" ? { ...type, kind: "ref" } : type);
+export type Primitive = Extract<RecordRole, "number" | "boolean">;
+
 export class DeclaredTypes {
   readonly #definitions: readonly Definition[];
   readonly #parents: readonly (number | undefined)[];
   /** Two declarations of one structure and role are one type and share a canonical number. */
   readonly #canonical: readonly number[];
-  readonly #roles: RecordRoles;
   /**
    * By canonical number: preorder numbers over the subtype forest, from 1. A type and its subtypes are the interval
    * `[first, last]`.
    */
   readonly #ranges: { first: number; last: number }[] = [];
 
-  constructor(types: readonly TypeDef[], roles: RecordRoles) {
+  constructor(types: readonly TypeDef[]) {
     const flat = indexPhysicalTypes(types).entries.map((entry) => entry.definition);
     this.#definitions = flat.map((d) => (d.kind === "sub" ? d.type : d));
     this.#parents = flat.map((d) => {
       const parent = d.kind === "sub" ? d.superType : d.kind === "struct" ? d.superTypeIdx : undefined;
       return parent === null || parent === -1 ? undefined : parent;
     });
-    this.#roles = roles;
-    this.#canonical = canonicalTypes(types, new Map(), { id: 0 }, roles);
+    const roles = this.#definitions.flatMap((_, type) => {
+      const role = this.role(type);
+      return role ? [[type, role] as const] : [];
+    });
+    this.#canonical = canonicalTypes(types, new Map(), { id: 0 }, new Map(roles));
     this.#number();
     const subtype = this.#definitions.findIndex((d, type) => d.kind === "func" && this.#parents[type] !== undefined);
     if (subtype >= 0) fail(`function type ${subtype} has a supertype`);
@@ -81,6 +93,13 @@ export class DeclaredTypes {
     const d = this.definition(type);
     return d.kind === "array" ? d : fail(`type ${type} is not a sequence`);
   }
+  /** What an element of the sequence is where nothing says so: null or zero. */
+  defaultElement(type: number): ValType {
+    const { element } = this.sequence(type);
+    return isNeverNull(element)
+      ? fail(`the elements of sequence ${type} are never null, so none is the default`)
+      : element;
+  }
   signature(type: number): FuncTypeDef {
     const d = this.definition(type);
     return d.kind === "func" ? d : fail(`type ${type} is not a function type`);
@@ -89,7 +108,12 @@ export class DeclaredTypes {
     return this.#parents[type];
   }
   role(type: number): RecordRole | undefined {
-    return this.#roles.get(type);
+    const d = this.definition(type);
+    return d.kind === "func" ? undefined : d.role;
+  }
+  primitive(type: number): Primitive | undefined {
+    const role = this.role(type);
+    return role === "number" || role === "boolean" ? role : undefined;
   }
 
   /** The numbers of `type` and its subtypes; `type` itself has the first. */
@@ -104,10 +128,12 @@ export class DeclaredTypes {
 
   /** The `JS_TAG_*` of a boxed reference to `type`, which its nearest ancestor with a role gives it. */
   tag(type: number): number {
+    if (type === NO_OBJECT) return JS_TAG.MODULE; // only ever null, which carries no tag
     for (let at: number | undefined = type; at !== undefined; at = this.parent(at)) {
       const role = this.role(at);
       if (role === "flat-string") return JS_TAG.STRING;
       if (role === "string-rope") return JS_TAG.STRING_ROPE;
+      if (role === "undefined") return JS_TAG.UNDEFINED;
     }
     return JS_TAG.MODULE;
   }
@@ -122,10 +148,17 @@ export class DeclaredTypes {
         return true;
       case "ref":
       case "ref_null":
-        return type.typeIdx < 0 || this.role(type.typeIdx) === "string";
+        if (type.typeIdx < 0) return type.typeIdx !== NO_OBJECT;
+        return this.role(type.typeIdx) === "string" || this.primitive(type.typeIdx) !== undefined;
       default:
         return false;
     }
+  }
+  /** Whether a value of `type` can be the address of an object. */
+  isReference(type: ValType): boolean {
+    if (type.kind !== "ref" && type.kind !== "ref_null") return this.isValue(type);
+    if (type.typeIdx < 0) return true;
+    return this.primitive(type.typeIdx) === undefined && this.definition(type.typeIdx).kind !== "func";
   }
   /** The core Wasm type of a local, global, parameter or result of `type`. */
   carrier(type: ValType): ValType {

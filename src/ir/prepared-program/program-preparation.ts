@@ -12,12 +12,18 @@ import { observePreparedIrProgram } from "./program-observation.js";
 import type { RuntimeManifestPolicy } from "../runtime-manifest.js";
 import { prepareNumberFormatRuntimeSupport } from "../../frontend/builtins/prepare-number-format.js";
 import { locatedFailure } from "../program/owner.js";
+import { readCallProfile, type CallTargetProfile } from "../../shared/contracts/prepared-call-profile.js";
+import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 
 export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
   /** Internal resolved projection requests; all consume the same semantic module. */
   readonly runtimePolicies?: readonly RuntimeManifestPolicy[];
   /** `PreparedIrProgram.wholeRuntime`. */
   readonly wholeRuntime?: true;
+  readonly inlineProfile?: {
+    readonly profile: CallTargetProfile;
+    readonly hashesByFile: ReadonlyMap<string, string>;
+  };
 }
 
 /** One complete preparation before any backend has permission to allocate or emit. */
@@ -33,44 +39,36 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
       "runtime policies duplicate a backend/target pair or omit the source preparation policy",
     );
   }
-  if (
-    input.promiseDelayProjection === "standalone-native" &&
-    policies.some((policy) => policy.backend !== "wasmgc" || policy.target !== "standalone")
-  )
+  if (input.promiseDelayProjection === "standalone-native" && policies.some((policy) => policy.target !== "standalone"))
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "native Promise-delay source projection cannot request a runtime projection outside wasmgc:standalone",
+      "native Promise-delay source projection cannot request a runtime projection outside the standalone target",
     );
-  if (
-    input.asyncFamilyProjection === "standalone-native" &&
-    policies.some((policy) => policy.backend !== "wasmgc" || policy.target !== "standalone")
-  )
+  if (input.asyncFamilyProjection === "standalone-native" && policies.some((policy) => policy.target !== "standalone"))
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "native async family source projection cannot request a runtime projection outside wasmgc:standalone",
+      "native async family source projection cannot request a runtime projection outside the standalone target",
     );
   if (
     input.nativeStringValueProjection === "standalone-native" &&
-    policies.some((policy) => policy.backend !== "wasmgc" || policy.target !== "standalone")
+    policies.some((policy) => policy.target !== "standalone")
   )
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "native string-value source projection cannot request a runtime projection outside wasmgc:standalone",
+      "native string-value source projection cannot request a runtime projection outside the standalone target",
     );
   if (
     input.nativeStringOutputProjection === "standalone-native" &&
-    policies.some((policy) => policy.backend !== "wasmgc" || policy.target !== "standalone")
+    policies.some((policy) => policy.target !== "standalone")
   )
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "native string output projection cannot request a runtime projection outside wasmgc:standalone",
+      "native string output projection cannot request a runtime projection outside the standalone target",
     );
   const source = prepareIrProgramSources(input);
   if (source.kind !== "prepared") return source;
   const regexp =
-    input.policy.backend === "wasmgc" &&
-    input.policy.target === "standalone" &&
-    input.policy.stringConst?.storage === "native"
+    input.policy.target === "standalone" && input.policy.stringConst?.storage === "native"
       ? realizeRegExpLiteralCalls(source.ir.functions, source.allocations)
       : undefined;
   if (regexp?.kind === "unsupported")
@@ -87,23 +85,41 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
     regexp?.kind === "prepared"
       ? { schema: "ir-runtime-support-v1" as const, batches: formatter?.batches ?? [], regexpLiterals: regexp.table }
       : formatter;
-  if (
-    runtimeSupport !== undefined &&
-    policies.some((policy) => policy.backend !== "wasmgc" || policy.target !== "standalone")
-  )
+  if (runtimeSupport !== undefined && policies.some((policy) => policy.target !== "standalone"))
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "formatter runtime support cannot request a runtime projection outside wasmgc:standalone",
+      "formatter runtime support cannot request a runtime projection outside the standalone target",
     );
   const typed = captureTypedIrProgramInput(withRegexp, runtimeSupport);
   const controls = resolveIrPreparationControlsFromEnv();
   const counters = createGvnCounters();
+  let inlineHeat: PreparedCallHeat | undefined;
+  if (
+    input.inlineProfile &&
+    policies.length === 1 &&
+    input.policy.backend === "wasmgc" &&
+    input.policy.target === "standalone"
+  ) {
+    const { profile, hashesByFile } = input.inlineProfile;
+    const hashes = new Map(typed.inventory.sources.map((row) => [row.id, hashesByFile.get(row.originalFileName)]));
+    const sites = new Map(
+      [...typed.inventory.allUnits, ...typed.derivedUnits].flatMap((unit) => {
+        const sourceSha256 = hashes.get(unit.sourceId);
+        return sourceSha256 === undefined ? [] : [[unit.id, { sourceId: unit.sourceId, sourceSha256 }] as const];
+      }),
+    );
+    const rows = readCallProfile(profile, sites, "unit");
+    if (rows.size)
+      inlineHeat = (caller, call, target) =>
+        call.result === null ? 0 : (rows.get(caller.unitId)?.get(call.result)?.get(target.unitId) ?? 0);
+  }
   let result: IrProgramPreparationResult;
   try {
     result = prepareTypedIrProgram(
       typed,
       { policy: input.policy, runtimePolicies: policies, controls, wholeRuntime: input.wholeRuntime },
       counters,
+      inlineHeat,
     );
   } finally {
     recordLegacyGvnCountersOnce(counters);

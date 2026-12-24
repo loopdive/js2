@@ -1,32 +1,36 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The realm's RegExp methods: `test`, (#7715) `exec`, (#7700) String.prototype.replace's @@replace and (#7920)
- * String.prototype.match's @@match. The module keeps #7722's name because it is an entry of an active
- * compiler-boundaries layer, which a rename would demote (`check-compiler-boundaries.mjs`); renaming it needs a
- * moves-aware gate. `test` is RegExpExec, which honours a program's own `exec`; `exec` is RegExpBuiltinExec. All
- * convert their strings ({@link argumentString}), brand the RegExp ({@link requireRegExp}) and match from its
- * `lastIndex` in the realm ({@link builtinExec}); `test` and `match` call the built-in only where the RegExp's `exec`
- * is the realm's own ({@link execDispatch}), and (#7826) `replace` and split only where the RegExp's protocol is
- * %RegExp.prototype%'s ({@link ownProtocol}). The realm contract differs: a Boolean for `test`, the match Array or
- * `null` for `exec` and `match`, the replaced string for `replace`.
+ * The realm's RegExp methods: `test`, (#7715) `exec` and (#7920, #8389) @@match and @@search, for
+ * String.prototype.match and search and as RegExp.prototype's own functions, with the steps @@replace and @@split
+ * share with them (`regexp-symbol-replace.ts`, `dynamic-string-replace.ts`, `dynamic-regexp-split.ts`). The module
+ * keeps #7722's name because it is an entry of an active compiler-boundaries layer, which a rename would demote
+ * (`check-compiler-boundaries.mjs`); renaming it needs a moves-aware gate. `test` is RegExpExec, which honours a
+ * program's own `exec`; `exec` is RegExpBuiltinExec. All convert their strings ({@link argumentString}), brand the
+ * RegExp ({@link requireRegExp}) and match from its `lastIndex` in the realm ({@link builtinExec}); `test` and `match`
+ * call the built-in only where the RegExp's `exec` is the realm's own ({@link execDispatch}), and (#7826) `replace`
+ * and split only where the RegExp's protocol is %RegExp.prototype%'s ({@link ownProtocol}). The realm contract
+ * differs: a Boolean for `test`, the match Array or `null` for `exec` and `match`, the replaced string for `replace`.
  */
 import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
-import { getNamed, realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
+import { getNamed, realmCall, typeErrorAnswer, whereInherits } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
-import { holdsFamily, holdsRegExpExec, objectKinds } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
-import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains.js";
+import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
+import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import { type Arm, I32, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import { unlessProxy } from "./proxy-target-checks.js";
+import { regExpCreate } from "./dynamic-regexp-construction.js";
+import { hasDefaultRegExpMatch, isRealmRegExp } from "./is-regexp.js";
 import { regexpSearchResult } from "./regexp-search-result.js";
 import { flagsString, globalMatch } from "./regexp-global-match.js";
-import { functionReplace } from "./regexp-function-replace.js";
-import { stringReplace } from "./dynamic-string-replace.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
+import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { REGEXP_GLOBAL_ANSWER } from "../../shared/contracts/regexp-global-answer.js";
 
 type MatchContract = (typeof REGEXP_MATCH_CONTRACTS)[number];
@@ -36,29 +40,48 @@ type TrailingOperands<C extends MatchContract> = C extends "js.object.regexp-rep
   : readonly [];
 /** What RegExpExec takes from a program's `exec`. */
 const EXEC_ANSWERS: readonly CarrierKind[] = ["null", "object", "function"];
+type MatchOrSearch = "match" | "search";
+/** The abort of a String method that makes a RegExp, where no member read of the source names it (`var { match } = s`). */
+export const NO_EXEC_RESULT = "in a program that does not hold RegExp";
 
-/** RegExp.prototype.test applies ToString before RegExpExec and reports whether it returned an object. */
-export function regexpTest(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const { instr, receiver, args } = call;
-  const incompatible = (r: IrValueId): IrInstr[] =>
-    typeErrorAnswer(b, call.instr, "RegExp.prototype.test requires an object receiver", r);
-  const object: Arm = (r) => {
+/**
+ * The generic RegExp `method`, which any object may receive: a receiver that is no object is the TypeError, then
+ * ToString of the first argument, the subject of `body`. A Proxy, whose properties the realm's reads do not answer, is
+ * the abort.
+ */
+export const onObjectReceiver =
+  (method: string, body: (b: ObjectStaticBuilders, call: BuiltinCall, subject: IrValueId) => Arm) =>
+  (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
+    const { instr, receiver, args } = call;
     const subject = b.fresh();
+    const run: Arm = (r) => [...argumentString(b, instr, args[0], subject), ...body(b, call, subject)(r)];
+    const object = holdsObject(b, instr, receiver);
     return [
-      ...argumentString(b, instr, args[0], subject),
-      ...execDispatch(
-        b,
-        instr,
-        receiver,
-        (exec, s) => programExec(b, call, receiver, exec, subject, (value, t) => execMatched(b, instr, value, t), s),
-        (s) => requireReceiverRegExp(b, call, (t) => builtinTest(b, call, subject, t), s),
-        r,
+      ...object.instrs,
+      b.branch(
+        object.cond,
+        unlessProxy(b, instr, receiver, `${method} on a Proxy`, () => run, CARRIER),
+        (r) => typeErrorAnswer(b, instr, `${method} requires an object receiver`, r),
+        result,
+        CARRIER,
       ),
     ];
   };
-  const isObject = holdsObject(b, instr, receiver);
-  return [...isObject.instrs, b.branch(isObject.cond, object, incompatible, result, CARRIER)];
-}
+
+/** RegExp.prototype.test reports whether RegExpExec returned an object. */
+export const regexpTest = onObjectReceiver(
+  "RegExp.prototype.test",
+  (b, call, subject) => (r) =>
+    execDispatch(
+      b,
+      call.instr,
+      call.receiver,
+      subject,
+      (value, s) => execMatched(b, call.instr, value, s),
+      (s) => requireReceiverRegExp(b, call, (t) => builtinTest(b, call, subject, t), s),
+      r,
+    ),
+);
 
 /** RegExp.prototype.exec is RegExpBuiltinExec on a branded receiver: the brand, then ToString, then the match. */
 export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
@@ -74,97 +97,11 @@ export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: I
   );
 }
 
-/**
- * (#7700) String.prototype.replace past RequireObjectCoercible: where `searchValue` is a realm RegExp, its @@replace
- * (§22.2.6.11) for the realm's own `exec`. ToString(this), IsCallable of `replaceValue`, then the flags read
- * ({@link ownProtocol}) and the realm's global answer ({@link byGlobal}). A string replacement is ToString, then the
- * realm's search loop: from 0 for a global RegExp, whose `lastIndex` the spec neither reads nor converts, else from
- * ToNumber(lastIndex). (#8347) A function replacement collects the realm exec's results (every match from 0, or the
- * one from `lastIndex`) and calls the function for each (`regexp-function-replace.ts`) through the dispatcher's
- * argument list; it needs the realm's `exec`, which a program whose RegExp literals may need indices withholds, and
- * the list's reader, which only a program whose `replace` calls may pass a function installs (`argumentLists`):
- * elsewhere a function replacement is the abort. (#7931) Any other search value is a string search
- * (`dynamic-string-replace.ts`), except in a program that names Symbol (any object may hold its own @@replace) and
- * for %RegExp.prototype% or an heir of it, whose @@replace is the realm's. A RegExp with an own property besides
- * `lastIndex` is the run-time abort.
- */
-export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const {
-    instr,
-    receiver,
-    args: [search, replacement],
-  } = call;
-  const unsupported = methodAbort(b, instr, "String.prototype.replace");
-  // (#7931) Where the program names Symbol, any search object may hold its own @@replace.
-  const notRegExp: Arm = b.program.objects.namesSymbol
-    ? unsupported("with a search value that is not a RegExp, in a program that names Symbol")
-    : (r) => stringReplace(b, call, unsupported, r);
-  if (search === undefined || !holdsFamily(b.program, "regexp")) return notRegExp(result);
-  const [subject, template] = [b.fresh(), b.fresh()];
-  const contract = "js.object.regexp-replace";
-  const fromZero: Arm = (r) => {
-    const start = b.fresh();
-    return [
-      { kind: "const", value: { kind: "f64", value: 0 }, result: start, resultType: F64 },
-      realmCall(contract, [search, subject, start, template], r),
-    ];
-  };
-  const fromLastIndex: Arm = (r) => builtinExec(b, instr, search, subject, contract, [template], r);
-  const replaced: Arm = (r) => [
-    ...argumentString(b, instr, replacement, template),
-    ...unlessSubclassMade(b, instr, search, unsupported, (s) =>
-      ownProtocol(b, search, unsupported, byGlobal(b, fromZero, fromLastIndex), s),
-    )(r),
-  ];
-  const exec: Arm = (r) => builtinExec(b, instr, search, subject, "js.object.regexp-exec", [], r);
-  const functional = (replaceValue: IrValueId): Arm => {
-    if (!b.program.objects.argumentLists) return unsupported("with a function replacement");
-    if (!holdsRegExpExec(b.program.objects))
-      return unsupported("with a function replacement, in a program whose RegExp literals may need indices");
-    const gated =
-      (global: Arm, nonGlobal: Arm): Arm =>
-      (r) =>
-        ownProtocol(b, search, unsupported, byGlobal(b, global, nonGlobal), r);
-    return (r) => functionReplace(b, instr, search, subject, exec, replaceValue, gated, r);
-  };
-  const strings: Arm = (r) => {
-    const conversion = argumentString(b, instr, receiver, subject);
-    if (replacement === undefined) return [...conversion, ...replaced(r)];
-    // The kinds of a carried string literal cannot rule a function out: the arm it takes is the program's.
-    const callable = b.holds(instr, replacement, ["function"]);
-    return [
-      ...conversion,
-      ...(callable.known === false
-        ? replaced(r)
-        : [...callable.instrs, b.branch(callable.cond, functional(replacement), replaced, r, CARRIER)]),
-    ];
-  };
-  const prototype = identityTest(
-    b,
-    instr,
-    REGEXP_PROTOTYPE_ID,
-    search,
-    unsupported("with RegExp.prototype as the search"),
-  );
-  const unbranded: Arm = (r) => {
-    const object = b.holds(instr, search, ["object"]);
-    const heir: Arm = (s) => [
-      ...prototype.instrs,
-      b.branch(
-        prototype.cond,
-        prototype.answer,
-        unlessRegExpHeir(b, search, unsupported, "replace", notRegExp),
-        s,
-        CARRIER,
-      ),
-    ];
-    return [...object.instrs, b.branch(object.cond, heir, notRegExp, r, CARRIER)];
-  };
-  return requireRegExp(b, instr, search, strings, unbranded, result);
-}
-
 /** An abort of the calling method, `detail` naming the unsupported case. */
 export type Unsupported = (detail: string) => Arm;
+
+/** The case of {@link unlessSubclassMade} in a method that aborts for it. */
+export const OTHER_PROTOTYPE = "on a RegExp whose prototype is not RegExp.prototype";
 
 /** The run-time aborts of the built-in `method` called at `instr`. */
 export const methodAbort =
@@ -178,56 +115,85 @@ export const methodAbort =
  * object ((#8150) the realm's answer reads its guard mark: `NativeRealmIntrinsic.guarded`) and `regexp`'s only own
  * property is `lastIndex`: so its `exec`, `constructor` and flags are the realm's and the realm's matcher answers for
  * them, given that %RegExp.prototype% is its [[Prototype]] ({@link unlessSubclassMade}). Then `then` with the realm's
- * i32 `js.object.regexp-global` answer, else the abort: any other own property, or a changed prototype, may shadow
+ * i32 `js.object.regexp-global` answer, else `shadowed`: any other own property, or a changed prototype, may shadow
  * one of them.
  */
-export function ownProtocol(
+export function byProtocol(
+  b: ObjectStaticBuilders,
+  regexp: IrValueId,
+  shadowed: Arm,
+  then: (flags: IrValueId, result: IrValueId) => IrInstr[],
+  result: IrValueId,
+): IrInstr[] {
+  const [flags, isShadowed] = [b.fresh(), b.fresh()];
+  return [
+    ...shadowedProtocol(b, regexp, flags, isShadowed),
+    b.branch(isShadowed, shadowed, (r) => then(flags, r), result, CARRIER),
+  ];
+}
+
+/** The realm's i32 answer for `regexp` into `flags`, and whether it is that its protocol may be shadowed. */
+export const shadowedProtocol = (
+  b: ObjectStaticBuilders,
+  regexp: IrValueId,
+  flags: IrValueId,
+  isShadowed: IrValueId,
+): IrInstr[] => [
+  realmCall("js.object.regexp-global", [regexp], flags),
+  ...flagsAnswer(b, flags, REGEXP_GLOBAL_ANSWER.shadowed, isShadowed),
+];
+
+/** {@link byProtocol} of a method that aborts where the protocol may be shadowed. */
+export const ownProtocol = (
   b: ObjectStaticBuilders,
   regexp: IrValueId,
   unsupported: Unsupported,
   then: (flags: IrValueId, result: IrValueId) => IrInstr[],
   result: IrValueId,
-): IrInstr[] {
-  const [flags, shadowed] = [b.fresh(), b.fresh()];
-  return [
-    realmCall("js.object.regexp-global", [regexp], flags),
-    ...flagsAnswer(b, flags, REGEXP_GLOBAL_ANSWER.shadowed, shadowed),
-    b.branch(
-      shadowed,
-      unsupported("on a RegExp with an own property besides lastIndex"),
-      (r) => then(flags, r),
-      result,
-      CARRIER,
-    ),
-  ];
-}
+): IrInstr[] => byProtocol(b, regexp, unsupported("on a RegExp with an own property besides lastIndex"), then, result);
 
 /**
- * (#8441) `then` for a realm RegExp whose [[Prototype]] is %RegExp.prototype%, else the abort: a class that extends
- * RegExp makes one that inherits the class's `exec`, `constructor` and flags, which {@link ownProtocol} does not see.
+ * (#8423) `then`, else the abort where a program that calls `compile` converts the object `value`: the conversion comes
+ * between a RegExp's protocol check and the read of its matcher, which the program's code may have changed.
+ */
+export const unlessRecompiling =
+  (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId | undefined, unsupported: Unsupported, then: Arm): Arm =>
+  (r) => {
+    if (value === undefined || !b.program.objects.recompilesRegExp) return then(r);
+    const object = holdsObject(b, instr, value);
+    const refused = unsupported("converting an object in a program that calls RegExp.prototype.compile");
+    return [...object.instrs, b.branch(object.cond, refused, then, r, CARRIER)];
+  };
+
+/**
+ * (#8441) `then` for a realm RegExp whose [[Prototype]] is %RegExp.prototype%, else `otherPrototype`: one that a class
+ * that extends RegExp made, or (#8211) `setPrototypeOf` gave another prototype, inherits an `exec`, `constructor` and
+ * flags that {@link byProtocol} does not see.
  */
 export function unlessSubclassMade(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   regexp: IrValueId,
-  unsupported: Unsupported,
+  otherPrototype: Arm,
   then: Arm,
+  resultType: IrType = CARRIER,
 ): Arm {
-  const heritages = [...(b.program.objects.builtinHeritages ?? [])];
-  if (!heritages.some(({ family }) => family === "regexp")) return then;
+  const { newTargetConstructors, setsPrototypeOf } = b.program.objects;
+  const subclassed = [...(newTargetConstructors ?? [])].some(({ family }) => family === "regexp");
+  if (!subclassed && !setsPrototypeOf) return then;
   return (r) => {
     const prototype = b.fresh();
     const own = identityTest(b, instr, REGEXP_PROTOTYPE_ID, prototype, then);
     return [
       realmCall("js.object.get-prototype-of", [regexp], prototype),
       ...own.instrs,
-      b.branch(own.cond, own.answer, unsupported("on a RegExp made by a class that extends RegExp"), r, CARRIER),
+      b.branch(own.cond, own.answer, otherPrototype, r, resultType),
     ];
   };
 }
 
 /** The continuation of {@link ownProtocol} that takes `global` or `nonGlobal` by the realm's answer for the flag. */
-function byGlobal(b: ObjectStaticBuilders, global: Arm, nonGlobal: Arm) {
+export function byGlobal(b: ObjectStaticBuilders, global: Arm, nonGlobal: Arm) {
   return (flags: IrValueId, result: IrValueId): IrInstr[] => {
     const isGlobal = b.fresh();
     return [
@@ -247,38 +213,6 @@ function flagsAnswer(b: ObjectStaticBuilders, flags: IrValueId, expected: number
 }
 
 /**
- * (#8056) IsRegExp(`value`) (§7.2.8) is `method`'s TypeError, else `plain`. Only an object can be one. Where the program
- * names Symbol, any object may hold its own @@match, which decides first: the abort. Otherwise {@link isRegExp} decides,
- * and without the RegExp family no object is one.
- */
-export function unlessIsRegExp(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  method: string,
-  value: IrValueId | undefined,
-  plain: Arm,
-): Arm {
-  if (value === undefined || objectKinds(b.kinds.kindsOf(value)).length === 0) return plain;
-  if (b.program.objects.namesSymbol)
-    return (r) => {
-      const object = holdsObject(b, instr, value);
-      const ownMatch = methodAbort(
-        b,
-        instr,
-        method,
-      )("with an object argument where the program may define its @@match");
-      return [...object.instrs, b.branch(object.cond, ownMatch, plain, r, CARRIER)];
-    };
-  if (!holdsFamily(b.program, "regexp")) return plain;
-  const regexp: Arm = (r) =>
-    typeErrorAnswer(b, instr, `First argument to ${method} must not be a regular expression`, r);
-  return (r) => {
-    const [branded, matches] = [b.fresh(), b.fresh()];
-    return [...isRegExp(b, instr, value, branded, matches), b.branch(matches, regexp, plain, r, CARRIER)];
-  };
-}
-
-/**
  * `plain` where `value`, an object that is no realm RegExp, does not inherit %RegExp.prototype%; an heir's
  * @@`protocol` is the realm's, which needs a RegExp `this`: the abort.
  */
@@ -289,88 +223,72 @@ export function unlessRegExpHeir(
   protocol: string,
   plain: Arm,
 ): Arm {
-  return (r) => {
-    const [prototype, inherits] = [b.fresh(), b.fresh()];
-    return [
-      ...b.realmIntrinsic(REGEXP_PROTOTYPE_ID, prototype),
-      realmCall("js.object.inherits", [value, prototype], inherits),
-      b.branch(
-        inherits,
-        unsupported(`with an object that inherits RegExp.prototype's @@${protocol}`),
-        plain,
-        r,
-        CARRIER,
-      ),
-    ];
-  };
+  const heir = unsupported(`with an object that inherits RegExp.prototype's @@${protocol}`);
+  return whereInherits(b, value, (r) => b.realmIntrinsic(REGEXP_PROTOTYPE_ID, r), heir, plain, CARRIER);
 }
 
 /**
- * RegExpExec's choice: Get(R, "exec"), then `overridden` of it where it is a callable other than the realm's own
- * `exec`, else `builtin` (RegExpBuiltinExec).
+ * RegExpExec's choice: Get(R, "exec"), then where it is a callable other than the realm's own `exec`, a callable Proxy
+ * included, `answer` of its result over `subject` ({@link programExec}), else `builtin` (RegExpBuiltinExec).
  */
 function execDispatch(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   regexp: IrValueId,
-  overridden: (exec: IrValueId, result: IrValueId) => IrInstr[],
+  subject: IrValueId,
+  answer: (value: IrValueId, result: IrValueId) => IrInstr[],
   builtin: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const [name, key, exec, callable, different, override] = [
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-  ];
+  const [name, key, exec, different, override] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const callable = b.callable(instr, exec);
   const native = identityTest(b, instr, REGEXP_EXEC_ID, exec, builtin);
+  const call: Arm = (r) => [
+    {
+      kind: "call",
+      target: irClosureMethodReference(1),
+      args: [regexp, exec, subject],
+      result: r,
+      resultType: CARRIER,
+    },
+  ];
   return [
     b.text("exec", name),
     carried(name, key),
     realmCall("js.object.get", [regexp, key, regexp], exec),
     ...native.instrs,
-    ...b.anyKind(instr, ["function"], exec, callable),
+    ...callable.instrs,
     { kind: "unary", op: "i32.eqz", rand: native.cond, result: different, resultType: BOOLEAN },
-    { kind: "binary", op: "i32.and", lhs: callable, rhs: different, result: override, resultType: BOOLEAN },
-    b.branch(override, (r) => overridden(exec, r), native.answer, result, CARRIER),
+    { kind: "binary", op: "i32.and", lhs: callable.cond, rhs: different, result: override, resultType: BOOLEAN },
+    b.branch(override, programExec(b, instr, call, answer), native.answer, result, CARRIER),
   ];
 }
 
 /**
- * RegExpExec through the program's callable `exec` of `regexp` (§22.2.7.1 steps 2–3): its object or `null` result to
- * `answer`, any other value the TypeError.
+ * RegExpExec through a program's `exec`, called by `call` (§22.2.7.1 step 2): its object or `null` result to `answer`,
+ * any other value the TypeError. A Proxy, whose properties the realm's reads do not answer, is the abort.
  */
 function programExec(
   b: ObjectStaticBuilders,
-  call: BuiltinCall,
-  regexp: IrValueId,
-  exec: IrValueId,
-  subject: IrValueId,
+  instr: IrInstr,
+  call: Arm,
   answer: (value: IrValueId, result: IrValueId) => IrInstr[],
-  result: IrValueId,
-): IrInstr[] {
-  const { instr } = call;
-  if (!b.program.objects.functions) return b.abort(instr, "RegExpExec through an unsupported builtin", result);
+): Arm {
+  if (!b.program.objects.functions) return (r) => b.abort(instr, "RegExpExec through an unsupported builtin", r);
   const value = b.fresh();
-  return [
-    {
-      kind: "call",
-      target: irClosureMethodReference(1),
-      args: [regexp, exec, subject],
-      result: value,
-      resultType: CARRIER,
-    },
-    ...b.splitKinds(
+  const checked: Arm = (r) =>
+    b.splitKinds(
       instr,
       value,
       (kind) => EXEC_ANSWERS.includes(kind),
-      (r) => answer(value, r),
-      () => (r) => typeErrorAnswer(b, call.instr, "RegExp exec method must return an object or null", r),
-      result,
+      (s) => answer(value, s),
+      () => (s) => typeErrorAnswer(b, instr, "RegExp exec method must return an object or null", s),
+      r,
       CARRIER,
-    ),
+    );
+  return (r) => [
+    ...call(value),
+    ...unlessProxy(b, instr, value, "RegExpExec with a Proxy as its result", () => checked, CARRIER)(r),
   ];
 }
 
@@ -384,23 +302,8 @@ function execMatched(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, 
   ];
 }
 
-/** (#7699) Whether `value` has [[RegExpMatcher]], into `result`: an object the realm made a RegExp. */
-export function isRealmRegExp(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
-  const isObject = b.fresh();
-  return [
-    ...b.anyKind(instr, ["object"], value, isObject),
-    b.branch(
-      isObject,
-      (r) => [realmCall("js.object.is-regexp", [value], r)],
-      (r) => [booleanConst(false, r)],
-      result,
-      BOOLEAN,
-    ),
-  ];
-}
-
 /** RequireInternalSlot(R, [[RegExpMatcher]]): `branded` where `regexp` is a realm RegExp, else `otherwise`. */
-function requireRegExp(
+export function requireRegExp(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   regexp: IrValueId,
@@ -429,9 +332,9 @@ function builtinTest(b: ObjectStaticBuilders, call: BuiltinCall, subject: IrValu
 
 /**
  * RegExpBuiltinExec past the brand and ToString: [[Get]] and ToNumber of `regexp`'s `lastIndex` (the realm
- * completes ToLength), then the realm's match `contract` of `subject` from it.
+ * completes ToLength), then the realm's match `contract` of `subject` from it. `admit` may refuse the `lastIndex` read.
  */
-function builtinExec<C extends MatchContract>(
+export function builtinExec<C extends MatchContract>(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   regexp: IrValueId,
@@ -439,71 +342,76 @@ function builtinExec<C extends MatchContract>(
   contract: C,
   trailing: TrailingOperands<C>,
   result: IrValueId,
+  admit: (index: IrValueId, then: Arm) => Arm = (_, then) => then,
 ): IrInstr[] {
   const [index, start] = [b.fresh(), b.fresh()];
   const last = getNamed(b, regexp, "lastIndex", index);
-  return [
-    ...last.instrs,
-    last.get,
+  const match: Arm = (r) => [
     ...b.toNumber(instr, index, start),
-    realmCall(contract, [regexp, subject, start, ...trailing], result),
+    realmCall(contract, [regexp, subject, start, ...trailing], r),
   ];
+  return [...last.instrs, last.get, ...admit(index, match)(result)];
 }
 
 /**
- * IsRegExp(`value`) (§7.2.8) into `result` in the realm that cannot name Symbol.match, and whether `value` is a realm
- * RegExp into `branded`: the original @@match is present on a realm RegExp, on %RegExp.prototype% itself and on an
- * ordinary object inheriting it, which a program reaches without allocating a branded RegExp.
+ * RegExpExec(`regexp`, `subject`) (§22.2.7.1): the match Array, a program exec's object, or `null`. Each run reads
+ * `exec` again.
  */
-export function isRegExp(
+export const regexpExecution =
+  (b: ObjectStaticBuilders, instr: IrInstr, regexp: IrValueId, subject: IrValueId): Arm =>
+  (result) => {
+    const builtin: Arm = (r) =>
+      requireRegExp(
+        b,
+        instr,
+        regexp,
+        (v) => builtinExec(b, instr, regexp, subject, "js.object.regexp-exec", [], v),
+        (v) => typeErrorAnswer(b, instr, "RegExp exec requires a RegExp receiver", v),
+        r,
+      );
+    return execDispatch(b, instr, regexp, subject, (value, r) => [carried(value, r)], builtin, result);
+  };
+
+/**
+ * The realm's original @@`method` of the object `reg` over the string `subject`: §22.2.6.8 @@match reads the flags
+ * and collects a global RegExp's matches, §22.2.6.12 @@search saves and restores lastIndex around a single RegExpExec
+ * and answers the result's `index`. RegExpExec honours a program's own `exec`.
+ */
+function matchOrSearch(
   b: ObjectStaticBuilders,
   instr: IrInstr,
-  value: IrValueId,
-  branded: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
-  const inherited = b.fresh();
-  return [
-    ...isRealmRegExp(b, instr, value, branded),
-    ...hasDefaultRegExpMatch(b, instr, value, inherited),
-    { kind: "binary", op: "i32.or", lhs: branded, rhs: inherited, result, resultType: BOOLEAN },
-  ];
+  method: MatchOrSearch,
+  reg: IrValueId,
+  subject: IrValueId,
+): Arm {
+  const flags = b.fresh();
+  const once = regexpExecution(b, instr, reg, subject);
+  return (r) => {
+    if (method === "search") return regexpSearchResult(b, instr, reg, once, r);
+    const body = flagsString(b, instr, reg, flags);
+    const global = holdsLiteral(b, body, flags, "g");
+    return [...body, b.branch(global, (v) => globalMatch(b, instr, reg, subject, flags, once, v), once, r, CARRIER)];
+  };
 }
 
-/** Whether `pattern` is %RegExp.prototype% or an object inheriting it, into `result`. */
-function hasDefaultRegExpMatch(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  pattern: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
-  const [object, prototype, same, inherited] = Array.from({ length: 4 }, b.fresh);
-  return [
-    ...b.anyKind(instr, ["object"], pattern, object),
-    b.branch(
-      object,
-      (r) => [
-        ...b.realmIntrinsic(REGEXP_PROTOTYPE_ID, prototype),
-        b.intrinsic(instr, "js.value.strict_eq", [pattern, prototype], same),
-        realmCall("js.object.inherits", [pattern, prototype], inherited),
-        { kind: "binary", op: "i32.or", lhs: same, rhs: inherited, result: r, resultType: BOOLEAN },
-      ],
-      (r) => [booleanConst(false, r)],
-      result,
-      BOOLEAN,
-    ),
-  ];
-}
+/** (#8389) RegExp.prototype[@@`method`] as the realm's function: `run` over the subject of {@link onObjectReceiver}. */
+export const regexpSymbolMethod = (
+  method: Exclude<RegExpSymbolMethod["name"], "split">,
+  run: (b: ObjectStaticBuilders, call: BuiltinCall, subject: IrValueId) => Arm,
+) => onObjectReceiver(`RegExp.prototype[Symbol.${method}]`, run);
+
+/** (#8389) RegExp.prototype[@@match] and [@@search]. */
+export const regexpSymbolMatchOrSearch = (method: MatchOrSearch) =>
+  regexpSymbolMethod(method, (b, { instr, receiver }, subject) => matchOrSearch(b, instr, method, receiver, subject));
 
 /**
  * With the realm's original @@match and @@search, both string methods select the same receiver and perform the same
- * RegExpExec. Only @@match reads flags and collects global matches. @@search saves and restores lastIndex around
- * a single execution and returns the index property of the result.
+ * {@link matchOrSearch}: the pattern where it holds the original method, else a RegExp made of it.
  */
 export function regexpMatchOrSearch(
   b: ObjectStaticBuilders,
   call: BuiltinCall,
-  method: "match" | "search",
+  method: MatchOrSearch,
   result: IrValueId,
 ): IrInstr[] {
   const {
@@ -512,65 +420,22 @@ export function regexpMatchOrSearch(
     args: [pattern],
   } = call;
   const unsupported = methodAbort(b, instr, `String.prototype.${method}`);
-  if (b.program.objects.namesSymbol) return unsupported(`in a program that may override Symbol.${method}`)(result);
-  if (!holdsRegExpExec(b.program.objects))
-    return unsupported("in a program whose RegExp literals may need indices")(result);
-  const [subject, flags, reg] = Array.from({ length: 3 }, b.fresh);
-  const builtin: Arm = (r) =>
-    requireRegExp(
-      b,
-      instr,
-      reg,
-      (v) => builtinExec(b, instr, reg, subject, "js.object.regexp-exec", [], v),
-      (v) => typeErrorAnswer(b, call.instr, "RegExp exec requires a RegExp receiver", v),
-      r,
-    );
-  const once: Arm = (r) =>
-    execDispatch(
-      b,
-      instr,
-      reg,
-      (exec, v) => programExec(b, call, reg, exec, subject, (value, t) => [carried(value, t)], v),
-      builtin,
-      r,
-    );
-  const match: Arm = (r) => {
-    if (method === "search") return regexpSearchResult(b, instr, reg, once, r);
-    const body = flagsString(b, instr, reg, flags);
-    const global = holdsLiteral(b, body, flags, "g");
-    return [...body, b.branch(global, (v) => globalMatch(b, instr, reg, subject, flags, once, v), once, r, CARRIER)];
-  };
-  const fresh: Arm = (r) => {
-    const [source, empty, sourceRef, flagsRef, made, outside] = Array.from({ length: 6 }, b.fresh);
-    return [
-      ...unlessUndefined(
-        b,
-        instr,
-        pattern,
-        { absent: (v) => [b.text("", v)], present: (x) => (v) => b.stringOf(instr, x, v) },
-        source,
-        STRING,
-      ),
-      carried(source, sourceRef),
-      b.text("", empty),
-      carried(empty, flagsRef),
-      realmCall("js.object.construct-regexp", [sourceRef, flagsRef], made),
-      { kind: "unary", op: "ref.is_null", rand: made, result: outside, resultType: BOOLEAN },
-      b.branch(
-        outside,
-        unsupported("with a pattern outside the run-time compiler"),
-        (v) => [carried(made, v)],
-        r,
-        CARRIER,
-      ),
-    ];
-  };
+  if (mayReplaceSymbolMethod(b.program.objects, method))
+    return unsupported(`in a program that may override Symbol.${method}`)(result);
+  if (!holdsFamily(b.program, "regexp")) return unsupported(NO_EXEC_RESULT)(result);
+  const [subject, reg] = [b.fresh(), b.fresh()];
+  const match = matchOrSearch(b, instr, method, reg, subject);
+  const fresh = regExpCreate(b, instr, pattern, "", unsupported("with a pattern outside the run-time compiler"));
   if (pattern === undefined) return [...argumentString(b, instr, receiver, subject), ...fresh(reg), ...match(result)];
+  // (#8496) The source shows every pattern to be a RegExp; one with another prototype still comes here.
+  const other = b.program.objects.onlyRegExpPatterns
+    ? unsupported("with a pattern that is no RegExp the source shows, or one that does not inherit RegExp.prototype")
+    : fresh;
   const defaultMatch = b.fresh();
   return [
     ...hasDefaultRegExpMatch(b, instr, pattern, defaultMatch),
     ...argumentString(b, instr, receiver, subject),
-    b.branch(defaultMatch, (v) => [carried(pattern, v)], fresh, reg, CARRIER),
+    b.branch(defaultMatch, (v) => [carried(pattern, v)], other, reg, CARRIER),
     ...match(result),
   ];
 }

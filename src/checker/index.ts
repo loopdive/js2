@@ -14,9 +14,13 @@ import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
 import { bindRequireResultsAsVariables } from "./ordinary-require.js";
+import { withDeclaredNumbers } from "./declared-numbers.js";
+import { inEvaluationOrder } from "./evaluation-order.js";
+import { withFixedWidthTypes } from "./fixed-width-types.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
+import { asModule, parseUserSource } from "./parse-user-source.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
 // This module no longer probes `typeof window` / `typeof process` directly
@@ -385,6 +389,10 @@ export interface AnalyzeOptions {
   allowJs?: boolean;
   /** Skip semantic diagnostics collection (faster — checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
+  /** (#8886) The parameters of a graph's files that surely hold numbers; the result's checker types them so. */
+  numberParameters?: (checker: ts.TypeChecker, sources: readonly ts.SourceFile[]) => readonly ts.ParameterDeclaration[];
+  /** (#8930) Annotations such as `: i32`, by an alias `type i32 = number`, convert what is stored under them. */
+  fixedWidthTypes?: boolean;
   /**
    * Node API emulation (#2603), opt-in via `--emulate node`. Serves a synthetic
    * ambient `process` declaration so the checker resolves the Node globals
@@ -465,6 +473,8 @@ export interface AnalyzeOptions {
    * disk to read.
    */
   tsconfig?: string | false;
+  /** Text appended to the entry file as it is read (`analyzeFiles` only): the value bridge (#8932). */
+  entrySuffix?: string;
   /**
    * (#7667) Parse the program's sources without their JSDoc. In a JavaScript file the checker reads a tag as a type
    * annotation (a parameter's, a result's, a binding's, and through them the contextual type of every value that
@@ -480,6 +490,13 @@ export interface AnalyzeOptions {
    * Only consumed by `analyzeMultiSource`.
    */
   requireIsOrdinary?: boolean;
+  /**
+   * Every source, or (#8894) each of these files, is a Module (§16.2), even one that imports and exports nothing: its top level is strict, its
+   * bindings are its own, and `await` is a keyword there, so `await /1/` awaits a regular expression.
+   *
+   * Only consumed by `analyzeMultiSource`.
+   */
+  moduleGoal?: boolean | ReadonlySet<string>;
 }
 
 /**
@@ -1047,7 +1064,7 @@ export function analyzeSource(source: string, fileName = "input.ts", analyzeOpti
   const compilerHost: ts.CompilerHost = {
     getSourceFile(name, languageVersion) {
       if (name === fileName) {
-        return ts.createSourceFile(name, source, languageVersion, true, scriptKind);
+        return parseUserSource(name, source, languageVersion, true, scriptKind);
       }
       if (injectNodeEnv && name === NODE_ENV_DTS_NAME) {
         return ts.createSourceFile(name, nodeEnvDtsCombined, languageVersion, true, ts.ScriptKind.TS);
@@ -1135,6 +1152,8 @@ export interface MultiTypedAST {
   program: ts.Program;
   diagnostics: ts.Diagnostic[];
   syntacticDiagnostics: readonly ts.Diagnostic[];
+  /** (#8930) Where the source uses a fixed-width number type that cannot be given to it. */
+  fixedWidthRefusals?: readonly ts.Diagnostic[];
 }
 
 /**
@@ -1171,6 +1190,7 @@ export function analyzeMultiSource(
     }
   }
 
+  const moduleGoal = analyzeOptions?.moduleGoal;
   const normalizedEntry = normalizeMultiFileName(entryFile);
   const rootNames = Array.from(normalizedFiles.keys());
 
@@ -1183,7 +1203,8 @@ export function analyzeMultiSource(
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
-        return ts.createSourceFile(name, userContent, languageVersion, true, multiFileScriptKind(name));
+        const goal = moduleGoal instanceof Set && moduleGoal.has(name) ? asModule(languageVersion) : languageVersion;
+        return parseUserSource(name, userContent, goal, true, multiFileScriptKind(name));
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;
@@ -1203,7 +1224,7 @@ export function analyzeMultiSource(
     resolveModuleNameLiterals(moduleLiterals, containingFile) {
       return moduleLiterals.map((literal) => ({
         resolvedModule: resolveMultiFileModule(
-          literal.text,
+          literal,
           containingFile,
           normalizedFiles,
           bareSpecifierLookup,
@@ -1223,84 +1244,56 @@ export function analyzeMultiSource(
     noEmit: true,
     // Enable JSX parsing when any input file is .tsx/.jsx (#1531).
     ...(hasJsxFile ? { jsx: ts.JsxEmit.ReactJSX } : {}),
+    ...(moduleGoal === true ? { moduleDetection: ts.ModuleDetectionKind.Force } : {}),
   };
   if (analyzeOptions?.allowJs) {
     compilerOptions.allowJs = true;
     compilerOptions.checkJs = true;
   }
 
-  const program = ts.createProgram(rootNames, compilerOptions, compilerHost);
+  const written = ts.createProgram(rootNames, compilerOptions, compilerHost);
 
-  const syntacticDiagnostics = program.getSyntacticDiagnostics();
+  const syntacticDiagnostics = written.getSyntacticDiagnostics();
   // The program's files, not the root names: TypeScript leaves a `.js` root out without `allowJs` (#8717).
-  if (analyzeOptions?.requireIsOrdinary) program.getSourceFiles().forEach(bindRequireResultsAsVariables);
+  const prepare = (source: ts.SourceFile): ts.SourceFile => {
+    if (analyzeOptions?.requireIsOrdinary) bindRequireResultsAsVariables(source);
+    return source;
+  };
+  written.getSourceFiles().forEach(prepare);
   const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
     ? ([] as ts.Diagnostic[])
-    : getUserSemanticDiagnostics(program);
+    : getUserSemanticDiagnostics(written);
   // #2815 — drop the benign "Cannot find name 'Deno'" on the natively-lowered
   // Deno stdio surface (this path injects no ambient `Deno` d.ts, unlike #2684).
   const diagnostics = filterRecognizedDenoStdioDiagnostics([...syntacticDiagnostics, ...semanticDiagnostics]);
+  const { program, refusals: fixedWidthRefusals } = analyzeOptions?.fixedWidthTypes
+    ? withFixedWidthTypes(written, compilerHost, ({ fileName, languageVersion }) =>
+        prepare(compilerHost.getSourceFile(fileName, languageVersion)!),
+      )
+    : { program: written, refusals: [] };
 
   const entrySourceFile = program.getSourceFile(normalizedEntry)!;
 
-  // Order source files topologically: dependencies before importers, entry last.
-  // ES module evaluation runs each module's body after its imports' bodies, and
-  // we concatenate top-level statements into a single `__module_init` — so
-  // dependency files must appear earlier in `sourceFiles` than their importers
-  // (#1109). Cycles are tolerated by dropping back-edges (first-seen wins).
-  const userSourceFiles: ts.SourceFile[] = [];
-  {
-    const visited = new Set<string>();
-    const onStack = new Set<string>();
-    const visit = (name: string): void => {
-      if (visited.has(name) || onStack.has(name)) return;
-      const sf = program.getSourceFile(name);
-      if (!sf) return;
-      onStack.add(name);
-      for (const stmt of sf.statements) {
-        const spec =
-          (ts.isImportDeclaration(stmt) || ts.isExportDeclaration(stmt)) &&
-          stmt.moduleSpecifier &&
-          ts.isStringLiteral(stmt.moduleSpecifier)
-            ? stmt.moduleSpecifier.text
-            : undefined;
-        if (!spec) continue;
-        // Re-use the same resolver the program used so cycles are treated identically.
-        const resolved = resolveMultiFileModule(
-          spec,
-          name,
-          normalizedFiles,
-          bareSpecifierLookup,
-          projectResolutionLookup,
-        )?.resolvedFileName;
-        if (resolved && resolved !== name) visit(resolved);
-      }
-      visited.add(name);
-      onStack.delete(name);
-      if (sf !== entrySourceFile && name !== NODE_ENV_DTS_NAME) userSourceFiles.push(sf);
-    };
-    // Entry-anchored DFS; only files reachable from entry are emitted.
-    visit(normalizedEntry);
-    userSourceFiles.push(entrySourceFile);
-    // Append any additional user files that weren't reached via the entry's import graph
-    // (the previous behaviour was to emit every rootName, so we keep that for safety).
-    for (const name of rootNames) {
-      if (visited.has(name) || name === normalizedEntry) continue;
-      if (name === NODE_ENV_DTS_NAME) continue;
-      const sf = program.getSourceFile(name);
-      if (sf && sf !== entrySourceFile && !userSourceFiles.includes(sf)) {
-        userSourceFiles.splice(userSourceFiles.length - 1, 0, sf);
-      }
-    }
-  }
+  const userSourceFiles = inEvaluationOrder(
+    program,
+    entrySourceFile,
+    rootNames.filter((name) => name !== NODE_ENV_DTS_NAME),
+    // Re-use the same resolver the program used so cycles are treated identically.
+    (specifier, importer) =>
+      resolveMultiFileModule(specifier, importer, normalizedFiles, bareSpecifierLookup, projectResolutionLookup)
+        ?.resolvedFileName,
+  );
 
+  const numbers = analyzeOptions?.numberParameters?.(programTypeChecker(program), userSourceFiles) ?? [];
+  const declared = withDeclaredNumbers(program, compilerHost, numbers);
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,
-    checker: traceTs5Checker(programTypeChecker(program)),
-    program,
+    checker: traceTs5Checker(programTypeChecker(declared)),
+    program: declared,
     diagnostics,
     syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],
+    fixedWidthRefusals,
   };
 }
 
@@ -1439,7 +1432,17 @@ export function analyzeFiles(entryPath: string, analyzeOptions?: AnalyzeOptions)
     compilerOptions.checkJs = true;
   }
 
-  const program = ts.createProgram([resolvedEntry], compilerOptions);
+  const host = ts.createCompilerHost(compilerOptions);
+  if (analyzeOptions?.entrySuffix) {
+    const readFile = host.readFile;
+    host.readFile = (fileName) => {
+      const text = readFile(fileName);
+      return text !== undefined && pathMod.resolve(fileName) === resolvedEntry
+        ? text + analyzeOptions.entrySuffix
+        : text;
+    };
+  }
+  const program = ts.createProgram([resolvedEntry], compilerOptions, host);
   const checker = traceTs5Checker(programTypeChecker(program));
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();

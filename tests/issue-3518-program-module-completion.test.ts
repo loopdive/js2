@@ -16,6 +16,7 @@ import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-prepar
 import type { PreparedIrProgram } from "../src/ir/prepared-program/program.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
 import { liveStartupFiles, requireProgram, scalarFiles, sourceInput } from "./helpers/typed-program-fixtures.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 async function execute(
   program: PreparedIrProgram,
@@ -53,7 +54,8 @@ async function execute(
       expect(module.startFuncIdx).toBeUndefined();
       expect(module.exports.some((entry) => entry.name === "__module_init")).toBe(false);
     }
-    expect(module.functions.length).toBe(expected.units + (expected.startup ? 1 : 0));
+    // (#8016) A deferred start-up also adds `__module_closed` and the entry in front of `read`.
+    expect(module.functions.length).toBe(expected.units + (expected.startup ? (deferred ? 3 : 1) : 0));
     for (const exported of module.exports) {
       if (exported.desc.kind !== "func") continue;
       expect(exported.desc.index).toBeGreaterThanOrEqual(0);
@@ -70,7 +72,7 @@ async function execute(
         });
       } else expect(module.startFuncIdx).toBe(startup);
     }
-    const binary = emitBinary(module);
+    const binary = emitBinary(gcModule(module));
     expect(binary.byteLength).toBeGreaterThan(8);
     // Keep the exact bytes supplied to instantiation, not a later re-emission.
     const bytes = Buffer.from(binary).toString("base64");
@@ -84,7 +86,13 @@ async function execute(
     if (typeof callable !== "function") throw new Error(`missing source export ${exportName}`);
     expect(phases).toEqual(["accepted", "emission-started", "emitted"]);
     expect(() => emitAcceptedIrProgram(accepted)).toThrow(/already emitted/);
-    return { bytes, wat: emitWat(module), exports: module.exports, startup, values: [callable(), callable()] };
+    return {
+      bytes,
+      wat: emitWat(gcModule(module)),
+      exports: module.exports,
+      startup,
+      values: [callable(), callable()],
+    };
   } finally {
     unsubscribe();
   }

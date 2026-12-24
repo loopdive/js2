@@ -9,16 +9,24 @@ import {
   localSet as set,
   localSlotTable,
   localTee as tee,
+  nullableRef,
+  globalGet,
+  recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { registerReceiverFactory } from "./realm-state.js";
+import { sameObject } from "./receiver-paths.js";
 
 export interface ReceiverReadTargets {
   readonly get: number;
@@ -29,7 +37,8 @@ export interface NativeReceiverSlots {
   readonly records?: {
     readonly create: number;
     readonly fresh: number;
-    readonly initFunction: number;
+    /** What makes a new closure a source function object. */
+    readonly initFunctions: readonly number[];
     readonly prototypeKey: number;
     readonly construction?: {
       readonly constructible: number;
@@ -38,7 +47,10 @@ export interface NativeReceiverSlots {
       readonly isUndefined: number;
       readonly primitive: ReadonlySet<number>;
     };
+    /** The function objects of source closures. `match` answers `source` for exactly these. */
+    readonly closure?: { readonly root: number; readonly match: number; readonly source: number };
     readonly copy?: number;
+    readonly copyFour?: number;
     readonly replace?: number;
     readonly fieldRead?: number;
     readonly set: number;
@@ -47,56 +59,112 @@ export interface NativeReceiverSlots {
   readonly recordsOnly?: boolean;
   readonly cursor?: {
     readonly functions: readonly number[];
+    readonly wordDispatch?: number;
+    readonly arrayScan?: number;
+    readonly scopeGuard?: number;
+    readonly scopeField?: number;
+    readonly scopeNameEqual?: number;
+    readonly sliceAdvance?: number;
+    readonly wordEntry?: number;
     readonly methodBag?: number;
     /** (#8480) The field of the method bag that holds the method's identity. */
     readonly firstSlot: number;
     readonly initAscii?: number;
-    readonly initFunction?: number;
+    readonly initFunctions: readonly number[];
     readonly sameValue: number;
   };
-  readonly fieldTest?: { readonly truth: number; readonly boolean: number };
-  readonly getter?: { readonly call: number; readonly match: number; readonly source: number };
+  readonly hintedLookups?: readonly number[];
+  readonly fieldTest?: {
+    readonly truth: number;
+    readonly boolean: number;
+    readonly falseGlobal?: number;
+    readonly undefinedTest?: number;
+    readonly isNumber?: number;
+  };
+  readonly getter?: {
+    readonly call: number;
+    readonly match: number;
+    readonly source: number;
+  };
   readonly createWithPrototype: number;
   readonly findOwn: number;
-  readonly receiver: number;
+  readonly receiver?: number;
+  /** The receiver of sloppy code (`sloppy-receiver-prologue.ts`), if the module holds any. */
+  readonly sloppyReceiver?: number;
   readonly state: number;
   readonly initialize: number;
   readonly object: number;
   readonly propMap: number;
+  readonly viewMap?: number;
+  readonly viewSize?: number;
   readonly propEntry: number;
   readonly hashedString: number;
   readonly stringWrapper?: number;
   readonly insert: number;
   readonly grow: number;
   readonly initializers: readonly number[];
+  readonly arrayPrototype?: number;
+  readonly sourceCallProbe?: {
+    readonly probe: number;
+    readonly initFunction: number;
+    /** (#8327) The bag that keeps a function's text, where `initFunction` makes it. */
+    readonly sourceBag?: number;
+    readonly createNull: number;
+    readonly callKey: number;
+  };
+  readonly descriptorWriters?: {
+    readonly data: number;
+    readonly accessor: number;
+    readonly delete: number;
+  };
 }
+
+export const receiverViewType = (slots: Pick<NativeReceiverSlots, "propMap" | "viewMap">) =>
+  slots.viewMap ?? slots.propMap;
+
+export const receiverViewLength = (slots: NativeReceiverSlots): NeutralInstr[] =>
+  slots.viewSize === undefined
+    ? [{ op: "sequence.length" }]
+    : [{ op: "object.non_null" }, { op: "drop" }, n(slots.viewSize)];
 
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
 const empty = { kind: "empty" } as const;
-const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
-const global = (index: number): Instr => ({ op: "global.get", index });
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
 const unavailable = flags.accessor | flags.tombstone;
 
 // Limit the per-instance allocation to receivers of large prototypes. This is a cost heuristic only.
 // At 128 own properties the Acorn self-parse retained all hits while promoting one object instead of 8,927.
 export const MIN_PROTOTYPE_SIZE = 128;
 
-function promoteReceiver(original: WasmFunction, object: number, subtype: number, table: Instr[]): WasmFunction {
+function promoteReceiver(
+  original: WasmFunction<NeutralInstr>,
+  slots: NativeReceiverSlots,
+  subtype: number,
+  table: NeutralInstr[],
+): WasmFunction<NeutralInstr> {
+  const { object, state, initialize, createWithPrototype } = slots;
+  const make: NeutralInstr = { op: "record.new", type: subtype };
+  registerReceiverFactory(make, {
+    object,
+    state,
+    initialize,
+    createWithPrototype,
+    record: subtype,
+    view: receiverViewType(slots),
+  });
   // Both paths use the native constructor's exact field initializers, evaluated once on the selected path.
   return {
     ...original,
     body: [
       get(0),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "i32.eqz" },
       ifEmpty([
         get(0),
-        field(object, OBJECT_FIELD.count),
+        recordGet(object, OBJECT_FIELD.count),
         n(MIN_PROTOTYPE_SIZE),
         { op: "i32.ge_u" },
-        ifEmpty([...original.body.slice(0, -1), ...table, { op: "struct.new", typeIdx: subtype }, { op: "return" }]),
+        ifEmpty([...original.body.slice(0, -1), ...table, make, { op: "return" }]),
       ]),
       ...original.body,
     ],
@@ -109,30 +177,36 @@ function promoteReceiver(original: WasmFunction, object: number, subtype: number
 function resolveEntry(
   slots: NativeReceiverSlots,
   at: { owner: number; entry: number; parent: number; closure: number },
-  layout: Instr[],
-  identityOnly: Instr[],
+  layout: NeutralInstr[],
+  identityOnly: NeutralInstr[],
   ownOnly: boolean,
-): Instr[] {
-  const { object, propEntry, stringWrapper, propMap } = slots;
+): NeutralInstr[] {
+  const { object, propEntry, stringWrapper } = slots;
+  const propMap = ownOnly ? slots.propMap : receiverViewType(slots);
   const getter = ownOnly ? undefined : slots.getter;
-  const miss: Instr = { op: "br_if", depth: 0 };
+  const miss: NeutralInstr = { op: "br_if", depth: 0 };
   // With a getter dispatcher the lookup is inside the tombstone check.
-  const parentMiss: Instr = { op: "br_if", depth: getter ? 2 : 1 };
-  const find: Instr[] = [get(1), { op: "call", funcIdx: slots.findOwn }, tee(at.entry), { op: "ref.is_null" }];
-  const resolve: Instr[] = [
+  const parentMiss: NeutralInstr = { op: "br_if", depth: getter ? 2 : 1 };
+  const find: NeutralInstr[] = [
+    get(1),
+    { op: "call", funcIdx: slots.findOwn },
+    tee(at.entry),
+    { op: "object.is_null" },
+  ];
+  const resolve: NeutralInstr[] = [
     get(at.owner),
     ...find,
     ownOnly
       ? miss
       : ifEmpty([
           get(at.owner),
-          field(object, OBJECT_FIELD.proto),
+          recordGet(object, OBJECT_FIELD.proto),
           tee(at.parent),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           parentMiss,
           ...(stringWrapper === undefined
             ? []
-            : [get(at.parent), { op: "ref.test", typeIdx: stringWrapper } as const, parentMiss]),
+            : [get(at.parent), { op: "object.is", type: stringWrapper } as const, parentMiss]),
           get(at.parent),
           ...identityOnly,
           parentMiss,
@@ -144,27 +218,29 @@ function resolveEntry(
     ...layout,
     get(3),
     get(at.entry),
-    { op: "array.set", typeIdx: slots.propMap },
+    // Both own and parent misses have exited before publishing the entry.
+    ...(ownOnly ? [] : ([{ op: "object.non_null" }] satisfies NeutralInstr[])),
+    { op: "sequence.set", type: propMap },
   ];
   if (!getter) return resolve;
   return [
     ...layout,
     get(3),
-    { op: "array.get", typeIdx: propMap },
+    { op: "sequence.get", type: propMap },
     tee(at.entry),
-    field(propEntry, PROP_ENTRY_FIELD.flags),
+    recordGet(propEntry, PROP_ENTRY_FIELD.flags),
     n(flags.tombstone),
     { op: "i32.and" },
     ifEmpty(resolve),
     get(at.entry),
-    field(propEntry, PROP_ENTRY_FIELD.flags),
+    recordGet(propEntry, PROP_ENTRY_FIELD.flags),
     n(flags.accessor),
     { op: "i32.and" },
     ifEmpty([
       // As in buildAccessorCall, authenticate the *current* source closure.
       // Builtins and absent getters continue through ordinary Get.
       get(at.entry),
-      field(propEntry, PROP_ENTRY_FIELD.get),
+      recordGet(propEntry, PROP_ENTRY_FIELD.get),
       tee(at.closure),
       { op: "call", funcIdx: getter.match },
       n(getter.source),
@@ -186,18 +262,22 @@ function bindLayout(
   slot: number,
   targets: ReceiverReadTargets,
   moduleFields?: number,
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   const { object, propEntry } = slots;
   const ownerType = moduleFields === undefined ? subtype : object;
   const { at, locals } = localSlotTable(4, {
-    owner: { name: "owner", type: nullable(ownerType) },
-    entry: { name: "entry", type: nullable(propEntry) },
-    parent: { name: "parent", type: nullable(object) },
+    owner: { name: "owner", type: nullableRef(ownerType) },
+    entry: { name: "entry", type: nullableRef(propEntry) },
+    parent: { name: "parent", type: nullableRef(object) },
     closure: { name: "getter", type: anyref },
   });
-  const miss: Instr = { op: "br_if", depth: 0 };
-  const identityOnly: Instr[] = [field(object, OBJECT_FIELD.flags), n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }];
-  const layout = moduleFields === undefined ? [get(at.owner), field(subtype, slot)] : [global(moduleFields)];
+  const miss: NeutralInstr = { op: "br_if", depth: 0 };
+  const identityOnly: NeutralInstr[] = [
+    recordGet(object, OBJECT_FIELD.flags),
+    n(BUILTIN_IDENTITY_ONLY_FLAG),
+    { op: "i32.and" },
+  ];
+  const layout = moduleFields === undefined ? [get(at.owner), recordGet(subtype, slot)] : [globalGet(moduleFields)];
   return {
     name:
       moduleFields !== undefined
@@ -214,25 +294,25 @@ function bindLayout(
         blockType: empty,
         body: [
           get(0),
-          { op: "ref.test", typeIdx: ownerType },
+          { op: "object.is", type: ownerType },
           { op: "i32.eqz" },
           miss,
-          global(slots.state),
+          globalGet(slots.state),
           n(BUILTIN_REALM_INITIALIZED),
           { op: "i32.ne" },
           miss,
           get(0),
-          { op: "ref.cast", typeIdx: ownerType },
+          { op: "object.as", type: ownerType },
           tee(at.owner),
           ...identityOnly,
           miss,
           // Module fields are own-only. Avoid forcing a lazy record into ordinary storage.
           ...(moduleFields === undefined
             ? []
-            : [get(at.owner), field(object, OBJECT_FIELD.props), { op: "ref.is_null" } as const, miss]),
+            : [get(at.owner), recordGet(object, OBJECT_FIELD.props), { op: "object.is_null" } as const, miss]),
           ...resolveEntry(slots, at, layout, identityOnly, moduleFields !== undefined),
           get(at.entry),
-          field(propEntry, PROP_ENTRY_FIELD.value),
+          recordGet(propEntry, PROP_ENTRY_FIELD.value),
           { op: "return" },
         ],
       },
@@ -247,17 +327,158 @@ function bindLayout(
 
 // The unresolved sentinel, retired slots and accessors have a null payload.
 // Only a non-null result proves data without invoking the binder.
-export function boundFieldValue(slots: NativeReceiverSlots, layout: Instr, index: number): Instr[] {
+export function boundFieldValue(slots: NativeReceiverSlots, layout: NeutralInstr, index: number): NeutralInstr[] {
   return [
     layout,
     n(index),
-    { op: "array.get", typeIdx: slots.propMap },
-    field(slots.propEntry, PROP_ENTRY_FIELD.value),
+    { op: "sequence.get", type: layout.op === "global.get" ? slots.propMap : receiverViewType(slots) },
+    recordGet(slots.propEntry, PROP_ENTRY_FIELD.value),
   ];
 }
 
+/** Lower only the exact bound reads remaining after consumers have used their
+ * explicit hit and miss arms. A non-null branch delivers the payload itself;
+ * the null fallthrough retains the evaluated access's original binder inputs. */
+export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInstr>>(
+  mod: M,
+  slots: Pick<NativeReceiverSlots, "propEntry" | "propMap" | "viewMap">,
+  binders: ReadonlySet<number>,
+  identity?: { helper: number; object: number },
+): M {
+  if (!binders.size) return mod;
+  function body(
+    ops: NeutralInstr[],
+    rewritten: WeakMap<NeutralInstr[], NeutralInstr[]>,
+    leftLocal: () => number | undefined,
+  ): NeutralInstr[] {
+    const pending: NeutralInstr[][] = [];
+    pending.push(ops);
+    while (pending.length) {
+      const current = pending.at(-1)!;
+      if (rewritten.has(current)) {
+        pending.pop();
+        continue;
+      }
+      const children = new Set<NeutralInstr[]>();
+      for (const op of current)
+        walkChildren(op, (child) => {
+          if (!rewritten.has(child)) children.add(child);
+        });
+      if (children.size) {
+        for (const child of children) pending.push(child);
+        continue;
+      }
+      const out: NeutralInstr[] = [];
+      let changed = false;
+      for (let i = 0; i < current.length; i++) {
+        const op = current[i]!;
+        if (op.op === "if" && op.blockType.kind === "val" && op.blockType.type.kind === "anyref") {
+          const [view, slot, map, cell, save, nil] = current.slice(i - 6, i);
+          const hit = op.else?.[0];
+          const [base, key, third, boundSlot, bind] = op.then;
+          if (
+            (view?.op === "local.get" || view?.op === "global.get") &&
+            slot?.op === "i32.const" &&
+            map?.op === "sequence.get" &&
+            map.type === (view.op === "global.get" ? slots.propMap : receiverViewType(slots)) &&
+            cell?.op === "record.get" &&
+            cell.type === slots.propEntry &&
+            cell.field === PROP_ENTRY_FIELD.value &&
+            save?.op === "local.tee" &&
+            nil?.op === "object.is_null" &&
+            op.else?.length === 1 &&
+            hit?.op === "local.get" &&
+            hit.index === save.index &&
+            op.then.length === 5 &&
+            (base?.op === "local.get" || base?.op === "global.get") &&
+            key?.op === "global.get" &&
+            (third?.op === "i32.const" || third?.op === "local.get") &&
+            boundSlot?.op === "i32.const" &&
+            boundSlot.value === slot.value &&
+            bind?.op === "call" &&
+            binders.has(physicalFunctionIndex(mod, bind.funcIdx))
+          ) {
+            const read: NeutralInstr = {
+              op: "block",
+              blockType: op.blockType,
+              body: [view, slot, map, cell, save, { op: "br_on_non_null", depth: 0 }, ...op.then],
+            };
+            const compare = current[i + 1];
+            const candidate = current[i - 7];
+            const reusable =
+              candidate?.op === "local.get" && candidate.index !== save.index && out.at(-7) === candidate;
+            out.length -= 6;
+            if (identity && compare?.op === "call" && physicalFunctionIndex(mod, compare.funcIdx) === identity.helper) {
+              const left = reusable ? candidate.index : leftLocal();
+              if (left !== undefined) {
+                // The live object test also proves a non-null data hit. Delay
+                // only a plain local load, never an expression on the LHS.
+                if (reusable) out.pop();
+                else out.push(set(left));
+                out.push(
+                  view,
+                  slot,
+                  map,
+                  cell,
+                  save,
+                  { op: "object.is", type: identity.object },
+                  {
+                    op: "if",
+                    blockType: { kind: "val", type: i32 },
+                    then: sameObject(get(left), hit),
+                    else: [
+                      get(left),
+                      { ...read, body: [hit, { op: "br_on_non_null", depth: 0 }, ...op.then] },
+                      compare,
+                    ],
+                  },
+                );
+                i++;
+              } else out.push(read);
+            } else out.push(read);
+            changed = true;
+            continue;
+          }
+        }
+        let nested = false;
+        const mapped = rewriteChildren(op, (child) => {
+          const next = rewritten.get(child)!;
+          nested ||= child !== next;
+          return next;
+        });
+        out.push(nested ? mapped : op);
+        changed ||= nested;
+      }
+      rewritten.set(current, changed ? out : current);
+      pending.pop();
+    }
+    return rewritten.get(ops)!;
+  }
+  let changed = false;
+  const shared = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  const types = identity && indexPhysicalTypes(mod.types).entries;
+  const functions = mod.functions.map((fn) => {
+    const signature = types ? types[fn.typeIdx]?.definition : undefined;
+    const locals = [...fn.locals];
+    let scratch: number | undefined;
+    const leftLocal = () => {
+      if (signature?.kind !== "func") return;
+      if (scratch === undefined) {
+        scratch = signature.params.length + locals.length;
+        locals.push({ name: "identityLeft", type: anyref });
+      }
+      return scratch;
+    };
+    const next = body(fn.body, identity ? new WeakMap() : shared, leftLocal);
+    if (next === fn.body) return fn;
+    changed = true;
+    return { ...fn, body: next, locals };
+  });
+  return changed ? { ...mod, functions } : mod;
+}
+
 /** Allocate only private resources. The global table stays all misses and never roots a JS receiver. */
-export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
+export function createReceiverLayoutBodies<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots: NativeReceiverSlots,
   targets: ReceiverReadTargets,
@@ -269,10 +490,15 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
   const slot = parent.fields.length;
   const sentinel = mod.globals.length;
   const misses = sentinel + 1;
-  const nil: Instr = { op: "ref.null", typeIdx: flags.noneHeap };
-  const table = (length = size): Instr[] => [global(sentinel), n(length), { op: "array.new", typeIdx: propMap }];
+  const nil: NeutralInstr = { op: "object.null", type: ANY_OBJECT };
+  const view = receiverViewType(slots);
+  const table = (length = size, typeIdx = view): NeutralInstr[] => [
+    globalGet(sentinel),
+    n(length),
+    { op: "sequence.new", type: typeIdx },
+  ];
   const functions = [...mod.functions];
-  functions[createWithPrototype] = promoteReceiver(functions[createWithPrototype]!, object, subtype, table());
+  functions[createWithPrototype] = promoteReceiver(functions[createWithPrototype]!, slots, subtype, table());
   const retire = functions.length;
   const bind = retire + 1;
   const signature = (third: ValType) => ({
@@ -288,16 +514,16 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
       locals: [],
       body: [
         get(0),
-        { op: "ref.test", typeIdx: subtype },
+        { op: "object.is", type: subtype },
         // Reentrant callers hold this same vector in a local. Swapping the field would leave stale views.
         ifEmpty([
           get(0),
-          { op: "ref.cast", typeIdx: subtype },
-          field(subtype, slot),
+          { op: "object.as", type: subtype },
+          recordGet(subtype, slot),
           n(0),
-          global(sentinel),
+          globalGet(sentinel),
           n(size),
-          { op: "array.fill", typeIdx: propMap },
+          { op: "sequence.fill", type: view },
         ]),
       ],
     },
@@ -313,9 +539,11 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
         name: "$MethodReceiver",
         superTypeIdx: object,
         final: true,
-        fields: [...parent.fields, { name: "resolved", type: nullable(propMap), mutable: false }],
+        // promoteReceiver constructs the immutable view with sequence.new (record.new
+        // after field projection). Only the separate miss arm may supply null.
+        fields: [...parent.fields, { name: "resolved", type: { kind: "ref", typeIdx: view }, mutable: false }],
       },
-      { kind: "func", params: [nullable(object)], results: [] },
+      { kind: "func", params: [nullableRef(object)], results: [] },
       signature(targets.fused === undefined ? anyref : i32),
     ],
     globals: [
@@ -324,12 +552,21 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
         name: "unresolved",
         type: { kind: "ref", typeIdx: propEntry },
         mutable: false,
-        init: [{ op: "ref.null.eq" }, nil, n(unavailable), n(0), nil, nil, { op: "struct.new", typeIdx: propEntry }],
+        init: [
+          { op: "object.null", type: COMPARABLE_OBJECT },
+          nil,
+          n(unavailable),
+          n(0),
+          nil,
+          nil,
+          { op: "record.new", type: propEntry },
+        ],
       },
-      { name: "unresolvedLayout", type: { kind: "ref", typeIdx: propMap }, mutable: false, init: table() },
+      { name: "unresolvedLayout", type: { kind: "ref", typeIdx: view }, mutable: false, init: table() },
     ],
   } satisfies M;
 
+  const readBinders = new Set<number>();
   // Mixed modules need both miss signatures only if a direct site survives the key budget.
   let direct = targets.fused === undefined ? bind : undefined;
   function directBinder(): number {
@@ -342,50 +579,60 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
 
   return {
     module,
+    sentinel,
     retire,
+    binder: bind,
+    lowerReads: <Complete extends PhysicalModuleStorage<NeutralInstr>>(complete: Complete, identity?: number) =>
+      lowerBoundFieldReads(
+        complete,
+        slots,
+        readBinders,
+        identity === undefined ? undefined : { helper: identity, object },
+      ),
     moduleFields(index: number, length: number) {
       return {
         vector: {
           name: "moduleFields",
           type: { kind: "ref" as const, typeIdx: propMap },
           mutable: false,
-          init: table(length),
+          init: table(length, propMap),
         },
         bind: bindLayout(slots, subtype + 2, subtype, slot, targets, index),
-        clear(start: number, count: number): Instr[] {
-          return [global(index), n(start), global(sentinel), n(count), { op: "array.fill", typeIdx: propMap }];
+        clear(start: number, count: number): NeutralInstr[] {
+          return [globalGet(index), n(start), globalGet(sentinel), n(count), { op: "sequence.fill", type: propMap }];
         },
       };
     },
-    view(receiver: number, layout: number): Instr[] {
+    view(receiver: number, layout: number, nullableMiss = false): NeutralInstr[] {
       return [
         get(receiver),
-        { op: "ref.test", typeIdx: subtype },
+        { op: "object.is", type: subtype },
         {
           op: "if",
-          blockType: { kind: "val", type: nullable(propMap) },
-          then: [get(receiver), { op: "ref.cast", typeIdx: subtype }, field(subtype, slot)],
-          else: [global(misses)],
+          blockType: { kind: "val", type: nullableRef(view) },
+          then: [get(receiver), { op: "object.as", type: subtype }, recordGet(subtype, slot)],
+          else: nullableMiss ? [{ op: "object.null", type: view }] : [globalGet(misses)],
         },
         set(layout),
       ];
     },
     read(
-      layout: Instr,
+      layout: NeutralInstr,
       value: number,
-      base: Instr,
-      key: Instr,
-      third: Instr,
+      base: NeutralInstr,
+      key: NeutralInstr,
+      third: NeutralInstr,
       index: number,
       resolve = third.op === "local.get" ? directBinder() : bind,
-    ): Instr[] {
+    ): NeutralInstr[] {
+      readBinders.add(resolve);
       // The sentinel, tombstoneOwnEntry and data-to-accessor conversion all clear
       // value before JS can observe the entry. A non-null load thus proves a data hit
       // for this bound read only. A null payload can also be data: resolve its kind.
       return [
         ...boundFieldValue(slots, layout, index),
         tee(value),
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         {
           op: "if",
           blockType: { kind: "val", type: anyref },

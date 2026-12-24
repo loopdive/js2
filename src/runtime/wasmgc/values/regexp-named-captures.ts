@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { i32Const as i32, localGet as get, localSet as put } from "./emit-idioms.js";
 import { REGEXP_PREPARED_NAMES_FIELD } from "./regexp-carrier-layouts.js";
 import type { RegExpResultOperands } from "./realm-regexp-result.js";
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-function loopUntil(done: Instr[], step: Instr[]): Instr {
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+function loopUntil(done: NeutralInstr[], step: NeutralInstr[]): NeutralInstr {
   const blockType = { kind: "empty" } as const;
   return {
     op: "block",
@@ -20,16 +21,20 @@ function loopUntil(done: Instr[], step: Instr[]): Instr {
   };
 }
 
-function increment(slot: number, amount: Instr[] = [i32(1)]): Instr[] {
+function increment(slot: number, amount: NeutralInstr[] = [i32(1)]): NeutralInstr[] {
   return [get(slot), ...amount, { op: "i32.add" }, put(slot)];
 }
 
-export function namedRegExpCaptures(
+/**
+ * The names of the matched RegExp's groups (`REGEXP_PREPARED_NAMES_FIELD`). `object` builds a match's groups object: each
+ * name, in the order of the pattern, with what `capture` answers for the group in `group`; `undefined` where no group has
+ * a name.
+ */
+export function regExpCaptureNames(
   d: RegExpResultOperands,
   group: number,
-  capture: Instr[],
   local: (name: string, type: ValType) => number,
-): Instr[] {
+) {
   const num = { kind: "i32" } as const;
   const table = local("capture-names", { kind: "ref", typeIdx: d.words });
   const output = local("named-captures", { kind: "externref" });
@@ -39,14 +44,14 @@ export function namedRegExpCaptures(
   const backing = local("name-storage", { kind: "ref", typeIdx: d.units });
   const flat = d.flatString,
     i16Array = d.units;
-  const names: Instr[] = [
+  const names: NeutralInstr[] = [
     get(d.regexp),
-    { op: "struct.get", typeIdx: d.carrier, fieldIdx: REGEXP_PREPARED_NAMES_FIELD },
+    { op: "record.get", type: d.carrier, field: REGEXP_PREPARED_NAMES_FIELD },
   ];
-  const at = (offset: Instr[]): Instr[] => [get(table), ...offset, { op: "array.get", typeIdx: d.words }];
-  const key: Instr[] = [
+  const at = (offset: NeutralInstr[]): NeutralInstr[] => [get(table), ...offset, { op: "sequence.get", type: d.words }];
+  const key: NeutralInstr[] = [
     get(size),
-    { op: "array.new_default", typeIdx: i16Array },
+    { op: "sequence.new_default", type: i16Array },
     put(backing),
     i32(0),
     put(index),
@@ -56,17 +61,24 @@ export function namedRegExpCaptures(
         get(backing),
         get(index),
         ...at([get(position), get(index), { op: "i32.add" }]),
-        { op: "array.set", typeIdx: i16Array },
+        { op: "sequence.set", type: i16Array },
         ...increment(index),
       ],
     ),
     get(size),
     i32(0),
     get(backing),
-    { op: "struct.new", typeIdx: flat },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: flat },
+    { op: "value.from_object" },
   ];
-  return [
+  const define = (value: NeutralInstr[]): NeutralInstr[] => [
+    get(output),
+    ...key,
+    ...value,
+    { op: "f64.const", value: FULL_DATA_DESCRIPTOR },
+    call(d.defineData),
+  ];
+  const object = (capture: NeutralInstr[]): NeutralInstr[] => [
     ...names,
     put(table),
     ...at([i32(0)]),
@@ -88,11 +100,7 @@ export function namedRegExpCaptures(
             ...at([get(position)]),
             put(size),
             ...increment(position),
-            get(output),
-            ...key,
-            ...capture,
-            { op: "f64.const", value: FULL_DATA_DESCRIPTOR },
-            call(d.defineData),
+            ...define(capture),
             ...increment(position, [get(size)]),
             ...increment(remaining, [i32(-1)]),
           ],
@@ -102,4 +110,41 @@ export function namedRegExpCaptures(
       else: [...d.undefinedValue],
     },
   ];
+  /**
+   * (#8847) After `object`, `start` and then `define` give the name of the group in `group`, where it has one, another
+   * value. Only a program under the `d` flag says where a group's name stands (`literal-table.ts`).
+   */
+  const redefinition = (allocate: typeof local) => {
+    const places = allocate("name-places", num);
+    return {
+      start: [get(position), put(places)],
+      define: (value: NeutralInstr[]): NeutralInstr[] => [
+        ...at([i32(0)]),
+        { op: "i32.eqz" },
+        get(group),
+        { op: "i32.eqz" },
+        { op: "i32.or" },
+        { op: "i32.eqz" },
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            ...at([get(places), get(group), { op: "i32.add" }, i32(1), { op: "i32.sub" }]),
+            { op: "local.tee", index: position },
+            {
+              op: "if",
+              blockType: { kind: "empty" },
+              then: [
+                ...at([...increment(position), get(position)]),
+                put(size),
+                ...increment(position),
+                ...define(value),
+              ],
+            },
+          ],
+        },
+      ],
+    };
+  };
+  return { object, redefinition };
 }

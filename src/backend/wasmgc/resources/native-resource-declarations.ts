@@ -147,10 +147,9 @@ export function instantiateNativeDeclaredType(
   };
   if (shape.kind === "array")
     return {
-      kind: "array",
+      ...shape,
       name: name(shape.name),
       element: instantiateNativeDeclaredValType(tx, shape.element, types),
-      mutable: shape.mutable,
     };
   if (shape.kind !== "struct") fail("unsupported declaration shape");
   const { parent, fields, ...rest } = shape;

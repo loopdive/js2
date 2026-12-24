@@ -7,32 +7,21 @@ import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { coerceIrValueToExternref } from "../dynamic/value-coercion.js";
 import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
+import { binary, propertyRead, thisRead } from "../analysis/property-patterns.js";
 import type { ScopeBinding } from "../from-ast.js";
-
-function receiverField(expression: ts.Expression): string | undefined {
-  const node = stripParens(expression);
-  return ts.isPropertyAccessExpression(node) &&
-    !node.questionDotToken &&
-    ts.isIdentifier(node.name) &&
-    stripParens(node.expression).kind === ts.SyntaxKind.ThisKeyword
-    ? node.name.text
-    : undefined;
-}
 
 /** Only combine two reads of the same stable syntactic receiver. The runtime verifies both data descriptors. */
 function planArrayTailRead(expression: ts.ElementAccessExpression): string | undefined {
   if (expression.questionDotToken || !expression.argumentExpression) return;
-  const field = receiverField(expression.expression);
+  const field = thisRead(expression.expression);
   if (!field) return;
-  const index = stripParens(expression.argumentExpression);
-  if (!ts.isBinaryExpression(index) || index.operatorToken.kind !== ts.SyntaxKind.MinusToken) return;
-  const length = stripParens(index.left);
+  const index = binary(expression.argumentExpression, ts.SyntaxKind.MinusToken);
+  if (!index) return;
+  const length = propertyRead(index.left);
   const step = stripParens(index.right);
   if (
-    !ts.isPropertyAccessExpression(length) ||
-    length.questionDotToken ||
-    length.name.text !== "length" ||
-    receiverField(length.expression) !== field ||
+    length?.key !== "length" ||
+    thisRead(length.owner) !== field ||
     !ts.isNumericLiteral(step) ||
     Number(step.text) !== 1
   )

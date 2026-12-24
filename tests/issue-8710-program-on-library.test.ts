@@ -72,6 +72,7 @@ describe("a program on a compiled library", () => {
   // The file name is the library's own in every case.
   it.each([
     ["uses nothing", "1;"],
+    ["only declares", "var x = 1;"],
     ["has neither a RegExp literal nor a call", "var a = 1; var b = { a: a, c: 'text' }; b.a = a;"],
     [
       "has closures",
@@ -81,6 +82,7 @@ describe("a program on a compiled library", () => {
       "has string and RegExp literals",
       "var r = /b(c)/i.exec('abc'); if (r[1] !== 'c') throw new TypeError('no match');",
     ],
+    ["has global names that a for-in reads", "var x = 1; for (var k in this) k;"],
     ["has generators", "function* g() { yield 1; } for (var x of g()) x;"],
   ])(
     "compiles where it %s",
@@ -89,13 +91,14 @@ describe("a program on a compiled library", () => {
       const held = library.resources.filter(({ kind }) => kind === "function").length;
       expect(withoutNames(module.types.slice(0, library.types.length))).toBe(withoutNames(library.types));
       expect(module.functions.length).toBeGreaterThan(held);
-      // Its own start calls the library's initialization first.
+      // Its own start stores what the library reads of the program, then runs the library's initialization.
       const start = module.functions.at(-1)!;
       expect(start.name).toBe("__module_init");
-      const { op, funcIdx } = start.body[0] as { op: string; funcIdx: number };
-      expect(op).toBe("call");
-      const position = module.funcOrdinalToPosition[funcIdx - STABLE_FUNC_BASE]!;
-      expect(module.functions[position]!.name).toBe("__library_init");
+      const called = (start.body as { op: string; funcIdx: number }[]).slice(0, 2).map(({ op, funcIdx }) => {
+        expect(op).toBe("call");
+        return module.functions[module.funcOrdinalToPosition[funcIdx - STABLE_FUNC_BASE]!]!.name;
+      });
+      expect(called).toEqual(["__library_values", "__library_init"]);
     },
     120_000,
   );
@@ -112,18 +115,14 @@ describe("a program on a compiled library", () => {
     );
   }, 120_000);
 
-  it("refuses a script whose global names the library's kernel would have to know", async () => {
-    await expect(on("var x = 1; for (var k in this) k;")).rejects.toThrow(
-      /image holds another body of native-realm:builtins/,
-    );
+  it("leaves the start to the host where the program does", async () => {
+    const [input, options] = await driverInput("var x = 1; x = {};");
+    const result = driver.runIrProgramDriver({ ...input, deferTopLevelInit: true }, options, library);
+    if (result.kind !== "emitted") throw new Error(result.failure.detail);
+    const { exports, startFuncIdx } = result.emission.module;
+    expect(exports.map(({ name }) => name)).toContain("__module_init");
+    expect(startFuncIdx).toBeUndefined();
   }, 120_000);
-
-  it("refuses to defer the start", async () => {
-    const [input, options] = await driverInput("var x;");
-    expect(() => driver.runIrProgramDriver({ ...input, deferTopLevelInit: true }, options, library)).toThrow(
-      "cannot defer its start",
-    );
-  });
 
   it("refuses the whole runtime for a program that is no library", async () => {
     const [input, options] = await driverInput("1;");

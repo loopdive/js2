@@ -9,20 +9,21 @@
 // (tests/helpers/prepared-node-agreement.ts). The sharing itself is read from the emitted module: the helpers'
 // definitions, and what one more conversion site costs.
 import { describe, expect, it } from "vitest";
-import { BIGINT_ABORT } from "../src/ir/program/dynamic-bigint.js";
 import {
   compile,
-  requiredPreparedAbortSites,
+  requiredPreparedAbortBodies,
+  requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
 import {
-  abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
+  preparedOptions,
   runnerOptions,
   yieldToRpc,
 } from "./helpers/prepared-node-agreement.js";
-import { watCallTargets, watFunctionNames } from "./helpers/wat-functions.js";
+import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
 const SLOW_NUMBER = "__to_number_slow";
@@ -37,7 +38,10 @@ const HELPERS = [
 
 const withWat = (): Test262CompileOptions => ({ ...runnerOptions(), emitWat: true });
 
-/** `source` compiled, which must succeed: its binary's size and the shared helpers it defines, sorted. */
+/**
+ * `source` compiled, which must succeed: its binary's size, the shared helpers it defines, sorted, and the calls of them
+ * in one of its functions.
+ */
 async function emitted(source: string) {
   await yieldToRpc();
   const result = await compile(source, withWat());
@@ -45,12 +49,10 @@ async function emitted(source: string) {
   expect(WebAssembly.validate(result.binary)).toBe(true);
   const wat = result.wat!;
   const helpers = watFunctionNames(wat).filter((name) => name.startsWith("__to_primitive_") || name === SLOW_NUMBER);
-  const numberCalls = watCallTargets(wat, wat).filter((target) => target === SLOW_NUMBER).length;
   return {
     bytes: result.binary.length,
     helpers: helpers.sort(),
-    numberCalls,
-    sites: requiredPreparedAbortSites(result),
+    callsIn: (name: string) => watCallTargets(wat, watFunction(wat, name)).filter((target) => helpers.includes(target)),
   };
 }
 
@@ -112,7 +114,7 @@ current.valueOf = function () { trace += this === current ? "f" : "wrong"; throw
 current.toString = function () { trace += "late"; return "5"; };
 try { read(box); } catch (e) { trace += "!" + e; }
 out += ":" + trace;`;
-      expect((await emitted(source)).numberCalls).toBeGreaterThan(0);
+      expect((await emitted(source)).callsIn("read")).not.toEqual([]);
       await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
     },
     SLOW,
@@ -124,8 +126,8 @@ out += ":" + trace;`;
       const [one, many] = [await emitted(converting(1)), await emitted(converting(21))];
       expect(one.helpers).toEqual(HELPERS);
       expect(many.helpers).toEqual(HELPERS);
-      expect(one.numberCalls).toBeGreaterThan(0);
-      expect(many.numberCalls).toBeGreaterThan(one.numberCalls);
+      expect(one.callsIn("conv")).not.toEqual([]);
+      expect(many.callsIn("conv").length).toBeGreaterThanOrEqual(21 * one.callsIn("conv").length);
       // Three conversions and their concatenations cost 4,670 bytes a statement when written out at each site.
       expect((many.bytes - one.bytes) / 20).toBeLessThan(2000);
     },
@@ -145,10 +147,42 @@ out += ":" + trace;`;
   );
 
   it(
+    "shares conversions through a re-export-only entry with an initializing dependency",
+    async () => {
+      const result = await compileMultiAfterRpc(
+        {
+          "entry.ts": 'export { probe } from "./dependency";',
+          "dependency.ts": `
+            var calls = 0;
+            export function probe(): number {
+              var input = [[1, 2], { toString() { calls++; return "object"; } }, null];
+              return input.join("|") === "1,2|object|" ? calls : -1;
+            }
+          `,
+        },
+        "entry.ts",
+        { ...preparedOptions(), deferTopLevelInit: true, emitWat: true },
+      );
+      expect(result.errors.map(({ message }) => message)).toEqual([]);
+      expect(requiredPreparedEmission(result)?.target).toBe("standalone");
+      expect(requiredPreparedAbortBodies(result)).toEqual([]);
+      const helpers = watFunctionNames(result.wat!).filter((name) => name.startsWith("__to_primitive_"));
+      expect(helpers).toContain("__to_primitive_object_string");
+      expect(new Set(helpers).size).toBe(helpers.length);
+      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(result.binary)));
+      (exports.__module_init as () => void)();
+      const probe = exports.probe as () => number;
+      expect(probe()).toBe(1);
+      expect(probe()).toBe(2);
+    },
+    SLOW,
+  );
+
+  it(
     "a script without top-level code has no initializer to hold a helper, and converts in place",
     async () => {
       const { helpers } = await emitted(
-        'function conv(v) {\n  var o = { toString: function () { return "o"; } };\n  return String(v) + (o + 1);\n}',
+        'function conv(v) {\n  var o = { valueOf: function () { return "o"; } };\n  return String(v) + (o + 1);\n}',
       );
       expect(helpers).toEqual([]);
     },
@@ -156,29 +190,24 @@ out += ":" + trace;`;
   );
 
   it(
-    "a BigInt from valueOf still aborts by the original numeric site's name",
+    "a BigInt from valueOf is ToNumber's TypeError, thrown by the shared helper (#8378)",
     async () => {
       const source = `function read(box) { return +box.value; }
 var box = { value: { valueOf: function () { return BigInt("1"); } } };
-try { read(box); } catch (e) {}`;
-      const { numberCalls, sites } = await emitted(source);
-      expect(numberCalls).toBeGreaterThan(0);
-      expect(sites!.filter((site) => site.detail === BIGINT_ABORT.toNumber).map((site) => site.name)).toEqual(["read"]);
-      await abortsAtRunTime(source, runnerOptions(), BIGINT_ABORT.toNumber);
+var out;
+try { read(box); } catch (e) { out = String(e instanceof TypeError); }`;
+      expect((await emitted(source)).callsIn("read")).toContain(SLOW_NUMBER);
+      await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
     },
     SLOW,
   );
 
   it(
-    "`+` of a function without a toString aborts by its own reason, at the shared helper",
+    "`+` of a bound function reads the text of a built-in, at the shared helper",
     async () => {
-      const source = "var f = function () {};\nvar out = f + 1;";
-      const reason = "+ of a function: its source text, which the closure does not carry";
-      await abortsAtRunTime(source, runnerOptions(), reason);
-      const sites = requiredPreparedAbortSites(await compile(source, runnerOptions()))!;
-      expect(sites.filter((site) => site.detail === reason).map((site) => site.name)).toEqual([
-        "__to_primitive_function_default",
-      ]);
+      const source = "function f() {}\nvar out = f.bind(null) + 1;";
+      expect((await emitted(source)).helpers).toContain("__to_primitive_function_default");
+      await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
     },
     SLOW,
   );

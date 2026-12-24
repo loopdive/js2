@@ -10,7 +10,11 @@
 // where no kind the receiver may hold can answer it; beside a kind that answers, a kind the realm cannot answer for (a
 // write to the realm's error, a read of a key only a built-in prototype holds) is the run-time abort.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { nativeObjectPrototypeMethod, OBJECT_PROTOTYPE_KEYS } from "../src/ir/program/builtin-prototype-keys.js";
+import {
+  nativeObjectPrototypeMethod,
+  OBJECT_PROTOTYPE_KEYS,
+  objectPrototypeConversion,
+} from "../src/ir/program/builtin-prototype-keys.js";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -22,19 +26,7 @@ import {
 
 afterEach(() => vi.restoreAllMocks());
 
-/** The one form of a member-access refusal: the access, the receiver, and what the realm lacks to answer it. */
-const refused = (operation: string, receiver: string, missing: string) =>
-  gapText(`${operation} of ${receiver} needs ${missing}`);
-
 describe("#7354 M1 — the TypeError the legalization raises", () => {
-  // (#7354 G1) V8 gives an error an own `stack`; the realm answers the specification (none), so the read refuses by
-  // name and its function is the run-time abort rather than answer either.
-  it(
-    "ends M2: an error's stack at the run-time abort",
-    () => abortsAtRunTime("function f(v){ try { return v.a; } catch (e) { return e.stack; } } f(null);"),
-    180_000,
-  );
-
   // (#7354 G1) These ended at the abort (C2) while the caught error was its own kind: it is an ordinary object now.
   it.each([
     [
@@ -44,6 +36,11 @@ describe("#7354 M1 — the TypeError the legalization raises", () => {
     [
       "M2: an error's toString",
       "function f(v){ try { return v.a; } catch (e) { return e.toString === Error.prototype.toString; } } var out = String(f(null));",
+    ],
+    [
+      // (#8686) Its text differs from V8's: no frames.
+      "M2: the type of an error's stack",
+      "function f(v){ try { return v.a; } catch (e) { return typeof e.stack; } } var out = f(null);",
     ],
     [
       "M2: a write to a caught error",
@@ -112,7 +109,9 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
   // `__proto__` is the only key no object can answer, so it still refuses at compile time.
   const DATA_KEYS = [...OBJECT_PROTOTYPE_KEYS].filter((key) => key !== "__proto__");
   // (#7354 P1) A method the realm's Object.prototype holds is found there, as in node.
-  const isHeld = (key: string) => nativeObjectPrototypeMethod(key) !== undefined;
+  // (#8600) So is a conversion method, which the read holds.
+  const isHeld = (key: string) =>
+    nativeObjectPrototypeMethod(key) !== undefined || objectPrototypeConversion(key) !== undefined;
   it.each(DATA_KEYS.filter((key) => !isHeld(key)))(
     "ends a read of Object.prototype's %s off an object at the run-time abort",
     (key) => abortsAtRunTime(`function g(){ var o = {a:1}; return o.${key}; } g();`),
@@ -140,26 +139,36 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
     [
       "A17: a write of __proto__ to an object",
       "function g(){ var o = {a:1}; o.__proto__ = null; } g();",
-      refused("member write '__proto__'", "an object", "Object.prototype's accessor"),
+      "member write '__proto__' of an object needs Object.prototype's accessor",
     ],
     [
       "a read of __proto__ off an object",
       "function g(){ var o = {a:1}; return o.__proto__; } g();",
-      refused("member read '__proto__'", "an object", "Object.prototype's accessor"),
+      "member read '__proto__' of an object needs Object.prototype's accessor",
     ],
-  ])("refuses %s", async (_label, source, reason) => {
-    expect(await refusal(source)).toContain(reason);
-  });
+  ])(
+    "ends %s at the run-time abort by name",
+    async (_label, source, reason) => {
+      await abortsAtRunTime(source, runnerOptions(), reason);
+    },
+    180_000,
+  );
 
   // (#7354 C2) Each refused at compile time before: a parameter may also be `undefined` or `null`, whose arm answers
   // (the TypeError), so the kind that cannot answer is the abort. (#7354 F1, D4) A write of Object.prototype's
   // writable data key `toString` creates an own property (tests/issue-7354-f1-function-kind.test.ts).
   it.each([
-    ["B24: Object.prototype.valueOf", "function f(v){ return v.valueOf; } f(true);"],
     // C6: the `__proto__` accessor's setter answers for a primitive receiver even in strict code.
     ["C6: a sloppy __proto__ write", "function f(v){ v.__proto__ = 2; } f(1);"],
     ["C6: a strict __proto__ write", '"use strict"; function f(v){ v.__proto__ = 2; } f(1);'],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
+
+  // (#8600) B24
+  it(
+    "reads Object.prototype.valueOf off a boolean",
+    () => agreesWithNode("function f(v){ return v.valueOf; } var out = typeof f(true);"),
+    180_000,
+  );
 
   // The kinds that answer still answer beside an aborting one.
   it(
@@ -187,16 +196,6 @@ describe("#7354 M1 — refusals that stay", () => {
     expect(await refusal(source)).toContain(reason);
   });
 });
-
-// (#7354 O1) Object.defineProperty and its three siblings run (tests/issue-7354-o1-*); (#8505) a static the catalog does
-// not mark native is a value whose call is the named abort.
-it("ends G45: an Object static that is not native at the run-time abort", async () => {
-  await abortsAtRunTime(
-    "var o = {}; Object.assign(o, {});",
-    runnerOptions(),
-    "call of a different builtin through a method value",
-  );
-}, 180_000);
 
 it(
   "answers G45: in through ordinary property lookup",

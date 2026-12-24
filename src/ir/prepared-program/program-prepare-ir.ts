@@ -4,7 +4,8 @@ import { compileRegExpLiteralTable } from "../../regexp-compiler/literal-table.j
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import { forEachInstrDeep, mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
-import { ownTypedIrProgramInput, ownTypedIrProgramOptions } from "../program/input.js";
+import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
+import { admitTypedIrProgramInput, ownTypedIrProgramOptions } from "../program/input.js";
 import type { TypedIrProgramInput, TypedIrProgramOptions } from "../program/input-contracts.js";
 import { createGvnCounters, type GvnCounters } from "../passes/gvn-core.js";
 import { optimizePreparedIrProgramIr } from "./program-middleend-ir.js";
@@ -14,7 +15,7 @@ import { prepareIrProgramRuntimeCallables } from "../program-runtime-abi.js";
 import { prepareWholeProgramAsyncFunctions, prepareWholeProgramRuntimeManifest } from "./runtime-program-producers.js";
 import { irProgramRuntimeDemands } from "../program-runtime-demands.js";
 import { assertPreparedIrProgram } from "../program-validation.js";
-import { assertIrRuntimeSupport, irNumberFormatDemandOwners } from "../program/runtime-support.js";
+import { assertIrRuntimeSupport, demandedIrRuntimeSupport } from "../program/runtime-support.js";
 import { analyzeIrRuntimeSupportAllocations } from "../program-allocations.js";
 import {
   freezePreparedIrValue,
@@ -54,29 +55,28 @@ function assertCounters(counters: GvnCounters): void {
 }
 
 /**
- * Own the typed transaction; no frontend, environment, legacy telemetry or
+ * Prepare `source` without writing to it; no frontend, environment, legacy telemetry or
  * observation. Uses the internal input contract on TypedIrProgramInput; this
  * does not relax compiler handling of invalid or adversarial JavaScript source.
  */
 export function prepareTypedIrProgram(
-  input: TypedIrProgramInput,
+  source: TypedIrProgramInput,
   options: TypedIrProgramOptions,
   counters: GvnCounters = createGvnCounters(),
+  inlineHeat?: PreparedCallHeat,
 ): IrProgramPreparationResult {
   assertCounters(counters);
   const resolved = ownTypedIrProgramOptions(options);
-  const { input: source, allocations } = ownTypedIrProgramInput(input);
+  const allocations = admitTypedIrProgramInput(source);
   assertPreparedIrProgramPopulation(source);
   assertIrRuntimeSupport(source, source.runtimeSupport);
   if (
     source.runtimeSupport !== undefined &&
-    [resolved.policy, ...resolved.runtimePolicies].some(
-      (policy) => policy.backend !== "wasmgc" || policy.target !== "standalone",
-    )
+    [resolved.policy, ...resolved.runtimePolicies].some((policy) => policy.target !== "standalone")
   )
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "formatter runtime support requires wasmgc:standalone for every selected policy",
+      "formatter runtime support requires the standalone target for every selected policy",
     );
   const initialRuntime = prepareIrProgramRuntimeCallables(source);
   if (initialRuntime.kind !== "prepared") return initialRuntime;
@@ -107,21 +107,13 @@ export function prepareTypedIrProgram(
     resolved.controls,
     counters,
     resolved.runtimePolicies,
+    inlineHeat,
   );
-  const finalSource = { ...source, ...optimized };
-  if (finalSource.runtimeSupport !== undefined) {
-    const demandOwners = irNumberFormatDemandOwners(finalSource.ir.functions, finalSource.inventory);
-    finalSource.runtimeSupport = {
-      ...finalSource.runtimeSupport,
-      batches: finalSource.runtimeSupport.batches.map((batch) => ({ ...batch, demandOwners })),
-    };
-  }
-  assertIrRuntimeSupport(
-    { ...finalSource, allocations: allocations.snapshot() },
-    finalSource.runtimeSupport,
-    "optimized",
-  );
-  analyzeIrRuntimeSupportAllocations(finalSource.runtimeSupport, allocations, resolved.controls);
+  const runtimeSupport =
+    source.runtimeSupport && demandedIrRuntimeSupport(source.runtimeSupport, optimized.ir.functions, source.inventory);
+  const finalSource = { ...source, ...optimized, runtimeSupport };
+  assertIrRuntimeSupport({ ...finalSource, allocations: allocations.snapshot() }, runtimeSupport, "optimized");
+  analyzeIrRuntimeSupportAllocations(runtimeSupport, allocations, resolved.controls);
   const finalRuntime = prepareIrProgramRuntimeCallables(finalSource);
   if (finalRuntime.kind !== "prepared") return finalRuntime;
   const entries = prepareIrProgramAbiEntries(finalSource, finalRuntime.declarations);
@@ -133,7 +125,7 @@ export function prepareTypedIrProgram(
     abi: { entries },
     startup: source.startup,
     ...(source.sourceMap === undefined ? {} : { sourceMap: source.sourceMap }),
-    ...(finalSource.runtimeSupport === undefined ? {} : { runtimeSupport: finalSource.runtimeSupport }),
+    ...(runtimeSupport === undefined ? {} : { runtimeSupport }),
     allocations: allocations.snapshot(),
   }) as Pick<
     PreparedIrProgram,

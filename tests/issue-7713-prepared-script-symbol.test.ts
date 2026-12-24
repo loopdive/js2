@@ -34,7 +34,6 @@ const GUARDED_WRITE = `var o = {}; if (typeof Symbol !== "undefined") { o[Symbol
 const NOT_IN_SCOPE = 'identifier "Symbol" is not in scope';
 
 it.each([
-  ["var Symbol;", "script var 'Symbol' binds the global's existing Symbol"],
   ["function Symbol() {}", NOT_IN_SCOPE],
   ["if (false) Symbol = 1;", 'assignment to undeclared identifier "Symbol"'],
   ["if (false) this.Symbol = 1;", NOT_IN_SCOPE],
@@ -45,10 +44,22 @@ it.each([
   expect(await refusal(`${hazard} ${GUARDED_WRITE}`, runnerOptions())).toContain(message);
 });
 
+// The Script's `this` in code a nested function or class leaves to its enclosing code. (#8813) A body lowers it there.
+const THIS_IN_ENCLOSING_PARTS = [
+  "var g; var lit = { [(g = this, 'm')]() { return 1; } };",
+  "var g; var lit = { get [(g = this, 'm')]() { return 1; } };",
+  "var g; var C = class extends (g = this, Object) {};",
+  "var g; class C { static [(g = this, 'm')] = 1; }",
+  "var g; class C { [(g = this, 'm')]() {} }",
+];
+
 // (#7934) `Symbol` is a realm global like `Array`: a write the pristine-name proof cannot see (a computed key on the
 // global object, dynamic code) no longer refuses the program. Unrun, the program answers as node; run, the write on
 // the Script global object is the run-time abort (`builtins:findOwn`), so the global `Symbol` is never replaced.
-const UNSEEN_WRITES = ['var k = "Symbol"; W this[k] = 1;', 'var g = this; W g["Sym" + "bol"] = 1;'];
+const UNSEEN_WRITES = [
+  'var k = "Symbol"; W this[k] = 1;',
+  ...["var g = this;", ...THIS_IN_ENCLOSING_PARTS].map((alias) => `${alias} W g["Sym" + "bol"] = 1;`),
+];
 const SYMBOL_USE = `var o = {}; o[Symbol.iterator] = 1; var out = typeof Symbol + typeof Symbol("x") + o[Symbol.iterator];`;
 
 it.each([...UNSEEN_WRITES, 'W eval("1");'])(
@@ -67,26 +78,6 @@ it.each(UNSEEN_WRITES)(
     );
   },
   240_000,
-);
-
-// The Script's `this` in code a nested function or class leaves to its enclosing code. Each program refuses today for
-// an unrelated reason (a computed key or a class definition no Prepared body lowers); the census below is what keeps
-// them out of the Symbol proof.
-const THIS_IN_ENCLOSING_PARTS = [
-  "var g; var lit = { [(g = this, 'm')]() { return 1; } };",
-  "var g; var lit = { get [(g = this, 'm')]() { return 1; } };",
-  "var g; var C = class extends (g = this, Object) {};",
-  "var g; class C { static [(g = this, 'm')] = 1; }",
-  "var g; class C { [(g = this, 'm')]() {} }",
-];
-
-it.each(THIS_IN_ENCLOSING_PARTS)(
-  "keeps the refusal where the Script's this escapes from a nested name: %s",
-  async (body) => {
-    expect(
-      await refusal(`${body} var k = "Sym" + "bol"; if (false) g[k] = 1; ${GUARDED_WRITE}`, runnerOptions()),
-    ).toBeDefined();
-  },
 );
 
 describe("the own-this census sees the parts a nested function or class leaves to its enclosing code", () => {

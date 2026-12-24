@@ -57,7 +57,7 @@ function of 300 lines on 2026-12-22 that also builds every contract from them.
 | `observesNewTarget` set in vain: `new` on a Proxy without a `construct` trap aborts (`dynamic-proxy-invocation.ts`) | #8374 wants it always set: the case has to be built first | 4 |
 | `catches` set in vain: refuses a throw the carrier has no kind for and a read of `stack`, and aborts the walk to %Error% | the same | 4 |
 | `sharedToPrimitive` with its owner | follows from who owns the shared functions, the image | 4 |
-| `unboundGlobalName`, `scriptVarOfRealmGlobal`, the write of `Function` in `literal-dynamic-code.ts`, the `Object.create` proof in `program-source.ts` | further answers over all sources that stay where they are asked | 5 |
+| `unboundGlobalName`, `scriptVarOfRealmGlobal`, `valuelessGlobalVars`, `unchangedGlobalMember`, the write of `Function` in `literal-dynamic-code.ts`, the `Object.create` proof in `program-source.ts` | further answers over all sources that stay where they are asked | 5 |
 | `scriptReceiverWrites`, `onlyEntryAndGlobalEval` | ask whether the script is the only text; with a library in front it is not | 3 |
 
 **Small in place.** About 46 of 165 open PRs change `source-dynamic-contracts.ts` (GitHub API, 2026-12-22). No name in use

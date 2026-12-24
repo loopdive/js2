@@ -281,6 +281,7 @@ import {
   switchAllPathsTerminate,
   tryAllPathsTerminate,
 } from "../../../ir/functions/function-body-shape.js";
+import { neverCompletes } from "../../../ir/control-flow/endless-loops.js";
 import {
   mixedPrimitiveConditionalArms,
   boundedMixedConditionalPrimitiveFamily,
@@ -1751,6 +1752,9 @@ function whyNotIrClaimable(
       if (returnResolved === null) return "return-type-not-resolvable";
       isVoidReturn = returnResolved === "void";
       isDynamicReturn = returnResolved === "dynamic";
+    } else if (!ts.isFunctionDeclaration(fn) && currentSelectionOptions?.resultWidensToDynamic?.(fn) === true) {
+      // (#8524) A widened method has no override-map entry that could give it the carrier.
+      return "return-type-not-resolvable";
     } else {
       const returnResolved =
         preAbiEvidence?.returnType ??
@@ -5955,7 +5959,7 @@ function isPhase1Tail(
     // A void function may fall out of the loop into its implicit empty
     // return, exactly like the `tail-if-noelse` / `tail-switch` void arms.
     if (isVoidReturn) return true;
-    if (!loopNeverFallsThrough(stmt)) return shapeNo("tail-loop-falls-through", stmt);
+    if (!neverCompletes(stmt)) return shapeNo("tail-loop-falls-through", stmt);
     return true;
   }
   // #5165 S3 — a function ENDING in a `try`. Same `IrInstrTry` lowering as
@@ -5973,85 +5977,6 @@ function isPhase1Tail(
     return true;
   }
   return shapeNo("tail-unhandled", stmt);
-}
-
-/**
- * #5165 S1 — can control reach the statement AFTER this loop?
- *
- * A non-void function ending in a loop has no implicit return to fall into,
- * so the builder terminates the block with `unreachable`. That is sound only
- * when the loop provably never completes normally. Two independent exits
- * have to be ruled out:
- *
- *   1. **The condition** — `for (;;)` (absent condition, #3583) and a literal
- *      `while (true)` / `do … while (true)` never test false. Anything else
- *      may.
- *   2. **`break`** — and THE BREAK SCAN MUST RESPECT NESTING. In
- *      `while (true) { if (x) return 1; break; }` the `break` binds this
- *      loop, so control DOES reach the fall-out; a condition-only check
- *      would emit `unreachable` on a reachable path, i.e. a Wasm trap where
- *      JS returns `undefined` — a silent runtime miscompile, not a
- *      validation error. An unlabeled `break` binds the innermost enclosing
- *      loop OR switch (§14.9), so one nested inside an inner loop/switch is
- *      NOT this loop's exit; a LABELED `break` is this loop's exit unless
- *      its label is bound strictly inside the body (any other label targets
- *      this loop or something outside it — either way control leaves).
- *
- * `continue` never exits a loop, and function-like bodies are not descended
- * into (a break may not cross a function boundary).
- */
-function loopNeverFallsThrough(stmt: ts.ForStatement | ts.WhileStatement | ts.DoStatement): boolean {
-  const condition = ts.isForStatement(stmt) ? stmt.condition : stmt.expression;
-  if (condition !== undefined && condition.kind !== ts.SyntaxKind.TrueKeyword) return false;
-  return !bodyHasEscapingBreak(stmt.statement, new Set());
-}
-
-/** #5165 S1 — does `node` contain a `break` that leaves the loop being scanned? */
-function bodyHasEscapingBreak(node: ts.Node, boundLabels: ReadonlySet<string>): boolean {
-  if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
-  if (ts.isBreakStatement(node)) {
-    // Unlabeled here means no inner loop/switch captured it (those subtrees
-    // are handled by the `isBreakCapturingStatement` branch below).
-    return node.label === undefined || !boundLabels.has(node.label.text);
-  }
-  if (ts.isLabeledStatement(node)) {
-    const inner = new Set(boundLabels);
-    inner.add(node.label.text);
-    return bodyHasEscapingBreak(node.statement, inner);
-  }
-  if (isBreakCapturingStatement(node)) {
-    // A nested loop/switch swallows unlabeled breaks; only a labeled break
-    // whose label is not bound inside it can still escape.
-    return ts.forEachChild(node, (child) => bodyHasEscapingLabeledBreak(child, boundLabels)) === true;
-  }
-  return ts.forEachChild(node, (child) => (bodyHasEscapingBreak(child, boundLabels) ? true : undefined)) === true;
-}
-
-/** #5165 S1 — the nested-breakable variant: unlabeled breaks are captured. */
-function bodyHasEscapingLabeledBreak(node: ts.Node, boundLabels: ReadonlySet<string>): true | undefined {
-  if (ts.isFunctionLike(node) || ts.isClassLike(node)) return undefined;
-  if (ts.isBreakStatement(node)) {
-    if (node.label === undefined) return undefined; // bound by the nested breakable
-    return boundLabels.has(node.label.text) ? undefined : true;
-  }
-  if (ts.isLabeledStatement(node)) {
-    const inner = new Set(boundLabels);
-    inner.add(node.label.text);
-    return bodyHasEscapingLabeledBreak(node.statement, inner);
-  }
-  return ts.forEachChild(node, (child) => bodyHasEscapingLabeledBreak(child, boundLabels));
-}
-
-/** #5165 S1 — statements that bind an UNLABELED `break` (§14.9). */
-function isBreakCapturingStatement(node: ts.Node): boolean {
-  return (
-    ts.isForStatement(node) ||
-    ts.isForOfStatement(node) ||
-    ts.isForInStatement(node) ||
-    ts.isWhileStatement(node) ||
-    ts.isDoStatement(node) ||
-    ts.isSwitchStatement(node)
-  );
 }
 
 // (#7106 Stage 4) The planned member closure's dynamic parameter names

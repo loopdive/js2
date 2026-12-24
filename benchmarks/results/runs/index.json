@@ -727,7 +727,7 @@
     "skip": 6580,
     "total": 48088,
     "gitHash": "08cc4778",
-    "note": "clean baseline \u2014 cache disabled, conformance count (not vitest count)"
+    "note": "clean baseline — cache disabled, conformance count (not vitest count)"
   },
   {
     "timestamp": "2026-03-31T01:24:13.763Z",
@@ -1377,5 +1377,23 @@
     "total": 816,
     "strict_pass": 114,
     "strict_total": 128
+  },
+  {
+    "timestamp": "2026-12-23T08:38:47.817Z",
+    "pass": 38,
+    "fail": 0,
+    "ce": 48176,
+    "skip": 521,
+    "total": 48735,
+    "gitHash": "2190d7a86b"
+  },
+  {
+    "timestamp": "2026-12-23T08:39:44.547Z",
+    "pass": 38,
+    "fail": 0,
+    "ce": 48176,
+    "skip": 521,
+    "total": 48735,
+    "gitHash": "2190d7a86b"
   }
 ]

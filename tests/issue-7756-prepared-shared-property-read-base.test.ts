@@ -4,8 +4,15 @@ import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
+import { REALM_BRAND } from "../src/runtime/contracts/native-realm-catalog.js";
+import { BUILTIN_IDENTITY_ONLY_FLAG } from "../src/runtime/wasmgc/values/builtin-function-layouts.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
+import {
+  NATIVE_OBJECT_INITIAL_CAPACITY,
+  nativeStringLiteralHash,
+} from "../src/shared/contracts/ordinary-record-layout.js";
 import {
   compile,
   requiredPreparedAbortBodies,
@@ -41,6 +48,7 @@ it("uses one cold base helper for multiple keys and preserves the receiver and p
   const functions = await run(`
     function readLeft(value) { return value.left; }
     function readRight(value) { return value.right; }
+    function addLeft(value) { value.left += 1; return value.left++; }
     function readLength(value) { return value.length; }
     function readIndex(value) { return value[0]; }
     var input = {left:4,right:8,0:'first'};
@@ -59,6 +67,8 @@ it("uses one cold base helper for multiple keys and preserves the receiver and p
       ':' + readRight(true) + ':' + readLeft(callable) + ':' + readLength('str') + ':' + readIndex(input);
     Object.defineProperty(Number.prototype, 'left', { value:'later' });
     out += ':' + readLeft(9);
+    out += ':' + addLeft(input) + ':' + input.left;
+    try { addLeft(null); } catch (e) { out += ':' + e.name + ':' + e.message; }
     try { readLeft(null); } catch (e) { out += ':' + e.name + ':' + e.message; }
     try { readRight(undefined); } catch (e) { out += ':' + e.name + ':' + e.message; }
   `);
@@ -70,15 +80,10 @@ it("uses one cold base helper for multiple keys and preserves the receiver and p
   expect(fused).toBeDefined();
   const normalize = new RegExp(`call ${functions.indexOf(helper)}\\s*$`, "m");
   const fusedCall = new RegExp(`call ${functions.indexOf(fused)}\\s*$`, "m");
-  expect(fused).toMatch(normalize);
-  const tableRead = String.raw`global\.get (\d+)\s+local\.get 2\s+array\.get (\d+)`;
-  expect(fused).toMatch(
-    new RegExp(
-      String.raw`${tableRead}\s+global\.get \1\s+local\.get 2\s+i32\.const 1\s+i32\.add\s+array\.get \2\s+${normalize.source}`,
-      "m",
-    ),
-  );
-  for (const name of ["readLeft", "readRight"]) {
+  // (#8853) The helper gets the receiver and the key, and makes the message itself.
+  expect(fused).toMatch(new RegExp(String.raw`local\.get 0\s+local\.get 1\s+${normalize.source}`, "m"));
+  // (#8853) A compound's read too, whose key is in a local: the write uses it again.
+  for (const name of ["readLeft", "readRight", "addLeft"]) {
     const body = functionNamed(name);
     expect(body).toMatch(fusedCall);
     expect(body).not.toMatch(normalize);
@@ -188,6 +193,478 @@ it("copies four ordinary fields in order and preserves effects on a miss", async
   const call = new RegExp(`call ${helper}\\s*$`, "m");
   expect(functions.find((body) => body.startsWith("$copyFour "))).toMatch(call);
   expect(functions.find((body) => body.startsWith("$copyWithEffect "))).not.toMatch(call);
+});
+
+function copyStorage(body: string) {
+  const view = /\(local \$view \(ref null (\d+)\)\)/.exec(body)?.[1];
+  const entry = /\(local \$cell0 \(ref null (\d+)\)\)/.exec(body)?.[1];
+  if (!view || !entry) throw new Error("Missing typed copy layout");
+  return { view, entry };
+}
+
+it("shares one receiver layout for four ordered copies with an uncached key", async () => {
+  const functions = await run(`
+    'use strict';
+    function C(n) {
+      this.initial = n; this.middle = 2; this.end = 3;
+      this.delta = null; this.last = 4; this.final = undefined; this.other = 6;
+    }
+    var proto = C.prototype;
+    ${Array.from({ length: 132 }, (_, i) => `proto.f${i} = ${i};`).join("\n")}
+    var out = "";
+    function note(value) { out += ':' + value; }
+    Object.defineProperty(Number.prototype, 'probe', {get: function () { return 19; }});
+    Object.defineProperty(String.prototype, 'probe', {get: function () { return 23; }});
+    Object.defineProperty(Boolean.prototype, 'probe', {get: function () { return 29; }});
+    function observeUnknown(value) { return value.probe; }
+    note(observeUnknown(0)); note(observeUnknown("x")); note(observeUnknown(true));
+    note(observeUnknown(new String("x")));
+    proto.observe = function () {
+      note(this.initial); note(this.middle); note(this.end); note(this.delta);
+      note(this.last); note(this.initial); note(this.end); note(this.last);
+    };
+    proto.copy = function () {
+      this.middle = this.initial;
+      this.end = this.middle;
+      this.last = this.delta;
+      this.other = this.final;
+    };
+    var o = new C(7);
+    note(observeUnknown(o)); o.observe();
+    o.copy(); o.copy();
+    out += ':' + o.middle + ':' + o.end + ':' + o.last + ':' + o.other;
+    delete o.initial; o.initial = 9;
+    Object.defineProperty(o, 'delta', {
+      get: function () { out += ':get=' + this.end; this.final = 13; return 12; }
+    });
+    o.copy();
+    out += ':' + o.last + ':' + o.other;
+    Object.defineProperty(o, 'end', { writable:false });
+    o.initial = 11;
+    try { o.copy(); } catch (e) { out += ':' + e.name + ':' + o.middle + ':' + o.end; }
+  `);
+  const specialized = functions.findIndex((body) => body.startsWith("$__copy_bound_four_"));
+  const native = functions.findIndex((body) =>
+    body.split("\n", 1)[0]!.includes("source-objects:js.object.try-copy-four-own-data"),
+  );
+  expect(specialized).toBeGreaterThanOrEqual(0);
+  expect(native).toBeGreaterThanOrEqual(0);
+  const body = functions[specialized]!;
+  const { view, entry } = copyStorage(body);
+  const value = PROP_ENTRY_FIELD.value;
+  const stores = new RegExp(
+    `local.get \\d+\\s+local.get \\d+\\s+struct.get ${entry} ${value}\\s+struct.set ${entry} ${value}\\b`,
+    "g",
+  );
+  expect([...body.matchAll(stores)]).toHaveLength(4);
+  const slots = new RegExp(`struct.get ${view} \\d+\\s+local.tee`, "g");
+  expect([...body.matchAll(slots)]).toHaveLength(6);
+  const findOwn = functions.findIndex((fn) => fn.startsWith("$__ordinary_object_findOwn "));
+  expect(findOwn).toBeGreaterThanOrEqual(0);
+  expect([...body.matchAll(new RegExp(`call ${findOwn}\\s*$`, "gm"))]).toHaveLength(2);
+  expect(functions[specialized]).toMatch(new RegExp(`call ${native}\\s*$`, "m"));
+  expect(functions.some((body) => new RegExp(`call ${specialized}\\s*$`, "m").test(body))).toBe(true);
+}, 90_000);
+
+it("reuses all eight checked copy cells and invalidates the proof after descriptor changes", async () => {
+  const functions = await run(`
+    'use strict';
+    function C(n) {
+      this.initial = n; this.middle = 2; this.nextEnd = undefined; this.end = 3;
+      this.delta = null; this.last = 4; this.final = undefined; this.other = 6;
+    }
+    var proto = C.prototype;
+    ${Array.from({ length: 132 }, (_, i) => `proto.f${i} = ${i};`).join("\n")}
+    var out = "";
+    function note(value) { out += ':' + value; }
+    Object.defineProperty(Number.prototype, 'probe', { get: function () { return 19; } });
+    Object.defineProperty(String.prototype, 'probe', { get: function () { return 23; } });
+    Object.defineProperty(Boolean.prototype, 'probe', { get: function () { return 29; } });
+    function observeUnknown(value) { return value.probe; }
+    note(observeUnknown(0)); note(observeUnknown("x")); note(observeUnknown(true));
+    note(observeUnknown(new String("x")));
+    proto.observe = function () {
+      note(this.initial); note(this.middle); note(this.nextEnd); note(this.end);
+      note(this.delta); note(this.last); note(this.final); note(this.other);
+      note(this.initial); note(this.middle); note(this.nextEnd); note(this.end);
+      note(this.delta); note(this.last); note(this.final); note(this.other);
+    };
+    proto.copy = function () {
+      this.middle = this.initial;
+      this.end = this.nextEnd;
+      this.last = this.delta;
+      this.other = this.final;
+    };
+    var o = new C(7);
+    note(observeUnknown(o)); o.observe();
+    o.copy(); o.copy(); o.observe();
+    var alias = o;
+    Object.defineProperty(alias, 'delta', {
+      get: function () { note(this.end); this.final = 87; return 43; },
+      configurable: true
+    });
+    o.initial = 31; o.nextEnd = 37;
+    o.copy(); o.observe();
+    delete alias.delta;
+    o.copy(); o.copy(); o.observe();
+    alias.delta = 47;
+    o.copy(); o.copy(); o.observe();
+    Object.defineProperty(alias, 'end', { writable: false });
+    o.initial = 29;
+    try { o.copy(); } catch (e) { note(e.name); }
+    o.observe();
+  `);
+  const specialized = functions.find((body) => body.startsWith("$__copy_bound_four_"));
+  if (!specialized) throw new Error("Missing bound four-copy helper");
+  const { view, entry } = copyStorage(specialized);
+  const marker = new RegExp(`ref.null ${entry}\\s+struct.set ${view} (\\d+)`).exec(specialized)?.[1];
+  expect(marker).toBeDefined();
+  expect(specialized).toMatch(new RegExp(`struct.get ${view} ${marker}\\s+ref.is_null`));
+  const loadCell = String.raw`local\.get 2\s+struct\.get ${view} \d+`;
+  const streamedStore = new RegExp(
+    String.raw`${loadCell}\s+${loadCell}\s+struct\.get ${entry} ${PROP_ENTRY_FIELD.value}\s+struct\.set ${entry} ${PROP_ENTRY_FIELD.value}`,
+    "g",
+  );
+  expect([...specialized.matchAll(streamedStore)]).toHaveLength(4);
+  const invalidator = functions.findIndex((body) => body.startsWith("$__retire_cursor_descriptor_proof "));
+  expect(invalidator).toBeGreaterThanOrEqual(0);
+  expect(functions[invalidator]).toMatch(new RegExp(`struct.set ${view} ${marker}\\b`));
+  expect(functions.some((body) => new RegExp(`call ${invalidator}\\s*$`, "m").test(body))).toBe(true);
+}, 90_000);
+
+it("compares a checked object payload at a bound read without replaying either operand", async () => {
+  await run(`
+    'use strict';
+    var out = "", trace = "", x = {}, y = {};
+    function C(value) { this.current = value; this.other = 3; }
+    var proto = C.prototype;
+    ${Array.from({ length: 132 }, (_, i) => `proto.f${i} = ${i};`).join("\n")}
+    proto.observe = function () {
+      var a = this.current; var b = this.other;
+      return this.current === a && this.other === b;
+    };
+    function mark(value) { trace += value; }
+    proto.compare = function (lhs) {
+      return (mark("L"), lhs) === (mark("R"), this.current);
+    };
+    proto.compareDirect = function () { return this.other === this.current; };
+    var box = new C(x);
+    function check(lhs) {
+      box.other = lhs;
+      out += ':' + box.compare(lhs) + ':' + trace; trace = "";
+      out += ':' + box.compareDirect() + ':' + trace; trace = "";
+    }
+    box.observe(); check(x); check(x); check(y);
+    box.current = null; check(null); check(undefined);
+    box.current = undefined; check(undefined); check(null);
+    box.current = 0/0; check(0/0);
+    box.current = 'long-string'.slice(0, 4); check('lo' + 'ng');
+    box.current = 0; check(-0);
+    Object.defineProperty(box, 'current', { configurable:true, get:function() { mark("G"); return x; } });
+    check(x); check(y);
+    delete box.current;
+    Object.defineProperty(proto, 'current', { get:function() { mark(this === box ? "P" : "bad"); return y; } });
+    check(y);
+  `);
+}, 90_000);
+
+it("reads live String.prototype methods and preserves the receiver and evaluation order on a miss", async () => {
+  const functions = await run(`
+    'use strict';
+    function take(value) { return value.charCodeAt; }
+    function invoke(value) { return value.charCodeAt(1); }
+    function ordered(value) { return value.charCodeAt(argument()); }
+    var out = String(invoke("abc")), trace = "";
+    var other = {};
+    Object.defineProperty(other, "charCodeAt", {
+      value: function (n) { return this === other ? n + 4 : -1; },
+    });
+    out += ':' + invoke(other);
+    Object.defineProperty(String.prototype, "charCodeAt", {
+      configurable:true, writable:true, value:function(n) {
+        return typeof this === "string" ? n + 20 : -1;
+      },
+    });
+    out += ':' + invoke("abc");
+    String.prototype.charCodeAt = null;
+    out += ':' + String(take("abc"));
+    String.prototype.charCodeAt = undefined;
+    out += ':' + String(take("abc"));
+    Object.defineProperty(String.prototype, "charCodeAt", {
+      configurable:true, get:function() {
+        trace += typeof this === "string" ? "G" : "bad";
+        return function (n) { trace += typeof this === "string" ? "C" : "bad"; return n + 30; };
+      },
+    });
+    function argument() {
+      trace += "A";
+      Object.defineProperty(String.prototype, "charCodeAt", { configurable:true, value:function() { return 49; } });
+      return 2;
+    }
+    out += ':' + ordered("abc") + ':' + invoke("abc") + ':' + trace;
+    delete String.prototype.charCodeAt;
+    Object.defineProperty(Object.prototype, "charCodeAt", {
+      configurable:true, get:function() {
+        trace += typeof this === "string" ? "P" : "bad";
+        return function(n) { return n + 60; };
+      },
+    });
+    out += ':' + invoke("abc") + ':' + trace;
+  `);
+  const native = functions.findIndex((body) =>
+    body.split("\n", 1)[0]!.includes("source-objects:js.object.try-read-string-prototype-data"),
+  );
+  const fallback = functions.findIndex((body) => body.startsWith("$__get_with_property_read_base "));
+  expect(native).toBeGreaterThanOrEqual(0);
+  expect(fallback).toBeGreaterThanOrEqual(0);
+  const read = functions.find((body) => body.startsWith("$take "))!;
+  expect(read).toMatch(new RegExp(`call ${native}\\s*$`, "m"));
+  expect(read).toMatch(new RegExp(`call ${fallback}\\s*$`, "m"));
+  expect(functions[native]).toContain("ref.eq");
+  expect(functions[native]).toContain("array.get");
+});
+
+it("reads live Function.prototype method data only after excluding an own shadow", async () => {
+  // The strict function's own prototype key occupies call's home bucket.
+  const mask = NATIVE_OBJECT_INITIAL_CAPACITY - 1;
+  expect(nativeStringLiteralHash("prototype") & mask).toBe(nativeStringLiteralHash("call") & mask);
+  const functions = await run(`
+    'use strict';
+    function take(value) { return value.call; }
+    function invoke(value) { return value.call({tag:10}, 2); }
+    function original(n) { return this.tag + n; }
+    var out = String(invoke(original)), trace = "";
+    Object.defineProperty(original, "call", {
+      configurable:true, value:function() { return this === original ? 19 : -1; }
+    });
+    out += ':' + invoke(original);
+    Object.defineProperty(original, "call", {
+      configurable:true, get:function() {
+        trace += this === original ? "S" : "bad";
+        return function() { return this === original ? 20 : -1; };
+      },
+    });
+    out += ':' + invoke(original);
+    delete original.call;
+    out += ':' + invoke(original);
+    var symbol = Symbol("call");
+    Object.defineProperty(original, symbol, { configurable:true, value:57 });
+    out += ':' + invoke(original) + ':' + original[symbol];
+    for (var i = 0; i < 20; i++) {
+      Object.defineProperty(original, 'collider' + i, { configurable:true, value:i });
+    }
+    out += ':' + invoke(original);
+    Object.defineProperty(original, "call", {
+      configurable:true, get:function() {
+        trace += this === original ? "O" : "bad";
+        return function() { return this === original ? 21 : -1; };
+      },
+    });
+    out += ':' + invoke(original);
+    delete original.call;
+    Object.defineProperty(Function.prototype, "call", {
+      configurable:true, writable:true,
+      value:function(receiver, n) { return this === original ? receiver.tag + n + 21 : -1; },
+    });
+    out += ':' + invoke(original);
+    Function.prototype.call = undefined;
+    out += ':' + String(take(original));
+    delete Function.prototype.call;
+    Object.defineProperty(Object.prototype, "call", {
+      configurable:true, get:function() {
+        trace += this === original ? "P" : "bad";
+        return function(receiver, n) { return this === original ? receiver.tag + n + 32 : -1; };
+      },
+    });
+    out += ':' + invoke(original) + ':' + trace;
+  `);
+  const native = functions.findIndex((body) =>
+    body.split("\n", 1)[0]!.includes("source-objects:js.object.try-read-function-prototype-data"),
+  );
+  const fallback = functions.findIndex((body) => body.startsWith("$__get_with_property_read_base "));
+  expect(native).toBeGreaterThanOrEqual(0);
+  expect(fallback).toBeGreaterThanOrEqual(0);
+  const read = functions.find((body) => body.startsWith("$take "))!;
+  expect(read).toMatch(new RegExp(`call ${native}\\s*$`, "m"));
+  expect(read).toMatch(new RegExp(`call ${fallback}\\s*$`, "m"));
+  expect(functions[native]).toContain("ref.eq");
+  expect(functions[native]?.match(/^ +array\.get /gm)).toHaveLength(3);
+  expect(functions[native]).not.toMatch(/^ +loop\b/m);
+  expect(functions[native]).not.toMatch(/^ +call /m);
+});
+
+it("reuses only the live source bag's call absence and reads the current parent data", async () => {
+  const functions = await run(`
+    'use strict';
+    function C(n) { this.x = n; this.y = 3; }
+    ${Array.from({ length: 132 }, (_, i) => `C.prototype.f${i} = ${i};`).join("\n")}
+    C.prototype.read = function() {
+      return this.x + ":" + this.y + ":" + this.x + ":" + this.y +
+        ":" + this.x + ":" + this.y + ":" + this.x + ":" + this.y;
+    };
+    var instance = new C(4), out = instance.read(), trace = "";
+    Object.defineProperty(Number.prototype, 'probe', { get: function () { return 19; } });
+    Object.defineProperty(String.prototype, 'probe', { get: function () { return 23; } });
+    Object.defineProperty(Boolean.prototype, 'probe', { get: function () { return 29; } });
+    function mixed(value) { return value.probe; }
+    out += ':' + mixed(0) + ':' + mixed("x") + ':' + mixed(true) + ':' + mixed(new String("x"));
+    out += ':' + mixed(instance) + ':' + instance.read();
+    function f(x) { return this.tag + x; }
+    var alias = f;
+    var receiver = { tag: 10 };
+    function invoke(value, argument) { return value.call(receiver, argument()); }
+    function argument() { trace += "A"; return 2; }
+    var original = Function.prototype.call;
+    out += ':' + invoke(f, argument) + ':' + invoke(alias, argument);
+    function* generator(x) { yield this.tag + x; }
+    out += ':' + invoke(generator, argument).next().value;
+    // Materialized string keys can shadow the canonical probe without sharing its identity.
+    var callName = "call!";
+    Object.defineProperty(alias, callName.slice(0, 4), {
+      configurable:true, get:function() {
+        trace += this === f ? "G" : "bad";
+        delete alias.call;
+        trace += String(invoke(alias, argument));
+        return function() { trace += this === f ? "C" : "bad"; return 29; };
+      },
+    });
+    out += ':' + invoke(f, argument) + ':' + invoke(alias, argument);
+    out += ':' + invoke(f, function() {
+      trace += "M";
+      Function.prototype.call = function() { return 31; };
+      return 3;
+    });
+    out += ':' + invoke(f, argument);
+    Function.prototype.call = original;
+    Object.defineProperty(Function.prototype, "call", {
+      configurable:true, get:function() {
+        trace += this === f ? "P" : "bad";
+        return original;
+      },
+    });
+    out += ':' + invoke(alias, argument);
+    Object.defineProperty(Function.prototype, "call", { configurable:true, writable:true, value:original });
+    out += ':' + invoke(alias, argument) + ':' + invoke(f, argument);
+    out += ':' + invoke(f, argument);
+    delete Function.prototype.call;
+    Object.defineProperty(Object.prototype, "call", {
+      configurable:true, get:function() {
+        trace += this === f ? "I" : "bad";
+        return function() { return this === f ? 41 : -1; };
+      },
+    });
+    out += ':' + invoke(alias, argument) + ':' + trace;
+  `);
+  const native = functions.find((body) =>
+    body.split("\n", 1)[0]!.includes("source-objects:js.object.try-read-function-prototype-data"),
+  );
+  expect(native).toBeDefined();
+  expect(native).toMatch(/\(local \$callParentBag /);
+  expect(native).toMatch(/\(local \$callParentEntry /);
+  expect(native).toMatch(/\(local \$callParentOwner /);
+  // The flag follows the slot of the function's text (#8327).
+  const marker = /struct\.set \d+ 7/;
+  expect(native).toMatch(marker);
+  const insert = functions.find((body) => body.startsWith("$__ordinary_object_insert "));
+  expect(insert).toMatch(marker);
+  const published = [...native!.matchAll(/\bglobal\.set (\d+)\b/g)].map((hit) => hit[1]);
+  expect(published).toHaveLength(2);
+  const warmParent = native!
+    .split(new RegExp(`^ +global.get ${published[1]}\\s*$`, "m"))[1]!
+    .split(/^ +return\s*$/m)[0]!;
+  expect(warmParent).toMatch(/^ +local.get \d+\s*\n +local.get \d+\s*\n +ref.eq\s*$/m);
+  expect(warmParent).not.toMatch(/^ +ref\.(test|cast)/m);
+  const mergedMask = BUILTIN_IDENTITY_ONLY_FLAG | REALM_BRAND.generatorFunction;
+  expect(native).toMatch(
+    new RegExp(`struct\\.get \\d+ ${OBJECT_FIELD.flags}\\s*\n +i32.const ${mergedMask}\\s*\n +i32.and\\s*\n +br_if 0`),
+  );
+  const retire = functions.find((body) => body.startsWith("$__retire_layout "));
+  for (const index of published) expect(retire).toMatch(new RegExp(`global\\.set ${index}\\b`));
+}, 90_000);
+
+it("skips a fresh literal RegExp only after resolving replace and proving no match", async () => {
+  const functions = await run(`
+    'use strict';
+    function clean(s) { return s.replace(/_/g, ""); }
+    function unicode(s) { return s.replace(/é/g, ""); }
+    function wildcard(s) { return s.replace(/./g, ""); }
+    function nonliteral(s, re, replacement) { return s.replace(re, replacement); }
+    var out = clean("ab") + ":" + clean("a__b") + ":" + clean("") + ":" + clean("🦦");
+    out += ":" + unicode("aéé") + ":" + unicode("🦦") + ":" + wildcard("abc");
+    var shared = /_/g;
+    shared.lastIndex = 5;
+    out += ":" + nonliteral("a", shared, "") + ":" + shared.lastIndex;
+    var builtin = String.prototype.replace, retained, trace = "";
+    Object.defineProperty(String.prototype, "replace", {
+      configurable:true, get:function() {
+        trace += typeof this === "string" ? "G" : "bad";
+        Object.defineProperty(String.prototype, "replace", {
+          configurable:true, value:function(re, replacement) {
+            trace += typeof this === "string" && replacement === "" ? "C" : "bad";
+            var fresh = re !== retained && re.lastIndex === 0;
+            re.lastIndex = 9;
+            retained = re;
+            return fresh ? "fresh" : "bad";
+          },
+        });
+        return builtin;
+      },
+    });
+    out += ":" + clean("still") + ":" + clean("still") + ":" + clean("still") + ":" + trace;
+  `);
+  const native = functions.findIndex((body) =>
+    body.split("\n", 1)[0]!.includes("source-objects:js.object.can-skip-literal-regexp-replace"),
+  );
+  expect(native).toBeGreaterThanOrEqual(0);
+  const probe = new RegExp(`call ${native}\\s*$`, "m");
+  for (const name of ["clean", "unicode"])
+    expect(functions.find((body) => body.startsWith(`$${name} `))).toMatch(probe);
+  for (const name of ["wildcard", "nonliteral"])
+    expect(functions.find((body) => body.startsWith(`$${name} `))).not.toMatch(probe);
+  expect(functions[native]).toContain("ref.eq");
+});
+
+it("probes only live own computed data and preserves coercions and inherited reads", async () => {
+  const functions = await run(`
+    'use strict';
+    function get(o, key) { return o[key]; }
+    var trace = "", parent = {};
+    var item = Object.create(parent);
+    Object.defineProperty(parent, "a", {
+      get: function () { trace += this === item ? "P" : "wrong"; return 17; },
+    });
+    Object.defineProperty(item, "a", { value: undefined, writable: true, configurable: true });
+    var out = String(get(item, "a"));
+    item.a = null;
+    out += ':' + String(get(item, "a"));
+    item.a = 11;
+    var changingKey = {};
+    Object.defineProperty(changingKey, "toString", {
+      value: function () { trace += "K"; item.a += 2; return "a"; },
+    });
+    out += ':' + String(get(item, changingKey));
+    Object.defineProperty(item, "a", {
+      configurable: true, get: function () { trace += "G"; return 19; },
+    });
+    out += ':' + String(get(item, "a"));
+    delete item.a;
+    out += ':' + String(get(item, "a")) + ':' + String(get(item, "missing"));
+    Object.defineProperty(item, "a", { value: 23, configurable: true });
+    var shadow = Object.create(Array.prototype);
+    shadow.map = 29;
+    out += ':' + String(get(item, String.fromCharCode(97))) + ':' + String(get(shadow, "map"));
+    out += ':' + String(get([13], "0")) + ':' + String(get(new String("s"), "0")) + ':' + trace;
+  `);
+  const native = functions.findIndex((body) =>
+    body.split("\n", 1)[0]!.includes("source-objects:js.object.try-read-own-data"),
+  );
+  const fallback = functions.findIndex((body) => body.split("\n", 1)[0]!.includes("source-objects:js.object.unheld"));
+  // The one function every computed read calls.
+  const read = functions.find((body) => body.startsWith("$__member_get "))!;
+  expect(native).toBeGreaterThanOrEqual(0);
+  expect(fallback).toBeGreaterThanOrEqual(0);
+  expect(read).toMatch(new RegExp(`call ${native}\\s*$`, "m"));
+  expect(read).toMatch(new RegExp(`call ${fallback}\\s*$`, "m"));
 });
 
 it("recovers from a slot hint left on a tombstone for a reinserted key", async () => {

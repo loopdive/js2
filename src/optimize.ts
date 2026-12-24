@@ -22,6 +22,9 @@ import {
   BINARYEN_PORTABLE_FEATURE_FLAGS,
 } from "./binaryen-features.js";
 import { mayContainUnsafeTryTable, reshapeUnsafeTryTables, restoreCustomSections } from "./optimize-try-table-shape.js";
+import type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
+
+export type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
 
 // Dynamic imports to avoid vite bundling node-only modules for the browser.
 // These are only used by optimizeWithSystemBinary which only runs in Node.js.
@@ -159,6 +162,9 @@ function wasmOptSupportsCompactImports(n: NonNullable<typeof _nodeImports>, wasm
 export interface OptimizeOptions {
   /** Optimization level: 1 (-O1), 2 (-O2), 3 (-O3), 4 (-O4). Default: 3 */
   level?: 1 | 2 | 3 | 4;
+  /** Maximum complete optimizer runs at the same level. Stops on identical bytes or a decline.
+   * Positive integer, default 1. Each run has its own timeout and validation. */
+  passes?: number;
   /** Enable GC proposal (default: true) */
   gc?: boolean;
   /** Enable reference types (default: true) */
@@ -167,6 +173,10 @@ export interface OptimizeOptions {
   exceptionHandling?: boolean;
   /** Preserve function names in the optimized binary for profiling. */
   preserveNames?: boolean;
+  /** Optional offline profile for the final optimized Wasm. Preserves function names. */
+  wasmBranchProfile?: WasmBranchProfile;
+  /** Opcode contexts for standalone Wasm without requiring names. Mutually exclusive with wasmBranchProfile. */
+  wasmBranchContexts?: WasmBranchContextProfile;
   /**
    * Wall-clock limit for one `wasm-opt` CLI invocation, in ms (#6742).
    * Default 600000. A caller with its own budget (the npm-compat standalone
@@ -184,6 +194,8 @@ export interface OptimizeResult {
   optimized: boolean;
   /** Warning message if optimization was skipped or an unsupported pass was omitted. */
   warning?: string;
+  /** Number of branch hints added after the last validated optimizer round. */
+  branchHints?: number;
   /** true when `wasm-opt` was killed at {@link OptimizeOptions.timeoutMs} (#6742). */
   timedOut?: boolean;
 }
@@ -294,16 +306,72 @@ function invalidCliBinaryWarning(validation: EmittedBinaryValidation): string {
  *      module is the no-CLI fallback (e.g. browser playgrounds).
  *   2. **Validate every optimizer result** with `WebAssembly.validate`. If
  *      the optimized bytes don't validate, the pass miscompiled the module:
- *      discard them, return the ORIGINAL binary, and emit a fail-loud
+ *      discard them, keep the input of that round, and emit a fail-loud
  *      warning. We never ship a binary that doesn't validate, regardless of
  *      which backend produced it or which binaryen version is installed.
  */
 export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeOptions = {}): Promise<OptimizeResult> {
+  const { wasmBranchProfile: profile, wasmBranchContexts: contexts } = options;
+  if (profile !== undefined && contexts !== undefined)
+    throw new TypeError("wasmBranchProfile and wasmBranchContexts are mutually exclusive");
+  const result = await optimizeRounds(binary, options);
+  if (profile === undefined && contexts === undefined) return result;
+
+  const warn = (message: string): OptimizeResult => ({
+    ...result,
+    warning: result.warning ? result.warning + "\n" + message : message,
+  });
+  if (!result.optimized) return warn("Wasm branch profile was not applied because no optimizer round succeeded.");
+  try {
+    const { applyWasmBranchProfile, applyWasmBranchContexts } = await import("./emit/branch-hints.js");
+    const hinted =
+      contexts !== undefined
+        ? applyWasmBranchContexts(result.binary, contexts)
+        : applyWasmBranchProfile(result.binary, profile!);
+    if (!hinted.hints && hinted.binary === result.binary)
+      return warn("Wasm branch profile did not match any branch in the optimized module.");
+    if (!validateEmittedBinary(hinted.binary).valid)
+      return warn("Wasm branch profile produced invalid metadata; retaining the optimized module without new hints.");
+    return { ...result, binary: hinted.binary, branchHints: hinted.hints };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return warn(`Wasm branch profile was not applied: ${reason.slice(0, 320)}`);
+  }
+}
+
+async function optimizeRounds(binary: Uint8Array, options: OptimizeOptions): Promise<OptimizeResult> {
+  const passes = options.passes ?? 1;
+  if (!Number.isSafeInteger(passes) || passes < 1) throw new RangeError("passes must be a positive safe integer");
+  if (passes === 1) return optimizeOnce(binary, options);
+
+  const warnings = new Set<string>();
+  for (let pass = 1; ; pass++) {
+    const result = await optimizeOnce(binary, options, pass);
+    if (result.warning) warnings.add(result.warning);
+    // Keep the last validated output if a later round declines. The public
+    // API still reports the decline, including a possible timeout.
+    if (
+      !result.optimized ||
+      pass === passes ||
+      (result.binary.length === binary.length && result.binary.every((byte, i) => byte === binary[i]))
+    ) {
+      return {
+        ...result,
+        binary: result.optimized ? result.binary : binary,
+        optimized: result.optimized || pass > 1,
+        ...(warnings.size ? { warning: [...warnings].join("\n") } : {}),
+      };
+    }
+    binary = result.binary;
+  }
+}
+
+async function optimizeOnce(binary: Uint8Array, options: OptimizeOptions, pass = 1): Promise<OptimizeResult> {
   const level = options.level ?? 3;
   const gc = options.gc !== false;
   const referenceTypes = options.referenceTypes !== false;
   const exceptionHandling = options.exceptionHandling !== false;
-  const preserveNames = options.preserveNames === true;
+  const preserveNames = options.preserveNames === true || options.wasmBranchProfile !== undefined;
 
   // The original binary is presumed valid (it came straight from codegen and
   // is validated by every caller's test harness). If it doesn't validate we
@@ -324,6 +392,7 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
       preserveNames,
       options.timeoutMs ?? WASM_OPT_DEFAULT_TIMEOUT_MS,
       options.timeoutMs !== undefined,
+      pass,
     );
     if (result && result.optimized) {
       const validation = validateEmittedBinary(result.binary);
@@ -511,6 +580,9 @@ function optimizeWithBinaryenModule(
       // Run optimization
       mod.optimize();
       if (level >= 4) mod.optimize();
+      // Keep debug info enabled until emission, so Binaryen writes the name section.
+      // The try_table reshape remains confined to the CLI path (#7168).
+      return { binary: new Uint8Array(mod.emitBinary()), optimized: true };
     } finally {
       if (typeof binaryen.setOptimizeLevel === "function" && previousOptimizeLevel !== undefined) {
         binaryen.setOptimizeLevel(previousOptimizeLevel);
@@ -522,12 +594,6 @@ function optimizeWithBinaryenModule(
         binaryen.setDebugInfo(previousDebugInfo);
       }
     }
-
-    // (#7168) No try_table re-shape here: binaryen.js 132 cannot read
-    // js2wasm GC modules (`readBinary` throws above), so a rewrite hook on
-    // this path would be untested dead code. The CLI path carries it.
-    const optimizedBinary = mod.emitBinary();
-    return { binary: new Uint8Array(optimizedBinary), optimized: true };
   } finally {
     mod.dispose();
   }
@@ -617,14 +683,20 @@ const WASM_OPT_DEFAULT_TIMEOUT_MS = 600_000;
  * `inlining-optimizing`, serially: 402 s of the -O4 pipeline, against 72 s
  * with the chunks kept opaque — the same boundary the in-tree inliner already
  * draws (`moduleInitInlineBoundary`, `codegen/ir-inline.ts`). Initializers run
- * once, so the call boundary costs nothing measurable.
+ * once, so the call boundary costs nothing measurable. The same pattern
+ * keeps explicitly outlined `__module_cold_chunk_*` tails out of hot frames.
  *
- * `no-full-inline` rather than `no-inline`: each Binaryen no-inline pass takes
- * ONE pattern, and `no-inline` is already spent on the cold-constructor hint
- * (`inline-hints.ts`). Must precede `-O<level>` — these are passes, run in
- * command order. A module without chunks matches nothing.
+ * (#8493) `__same_bytes` of linear memory has one caller, too, in a program that
+ * only compares strings. Inlined, it takes string equality past the 500 bytes
+ * up to which V8 inlines a function, and most comparisons end before it.
+ *
+ * Each run of the pass takes ONE pattern. Must precede `-O<level>` — these are
+ * passes, run in command order. A module without such a function matches nothing.
  */
-const MODULE_INIT_CHUNK_NO_INLINE_ARGS = ["--no-full-inline", "--pass-arg=no-full-inline@__module_init_chunk_*"];
+const NO_FULL_INLINE_ARGS = ["__module_*_chunk_*", "__same_bytes"].flatMap((pattern) => [
+  "--no-full-inline",
+  `--pass-arg=no-full-inline@${pattern}`,
+]);
 
 /**
  * (#6732) Reduce a failed `wasm-opt` run to the lines a reader can act on.
@@ -676,6 +748,7 @@ function reshapeOptimizedTryTables(
   preserveNames: boolean,
   timeoutMs: number,
   deadline: number | undefined,
+  fallback: string,
   warning?: string,
 ): OptimizeResult {
   const outputPath = n.join(tmpDir, "output.wasm");
@@ -687,7 +760,7 @@ function reshapeOptimizedTryTables(
   const unoptimized = (step: string, err: unknown, applied: number): OptimizeResult => {
     const { text, timedOut } = wasmOptFailure(err, applied);
     process.stderr.write(
-      `[optimize] try_table re-shape (#7168) ${step} FAILED — shipping UNOPTIMIZED binary (${original.length} bytes). ` +
+      `[optimize] try_table re-shape (#7168) ${step} FAILED — shipping ${fallback} (${original.length} bytes). ` +
         `Cause: ${text.slice(0, 200).trim()}\n`,
     );
     return {
@@ -695,7 +768,7 @@ function reshapeOptimizedTryTables(
       optimized: false,
       warning:
         "wasm-opt output holds a try_table that Node 22 (V8 12.4) executes as unreachable, and re-shaping it " +
-        `(#7168) failed at the ${step} step, so the UNOPTIMIZED binary ships: ${text.slice(0, 600).trim()}`,
+        `(#7168) failed at the ${step} step, so the ${fallback} ships: ${text.slice(0, 600).trim()}`,
       ...(timedOut ? { timedOut } : {}),
     };
   };
@@ -749,6 +822,7 @@ function optimizeWithSystemBinary(
   // (#6742) A caller-supplied limit bounds the whole invocation, #4586 retry
   // included; the 600 s default keeps applying to each run separately.
   timeoutCoversRetry: boolean,
+  pass: number,
 ): OptimizeResult | null {
   const n = getNodeImportsSync();
   if (!n) return null; // Not in Node.js environment (browser)
@@ -792,7 +866,7 @@ function optimizeWithSystemBinary(
     const args: string[] = [
       inputPath,
       ...hints.pre,
-      ...MODULE_INIT_CHUNK_NO_INLINE_ARGS,
+      ...NO_FULL_INLINE_ARGS,
       `-O${level}`,
       "-o",
       outputPath,
@@ -810,6 +884,7 @@ function optimizeWithSystemBinary(
     };
     const firstRunStarted = Date.now();
     const deadline = timeoutCoversRetry ? firstRunStarted + timeoutMs : undefined;
+    const fallback = pass === 1 ? "UNOPTIMIZED binary" : `validated output from round ${pass - 1}`;
     const reshape = (warning?: string): OptimizeResult =>
       reshapeOptimizedTryTables(
         n,
@@ -821,6 +896,7 @@ function optimizeWithSystemBinary(
         preserveNames,
         timeoutMs,
         deadline,
+        fallback,
         warning,
       );
     try {
@@ -843,12 +919,15 @@ function optimizeWithSystemBinary(
         level === 4 &&
         text.includes("Flatten.cpp:") &&
         (text.includes("unexpected expr type") || text.includes("Unsupported instruction for Flatten: try_table"));
-      if (unsupportedFlatten) {
+      const unsupportedBrOn = level === 4 && text === "Fatal: Unsupported instruction for Flatten: BrOn";
+      if (unsupportedBrOn || unsupportedFlatten) {
         try {
           const retryTimeout = timeoutCoversRetry ? Math.max(1, timeoutMs - (Date.now() - firstRunStarted)) : timeoutMs;
           n.execFileSync(wasmOptPath, [...args, "--skip-pass=flatten"], { ...execOptions, timeout: retryTimeout });
           return reshape(
-            "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for standardized try_table output; all remaining O4 passes completed.",
+            unsupportedBrOn
+              ? "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for br_on_non_null output; all remaining O4 passes completed."
+              : "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for standardized try_table output; all remaining O4 passes completed.",
           );
         } catch (retryError) {
           // (#6732) The retry's failure is the actionable one: put it first
@@ -863,8 +942,8 @@ function optimizeWithSystemBinary(
       // unoptimized binary into perf measurements twice. stderr is the one
       // channel every harness keeps.
       process.stderr.write(
-        `[optimize] wasm-opt -O${level} FAILED — shipping UNOPTIMIZED binary (${binary.length} bytes). ` +
-          `Perf/size numbers from this build are not comparable to an optimized one. ` +
+        `[optimize] wasm-opt -O${level} FAILED — shipping ${fallback} (${binary.length} bytes). ` +
+          (pass === 1 ? "Perf/size numbers from this build are not comparable to an optimized one. " : "") +
           `Cause: ${text.slice(0, 200).trim()}\n`,
       );
       return {

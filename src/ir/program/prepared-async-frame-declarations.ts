@@ -7,6 +7,7 @@ import { irCallableBindingKey, irSupportFuncRef } from "../core/callable-binding
 import { irSupportTypeRef } from "../core/type-references.js";
 import { irTypeBindingKey } from "../core/type-binding-keys.js";
 import { createIrBindingId } from "../../shared/contracts/identity-values.js";
+import { abiEntryIndex } from "./abi-entry-index.js";
 import { preparedIrCallableSignature, preparedIrDataKey } from "./abi-signatures.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { planPreparedHostImport } from "./host-import-plan.js";
@@ -35,7 +36,11 @@ export type FrameAuxiliaries<K extends IrAsyncPlan["kind"]> = Readonly<
 export class FrameDeclarations {
   readonly entries: ProgramAbiPlanEntry[] = [];
   private next: number;
-  constructor(readonly input: PreparedFrameInput) {
+  /** `owner` is the ABI row of the function the frame belongs to: the frame's own rows sit in its source. */
+  constructor(
+    readonly input: PreparedFrameInput,
+    private readonly owner: ProgramAbiPlanEntry,
+  ) {
     this.next = input.declarationOrderStart;
     if (
       input.anchor.kind !== "entry" ||
@@ -48,12 +53,12 @@ export class FrameDeclarations {
   }
   order() {
     return {
-      sourceOrder: this.input.anchor.order,
+      sourceOrder: this.owner.order.sourceOrder,
       declarationOrder: this.next++,
     };
   }
   add(entry: ProgramAbiPlanEntry): ProgramAbiPlanEntry {
-    const existing = this.input.abiEntries.find((row) => row.plan.id === entry.id)?.plan;
+    const existing = abiEntryIndex(this.input.abiEntries).byId.get(entry.id)?.plan;
     if (existing) {
       const { order: _oldOrder, displayName: _oldName, ...old } = existing;
       const { order: _newOrder, displayName: _newName, ...next } = entry;

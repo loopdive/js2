@@ -15,10 +15,10 @@ import {
 import type { PreparedIrRuntimeManifest } from "../runtime/contracts/prepared.js";
 import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import type { IntrinsicSourceLocation } from "../core/intrinsic-contracts.js";
-import { forEachInstrDeep } from "../core/nodes.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
 import { classifyIrFailure, IrInvariantError } from "../../shared/contracts/ir-preparation-errors.js";
-import { locatedFailure, preparedIrProgramOwner } from "./owner.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
+import { locatedFailure, preparedIrProgramOwners } from "./owner.js";
 import { preparedIrReadonlyMap } from "./data.js";
 import type { PreparedIrProgramFailure, PreparedIrProgramProducerInput } from "./prepared-contracts.js";
 import { assertPreparedIrProgramPopulation } from "./population.js";
@@ -134,6 +134,7 @@ export function prepareWholeProgramRuntimeManifest(
   const requestOwners = new Map<RuntimeFeature, IrUnitId>();
   const builtinDemands: IrNativeAsyncCallableDemand[] = [];
   const vectorDemands: IrVectorCallableDemand[] = [];
+  const ownerOf = preparedIrProgramOwners(input);
   for (const fn of input.ir.functions) {
     try {
       builtinDemands.push(collectNativeAsyncCallableDemands([fn])[0]!);
@@ -142,7 +143,7 @@ export function prepareWholeProgramRuntimeManifest(
       if (!(error instanceof IrNativeAsyncCallableError) && !(error instanceof IrVectorCallableError)) throw error;
       return invariant(input, fn.unitId, error.message);
     }
-    const owner = preparedIrProgramOwner(input, fn.unitId)!;
+    const owner = ownerOf(fn.unitId)!;
     const demand = input.demands.get(fn.unitId);
     if ((fn.funcKind === "async" || fn.funcKind === "generator") && !fn.asyncPlan) {
       return invariant(input, fn.unitId, `semantic ${fn.funcKind} plan is missing for ${fn.name}`);
@@ -165,19 +166,13 @@ export function prepareWholeProgramRuntimeManifest(
       if (!requestOwners.has(feature)) requestOwners.set(feature, fn.unitId);
     };
     features.forEach(note);
-    const scan = (roots: IrFunction["blocks"][number]["instrs"]): void => {
-      for (const root of roots)
-        forEachInstrDeep(root, (instr) => {
-          if (instr.kind === "intrinsic" && INTRINSIC_DEFINITIONS[instr.id])
-            note(INTRINSIC_DEFINITIONS[instr.id].feature);
-          if (instr.kind === "call" || instr.kind === "closure.new") {
-            const declaration = irRuntimeCallableDeclaration(instr.kind === "call" ? instr.target : instr.liftedFunc);
-            if (declaration) note(declaration.feature);
-          }
-        });
-    };
-    for (const block of fn.blocks) scan(block.instrs);
-    for (const state of fn.asyncPlan?.states ?? []) scan(state.body);
+    forEachBodyInstruction(fn, (instr) => {
+      if (instr.kind === "intrinsic" && INTRINSIC_DEFINITIONS[instr.id]) note(INTRINSIC_DEFINITIONS[instr.id].feature);
+      if (instr.kind === "call" || instr.kind === "closure.new") {
+        const declaration = irRuntimeCallableDeclaration(instr.kind === "call" ? instr.target : instr.liftedFunc);
+        if (declaration) note(declaration.feature);
+      }
+    });
   }
   for (const unitId of input.demands.keys()) {
     if (!sourceLocationsByUnit.has(unitId))

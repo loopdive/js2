@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { LiteralStringEqualitySlots, TypeDef } from "../../../wasm/model/module-records.js";
+import { recordTruthinessCarrier } from "./truthiness-profile.js";
 import type { NativeBigIntReservations } from "../resources/native-bigint.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
@@ -28,8 +30,7 @@ import {
 } from "../../../ir/program/native-value-resources.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
-import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   NativeStringValueDeclaration,
   NativeStringValueReservationStep,
@@ -312,7 +313,7 @@ export function planNativeStringValuePhysical(
     Object.freeze({ emptyIdentity: options.stringConcatEmptyIdentity ?? true }),
   );
   if ("kind" in outputRequirements) return outputRequirements;
-  const { numbers, booleans, dynamicValues, equality, calls, generatorFrames, regexpPrograms } =
+  const { numbers, booleans, dynamicValues, equality, lengths, calls, generatorFrames, regexpPrograms } =
     selectNativeValueResources(
       demands,
       boolean.selection,
@@ -366,7 +367,9 @@ export function planNativeStringValuePhysical(
     matches.push(uses.length);
     uses.push({ demandIndex: index, cacheKey: selection.key });
   }
-  if (!numbers && !realmLiterals && !uses.length && !outputRequirements.binaryConcat) return { kind: "none" };
+  // What `preparedNativeStringResolver` lowers onto the plan's resources.
+  const usesStrings = uses.length > 0 || outputRequirements.binaryConcat || equality || lengths;
+  if (!numbers && !realmLiterals && !usesStrings) return { kind: "none" };
   const key = "native-string-values:v1";
   const output = outputRequirements.binaryConcat
     ? planNativeStringOutputResources(outputRequirements, {
@@ -633,7 +636,7 @@ export function reserveNativeStringValueResources(
     type(regexp.words);
     type(regexp.literals.carrier);
     fn(regexp.literals.matcher);
-    regexp.literals.globals.forEach(global);
+    regexp.literals.slots.forEach((token) => (token.kind === "global" ? global(token) : fn(token)));
   }
 
   if (flatten) {
@@ -704,15 +707,20 @@ export function nativeStringValueReservationInventory(
   return ownerFor(pack).rows;
 }
 /**
- * `realm`, where the program has one: its closure wrapper root (the source closures', if any), which the function test
- * reads, and (#7732) its BigInt carriers, which the dynamic value's BigInt arms read.
+ * The realm supplies native object roots for equality and the function test, plus BigInt carriers.
  */
 export function fillNativeStringValueResources(
   tx: PhysicalModuleReservations,
   pack: NativeStringValueReservations,
   realm:
-    | { readonly closures: { readonly root: TypeReservation }; readonly bigints: NativeBigIntReservations }
+    | {
+        readonly closures: { readonly root: TypeReservation };
+        readonly ordinaryObject: TypeReservation;
+        readonly bigints: NativeBigIntReservations;
+      }
     | undefined,
+  module?: { types: TypeDef[]; literalStringEquality?: LiteralStringEqualitySlots },
+  options?: { readonly mapTruthinessSites?: boolean },
 ): void {
   const owner = ownerFor(pack);
   if (owner.filled) fail("duplicate native string value fill");
@@ -727,10 +735,33 @@ export function fillNativeStringValueResources(
     if (pack.number.booleanBoxes) fillNativeBooleanBoxResources(tx, pack.number.booleanBoxes);
     if (pack.number.booleans) fillNativeBooleanResources(tx, pack.number.booleans);
     if (pack.number.dynamicValues)
-      fillNativeDynamicValueResources(tx, pack.number.dynamicValues, realm?.closures.root, realm?.bigints);
+      fillNativeDynamicValueResources(
+        tx,
+        pack.number.dynamicValues,
+        realm?.closures.root,
+        realm?.bigints,
+        realm?.ordinaryObject,
+      );
   }
   if (pack.equality) fillNativeStringEqualityResources(tx, pack.equality);
   if (pack.output) fillNativeStringOutputResources(tx, pack.output);
+  if (module) {
+    const strictEq = pack.number?.dynamicValues?.strictEq;
+    if (owner.input.plan.dynamicValues?.strictEqStrings && strictEq && pack.equality) {
+      module.literalStringEquality = {
+        strictEq: strictEq.handle,
+        equals: pack.equality.equals.handle,
+        string: pack.strings.layout.anyStrTypeIdx,
+        hashedString: pack.strings.layout.hashedStrTypeIdx,
+      };
+    }
+    if (options?.mapTruthinessSites && pack.number?.dynamicValues?.toBoolean)
+      recordTruthinessCarrier(module.types, {
+        check: pack.number.dynamicValues.toBoolean.handle,
+        boxedBoolean: pack.number.values.types.boxedBoolean.typeIndex,
+        ordinaryObject: realm?.ordinaryObject.typeIndex,
+      });
+  }
   owner.filled = true;
 }
 export function publishNativeStringValueOutput(
@@ -762,7 +793,7 @@ export function requireCompletedNativeStringValues(
   requireCompletedNativeStringLiterals(tx, pack.strings);
   if (pack.regexp) {
     tx.assertCompletedReservation(pack.regexp.literals.matcher);
-    pack.regexp.literals.globals.forEach((token) => tx.assertCompletedReservation(token));
+    pack.regexp.literals.slots.forEach((token) => tx.assertCompletedReservation(token));
   }
 
   if (pack.flatten) requireCompletedNativeStringFlatten(tx, pack.flatten, pack.strings);
@@ -803,7 +834,7 @@ export function emitPreparedNativeStringLiteral(
   alloc?: AllocSiteId,
   storage?: IrGlobalRef,
   materializer?: IrFuncRef,
-): readonly Instr[] {
+): readonly NeutralInstr[] {
   const owner = ownerFor(pack);
   const requested = tuple(ownerUnitId, value, alloc, storage, materializer);
   const { demands, plan } = owner.input;
@@ -842,9 +873,9 @@ export function preparedNativeStringResolver(
     alloc?: AllocSiteId,
     storage?: IrGlobalRef,
     materializer?: IrFuncRef,
-  ) => readonly Instr[];
-  readonly emitStringConcat?: () => readonly Instr[];
-  readonly emitStringEquals: () => readonly Instr[];
+  ) => readonly NeutralInstr[];
+  readonly emitStringConcat?: () => readonly NeutralInstr[];
+  readonly emitStringEquals: () => readonly NeutralInstr[];
   readonly emitStringLen: () => readonly LoweredInstr[];
 } {
   const { output, equality } = pack;

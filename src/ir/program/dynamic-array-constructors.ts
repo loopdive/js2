@@ -7,17 +7,24 @@
  * `Array(…args)` and `new Array(…args)` with the callee the realm's `%Array%` (§23.1.1.1; a call and a construct
  * answer alike, NewTarget being the active function): no argument is an empty array; one number argument is
  * ArrayCreate of it, whose realm body throws the realm's RangeError for a number that is no array length; one argument
- * of any other kind, or several, is an array of them. Any other callee holding the constructor (through a variable)
- * reaches the dispatcher, whose built-in arm is the run-time abort.
+ * of any other kind, or several, is an array of them. A call through a value has them in the caller's vector
+ * ({@link arrayOfArguments}).
  *
  * The values of both are already evaluated (the front end, left to right), and defining them after is the same: a
  * fresh array runs no program code on a define (CreateDataProperty, never [[Set]], so no setter of Array.prototype).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
-import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
-import type { CarrierKind } from "./dynamic-value-kinds.js";
+import { createIndex } from "./dynamic-index-operations.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { emptyArray, setLength } from "./dynamic-array-like.js";
+import { INDEX, callArguments, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import { sharedCall } from "./shared-function-family.js";
+import { APPEND_ITERATED_HELPER } from "./to-primitive-variants.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { forEachIterated } from "./dynamic-iterator-record.js";
+import { namedKey, realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
+import { CARRIER, F64, numberConst } from "./dynamic-value-types.js";
+import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 
 type ArrayBuilders = RealmConstructionBuilders & {
@@ -40,44 +47,82 @@ export function dynamicArrayConstruction(
   return b.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
 }
 
-/** (#7579) The front end's array literal call (`ARRAY_LITERAL_HELPER`): its length, then key-value pairs. */
-export function dynamicArrayLiteral(b: ChainBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+/** (#8663) `Array(…)` of a call's two or more arguments, which the realm's built-in caller may hold in its vector. */
+export function arrayOfArguments(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const count = b.fresh();
+  const list = callArguments(b, "Array argument index", call, count);
+  return [list.count, ...emptyArray(b, result), ...list.each((value, index) => [createIndex(result, index, value)])];
+}
+
+/** (#7579) The front end's array literal call (`ARRAY_LITERAL_HELPER`): its length, then index-value pairs. */
+export function dynamicArrayLiteral(instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const [length, ...pairs] = instr.args as [IrValueId, ...IrValueId[]];
-  const values = pairs.filter((_, at) => at % 2 === 1);
-  return arrayOf(b, length, values, (index) => [[], pairs[2 * index]!], instr.result!);
+  return [
+    realmCall("js.object.create-array", [length], instr.result!),
+    ...pairs.flatMap((index, at) => (at % 2 === 0 ? [createIndex(instr.result!, index, pairs[at + 1]!)] : [])),
+  ];
 }
 
-/** An array of `values` under the indices 0, 1, …, each key written where its value is defined. */
-export function arrayOfValues(b: ChainBuilders, values: readonly IrValueId[], result: IrValueId): IrInstr[] {
-  const length = b.fresh();
-  const constantKey: KeyOf = (index) => {
-    const [text, key] = [b.fresh(), b.fresh()];
-    return [[b.text(String(index), text), carried(text, key)], key];
-  };
-  return [numberConst(values.length, length), ...arrayOf(b, length, values, constantKey, result)];
-}
-
-/** The instructions that write the key of the value at `index`, and the key. */
-type KeyOf = (index: number) => readonly [IrInstr[], IrValueId];
-
-/**
- * ArrayCreate(`length`), then each of `values` CreateDataPropertyOrThrow under its key (§13.2.4.1 step 5, §23.1.1.1
- * step 7), into `result`.
- */
-function arrayOf(
-  b: ChainBuilders,
-  length: IrValueId,
+/** ArrayCreate, then each of `values` created at its index (§23.1.1.1 step 7), into `result`. */
+export function arrayOfValues(
+  b: Pick<ChainBuilders, "fresh">,
   values: readonly IrValueId[],
-  keyOf: KeyOf,
   result: IrValueId,
 ): IrInstr[] {
-  const word = b.fresh();
+  const length = b.fresh();
   return [
+    numberConst(values.length, length),
     realmCall("js.object.create-array", [length], result),
-    ...(values.length > 0 ? [numberConst(FULL_DATA_DESCRIPTOR, word)] : []),
-    ...values.flatMap((value, index): IrInstr[] => {
-      const [instrs, key] = keyOf(index);
-      return [...instrs, realmCall("js.object.define-data", [result, key, value, word])];
+    ...values.flatMap((value, position) => {
+      const index = b.fresh();
+      return [numberConst(position, index), createIndex(result, index, value)];
     }),
+  ];
+}
+
+type LiteralCall = Extract<IrInstr, { kind: "call" }>;
+
+/** ArrayAccumulation on a fresh array. Define data properties without invoking inherited setters. */
+function append(
+  b: ObjectStaticBuilders,
+  array: IrValueId,
+  index: IrValueId,
+  value: IrValueId,
+  next: IrValueId,
+): IrInstr[] {
+  return [createIndex(array, index, value), ...successor(b, index, next)];
+}
+
+export function appendArrayElement(b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] {
+  const [array, index, value] = instr.args as [IrValueId, IrValueId, IrValueId?];
+  if (value !== undefined) return append(b, array, index, value, instr.result!);
+  const length = namedKey(b, "length");
+  return [
+    ...successor(b, index, instr.result!),
+    ...length.instrs,
+    ...setLength(b, instr, "array literal", array, length.key, instr.result!),
+  ];
+}
+
+/**
+ * `ARRAY_SPREAD_HELPER(array, index, iterable)`: a program's spreads share the iteration, but for a known primitive,
+ * whose own is smaller than the one of every kind.
+ */
+export const spreadArrayElements = (b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] =>
+  b.program.sharedToPrimitive && objectKinds(b.kinds.kindsOf(instr.args[2]!)).length > 0
+    ? [sharedCall(instr, APPEND_ITERATED_HELPER, instr.args, instr.result!, F64)]
+    : appendIterated(b, instr);
+
+export function appendIterated(b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] {
+  const [array, index, iterable] = instr.args as [IrValueId, IrValueId, IrValueId];
+  const slot = b.slot("array spread index", INDEX);
+  return [
+    writeSlot(slot, index),
+    ...forEachIterated(b, instr, iterable, "array spread", (value) => {
+      const current = b.fresh(),
+        next = b.fresh();
+      return [readSlot(slot, current), ...append(b, array, current, value, next), writeSlot(slot, next)];
+    }),
+    readSlot(slot, instr.result!),
   ];
 }

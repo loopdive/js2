@@ -486,33 +486,30 @@ export {
   type PropertyReadProfile,
 } from "./backend/wasmgc/program/property-read-profile.js";
 
+import type { PreparedProfileOptions } from "./compiler/ir-program-presentation.js";
+export type { TruthinessProfile, TruthinessProfiling } from "./backend/wasmgc/program/truthiness-profile.js";
+export type { CallTargetProfile } from "./backend/wasmgc/program/call-target-profile.js";
+export type { ColdRegionProfile } from "./backend/wasmgc/program/outline-cold-regions.js";
+export type { FieldOrderProfile } from "./backend/wasmgc/program/profiled-field-order.js";
+export type { WasmBranchProfile } from "./emit/branch-hints.js";
+
 /**
  * Options controlling a compile: target backend, string representation,
  * optimization, diagnostics, host/platform surface, and output artifacts.
  * Every field is optional; the defaults produce a browser-oriented WasmGC
  * module.
  */
-export interface CompileOptions {
-  /** Train or consume a profile of guarded own data reads on the Prepared standalone WasmGC path. */
-  propertyReadProfiling?: import("./backend/wasmgc/program/property-read-profile.js").PropertyReadProfiling;
+export interface CompileOptions extends PreparedProfileOptions {
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;
   /**
-   * (#4420, #6776) Gate the result on the host WebAssembly engine. Default:
-   * `true` — every compile validates its output.
+   * Validate the emitted binary by default (#4420, #6776). Invalid modules
+   * return `success: false`, an `invalid-module` error with the engine's
+   * diagnostic and the binary for inspection. Hosts without WebAssembly
+   * return a `validation-skipped` warning and preserve compilation success.
    *
-   * If `WebAssembly.validate` rejects the emitted binary, `success` is `false`
-   * and `errors` gains `{ severity: "error", code: "invalid-module", message }`
-   * carrying the engine's own complaint (from `new WebAssembly.Module`). The
-   * binary is still returned so the caller can dump or diff it. Without this,
-   * a type-confused lowering compiled "successfully" and only the engine
-   * noticed, at instantiate time. A host with no `WebAssembly` global cannot
-   * check; the compile then succeeds with a `"validation-skipped"` warning.
-   *
-   * Pass `validate: false` to opt out — validation costs a full engine decode
-   * of the module. Opt out when you measure compile time (benchmarks), when you
-   * validate the bytes yourself with richer reporting (the test262 workers),
-   * or when you deliberately inspect invalid output (WAT dumps, minimizers).
+   * Set `validate: false` to skip the extra decode when benchmarking,
+   * validating separately or inspecting intentionally invalid binaries.
    */
   validate?: boolean;
   /**
@@ -539,6 +536,12 @@ export interface CompileOptions {
    *  JS-host string imports. "gc" (the JS host mode) left main with #8057 and is
    *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
+  /**
+   * (#8980) Compile on the IR path (default: false). It gives JavaScript's answer where the default path is known to be
+   * wrong, and refuses a program that it does not support. A function it cannot compile is a warning, and calling it
+   * stops the program. See docs/cli.md for what it does not do yet.
+   */
+  ir?: boolean;
   /**
    * Import the canonical realm-global object for a linked standalone runtime.
    *
@@ -631,9 +634,11 @@ export interface CompileOptions {
    *   them — and because exports are GC roots, `-O3` could strip none of it.
    *
    * `"auto"` (default) therefore resolves per target: `"always"` for js-host,
-   * `"off"` for standalone/WASI. A JS-side caller that DOES inspect a
-   * standalone module (the test262 runner, any tooling) must ask for
-   * `"always"` explicitly. Every consumer already guards each access with a
+   * `"off"` for standalone/WASI. For standalone it also adds what
+   * `wrapExports` needs to copy strings, arrays and objects through the
+   * exports whose signatures use them (#8932); `"off"` leaves that out.
+   * A JS-side caller that DOES inspect a standalone module (the test262
+   * runner, any tooling) must ask for `"always"` explicitly. Every consumer already guards each access with a
    * `typeof exports.__x === "function"` check, so absence is safe.
    */
   hostBridge?: "auto" | "always" | "off";
@@ -827,6 +832,10 @@ export interface CompileOptions {
    *  as i8-backed `Utf8String`; all others stay i16. Default false →
    *  byte-identical output. Implies `nativeStrings` on the WasmGC backend. */
   utf8Storage?: boolean;
+  /** (#8853) Leave the source text of functions out of the module: `Function.prototype.toString` and a function's
+   *  conversion to a string then answer `function () { [native code] }` for every function (§20.2.3.5 allows it).
+   *  Default false: a module keeps the texts wherever it holds code that can read one. Prepared programs only. */
+  omitFunctionSource?: boolean;
   /** Test-only: emit `__test_str_from_externref` and `__test_str_to_externref`
    *  exports so test code can pass JS strings to/from native-string params (#1187).
    *  Has no effect unless `nativeStrings` is also true. Production builds should
@@ -979,26 +988,20 @@ export interface CompileOptions {
    */
   importMemory?: { module: string; min?: number };
   /**
-   * (#2796) Differential-test-harness fidelity flag. In the default JS-host
-   * (WasmGC) target, top-level module code runs via the wasm `start` section —
-   * i.e. DURING `WebAssembly.instantiate`, BEFORE the host can call
-   * `setInstance(instance)`. Top-level code that introspects WasmGC
-   * structs (`for…in` / `Object.keys` over a runtime-shaped object) needs the
-   * `__struct_field_names` / `__sget_*` exports, which only exist once the
-   * instance is constructed — so during the start section they resolve to
-   * nothing and a `for…in` enumerates zero keys. The standalone/WASI path does
-   * NOT hit this: it runs top-level code via an explicitly-called `_start`
-   * export AFTER instantiation, when every export is reachable.
+   * (#2796) Run top-level code from an exported `__module_init` instead of the
+   * Wasm `start` section, so the host calls it after instantiation, once the
+   * instance is wired (`setInstance`; the differential-test harness,
+   * `scripts/diff-test.ts`, needs this for its host lane). Default `false`:
+   * top-level code runs in the `start` section.
    *
-   * When `true`, emit the top-level `__module_init` as an EXPORT and do NOT run
-   * it via the wasm `start` section, so the host can invoke
-   * `instance.exports.__module_init()` AFTER wiring `setInstance` — symmetric
-   * with the standalone `_start` model. The differential-test harness
-   * (`scripts/diff-test.ts`) sets this so the HOST lane runs top-level code with
-   * the same fully-wired runtime the standalone lane uses, rather than tripping
-   * over an exports-timing artifact of the harness. Default `false` →
-   * byte-identical output (top-level runs in the wasm `start` section) for every
-   * other consumer (website, playground, test262, library users).
+   * The host's contract (#8016): call `__module_init` once, then the exports.
+   * A standalone module of the Prepared whole-program path keeps it itself: an
+   * export called before `__module_init` has finished traps; a second
+   * `__module_init` returns without running top-level code again; after one
+   * that threw or trapped, every exported function of the program and every
+   * further `__module_init` trap. Exported variables stay readable, the
+   * runtime's own exports (`__stdout_*`) callable. The Linear backend and the
+   * legacy path do not enforce it: a second call runs top-level code again.
    */
   deferTopLevelInit?: boolean;
   /**
@@ -1211,6 +1214,7 @@ import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
+import type { IrPathProgram } from "./ir-option/compile.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
 import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
@@ -1232,7 +1236,17 @@ import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provi
  * ```
  */
 export async function compile(source: string, options?: CompileOptions): Promise<CompileResult> {
+  if (options?.ir) {
+    const entry = options.fileName ?? "input.ts";
+    return compileIr({ files: { [entry]: source }, entry }, options);
+  }
   return withImportObject(await compileSource(source, options));
+}
+
+/** Loaded on demand: the default path needs nothing of it. */
+async function compileIr(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+  const { compileOnIrPath } = await import("./ir-option/compile.js");
+  return withImportObject(await compileOnIrPath(program, options));
 }
 
 /**
@@ -1349,6 +1363,7 @@ export async function compileMulti(
   entryFile: string,
   options?: CompileOptions,
 ): Promise<CompileResult> {
+  if (options?.ir) return compileIr({ files, entry: entryFile }, options);
   return withImportObject(await compileMultiSource(files, entryFile, options));
 }
 
@@ -1370,6 +1385,7 @@ export async function compileMulti(
  * ```
  */
 export async function compileFiles(entryPath: string, options?: CompileOptions): Promise<CompileResult> {
+  if (options?.ir) return compileProject(entryPath, options);
   return withImportObject(await compileFilesSource(entryPath, options));
 }
 
@@ -1429,6 +1445,10 @@ export async function compileProject(entryFile: string, options?: CompileOptions
 
   const { files, fileKeys, projectResolutions } = keyedProjectGraph(allFiles, rootDir, resolver);
   const entryKey = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
+
+  if (effectiveOptions?.ir) {
+    return compileIr({ files, entry: entryKey, resolutions: projectResolutions }, effectiveOptions);
+  }
 
   const linkedAttempt = await compileLinkedProject({
     allFiles,

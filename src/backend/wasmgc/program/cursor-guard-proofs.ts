@@ -5,25 +5,27 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  recordGet,
+  nullableRef,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { field, nullable } from "./compact-record-storage.js";
 import { hintedPropertyCell } from "./literal-field-tests.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 import { descriptorUse } from "./own-layout-read.js";
 import { cursorMethodTags } from "./cursor-method-tags.js";
 
-const miss: Instr = { op: "br_if", depth: 0 };
-const eqz: Instr = { op: "i32.eqz" };
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const eqz: NeutralInstr = { op: "i32.eqz" };
 const anyref = { kind: "anyref" } as const;
 
-function guarded(type: ValType, hit: Instr[], fallback: Instr[]): Instr {
+function guarded(type: ValType, hit: NeutralInstr[], fallback: NeutralInstr[]): NeutralInstr {
   return {
     op: "block",
     blockType: { kind: "val", type },
@@ -40,38 +42,38 @@ interface Probe {
 
 /** Preserve the evaluated operands and return the live descriptor, including
  * accessors. The cursor still verifies kind and writability before committing. */
-function hintedLookup(slots: NativeReceiverSlots, at: Probe, call: Instr): Instr[] {
+function hintedLookup(slots: NativeReceiverSlots, at: Probe, call: NeutralInstr): NeutralInstr[] {
   return [
     set(at.key),
     set(at.owner),
     guarded(
-      nullable(slots.propEntry),
+      nullableRef(slots.propEntry),
       [
         get(at.key),
-        { op: "ref.test", typeIdx: slots.hashedString },
+        { op: "object.is", type: slots.hashedString },
         eqz,
         miss,
         get(at.owner),
-        field(slots.object, OBJECT_FIELD.props),
+        recordGet(slots.object, OBJECT_FIELD.props),
         tee(at.map),
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         miss,
         ...hintedPropertyCell(slots, at, at.key),
         get(at.cell),
-        field(slots.propEntry, PROP_ENTRY_FIELD.flags),
+        recordGet(slots.propEntry, PROP_ENTRY_FIELD.flags),
         n(flags.tombstone),
         { op: "i32.and" },
         miss,
         get(at.cell),
       ],
-      [get(at.owner), { op: "ref.as_non_null" }, get(at.key), call],
+      [get(at.owner), { op: "object.non_null" }, get(at.key), call],
     ),
   ];
 }
 
 /** Identity proves equal source strings. Distinct carriers can still contain
  * the same string, so only a positive comparison bypasses SameValue. */
-function sourceIdentity(typeIdx: number, actual: number, expected: number, call: Instr): Instr[] {
+function sourceIdentity(typeIdx: number, actual: number, expected: number, call: NeutralInstr): NeutralInstr[] {
   return [
     set(expected),
     set(actual),
@@ -79,18 +81,18 @@ function sourceIdentity(typeIdx: number, actual: number, expected: number, call:
       { kind: "i32" },
       [
         get(actual),
-        { op: "ref.test", typeIdx },
+        { op: "object.is", type: typeIdx },
         eqz,
         miss,
         get(expected),
-        { op: "ref.test", typeIdx },
+        { op: "object.is", type: typeIdx },
         eqz,
         miss,
         get(actual),
-        { op: "ref.cast", typeIdx },
+        { op: "object.as", type: typeIdx },
         get(expected),
-        { op: "ref.cast", typeIdx },
-        { op: "ref.eq" },
+        { op: "object.as", type: typeIdx },
+        { op: "object.same" },
         eqz,
         miss,
         n(1),
@@ -102,32 +104,35 @@ function sourceIdentity(typeIdx: number, actual: number, expected: number, call:
 
 /** Run after receiver specialization and compact records. Only remaining raw
  * lookups qualify. A null lazy map must escape through the original lookup. */
-export function specializeCursorGuards<M extends PhysicalModuleStorage>(
+export function specializeCursorGuards<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots: NativeReceiverSlots | undefined,
-  children: (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr,
+  children: (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr,
 ): M {
-  const cursor = slots?.cursor;
-  if (!slots || !cursor) return mod;
+  if (!slots || (!slots.cursor && !slots.hintedLookups)) return mod;
+  const { cursor, hintedLookups } = slots;
+  const cursors = new Set(cursor?.functions);
+  const lookups = new Set([...cursors, ...(hintedLookups ?? [])]);
   const types = indexPhysicalTypes(mod.types).entries;
   const functions = [...mod.functions];
-  const methods = cursorMethodTags(mod, slots);
-  for (const index of cursor.functions) {
+  const methods = cursor && cursorMethodTags(mod, slots);
+  for (const index of lookups) {
+    const isCursor = cursors.has(index);
     const fn = functions[index]!;
     const signature = types[fn.typeIdx]?.definition;
     if (signature?.kind !== "func") continue;
     const locals = [...fn.locals];
     const local = (name: string, type: ValType) => signature.params.length + locals.push({ name, type }) - 1;
     let probe: Probe | undefined, actual: number | undefined, expected: number | undefined;
-    const memo = new WeakMap<Instr[], Instr[]>();
-    const rewrite = (ops: Instr[]): Instr[] => {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
       const known = memo.get(ops);
       if (known) return known;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       memo.set(ops, out);
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i]!;
-        if (op.op === "local.tee" && methods) {
+        if (op.op === "local.tee" && isCursor && methods) {
           const proof = methods(index, ops, i);
           if (proof) {
             out.push(...proof.body);
@@ -139,12 +144,12 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage>(
           const target = physicalFunctionIndex(mod, op.funcIdx);
           if (target === slots.findOwn) {
             probe ??= {
-              owner: local("cursorOwner", nullable(slots.object)),
+              owner: local("cursorOwner", nullableRef(slots.object)),
               key: local("cursorKey", anyref),
-              map: local("cursorMap", nullable(slots.propMap)),
-              cell: local("cursorCell", nullable(slots.propEntry)),
+              map: local("cursorMap", nullableRef(slots.propMap)),
+              cell: local("cursorCell", nullableRef(slots.propEntry)),
             };
-            const use = descriptorUse(ops, i + 1, slots.propEntry);
+            const use = isCursor && descriptorUse(ops, i + 1, slots.propEntry);
             if (use) {
               out.push(set(probe.key), set(probe.owner), {
                 op: "block",
@@ -155,25 +160,27 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage>(
                     blockType: { kind: "empty" },
                     body: [
                       get(probe.key),
-                      { op: "ref.test", typeIdx: slots.hashedString },
+                      { op: "object.is", type: slots.hashedString },
                       eqz,
                       miss,
                       get(probe.owner),
-                      field(slots.object, OBJECT_FIELD.props),
+                      recordGet(slots.object, OBJECT_FIELD.props),
                       tee(probe.map),
-                      { op: "ref.is_null" },
+                      { op: "object.is_null" },
                       miss,
                       ...hintedPropertyCell(slots, probe, probe.key),
                       get(probe.cell),
                       ...use.check,
                       miss,
+                      // The slow lookup assigns its own result. Publish only a checked
+                      // cell here so the key and descriptor guards stay adjacent.
                       get(probe.cell),
                       use.save,
                       { op: "br", depth: 1 },
                     ],
                   },
                   get(probe.owner),
-                  { op: "ref.as_non_null" },
+                  { op: "object.non_null" },
                   get(probe.key),
                   op,
                   ...use.slow,
@@ -187,10 +194,11 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage>(
           }
           const source = ops[i - 2];
           if (
-            target === cursor.sameValue &&
-            source?.op === "struct.get" &&
-            source.typeIdx === cursor.methodBag &&
-            source.fieldIdx === cursor.firstSlot &&
+            isCursor &&
+            target === cursor?.sameValue &&
+            source?.op === "record.get" &&
+            source.type === cursor.methodBag &&
+            source.field === cursor.firstSlot &&
             ops[i - 1]?.op === "local.get"
           ) {
             actual ??= local("cursorIdentity", anyref);
@@ -204,7 +212,7 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage>(
       return out;
     };
     const body = rewrite(fn.body);
-    if (methods || locals.length > fn.locals.length) functions[index] = { ...fn, locals, body };
+    if ((isCursor && methods) || locals.length > fn.locals.length) functions[index] = { ...fn, locals, body };
   }
   return { ...mod, functions };
 }

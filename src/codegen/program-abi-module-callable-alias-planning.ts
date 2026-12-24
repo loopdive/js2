@@ -437,10 +437,6 @@ export function describePreparedModuleCallableAliases(
   return descriptor;
 }
 
-/** Compatibility spelling used by component planners while the owner migrates. */
-export const createPreparedModuleCallableAliasDescriptor = describePreparedModuleCallableAliases;
-export const planPreparedModuleCallableAliases = describePreparedModuleCallableAliases;
-
 export function assertPreparedModuleCallableAliasDescriptorCurrent(
   descriptor: PreparedModuleCallableAliasDescriptor,
 ): void {

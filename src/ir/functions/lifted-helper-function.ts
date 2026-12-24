@@ -11,7 +11,6 @@ import {
   allocateLiftedFunctionArtifact,
   recordLiftedUnitProvenance,
   type IrDerivedUnitProvenance,
-  type IrLiftedFunctionArtifactOwner,
 } from "../identity.js";
 import {
   irDynamic,
@@ -25,7 +24,10 @@ import {
 const DYNAMIC = irDynamic();
 
 /** The slice of a lowering context a derived function is lifted into. */
-export interface LiftedFunctionHost extends IrLiftedFunctionArtifactOwner {
+export interface LiftedFunctionHost {
+  /** The function whose body is being lowered: the parent of one lifted out of it (`sourceFunctionOf` climbs there). */
+  readonly builder: { readonly id: Pick<IrFunction, "unitId"> };
+  readonly liftedCounter: { value: number };
   readonly lifted: IrFunction[];
   readonly liftedUnitProvenance: IrDerivedUnitProvenance[];
   readonly allocRegistry?: AllocSiteRegistry;
@@ -63,7 +65,8 @@ export function liftSourceBody(
   closure?: IrClosureSignature,
   captureFieldTypes: readonly IrType[] = [],
 ): IrFunction {
-  const identity = allocateLiftedFunctionArtifact(cx, () => name);
+  const owner = { ownerUnitId: cx.builder.id.unitId, liftedCounter: cx.liftedCounter };
+  const identity = allocateLiftedFunctionArtifact(owner, () => name);
   recordLiftedUnitProvenance(identity, cx);
   const builder = new IrFunctionBuilder(identity, resultTypes, false, cx.allocRegistry);
   const self = closure && builder.addParam("__self", { kind: "closure", signature: closure });
@@ -82,7 +85,10 @@ export function liftSourceBody(
   return lifted;
 }
 
-/** Lift `name`: `(...parameters) -> helper(...parameters)`, dynamic operands and a dynamic result by default. */
+/**
+ * Lift `name`: `(...parameters) -> helper(...parameters)`, dynamic operands but those of `parameterTypes`, and a dynamic
+ * result by default.
+ */
 export function liftHelperFunction(
   cx: LiftedFunctionHost,
   name: string,
@@ -90,10 +96,11 @@ export function liftHelperFunction(
   parameters: readonly string[],
   closure?: IrClosureSignature,
   resultType: IrType = DYNAMIC,
+  parameterTypes: ReadonlyMap<string, IrType> = new Map(),
 ): IrFuncRef {
-  const dynamic = parameters.map((parameter) => [parameter, DYNAMIC] as const);
+  const typed = parameters.map((parameter) => [parameter, parameterTypes.get(parameter) ?? DYNAMIC] as const);
   const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[]) => [
     builder.emitCall(irRuntimeFuncRef(helper), args, resultType)!,
   ];
-  return liftFunction(cx, name, dynamic, [resultType], fill, closure);
+  return liftFunction(cx, name, typed, [resultType], fill, closure);
 }

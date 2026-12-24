@@ -1,62 +1,114 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
-import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
-import { canonicalTypes } from "./canonical-gc-types.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { InvocationContextSlots, LiteralStringEqualitySlots } from "../../../wasm/model/module-records.js";
+import { closedScalarInterface, type JavaScriptReadModule } from "./closed-projection.js";
 import { liftInvocationContext } from "./invocation-context.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
-import { outlineFailureArms } from "./cold-branches.js";
+import { outlineFailureArms, outlineRelationalMissArms, outlineTypeErrorThrows } from "./cold-branches.js";
+import { literalEqualities } from "./literal-string-equality.js";
+import { retypeCode, retypeDefinition } from "./retype-module.js";
+import { keepsTypeIdentities } from "./type-identities.js";
+import { replaceTailFrames } from "./tail-frames.js";
+import { fuseBoundTypeTests } from "./bound-type-tests.js";
+import { projectMethodSubtypes } from "./method-subtypes.js";
+import { registeredI31Difference } from "./number-projection.js";
+import { applyTruthinessProfile } from "./truthiness-profile.js";
+import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
+import { carryRealmState } from "./realm-state.js";
+import { carryLocalReferenceFacts } from "./local-reference-facts.js";
+import { planBuiltinSingletonReads, registeredBuiltinRealm } from "./builtin-singleton-reads.js";
 
-/** Complete the backend-only projection before the compiler encodes its standalone module. */
-export function finalizeInternalGcProgram<
-  M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
->(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {
+type ClosedProjection = JavaScriptReadModule & {
+  invocationContext?: InvocationContextSlots;
+  literalStringEquality?: LiteralStringEqualitySlots;
+};
+
+/**
+ * The passes over a whole program, before its backend decides how objects are stored. (#8731) It is the one switch
+ * of proper tail calls: the WASI target does not come here, until its engines are tested with them.
+ */
+export function finalizeInternalGcProgram<M extends ClosedProjection>(
+  mod: M,
+  profiling?: PropertyReadTrainingRequest<M>,
+  compactRecordParentCache = false,
+): M {
   const closed = internalGcCarriers(mod);
-  if (closed === mod) return profiling ? profileOwnDataReads(mod, profiling) : mod;
-  return fusePropertyReads(mod, liftInvocationContext(closed), profiling, (fused) =>
-    specializeNumberRegions(mod, outlineFailureArms(fused)),
+  if (closed === mod) {
+    const complete = replaceTailFrames(mod);
+    return profiling ? profileOwnDataReads(complete, profiling) : complete;
+  }
+  const targetProfile = preparedCallTargets(mod.types);
+  const singletonReads = planBuiltinSingletonReads(mod);
+  const realm = registeredBuiltinRealm(mod.types);
+  const project = (module: M) => {
+    const physical = fuseBoundTypeTests(projectMethodSubtypes(singletonReads?.(module) ?? module));
+    return carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
+  };
+  const training = profiling && {
+    ...profiling,
+    fingerprint: (baseline: M) => profiling.fingerprint(replaceTailFrames(project(baseline))),
+  };
+  const projected = applyTruthinessProfile(
+    mod,
+    project(
+      fusePropertyReads(
+        mod,
+        liftInvocationContext(closed, targetProfile),
+        training,
+        (fused, onProject) =>
+          outlineRelationalMissArms(
+            specializeNumberRegions(
+              mod,
+              outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError),
+              onProject,
+            ),
+            registeredI31Difference(mod.types),
+          ),
+        compactRecordParentCache,
+        targetProfile,
+        preparedGuardedCallHeat(mod.types),
+      ),
+    ),
   );
+  return replaceTailFrames(projected);
 }
 
 const ANY: ValType = { kind: "anyref" };
-const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);
+
+/**
+ * Reads the integer that a boolean test would only take out of its box. The input can be any value, while the result
+ * of ToBoolean is always 0 or 1.
+ */
+function booleanTests(mod: ClosedProjection) {
+  const demand = mod.invocationContext?.booleanDemand;
+  if (!demand) return;
+  const calls = directCallMatcher(mod);
+  const check = physicalFunctionIndex(mod, demand.check);
+  const box = physicalFunctionIndex(mod, demand.box);
+  return (op: NeutralInstr, out: NeutralInstr[]): boolean => {
+    const boxed = out.at(-1);
+    if (!boxed || !calls(op, check) || !calls(boxed, box)) return false;
+    out.pop();
+    out.push({ op: "i32.eqz", sourcePos: boxed.sourcePos }, { op: "i32.eqz", sourcePos: op.sourcePos });
+    return true;
+  };
+}
 
 /** Project a closed Prepared Standalone module's extern carrier onto the GC hierarchy at emission.
  * The embedding only handles numbers or memory. An internal, unexported exception tag cannot be
  * supplied to Exception.getArg outside the module. Imported/exported tags and reference boundaries
- * keep the original model. Preserve producer-owned instructions and sharing between nested bodies.
+ * keep the original model, except (#8773) the exports only JavaScript reads. Preserve producer-owned
+ * instructions and sharing between nested bodies.
  */
-export function internalGcCarriers<M extends PhysicalModuleStorage>(mod: M): M {
-  if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref"))
-    return mod;
-  const flat = indexPhysicalTypes(mod.types).entries;
-  const publicTypes = new Set<number>();
-  const addressTaken = new Set<number>();
-  const addr = (index: number) => addressTaken.add(mod.functions[physicalFunctionIndex(mod, index)]!.typeIdx);
-  for (const { desc } of mod.exports) {
-    switch (desc.kind) {
-      case "memory":
-        break;
-      case "global":
-        if (!scalar(mod.globals[desc.index]!.type)) return mod;
-        break;
-      case "func": {
-        const index = mod.functions[physicalFunctionIndex(mod, desc.index)]!.typeIdx;
-        const d = flat[index]!.definition,
-          t = d.kind === "sub" ? d.type : d;
-        if (t.kind !== "func" || !t.params.every(scalar) || !t.results.every(scalar)) return mod;
-        publicTypes.add(index);
-        break;
-      }
-      default:
-        return mod;
-    }
-  }
+export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
+  const boundary = closedScalarInterface(mod);
+  if (!boundary) return mod;
+  const { flat, publicTypes } = boundary;
 
   let eligible = true,
     conversions = 0;
@@ -64,108 +116,20 @@ export function internalGcCarriers<M extends PhysicalModuleStorage>(mod: M): M {
     if (t.kind === "ref_extern" || ((t.kind === "ref" || t.kind === "ref_null") && t.typeIdx < 0)) eligible = false; // Preserve non-null extern signatures.
     return t.kind === "externref" ? ANY : t;
   };
-  const definition = (t: TypeDef): TypeDef => {
-    switch (t.kind) {
-      case "func":
-        return { ...t, params: t.params.map(value), results: t.results.map(value) };
-      case "array":
-        return { ...t, element: value(t.element) };
-      case "struct":
-        return { ...t, fields: t.fields.map((f) => ({ ...f, type: value(f.type) })) };
-      case "sub":
-        return { ...t, type: definition(t.type) as typeof t.type };
-      case "rec":
-        return { ...t, types: t.types.map(definition) };
-    }
-  };
-  const types = mod.types.map(definition);
+  const types = mod.types.map((type) => retypeDefinition(type, value));
   if (!eligible) return mod;
-  const memo = new WeakMap<Instr[], Instr[]>();
-  function body(ops: Instr[]): Instr[] {
-    const cached = memo.get(ops);
-    if (cached) return cached;
-    const out: Instr[] = [];
-    memo.set(ops, out);
-    for (let op of ops) {
-      if (op.op === "extern.convert_any" || op.op === "any.convert_extern") {
-        conversions++;
-        continue;
-      }
-      if ("blockType" in op && op.blockType.kind === "val")
-        op = { ...op, blockType: { kind: "val", type: value(op.blockType.type) } };
-      switch (op.op) {
-        case "block":
-        case "loop":
-        case "try_table":
-          op = { ...op, body: body(op.body) };
-          break;
-        case "if":
-          op = { ...op, then: body(op.then), ...(op.else && { else: body(op.else) }) };
-          break;
-        case "try":
-          op = {
-            ...op,
-            body: body(op.body),
-            catches: op.catches.map((c) => ({ ...c, body: body(c.body) })),
-            ...(op.catchAll && { catchAll: body(op.catchAll) }),
-          };
-          break;
-        case "ref.func":
-          addr(op.funcIdx);
-          break;
-        case "ref.null.extern":
-          // eqref is a subtype of anyref and has the same null value; the model has a
-          // dedicated ref.null.eq instruction with both binary and text encodings.
-          op = { op: "ref.null.eq", sourcePos: op.sourcePos };
-          break;
-        case "ref.null":
-          if (op.typeIdx === -17) op = { op: "ref.null.eq", sourcePos: op.sourcePos };
-          else if (op.typeIdx === -14) op = { ...op, typeIdx: -15 };
-          break;
-        case "ref.cast":
-        case "ref.cast_null":
-        case "ref.test":
-          // Signed Wasm abstract heap codes: extern -> any, noextern -> none.
-          if (op.typeIdx === -17 || op.typeIdx === -14) op = { ...op, typeIdx: op.typeIdx - 1 };
-          break;
-      }
-      out.push(op);
-    }
-    return out;
-  }
-
-  const functions = mod.functions.map((f) => ({
-    ...f,
-    locals: f.locals.map((l) => ({ ...l, type: value(l.type) })),
-    body: body(f.body),
-  }));
-  const globals = mod.globals.map((g) => ({ ...g, type: value(g.type), init: body(g.init) }));
-  const elements = mod.elements.map((e) => {
-    e.funcIndices.forEach(addr);
-    return { ...e, offset: body(e.offset) };
+  const fuseBooleanTest = booleanTests(mod);
+  const literals = literalEqualities(mod, flat);
+  const code = retypeCode(mod, value, (op, out) => {
+    if (op.op === "value.from_object" || op.op === "value.to_object") conversions++;
+    // eqref is a subtype of anyref and has the same null value.
+    else if (op.op === "value.null") out.push({ op: "object.null", type: COMPARABLE_OBJECT });
+    else if (!fuseBooleanTest?.(op, out) && !literals?.fuse(op, out)) out.push(op);
   });
-  if (!eligible || !conversions) return mod;
-
-  // If two types become interchangeable, a cast or indirect call could start succeeding.
-  // Distinct direct-only function signatures can coalesce: no reference of either can reach such a test.
-  const groups = new Map<string, number[]>(),
-    next = { id: 0 };
-  const before = canonicalTypes(mod.types, groups, next),
-    after = canonicalTypes(types, groups, next);
-  if ([...publicTypes].some((i) => before[i] !== after[i])) return mod;
-  for (const i of addressTaken) {
-    const d = flat[i]!.definition;
-    if (d.kind === "sub" && d.superType !== null) addressTaken.add(d.superType);
+  if (!eligible || !conversions || !keepsTypeIdentities(mod, types, publicTypes)) return mod;
+  if (literals) {
+    types.push(...literals.types);
+    code.functions.push(...literals.functions);
   }
-  const observable = new Set<number>();
-  const original = new Map<number, number>();
-  const collisions = new Set<number>();
-  for (const [i, id] of after.entries()) {
-    const d = flat[i]!.definition;
-    if ((d.kind === "sub" ? d.type : d).kind !== "func" || addressTaken.has(i)) observable.add(id);
-    if (original.has(id) && original.get(id) !== before[i]) collisions.add(id);
-    original.set(id, before[i]!);
-  }
-  if ([...collisions].some((id) => observable.has(id))) return mod;
-  return { ...mod, types, functions, globals, elements };
+  return { ...mod, types, ...code };
 }

@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type { IrSourceRecord } from "../../shared/contracts/ir-unit-inventory.js";
+import type { DeclaredGlobalKey } from "../../shared/contracts/provided-global-name.js";
 
 export type IrModuleInitTarget = "host" | "standalone" | "wasi";
 /** `called`: startup never runs the init; its call site does, once per call (a literal eval's source, #7363). */
@@ -92,34 +94,50 @@ export interface IrModuleInitPlan {
   readonly exports: readonly IrModuleInitExportIntent[];
   readonly invocation: IrModuleInitInvocationPolicy;
   readonly gaps: readonly IrModuleInitPlanGap[];
+  /** (#8045, #8718) The keys the startup source declares on the global object, in creation order; absent: none. */
+  readonly globalKeys?: readonly DeclaredGlobalKey[];
   /**
-   * (#7372 slice 3) The own properties of the single startup Script realm's global object that only a sloppy write
-   * of an undeclared name creates: absent at instantiation, no ABI global.
+   * (#8143) Code may read a key of the global object that its storage lacks: the object escapes, (#7372 slice 3) a
+   * sloppy write creates the key, or the source spells one nothing stores. The realm then knows the object's own keys.
    */
-  readonly createdProperties?: readonly string[];
+  readonly readsUnstoredGlobalKey?: true;
   /**
-   * (#8045) The startup Script's global object keys GlobalDeclarationInstantiation creates (its function and `var`
-   * names), in creation order: every property the Script declares, whether a binding is stored there or not.
+   * (#8855) The initializer has a prologue, which no statement of the source asks for: it makes the source's function
+   * objects or installs the realm's built-in caller (`startup-prologues.ts`).
    */
-  readonly declaredProperties?: readonly string[];
+  readonly prologue?: true;
   /**
-   * (#8143) Code may read a key of the startup Script's global object that its storage lacks (the object escapes, or
-   * the source spells such a key): the realm describes the object's enumeration, which proves an own miss or, (#8414)
-   * for a declared function's or a realm global's name, answers the presence test.
+   * (#8679) On the program's first own source: the built-ins the global object stores for the keys the source spells
+   * beside it, those of them a bare name reads from the object, since code may write them, and (#8213) the global
+   * functions whose property it leaves out (`realm/global-function-values.ts`); absent: none.
    */
-  readonly readsUnstoredKeys?: true;
+  readonly globalNames?: {
+    readonly stored: readonly string[];
+    readonly live: readonly string[];
+    readonly unseeded: readonly string[];
+  };
+  /** (#8862) The source owns a global of the dynamic value, into which its init stores `undefined` first. */
+  readonly storesUndefined?: true;
+  /** (#8894) An `import()` may answer the module's namespace object, which its init makes. */
+  readonly importable?: true;
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["restrictedGlobalConflict", "createdProperties", "declaredProperties", "readsUnstoredKeys"].filter((field) =>
-    Object.hasOwn(plan, field),
-  ),
+  ...[
+    "restrictedGlobalConflict",
+    "globalKeys",
+    "readsUnstoredGlobalKey",
+    "globalNames",
+    "storesUndefined",
+    "importable",
+    "prologue",
+  ].filter((field) => Object.hasOwn(plan, field)),
 ];
 
 /** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
-export function bindsRealm(plan: IrModuleInitPlan): boolean {
+function bindsRealm(plan: IrModuleInitPlan): boolean {
   return (
     plan.invocation.kind !== "none" ||
     plan.executable ||
@@ -127,9 +145,24 @@ export function bindsRealm(plan: IrModuleInitPlan): boolean {
     plan.liveSeeds.length !== 0 ||
     plan.evaluations.length !== 0 ||
     plan.exports.length !== 0 ||
-    plan.createdProperties !== undefined ||
-    plan.declaredProperties !== undefined
+    plan.globalKeys !== undefined ||
+    plan.readsUnstoredGlobalKey === true
   );
+}
+
+/**
+ * The Script whose names are the global object's: the only source of the program's own the realm starts with. A called
+ * eval binds its names at the call. An empty eval text (#8739) and a literal Function body's source, a declaration-only
+ * unit (#8143), bind nothing of the realm. A realm library (#8373) adds its properties by itself, before the Script runs.
+ */
+export function globalObjectOwner(
+  startup: readonly IrModuleInitPlan[],
+  sources: readonly IrSourceRecord[],
+): IrModuleInitPlan | undefined {
+  const scripts = startup.filter(
+    (plan, index) => plan.invocation.kind !== "called" && sources[index]!.kind !== "realm-library" && bindsRealm(plan),
+  );
+  return scripts.length === 1 ? scripts[0] : undefined;
 }
 
 /** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */
@@ -137,9 +170,30 @@ export function runsAtStartup(plan: IrModuleInitPlan): boolean {
   return plan.executable && plan.invocation.kind !== "called";
 }
 
-/** GlobalDeclarationInstantiation can throw even when there are no initializers. */
+/**
+ * (#8016) The host calls start-up as an export and nothing of ours stands between, so the module must keep "start-up
+ * once, then exports" itself. WASI start-up is such an export whatever the deferral.
+ */
+export function moduleEnforcesStartup(policy: IrModuleInitInvocationPolicy): boolean {
+  return policy.target !== "host" && (policy.kind === "deferred-export" || policy.kind === "wasi-start-export");
+}
+
+/**
+ * GlobalDeclarationInstantiation can throw even when there are no initializers, and (#8862) a dynamic binding without
+ * one is `undefined` only once the init has stored that.
+ */
 export function hasStartupWork(
-  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict">,
+  plan: Pick<
+    IrModuleInitPlan,
+    "evaluations" | "liveSeeds" | "restrictedGlobalConflict" | "storesUndefined" | "importable" | "prologue"
+  >,
 ): boolean {
-  return plan.evaluations.length > 0 || plan.liveSeeds.length > 0 || plan.restrictedGlobalConflict === true;
+  return (
+    plan.evaluations.length > 0 ||
+    plan.liveSeeds.length > 0 ||
+    plan.restrictedGlobalConflict === true ||
+    plan.storesUndefined === true ||
+    plan.importable === true ||
+    plan.prologue === true
+  );
 }

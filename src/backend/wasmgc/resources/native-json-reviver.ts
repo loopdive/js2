@@ -64,6 +64,7 @@ export function fillJsonReviver(
     deleteOwn: kernel.functions.deleteOwn.handle,
     ownDescriptor: kernel.functions.ownDescriptor.handle,
     isExtensible: kernel.functions.isExtensible.handle,
+    ownElement: deps.buffers?.typedArrays?.ownElements.descriptor.handle,
   };
   const bodies = buildJsonReviverBodies(b, text, strings.nativeStrTypeIdx);
   for (const role of ["finish", "walk", "apply", "parse"] as const) tx.fillFunction(f[role], bodies[role]);

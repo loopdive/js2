@@ -7,6 +7,8 @@
 // importing the shared predicate helpers.
 import { ts, forEachChild } from "../../ts-api.js";
 import { annexBBlockFunctions, enclosingVarScope } from "../../shared/annexb-block-functions.js";
+import { isFunctionConstructor } from "../../shared/new-target-reads.js";
+import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
 import {
   collectBindingNames,
@@ -14,7 +16,6 @@ import {
   collectSwitchClauseLexicalNames,
   collectStatementListBoundNames,
   findNameReference,
-  hasAsyncModifier,
   isStrictMode,
 } from "./predicates.js";
 
@@ -57,27 +58,6 @@ export function checkDuplicateParams(
 }
 
 /**
- * (#6491 round 3) Is this declaration list LEXICAL (block-scoped)?
- *
- * `using` / `await using` (explicit resource management) are lexical
- * declarations exactly like `let`/`const` — §14.3.1 gives them the same
- * "LexicallyDeclaredNames ∩ VarDeclaredNames is empty" rule — but every
- * flag test here asked only about Let and Const, so a `using` binding was
- * (a) invisible as a lexical name, which is why
- * `using/redeclaration-error-from-within-strict-mode-function-using.js`
- * (`{ using f = null; var f; }`) compiled clean, and (b) miscounted as a VAR
- * name by the negated form of the same test.
- *
- * `ts.NodeFlags.AwaitUsing` is `Using | Const`, so testing the `Using` bit
- * covers both spellings — and is why the Const bit alone must never be read as
- * "this is a const".
- */
-function isLexicalDeclarationList(flags: number): boolean {
-  const using = (ts.NodeFlags as unknown as Record<string, number>).Using ?? 0;
-  return (flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0 || (flags & using) !== 0;
-}
-
-/**
  * (#6491 r2) VarDeclaredNames of a statement list: every `var` binding reachable
  * without entering a new var scope.
  *
@@ -103,7 +83,7 @@ function collectVarDeclaredNames(stmts: readonly ts.Statement[]): Set<string> {
     }
     if (ts.isVariableStatement(node) || ts.isVariableDeclarationList(node)) {
       const list = ts.isVariableStatement(node) ? node.declarationList : node;
-      if (!isLexicalDeclarationList(list.flags)) {
+      if (isVarDeclarationList(list)) {
         for (const decl of list.declarations) collectBindingNames(decl.name, names);
       }
       return;
@@ -219,8 +199,7 @@ export function checkDuplicateLexicalDeclarations(
       }
     }
     if (ts.isVariableStatement(stmt)) {
-      const flags = stmt.declarationList.flags;
-      if (isLexicalDeclarationList(flags)) {
+      if (!isVarDeclarationList(stmt.declarationList)) {
         for (const decl of stmt.declarationList.declarations) {
           if (ts.isIdentifier(decl.name)) {
             addLexName(decl.name.text, decl.name);
@@ -260,8 +239,7 @@ export function checkSwitchCaseLexicalDuplicates(ctx: EarlyErrorContext, caseBlo
   for (const clause of caseBlock.clauses) {
     for (const stmt of clause.statements) {
       if (ts.isVariableStatement(stmt)) {
-        const flags = stmt.declarationList.flags;
-        if ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) {
+        if (!isVarDeclarationList(stmt.declarationList)) {
           for (const decl of stmt.declarationList.declarations) {
             if (ts.isIdentifier(decl.name)) {
               const name = decl.name.text;
@@ -294,7 +272,7 @@ export function checkSwitchCaseLexicalDuplicates(ctx: EarlyErrorContext, caseBlo
         // Annex B §B.3.3.5 (the switch twin of the Block rule above): a
         // sloppy CaseBlock tolerates duplicates bound only by plain
         // FunctionDeclarations.
-        const isPlain = stmt.asteriskToken === undefined && !hasAsyncModifier(stmt);
+        const isPlain = isFunctionConstructor(stmt);
         if (lexNames.has(name)) {
           if (!(isPlain && fnOnlyNames.has(name) && !isStrictMode(stmt.name))) {
             ctx.addError(stmt.name, `Cannot redeclare block-scoped variable '${name}'`);
@@ -343,8 +321,7 @@ export function checkSwitchLexicalLeak(ctx: EarlyErrorContext, stmts: ts.NodeArr
         const scope = enclosingVarScope(stmt);
         if (scope)
           for (const { scope: range, declaration, writesVar } of annexBBlockFunctions(scope)) {
-            if (range === stmt.caseBlock && writesVar && !declaration.asteriskToken && !hasAsyncModifier(declaration))
-              names.delete(declaration.name.text);
+            if (range === stmt.caseBlock && writesVar) names.delete(declaration.name.text);
           }
       }
       if (names.size > 0) switchPositions.push({ index: i, names });
@@ -383,6 +360,8 @@ export function checkDuplicatePrivateNames(
 ): void {
   const privateNames = new Map<string, { kinds: Set<string>; isStatic: boolean }>();
   for (const member of classNode.members) {
+    // A TypeScript overload signature declares nothing.
+    if (ts.isMethodDeclaration(member) && !member.body) continue;
     if (member.name && ts.isPrivateIdentifier(member.name)) {
       const name = member.name.text;
       const memberIsStatic = ts.canHaveModifiers(member)
@@ -501,8 +480,7 @@ function buildVarDeclIndex(root: ts.Node): VarDeclIndex {
   const ends: number[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isVariableStatement(node)) {
-      const flags = node.declarationList.flags;
-      if ((flags & ts.NodeFlags.Let) === 0 && (flags & ts.NodeFlags.Const) === 0) {
+      if (isVarDeclarationList(node.declarationList)) {
         for (const decl of node.declarationList.declarations) {
           if (ts.isIdentifier(decl.name)) {
             names.push(decl.name.text);
@@ -562,8 +540,7 @@ export function checkVarLexicalConflicts(ctx: EarlyErrorContext, block: ts.Block
   const lexicalNames = new Set<string>();
   for (const stmt of block.statements) {
     if (ts.isVariableStatement(stmt)) {
-      const flags = stmt.declarationList.flags;
-      if ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) {
+      if (!isVarDeclarationList(stmt.declarationList)) {
         for (const decl of stmt.declarationList.declarations) {
           if (ts.isIdentifier(decl.name)) {
             lexicalNames.add(decl.name.text);
@@ -638,8 +615,7 @@ export function checkVarLexicalConflicts(ctx: EarlyErrorContext, block: ts.Block
 
 export function collectVarDeclaredNamesInBlock(ctx: EarlyErrorContext, node: ts.Node, lexicalNames: Set<string>): void {
   if (ts.isVariableStatement(node)) {
-    const flags = node.declarationList.flags;
-    if ((flags & ts.NodeFlags.Let) === 0 && (flags & ts.NodeFlags.Const) === 0) {
+    if (isVarDeclarationList(node.declarationList)) {
       for (const decl of node.declarationList.declarations) {
         if (ts.isIdentifier(decl.name) && lexicalNames.has(decl.name.text)) {
           ctx.addError(decl.name, `Cannot redeclare block-scoped variable '${decl.name.text}'`);

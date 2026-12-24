@@ -31,6 +31,8 @@ import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { discoverFixtureGraph, hasPinnedNamespaceSelfModuleImport } from "../test262-fixture-graph.mjs";
+import { preparedJobOptions } from "../test262-prepared-request.mjs";
 import { drainAndCaptureNativeStdout } from "../test262-native-drain.mjs";
 import { asyncRowVerdict } from "../test262-runtime-verdict.mjs";
 import { childLoop, errorText, runPool } from "./pool.mts";
@@ -73,6 +75,24 @@ function gapRow(tools: Toolchain, result: Awaited<ReturnType<Entry["compile"]>>,
   return { ...refusal, origin: origin(refusal.line, assembly) };
 }
 
+/** The compile the worker runs: a module with fixtures, or one that imports itself, as its whole static graph. */
+function compileAsWorker(tools: Toolchain, file: string, body: string, assembled: string, meta: Meta) {
+  const graph = discoverFixtureGraph(file, body, { test262Root: join(tools.tree, "test262") });
+  const ownGraph =
+    Object.keys(graph.fixtureFiles).length > 0 ||
+    graph.requiresEntrySelfImportGraph === true ||
+    hasPinnedNamespaceSelfModuleImport(graph.entryFile, body);
+  const own = options(meta);
+  const { importableModules, fileName } = preparedJobOptions({ ...own, ...graph }, ownGraph);
+  if (!ownGraph)
+    return tools.entry.compile(assembled, { ...own, importableModules, fileName: fileName ?? own.fileName });
+  const { fileName: _, ...graphOptions } = own;
+  return tools.entry.compileMulti({ ...graph.fixtureFiles, [graph.entryFile]: assembled }, graph.entryFile, {
+    ...graphOptions,
+    importableModules,
+  });
+}
+
 async function measureFile(tools: Toolchain, file: string, standIn: boolean): Promise<object> {
   const abs = join(tools.tree, "test262/test", file);
   const source = readFileSync(abs, "utf8");
@@ -82,7 +102,7 @@ async function measureFile(tools: Toolchain, file: string, standIn: boolean): Pr
   const flags = { ...(assembly.unmodelled ? { unmodelled: true } : {}) };
   let result: Awaited<ReturnType<Entry["compile"]>>;
   try {
-    result = await tools.entry.compile(assembly.source, options(meta));
+    result = await compileAsWorker(tools, file, source, assembly.source, meta);
   } catch (error) {
     return { file, status: "crash", ...flags, detail: errorText(error) };
   }

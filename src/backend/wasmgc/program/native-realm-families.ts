@@ -7,14 +7,12 @@
  */
 import {
   FUNCTION_PROTOTYPE_ID,
-  GLOBAL_OBJECT_ID,
   OBJECT_PROTOTYPE_ID,
   type NativeRealmIntrinsic,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { NativeRealmDescription } from "../../../ir/program/native-realm-requirements.js";
 import type {
   NativeBuiltinFunctionRequirements,
-  NativeBuiltinObject,
   NativeBuiltinProperty,
 } from "../resources/native-builtin-function-requests.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../../runtime/contracts/well-known-symbols.js";
@@ -116,11 +114,7 @@ export const holdsMarkedProperty = (row: NativeRealmIntrinsic, mark: "fixed" | "
 export function familyObjects(
   heldRows: readonly NativeRealmIntrinsic[],
   entryOf: (id: string) => string | undefined,
-  {
-    scriptProperties,
-    createdProperties,
-    globalEnumeration,
-  }: Pick<NativeBuiltinObject, "scriptProperties" | "createdProperties" | "globalEnumeration">,
+  stringCursor: boolean,
 ): Pick<NativeBuiltinFunctionRequirements, "objects" | "root"> {
   const objects = heldRows
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
@@ -131,13 +125,12 @@ export function familyObjects(
       ...(row.array ? { array: row.array } : {}),
       // (#7739) An accessor of a family's object (%RegExp.prototype%'s `source`) is seeded where its getter is held.
       properties: familyProperties(row, entryOf, true),
-      ...(row.id === GLOBAL_OBJECT_ID && scriptProperties?.length ? { scriptProperties } : {}),
-      ...(row.id === GLOBAL_OBJECT_ID && createdProperties?.length ? { createdProperties } : {}),
-      ...(row.id === GLOBAL_OBJECT_ID && globalEnumeration ? { globalEnumeration } : {}),
       ...(row.initialStringKeys ? { ordinaryProperties: true as const } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
       ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),
-      ...(holdsMarkedProperty(row, "guarded") ? { guarded: true as const } : {}),
+      ...(holdsMarkedProperty(row, "guarded") && (row.id !== "%String.prototype%" || stringCursor)
+        ? { guarded: true as const }
+        : {}),
     }));
   const members = new Set(heldRows.flatMap((row) => (row.heldWith === undefined ? [] : [row.id])));
   const rootRow = heldRows.find((row) => row.id === OBJECT_PROTOTYPE_ID)!;

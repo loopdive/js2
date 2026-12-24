@@ -23,18 +23,17 @@ const MIRROR_PAIRS = Object.freeze([
 
 const ROOT = resolve(fileURLToPath(new URL("../", import.meta.url)));
 
-const sortedUnique = (values) => [...new Set(values.filter(Boolean))].sort();
+/** What every refresh changes. A refresh that timed no package leaves the timings as they were (#8913). */
+const REQUIRED_ARTIFACTS = NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !path.endsWith("-perf.json"));
 
 export function classifyNpmCompatChange(changedFiles) {
-  const actual = sortedUnique(changedFiles);
-  const expected = [...NPM_COMPAT_PROMOTION_ARTIFACTS].sort();
-  const expectedSet = new Set(expected);
-  const touchesArtifacts = actual.some((path) => expectedSet.has(path));
-  const hasAllArtifacts = expected.every((path) => actual.includes(path));
+  const isArtifact = (path) => NPM_COMPAT_PROMOTION_ARTIFACTS.includes(path);
+  const actual = changedFiles.filter(Boolean);
+  const complete = REQUIRED_ARTIFACTS.every((path) => actual.includes(path));
   return {
-    touchesArtifacts,
-    hasAllArtifacts,
-    promotionOnly: hasAllArtifacts && actual.length === expected.length,
+    touchesArtifacts: actual.some(isArtifact),
+    complete,
+    promotionOnly: complete && actual.every(isArtifact),
   };
 }
 
@@ -125,20 +124,26 @@ export function validateNpmCompatPromotion(root = ROOT) {
   };
 }
 
-function changedFilesFromGit(base) {
-  return execFileSync("git", ["diff", "--name-only", "--diff-filter=ACMR", base, "HEAD", "--"], {
-    cwd: ROOT,
-    encoding: "utf8",
-  })
+/**
+ * The files HEAD changes against `base`, or against the tip of `queueBaseRef` when that is given.
+ *
+ * A merge group's first parent is the queue entry ahead of it, not the base branch, and a passing group also lands
+ * every entry beneath it (#6763). Only the diff against the branch tip shows all of them.
+ */
+export function changedFilesFromGit({ base, queueBaseRef }, root = ROOT) {
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+  if (queueBaseRef) git("fetch", "--no-tags", "--depth=1", "origin", queueBaseRef);
+  return git("diff", "--name-only", "--diff-filter=ACMR", queueBaseRef ? "FETCH_HEAD" : base, "HEAD", "--")
     .split("\n")
     .filter(Boolean);
 }
 
 function parseArgs(argv) {
-  const args = { base: "HEAD^", githubOutput: "" };
+  const args = { base: "HEAD^", queueBaseRef: "", githubOutput: "" };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--base") args.base = argv[++index] ?? "";
+    else if (arg === "--queue-base-ref") args.queueBaseRef = argv[++index] ?? "";
     else if (arg === "--github-output") args.githubOutput = argv[++index] ?? "";
     else throw new Error(`unknown argument: ${arg}`);
   }
@@ -150,18 +155,18 @@ function main() {
   const args = parseArgs(process.argv.slice(2));
   let changedFiles = [];
   try {
-    changedFiles = changedFilesFromGit(args.base);
+    changedFiles = changedFilesFromGit(args);
   } catch {
     // A missing parent/base must select the normal, conservative CI path.
-    console.log(`Could not diff ${args.base}..HEAD; treating this as a normal change.`);
+    console.log(`Could not diff ${args.queueBaseRef || args.base}..HEAD; treating this as a normal change.`);
   }
 
   const classification = classifyNpmCompatChange(changedFiles);
-  if (classification.touchesArtifacts && !classification.hasAllArtifacts) {
-    throw new Error("npm-compat artifact changes must include all six canonical/public files");
+  if (classification.touchesArtifacts && !classification.complete) {
+    throw new Error("npm-compat artifact changes must include the report and the history, each with its public copy");
   }
 
-  if (classification.hasAllArtifacts) {
+  if (classification.complete) {
     const summary = validateNpmCompatPromotion(ROOT);
     console.log(
       `Validated ${summary.packageCount} packages and ${summary.perfCount} performance rows from ${summary.sourceRevision} (${summary.generatedAt}).`,

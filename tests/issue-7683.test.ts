@@ -9,7 +9,6 @@
  * same function evaluated as JavaScript.
  */
 import { describe, expect, it } from "vitest";
-import { countersOf, definitionsOf } from "../src/ir/analysis/induction.js";
 import { slotSsaOf, type SlotDef } from "../src/ir/analysis/slot-ssa.js";
 import {
   asBlockId,
@@ -22,7 +21,7 @@ import {
   type IrInstr,
   type IrLabelId,
 } from "../src/ir/index.js";
-import { narrowCounters } from "../src/ir/passes/narrow-counters.js";
+import { narrowIntegers } from "../src/ir/passes/narrow-integers.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -234,11 +233,29 @@ describe("#7683 SSA view over slots", () => {
     expect(reaching(fn([switchOn(0, [read(1)])]), 1)).toEqual({ kind: "unknown" });
   });
 
+  it("a read in a later block sees the writes of every block that branches to it (#8891)", () => {
+    const f = fn([num(1, 5), write(1)]);
+    const to = (id: number) => ({ target: asBlockId(id), args: [] });
+    const [entry] = f.blocks;
+    const blocks = [
+      { ...entry!, terminator: { kind: "br_if", condition: asValueId(90), ifTrue: to(1), ifFalse: to(2) } as const },
+      {
+        ...entry!,
+        id: asBlockId(1),
+        instrs: [num(2, 6), write(2)],
+        terminator: { kind: "br", branch: to(2) } as const,
+      },
+      { ...entry!, id: asBlockId(2), instrs: [read(3)] },
+    ];
+    expect(leaves(reaching({ ...f, blocks }, 3))).toEqual(["write:1", "write:2"]);
+  });
+
   it("gives no view for a function whose slot state it cannot see", () => {
     const raw = { kind: "raw.wasm", ops: [], stackDelta: 0, result: null, resultType: null } as unknown as IrInstr;
     expect(slotSsaOf(fn([raw]))).toBeUndefined();
-    const two = fn([]);
-    expect(slotSsaOf({ ...two, blocks: [...two.blocks, ...two.blocks] })).toBeUndefined();
+    const back = { kind: "br", branch: { target: asBlockId(0), args: [] } } as const;
+    const f = fn([]);
+    expect(slotSsaOf({ ...f, blocks: [{ ...f.blocks[0]!, terminator: back }] })).toBeUndefined();
   });
 });
 
@@ -287,7 +304,8 @@ function countedToLength(relation: IrBinop, delta: number): IrFunction {
   return { ...f, blocks: [{ ...f.blocks[0]!, instrs }] };
 }
 
-const isCounter = (f: IrFunction): boolean => countersOf(f, slotSsaOf(f)!, definitionsOf(f)).has(0);
+const narrowed = (f: IrFunction): IrFunction => narrowIntegers([f])[0]!;
+const isCounter = (f: IrFunction): boolean => narrowed(f).slots![0]!.type.kind === "i32";
 
 describe("#7683 counter proof", () => {
   it("proves an increasing and a decreasing counter with a constant bound", () => {
@@ -302,10 +320,12 @@ describe("#7683 counter proof", () => {
     expect(isCounter(counted({ relation: "f64.lt", boundFirst: true }))).toBe(false);
   });
 
-  it("accepts a length as the bound of a unit step under `<` only", () => {
+  it("accepts a length as the bound as long as the step stays a uint32", () => {
     expect(isCounter(countedToLength("f64.lt", 1))).toBe(true);
-    expect(isCounter(countedToLength("f64.lt", 2))).toBe(false);
-    expect(isCounter(countedToLength("f64.le", 1))).toBe(false);
+    expect(isCounter(countedToLength("f64.lt", 2))).toBe(true);
+    expect(isCounter(countedToLength("f64.le", 1))).toBe(true);
+    expect(isCounter(countedToLength("f64.lt", 2 ** 31))).toBe(true);
+    expect(isCounter(countedToLength("f64.lt", 2 ** 32))).toBe(false);
   });
 
   it.each<[string, LoopShape]>([
@@ -313,26 +333,43 @@ describe("#7683 counter proof", () => {
     ["an initial -0", { init: -0 }],
     ["a step that is not a constant", { delta: "param" }],
     ["a fractional step", { delta: 0.5 }],
-    ["a zero step", { delta: 0 }],
     ["a bound that is not proven", { bound: "param" }],
-    ["a bound the step can cross", { relation: "f64.le", bound: 2147483647 }],
+    ["a bound the step can cross", { relation: "f64.le", bound: 4294967295 }],
     ["a lower bound the step can cross", { init: 0, relation: "f64.ge", bound: -2147483648, step: "f64.sub" }],
     ["a step away from the bound", { relation: "f64.lt", step: "f64.sub" }],
     ["a condition that is not an ordering", { relation: "f64.ne" }],
-    ["a post-test loop", { postCond: true }],
     ["a step inside an instruction the view does not model", { wrapStep: inTry }],
+    ["a sum that is neither an int32 nor a uint32", { init: -5, bound: 6, step: "f64.sub", delta: -2147483653 }],
+    ["a slot another instruction keeps its state in", { after: [switchOn(0, [])] }],
+    ["another write that is not a constant", { after: [write(90), read(20), bin(21, "f64.lt", 20, 20)] }],
+  ])("refuses %s", (_name, shape) => {
+    expect(isCounter(counted(shape))).toBe(false);
+  });
+
+  // (#8891, #8892) The range of every value decides, not the shape of the loop.
+  it.each<[string, LoopShape]>([
+    ["a zero step", { delta: 0 }],
+    ["a post-test loop", { postCond: true }],
+    ["a last step past int32, to a uint32", { relation: "f64.le", bound: 2147483647 }],
+    ["a sum that is a uint32", { init: 5, bound: 6, step: "f64.sub", delta: -2147483648 }],
     [
       "a second step in the same iteration",
       { wrapStep: (step) => [...step, read(20), num(21, 1), bin(22, "f64.add", 20, 21), write(22)] },
     ],
-    // `-5 < 0` bounds the sum, but the step itself is not an int32 constant.
-    ["a step whose negated constant leaves int32", { init: -5, bound: 0, step: "f64.sub", delta: -2147483648 }],
-    ["a slot another instruction keeps its state in", { after: [switchOn(0, [])] }],
-    ["another write that is not a constant", { after: [write(90)] }],
-    // After the loop the read still reaches the header merge, but the condition has just failed.
-    ["a step after the loop", { after: [read(10), num(11, 1), bin(12, "f64.add", 10, 11), write(12)] }],
-  ])("refuses %s", (_name, shape) => {
-    expect(isCounter(counted(shape))).toBe(false);
+    ["another write that nobody reads", { after: [write(90)] }],
+  ])("proves %s", (_name, shape) => {
+    expect(isCounter(counted(shape))).toBe(true);
+  });
+
+  it("proves a step of 2^31 that stays below it", () => {
+    expect(isCounter(counted({ init: -5, bound: 0, step: "f64.sub", delta: -2147483648 }))).toBe(true);
+  });
+
+  it("proves a step after the loop, unless an outer loop repeats it", () => {
+    const after = [read(10), num(11, 1), bin(12, "f64.add", 10, 11), write(12)];
+    expect(isCounter(counted({ after }))).toBe(true);
+    const [init, start, ...rest] = counted({ after }).blocks[0]!.instrs;
+    expect(isCounter(fn([init!, start!, whileLoop([bin(30, "f64.lt", 90, 90)], 30, rest)]))).toBe(false);
   });
 
   it("the largest bound a unit step cannot cross is still proven", () => {
@@ -343,13 +380,13 @@ describe("#7683 counter proof", () => {
 
 describe("#7683 narrowing pass on IR", () => {
   it("retypes the slot, steps in i32 and compares in i32, and the result verifies", () => {
-    const narrowed = narrowCounters(counted({}));
-    expect(verifyIrFunction(narrowed)).toEqual([]);
-    expect(narrowed.slots![0]!.type).toEqual({ kind: "i32" });
+    const after = narrowed(counted({}));
+    expect(verifyIrFunction(after)).toEqual([]);
+    expect(after.slots![0]!.type).toEqual({ kind: "i32" });
     // The verifier does not compare a slot access with the slot's type, so it is asserted here.
     const valueTypes = new Map<unknown, unknown>();
     const accesses: IrInstr[] = [];
-    for (const instr of narrowed.blocks[0]!.instrs) {
+    for (const instr of after.blocks[0]!.instrs) {
       forEachInstrDeep(instr, (nested) => {
         if (nested.result !== null) valueTypes.set(nested.result, nested.resultType);
         if (nested.kind === "slot.read" || nested.kind === "slot.write") accesses.push(nested);
@@ -359,7 +396,7 @@ describe("#7683 narrowing pass on IR", () => {
     for (const access of accesses) {
       expect(access.kind === "slot.read" ? access.resultType : valueTypes.get(access.value)).toEqual(BOOL);
     }
-    const loop = narrowed.blocks[0]!.instrs.find((instr) => instr.kind === "while.loop")!;
+    const loop = after.blocks[0]!.instrs.find((instr) => instr.kind === "while.loop")!;
     const ops = (buffer: readonly IrInstr[]) => buffer.flatMap((instr) => (instr.kind === "binary" ? [instr.op] : []));
     expect(loop.kind === "while.loop" && ops(loop.cond)).toEqual(["i32.lt_s"]);
     expect(loop.kind === "while.loop" && ops(loop.body)).toContain("i32.add");
@@ -367,7 +404,7 @@ describe("#7683 narrowing pass on IR", () => {
 
   it("returns the same function when nothing is proven", () => {
     const f = counted({ bound: "param" });
-    expect(narrowCounters(f)).toBe(f);
+    expect(narrowed(f)).toBe(f);
   });
 });
 

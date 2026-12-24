@@ -24,6 +24,7 @@ import type {
   PreparedIrSourceLocation,
 } from "../program/prepared-contracts.js";
 export type {
+  IntrinsicGap,
   PreparedIrAbiContract,
   PreparedIrAbiEntry,
   PreparedIrAbiSnapshot,
@@ -45,6 +46,8 @@ export interface PreparedIrBackendOptions {
   readonly utf8Storage: boolean;
   readonly sourceMap: boolean;
   readonly moduleName: string;
+  readonly mapTruthinessSites?: true;
+  readonly mapCallTargetSites?: true;
   /** Explicitly resolved by the caller; never read from the environment during emission. */
   readonly stringConcatEmptyIdentity?: boolean;
   readonly numberFormat?: Readonly<{ integerBeforeScratch: boolean }>;
@@ -71,11 +74,12 @@ export type PreparedIrBackendAcceptance = AcceptedPreparedIrProgram | PreparedIr
 
 /** Exact physical body receipts, returned by C's actual emission loop. */
 export interface EmittedPreparedIrProgram {
+  /** Its bodies hold neutral operations (`neutralProgram`), so it has no binary until a backend resolved them. */
   readonly module: WasmModule;
   readonly emittedUnitIds: readonly IrUnitId[];
 }
 
-export { locatedFailure, preparedIrProgramOwner } from "../program/owner.js";
+export { locatedFailure, preparedIrProgramOwner, preparedIrProgramOwners } from "../program/owner.js";
 
 /** Reconstructed read surface over the one owned ABI entry vector. */
 export function preparedIrProgramAbiLookup(program: PreparedIrProgram): PreparedComponentAbiLookup {

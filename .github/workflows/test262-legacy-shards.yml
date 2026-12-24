@@ -1,0 +1,214 @@
+name: Test262 legacy standalone shards (reusable)
+
+# The legacy lane's shard matrix. test262-sharded.yml's `test262-shard` job calls
+# it and decides when it runs: the full corpus on schedule and dispatch, the
+# completed editions on push. It is a workflow of its own because GitHub applies
+# a job's `concurrency` to each matrix cell, while a called workflow is held or
+# replaced as a whole (#8833). The shard artifacts belong to the calling run.
+on:
+  workflow_call:
+    inputs:
+      scope:
+        description: "`full` corpus, or the `completed` editions (#7537)"
+        type: string
+        required: true
+      chunks:
+        type: string
+        required: true
+      matrix:
+        description: "JSON list of the chunk numbers"
+        type: string
+        required: true
+      max_parallel:
+        type: string
+        required: true
+      path_filter:
+        type: string
+        default: ""
+      compiler_pool_size:
+        type: string
+        required: true
+      eval_engine:
+        type: string
+        required: true
+      include_proposals:
+        type: boolean
+        required: true
+      ir_first:
+        type: boolean
+        default: false
+      layout_emit:
+        type: boolean
+        default: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+permissions:
+  contents: read
+
+jobs:
+  shard:
+    # retry-test262-baseline.yml and `merge-report` match this name.
+    name: test262 ${{ matrix.target.name }} shard ${{ matrix.chunk }}
+    runs-on: ubuntu-latest
+    # A shard normally finishes in ~5-8 min; the prior 90-min cap let a single
+    # hung shard (intermittent test262/runner stall, or the setup-node@v6 Node-25
+    # tool-cache miss → flaky direct download) wedge the whole merge queue for up
+    # to 90 min before failing. A bounded timeout fails a hung shard fast so the
+    # merge_group ejects + re-runs instead of stalling every other PR behind it.
+    # 25 → 40 (#4157 defaults flip): tuned emission adds per-compile cost, and
+    # the standalone lane's shards measured 18-22+ min under it — 25 left zero
+    # headroom and timed out 12 shards in merge-group run 31743784768.
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.max_parallel) }}
+      matrix:
+        chunk: ${{ fromJSON(inputs.matrix) }}
+        target:
+          - name: standalone
+            test262_target: standalone
+            result_prefix: test262-standalone
+
+    env:
+      # BASELINE-COMPATIBILITY CONTRACT (#3425): merge_group has no dispatch
+      # input, so this fallback must match refresh-baseline.yml's default and
+      # fallback. Pool contention affects compile_timeout classification; a
+      # candidate measured with 3 workers is not comparable to the currently
+      # published pool-4 baseline. If an audited baseline intentionally moves
+      # to 3 later, change BOTH workflows together after validating the new
+      # baseline rather than changing this gate in isolation.
+      COMPILER_POOL_SIZE: ${{ inputs.compiler_pool_size }}
+      # The Test262 file fork occasionally lazy-loads the full multi-source
+      # compiler for fixture tests. That process is separate from the four
+      # 512 MiB compiler workers; 512 MiB for the parent proved insufficient
+      # on standalone shards 10/17 in #4402. Match the repo's issue/equivalence
+      # gates and leave compiler-worker limits unchanged.
+      VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"
+      # (#4157 defaults flip) Compiler pool workers default to a 512 MiB
+      # max-old-space (scripts/compiler-pool.ts). Tuned emission allocates
+      # measurably more per compile (bigger bodies, IC arm copies), and V8
+      # near its heap ceiling degrades superlinearly into GC thrash — the
+      # amplifier that turned a ~12-15 % per-compile cost into 40 %+ shard
+      # wall. ubuntu-latest has 16 GB; 4 workers x 1 GiB + the 1 GiB parent
+      # still leaves two-thirds of the machine free.
+      TEST262_WORKER_MAX_OLD_SPACE_SIZE: "1024"
+      # (#2947) The #2138 IR-first measurement lane: '1' ONLY on a
+      # workflow_dispatch that opted in via the ir_first input; the empty
+      # string on every other event/run is falsy for the compiler's truthyEnv
+      # reader, so all default lanes stay byte-identical. The runner's compile
+      # workers inherit the job env, and results are never cached across runs,
+      # so a flag-on dispatch measures a full fresh compile of every test.
+      JS2WASM_IR_FIRST: ${{ inputs.ir_first && '1' || '' }}
+      # (#3927) Same pattern as JS2WASM_IR_FIRST directly above: '1' only on a
+      # workflow_dispatch that opted in via layout_emit; empty string (falsy for
+      # truthyEnv) everywhere else, so all default lanes stay byte-identical.
+      # The flag is additionally standalone-gated inside the compiler itself.
+      JS2WASM_FNCTOR_LAYOUT_EMIT: ${{ inputs.layout_emit && '1' || '' }}
+      TEST262_INCLUDE_PROPOSALS: ${{ inputs.include_proposals && '1' || '0' }}
+      TEST262_CHUNK_TOTAL: ${{ inputs.chunks }}
+      RUN_TIMESTAMP: ${{ github.run_id }}-${{ matrix.target.name }}-chunk${{ matrix.chunk }}
+      TEST262_TARGET: ${{ matrix.target.test262_target }}
+      TEST262_RESULT_PREFIX: ${{ matrix.target.result_prefix }}
+      # (#3451 slice 6) The authoritative oracle is the linked harness: the
+      # harness prefix is compiled once per include-set into a provider module
+      # and each test body is compiled against it.
+      TEST262_ORACLE_MODE: linked
+      JS2WASM_EVAL_ENGINE: ${{ inputs.eval_engine }}
+      # (#4654) The standalone lane's eval-heavy rows can legitimately exceed the
+      # 90 s per-test default: a single test262 file that reconstructs a RegExp
+      # through the runtime-eval membrane runs ~65k evals at ~1.6 ms each, so it
+      # needs 130-200 s of honest work. Vitest kills a test that blows the limit
+      # WITHOUT writing a jsonl row, so the run under-reports its own denominator
+      # instead of recording a failure (measured on the same mechanism: 202 of 816
+      # eval-code rows missing at 2 workers). Only tests that would otherwise be
+      # KILLED consume the extra budget; the job's timeout-minutes is the real cap.
+      TEST262_IT_TIMEOUT_MS: "300000"
+      # The shared provider artifact makes QuickJS the authoritative CI
+      # standalone lane; the interpreter escape hatch still uses this full-tier
+      # switch.
+      TEST262_FULL_RUNTIME_EVAL: "1"
+      # #1954 — empty (= run everything) unless the PR body opts into a scope.
+      # Applied in runTest262Chunk BEFORE source read/compile, so out-of-scope
+      # tests cost nothing. Only ever non-empty on pull_request events.
+      TEST262_PATH_FILTER: ${{ inputs.path_filter }}
+      # (#5353) The compile-once `Temporal` provider, pre-warmed by the
+      # `temporal-provider` job and downloaded above. The worker links it only
+      # when this directory carries a stamp whose key matches the provider it
+      # would build — a cold build is ~42 s against a 30 s fork kill, so an
+      # absent/mismatched stamp means the rows run unlinked (announced on
+      # stderr), never a per-row timeout. (#5383 S3) Standalone cells read the
+      # same directory, keyed to their own stamp.
+      JS2WASM_TEMPORAL_CACHE: .test262-cache/temporal
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      # (#7537) Node, pnpm, the dependencies, the bundles and the two provider
+      # artifacts; shared with the IR shards and both re-checks. There is
+      # deliberately NO actions/cache step for .test262-cache: the on-disk
+      # wasm/meta result cache is disabled in the runner (tests/test262-shared.ts
+      # passes empty wasmPath/metaPath to the fork pool). Re-add one together
+      # with that cache if it is ever re-enabled.
+      - name: Setup Node and pnpm (cached)
+        uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
+
+      - name: Set up the test262 runner
+        uses: ./.github/actions/test262-runner-setup
+        with:
+          providers: "true"
+
+      - name: Select the completed editions' tests (#7537)
+        # A push measures only the editions the legacy lane has finished; the
+        # runner filters discovery before it partitions, so the plan's chunk
+        # count splits exactly this list.
+        if: inputs.scope == 'completed'
+        run: |
+          node --experimental-strip-types scripts/test262-edition-scope.ts paths --editions completed \
+            --test262 test262 --out "$RUNNER_TEMP/completed-paths.txt"
+          echo "TEST262_PATH_FILTER_FILE=$RUNNER_TEMP/completed-paths.txt" >> "$GITHUB_ENV"
+
+      - name: Run shard
+        run: scripts/test262-run-shard.sh ${{ matrix.chunk }} ${{ matrix.target.name }}
+
+      - name: Upload shard artifacts
+        id: upload_shard
+        uses: actions/upload-artifact@v6
+        if: always()
+        # #3404 — continue on a transient upload flake so the retry below can
+        # run; only if BOTH attempts fail does the shard (and thus the promote,
+        # which `needs:` the shard job) fail.
+        continue-on-error: true
+        with:
+          retention-days: 1
+          name: test262-${{ matrix.target.name }}-shard-${{ matrix.chunk }}
+          path: |
+            benchmarks/results/${{ matrix.target.result_prefix }}-results-${{ env.RUN_TIMESTAMP }}.jsonl
+            benchmarks/results/${{ matrix.target.result_prefix }}-results-${{ env.RUN_TIMESTAMP }}.shard-*.complete.json
+          if-no-files-found: warn
+
+      # #3404 — a single transient artifact-upload flake (e.g. `Failed to
+      # CreateArtifact: … ETIMEDOUT` on the upload step, NOT a test failure) on
+      # ONE of the 100+ shards otherwise aborts the whole promote. Retry the
+      # upload once; it is idempotent and `overwrite` clears any partially
+      # finalized artifact from the first attempt. This does NOT weaken the
+      # merge step's incomplete-data sanity floor: a genuinely empty shard
+      # (no files) is a `warn`, not a failure, so it never triggers this retry.
+      - name: Retry shard artifact upload on transient flake (#3404)
+        if: always() && steps.upload_shard.outcome == 'failure'
+        uses: actions/upload-artifact@v6
+        with:
+          retention-days: 1
+          name: test262-${{ matrix.target.name }}-shard-${{ matrix.chunk }}
+          overwrite: true
+          path: |
+            benchmarks/results/${{ matrix.target.result_prefix }}-results-${{ env.RUN_TIMESTAMP }}.jsonl
+            benchmarks/results/${{ matrix.target.result_prefix }}-results-${{ env.RUN_TIMESTAMP }}.shard-*.complete.json
+          if-no-files-found: warn

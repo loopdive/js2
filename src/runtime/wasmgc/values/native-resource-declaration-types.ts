@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { FieldDef } from "../../../wasm/model/module-records.js";
+import type { RecordRole } from "../../../wasm/model/record-roles.js";
 
 export type NativeDeclaredValType =
   | Exclude<ValType, { kind: "ref" | "ref_null" }>
@@ -23,12 +24,14 @@ export type NativeDeclaredType =
       readonly fields: readonly (Omit<FieldDef, "type"> & { readonly type: NativeDeclaredValType })[];
       readonly parent?: { readonly kind: "root" } | { readonly kind: "resource"; readonly typeKey: string };
       readonly final?: boolean;
+      readonly role?: RecordRole;
     }
   | {
       readonly kind: "array";
       readonly name: NativeDeclaredName;
       readonly element: NativeDeclaredValType;
       readonly mutable: boolean;
+      readonly role?: RecordRole;
     };
 export type NativeStringValueDeclaration = {
   readonly key: string;

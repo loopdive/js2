@@ -24,22 +24,20 @@ import {
 } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { bindingDeclarationList, patternLeaves, type BindingLeaf } from "../bindings/binding-pattern-plan.js";
+import { immutableBindingOf } from "../bindings/const-binding-writes.js";
 import type { IrModuleBindingDeclaration } from "./module-bindings.js";
 
-/** An ES module that imports and re-exports nothing: its initializer runs before every module that imports it. */
-export function isLeafModule(
-  source: ts.SourceFile,
-  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
-): boolean {
+/**
+ * (#8660) A Script `var` named as a constant of the global object (`NaN`, `Infinity`, `undefined`) declares nothing:
+ * the object has the property already (§9.1.1.4.17), and an initializer is a write that fails. (#9013) Nor does a
+ * module's `var undefined;` that nothing writes: its value is the global's. A pattern's leaf of
+ * that name has no such lowering yet: it stays a binding, whose storage the producer refuses.
+ */
+export function isGlobalConstantVar(declaration: ts.VariableDeclaration | ts.BindingElement): boolean {
   return (
-    ts.isExternalModule(source) &&
-    !resolvedDependencies?.get(source)?.length &&
-    !source.statements.some(
-      (statement) =>
-        ts.isImportDeclaration(statement) ||
-        ts.isImportEqualsDeclaration(statement) ||
-        (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined),
-    )
+    ts.isVariableDeclaration(declaration) &&
+    ts.isIdentifier(declaration.name) &&
+    immutableBindingOf(declaration.name) === "global constant"
   );
 }
 
@@ -185,12 +183,13 @@ export function carrierLeafReads(
  * ES module, or (#7106 S5, L, L2) a leaf, a `for` head's or a nested `var`'s name of a list `model` models. In an ES
  * module only the Prepared producer's model has those (#7685: its IR owns the binding's storage); the ordinary
  * pipeline shares legacy's module slots, where a nested `var` is not one of them. The resolver, the startup plan and
- * the Prepared producer all ask this one rule.
+ * the Prepared producer all ask this one rule. (#8660) Under the Prepared model a global constant's `var` binds none.
  */
 export function isModuleInitGlobalDeclaration(
   declaration: ts.VariableDeclaration | ts.BindingElement,
   model: ScriptVarModel,
 ): boolean {
+  if (model === "with-for-in-of-heads" && isGlobalConstantVar(declaration)) return false;
   if (isTopLevelStatementDeclaration(declaration)) return true;
   return (
     (model === "with-for-in-of-heads" || !ts.isExternalModule(declaration.getSourceFile())) &&

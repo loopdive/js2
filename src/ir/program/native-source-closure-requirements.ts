@@ -110,13 +110,16 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
       return;
     gaps.push({ unitId, detail: `${role} ${type.kind} needs its actual native carrier owner` });
   };
-  const signature = (value: IrClosureSignature, unitId: IrUnitId, anyProgram?: true): string => {
-    const k = signatureKey(value);
-    const prior = signatureIds.get(k);
-    if (prior) return prior;
+  const declare = (value: IrClosureSignature, anyProgram?: true): string => {
     const id = `signature:${signatures.length}`;
-    signatureIds.set(k, id);
+    signatureIds.set(signatureKey(value), id);
     signatures.push({ id, signature: value, ...(anyProgram ? { anyProgram } : {}) });
+    return id;
+  };
+  const signature = (value: IrClosureSignature, unitId: IrUnitId): string => {
+    const prior = signatureIds.get(signatureKey(value));
+    if (prior) return prior;
+    const id = declare(value);
     value.params.forEach((type) => scalar(type, unitId, "closure parameter"));
     if (value.returnType) scalar(value.returnType, unitId, "closure result");
     return id;
@@ -137,8 +140,7 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
   const type = (value: IrType, unitId: IrUnitId): void => {
     if (value.kind === "closure" || value.kind === "callable") signature(value.signature, unitId);
   };
-  if (demands.program.wholeRuntime)
-    for (const value of DYNAMIC_SIGNATURES) signature(value, demands.owners[0]!.unitId, true);
+  if (demands.program.wholeRuntime) for (const value of DYNAMIC_SIGNATURES) declare(value, true);
   for (const owner of demands.owners) {
     for (const fn of [owner.programFunction, owner.projectedFunction]) {
       fn.params.forEach((param) => type(param.type, owner.unitId));
@@ -228,14 +230,13 @@ export function planNativeSourceClosureRequirements(
   const demands = collectNativeStringValueDemands(program, projection);
   const data = calculate(demands);
   if (!data.signatures.length && !data.refCells.length && !data.refCellAllocations.length) {
-    const needsArgumentCount = demands.occurrences.some(({ bufferIndex, instruction }) => {
+    // (#8591) A program without a closure of its own may still call through the dispatcher, which throws its TypeError.
+    const invokes = demands.occurrences.some(({ bufferIndex, instruction }) => {
       if (demands.buffers[bufferIndex]!.view !== "projection" || instruction.kind !== "call") return false;
       const binding = instruction.target.binding;
-      if (binding.kind !== "intrinsic") return false;
-      const kind = closureInvocationKind(binding.symbol);
-      return kind === "arguments-length" || kind === "publish-argc" || kind === "publish-extras";
+      return binding.kind === "intrinsic" && closureInvocationKind(binding.symbol) !== undefined;
     });
-    if (!needsArgumentCount) return undefined;
+    if (!invokes) return undefined;
   }
   return Object.freeze({ ...freezePreparedIrRuntimeValue(data), demands });
 }
