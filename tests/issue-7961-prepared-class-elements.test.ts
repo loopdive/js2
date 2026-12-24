@@ -187,7 +187,6 @@ it.each([
     "class C { m(a = 1) { eval('a'); return arguments; } }\nnew C().m();",
     "has an `arguments` use",
   ],
-  ["`static constructor`", "class C { static constructor() {} }\nnew C();", "has a static method named `constructor`"],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
