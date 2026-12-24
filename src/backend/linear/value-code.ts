@@ -14,6 +14,12 @@ import { JS_FLOAT64_ADDEND, JS_FLOAT64_TEST, JS_NULL, JS_TAG, jsValue } from "..
 import { HEADER_TYPE, load } from "./record-layout.js";
 import { get, I64, i32, i64, op, set, tee, when } from "./emit.js";
 
+/** The numbers from `first` to `last`, both included. */
+export interface Interval {
+  readonly first: number;
+  readonly last: number;
+}
+
 /** What a module may choose for itself when no `JSValue` leaves or enters it. */
 export interface ValueEncoding {
   /** The bits of null. */
@@ -108,12 +114,23 @@ export function hasTag(first: number, last = first): Instr[] {
   return [...tag, i32(first), op("i32.sub"), i32(last - first), op("i32.le_u")];
 }
 
-/** `[] -> [i32]`: the payload of the `JSValue` in `local` is an object's address. `undefined` is in the static data. */
-export const isAddress = ({ recordTags }: ValueEncoding, local: number): Instr[] => [
-  get(local),
-  ...hasTag(JS_TAG.STRING, -1),
-  ...(recordTags ? [get(local), ...hasTag(JS_TAG.FLOAT64, JS_TAG.FLOAT64 + recordTags - 1), op("i32.or")] : []),
+/** The tags whose payload is an object's address. `undefined` has one, too, but its object is in the static data. */
+const addressTags = ({ recordTags }: ValueEncoding): Interval[] => [
+  { first: JS_TAG.STRING, last: -1 },
+  ...(recordTags ? [{ first: JS_TAG.FLOAT64, last: JS_TAG.FLOAT64 + recordTags - 1 }] : []),
 ];
+/** `[] -> [i32]`: whether the `JSValue` in `local` holds an address. */
+export const isAddress = (encoding: ValueEncoding, local: number): Instr[] =>
+  addressTags(encoding).flatMap(({ first, last }, index) => [
+    get(local),
+    ...hasTag(first, last),
+    ...(index ? [op("i32.or")] : []),
+  ]);
+/** The same for a value that is known while compiling. */
+export function holdsAddress(encoding: ValueEncoding, value: bigint): boolean {
+  const tag = Number(value >> 32n);
+  return addressTags(encoding).some(({ first, last }) => first <= tag && tag <= last);
+}
 
 /** For each value without a record: `[field] -> [jsvalue]`, `[jsvalue] -> [field]` and `[jsvalue] -> [i32]`. */
 export const PRIMITIVES: Readonly<

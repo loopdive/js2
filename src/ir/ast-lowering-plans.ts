@@ -1070,6 +1070,8 @@ export interface IrFromAstResolver
   dynamicCompoundMemberWrites?(): boolean;
   /** (#7354 U) The function's body is the run-time abort (`abort-bodies.ts`); its statements are not lowered. */
   abortedBody?(fn: ts.FunctionLikeDeclaration): boolean;
+  /** (#9021) What the refused statement, function body or function throws (`unsupported-throws.ts`). */
+  refusedCode?(node: ts.Node): string | undefined;
   /**
    * (#7106 Stage 4) True when this lane lowers `recv.<method>(…arity args)` on
    * a dynamic receiver through the `__ir_dyn_mcall_<m>_<n>` brand-dispatch

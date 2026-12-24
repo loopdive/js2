@@ -17,14 +17,9 @@ import { canonicalTypes } from "../../wasm/physical/canonical-types.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
 import { I32, I64 } from "./emit.js";
-import { type Primitive, PRIVATE_ENCODING, PUBLIC_ENCODING, type ValueEncoding } from "./value-code.js";
+import { type Interval, type Primitive, PRIVATE_ENCODING, PUBLIC_ENCODING, type ValueEncoding } from "./value-code.js";
 
 type Definition = FuncTypeDef | StructTypeDef | ArrayTypeDef;
-/** The numbers from `first` to `last`, both included. */
-interface Interval {
-  readonly first: number;
-  readonly last: number;
-}
 
 /** Whether a declared type says that its values are never null. */
 export const isNeverNull = (type: ValType): boolean => type.kind === "ref" || type.kind === "ref_extern";
@@ -178,6 +173,12 @@ export class DeclaredTypes {
       default:
         return false;
     }
+  }
+  /** Whether a value of `type` can be the address of an object. */
+  isReference(type: ValType): boolean {
+    if (type.kind !== "ref" && type.kind !== "ref_null") return this.isValue(type);
+    if (type.typeIdx < 0) return true;
+    return this.primitive(type.typeIdx) === undefined && this.definition(type.typeIdx).kind !== "func";
   }
   /** The core Wasm type of a local, global, parameter or result of `type`. */
   carrier(type: ValType): ValType {

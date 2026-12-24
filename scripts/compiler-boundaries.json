@@ -3783,6 +3783,19 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/typed-module.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/requested-module.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "(#9014) AST-only reading of an import's attributes, shared by the module resolver of the checker and the IR's module rules; moves with the resolver to frontend/ts."
+    },
+    {
       "path": "src/shared/contracts/async-function-helper.ts",
       "state": "clean",
       "layer": "foundation"
@@ -21303,6 +21316,14 @@
       "nextBoundary": "Abort bodies of the Prepared source producer (#7354 U): AST ownership of a refusal and the retry record; moves with program-source.ts under frontend/ts, the one-block body builder with from-ast's IR half."
     },
     {
+      "path": "src/ir/control-flow/unsupported-throws.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "The throwing policy of the abort bodies (#9021): moves with abort-bodies.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/prepared-program/program-source-units.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -21609,6 +21630,11 @@
     },
     {
       "path": "src/ir/program/dynamic-class-heritage.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-define-property.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -22033,6 +22059,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-typed-array-define.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/typed-array-element-keys.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-typed-array-methods.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -22109,6 +22145,14 @@
       "destination": "ir-core",
       "owner": "8217",
       "nextBoundary": "Move template site admission to the frontend and retain frozen template object construction in IR lowering."
+    },
+    {
+      "path": "src/ir/arrays/array-accumulation.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7579",
+      "nextBoundary": "Source lowering of a list with a spread on the Prepared path; moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/arrays/prepared-array-literal.ts",
@@ -23397,6 +23441,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/proxy-integrity.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-dispatch.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/proxy-key-lists.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -23615,6 +23669,11 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/evaluated-startup.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/function-lowering.ts",
       "state": "clean",
       "layer": "backend-linear"
@@ -23630,12 +23689,22 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/live-heap.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/live-variables.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
     {
       "path": "src/backend/linear/local-facts.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/memory-image.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
