@@ -14,13 +14,11 @@
  *   binding, (#8825) a top-level declaration's or (#8925) its block's. Nothing may write the binding.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
- *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
- *   home object, with the extends work), (#7961) has a parameter its entry does not bind (`entryBindingRefusal`), reads
- *   `arguments`, or calls `eval` directly.
+ *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that (#7961) has a
+ *   parameter its entry does not bind (`entryBindingRefusal`), reads `arguments`, or calls `eval` directly.
  */
 import { partOf } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
-import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
@@ -30,14 +28,12 @@ import { classDefinitionExpressions, directFunctionKey } from "./class-definitio
 import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import {
   classHeritage,
-  isDerivedConstructor,
   evaluatedKey,
   isClassDefinition,
   isErasedField,
   isStaticElement,
 } from "../../shared/class-syntax.js";
 import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
-import { refersToPrivateName } from "../../shared/private-names.js";
 import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { exportsClass, readsAfterDefinition, symbolReads } from "./class-binding-reads.js";
@@ -212,10 +208,7 @@ const unitsOnly = (
 function memberRefusal(member: ts.ClassElement): string | undefined {
   if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member)) return undefined;
   if (ts.isPropertyDeclaration(member)) return isErasedField(member) ? undefined : fieldRefusal(member);
-  if (ts.isClassStaticBlockDeclaration(member))
-    return anyNode(member.body, declaresResources)
-      ? "a `using` declaration in a static block"
-      : initializerRefusal(member.body, "a static block");
+  if (ts.isClassStaticBlockDeclaration(member)) return initializerRefusal(member.body, "a static block");
   if (!ts.isMethodDeclaration(member) && !ts.isAccessor(member) && !ts.isConstructorDeclaration(member))
     return `a ${ts.SyntaxKind[member.kind]}`;
   if (!member.body) return undefined;
@@ -237,9 +230,7 @@ function keyRefusal(name: ts.PropertyName): string | undefined {
   const key = evaluatedKey(name);
   if (!key) return undefined;
   // (#8159) The inventory owns a function made inside a key's expression by the class, which is no unit to lift it in.
-  if (holds(name, ts.isFunctionLike) && !directFunctionKey(key)) return "a computed key that makes a function";
-  // (#8385) The class's record, which a private name is read from, is no binding of the code that evaluates a key.
-  return refersToPrivateName(name) ? "a private name in a computed key" : undefined;
+  return holds(name, ts.isFunctionLike) && !directFunctionKey(key) ? "a computed key that makes a function" : undefined;
 }
 
 /**
@@ -251,31 +242,23 @@ function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
   return keyRefusal(field.name) ?? (field.initializer && initializerRefusal(field.initializer, "a field initializer"));
 }
 
-/** A `using` declaration, which no lowering of a static block disposes yet. */
-const declaresResources = (node: ts.Node): boolean =>
-  ts.isVariableDeclarationList(node) && isResourceDeclarationList(node);
-
 /** A direct `eval` that may run its text. (#8949) One whose text PerformEval rejects throws the SyntaxError anywhere. */
 const runsEvalText = (node: ts.Node): boolean => isDirectEvalCall(node) && !rejectsLiteralEvalText(node);
 
-/** What the code of an initializer (`where`) has no lowering for: a `super` property (the home object), {@link runsEvalText}. */
+/** What the code of an initializer (`where`) has no lowering for: {@link runsEvalText}. */
 function initializerRefusal(code: ts.Node, where: string): string | undefined {
-  if (anyNode(code, (node) => node.kind === ts.SyntaxKind.SuperKeyword)) return `a \`super\` reference in ${where}`;
   return anyNode(code, runsEvalText) ? `a direct \`eval\` call in ${where}` : undefined;
 }
 
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
- * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), a `super` reference (its
- * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a constructor's, an accessor's,
- * an ordinary method's or a sync generator method's entry frame (`arguments-object.ts`), and a direct `eval` that may
- * run its text ({@link runsEvalText}).
+ * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), an `arguments` use outside a
+ * constructor's, an accessor's, an ordinary method's or a sync generator method's entry frame (`arguments-object.ts`),
+ * and a direct `eval` that may run its text ({@link runsEvalText}).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   const parameter = entryBindingRefusal(member.parameters, member.body!);
   if (parameter) return parameter;
-  const derived = derivedConstructorRefusal(member);
-  if (derived) return derived;
   if (
     ownArgumentsObjectUse(member) !== "none" &&
     !readsOwnArgumentsEntry(member) &&
@@ -290,23 +273,6 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
   const visit = (child: ts.Node): boolean =>
     test(child) || (!ts.isClassLike(child) && (ts.forEachChild(child, visit) ?? false));
   return ts.forEachChild(member, visit) ?? false;
-}
-
-/**
- * (#8167) The `super` and `this` uses a member's lowering takes: a derived constructor's own `super(…)` call and its
- * own `this`, read through its record (`derived-constructors.ts`). A `super` property (the home object), a `super` or
- * `this` inside a nested function or arrow of a derived constructor (its record is no capture), and any other `super`
- * are refused.
- */
-function derivedConstructorRefusal(member: ClassMemberDeclaration): string | undefined {
-  const derived = isDerivedConstructor(member);
-  const ownCall = (node: ts.Node) => ts.isCallExpression(node.parent) && node.parent.expression === node;
-  const nested = (node: ts.Node) => ts.findAncestor(node.parent, ts.isFunctionLike) !== member;
-  if (holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword && (!derived || !ownCall(node) || nested(node))))
-    return "a `super` reference other than a derived constructor's own `super(…)` call (#8167)";
-  if (derived && holds(member, (node) => node.kind === ts.SyntaxKind.ThisKeyword && nested(node)))
-    return "a closure over a derived constructor's `this` (#8167)";
-  return undefined;
 }
 
 /**

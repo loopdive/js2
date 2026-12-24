@@ -50,10 +50,12 @@ function hardIrErrors(r: { errors?: ReadonlyArray<{ severity?: string; message?:
 
 describe("#3565 — restore IR designed demote-to-legacy contracts", () => {
   it("site 1: TypedArray element STORE in a claimed fn demotes to legacy (compiles, host + standalone)", async () => {
+    // Without the value bridge (#8932): its call of `putByte` would keep the function out of the IR.
     const src = `export function putByte(buf: Uint8Array, i: number, v: number): void { buf[i] = v; }`;
     for (const target of [undefined, "standalone"] as const) {
       const r: any = await compile(src, {
         ...COMPILE_OPTS,
+        hostBridge: "off",
         ...(target ? { target } : {}),
       });
       expect(r.success).toBe(true);

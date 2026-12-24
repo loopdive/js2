@@ -14,12 +14,13 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
 
 - **The default target is `standalone`.** Before, the default module needed
   `result.importObject`. Now you instantiate it with `{}`.
-- **Only numbers, booleans (returned as `0` and `1`) and BigInts pass between
-  JavaScript and an exported function.**
-  An export that takes a string throws a `TypeError`, and one that returns a
-  string, an array or an object gives an opaque handle that `wrapExports` cannot
-  read. With the default target of 0.71.0 all of them worked. The `standalone`
-  target of 0.71.0 had the same limit.
+- **Values are copied through `wrapExports`.** Numbers, BigInts and booleans
+  (returned as `0` and `1` by a module that exchanges nothing else) cross by
+  themselves. Strings, arrays, plain objects, `Map`, `Set`, `Date`, typed arrays,
+  promises and thrown errors need the wrapped exports: `wrapExports`, or
+  `instantiateBytes` of the generated `.imports.js`. A class instance arrives as a
+  plain object. A function or a symbol cannot cross. Give a default export a name:
+  `export default (s) => s` cannot take or return a string.
 - **The targets `gc`, `web`, `node` and `deno` are gone**, and so are the CLI
   options `--allow-fs` and `--semantic-providers`. Naming one of these targets is
   an error that says what to use instead. The targets are `standalone`, `wasi`
@@ -33,6 +34,19 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
   the engine and returns `success: false`. Turn it off with `validate: false`.
   `CompileError.code` can now be a string.
 
+### New: the IR path as an option
+
+- **`compile(source, { ir: true })`, or `js2wasm --ir`, uses the new compiler
+  core.** It gives JavaScript's answer for 26 of 28 everyday programs that the
+  default path still gets wrong (see "Known limits"), and stops with an error on
+  the other two. It works with `standalone` and `linear`. It refuses some
+  programs, its modules are larger, and typed arrays and recursive number
+  functions run 8 to 9 times slower than on the default path.
+  [`docs/cli.md`](docs/cli.md) lists what it does not do yet.
+- **Code that path cannot compile throws a clear error** with the reason and the
+  place in your source when it is reached, and the compile lists it as a warning.
+  [`docs/cli.md`](docs/cli.md) names the cases where the message does not arrive.
+
 ### Fixed: wrong results
 
 - 0.71.0 computed a **wrong SHA-256** for a program that keeps its state in a
@@ -42,6 +56,14 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
 - `s?.toUpperCase()`, `a?.push(3)` and `m?.set(k, v)` on a value that exists call
   the method. They returned `undefined`.
 - `Math.pow`, `**`, `Math.sin`, `Math.cos` and `Math.tan` follow V8's algorithms.
+- An optional number that is missing is `undefined` with `-O2` and `-O3` too. In
+  some programs it became `NaN`.
+- Parsed JSON read through an `interface` answers as in JavaScript, also where the
+  type is wrong: a missing member is `undefined`, `null` stays `null`, and
+  `JSON.stringify` keeps members that the type does not name. Arrays of objects
+  trapped, and optional numbers were `NaN`.
+- `Object.keys`, `for…in` and spread see the properties of an object that is typed
+  with an `interface` and passed on as `any`.
 
 ### Test262
 
@@ -74,14 +96,44 @@ full run of 2026-12-24 at `cbb0964c`
   with 0.71.0 are affected
   ([issue 7172](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7172-wasi-console-log-join-object)).
   Assigning the text to a `const` first avoids it in this example.
-- **`array.push(...other)` loses elements** of a number array: `[1, 2, 3]` with
-  `push(...[4, 5])` gives `1, 2, 3, NaN`. 0.71.0 does the same.
+- **The default path still gives wrong answers for some everyday programs**, and
+  `ir: true` gets them right:
+  - `list.push(...more)` on an array of numbers loses elements, and on an array of
+    strings it traps (*).
+  - Linked objects: reversing a linked list of class instances traps (*), and a
+    `null` property that gets an object in a loop can stay `null`.
+  - `join` on an array with mixed values and a `null` (*).
+  - `o[k]++` with a computed key changes nothing.
+  - A string stored in a number array becomes `NaN`. Reading past its end, and
+    `find` without a match, give `NaN` instead of `undefined`. Past the
+    end of a typed array it is `0` (*).
+  - `join` on a `Uint32Array` writes values from 2^31 on as negative numbers (*).
+  - `JSON.stringify` writes an `undefined` property as `null`.
+  - Data typed with an `interface`: a missing optional number is right in
+    comparisons and with `??`, but prints as `NaN`, and a `null` in a `number`
+    property reads as `0`. A callback with a typed parameter on untyped parsed
+    JSON traps, as in `data.lines.filter((l: Line) => …)`
+    ([issue 8916](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8916-parsed-json-read-through-a-declared-type)).
+  - `++` on an `Int32Array` element does not wrap around.
+
+  0.71.0 fails on all of them too with `target: "standalone"`. **Those with (*) worked with
+  its default target**, so check them when you upgrade.
+  [Issue 8937](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8937-ordinary-pipeline-wrong-results)
+  has the whole list. Tagged templates with your own function, and
+  `JSON.stringify` of a `Date` inside an object, work on neither path.
 - **`eval` and `new Function` with a string built at run time** need a provider
   module that the package does not contain. Such a module does not instantiate
   with `{}`.
-- `Intl` is limited to `Intl.ListFormat`. `setTimeout` still needs a host import.
-- `--target linear` supports a small part of the language. The faster linear
-  memory backend in the repository is not part of the package yet.
+- `Intl` is limited to `Intl.ListFormat`.
+- **Timers do not work.** With `standalone`, `setTimeout` needs a host import. With
+  `wasi`, a program that waits for `new Promise((r) => setTimeout(r, ms))` ends
+  without an error and without the rest of its output
+  ([issue 8917](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8917-wasi-timer-with-promise-resolver)).
+  With `ir: true`, `setTimeout` is not defined.
+- With `--target wasi` a module is a program: its exports do not take or return
+  strings, arrays or objects.
+- `--target linear` supports a small part of the language on the default path. With
+  `--ir` it runs the same programs as `standalone`, without input or output.
 
 ## Historical sprint tags
 

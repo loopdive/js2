@@ -5,7 +5,7 @@ import { isAmbientDeclaration } from "./ambient-declarations.js";
 import { GLOBAL_CONSTANTS } from "./ambient-intrinsics.js";
 
 /**
- * The names a Script's top-level lexical declarations bind, in source order: the BoundNames of every `let`/`const`
+ * The names the top-level lexical declarations of a file bind, in source order: the BoundNames of every `let`/`const`
  * (nested binding patterns included) and the names of class declarations. Only direct SourceFile children count: a
  * block or loop lexical has its own environment.
  */

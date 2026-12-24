@@ -2,6 +2,8 @@
 
 import { ts } from "../../ts-api.js";
 import { occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
+import { moduleFile, typedModuleName } from "../../shared/contracts/typed-module.js";
+import { requestedType } from "../../shared/requested-module.js";
 import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { callReadsBinding } from "./module-binding-script-var.js";
 import { moduleRequests, type RequestsModule } from "./module-requests.js";
@@ -74,17 +76,29 @@ export function symbolAt(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | un
   }
 }
 
-/** The module of `sourceFiles` a specifier names. */
+/** The module the checker resolves a specifier to, which is the same for each of its requests in one source. */
+export function checkedModule(checker: ts.TypeChecker, specifier: ts.Expression): ts.SourceFile | undefined {
+  const moduleSymbol = symbolAt(checker, specifier);
+  return [moduleSymbol?.valueDeclaration, ...(moduleSymbol?.declarations ?? [])].find(
+    (declaration): declaration is ts.SourceFile => declaration !== undefined && ts.isSourceFile(declaration),
+  );
+}
+
+/** The module of `sourceFiles` a specifier names, (#9014) under the type its attributes ask for. */
 export function programModuleOf(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]): ModuleOf {
-  const programSources = new Set(sourceFiles);
+  const programSources = new Map(sourceFiles.map((source) => [source.fileName, source]));
   return (specifier) => {
-    const moduleSymbol = specifier && symbolAt(checker, specifier);
-    return [moduleSymbol?.valueDeclaration, ...(moduleSymbol?.declarations ?? [])].find(
-      (declaration): declaration is ts.SourceFile =>
-        declaration !== undefined && ts.isSourceFile(declaration) && programSources.has(declaration),
-    );
+    const module = specifier && checkedModule(checker, specifier);
+    if (!module || programSources.get(module.fileName) !== module) return undefined;
+    const type = requestedType(specifier);
+    // A project's loader supplies a `.json` file under its own name, with the source of its value.
+    if (type === "other" || (type === "json" && isJsonFile(module.fileName))) return module;
+    const file = moduleFile(module.fileName);
+    return programSources.get(type === "javascript" ? file : typedModuleName(file, type));
   };
 }
+
+const isJsonFile = (name: string): boolean => /\.json(\.ts)?$/.test(name);
 
 /** `resolvedDependencies`: the import edges the driver resolved on disk, which the checker may not know. */
 export function createModuleExports(

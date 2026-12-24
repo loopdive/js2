@@ -16,7 +16,7 @@ language_feature: operators
 goal: node-compatibility
 sprint: current
 parent: 8802
-related: [4503, 8941]
+related: [4503, 8941, 8970]
 ---
 
 # #9029 — tests that did not say they are booleans
@@ -32,8 +32,8 @@ the mark, and a use that needs to know refuses. It was the first stop of Node's 
 ## Implementation Plan
 
 - `src/ir/builder.ts`: each instruction whose answer is a JavaScript boolean by its meaning has the type `irBool()`:
-  `string.eq`, `ref.is_null`, `tag.test`, `dyn.instanceof_fn`, `dyn.truthy`, `class.instanceof`, `iter.done`. The three
-  that spelled the marked type out use the same name.
+  `string.eq`, `ref.is_null`, `tag.test`, `dyn.instanceof_fn`, `dyn.truthy`, `class.instanceof`, `iter.done`. #8970 landed
+  the first five in the meantime; the last two are left here.
 - `Object.is` of two strings and `Boolean(v)` lose the instructions that only added the mark.
 
 Acceptance:
