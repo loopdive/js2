@@ -88,8 +88,8 @@ import {
   GENERATOR_OBJECT_IDS,
   DEFAULT_ITERATORS,
   iteratorNextId,
-  ITERATOR_STATIC_IDS,
-  LAZY_ITERATOR_IDS,
+  ITERATOR_METHOD_IDS,
+  lazyIteratorIds,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   HAS_INSTANCE_ID,
@@ -120,6 +120,7 @@ import {
   IS_ARRAY_ID,
   ITERATOR_OBJECTS,
   ITERATOR_OBJECT_KINDS,
+  LAZY_ITERATOR_KINDS,
   LAZY_ITERATOR_OBJECTS,
   OBJECT_PROTOTYPE_ID,
   REALM_OBJECT_ROWS,
@@ -490,7 +491,7 @@ const iteratorHelpers = (uses: readonly Use[], named: ReadonlySet<string>): read
   return [
     ...methods(ITERATOR_PROTOTYPE_ID, "computed"),
     ...methods(ITERATOR_ID, "static"),
-    ...ITERATOR_STATIC_IDS.filter((id) => named.has(id)),
+    ...ITERATOR_METHOD_IDS.filter((id) => named.has(id)),
   ];
 };
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
@@ -790,13 +791,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [...ITERATOR_BASE, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
-  // (#8361) The iterator helper objects.
-  {
-    members: LAZY_ITERATOR_IDS,
-    contracts: new Set(Object.values(LAZY_ITERATOR_OBJECTS).map(({ create }) => create)),
-    base: [...ITERATOR_BASE, ...LAZY_ITERATOR_IDS],
+  // (#8361) The iterator helper objects and (#8371) Iterator.from's wrappers.
+  ...LAZY_ITERATOR_KINDS.map((kind) => ({
+    members: lazyIteratorIds(kind),
+    contracts: new Set([LAZY_ITERATOR_OBJECTS[kind].create]),
+    base: [...ITERATOR_BASE, ...lazyIteratorIds(kind)],
     pinned: iteratorHelpers,
-  },
+  })),
   // The iterator and native getter identity tests read these functions directly, even when the
   // corresponding owner is absent. A symbol property on a held owner also retains its value below.
   {

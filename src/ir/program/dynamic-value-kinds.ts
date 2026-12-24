@@ -219,6 +219,8 @@ export const MEMBER_ACCESS_ARM: Readonly<
  * as [[Construct]]'s prototype, and only its chain is walked by `instanceof`.
  */
 export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "object";
+/** (#8361) The kinds of the objects whose @@iterator the lazy iterators read. */
+export const isIterable = (kind: CarrierKind): boolean => isOrdinaryObject(kind) || kind === "function";
 /** (#7934) A Symbol, the one kind that is its own property key (ToPropertyKey, §7.1.19). */
 export const isSymbolKind = (kind: CarrierKind): boolean => kind === "symbol";
 
@@ -247,6 +249,8 @@ export interface ProgramObjects {
   readonly iteratorKey?: true;
   /** (#8358) The source may hold an iterator object: it has a generator, or names what answers one. */
   readonly holdsIterators?: true;
+  /** (#8397) The source may reach %Iterator%, whose one way in is %IteratorPrototype%'s `constructor`. */
+  readonly reachesIterator?: true;
   /**
    * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
    * `with` statement's HasBinding reads it (§9.1.1.2.1).
@@ -492,6 +496,9 @@ export const readsSymbolKey = (objects: Pick<ProgramObjects, "symbolKeys">, name
  */
 export const reachesIteratorPrototype = (program: LegalizationProgram): boolean =>
   program.objects.holdsIterators === true && holdsIteratorPrototype(program);
+/** (#8397) Whether a call of the program may reach %Iterator%, which the realm holds with %IteratorPrototype%. */
+export const reachesIteratorConstructor = (program: LegalizationProgram): boolean =>
+  program.objects.reachesIterator === true && holdsIteratorPrototype(program);
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
  * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.
