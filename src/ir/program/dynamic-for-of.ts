@@ -133,7 +133,10 @@ export function dynamicLengthOfArrayLike(b: ObjectStaticBuilders, instr: Call): 
  */
 export type IteratedFamily = IndexedFamily | "iterator";
 
-/** What GetIterator found, for its consumer: the iterator's family, and of a program's iterator the reads of its record. */
+/**
+ * What GetIterator found, for its consumer: the iterator's family, and of a program's iterator the reads of its record.
+ * More than one branch may write the arm it answers, which builds its instructions anew each time.
+ */
 export type Iterated = (family: IteratedFamily, record?: () => RecordRead) => Arm;
 
 /**

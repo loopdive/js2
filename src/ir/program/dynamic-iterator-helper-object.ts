@@ -72,4 +72,5 @@ export const pairOf =
 export const openedPair =
   (b: ObjectStaticBuilders, iterable: IrValueId): Iterated =>
   (_family, read) =>
-    pairOf(b, read?.() ?? recordOf(b, (r) => createArrayIterator(b, iterable, "values", r)));
+  (result) =>
+    pairOf(b, read?.() ?? recordOf(b, (r) => createArrayIterator(b, iterable, "values", r)))(result);
