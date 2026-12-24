@@ -77,6 +77,7 @@ import {
 } from "./arrays/number-buffer-lowering.js";
 import { vectorNumberForUser, type VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
+import { endsRefused, lowerOrThrow } from "./control-flow/unsupported-throws.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { int32ExactRange, staticRangeContextOf } from "./analysis/static-numeric-range.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
@@ -1325,6 +1326,8 @@ export interface IrFromAstResolver
   dynamicCompoundMemberWrites?(): boolean;
   /** (#7354 U) The function's body is the run-time abort (`abort-bodies.ts`); its statements are not lowered. */
   abortedBody?(fn: ts.FunctionLikeDeclaration): boolean;
+  /** (#9021) What the refused statement, function body or function throws (`unsupported-throws.ts`). */
+  refusedCode?(node: ts.Node): string | undefined;
   /**
    * (#7106 Stage 4) True when this lane lowers `recv.<method>(…arity args)` on
    * a dynamic receiver through the `__ir_dyn_mcall_<m>_<n>` brand-dispatch
@@ -2289,7 +2292,8 @@ export function lowerFunctionAstToIr(
     constructorInitSelf = builder.addParam("__self", selfType);
     scope.set("this", { kind: "local", value: constructorInitSelf, type: selfType });
   }
-  if (options.resolver?.abortedBody?.(fn)) return { main: abortBody(builder), lifted: [], liftedUnitProvenance: [] };
+  if (options.resolver?.abortedBody?.(fn))
+    return { main: abortBody(builder, options.resolver.refusedCode?.(fn)), lifted: [], liftedUnitProvenance: [] };
   builder.openBlock();
 
   // A parameter that is reassigned reads through mutable storage like a reassigned `let`: seed one slot from the
@@ -2507,6 +2511,7 @@ function terminateTailFallOut(cx: LowerCtx): void {
 }
 
 function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): void {
+  if (statements[0] && endsRefused(statements[0].parent, cx)) return;
   // (#7354 L0b) An EmptyStatement completes empty (§14.4); on the Prepared lane it neither lowers nor is the tail.
   // (L0c) A function body binds its hoisted names and declarations before its statements run (§10.2.11).
   const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
@@ -2697,7 +2702,13 @@ function accumulateDenseReduction(
 
 function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx: LowerCtx): boolean {
   const s = stmts[i]!;
-  if (loweringTrace.misses(s)) return loweringTrace.within(s, () => lowerStatementListPrefix(stmts, i, cx));
+  if (endsRefused(s, cx)) return true;
+  return owningRefusals(s, () => lowerListedStatement(stmts, i, cx));
+}
+
+function lowerListedStatement(stmts: readonly ts.Statement[], i: number, cx: LowerCtx): boolean {
+  const s = stmts[i]!;
+  if (loweringTrace.misses(s)) return loweringTrace.within(s, () => lowerListedStatement(stmts, i, cx));
   if (lowerResolvedReferenceStatement(s, cx)) return false;
   if (ts.isVariableStatement(s)) {
     lowerVarDecl(s, cx);
@@ -2992,7 +3003,12 @@ function lowerDiscardedExpression(expr: ts.Expression, cx: LowerCtx): void {
  * tail, or `if (<cond>) <tail> else <tail>`.
  */
 function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
-  if (entersSourceSite(cx, stmt, lowerTail)) return;
+  if (endsRefused(stmt, cx)) return;
+  owningRefusals(stmt, () => lowerTailStatement(stmt, cx));
+}
+
+function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
+  if (entersSourceSite(cx, stmt, lowerTailStatement)) return;
   if (ts.isReturnStatement(stmt)) {
     // Slice 14 (#1228): void function — bare `return;` or `return expr;`
     // (the value is discarded). Terminate with empty values.
@@ -12634,7 +12650,11 @@ function lowerDefaultExport(stmt: ts.ExportAssignment, cx: LowerCtx): void {
  * sense inside a non-terminating loop body.
  */
 function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
-  if (entersSourceSite(cx, stmt, lowerStmt)) return;
+  lowerOrThrow(stmt, cx, () => lowerBodyStatement(stmt, cx));
+}
+
+function lowerBodyStatement(stmt: ts.Statement, cx: LowerCtx): void {
+  if (entersSourceSite(cx, stmt, lowerBodyStatement)) return;
   if (ts.isEmptyStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
   if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, classValueHost(cx))) return;
   if (ts.isExportAssignment(stmt)) return void lowerDefaultExport(stmt, cx);
@@ -12761,7 +12781,7 @@ function lowerBodyStatements(statements: readonly ts.Statement[], cx: LowerCtx):
   }
   for (const s of hoisting.executableStatements(statements, cx, true)) {
     lowerStmt(s, cx);
-    if (cx.builder.activeBufferBranched()) return;
+    if (cx.builder.activeBufferBranched() || cx.resolver?.refusedCode?.(s) !== undefined) return;
   }
 }
 
@@ -16680,7 +16700,7 @@ function liftClosureBody(
     ...(hostOneShot ? { hostOneShot: true } : {}),
     ...(domCallbackAuthority ? { domCallbackAuthority } : {}),
   };
-  if (cx.resolver?.abortedBody?.(expr)) return abortBody(builder, closureSubtype);
+  if (cx.resolver?.abortedBody?.(expr)) return abortBody(builder, cx.resolver.refusedCode?.(expr), closureSubtype);
   if (hasTailCall(expr, functionCodeStrict)) builder.setProperTail();
 
   const scaffold = (cause: ts.Node, emit: () => void): void =>
