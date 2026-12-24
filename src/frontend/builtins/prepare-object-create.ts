@@ -146,7 +146,7 @@ export function prepareObjectCreateProof(
     );
   };
   const noEscapes = () => {
-    let valid = !source.files.some(runsAfterUnseenCode);
+    let valid = !sourceFiles.some(runsAfterUnseenCode);
     const inspect = (node: ts.Node) => {
       // Dynamic constructors can also be obtained without naming Function.
       // This bounded proof excludes constructor extraction and computed keys

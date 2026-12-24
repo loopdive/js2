@@ -756,7 +756,7 @@ export function programDynamicContracts(
     readonly moduleExports: ModuleExports;
   },
 ): ProgramDynamicContracts {
-  const { checker } = input;
+  const { checker, libraryRole } = input;
   // The lane asks this of an exported declaration at each of its contract queries: answer once per declaration.
   const exportedAsValue = remembered((fn: ts.FunctionDeclaration) => exportsAsValue(checker, fn, input));
   const hostCalled = (fn: ts.FunctionDeclaration): boolean =>
@@ -797,7 +797,6 @@ export function programDynamicContracts(
     nativeDynamicLane(policy) &&
     (startsModules || (ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites)));
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
-  const { libraryRole } = input;
   const wholeRuntime = libraryRole !== undefined;
   if (libraryRole === "library") refuseReplacedGlobal(sourceFiles);
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
