@@ -104,6 +104,7 @@ import {
   REGEXP_COMPILE_METHOD,
   REGEXP_EXEC_METHOD,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { ITERATING_COMBINATORS, KEYED_COMBINATORS } from "../../shared/contracts/promise-members.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { copiesDataProperties, isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
@@ -335,6 +336,7 @@ const ITERATING_STATICS: Partial<Record<RealmFamily, readonly string[]>> = {
   typedArray: ["from"],
   bigintArray: ["from"],
   object: ["fromEntries", "groupBy"],
+  promise: ITERATING_COMBINATORS,
 };
 
 /**
@@ -835,7 +837,7 @@ export function programObjects(
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws.
   if (rootless) realmFamilies.add("object");
-  reserveLaneFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
+  reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames);
   reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {
@@ -940,10 +942,11 @@ function holdWrapper(
 const ASYNC_FUNCTION_FAMILIES: readonly RealmFamily[] = ["generator", "function", "promise", "asyncFunction"];
 
 /**
- * What `lane` makes by itself: a module namespace has a symbol key, and (#8415) Array.fromAsync, which a program with
- * Arrays `reads`, runs as a coroutine of its own.
+ * What a program reaches without an expression that makes it: a module namespace of `lane` has a symbol key, (#8415)
+ * Array.fromAsync, which a program with Arrays `reads`, runs as a coroutine of its own, and (#8586) a keyed Promise
+ * combinator resolves with an object without a prototype, whose conversion throws where the root is held.
  */
-function reserveLaneFamilies(
+function reserveImplicitFamilies(
   realmFamilies: Set<RealmFamily>,
   lane: Pick<ProgramLane, "moduleNamespaces" | "generatorObjects">,
   reads: (name: string) => boolean,
@@ -951,6 +954,7 @@ function reserveLaneFamilies(
   if (lane.moduleNamespaces) realmFamilies.add("symbol");
   if (lane.generatorObjects && realmFamilies.has("array") && reads("fromAsync"))
     ASYNC_FUNCTION_FAMILIES.forEach((family) => realmFamilies.add(family));
+  if (realmFamilies.has("promise") && KEYED_COMBINATORS.some(reads)) realmFamilies.add("keyedPromise").add("object");
 }
 
 /**

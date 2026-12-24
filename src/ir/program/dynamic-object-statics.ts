@@ -480,7 +480,7 @@ const answersProxy = (name: NativeObjectStatic): name is ProxyAnswer =>
  */
 export function objectStatic(
   b: ObjectStaticBuilders,
-  instr: Call,
+  instr: IrInstr,
   name: NativeObjectStatic,
   args: readonly IrValueId[],
   result: IrValueId,
@@ -503,7 +503,7 @@ export function objectStatic(
 /** (#8158) `Object.<name>(proxy, …operands)`: the proxy's internal methods, their answer the static's. */
 function proxyStatic(
   b: ObjectStaticBuilders,
-  instr: Call,
+  instr: IrInstr,
   name: ProxyAnswer,
   proxy: IrValueId,
   operands: readonly IrValueId[],
@@ -750,7 +750,7 @@ export const describedBy =
 /** {@link objectStatic} of a first argument that is no proxy. */
 function ordinaryObjectStatic(
   b: ObjectStaticBuilders,
-  instr: Call,
+  instr: IrInstr,
   name: Exclude<NativeObjectStatic, "assign" | "entries" | "values">,
   args: readonly IrValueId[],
   result: IrValueId,

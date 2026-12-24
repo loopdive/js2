@@ -15,12 +15,12 @@ import { runnerOptions } from "./prepared-node-agreement.js";
 const PRINT = "var print = function (value) { console.log(value); };\n";
 
 /**
- * The lines node prints for `body` once its jobs have run. A realm of its own, because the compiler trusts no check it
- * has made once a program has changed the prototypes of the realm it runs in.
+ * The lines node prints for `body`, after `prelude`, once its jobs have run. A realm of its own, because the compiler
+ * trusts no check it has made once a program has changed the prototypes of the realm it runs in.
  */
-async function nodeLines(body: string): Promise<string[]> {
+async function nodeLines(body: string, prelude: string): Promise<string[]> {
   const lines: string[] = [];
-  runInNewContext(body, { print: (value: unknown) => lines.push(String(value)) });
+  runInNewContext(prelude + body, { print: (value: unknown) => lines.push(String(value)) });
   await new Promise((resolve) => setTimeout(resolve, 0));
   return lines;
 }
@@ -40,9 +40,16 @@ export async function preparedLines(body: string, backend: Backend = "wasmgc"): 
 export const prints = async (body: string, lines: readonly string[]): Promise<void> =>
   expect(await preparedLines(body)).toEqual(lines);
 
-/** `body` prints more than one line, and the same lines in node and on the Prepared path of each of `backends`. */
-export async function printsAsNode(body: string, backends: readonly Backend[] = ["wasmgc"]): Promise<void> {
-  const expected = await nodeLines(body);
+/**
+ * `body` prints more than one line, and the same lines in node and on the Prepared path of each of `backends`.
+ * `nodePrelude` gives node a built-in it lacks.
+ */
+export async function printsAsNode(
+  body: string,
+  backends: readonly Backend[] = ["wasmgc"],
+  nodePrelude = "",
+): Promise<void> {
+  const expected = await nodeLines(body, nodePrelude);
   expect(expected.length).toBeGreaterThan(1);
   for (const backend of backends) expect(await preparedLines(body, backend), backend).toEqual(expected);
 }
