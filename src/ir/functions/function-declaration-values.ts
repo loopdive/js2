@@ -372,6 +372,7 @@ export interface SourceCallableUnit {
     | ts.FunctionDeclaration
     | ts.MethodDeclaration
     | ts.AccessorDeclaration
+    | ts.ConstructorDeclaration
     | ts.ClassLikeDeclaration;
   readonly unit: { readonly id: IrUnitId; readonly name: string } | undefined;
   readonly contract: UnitContract;

@@ -38,21 +38,21 @@
 //     allocation would change object identity).
 //   - `rename` is chain-free: a value becomes a merge SOURCE only if its key
 //     was already present, and it becomes a merge TARGET only if it was the
-//     first of its key — the two are mutually exclusive, so single-step
-//     lookup is exact.
+//     first of its key or was stored by a write whose own operands are
+//     already renamed — so single-step lookup is exact.
 //
 // ## Admission
 //
-// An instruction is a candidate iff ALL of:
+// An instruction is a candidate iff ALL of (`numberable`):
 //   - it produces a result (`result !== null`),
-//   - `effectsArePure(effectsOf(instr))` — the #2134 single source of truth
-//     (this excludes heap reads/writes, calls, control effects, and every
-//     slot toucher; a NEW instruction kind is a full barrier there until
-//     classified, so it is inert here by default),
-//   - it carries no `alloc` site (allocation identity must not merge — note
-//     the scheduler classifies fresh allocations as pure, so this check is
-//     load-bearing, not redundant),
-//   - it has no nested buffers (structural instrs are not values to reuse).
+//   - `effectsOf` says that it does nothing but answer a value: it writes no
+//     memory, touches no slot, is no control and creates no object (merging
+//     two allocations would merge two identities; so would merging two `alloc`
+//     sites). A NEW instruction kind is a full barrier there until classified,
+//     so it is inert here by default,
+//   - it has no nested buffers (structural instrs are not values to reuse),
+//   - it reads no memory, or only memory of known kinds,
+//   - it is worth a local (`staysAtItsUse`).
 //
 // The key serializes the WHOLE instruction minus `result`/`site`/`alloc`
 // (a replacer drops those and stringifies bigints). Over-keying (an
@@ -60,12 +60,23 @@
 // missed immediate) would be a miscompile — so everything else is kept,
 // `resultType` included.
 //
+// ## Reads of memory (#9051)
+//
+// The key of a read also names the state of the memory it reads
+// (`MemoryVersions`), so a read serves a later one only if nothing on the way
+// wrote that kind of memory. The walk visits instructions as they stand, and a
+// write counts from there on wherever it is, in an arm too. Two places are reached other
+// than from what stands in front of them, and forget what may have been
+// written: the header of a loop (what the loop writes) and a block with more
+// than one predecessor (everything). A write also says what the next read of
+// its location answers (`readAnsweredBy`). A function that suspends reuses
+// no reads: its values would have to live in its frame.
+//
 // ## Gating
 //
-// The pass is invoked from `runHygienePasses` (integration.ts) behind
-// `JS2WASM_IR_GVN` — default OFF, `1`/`true` on, `poison` the liveness
-// control (see below). Measured first, flipped separately (the #4455
-// pattern).
+// `JS2WASM_IR_GVN`: `1`/`true` on, `0` off, `poison` the liveness control
+// (see below). The default is on for the Prepared path and off for the
+// ordinary pipeline (`gvn.ts`).
 //
 // Poison mode replaces each detected duplicate whose result is a plain
 // numeric with `const 424242` (i32) / `424242.0` (f64) instead of recording
@@ -74,11 +85,17 @@
 // mechanism that never fired closes a door that was never opened (#4157,
 // twice in one session).
 
+import { KIND_QUESTIONS } from "../core/intrinsics.js";
+import { suspendsFunction } from "../core/node-questions.js";
 import type { IrBlock, IrFunction, IrInstr, IrValueId } from "../nodes.js";
 import { forEachNestedBuffer, mapNestedBuffers } from "../nodes.js";
-import { dominanceOf } from "../analysis/dominance.js";
-import { effectsArePure, effectsOf, type IrEffects } from "../effects.js";
-import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
+import { dominanceOf, rawPredecessorCounts } from "../analysis/dominance.js";
+import { touchesMemory } from "../analysis/memory-kinds.js";
+import { irValueTypes } from "../analysis/value-types.js";
+import { effectsOf, writesMemory, type IrEffects } from "../effects.js";
+import { isLoop, renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
+import { MemoryVersions } from "./memory-versions.js";
+import { readAnsweredBy } from "./stored-reads.js";
 export type { IrGvnMode } from "./contracts/gvn.js";
 
 export interface GvnCounters {
@@ -102,11 +119,29 @@ function keyOf(instr: IrInstr): string | null {
     return JSON.stringify(instr, (k, v: unknown) => {
       if (k === "result" || k === "site" || k === "alloc") return undefined;
       if (typeof v === "bigint") return `bigint:${v.toString()}`;
+      // JSON writes -0 as 0, and NaN and the infinities as null.
+      if (Object.is(v, -0)) return "-0";
+      if (typeof v === "number" && !Number.isFinite(v)) return String(v);
       return v;
     });
   } catch {
     return null; // cyclic or otherwise unserializable — decline
   }
+}
+
+/**
+ * A question about the kind of a value, and a conversion that emits nothing: a local for the answer costs as much, and
+ * the passes behind the lowering look for them in front of the branch that asks (`number-regions.ts`,
+ * `method-region.ts`, `cold-branches.ts`).
+ */
+const staysAtItsUse = (instr: IrInstr): boolean =>
+  instr.kind === "coerce.to_externref" || (instr.kind === "intrinsic" && KIND_QUESTIONS.has(instr.id));
+
+/** Whether an instruction with a result does nothing but answer it, and is worth a local. */
+function numberable(instr: IrInstr, fx: IrEffects): boolean {
+  if (staysAtItsUse(instr)) return false;
+  const touchesSlots = fx.allSlots || fx.readSlots.size > 0 || fx.writeSlots.size > 0;
+  return instr.alloc === undefined && !fx.creates && !fx.control && !touchesSlots && !writesMemory(fx);
 }
 
 function hasNestedBuffers(instr: IrInstr): boolean {
@@ -150,6 +185,25 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
   // Scope chain of value-number tables. Entries: key → canonical result id.
   const scopes: Array<Map<string, IrValueId>> = [];
   let changed = false;
+  const memory = new MemoryVersions();
+  const reusesReads = !suspendsFunction(fn);
+  let types: ReturnType<typeof irValueTypes> | undefined;
+
+  /** The key of a value or of a read in the present state of memory; `null` for one that is never reused. */
+  const numberOf = (instr: IrInstr): string | null => {
+    const { reads } = effectsOf(instr, fxCache);
+    if (!touchesMemory(reads)) return keyOf(instr);
+    if (!reusesReads || reads === "any") return null;
+    const key = keyOf(instr);
+    return key === null ? null : `${key}@${memory.stateOf(reads)}`;
+  };
+
+  const recordWrite = (instr: IrInstr): void => {
+    memory.overwrite(effectsOf(instr, fxCache).writes);
+    const stored = reusesReads ? readAnsweredBy(instr, (value) => (types ??= irValueTypes(fn)).get(value)) : undefined;
+    const key = stored && numberOf(stored.read);
+    if (key) scopes.at(-1)!.set(key, stored.value);
+  };
 
   const lookup = (key: string): IrValueId | undefined => {
     for (let i = scopes.length - 1; i >= 0; i--) {
@@ -171,6 +225,7 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
         // Structural instr: not a candidate itself; recurse into each buffer
         // under a fresh scope (see the header for why one uniform rule
         // covers if-arms, loop bodies and try alike).
+        if (isLoop(instr)) memory.overwrite(effectsOf(instr, fxCache).writes);
         const mapped = mapNestedBuffers(instr, (buffer) => {
           scopes.push(new Map());
           const res = processBuffer(buffer);
@@ -185,8 +240,9 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
         continue;
       }
 
-      if (instr.result !== null && instr.alloc === undefined && effectsArePure(effectsOf(instr, fxCache))) {
-        const key = keyOf(instr);
+      recordWrite(instr);
+      if (instr.result !== null && numberable(instr, effectsOf(instr, fxCache))) {
+        const key = numberOf(instr);
         if (key !== null) {
           const canonical = lookup(key);
           if (canonical !== undefined && canonical !== instr.result) {
@@ -207,8 +263,9 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
             rename.set(instr.result, canonical);
             // The duplicate stays in place; its uses are renamed away and
             // deadCode sweeps it. Do NOT record it as canonical for its key.
+            // It is no change of its own: a duplicate that deadCode keeps
+            // would otherwise ask for another round every time.
             out.push(instr);
-            bufferChanged = true;
             continue;
           }
           if (canonical === undefined) scopes[scopes.length - 1].set(key, instr.result);
@@ -223,10 +280,16 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
   // Dominator-tree DFS with one scope per block. Iterative, mirroring the
   // tree walk in analysis/dominance.ts.
   const newInstrsByBlock: Array<readonly IrInstr[] | null> = new Array(fn.blocks.length).fill(null);
+  const predecessors = rawPredecessorCounts(fn);
   const walk = (blockId: number): void => {
     scopes.push(new Map());
+    if (predecessors[blockId]! > 1) memory.overwrite("any");
     newInstrsByBlock[blockId] = processBuffer(fn.blocks[blockId].instrs);
-    for (const child of dominance.children[blockId]) walk(child);
+    const goOnFromHere = memory.mark();
+    for (const child of dominance.children[blockId]) {
+      goOnFromHere();
+      walk(child);
+    }
     scopes.pop();
   };
   walk(0);

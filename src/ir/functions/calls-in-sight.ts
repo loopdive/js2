@@ -51,6 +51,22 @@ export function callsInSight(
   return calls;
 }
 
+/** The same, looked for when first asked. */
+export function lazyCallsInSight(checker: ts.TypeChecker, sources: readonly ts.SourceFile[]): () => CallsInSight {
+  let calls: CallsInSight | undefined;
+  return () => (calls ??= callsInSight(checker, sources));
+}
+
+/** The function `call` calls, if all of its calls are in sight. */
+export function calledFunction(
+  { expression }: ts.CallExpression,
+  calls: CallsInSight,
+  declarationOf: (name: ts.Identifier) => ts.Declaration | undefined,
+): NamedFunction | undefined {
+  const callee = ts.isIdentifier(expression) ? declarationOf(expression) : undefined;
+  return callee && calls.has(callee) ? (callee as NamedFunction) : undefined;
+}
+
 /** Reads every export of a module at once: `import * as m`, `export * from`, `import()`, `require()`. */
 function readsWholeModule(node: ts.Node): boolean {
   return (

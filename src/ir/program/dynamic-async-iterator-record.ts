@@ -34,7 +34,6 @@ import {
 } from "./dynamic-iterator-protocol.js";
 import {
   FAMILY_CODES,
-  WHAT,
   byFamily,
   byMode,
   openIteration,
@@ -45,6 +44,7 @@ import {
   writeDone,
   writeRecord,
 } from "./dynamic-iterator-record.js";
+import { WHAT } from "./dynamic-shared-iteration.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { operand } from "./dynamic-realm-calls.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
