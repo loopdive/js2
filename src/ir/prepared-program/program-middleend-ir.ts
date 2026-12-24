@@ -139,12 +139,12 @@ export function optimizePreparedIrProgramIr(
     ...inlined,
     ...tagged.module,
     functions: narrowIntegers(tagged.module.functions).map((fn) => {
-      const optimized = hygiene(slotsToValues(hygiene(unrollAndJam(hygiene(fn)))));
+      const optimized = hygiene(unrollAndJam(hygiene(fn)));
       const batched =
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      return validate(branchOnOperands(batched));
+      return validate(branchOnOperands(hygiene(slotsToValues(batched))));
     }),
   };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });
