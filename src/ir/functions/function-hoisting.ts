@@ -33,8 +33,9 @@ import { patternLeaves } from "../bindings/binding-pattern-plan.js";
 import { isUndefinedCompareOperand } from "../analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import type { InPlaceResolver } from "./in-place-callback.js";
-import { enclosingFunction, enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
+import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
+import { areCaptures, sharedStorage } from "./shared-bindings.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
 import { parametersOf, type VarScope } from "../../shared/var-scopes.js";
@@ -183,14 +184,10 @@ export function alreadyHoistedStatements(
   return hoisted;
 }
 
-/** A binding of a function that a function inside it may share: a `var`, a `let` statement's or a parameter. */
-export type CapturedBinding = ts.VariableDeclaration | ts.ParameterDeclaration;
-
 interface BodyBindings {
   readonly hoisted: ReadonlySet<string>;
-  /** Where functions inside the body name something, by that name, and where they name one of its bindings. */
+  /** Where functions inside the body name something, by that name. */
   readonly namedInFunction: ReadonlyMap<string, readonly ts.Identifier[]>;
-  readonly sharedBindings: ReadonlyMap<CapturedBinding, readonly ts.Identifier[]>;
   /**
    * (#8269) The names whose `var` is the binding the function's entry made before the body's hoisting: `arguments`
    * where the entry builds the object the body rebinds (`rebindsStableArguments`).
@@ -219,41 +216,12 @@ export function hoistedBodyNames(
   return new Map([...hoisted].map((name) => [name, storageOf(name)]));
 }
 
-/** One of `references`, which functions inside `body` make, is in a function that runs later than where it stands. */
-function areCaptures(
-  references: readonly ts.Identifier[] | undefined,
-  body: ts.Block,
-  resolver: InPlaceResolver | undefined,
-): boolean {
-  const isCapture = (node: ts.Node): boolean => {
-    const fn = enclosingFunction(node)!;
-    return fn.body !== body && (resolver?.numberVectors?.isInPlace(fn) !== true || isCapture(fn));
-  };
-  return references?.some(isCapture) === true;
-}
-
-/**
- * Whether a function inside `declaration`'s function reads or writes it, so it lives in one cell that function shares:
- * a parameter's made at entry, a `let` statement's where it is bound (per iteration in a loop body). A `const` (never
- * written) and a loop head's `let` (whose per-iteration copies are not modelled) have none: a closure writing such a
- * binding refuses. A `var`'s cell is a hoisted name (`hoistedBodyNames`).
- */
-export function sharesCell(
-  declaration: CapturedBinding,
-  checker: ts.TypeChecker,
-  resolver: InPlaceResolver | undefined,
-): boolean {
-  const body = enclosingFunctionBody(declaration);
-  if (body === undefined || !ts.isBlock(body)) return false;
-  return areCaptures(bodyBindings(body, checker).sharedBindings.get(declaration), body, resolver);
-}
-
 function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   const known = analysed.get(body);
   if (known !== undefined) return known;
   const declarations = new Map<ts.Symbol, ts.VariableDeclaration[]>();
   const references = new Map<ts.Symbol, ts.Identifier[]>();
-  const readByFunction = new Map<ts.Symbol, ts.Identifier[]>();
+  const readByFunction = new Set<ts.Symbol>();
   const namedInFunction = new Map<string, ts.Identifier[]>();
   const hoisted = new Set<string>();
   const exits = new Map<ts.Block, ts.Statement | undefined>();
@@ -266,7 +234,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     const symbol = ts.isIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
     if (symbol !== undefined) {
       add(references, symbol, node as ts.Identifier);
-      if (inFunction) add(readByFunction, symbol, node as ts.Identifier);
+      if (inFunction) readByFunction.add(symbol);
     }
     if (ts.isIdentifier(node) && inFunction && !isOwnName(node)) add(namedInFunction, node.text, node);
     for (const name of bodyVarNames(node, body)) {
@@ -296,28 +264,10 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     )
       hoisted.add(symbol.name);
   }
-  const sharedBindings = new Map(
-    [...readByFunction].flatMap(([symbol, readers]) =>
-      (symbol.declarations ?? []).filter((d) => isCellBinding(d, body)).map((d) => [d, readers] as const),
-    ),
-  );
   const entryBound = new Set(rebindsStableArguments(body.parent) ? ["arguments"] : []);
-  const bindings = { hoisted, namedInFunction, sharedBindings, entryBound };
+  const bindings = { hoisted, namedInFunction, entryBound };
   analysed.set(body, bindings);
   return bindings;
-}
-
-/** A parameter of `body`'s function, or a `let` statement's binding in it. */
-function isCellBinding(declaration: ts.Declaration, body: ts.Block): declaration is CapturedBinding {
-  if (ts.isParameter(declaration)) return declaration.parent === body.parent;
-  const list = declaration.parent;
-  return (
-    ts.isVariableDeclaration(declaration) &&
-    enclosingFunctionBody(declaration) === body &&
-    ts.isVariableDeclarationList(list) &&
-    ts.isVariableStatement(list.parent) &&
-    (list.flags & ts.NodeFlags.Let) !== 0
-  );
 }
 
 /** A function's own name: no reference to the binding the function is assigned to. */
@@ -449,7 +399,7 @@ function bindsName(binding: ts.BindingName, name: string): boolean {
 
 /**
  * The names a function body writes, and which of its parameters need a slot. A parameter a function inside shares
- * lives in its body entry's cell instead (`sharesCell`), when it is written through a mapped arguments index or (#7909)
+ * lives in its body entry's cell instead (`sharedStorage`), when it is written through a mapped arguments index or (#7909)
  * reassigned in a body the Prepared lane hoists (`hoistFunctionBody`, which a class constructor's `_init` body skips).
  */
 export function functionMutations(
@@ -459,7 +409,7 @@ export function functionMutations(
     "unselected" | "functionCodeStrict" | "checker" | "resolver" | "constructorInitClassShape"
   >,
 ) {
-  const mutatedLets = collectMutatedLetNames(fn.body, options.unselected, options.resolver);
+  const mutatedLets = collectMutatedLetNames(fn.body, options.unselected, options.resolver, fn.parameters);
   const mapped = new Set<string>();
   // (#7926) Only a simple parameter list's arguments object is mapped (`argumentsUnmapped`).
   if (
@@ -483,7 +433,7 @@ export function functionMutations(
       if (objectMapped && objectMapped.has(name)) return false;
       if (!mapped.has(name) && !mutatedLets.has(name)) return false;
       const inCell = mapped.has(name) || hoistedBody;
-      return !inCell || !options.checker || !sharesCell(parameter, options.checker, options.resolver);
+      return !inCell || !options.checker || sharedStorage(parameter, options.checker, options.resolver) === undefined;
     },
   };
 }
@@ -513,27 +463,29 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
 /**
  * Locals and parameters explicitly assigned within this body, excluding nested functions but (#8537) for those lowered
  * in place. (#7377, #8113) On the Prepared lane also a for-in head's name and a for-of head's or an assignment pattern's
- * target names.
+ * target names, and (#8521) the assignments of the `parameters` before it (`(p, a = (p = 5)) => p`).
  */
 export function collectMutatedLetNames(
   body: ts.ConciseBody | undefined,
   prepared = false,
   resolver?: InPlaceResolver,
+  parameters: readonly ts.ParameterDeclaration[] = [],
 ): Set<string> {
   const writes = new Set<string>();
-  if (!body) return writes;
   const visit = (node: ts.Node): void => {
     // Skip nested function bodies — their writes belong to their own
     // scope. The outer `mutatedLets` only governs outer-scope `let`s.
-    if (
-      ts.isFunctionDeclaration(node) ||
-      ts.isMethodDeclaration(node) ||
-      ((ts.isFunctionExpression(node) || ts.isArrowFunction(node)) && !resolver?.numberVectors?.isInPlace(node)) ||
-      // (#8329) A class's constructor and accessors are closures as its methods are.
-      (prepared && ts.isClassElement(node) && ts.isFunctionLike(node)) ||
-      // (#8336) So is the code of an initializer.
-      (prepared && node !== body && isInitializerCode(node))
-    ) {
+    if (ts.isFunctionDeclaration(node)) return;
+    if (ts.isFunctionExpression(node) || ts.isArrowFunction(node))
+      if (!resolver?.numberVectors?.isInPlace(node)) return;
+    // (#8329) A class's constructor and accessors are closures as its methods are.
+    if (ts.isMethodDeclaration(node) || (prepared && ts.isClassElement(node) && ts.isFunctionLike(node))) {
+      // (#8489) A computed key runs in this scope.
+      if (prepared && node.name && ts.isComputedPropertyName(node.name)) visit(node.name);
+      return;
+    }
+    // (#8336) So is the code of an initializer.
+    if (prepared && node !== body && isInitializerCode(node)) {
       return;
     }
     if (prepared && ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)))
@@ -554,7 +506,8 @@ export function collectMutatedLetNames(
     }
     forEachChild(node, visit);
   };
-  visit(body);
+  if (prepared) parameters.forEach(visit);
+  if (body) visit(body);
   return writes;
 }
 

@@ -107,9 +107,16 @@ describe("#7354 L0c — closures and functions that write outer bindings", () =>
     );
   });
 
-  it("ends at the run-time abort where a closure writes a loop head's let", async () => {
-    await abortsAtRunTime(
+  // (#8490) The body's closure writes its iteration's copy, which the update continues from.
+  it("writes a loop head's let from a closure of the body", async () => {
+    await agrees(
       'function t() { var r = ""; for (let i = 0; i < 3; i++) { var f = function () { i++; }; f(); r += i; } return r; }\nvar out = t();',
+    );
+  });
+
+  it("ends at the run-time abort where a closure of the head itself writes the head's let", async () => {
+    await abortsAtRunTime(
+      'function t() { var r = ""; for (let i = 0, f = function () { i++; }; i < 3; i++) { f(); r += i; } return r; }\nvar out = t();',
       runnerOptions(),
     );
   });
