@@ -235,8 +235,7 @@ export function ownProperty(
 
 /**
  * §20.1.3.3: a V that is not an object answers false before ToObject(this value); else V's [[Prototype]] chain is
- * walked for `this`. Only an ordinary object's chain can hold a value the program has (an error's included); a
- * function's holds the realm's built-in prototypes alone (`functionChainAnswer`).
+ * walked for `this`: an ordinary object's (an error's included) or a function's (`functionChainAnswer`).
  */
 export function prototypeOf(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver } = call;
