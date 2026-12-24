@@ -412,6 +412,8 @@ jobs:
       (github.event_name == 'push' && github.actor != 'github-actions[bot]')
     outputs:
       run_shards: ${{ steps.detect.outputs.run_shards }}
+      # (#8956) 'false' when only the queue entries below this one can move test262.
+      own_shards: ${{ steps.detect.outputs.own_shards }}
       # Host retirement is unconditional, including skipped changes jobs.
       run_host: "false"
       run_standalone: ${{ steps.detect.outputs.run_standalone }}
@@ -545,6 +547,7 @@ jobs:
           # under #6315 — all 2026-09-29).
           FILTER_BASE="$MG_BASE_SHA"
           MAIN_TIP=""
+          OWN=""
           if [ -n "${MG_BASE_REF:-}" ]; then
             git fetch --no-tags --depth=1 origin "$MG_BASE_REF" 2>/dev/null \
               && MAIN_TIP=$(git rev-parse FETCH_HEAD 2>/dev/null) || MAIN_TIP=""
@@ -555,6 +558,7 @@ jobs:
             exit 0
           fi
           if [ "$MAIN_TIP" != "$MG_BASE_SHA" ]; then
+            [ -z "$DIFF" ] || OWN=$(printf '%s\n' "$DIFF" | bash scripts/test262-paths-match.sh --target standalone) || OWN=""
             set +e
             STACK_DIFF=$(git diff --name-only "$MAIN_TIP" "$MG_HEAD_SHA" 2>/tmp/diff_err)
             src=$?
@@ -638,6 +642,7 @@ jobs:
             echo "run_shards=$RESULT"
             echo "run_host=$HOST"
             echo "run_standalone=$STANDALONE"
+            [ -z "$OWN" ] || echo "own_shards=$OWN"
           } >> "$GITHUB_OUTPUT"
 
   # Merge-group selection uses the active standalone lane only. Compiler,
@@ -1311,6 +1316,7 @@ jobs:
       pull-requests: read
     outputs:
       deferred: ${{ steps.batch.outputs.deferred }}
+      neutral: ${{ steps.batch.outputs.neutral }}
       run: ${{ steps.plan.outputs.run }}
       scope: ${{ steps.plan.outputs.scope }}
       edition: ${{ steps.plan.outputs.edition }}
@@ -1332,11 +1338,13 @@ jobs:
             scripts/test262-current-edition.json
             scripts/queue-test262-batch.mjs
           sparse-checkout-cone-mode: false
+      # (#8956) This step may wait (at most 20 minutes) for the entry ahead to land.
       - name: Identify a live combined Test262 run
         id: batch
         if: github.event_name == 'merge_group' && github.run_attempt == '1' && needs.changes.outputs.run_shards == 'true' && vars.TEST262_BATCH_DISABLED != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          OWN_SHARDS: ${{ needs.changes.outputs.own_shards }}
         run: node scripts/queue-test262-batch.mjs plan
       - name: Did the merge queue already measure this commit?
         id: probe
@@ -1360,7 +1368,7 @@ jobs:
           FULL_RUN: ${{ inputs.full_run }}
           COMPILER_PATH: ${{ inputs.compiler_path }}
           MEASUREMENT_TARGET: ${{ inputs.measurement_target }}
-          RUN_SHARDS: ${{ needs.changes.outputs.run_shards }}
+          RUN_SHARDS: ${{ steps.batch.outputs.neutral == 'true' && 'false' || needs.changes.outputs.run_shards }}
           QUEUE_MEASURED: ${{ steps.probe.outputs.measured }}
         run: |
           export CURRENT_EDITION="$(cat scripts/test262-current-edition.json)"
@@ -1933,7 +1941,7 @@ jobs:
         # auto-park comment.
         if: github.event_name == 'merge_group' && needs.compiler-path-measurement-plan.outputs.deferred == ''
         env:
-          RUN_SHARDS: ${{ needs.changes.outputs.run_shards }}
+          RUN_SHARDS: ${{ needs.compiler-path-measurement-plan.outputs.neutral == 'true' && 'false' || needs.changes.outputs.run_shards }}
           IR_RESULT: ${{ needs.merge-ir-measurement.result }}
         run: |
           if [ "$RUN_SHARDS" = "false" ]; then

@@ -12,8 +12,14 @@ import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js
 import { isLibrarySource } from "../ir/realm-library/program-parts.js";
 import { exportCarrierProjection } from "../ir/dynamic/source-dynamic-contracts.js";
 
-/** `inferModuleStrictArguments` is the compile option: whether a top-level `import`/`export` makes code strict. */
-export function preparedCodeStrictness(inferModuleStrictArguments: boolean | undefined): (node: ts.Node) => boolean {
+/**
+ * `inferModuleStrictArguments` is the compile option: whether a top-level `import`/`export` makes code strict. It states
+ * the goal of `entry`: (#8894) a module that a Script imports is strict.
+ */
+export function preparedCodeStrictness(
+  inferModuleStrictArguments: boolean | undefined,
+  entry?: ts.SourceFile,
+): (node: ts.Node) => boolean {
   // Strictness is inherited through every enclosing function, including block-bodied arrows.
   // Only consecutive StringLiteral expression statements form a directive prologue.
   return (node) => {
@@ -23,7 +29,7 @@ export function preparedCodeStrictness(inferModuleStrictArguments: boolean | und
         return (
           isLibrarySource(scope) ||
           evalBodyHasUseStrictDirective(scope.statements) ||
-          (inferModuleStrictArguments !== false && isModuleSourceFile(scope))
+          ((inferModuleStrictArguments !== false || scope !== entry) && isModuleSourceFile(scope))
         );
       if (
         (ts.isArrowFunction(scope) || isReceiverBindingFunction(scope)) &&
@@ -58,12 +64,13 @@ export function preparedSourceOptions(
     omitFunctionSource,
   }: Pick<CompileOptions, "scriptGoal" | "inferModuleStrictArguments" | "wit" | "omitFunctionSource">,
   lane: Parameters<typeof exportCarrierProjection>[0],
+  entry?: ts.SourceFile,
 ) {
   const entrySourceGoal = preparedEntrySourceGoal({ scriptGoal, inferModuleStrictArguments });
   const exportCarriers = exportCarrierProjection(lane, wit);
   return {
     entrySourceGoal,
-    codeStrictness: preparedCodeStrictness(inferModuleStrictArguments),
+    codeStrictness: preparedCodeStrictness(inferModuleStrictArguments, entry),
     omitsFunctionSource: omitFunctionSource === true,
     ...(exportCarriers ? { exportCarrierProjection: exportCarriers } : {}),
   };
