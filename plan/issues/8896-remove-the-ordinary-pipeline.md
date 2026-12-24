@@ -15,7 +15,7 @@ language_feature: compiler-internals
 goal: ir-full-coverage
 parent: 3518
 depends_on: [7354]
-related: [3090, 7143, 8177, 8897, 8898, 8900, 8901, 8902, 8903, 8951]
+related: [3090, 7143, 8177, 8980, 8897, 8898, 8900, 8901, 8902, 8903, 8951]
 assignee: "ttraenkler/claude-legacy-removal"
 origin: "Project lead, 2026-12-24: plan the legacy removal and execute it; use the old code as a source while migrating"
 ---
@@ -41,15 +41,16 @@ nothing asks for it.
 | test262, standalone, at cbb0964c: ordinary / Prepared / both | 42,742 / 38,750 / 35,227 | CI results of both paths, compared per file |
 | Files only the ordinary path passes | 7,515, of which 3,026 are not Temporal | the same |
 
-**No product entry can choose the Prepared path.** `src/index.ts`, `src/cli.ts` and `src/compiler.ts` have no option for
-it; only the test262, script and benchmark entries reach it. A switch of the default therefore begins with a front door.
+**On main no product entry can choose the Prepared path:** `src/index.ts`, `src/cli.ts` and `src/compiler.ts` have no
+option for it; only the test262, script and benchmark entries reach it. #8980 (`ir: true`, `--ir`) adds one. It refuses the
+`wasi` target for now; the switch of the default needs that target too, since the ordinary path serves it today.
 
 ## Order
 
 | Step | What | Done when |
 |---|---|---|
 | 1 | **Close the gap** by cause, largest first (below) | the set of files that only the ordinary path passes is empty, or each one left has a named reason |
-| 2 | **Front door:** an option of `compile` and a CLI flag that choose the Prepared path, with its errors as ordinary diagnostics | the equivalence tests, the npm corpus and the playground examples run through it in CI |
+| 2 | **Front door** (#8980): an option of `compile` and a CLI flag that choose the Prepared path, with its errors as ordinary diagnostics, for every target the ordinary path serves | the equivalence tests, the npm corpus and the playground examples run through it in CI |
 | 3 | **Archive branch** at the last commit that holds the ordinary pipeline, as `js-host-mode` was made (#8110) | the branch exists and this file names it. Before any large deletion |
 | 4 | **Switch the default**, with the ordinary pipeline still selectable for one release | the conditions below hold |
 | 5 | **Delete the entry points** and everything only they reach; `experimentalIR` and its overlay (`src/legacy/ir-bridge`) go in the same step | the reachability run finds nothing left of the 172,000 lines |
