@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { requestedModuleNames } from "../shared/requested-module.js";
 import { ts } from "../ts-api.js";
 
 /** Script-file extensions recognized by the in-memory multi-source pipeline. */
@@ -149,7 +150,22 @@ export function buildProjectModuleResolutionLookup(
   return lookup;
 }
 
+/** The file of `files` that `specifier`, in `containingFile`, requests. */
 export function resolveMultiFileModule(
+  specifier: ts.StringLiteralLike,
+  containingFile: string,
+  files: ReadonlyMap<string, unknown>,
+  bareSpecifierLookup: ReadonlyMap<string, string>,
+  projectResolutionLookup?: ProjectModuleResolutionLookup,
+): ts.ResolvedModuleFull | undefined {
+  for (const name of requestedModuleNames(specifier)) {
+    const resolved = resolveModuleName(name, containingFile, files, bareSpecifierLookup, projectResolutionLookup);
+    if (resolved) return resolved;
+  }
+  return undefined;
+}
+
+function resolveModuleName(
   moduleName: string,
   containingFile: string,
   files: ReadonlyMap<string, unknown>,
