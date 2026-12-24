@@ -43,6 +43,7 @@ import {
   syncStep,
   writeConst,
   writeDone,
+  writeRecord,
 } from "./dynamic-iterator-record.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { operand } from "./dynamic-realm-calls.js";
@@ -66,19 +67,9 @@ const openAsyncIterator = (
   lacking: (iterable: IrValueId, kind: CarrierKind) => Arm,
 ): IrInstr[] =>
   openIteration(b, instr, (iterable, opened) => {
-    const slots = slotsOf(b, instr.result!);
-    const openAsync =
-      (method: IrValueId): Arm =>
-      (r) => {
-        const { instrs, record } = recordOf(b, asyncIteratorOf(b, instr, iterable, method));
-        return [
-          ...writeConst(b, slots.family, (code) => i32Const(FAMILY_CODES.async, code)),
-          ...instrs,
-          writeSlot(slots.iterator, record.iterator),
-          writeSlot(slots.next, record.next),
-          carried(iterable, r),
-        ];
-      };
+    const write = writeRecord(b, slotsOf(b, instr.result!), iterable);
+    const openAsync = (method: IrValueId): Arm =>
+      write("async", () => recordOf(b, asyncIteratorOf(b, instr, iterable, method)));
     // Each branch that finds no method builds an arm of its own, with its own values.
     const sync =
       (kind: CarrierKind): Arm =>

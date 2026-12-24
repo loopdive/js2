@@ -46,6 +46,7 @@ import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
+import { isImportMeta } from "../../shared/new-target-reads.js";
 import {
   holdsDisposableStacks,
   holdsIteratorFamily,
@@ -724,7 +725,7 @@ export function programObjects(
   let replacesWithFunction = false;
   let listsOwnKeys = false;
   let copiesProperties = false;
-  // (#8162, #8582) A module namespace object and the groups of `Object.groupBy` have no prototype.
+  // (#8162, #8582, #8990) A module namespace, the groups of `Object.groupBy` and an `import.meta` have no prototype.
   let rootless = lane.moduleNamespaces === true;
   let readsDescriptors = readsGlobal("Object") || readsGlobal("Reflect");
   let mathOwnProperties = readsGlobal("Math");
@@ -834,11 +835,11 @@ export function programObjects(
     if (objectStatic === "assign" && mayAssignToString(node as ts.CallExpression)) wrappers.add("String");
     present ||= ts.isObjectLiteralExpression(node) || objectStatic !== undefined;
     if (spreadCall || makesRealmArray(objectStatic)) realmFamilies.add("array");
-    rootless ||= objectStatic === "groupBy";
+    rootless ||= objectStatic === "groupBy" || isImportMeta(node);
     copiesProperties ||= objectStatic === "assign" || copiesDataProperties(node);
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
-    if (deletesRootConversion(node)) realmFamilies.add("object");
+    if (deletesRootConversion(node) || takesConversion(node)) realmFamilies.add("object");
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     setsPrototypeOf ||= (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "setPrototypeOf";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
@@ -851,7 +852,6 @@ export function programObjects(
       topLevelThis(node) === "script" ||
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
-    if (takesConversion(node)) realmFamilies.add("object");
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
     const memberKey = memberRead && memberKeyOf(memberRead);
     if (isSuperProperty(node))
@@ -894,8 +894,9 @@ export function programObjects(
       replacesWithFunction ||= takesReplacement(name);
     }
   }
-  // With the root held, a conversion of an object without a prototype walks its chain and throws.
-  if (rootless) realmFamilies.add("object");
+  // With the root held, a conversion of an object without a prototype walks its chain and throws. (#8995) A `super(…)`
+  // tests whether the parent is `Object`, which holds the root and the conversions that objects inherit from it.
+  if (rootless || derivedClasses) realmFamilies.add("object");
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
