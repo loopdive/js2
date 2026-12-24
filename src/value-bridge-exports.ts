@@ -165,12 +165,13 @@ function resultTypedArray(checker: ts.TypeChecker, type: ts.Type): TypedArrayNam
   return typedArrayOf(checker.getNonNullableType(checker.getAwaitedType(type) ?? type));
 }
 
-/** The exports of the entry file that JavaScript cannot call as they are. */
+/** The exports of the entry file that JavaScript cannot call as they are, or `every` one that can be called. */
 export function bridgedExports(
   entry: ts.SourceFile,
   checker: ts.TypeChecker,
   js: boolean,
   claims?: DtsEntrypointSeeds,
+  every = false,
 ): BridgedExport[] {
   const module = checker.getSymbolAtLocation(entry);
   if (!module) return [];
@@ -193,7 +194,7 @@ export function bridgedExports(
     const from = importSource(entry, checker, exported);
     // A re-export or `export const f = () => …` is not an export of the module by itself; its wrapper makes it one.
     const isExport = !from && exported.declarations?.every((declaration) => isFunctionDeclared(declaration, checker));
-    if (isExport && types.every(crossesUnaided)) continue;
+    if (!every && isExport && types.every(crossesUnaided)) continue;
     const localName = from ? `${B}from_${bridged.length}` : localNameOf(exported);
     if (localName === undefined) continue;
     bridged.push({

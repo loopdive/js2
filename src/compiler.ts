@@ -783,7 +783,7 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
  * compile already failed. `anchor` supplies the source file used to attribute a
  * wasm-opt warning diagnostic (single-source vs multi entry).
  */
-async function applyOptimize(
+export async function applyOptimize(
   result: CompileResult,
   options: CompileOptions,
   anchor: ts.SourceFile,

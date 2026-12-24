@@ -149,6 +149,29 @@ is an allocate-and-exit arena with the smallest binary. `arena-reset` reclaims
 between primitive-only exported calls; aggregate or global escapes fall back,
 and explicit `__arena_reset` / `__arena_used` exports are kept.
 
+### `--ir`
+
+Compile on the IR path, the new compiler core. From JavaScript:
+`compile(source, { ir: true })`, also for `compileMulti`, `compileFiles` and
+`compileProject`. Off by default.
+
+It gives JavaScript's answer for the everyday programs that the default path is
+known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
+`JSON.stringify` with `undefined`. Strings, arrays and objects cross the exports
+as on the default path, on `--target standalone` and `--target linear`.
+
+What it does not do yet:
+
+- It refuses some programs, with an error that names the place.
+- A function it cannot compile is a warning, and calling that function stops the
+  program. Examples are a tagged template and `JSON.stringify` of a `Date`.
+- `--target wasi` cannot print, and `--target linear` has no input or output.
+- There is no source map, and exported values that are no functions are left out.
+- The module can be larger and slower. TypeScript types do not speed it up: code
+  with typed arrays took 9 times as long as on the default path in our test, and a
+  recursive number function 8 times.
+- `createIncrementalCompiler` and `compileToObject` ignore the option.
+
 ### `--utf8-storage`
 
 Dual i8/i16 string storage (#1588): strings proven UTF-8 (literals, JSON,

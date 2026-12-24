@@ -19261,6 +19261,22 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/value-bridge-handles.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Takes the export descriptions as input; moves with the value bridge prelude."
+    },
+    {
+      "path": "src/compiler/ir-path.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate the TypeScript analysis and type stripping from the Prepared compile it calls."
+    },
+    {
       "path": "src/value-bridge-prelude.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
