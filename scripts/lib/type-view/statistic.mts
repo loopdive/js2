@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8839) How many types of a file are proven, as text tables.
+import type { Refusal } from "../../../src/ir/analysis/object-flow/sealed-layouts.ts";
 import { type Evidence, isShownByFile, type Spot, type TypeView } from "./spots.mts";
 
 const COLUMNS: readonly (readonly [Evidence, string])[] = [
@@ -21,7 +22,7 @@ const ROWS: readonly (readonly [Spot["kind"], string])[] = [
   ["expression", "expressions"],
 ];
 
-export function typeStatistic({ spots, refused }: TypeView): string {
+export function typeStatistic({ spots, refused, layouts }: TypeView): string {
   const count = (holds: (spot: Spot) => boolean): number => spots.filter(holds).length;
   const types = ROWS.map(([kind, label]) => [
     label,
@@ -33,6 +34,12 @@ export function typeStatistic({ spots, refused }: TypeView): string {
   if (alsoShown > 0)
     lines.push(`${alsoShown} of the types from TypeScript also follow from the file, without TypeScript.`);
   if (refused.size > 0) lines.push(`Functions the compiler refuses: ${refused.size}.`);
+  const isRefused = (layout: (typeof layouts)[number]): layout is Refusal => "refused" in layout;
+  const loose = layouts.filter(isRefused);
+  if (layouts.length > 0)
+    lines.push(`Constructors with fixed fields: ${layouts.length - loose.length} of ${layouts.length}.`);
+  if (loose.length > 0)
+    lines.push(table([["no fixed fields", "why"], ...loose.map(({ name, refused }) => [name, refused])]));
   const reasons = openReasons(spots);
   if (reasons.length > 0) lines.push(table([["why open", "names and results", "expressions"], ...reasons]));
   return `${lines.join("\n\n")}\n`;

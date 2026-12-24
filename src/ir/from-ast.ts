@@ -67,6 +67,7 @@ import {
   bufferInteger,
   isPresentBufferInteger,
   lowerBufferInteger,
+  lowerNumberBufferFill,
   lowerNumberBufferRead,
   lowerNumberBufferStore,
   lowerNumberBufferUpdate,
@@ -74,7 +75,6 @@ import {
   type NumberBufferLoweringHost,
   type NumberBufferResolver,
 } from "./arrays/number-buffer-lowering.js";
-import { holdsIntegers } from "./core/number-buffers.js";
 import { vectorNumberForUser, type VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
@@ -289,6 +289,7 @@ import type {
 } from "../shared/contracts/ir-unit-inventory.js";
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./numeric/remainder-fast-path.js";
+import { lowerImportCall } from "./modules/import-call-lowering.js";
 import { makeUnitSynthetic } from "./modules/module-init.js";
 import { lowerModuleInitBody, type ModuleInitResolver } from "./modules/module-init-chunk-lowering.js";
 import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
@@ -849,6 +850,8 @@ export interface IrFromAstResolver
   extends PreparedAsyncFromAstResolver, ModuleInitResolver, ClassValueResolver, LiteralDynamicCodeResolver {
   /** Exact complete-source proof of a local closure's primordial call/apply member. */
   sourceClosureInvocation?(expression: ts.CallExpression): SourceClosureInvocationPlan | undefined;
+  /** (#8894) The program's function for the `import()` calls of the source that holds `call`, one of them. */
+  importCall?(call: ts.CallExpression): IrFuncRef | undefined;
   /** Exact higher-order parameter certified by the complete source invocation proof. */
   sourceClosureCallableParameter?(node: ts.FunctionTypeNode): boolean;
   /** (#7106 A2c) The runtime-eval function a certified global eval calls; absent: no provider (#7363, Prepared). */
@@ -7003,11 +7006,7 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== lhs) {
     return withMutationSourceSite(cx, lhs, () => lowerElementStore(lhs, rhs, cx));
   }
-  const intoBuffer = lowerNumberBufferStore(lhs, numberBufferHost(cx), (buffer) =>
-    holdsIntegers(buffer) && isDiscardedValue(lhs.parent)
-      ? lowerBitwiseOperand(rhs, null, cx)
-      : lowerExpr(rhs, cx, IR_F64),
-  );
+  const intoBuffer = lowerNumberBufferStore(lhs, rhs, numberBufferHost(cx));
   if (intoBuffer !== undefined) return intoBuffer;
   const fromSuper = literalSuper(cx, lhs, lowerDynamicStoreOperand, { rhs });
   if (fromSuper !== undefined) return fromSuper;
@@ -7260,6 +7259,8 @@ function numberBufferHost(cx: LowerCtx): NumberBufferLoweringHost {
     },
     lowerKey: (access) =>
       lowerElementKey(access, cx, (detail) => demoteToLegacy("element-access-unsupported", `ir/from-ast: ${detail}`)),
+    lowerValue: (value) => lowerExpr(value, cx, IR_F64),
+    lowerInteger: (value) => lowerBitwiseOperand(value, null, cx),
   };
 }
 
@@ -7813,6 +7814,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     // call; the backend emits the mandated Wasm `drop` for its externref result.
     return result;
   }
+  const importModule = cx.resolver?.importCall?.(expr);
+  if (importModule) return lowerImportCall(expr, importModule, cx, lowerDynamicStoreOperand);
   const literalCode = lowerLiteralDynamicCodeSite(expr, cx, () => functionObjectLoweringHost(cx));
   if (literalCode !== undefined) return literalCode;
   if (globalEval && !resolvesToSourceBinding(globalEval.evalIdentifier))
@@ -9051,6 +9054,7 @@ function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAc
   // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
   const direct = cx.directCalls?.get(expr);
   if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
+  if (lowerNumberBufferFill(expr, numberBufferHost(cx))) return;
   if (tryLowerNativeBufferOperation(expr, cx) === undefined) {
     void lowerMethodCallWithSourcePlan(expr, cx, /* statementPosition */ true);
   }
