@@ -38,6 +38,12 @@ export const nameMark = (name: string): string => `/*${NAME_MARK}${name}*/`;
 const NAME_MARK = "__js2wasm_name:";
 const NAME_MARKS = new RegExp(`/\\*${NAME_MARK}([^*]+)\\*/`, "g");
 
+/** A comment after the keyword of a function that an edit brought in: the text it is to answer. */
+export const textMark = (text: string): string =>
+  `/*${TEXT_MARK}${text.replace(/[^\w ]/g, (unit) => `%${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)}*/`;
+const TEXT_MARK = "__js2wasm_text:";
+const MARKED_TEXT = new RegExp(`^function /\\*${TEXT_MARK}([^*]*)\\*/`);
+
 const writtenOver = new WeakMap<ts.SourceFile, WrittenOver>();
 
 export function markWrittenOver(files: readonly ts.SourceFile[], byName: ReadonlyMap<string, WrittenOver>): void {
@@ -54,8 +60,19 @@ export function suppliedText(file: ts.SourceFile, start: number, end: number): s
   if (!made) return written;
   const from = placeBefore(made.edits, start);
   const to = placeBefore(made.edits, end);
-  return from === undefined || to === undefined ? written.replace(NAME_MARKS, "$1") : made.source.slice(from, to);
+  if (from !== undefined && to !== undefined) return made.source.slice(from, to);
+  const marked = MARKED_TEXT.exec(written)?.[1];
+  return marked === undefined ? written.replace(NAME_MARKS, "$1") : unmarked(marked);
 }
+
+/** Whether an edit of `file` goes on after `at`. */
+export function isBroughtIn(file: ts.SourceFile, at: number): boolean {
+  const made = writtenOver.get(file);
+  return made !== undefined && placeBefore(made.edits, at) === undefined;
+}
+
+const unmarked = (marked: string): string =>
+  marked.replace(/%(.{4})/g, (_, unit: string) => String.fromCharCode(Number.parseInt(unit, 16)));
 
 /** The place in the source that `at` in the written text had; undefined inside an edit's text. */
 function placeBefore(edits: readonly TextEdit[], at: number): number | undefined {

@@ -9,7 +9,7 @@ import { constantStringValue } from "../../shared/literal-string-value.js";
 import { opensVarScope } from "../../shared/var-scopes.js";
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
-import { type LiteralEvalSite, literalEvalSite } from "./literal-eval-site.js";
+import { type EvalTextSite, literalEvalSite } from "./literal-eval-site.js";
 
 /**
  * - `caller`: the binding the caller's function or script declares already;
@@ -23,13 +23,15 @@ export type NamePlaces = ReadonlyMap<string, NamePlace>;
 
 /**
  * Undefined where a name has no such place. `freshBefore`: what earlier evals of the caller declared so.
- * `observesGlobalObject`: code may see a global the source does not spell.
+ * `observesGlobalObject`: code may see a global the source does not spell. `atScript`: the text runs in a function of
+ * the script's own level, where no binding around the call hides a global one.
  */
 export function placeNames(
   call: ts.CallExpression,
-  { script, names, direct }: LiteralEvalSite,
+  { script, names, direct }: EvalTextSite,
   freshBefore: ReadonlySet<string>,
   observesGlobalObject: boolean,
+  atScript: boolean,
 ): NamePlaces | undefined {
   const places = new Map<string, NamePlace>();
   if (script.evalIsStrict) return places;
@@ -45,7 +47,7 @@ export function placeNames(
   const functionNames = new Set([...blockNames, ...topLevelFunctionNames(script.sourceFile)]);
   for (const name of declared) {
     // A function is stored into the variable environment, past a binding in between that the name means at the call.
-    const isHidden = nameBoundBelow(call, name, owner);
+    const isHidden = !atScript && nameBoundBelow(call, name, owner);
     if (isHidden && functionNames.has(name)) return undefined;
     const isCallers = freshBefore.has(name) || callerDeclares(owner, call, name);
     if (isGlobal && !isCallers && !mayCreateGlobal(owner, name)) return undefined;

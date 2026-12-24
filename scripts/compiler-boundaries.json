@@ -2364,6 +2364,86 @@
       "nextBoundary": "Frontend switch case-test admission shared by the selector and from-ast; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/eval/converted-function-call.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the Function calls with computed arguments to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/eval-rewrite.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the state of the eval rewrite to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/eval-value-calls.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the recognition of eval held in a variable to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/function-at-script-start.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the functions made of constant texts to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/further-script.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the scripts the test host runs to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/guessed-texts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the guesses at computed texts to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/inlined-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the run of a text in place of its call to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/nested-eval-texts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the evals inside an eval's text to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/strict-eval-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the check of a text run from strict code to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/text-at-call.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the meaning of a text at its call to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/functions/counted-arguments.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2594,6 +2674,14 @@
       "destination": "frontend-ts",
       "owner": "8244",
       "nextBoundary": "Separate source-level block shadowing and capture proofs from the IR binding scope with the frontend lowering."
+    },
+    {
+      "path": "src/ir/bindings/binding-evaluation-order.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9102",
+      "nextBoundary": "Move the TypeScript for-of head scope and capture analysis to frontend binding resolution."
     },
     {
       "path": "src/ir/bindings/for-of-lexical.ts",
@@ -3107,6 +3195,61 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/startup/code.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/constant-objects.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/creation-order.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/evaluated-startup.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/loader-module.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/object-loader.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/object-readers.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/object-stream.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/object-types.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/started-heap.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/startup/stream-reader.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/receiver-paths.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -3188,6 +3331,16 @@
     },
     {
       "path": "src/wasm/model/instruction-walk.ts",
+      "state": "clean",
+      "layer": "wasm-model"
+    },
+    {
+      "path": "src/wasm/model/instruction-builders.ts",
+      "state": "clean",
+      "layer": "wasm-model"
+    },
+    {
+      "path": "src/wasm/model/constants.ts",
       "state": "clean",
       "layer": "wasm-model"
     },
@@ -3596,6 +3749,11 @@
     },
     {
       "path": "src/shared/contracts/rows-by-key.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/strong-components.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -13799,6 +13957,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/number-operations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rule for the operators that answer a Number (#9092), asked by number-parameters.ts and number-names.ts; moves with them under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/operand-admissibility.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14678,6 +14844,14 @@
       "nextBoundary": "Move the placement of an eval text's names to the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/guarded-eval-call.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9071",
+      "nextBoundary": "Move the run-time check of a literal eval to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/inline-eval-text.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14692,6 +14866,14 @@
       "destination": "frontend-ts",
       "owner": "8958",
       "nextBoundary": "Move the literal eval site predicate to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/written-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9071",
+      "nextBoundary": "Move the made names of the eval rewrite to the frontend with literal eval admission."
     },
     {
       "path": "src/shared/written-over-source.ts",
@@ -15443,7 +15625,7 @@
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
       "owner": "7666",
-      "nextBoundary": "The pure f64 leaf callable list (#7666): the remainder recipes and the Math library registry's exact functions. Reads src/stdlib/math and wasm/physical, so it moves with the physical setup planner once the registry has a layer."
+      "nextBoundary": "The pure f64 leaf callable list (#7666): the remainder recipes and the Math library registry. Reads src/stdlib/math and wasm/physical, so it moves with the physical setup planner once the registry has a layer."
     },
     {
       "path": "src/ir/prepared-program/program-frames.ts",
@@ -15766,6 +15948,14 @@
       "nextBoundary": "Lowers import() and lifts its functions (#8894). Only lowerImportCall reads the AST; the lifted functions move to ir-core with the other shared functions (src/ir/objects/shared-functions.ts)."
     },
     {
+      "path": "src/ir/modules/import-meta.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8990",
+      "nextBoundary": "Declares, makes and reads a module's import.meta object (#8990). Move with module-init-chunk-lowering.ts when the frontend is split from ir-core."
+    },
+    {
       "path": "src/ir/modules/import-attributes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15979,6 +16169,14 @@
       "layer": "mixed-needs-split",
       "destination": "ir-passes",
       "owner": "8891",
+      "nextBoundary": "The pass takes the operand renaming of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that renaming to the core node module first."
+    },
+    {
+      "path": "src/ir/passes/slots-to-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9053",
       "nextBoundary": "The pass takes the operand renaming of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that renaming to the core node module first."
     },
     {
@@ -17594,7 +17792,15 @@
       "nextBoundary": "Intl library source (#8843), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
-      "path": "src/stdlib/math.ts",
+      "path": "src/stdlib/math/cbrt.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/stdlib/math/exp-log-es2015.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -17603,6 +17809,14 @@
     },
     {
       "path": "src/stdlib/math/exp-log.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/stdlib/math/hyperbolic.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -18196,6 +18410,11 @@
     },
     {
       "path": "src/wasm/physical/shared-locals.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
+      "path": "src/wasm/physical/started-module.ts",
       "state": "clean",
       "layer": "wasm-physical"
     },
@@ -20886,6 +21105,11 @@
       "layer": "ir-runtime"
     },
     {
+      "path": "src/ir/runtime/loop-parameter-verification.ts",
+      "state": "clean",
+      "layer": "ir-runtime"
+    },
+    {
       "path": "src/ir/runtime/string-builder-verification.ts",
       "state": "clean",
       "layer": "ir-runtime"
@@ -22447,6 +22671,14 @@
       "nextBoundary": "Syntax rule for the names a node writes (the write half of builtin-global-binding.ts); moves with builtin-global-binding.ts under frontend/ts."
     },
     {
+      "path": "src/ir/realm/number-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rule for the keys that are numbers by the names a program binds (#9092), asked by realm-member-writes.ts; moves with it under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/realm-member-writes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22521,6 +22753,11 @@
     },
     {
       "path": "src/ir/program/dynamic-shared-collection-fill.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterated-values.ts",
       "state": "clean",
       "layer": "ir-program"
     },

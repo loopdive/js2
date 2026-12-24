@@ -7,6 +7,7 @@
 import { ts } from "../../ts-api.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
+import { isStringStatement } from "../../shared/use-strict-directive.js";
 import { namesBeforeScript } from "./ast-scope.js";
 
 /**
@@ -61,8 +62,8 @@ function evaluatesFirst(parent: ts.Node, child: ts.Node): boolean {
  * or a string literal statement (a directive such as `"use strict";` among them), whose evaluation reads nothing.
  */
 function runsNothing(statement: ts.Statement): boolean {
-  if (ts.isFunctionDeclaration(statement) || ts.isEmptyStatement(statement)) return true;
-  if (ts.isExpressionStatement(statement)) return ts.isStringLiteral(statement.expression);
+  if (ts.isFunctionDeclaration(statement) || ts.isEmptyStatement(statement) || isStringStatement(statement))
+    return true;
   return (
     ts.isVariableStatement(statement) &&
     (statement.declarationList.flags & ts.NodeFlags.BlockScoped) === 0 &&

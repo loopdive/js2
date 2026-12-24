@@ -22,6 +22,7 @@
 import {
   calleeIsUnshadowedGlobal,
   discardsValue,
+  isValidEvalSite,
   type LiteralEvalSite,
   literalEvalSite,
   rejectsEvalSite,
@@ -90,7 +91,7 @@ export interface LiteralDynamicCodeReceipt {
   readonly syntaxErrorEvalSites: ReadonlySet<ts.CallExpression>;
   /** Each `Function` site whose literal texts CreateDynamicFunction rejects: the site throws a SyntaxError. */
   readonly syntaxErrorFunctionSites: ReadonlySet<ts.CallExpression | ts.NewExpression>;
-  /** The literal `Function` sites that read the global when they run: a receiver may have replaced it by then. */
+  /** The literal `Function` sites that read the global when they run: code may have replaced it by then. */
   readonly guardedSites?: Set<ts.CallExpression | ts.NewExpression>;
   readonly functionSites: ReadonlyMap<ts.CallExpression | ts.NewExpression, ts.SourceFile>;
   /** (#8907) The `Function` sites that compare their arguments with candidate texts. Disjoint from `functionSites`. */
@@ -144,17 +145,11 @@ function declarationEvalSites(entry: ts.SourceFile, held: ReadonlySet<ts.Node>, 
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && !held.has(node)) {
       const site = literalEvalSite(node);
-      if (site?.direct && !site.mayThrow && !hasScriptOnlyEarlyError(site.script.sourceFile)) {
+      if (site?.direct && isValidEvalSite(site)) {
         const fresh = localEvalVar(node, site.script.sourceFile);
         if (fresh) localEvalVars.set(node, fresh);
       }
-      if (
-        discardsValue(node) &&
-        site &&
-        !site.mayThrow &&
-        !ts.isExternalModule(site.script.sourceFile) &&
-        !hasScriptOnlyEarlyError(site.script.sourceFile)
-      ) {
+      if (discardsValue(node) && site && isValidEvalSite(site) && !ts.isExternalModule(site.script.sourceFile)) {
         const outcome = privateDeclarations(site.script);
         if (outcome && (outcome === "tdz" || runsInGlobalCode(node, true))) sites.set(node, outcome);
       }
@@ -249,6 +244,17 @@ export function literalDynamicCodeTexts(
   return qualifyingSites(ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true), allowPublication).map(
     ({ site: _site, ...text }) => text,
   );
+}
+
+/** The literal `Function` texts of `file`, parsed, with the reference that each of their sites calls. */
+export function literalFunctionTexts(file: ts.SourceFile): readonly { callee: ts.Expression; source: ts.SourceFile }[] {
+  if (!file.text.includes("Function")) return [];
+  return qualifyingSites(file, true)
+    .filter(({ kind }) => kind === "function")
+    .map(({ site, name, text }) => ({
+      callee: literalSiteCallee(site),
+      source: ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS),
+    }));
 }
 
 /** Sloppy statement evals predate the standalone extension. Only a completion or an inherited-strict
@@ -382,8 +388,9 @@ const NOT_PRISTINE: Readonly<Record<"eval" | "function", string>> = {
 
 /**
  * (#7363 A4; #7487) Admission of the related sites, before any unit lowers: the select-time refusal of the program
- * when the global a site names, `eval` or `Function`, may not be the realm's built-in there. Otherwise undefined, and
- * lowering emits each site as the call of its text or a fresh function object. The label keeps the text the lowering
+ * when the global a site names, `eval` or `Function`, may not be the realm's built-in there and the site cannot ask it
+ * when it runs (`guardedSites`). Otherwise undefined, and lowering emits each site as the call of its text or a fresh
+ * function object. The label keeps the text the lowering
  * gave it, so census rows compare across the move.
  */
 export function literalDynamicCodeSiteRefusal(
@@ -422,20 +429,20 @@ export function literalDynamicCodeSiteRefusal(
       if (target && (contracts.resolver.unboundGlobalName?.(target) !== "absent" || mayWrite("eval")))
         return siteRefusal("compound eval requires an unresolvable reference");
       const written = !target && !fresh && receiverMayWrite && !firstEvaluation(site, name);
+      const pristine = ts.isIdentifier(name) && contracts.resolver.isPristineBuiltinGlobal?.(name) === true;
       if (
-        written &&
         kind === "function" &&
         code.guardedSites &&
         code.functionSites.has(site) &&
         ts.isIdentifier(name) &&
-        contracts.resolver.isPristineBuiltinGlobal?.(name) === true &&
+        // (#8762) The global object holds a built-in the program replaces, so the guard asks it too.
+        (pristine ? written : contracts.resolver.unboundGlobalName?.(name) === "global-object") &&
         site.arguments?.every((arg) => constantStringValue(arg) !== undefined)
       ) {
         code.guardedSites.add(site);
         continue;
       }
-      if (written || !ts.isIdentifier(name) || contracts.resolver.isPristineBuiltinGlobal?.(name) !== true)
-        return siteRefusal(NOT_PRISTINE[kind]);
+      if (written || !pristine) return siteRefusal(NOT_PRISTINE[kind]);
     }
   }
   if (
@@ -795,6 +802,15 @@ function literalFunctionPieces(
   allowStringBindings: boolean,
 ): LiteralFunctionPieces | undefined {
   if (!calleeIsUnshadowedGlobal(site, "Function")) return undefined;
+  const texts = argumentTexts(site, allowStringBindings);
+  return texts && functionPieces(texts);
+}
+
+/** ToString of the arguments of `site`; undefined where one may run user code or is no known text. */
+export function argumentTexts(
+  site: ts.CallExpression | ts.NewExpression,
+  allowStringBindings: boolean,
+): readonly string[] | undefined {
   const texts: string[] = [];
   for (const piece of site.arguments ?? []) {
     const text =
@@ -803,7 +819,7 @@ function literalFunctionPieces(
     if (text === undefined) return undefined;
     texts.push(text);
   }
-  return functionPieces(texts);
+  return texts;
 }
 
 /** The parameters and the body the argument texts of a `Function` site make; undefined where they have no such spelling. */
@@ -887,16 +903,35 @@ function leavesOwnScope(node: ts.Node): boolean {
  */
 function functionTextIsValid(text: string, name: string, parameters: string): boolean {
   const { sourceFile } = parseEvalSource(text, false, false);
-  if (
-    sloppyScriptHasStaticSyntaxError(sourceFile) ||
-    !isSeparateScript(sourceFile, literalFunctionDeclaration(sourceFile))
-  )
-    return false;
+  return (
+    holdsFunctionText(sourceFile, name, parameters) &&
+    isSeparateScript(sourceFile, literalFunctionDeclaration(sourceFile))
+  );
+}
+
+/**
+ * The declaration of the function that `texts` make where it may not run as a separate script of the program, because
+ * it reads `eval` or stores into a global.
+ */
+export function functionLeavingItsScope(texts: readonly string[]): ts.FunctionDeclaration | undefined {
+  const pieces = functionPieces(texts);
+  if (!pieces) return undefined;
+  const text = functionSourceText("anonymous", pieces.parameters, pieces.body);
+  const { sourceFile } = parseEvalSource(text, false, false);
+  if (!holdsFunctionText(sourceFile, "anonymous", pieces.parameters) || hasScriptOnlyEarlyError(sourceFile))
+    return undefined;
+  const declaration = literalFunctionDeclaration(sourceFile);
+  return leavesOwnScope(declaration) ? declaration : undefined;
+}
+
+/** The text, free of static errors, holds the declaration of the function `name` with `parameters` alone. */
+function holdsFunctionText(sourceFile: ts.SourceFile, name: string, parameters: string): boolean {
+  if (sloppyScriptHasStaticSyntaxError(sourceFile)) return false;
   // A parse without errors of a text that starts `function <name>(` holds that declaration first; only one with
   // more statements than it, which the span check refuses, may hold it without a body.
   const { body } = literalFunctionDeclaration(sourceFile);
   return fitsFunctionSourceText(
-    text,
+    sourceFile.text,
     name,
     parameters,
     sourceFile.statements.length,

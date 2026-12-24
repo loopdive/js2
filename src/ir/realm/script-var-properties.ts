@@ -20,7 +20,8 @@ import { PROPERTY_DESCRIPTOR_FIELDS } from "../objects/descriptor-literal.js";
 import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { moduleInitBindings } from "../modules/module-init-vars.js";
-import { BUILTIN_RUNG_NAMES, OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
+import { BUILTIN_RUNG_NAMES, REALM_GLOBAL_NAMES, realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
+import { liveGlobalFunctionNames } from "./global-function-values.js";
 import { moduleDeclares } from "../modules/module-declares.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
@@ -140,9 +141,12 @@ export function scriptVarProperties({
         (ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)))
       ) {
         const name = ts.isIdentifier(node) ? node : skipOuterExpressions(node.left);
-        if (
+        if (ts.isIdentifier(name) && holdsLiveFunction(name)) {
+          implicit.add(name.text);
+          createdSymbols.add(identifierValueSymbol(checker, name)!);
+        } else if (
           ts.isIdentifier(name) &&
-          !excludedGlobalKey(name.text) &&
+          !isRealmGlobalKey(name.text) &&
           name.getSourceFile() === script &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.
           !annexBWritesScriptBinding(script, name.text) &&
@@ -177,6 +181,7 @@ export function scriptVarProperties({
       }
       ts.forEachChild(node, visit);
     };
+    const holdsLiveFunction = liveGlobalFunctionNames(checker, sources);
     // A sloppy assignment to an unbound name creates a property even if the script never spells `this`.
     visit(script);
     // (#8135) A write in a `with` body creates the same property when no record has the name. A direct eval in the
@@ -212,8 +217,7 @@ export function scriptVarProperties({
         }
         if (dynamicScope || !(globalEscapes || observed.has(name.text))) continue;
         if (
-          isProvidedGlobalName(name.text) ||
-          REALM_GLOBAL_NAMES.has(name.text) ||
+          realmGlobalMayHold(name.text) ||
           name.text === "globalThis" ||
           !ts.isVariableDeclaration(declaration) ||
           !isModuleInitVarList(declaration.parent, "with-for-in-of-heads") ||
@@ -235,7 +239,7 @@ export function scriptVarProperties({
     blockVars = blockVarProperties(
       checker,
       script,
-      (name) => scriptGoal && (globalEscapes || observed.has(name)) && !excludedGlobalKey(name),
+      (name) => scriptGoal && (globalEscapes || observed.has(name)) && !isRealmGlobalKey(name),
     );
     for (const name of blockVars.names) names.add(name);
     for (const declaration of declarations)
@@ -258,7 +262,7 @@ export function scriptVarProperties({
       const observedOnGlobal = observed.has(key);
       if (
         (!observedOnGlobal && (dynamicScope || !otherMemberUses.has(key))) ||
-        excludedGlobalKey(key) ||
+        isRealmGlobalKey(key) ||
         unavailable.has(key) ||
         names.has(key) ||
         annexBWritesScriptBinding(script, key)
@@ -340,15 +344,11 @@ export function scriptVarProperties({
   };
 }
 
-export function excludedGlobalKey(name: string): boolean {
-  return (
-    isProvidedGlobalName(name) ||
-    REALM_GLOBAL_NAMES.has(name) ||
-    OBJECT_PROTOTYPE_KEYS.has(name) ||
-    name === "arguments" ||
-    !name.length
-  );
-}
+/** Whether the realm itself holds the global object's key `name`, or no source can name it. */
+const isRealmGlobalKey = (name: string): boolean => realmGlobalMayHold(name) || !name.length;
+
+/** A key that code in a function may not name as a global: the realm's, or `arguments`, which the function binds. */
+export const excludedGlobalKey = (name: string): boolean => name === "arguments" || isRealmGlobalKey(name);
 
 function coercesArgument(callee: ts.Expression, globals: RealmGlobals): boolean {
   return (

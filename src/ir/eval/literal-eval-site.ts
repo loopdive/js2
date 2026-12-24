@@ -5,6 +5,7 @@ import {
   evalTextCertainlyThrows,
   foldedEvalStaticSyntaxError,
   hasHtmlLikeComment,
+  hasScriptOnlyEarlyError,
   parseEvalSource,
   type ParsedEvalScript,
 } from "../../frontend/eval/script.js";
@@ -59,23 +60,38 @@ export function literalEvalSite(
   const shape = exactGlobalEvalCall(call);
   if (!shape || !calleeIsUnshadowedGlobal(call, "eval", shape.evalIdentifier)) return undefined;
   const text = constantStringValue(shape.source, named);
-  if (text === undefined || hasHtmlLikeComment(text)) return undefined;
-  const inheritedStrict = shape.direct && isStrictContext(call);
+  const site = text === undefined ? undefined : evalTextSite(call, shape.direct, text);
+  return site && { ...site, callee: shape.evalIdentifier, source: shape.source };
+}
+
+/** What a call of the realm's `eval` with the constant `text` runs, whatever names the function there. */
+export type EvalTextSite = Omit<LiteralEvalSite, "callee" | "source">;
+
+export function evalTextSite(call: ts.CallExpression, direct: boolean, text: string): EvalTextSite | undefined {
+  if (hasHtmlLikeComment(text)) return undefined;
+  const inheritedStrict = direct && isStrictContext(call);
   const script = parseEvalSource(text, inheritedStrict, inheritedStrict);
   const names = foldedEvalDeclarationNames(script.sourceFile);
-  const ownError = foldedEvalStaticSyntaxError(call, shape.direct, script, names, undefined) !== undefined;
-  const callerRejects =
-    !ownError && !script.evalIsStrict && collidesWithCallerLexical(call, shape.direct, names.varNames);
+  const ownError = foldedEvalStaticSyntaxError(call, direct, script, names, undefined) !== undefined;
+  const callerRejects = !ownError && !script.evalIsStrict && collidesWithCallerLexical(call, direct, names.varNames);
   return {
-    direct: shape.direct,
-    callee: shape.evalIdentifier,
-    source: shape.source,
+    direct,
     text,
     script,
     names,
     mayThrow: ownError || callerRejects,
     callerRejects,
   };
+}
+
+/** No error of the text is known, so that it may be written into the program. */
+export const isValidEvalSite = ({ mayThrow, script }: EvalTextSite): boolean =>
+  !mayThrow && !hasScriptOnlyEarlyError(script.sourceFile);
+
+/** The text of the site as strict code, where it is valid there. */
+export function strictEvalScript(call: ts.CallExpression, { text, names }: EvalTextSite): ParsedEvalScript | undefined {
+  const script = parseEvalSource(text, true, true);
+  return foldedEvalStaticSyntaxError(call, false, script, names, undefined) === undefined ? script : undefined;
 }
 
 /**
@@ -87,7 +103,7 @@ export function rejectsLiteralEvalText(call: ts.CallExpression): boolean {
   return !!site && rejectsEvalSite(call, site);
 }
 
-export function rejectsEvalSite(call: ts.CallExpression, site: LiteralEvalSite): boolean {
+export function rejectsEvalSite(call: ts.CallExpression, site: EvalTextSite): boolean {
   // TypeScript recovers an empty or trailing var declarator without parse diagnostics.
   // This is a Script syntax error even when declaration instantiation would fail.
   return (

@@ -80,6 +80,19 @@ describe("global EvalDeclarationInstantiation", () => {
       "compares typeof before and after instantiation",
       "if(typeof f!=='undefined')throw 1;eval('var f=11');if(typeof f!=='number')throw 2;",
     ],
+    // (#9071) The call asks for the global eval where it runs.
+    [
+      "calls what replaced an indirect eval",
+      "var m=0;Object.defineProperty(this,'eval',{value:function(){m=1;}});(0,eval)('var f=1');if(m!==1)throw 1;",
+    ],
+    [
+      "calls what replaced a direct eval",
+      "var m=0;Object.defineProperty(this,'eval',{value:function(){m=1;}});eval('var f');if(m!==1)throw 1;",
+    ],
+    [
+      "runs beside a replaced function that inspects the global object",
+      "Object.getOwnPropertyDescriptor=function(o,k){o.f=19;};eval('var f=7');Object.getOwnPropertyDescriptor(this,'f');if(f!==19)throw 1;",
+    ],
   ])(
     "%s",
     async (_label, source) => {
@@ -100,21 +113,6 @@ describe("global EvalDeclarationInstantiation", () => {
   });
 
   it.each([
-    [
-      "replaced indirect eval",
-      "Object.defineProperty(this,'eval',{value:function(){}});(0,eval)('var f=1');",
-      "global eval is not pristine",
-    ],
-    [
-      "a replaced global eval",
-      "var m=0;Object.defineProperty(this,'eval',{value:function(){m=1;}});eval('var f');if(m!==1)throw 1;",
-      "global eval is not pristine",
-    ],
-    [
-      "a mutation of the function used to inspect the global object",
-      "Object.getOwnPropertyDescriptor=function(o,k){o.f=19;};eval('var f=7');Object.getOwnPropertyDescriptor(this,'f');if(f!==19)throw 1;",
-      "global eval is not pristine",
-    ],
     [
       "an inherited property",
       "Object.defineProperty(Object.prototype,'f',{value:42,configurable:true});eval('var f');if(f!==undefined)throw 1;",

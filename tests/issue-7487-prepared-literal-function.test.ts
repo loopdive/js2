@@ -3,9 +3,9 @@
 // #7487 — a call or `new` of the global `Function` whose arguments are all string literals becomes a `function` row
 // of the literal dynamic-code relation (`src/ir/eval/literal-dynamic-code.ts`): the script `<function:N>.js` holding one
 // declaration `__js2wasm_dynamic_function_<N>`, built by `functionSourceText`. The site evaluates to a fresh function
-// object of that declaration named "anonymous" (`literal-dynamic-code-lowering.ts`), while the global `Function` is
-// pristine (#7363 A4's proof); otherwise it refuses at select by name. A site after `break` is never lowered, so its
-// program compiles and shows the sources.
+// object of that declaration named "anonymous" (`literal-dynamic-code-lowering.ts`) where the global `Function` is
+// pristine (#7363 A4's proof). (#8762) A Script's site asks the global object when it runs; any other refuses at select
+// by name. A site after `break` is never lowered, so its program compiles and shows the sources.
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import {
@@ -21,7 +21,7 @@ import {
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const options = {
   wholeProgram: Object.freeze({ kind: "prepared-program-required" as const, version: 1 as const }),
@@ -149,7 +149,7 @@ describe("#7487 — the virtual source", () => {
   // (#8958) The `this` of an indirect text is not the caller's, so the text is not written into its caller.
   it.each(SETTINGS)("one script per site, after the entry, beside the eval sources (%s)", async (_s, settings) => {
     const entry = deadSites('Function("a", "return a");', '(0, eval)("this;");', 'new Function("return 2");');
-    expect(await sourcesOf(entry, settings)).toEqual(["test.js", "<eval:0>.js", "<function:0>.js", "<function:1>.js"]);
+    expect(await sourcesOf(entry, settings)).toEqual(["test.js", "<function:0>.js", "<function:1>.js"]);
   });
 
   it.each(SETTINGS)("binds no name user code sees (%s)", async (_s, settings) => {
@@ -271,12 +271,28 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     ["an assignment", "Function = function () {};"],
     ["a compound assignment", 'Function += "";'],
     ["a destructuring target", "[Function] = [0];"],
-    ["`delete`", "delete Function;"],
-    ["a write through globalThis", "globalThis.Function = function () {};"],
-    ["a write through script `this`", "this.Function = 1;"],
   ])("refuses by name when the program has %s", async (_label, rest) => {
     const source = `Function("return 1");\n${rest}`;
     expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
+  });
+
+  // (#8762) The global object holds the built-in, so a Script's site asks it when it runs.
+  it.each([
+    ["`delete`", "delete Function;", "typeof Function"],
+    [
+      "a write through globalThis",
+      "globalThis.Function = function () { return function () { return 7; }; };",
+      'Function("return 1")() + new Function("return 1")()',
+    ],
+    ["a write through script `this`", "this.Function = String;", 'Function("return 1")'],
+    [
+      "a write by an eval of a variable's text",
+      'var input = "this.Function = String"; (0, eval)(input);',
+      'Function("return 1")',
+    ],
+  ])("a site makes its function before %s, as in node", async (_label, write, after) => {
+    const source = `var f = Function("a", "return a + 1"); ${write} var out = f(1) + " " + (${after});`;
+    await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
   });
 
   it.each([
@@ -298,7 +314,6 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     ["a getter", 'Object.defineProperty(g, "Function", { get: function() { return 1; } });'],
     ["an aliased Object.assign", "var assign = Object.assign; assign(g, { Function: function() {} });"],
     ["an aliased Reflect.set", 'var set = Reflect.set; set(g, "Function", function() {});'],
-    ["an unknown eval source", 'var input = "this.Function = 1"; (0, eval)(input);'],
     ["a write inside a literal body", 'Function("x", "x.Function = 1")(g);'],
   ])("refuses a possible write through the escaped receiver: %s", async (_label, write) => {
     const source = `function getReceiver() { return this; } var g = getReceiver(); ${write} Function("return 1");`;
@@ -311,16 +326,14 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
   });
 
-  // (#8958) A text is written into its caller only where the call reaches the built-in.
+  // (#9071) The eval asks for its callee where it runs; the `Function` site does not.
   it.each([
     ["a computed key", 'Function("return this")()[key] = replacement;'],
     ["a member", 'Function("return this")().eval = replacement;'],
     ["Object.assign", 'Object.assign(new Function("return this")(), { eval: replacement });'],
-  ])("makes an eval site refuse when a dynamic body gives out the global object: %s", async (_label, write) => {
+  ])("refuses the Function site beside an eval when its result may replace either: %s", async (_label, write) => {
     const source = `var key = "ev" + "al"; function replacement() { return 7; } ${write} eval("1");`;
-    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([
-      "ir/from-ast: eval literal: the global eval is not pristine (#7363 A4) in <module-init>",
-    ]);
+    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
   });
 
   it("takes an eval beside a dynamic body whose `this` replaces nothing", async () => {
@@ -338,7 +351,7 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
   });
 
   it("keeps today's refusal for a site that is none", async () => {
-    for (const source of ["var p = 1;\nFunction(p);", `Function("'use strict'; 010");`, 'Function("l: l: ;");'])
+    for (const source of [`Function("'use strict'; 010");`, 'Function("l: l: ;");'])
       expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NO_DYNAMIC_FUNCTION]);
   });
 });

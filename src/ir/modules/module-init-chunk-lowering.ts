@@ -29,6 +29,7 @@ import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
+import { emitImportMeta } from "./import-meta.js";
 import { emitModuleNamespaceObject, type ModuleNamespaceObject } from "./module-namespace-objects.js";
 import { switchCompletion } from "../eval/switch-completion.js";
 import { irDynamic, type IrFuncRef, type IrValueId } from "../nodes.js";
@@ -49,6 +50,8 @@ export interface ModuleInitResolver {
   moduleInitFunctionValues?(): readonly FunctionDeclarationValue[];
   /** (#8162) The module's namespace object, if some code reads it. */
   moduleInitNamespaceObject?(): ModuleNamespaceObject | undefined;
+  /** (#8990) The home of the module's `import.meta` object, if its code names one. */
+  importMetaHome?(): ModuleBindingGlobal | undefined;
   /** (#7557) The realm may hold built-ins the program calls through values: install the realm's caller. */
   realmBuiltinCaller?(): boolean;
   /** (#8071) The program may enqueue promise jobs, which run when its startup ends. */
@@ -156,6 +159,8 @@ function lowerModuleInitStatements<C extends ModuleInitChunkHost>(
   emitFunctionDeclarationValues(cx, cx.resolver?.moduleInitFunctionValues?.() ?? []);
   const namespace = cx.resolver?.moduleInitNamespaceObject?.();
   if (namespace) emitModuleNamespaceObject(cx, namespace);
+  const importMeta = cx.resolver?.importMetaHome?.();
+  if (importMeta) emitImportMeta(cx.builder, importMeta);
   if (cx.resolver?.realmBuiltinCaller?.() === true) emitRealmBuiltinCaller(cx);
   const chunks = planModuleInitChunks(statements.map((node) => ({ node })));
   if (chunks.length <= 1) {

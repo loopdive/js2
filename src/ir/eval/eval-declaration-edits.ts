@@ -10,6 +10,7 @@ import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { insertion, nameMark, type TextEdit } from "../../shared/written-over-source.js";
 import type { NamePlaces } from "./eval-name-places.js";
+import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 export interface DeclarationEdits {
   /** What runs before the text's first statement: the instantiation of its declarations (§19.2.1.3). */
@@ -19,12 +20,13 @@ export interface DeclarationEdits {
 
 /**
  * Undefined where a declaration has no such store: a pattern, or a list that mixes both kinds of name. `receiver` is
- * the global object at the call.
+ * the global object at the call. The global properties of an eval's text are deletable, those of a Script are not.
  */
 export function declarationEdits(
   script: ParsedEvalScript,
   places: NamePlaces,
   receiver: "this" | "globalThis",
+  deletable: boolean,
 ): DeclarationEdits | undefined {
   const { sourceFile } = script;
   const functions = new Map<string, string>();
@@ -67,7 +69,7 @@ export function declarationEdits(
     setters.push(`let ${setterOf(text)} = (value) => { ${text} = value; };`);
   }
   const created = [...places].flatMap(([name, place]) =>
-    place === "global" ? createGlobal(name, receiver, functions.has(name)) : [],
+    place === "global" ? createGlobal(name, receiver, functions.has(name), deletable) : [],
   );
   return { hoisted: [...created, ...functions.values(), ...new Set(setters)], edits };
 }
@@ -76,16 +78,19 @@ export function declarationEdits(
  * CreateGlobalVarBinding (§9.1.1.4.17) or CreateGlobalFunctionBinding (§9.1.1.4.18) without the function's value. Strict
  * code throws the TypeError of a global object that takes no property, or keeps one that is no writable data property.
  */
-function createGlobal(name: string, global: string, isFunction: boolean): string {
+function createGlobal(name: string, global: string, isFunction: boolean, deletable: boolean): string {
   const has = (test: string) => `({}).${test}.call(${global}, "${name}")`;
-  const create = `${global}.${name} = void 0;`;
+  const descriptor = "{ value: void 0, writable: true, enumerable: true, configurable: false }";
+  const create = deletable
+    ? `${global}.${name} = void 0;`
+    : `({}).constructor.defineProperty(${global}, "${name}", ${descriptor});`;
   const body = isFunction
     ? `try { delete ${global}.${name}; } catch (error) { if (!${has("propertyIsEnumerable")}) throw error; } ${create}`
     : `if (!${has("hasOwnProperty")}) ${create}`;
   return `(() => { "use strict"; ${body} })();`;
 }
 
-const setterOf = (name: string): string => `__js2wasm_set_${name}`;
+const setterOf = (name: string): string => `${WRITTEN_NAME_PREFIX}set_${name}`;
 
 /** The declaration without its name, which the binding it is stored in and `toString` give back. */
 function functionExpression(declaration: ts.FunctionDeclaration, { text }: ts.SourceFile): string {

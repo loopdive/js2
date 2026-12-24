@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { constants, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
+import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 describe("global eval block declarations with a lexical-only binding", () => {
   it.each([
@@ -77,17 +77,11 @@ describe("global eval block declarations with a lexical-only binding", () => {
     expect(await runPreparedScript(source, "test.js", TEST262_SCRIPT)).toBe("threw");
   }, 30_000);
 
-  it.each([
-    [
-      "replaced global eval",
-      "var m=0; Object.defineProperty(this,'eval',{value:function(){m=1;}}); eval('let f=4;{function f(){return 2;}}');if(m!==1)throw 1;",
-      "eval statement has no eval provider",
-    ],
-  ])(
-    "refuses %s before execution",
-    async (_label, source, refusal) => {
-      expect(await preparedScriptRefusal(source, "test.js", TEST262_SCRIPT)).toContain(refusal);
-    },
-    30_000,
-  );
+  it("calls what replaced the global eval", async () => {
+    // (#9071) The call asks for it where it runs.
+    const source =
+      "var m=0; Object.defineProperty(this,'eval',{value:function(){m=1;}}); eval('let f=4;{function f(){return 2;}}');if(m!==1)throw 1;";
+    expect(() => runInNewContext(source, constants.DONT_CONTEXTIFY)).not.toThrow();
+    expect(await runPreparedScript(source, "test.js", TEST262_SCRIPT)).toBe("returned");
+  }, 30_000);
 });

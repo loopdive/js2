@@ -48,11 +48,17 @@ export function exactGlobalEvalStatement(call: ts.CallExpression): ExactGlobalEv
 
 /** The same shape in any position, where the caller lowers the call's value too. */
 export function exactGlobalEvalCall(call: ts.CallExpression): ExactGlobalEvalCall | undefined {
+  const callee = globalEvalCallee(call);
+  const source = call.arguments.length === 1 ? call.arguments[0] : undefined;
+  if (!callee || !source || ts.isSpreadElement(source)) return undefined;
+  return { ...callee, source };
+}
+
+/** The callee of either spelling, whatever the arguments are. */
+export function globalEvalCallee(call: ts.CallExpression): Omit<ExactGlobalEvalCall, "source"> | undefined {
   if (call.questionDotToken) return undefined;
   const callee = stripParentheses(call.expression);
   const direct = ts.isIdentifier(callee) && callee.text === "eval" ? callee : undefined;
   const evalIdentifier = direct ?? exactIndirectEvalIdentifier(call);
-  const source = call.arguments.length === 1 ? call.arguments[0] : undefined;
-  if (!evalIdentifier || !source || ts.isSpreadElement(source)) return undefined;
-  return { evalIdentifier, source, direct: direct !== undefined };
+  return evalIdentifier && { evalIdentifier, direct: direct !== undefined };
 }
