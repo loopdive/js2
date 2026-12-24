@@ -48,7 +48,8 @@ compiled as fast, but `Array.from(generator)` took 11 to 16 % longer on Node 24,
 - `primordials.js`: 43 s and 2.4 MB, from 236 s and 7.4 MB (93 s and 3.8 MB with #8909 alone); the same 28 of 29 sample
   checks equal Node.
 - 805 programs of `scripts/prepared-byte-identity.mts`: byte-identical to #8909's branch.
-- Not covered: `new TypedArray(iterable)` still has its loops once per kind of object.
+- Merged with #9009, whose shared list of an iterable (`dynamic-iterable-list.ts`) now has one loop per family too. Not
+  covered: `new TypedArray(iterable)` where the program does not share that list has its loops once per kind of object.
 - Loops, time against main: on Node 24.22 between 0.95 and 1.02 (15 loops of built-ins). On Node 22.23
   `Array.from(map.values())` 0.71 and a spread of a generator 0.88.
 - Test: `tests/issue-9023-one-loop-per-iterable.test.ts`. The whole Node file found two arms that more than one branch
