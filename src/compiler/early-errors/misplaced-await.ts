@@ -2,11 +2,18 @@
 import type { ts } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
 import {
-  isInsideAnyFunction,
   isInsideAsyncFunction,
   isInsideClassStaticBlock,
+  isInsideFunction,
   isInsideNestedFunction,
+  outsideElementNames,
 } from "./predicates.js";
+
+/** Whether `node` is code of an async function or a class static block, where `await` is no identifier. */
+export function reservesAwait(node: ts.Node): boolean {
+  const site = outsideElementNames(node);
+  return isInsideAsyncFunction(site) || isInsideClassStaticBlock(site);
+}
 
 /**
  * Reports `node`, an AwaitExpression or (#8973) an `await using` list, where the grammar has no [+Await]: anywhere in a
@@ -16,12 +23,13 @@ import {
  * wraps module code in, so only a function nested in another counts. (#6491) Under a module goal no wrapper is in play.
  */
 export function refuseMisplacedAwait(ctx: EarlyErrorContext, node: ts.Node, what: string): void {
-  if (isInsideClassStaticBlock(node)) {
+  const site = outsideElementNames(node);
+  if (isInsideClassStaticBlock(site)) {
     ctx.addError(node, `${what} is not allowed in class static initialization blocks`);
     return;
   }
-  const insideFunction = ctx.moduleGoal ? isInsideAnyFunction(node) : isInsideNestedFunction(node);
-  if (insideFunction && !isInsideAsyncFunction(node)) {
+  const insideFunction = ctx.moduleGoal ? isInsideFunction(site) : isInsideNestedFunction(site);
+  if (insideFunction && !isInsideAsyncFunction(site)) {
     ctx.addError(node, `${what} is only allowed in async functions`);
   }
 }
