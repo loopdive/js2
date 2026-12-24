@@ -2,7 +2,7 @@
 /**
  * (#8692) What %TypedArray.prototype%'s methods add for a resizable buffer: a conversion of an argument may resize it
  * after the method read its length, and a view may follow its length. Each is the method's plain step in a program that
- * makes no resizable buffer (`ProgramObjects.resizableBuffers`).
+ * makes no resizable buffer (`ProgramObjects.resizableBuffers`), (#8929) which a growable shared one counts as here.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
