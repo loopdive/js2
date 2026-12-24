@@ -7,6 +7,8 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { createReceiverLayoutBodies, NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { literalPropertyKey } from "./literal-property-key.js";
+import type { ModuleFieldStorage } from "./module-field-storage.js";
+import { specializeModuleSwitches } from "./module-field-switch.js";
 
 type Bodies = ReturnType<typeof createReceiverLayoutBodies>;
 type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
@@ -38,6 +40,8 @@ export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralIn
   fused: number,
   children: Children,
   bodies: Bodies,
+  identity?: number,
+  publishStorage?: (plan: ModuleFieldStorage) => void,
 ): M {
   if (mod.imports.length) return mod;
   const external = new Set(mod.exports.flatMap((e) => (e.desc.kind === "global" ? [e.desc.index] : [])));
@@ -132,5 +136,9 @@ export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralIn
     const locals = reads ? [...fn.locals, { name: "moduleValue", type: { kind: "anyref" as const } }] : fn.locals;
     if (reads || writes) functions[index] = { ...fn, body, locals };
   }
-  return { ...mod, globals: [...mod.globals, fields.vector], functions: [...functions, fields.bind] };
+  const complete = { ...mod, globals: [...mod.globals, fields.vector], functions: [...functions, fields.bind] };
+  publishStorage?.({ vector, length, sentinel: bodies.sentinel, binder: bind });
+  return identity === undefined
+    ? complete
+    : specializeModuleSwitches(complete, slots, vector, length, bind, identity, affected, children);
 }
