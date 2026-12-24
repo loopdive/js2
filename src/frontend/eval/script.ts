@@ -105,16 +105,17 @@ export function sloppyScriptHasStaticSyntaxError(sourceFile: ts.SourceFile): boo
 }
 
 /**
- * A `return` outside every function of the text, an `await` outside every async one, or (#8591) a `using` declaration
- * no block or function holds (§14.3.1.1): Script early errors the shared check does not report. TypeScript parses all
- * three and reports them only as semantic diagnostics, which no compile gate refuses. Adding the `return` rule to the
- * shared check would change the legacy fold's output for `eval("return;")` (parse-failure-5.js).
+ * An `import` or `export` declaration or `import.meta`, a `return` outside every function of the text, an `await`
+ * outside every async one, or (#8591) a `using` declaration no block or function holds (§14.3.1.1): Script early errors
+ * the shared check does not report. TypeScript parses all of them and reports them only as semantic diagnostics, which
+ * no compile gate refuses. Adding the `return` rule to the shared check would change the legacy fold's output for
+ * `eval("return;")` (parse-failure-5.js).
  */
 export function hasScriptOnlyEarlyError(sourceFile: ts.SourceFile): boolean {
   const declaresResource = sourceFile.statements.some(
     (statement) => ts.isVariableStatement(statement) && isResourceDeclarationList(statement.declarationList),
   );
-  return declaresResource || scriptOnlyEarlyError(sourceFile, undefined);
+  return ts.isExternalModule(sourceFile) || declaresResource || scriptOnlyEarlyError(sourceFile, undefined);
 }
 
 /** `async`: undefined at the top level, else whether the nearest enclosing function is async. */
@@ -158,10 +159,11 @@ function parseDiagnostics(sourceFile: ts.SourceFile): readonly ts.Diagnostic[] {
  * (#8134) The TypeScript parse diagnostics that are a SyntaxError of the JavaScript text whatever else it holds, by
  * the text's strictness. TypeScript reports some valid JavaScript as a parse error (sloppy `010` or `'\8'`, `this?.#f`,
  * `for ([a = 'x' in {}] of [])`), so a code joins only with a reason: 1109, Expression expected, no production
- * continues at the token; (#8141) 1138, Parameter declaration expected, no FormalParameter starts at the token; 1121, an
- * octal literal, a LegacyOctalIntegerLiteral in strict code (§12.9.3.1). 1127 counts by its character (`isSyntaxError`).
+ * continues at the token; (#8141) 1138, Parameter declaration expected, no FormalParameter starts at the token; 1161, a
+ * regular expression literal without its closing slash on the line; 1121, an octal literal, a
+ * LegacyOctalIntegerLiteral in strict code (§12.9.3.1). 1127 counts by its character (`isSyntaxError`).
  */
-const SYNTAX_ERROR_CODES = { sloppy: new Set([1109, 1138]), strict: new Set([1109, 1138, 1121]) };
+const SYNTAX_ERROR_CODES = { sloppy: new Set([1109, 1138, 1161]), strict: new Set([1109, 1138, 1161, 1121]) };
 
 const INVALID_CHARACTER = 1127;
 

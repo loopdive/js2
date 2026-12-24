@@ -5,7 +5,8 @@ import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-fi
 import { UNRESOLVED_NAME_DIAG_CODES } from "../compiler/import-manifest.js";
 import { preparedEntrySourceGoal } from "../compiler/prepared-code-strictness.js";
 import { constantStringValue } from "../shared/literal-string-value.js";
-import { literalFunctionSiteTexts, rejectsLiteralEvalText } from "../ir/eval/literal-dynamic-code.js";
+import { literalFunctionSiteTexts } from "../ir/eval/literal-dynamic-code.js";
+import { literalEvalSite, rejectsEvalSite } from "../ir/eval/literal-eval-site.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { elideDeadTopLevelBindings, type LiteralDynamicTexts } from "../deadcode-elide.js";
 import { type CompileTargetProfile, preparedBackendTarget } from "../target-profile.js";
@@ -96,12 +97,14 @@ export function elideDeadBindings(
   return elided.elided.length === 0 || kept ? files : { ...files, [file]: elided.source };
 }
 
-/** (#8134) The text a literal eval site runs: none where PerformEval rejects it, so its names keep no binding alive. */
+/**
+ * (#8134) The text a literal eval site runs: none where PerformEval rejects it, so its names keep no binding alive. A
+ * text that only its caller's bindings reject keeps them.
+ */
 function preparedLiteralEvalText(argument: ts.Expression): string | undefined {
   const text = constantStringValue(argument);
-  return text !== undefined && ts.isCallExpression(argument.parent) && rejectsLiteralEvalText(argument.parent)
-    ? ""
-    : text;
+  const site = ts.isCallExpression(argument.parent) ? literalEvalSite(argument.parent) : undefined;
+  return site && !site.callerRejects && rejectsEvalSite(argument.parent as ts.CallExpression, site) ? "" : text;
 }
 
 /**

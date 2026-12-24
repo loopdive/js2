@@ -305,6 +305,7 @@ import {
   readCell,
   writeCell,
 } from "./functions/entry-lexical-cells.js";
+import { shadowsOuterBindings } from "./functions/entry-lexicals.js";
 import { blockScopeStatements } from "../shared/annexb-block-functions.js";
 import { bindIteration, writtenByIteration, type IterationBindings } from "./functions/loop-iteration-bindings.js";
 import * as annexB from "./functions/annexb-block-function-lowering.js";
@@ -3161,7 +3162,7 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
     return;
   }
   if (
-    isPreparedFallthroughTail(stmt, cx.unselected === true, cx.funcKind === "regular") &&
+    isPreparedFallthroughTail(stmt, cx.unselected === true) &&
     functionObjects.onPreparedDynamicLane(cx.resolver) &&
     (cx.returnType === null || cx.returnType.kind === "dynamic")
   ) {
@@ -4209,9 +4210,10 @@ function bindOrdinaryDescriptorCapture(
 function lowerVarDecl(stmt: ts.VariableStatement, cx: LowerCtx): void {
   if (entersSourceSite(cx, stmt, lowerVarDecl)) return;
   const isConst = !!(stmt.declarationList.flags & ts.NodeFlags.Const);
+  const declCx = shadowsOuterName(stmt, cx) ? shadowingCx(stmt.parent as ts.Block, cx) : cx;
   for (const d of stmt.declarationList.declarations) {
-    if (cx.sourceMap) withNodeSourceSite(cx, d, () => lowerVariableDeclaration(d, isConst, cx));
-    else lowerVariableDeclaration(d, isConst, cx);
+    if (cx.sourceMap) withNodeSourceSite(cx, d, () => lowerVariableDeclaration(d, isConst, declCx));
+    else lowerVariableDeclaration(d, isConst, declCx);
   }
 }
 
@@ -4385,9 +4387,7 @@ type LeafBinder = (leaf: BindingLeaf, value: IrValueId) => void;
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   return (leaf, value) => {
     if (initializeEntryLexical(leaf, () => boxDynamicStoreOperand(value, leaf.name, cx), cx)) return;
-    if (cx.scope.has(leaf.name.text)) {
-      demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
-    }
+    refuseRedeclaration(leaf, leaf.name.text, cx);
     bindLocalName(leaf, leaf.name.text, value, isConst, cx);
   };
 }
@@ -4549,13 +4549,34 @@ function lowerResourceBinding(d: ts.VariableDeclaration, value: IrValueId, cx: L
   bindLocalName(d, (d.name as ts.Identifier).text, value, true, cx);
 }
 
+/** Whether `cx` knows a name `stmt` declares in its block from a binding around the block. */
+function shadowsOuterName(stmt: ts.VariableStatement, cx: LowerCtx): boolean {
+  const names = stmt.declarationList.declarations.flatMap(({ name }) => [...collectPatternBindingNames(name)]);
+  return (
+    names.some((name) => cx.scope.has(name) || cx.moduleBindings?.has(name) || cx.mutatedLets.has(name)) &&
+    mayShadow(stmt, cx)
+  );
+}
+
+/** `cx` for a declaration of `block` that shadows: what `cx` knows by name of the outer binding is not said of it. */
+const shadowingCx = (block: ts.Block, cx: LowerCtx): LowerCtx => ({
+  ...cx,
+  moduleBindings: undefined,
+  mutatedLets: hoisting.collectMutatedLetNames(block, cx.unselected, cx.resolver),
+});
+
+const mayShadow = (declares: ts.Node, cx: LowerCtx): boolean =>
+  functionObjects.onPreparedDynamicLane(cx.resolver) && shadowsOuterBindings(declares);
+
 /**
- * Refuse a declaration of a name the scope already binds: the scope would answer a read before the declaration, or by a
- * closure made before it, with the outer binding.
+ * Refuse a declaration of a name the scope already binds, unless its block names it only from there on: the scope would
+ * answer a read before the declaration, or by a closure made before it, with the outer binding.
  */
-function refuseRedeclaration(d: ts.VariableDeclaration, name: string, cx: LowerCtx): void {
-  if (cx.scope.has(name) || (!cx.moduleBindings?.has(name) && isRepeatedVarBinding(d, name)))
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${name}' in ${cx.funcName}`);
+function refuseRedeclaration(d: ts.VariableDeclaration | ts.BindingElement, name: string, cx: LowerCtx): void {
+  const repeats = cx.scope.has(name)
+    ? !mayShadow(d, cx)
+    : ts.isVariableDeclaration(d) && !cx.moduleBindings?.has(name) && isRepeatedVarBinding(d, name);
+  if (repeats) demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${name}' in ${cx.funcName}`);
 }
 
 /** Lower one variable declaration: a pattern, a module slot, a closure or a typed local. */

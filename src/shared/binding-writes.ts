@@ -154,7 +154,7 @@ export function hasWithStatement(root: ts.Node): boolean {
  * `node` is the name a local declaration binds: a variable (a `catch (x)` binding is one), parameter, binding element,
  * function or class.
  */
-function isDeclaredLocalName(node: ts.Identifier): boolean {
+export function isDeclaredLocalName(node: ts.Identifier): boolean {
   const parent = node.parent;
   return (
     (ts.isVariableDeclaration(parent) ||

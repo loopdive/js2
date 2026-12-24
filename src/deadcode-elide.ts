@@ -195,7 +195,7 @@ function mayInspectScriptVars(node: ts.Node): ReceiverUse {
       ? "instanceof"
       : true;
   }
-  if (readsOneNamedOwnKey(parent, receiver)) return false;
+  if (readsOneNamedOwnKey(parent, receiver) || testsOneNamedKey(parent, receiver)) return false;
   // These uses can observe identity, truthiness or conversion methods (the latter are pinned separately).
   if (ts.isTypeOfExpression(parent) || ts.isVoidExpression(parent) || ts.isPrefixUnaryExpression(parent)) return false;
   if (
@@ -240,6 +240,13 @@ function readsOneNamedOwnKey(parent: ts.Node, receiver: ts.Expression): boolean 
     isUnboundIntrinsic(parent.getSourceFile(), "Object")
   );
 }
+
+/** `"k" in this` asks for one key, which the mention scan records as well. */
+const testsOneNamedKey = (parent: ts.Node, receiver: ts.Expression): boolean =>
+  ts.isBinaryExpression(parent) &&
+  parent.operatorToken.kind === ts.SyntaxKind.InKeyword &&
+  parent.right === receiver &&
+  ts.isStringLiteralLike(parent.left);
 
 // The declarations and writes of `name` anywhere in `sf`. A direct eval cannot add one unnoticed: computed
 // source keeps every candidate anyway, and literal source is scanned like the file.

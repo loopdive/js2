@@ -671,7 +671,7 @@ export function isScriptVarFunction(source: ts.SourceFile, declaration: ts.Funct
 function writesVar(declaration: ts.FunctionDeclaration, varScope: ts.Node): boolean {
   const name = declaration.name!.text;
   return (
-    !isStrictContext(declaration) &&
+    !isStrictContext(declaration.parent) &&
     !hasInterveningLexicalBinder(declaration.parent, name, varScope) &&
     !listBindsLexically(scopeStatements(varScope), name) &&
     !scopeBindsNameAsParameter(varScope, name)

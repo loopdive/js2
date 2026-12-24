@@ -109,17 +109,12 @@ export function programAbsences(
  * function that reads its own.
  */
 export const boundCodeStrictness =
-  (
-    codeStrictness: ProgramLane["codeStrictness"],
-    bindsThis: boolean,
-    receiverFree: LiteralDynamicCodeSites["isolatedEvalOwners"],
-  ): CodeStrictness =>
+  (codeStrictness: ProgramLane["codeStrictness"], bindsThis: boolean): CodeStrictness =>
   (code) => {
     const functionCodeStrict = codeStrictness?.(code);
     return bindsThis &&
       functionCodeStrict !== undefined &&
       isReceiverBindingFunction(code) &&
-      !receiverFree?.has(code) &&
       (readsAmbientThisGlobal(code) || usesLiteralHome(code))
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
@@ -171,7 +166,7 @@ export function programFacts({
   } = receiverBindings(
     checker,
     sourceFiles,
-    boundCodeStrictness(lane.codeStrictness, functionObjects && functions, literalCode.isolatedEvalOwners),
+    boundCodeStrictness(lane.codeStrictness, functionObjects && functions),
     literalCode,
   );
   return {
@@ -289,7 +284,6 @@ function receiverBindings(
       closuresBindReceivers ||=
         (ts.isFunctionExpression(node) || isClassMemberDeclaration(node)) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
-        !code.isolatedEvalOwners?.has(node) &&
         functionCodeStrict !== true &&
         readsAmbientThisGlobal(node) &&
         ownThisEscapes(node, GLOBAL_ALIASES, receiverFreeEval, code.evalCalls);

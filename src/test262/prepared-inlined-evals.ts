@@ -1,0 +1,49 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { sourceFailsCompileGates } from "../compiler.js";
+import type { MultiTypedAST } from "../checker/index.js";
+import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
+import { inlinedEvalEdits } from "../ir/eval/inline-eval-text.js";
+import { mayWriteGlobalKey, pristineBuiltinGlobal } from "../ir/realm/builtin-global-binding.js";
+import { sourceMayWriteGlobalObject } from "../shared/intrinsic-prototype-writes.js";
+import { applyEdits, markWrittenOver, type WrittenOver } from "../shared/written-over-source.js";
+import type { Test262CompileOptions } from "./test262-prepared-entry.js";
+
+interface Graph {
+  readonly files: Record<string, string>;
+  readonly ast: MultiTypedAST;
+  /** What each file written over was, for a later analysis of `files` to mark again. */
+  readonly writtenOver: ReadonlyMap<string, WrittenOver>;
+}
+
+/**
+ * The graph with its literal eval texts written into their callers (`inline-eval-text.ts`), analyzed again. The texts
+ * join the program there, so the result says whether one of them may replace the global `eval`, or fails the gates of a
+ * compile; then none is written.
+ */
+export function withInlinedEvals(
+  files: Record<string, string>,
+  ast: MultiTypedAST,
+  analyze: (files: Record<string, string>) => MultiTypedAST,
+  options: Test262CompileOptions,
+): Graph {
+  const mayReplaceEval = ({ checker, sourceFiles }: MultiTypedAST) =>
+    sourceFiles.some(sourceMayWriteGlobalObject) && mayWriteGlobalKey(checker, sourceFiles, "eval", new Set());
+  const isBuiltinEval = pristineBuiltinGlobal(ast.checker, ast.sourceFiles);
+  const facts = { isBuiltinEval, observesGlobalObject: ast.sourceFiles.some(sourceMayWriteGlobalObject) };
+  const inlined = { ...files };
+  const writtenOver = new Map<string, WrittenOver>();
+  for (const source of ast.sourceFiles) {
+    const name = Object.keys(files).find((key) => normalizeMultiFileName(key) === normalizeMultiFileName(source.fileName));
+    const edits = name ? inlinedEvalEdits(source, facts) : [];
+    if (edits.length === 0) continue;
+    inlined[name!] = applyEdits(source.text, edits);
+    writtenOver.set(source.fileName, { source: source.text, edits });
+  }
+  const asBefore = { files, ast, writtenOver: new Map() };
+  if (writtenOver.size === 0) return asBefore;
+  const result = analyze(inlined);
+  markWrittenOver(result.sourceFiles, writtenOver);
+  const isSound =
+    !result.sourceFiles.some((source) => sourceFailsCompileGates(source, result, options)) && !mayReplaceEval(result);
+  return isSound ? { files: inlined, ast: result, writtenOver } : asBefore;
+}

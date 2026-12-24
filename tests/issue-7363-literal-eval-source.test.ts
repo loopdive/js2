@@ -39,9 +39,14 @@ const options = {
 
 const EVAL_LITERAL = "ir/from-ast: eval literal:";
 const NO_PROVIDER = "ir/from-ast: eval statement has no eval provider";
+/** The caller holds the text (`inline-eval-text.ts`). */
+const LOWERS = "";
 const DIRECT_CALL = 'ir/from-ast: direct call to "eval" has no exact AST-site plan';
 /** A qualifying site that is never lowered: the program compiles. */
 const DEAD_SITE = 'do { break; eval("throw 1;"); } while (false);';
+
+/** A site whose text stays a source: the write may replace `eval`. */
+const UNINLINED = 'eval("1");\neval = 0;';
 
 const errorsOf = (result: Awaited<ReturnType<typeof compile>>) =>
   result.errors.filter((error) => error.severity === "error").map((error) => error.message);
@@ -73,21 +78,19 @@ describe("#7363 A2 — a qualifying site adds a called source and refuses by nam
     expect(await gaps('eval("1");')).toEqual([]);
     expect(await gaps('void eval("1");')).toEqual([]);
     expect(literalEvalTexts("test.js", 'var v = eval("1");')).toEqual([]);
-    expect(await gaps('var v = eval("1");')).toEqual([
-      'ir/from-ast: direct call to "eval" has no exact AST-site plan in <module-init>',
-    ]);
+    expect(await gaps('var v = eval("1");')).toEqual([]);
   });
 
   it("compiles the called source, and startup does not run it", async () => {
     expect(run(await compile(DEAD_SITE, options))).toEqual({
-      sources: ["test.js", literalEvalFileName(0)],
+      sources: ["test.js"],
       startup: "returned",
     });
   });
 
   it("runs the same text at startup when it is an ordinary script", async () => {
     const result = await compileMulti({ "called.js": "throw 1;", "test.js": DEAD_SITE }, "test.js", options);
-    expect(run(result)).toEqual({ sources: ["test.js", literalEvalFileName(0), "called.js"], startup: "threw" });
+    expect(run(result)).toEqual({ sources: ["called.js", "test.js"], startup: "threw" });
   });
 
   it("leaves a program with no qualifying site with its one source", async () => {
@@ -106,22 +109,22 @@ describe("#7363 A2 — a qualifying site adds a called source and refuses by nam
 
   it("refuses a supplied file that takes an eval source's name", async () => {
     await expect(
-      compileMulti({ "test.js": 'eval("1");', [literalEvalFileName(0)]: "1" }, "test.js", options),
+      compileMulti({ "test.js": UNINLINED, [literalEvalFileName(0)]: "1" }, "test.js", options),
     ).rejects.toThrow(/reserved for a literal eval source/);
   });
 });
 
-describe("#7363 A2 — an excluded site adds no source and keeps its slice-1 refusal", () => {
+describe("#7363 A2 — an excluded site adds no source, and its caller runs the text (#8958) or refuses it", () => {
   it.each([
-    ["inside catch (e)", 'try { throw 1; } catch (e) { eval("1"); }', NO_PROVIDER],
-    ["inside a block with let", '{ let y = 1; eval("1"); }', NO_PROVIDER],
-    ["inside a loop with a let head", 'for (let i = 0; i < 1; i++) eval("1");', NO_PROVIDER],
-    ["inside a function", 'function f() { eval("1"); }\nf();', `${NO_PROVIDER} in f`],
-    ["in a strict file", '"use strict";\neval("1");', NO_PROVIDER],
-    ["a text that declares a var", 'eval("var x = 1");', NO_PROVIDER],
-    ["a text that declares a function", 'eval("function g() {}");', NO_PROVIDER],
-    ["a text that declares a let", 'eval("let x = 1");', NO_PROVIDER],
-    ["a text with a var in a nested function", 'eval("(function () { var x; })");', NO_PROVIDER],
+    ["inside catch (e)", 'try { throw 1; } catch (e) { eval("1"); }', LOWERS],
+    ["inside a block with let", '{ let y = 1; eval("1"); }', LOWERS],
+    ["inside a loop with a let head", 'for (let i = 0; i < 1; i++) eval("1");', LOWERS],
+    ["inside a function", 'function f() { eval("1"); }\nf();', LOWERS],
+    ["in a strict file", '"use strict";\neval("1");', LOWERS],
+    ["a text that declares a var", 'eval("var x = 1");', LOWERS],
+    ["a text that declares a function", 'eval("function g() {}");', LOWERS],
+    ["a text that declares a let", 'eval("let x = 1");', LOWERS],
+    ["a text with a var in a nested function", 'eval("(function () { var x; })");', LOWERS],
     ["a text with a nested eval", "eval(\"eval('1')\");", NO_PROVIDER],
     ["a static SyntaxError text", 'eval("break;");', NO_PROVIDER],
     ["a parse failure", 'eval("1 +");', NO_PROVIDER],
@@ -130,12 +133,11 @@ describe("#7363 A2 — an excluded site adds no source and keeps its slice-1 ref
     ["a return in a class static block", 'eval("(class { static { return; } })");', NO_PROVIDER],
     ["a text with export", 'eval("export default 1;");', NO_PROVIDER],
     ["a text with import.meta", 'eval("import.meta;");', NO_PROVIDER],
-    // One more statement than a module-init chunk holds: the called init would lower as several functions.
-    ["a text that lowers in two chunks", `eval(${JSON.stringify("1;".repeat(17))});`, NO_PROVIDER],
+    ["a text that lowers in two chunks", `eval(${JSON.stringify("1;".repeat(17))});`, LOWERS],
     ["a call with two arguments", 'eval("1", 2);', DIRECT_CALL],
   ])("%s", async (_label, source, gap) => {
     expect(literalEvalTexts("test.js", source)).toEqual([]);
-    expect(await gaps(source)).toEqual([gap.includes(" in ") ? gap : `${gap} in <module-init>`]);
+    expect(await gaps(source)).toEqual(gap === LOWERS ? [] : [`${gap} in <module-init>`]);
   });
 
   // These stop at an earlier gap of their own; what matters is that the site adds no source.
@@ -168,7 +170,7 @@ describe("#7363 A2 — an excluded site adds no source and keeps its slice-1 ref
   });
 
   it("adds no source in a module-goal compile", async () => {
-    expect(await gaps('eval("1");', { inferModuleStrictArguments: true })).toEqual([`${NO_PROVIDER} in <module-init>`]);
+    expect(await gaps('eval("1");', { inferModuleStrictArguments: true })).toEqual([]);
   });
 
   it("does not take a shadowed eval for the global one", () => {

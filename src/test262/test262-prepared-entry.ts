@@ -17,6 +17,8 @@ import {
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
+import { markWrittenOver, type WrittenOver } from "../shared/written-over-source.js";
+import { withInlinedEvals } from "./prepared-inlined-evals.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import {
   preparedFrontendRejectionObservation,
@@ -541,6 +543,7 @@ function present(
     );
   const standalone = preparedBackendTarget(profile.target) === "standalone";
   let libraries: readonly RealmLibrarySupply[] = [];
+  let writtenOver: ReadonlyMap<string, WrittenOver> = new Map();
   const analyze = (graph: Record<string, string>) => {
     const ast = analyzeMultiSource(
       graph,
@@ -562,6 +565,7 @@ function present(
       options.projectResolutions,
     );
     markLibrarySources(ast.sourceFiles, libraries);
+    markWrittenOver(ast.sourceFiles, writtenOver);
     return ast;
   };
   // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
@@ -581,8 +585,13 @@ function present(
     analyze,
     options,
   );
-  const analyzedFiles = elide(parserFiles, suppliedAst, profile, options, importable);
-  const analyzedAst = analyzedFiles === parserFiles ? suppliedAst : analyze(analyzedFiles);
+  const elidedFiles = elide(parserFiles, suppliedAst, profile, options, importable);
+  const elidedAst = elidedFiles === parserFiles ? suppliedAst : analyze(elidedFiles);
+  const inlined = standalone && options.allowJs === true
+    ? withInlinedEvals(elidedFiles, elidedAst, analyze, options)
+    : { files: elidedFiles, ast: elidedAst, writtenOver };
+  const { files: analyzedFiles, ast: analyzedAst } = inlined;
+  writtenOver = inlined.writtenOver;
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
   // literal eval or Function text mentions; so the sites are the elided entry's.
   const entryKey = Object.keys(analyzedFiles).find(
@@ -626,7 +635,7 @@ interface PresentRequest {
   readonly unlowerableBodies: UnlowerableBodies;
   /** The modules only an `import()` loads. */
   readonly importable: ReadonlySet<string>;
-  /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
+  /** The discovery's `allowPublication`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
 }
 /**

@@ -133,9 +133,7 @@ export interface SourceUnitLowering {
     | "functionSites"
     | "knownFunctionSites"
     | "completionSources"
-    | "lexicalBlockEvalSources"
     | "publishingEvalSources"
-    | "callerEvalFunctions"
   >;
 }
 
@@ -265,22 +263,7 @@ function lowerUnitOnce(
         const global = lowering.globalByDeclaration.get(declaration);
         return global && unitBinding(global);
       }),
-    isLexicalEvalBlockFunction: (fn) =>
-      lowering.literalCode.lexicalBlockEvalSources.has(fn.getSourceFile()) ||
-      lowering.literalCode.publishingEvalSources.has(fn.getSourceFile()),
-    literalCallerEval: (call) => {
-      const evaluation = lowering.literalCode.callerEvalFunctions.get(call);
-      if (!evaluation) return undefined;
-      const declaration = literalFunctionDeclaration(evaluation.source);
-      const { unit, contract } = sourceCallableUnit(identity, lowering.signatures, declaration);
-      if (!unit)
-        throw new PreparedIrProgramInvariantError("invalid-prepared-data", "a caller eval source has no function unit");
-      return {
-        callee: irUnitFuncRef({ unitId: unit.id, name: unit.name }),
-        returnType: contract.returnType,
-        inputs: evaluation.inputs,
-      };
-    },
+    isLexicalEvalBlockFunction: (fn) => lowering.literalCode.publishingEvalSources.has(fn.getSourceFile()),
     literalLocalEvalVar: (call) => lowering.literalCode.localEvalVars.get(call),
     literalEvalCalledInit: (call) => {
       const outcome = lowering.literalCode.privateEvalSites.get(call);

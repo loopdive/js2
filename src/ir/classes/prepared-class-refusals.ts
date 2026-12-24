@@ -22,6 +22,7 @@ import { partOf } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
+import { rejectsLiteralEvalText } from "../eval/literal-eval-site.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
@@ -253,10 +254,13 @@ function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
 const declaresResources = (node: ts.Node): boolean =>
   ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Using) !== 0;
 
+/** A direct `eval` other than one whose text is known to throw a SyntaxError before it runs. */
+const runsEvalText = (node: ts.Node): boolean => isDirectEvalCall(node) && !rejectsLiteralEvalText(node);
+
 /** What the code of an initializer (`where`) has no lowering for: a `super` property (the home object), a direct `eval`. */
 function initializerRefusal(code: ts.Node, where: string): string | undefined {
   if (anyNode(code, (node) => node.kind === ts.SyntaxKind.SuperKeyword)) return `a \`super\` reference in ${where}`;
-  return anyNode(code, isDirectEvalCall) ? `a direct \`eval\` call in ${where}` : undefined;
+  return anyNode(code, runsEvalText) ? `a direct \`eval\` call in ${where}` : undefined;
 }
 
 /**
@@ -277,7 +281,7 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
     !materializesStableArguments(member, true)
   )
     return "an `arguments` use";
-  return holds(member, isDirectEvalCall) ? "a direct `eval` call" : undefined;
+  return holds(member, runsEvalText) ? "a direct `eval` call" : undefined;
 }
 
 /** Whether the member's code, nested functions and arrows included (a nested class's not), holds a node `test` accepts. */

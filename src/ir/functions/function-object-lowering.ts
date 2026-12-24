@@ -11,6 +11,7 @@ import { planRegExpLineTerminatorRange } from "../analysis/regexp-line-terminato
 import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowering.js";
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
+import { suppliedNodeText } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { countedArguments, hasSpreadArgument } from "./counted-arguments.js";
 import { isAsyncFunction, isAsyncGeneratorFunction, isGeneratorFunction } from "../async/generator-selection.js";
@@ -227,7 +228,7 @@ function emitFunctionName(builder: IrFunctionBuilder, fn: FunctionObjectSource, 
 
 /** The text `fn` keeps: its own, but a dynamic function's declaration stands under the `name` it is given (#7487). */
 function sourceTextUnder(fn: FunctionObjectSource, name: FunctionObjectName): string {
-  const text = fn.getText();
+  const text = suppliedNodeText(fn);
   if (!ts.isFunctionDeclaration(fn) || !fn.name || typeof name !== "string" || name === fn.name.text) return text;
   const start = fn.getStart();
   return text.slice(0, fn.name.getStart() - start) + name + text.slice(fn.name.end - start);
