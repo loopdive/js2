@@ -11,9 +11,9 @@ import { literalPropertyKey } from "./literal-property-key.js";
 
 type Site = readonly [NeutralInstr[], number];
 type RecordSlots = NonNullable<NativeReceiverSlots["records"]>;
-type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
+export type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 
-// Without site caches (`record-site-access.ts`) a smaller record costs more to search than it saves.
+// Unless most objects are records, a smaller one costs more to search than it saves.
 const MIN_FIELDS = 3;
 
 // This pass only predicts the allocation cost. None of these observations can
@@ -48,6 +48,7 @@ function smallConstructor(
   slots: NativeReceiverSlots,
   source: RecordSlots,
   index: number,
+  everywhere: boolean,
 ) {
   // A constructor used as a value can have a forwarding entry before its receiver prologue.
   let fn = mod.functions[index]!;
@@ -56,6 +57,7 @@ function smallConstructor(
     if (call < 1 || !fn.body.slice(0, call).every((op) => op.op === "local.get")) return;
     fn = mod.functions[target(mod, fn.body[call])!]!;
   }
+  if (!everywhere && target(mod, fn.body[1]) === slots.sloppyReceiver) return;
   const receiver = savedReceiver(mod, slots, fn);
   if (receiver === undefined) return;
   const keys: NeutralInstr[] = [];
@@ -73,7 +75,7 @@ function smallConstructor(
     if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) return;
     distinct.add(key.index);
   }
-  if (distinct.size >= (slots.recordsOnly ? 0 : MIN_FIELDS) && distinct.size <= RECORD_WIDTH) return [...distinct];
+  if (distinct.size >= (everywhere ? 0 : MIN_FIELDS) && distinct.size <= RECORD_WIDTH) return [...distinct];
 }
 
 type Allocation = { readonly site: Site; readonly binding: number | undefined };
@@ -81,7 +83,9 @@ type Allocation = { readonly site: Site; readonly binding: number | undefined };
 /**
  * Whether at least half of the `new` sites name a constructor whose code is known. A record costs every access of an
  * ordinary object a test, and its fields are predicted from the known constructors. Octane's raytrace makes nearly all
- * its objects through one forwarding function (`Class.create()`), and records made it a quarter slower.
+ * its objects through one forwarding function (`Class.create()`), and records for all of them made it a quarter slower.
+ * Below the half, only the large strict constructors allocate records: records for the few known sloppy ones still cost
+ * raytrace 5 %.
  */
 const mostlyKnown = (
   allocations: readonly Allocation[],
@@ -161,7 +165,7 @@ export function specializeRecordAllocations(
     }
   }
   const entryOf = (binding: number | undefined) => (binding === undefined ? undefined : constructors.get(binding));
-  if (slots.recordsOnly && !mostlyKnown([...candidates.values()].flat(), entryOf)) return;
+  const everywhere = slots.recordsOnly === true && mostlyKnown([...candidates.values()].flat(), entryOf);
   const factory = functions.length;
   const eligible = new Map<number, number[] | undefined>();
   const callers = new Set<number>();
@@ -174,9 +178,9 @@ export function specializeRecordAllocations(
     } of sites) {
       // Without a known constructor nothing speaks against a record: a wide object leaves it at the first key too many.
       const entry = entryOf(binding);
-      if (entry == null && !slots.recordsOnly) continue;
+      if (entry == null && !everywhere) continue;
       if (entry != null) {
-        if (!eligible.has(entry)) eligible.set(entry, smallConstructor(mod, slots, source, entry));
+        if (!eligible.has(entry)) eligible.set(entry, smallConstructor(mod, slots, source, entry, everywhere));
         if (!eligible.get(entry)) continue;
       }
       const offsets = selected.get(ops) ?? new Set<number>();

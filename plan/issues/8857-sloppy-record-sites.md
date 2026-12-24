@@ -111,9 +111,24 @@ interleaved rounds of three in separate processes, shared 4-core box. Main is `9
 | navier-stokes | refused | 122 |
 
 raytrace, which was not measured before, took 82 ms with records: nearly all its objects come from one function that
-forwards to `initialize` (`Class.create()`). That function names no field, and its one site meets every class. So a
-program in which fewer than half of the `new` sites name a known constructor now keeps ordinary objects (`mostlyKnown` in
-`compact-record-sites.ts`; raytrace 3 of 9, splay 4 of 5, deltablue 33 of 34).
+forwards to `initialize` (`Class.create()`). That function names no field, and its one site meets every class. So
+where fewer than half of the `new` sites name a known constructor (`mostlyKnown` in `compact-record-sites.ts`; raytrace
+3 of 9, splay 4 of 5, deltablue 33 of 34), only the strict constructors with three fields or more allocate records, as
+before this issue. Records for raytrace's three known sloppy constructors alone cost 5 % (68.2 against 65.0 ms, median of
+seven rounds).
+
+A review with fresh context compared 16 random programs of 20,000 steps and about 100 written ones with Node and found no
+wrong result. Its findings:
+
+| Finding | Answer |
+|---|---|
+| The first version of the rule took the records from every constructor: a strict program with one hot constructor and a few cold unknown ones got 18 % slower than main | Fixed as above, 478 against 636 ms on main; row in `issue-7983` |
+| The test for a plain prototype was written three times | One `guardOrdinaryObject`, the caller chooses what follows |
+| Two copies of the walk that retypes a module | `retype-module.ts`, used by both passes |
+| `specializeRecordSites` nests seven closures | Kept: they share the site's locals and the module under construction, and each is short |
+| Four issues in one pull request | Kept: the branches were finished and measured together |
+
+The programs of the table keep their bytes across these fixes, except raytrace, whose bytes are those of ordinary objects.
 
 `tests/issue-7983-compact-records.test.ts` and `tests/issue-8773-harness-module-internal-carriers.test.ts` each had a row
 that was red on main: the inliner had copied the profiled read into its callers, and a hand-made module still used the

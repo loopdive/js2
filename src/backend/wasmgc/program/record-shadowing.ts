@@ -5,6 +5,7 @@ import {
   localGet as get,
   localTee as tee,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { guardOrdinaryObject } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import { OBJECT_FIELD as O, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -27,12 +28,7 @@ export function shadowsData(d: RecordLayout, typeIdx: number): WasmFunction<Neut
     tee(cursor),
     { op: "object.is_null" },
     no,
-    ...(d.stringWrapper === undefined ? [] : [get(cursor), { op: "object.is", type: d.stringWrapper } as const, no]),
-    get(cursor),
-    field(d.object, O.flags),
-    n(~flags.nullPrototype),
-    { op: "i32.and" },
-    no,
+    ...guardOrdinaryObject({ objectType: d.object, stringWrapperType: d.stringWrapper }, cursor, no),
     get(cursor),
     { op: "object.non_null" },
     get(1),

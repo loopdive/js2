@@ -362,6 +362,7 @@
         "src/backend/wasmgc/program/property-read-profile.ts",
         "src/backend/wasmgc/program/inherited-layout-pair.ts",
         "src/backend/wasmgc/program/comparable-carriers.ts",
+        "src/backend/wasmgc/program/retype-module.ts",
         "src/backend/wasmgc/program/type-identities.ts",
         "src/backend/wasmgc/program/internal-gc-carriers.ts",
         "src/backend/wasmgc/program/invocation-context-plan.ts",
@@ -2861,6 +2862,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/comparable-carriers.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/retype-module.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

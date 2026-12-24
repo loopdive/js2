@@ -11,6 +11,7 @@ import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import type { Children } from "./compact-record-sites.js";
 import { field, loadValue, nullable, shapeKey, storeValue, type RecordLayout } from "./compact-record-storage.js";
 import { globalLocals } from "./global-locals.js";
 import { literalPropertyKey } from "./literal-property-key.js";
@@ -28,7 +29,6 @@ import {
   type SiteTypes,
 } from "./record-site-cache.js";
 
-type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 type Local = Extract<NeutralInstr, { op: "local.get" }>;
 type Global = Extract<NeutralInstr, { op: "global.get" }>;
 

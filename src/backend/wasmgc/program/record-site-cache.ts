@@ -20,6 +20,7 @@ import {
   localSlotTable,
   localTee as tee,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { guardOrdinaryObject } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import { OBJECT_FIELD as O, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
   maskOwnDataEntryFlags,
@@ -201,14 +202,7 @@ export function fillSite(d: RecordLayout, t: SiteTypes, typeIdx: number): WasmFu
     get(at.holder),
     { op: "object.is_null" },
     ifEmpty(unknown),
-    ...(d.stringWrapper === undefined
-      ? []
-      : [get(at.holder), { op: "object.is", type: d.stringWrapper } as const, ifEmpty(unknown)]),
-    get(at.holder),
-    field(d.object, O.flags),
-    n(~flags.nullPrototype),
-    { op: "i32.and" },
-    ifEmpty(unknown),
+    ...guardOrdinaryObject({ objectType: d.object, stringWrapperType: d.stringWrapper }, at.holder, ifEmpty(unknown)),
   ];
   const find: NeutralInstr[] = [
     ...ordinary,

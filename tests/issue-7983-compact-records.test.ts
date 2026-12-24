@@ -564,3 +564,13 @@ it("keeps live values and enumeration order through profiled reads and materiali
     expect(observed.transitions).toBe(1);
   }
 }, 180_000);
+
+// (#8857) Unknown constructors elsewhere say nothing against the records of a large strict one.
+it("keeps the records of a known constructor beside more unknown ones", { timeout: 60_000 }, async () => {
+  const unknown = `(function () { function a() {} function b() {} function c() {}
+    new a(); new b(); new c(); new a(); new b(); new c(); })();`;
+  const pair = `function pair(o) { var a = o.label, b = o.amount; note(a); note(b); } pair(createEntry(4));`;
+  const result = await compileAfterRpc(`${withWrapper}${pair}\n${unknown}`, { ...runnerOptions(), emitWat: true });
+  expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+  expect(result.wat).toContain("__create_compact_record");
+});
