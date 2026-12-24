@@ -11,13 +11,14 @@ import { arrayLikeItems, lengthOfArrayLike, setLength } from "./dynamic-array-li
 import { getIndex } from "./dynamic-index-operations.js";
 import { ARRAY_ID } from "./dynamic-array-species.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { byIterableKind, iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
-import { callArguments, indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import { byIterableKind, iteratorMethodOf } from "./dynamic-for-of.js";
+import { overIterable, type IterableConsumer, type Search } from "./dynamic-iterated-values.js";
+import { callArguments, INDEX, indexLoop, readSlot, successor, VALUE, writeSlot } from "./dynamic-index-loop.js";
 import { createIndexOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructAnyOr } from "./dynamic-proxy-invocation.js";
 import { callbackCall, namedKey, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { sharesConverting } from "./dynamic-value-kinds.js";
+import { sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 import { ARRAY_FROM_HELPER } from "./to-primitive-variants.js";
 import { sharedCall } from "./shared-function-family.js";
@@ -65,17 +66,23 @@ function createMapped(
  * §23.1.2.1 step 5 over an iterator (`values`, which closes it where a step throws): the result constructed without
  * arguments, then an element per value at the count of those before it; `length` is Set to the count.
  */
-const fromIterated =
-  (b: ObjectStaticBuilders, call: InPlaceCall, map: Mapping) =>
-  (values: ValueLoop): Arm =>
-  (r) => {
-    const [zero, array, count] = Array.from({ length: 3 }, b.fresh);
-    const slot = b.slot(`${FROM} count`, { kind: "f64" });
-    const lengthKey = namedKey(b, LENGTH);
+function fromIterated(b: ObjectStaticBuilders, call: InPlaceCall, map: Mapping): IterableConsumer {
+  const target = b.slot(`${FROM} result`, VALUE);
+  const slot = b.slot(`${FROM} count`, INDEX);
+  const begin = (): IrInstr[] => {
+    const [zero, array] = [b.fresh(), b.fresh()];
     return [
       numberConst(0, zero),
       ...created(b, call, [], zero)(array),
+      writeSlot(target, array),
       writeSlot(slot, zero),
+    ];
+  };
+  const over: IterableConsumer["over"] = (values) => (r) => {
+    const [array, count] = [b.fresh(), b.fresh()];
+    const lengthKey = namedKey(b, LENGTH);
+    return [
+      readSlot(target, array, CARRIER),
       ...values((value, index) => {
         const next = b.fresh();
         return [
@@ -90,6 +97,8 @@ const fromIterated =
       carried(array, r),
     ];
   };
+  return { begin, over };
+}
 
 /**
  * §23.1.2.1 steps 7-13: LengthOfArrayLike once, the result constructed with it, an element per index, `length` Set. It
@@ -116,7 +125,7 @@ const fromArrayLike =
 
 /**
  * GetMethod(`items`, @@iterator) by the kind of `items` (§23.1.2.1 steps 4-5, (#8098) §23.2.2.1 steps 5-6,
- * `byIterableKind`): a value of any kind by its `@@iterator` (`iteratorMethodOf`), `iterated` over its
+ * `byIterableKind`): a value of any kind by its `@@iterator` (`iteratorMethodOf`), `consumer` over its
  * values or `arrayLike` of its object (`arrayLikeItems`).
  */
 export function iterableOrArrayLike(
@@ -124,16 +133,20 @@ export function iterableOrArrayLike(
   instr: IrInstr,
   items: IrValueId | undefined,
   what: string,
-  iterated: (values: ValueLoop) => Arm,
+  consumer: IterableConsumer,
   arrayLike: (items: IrValueId) => Arm,
 ): Arm {
   if (items === undefined) return (r) => typeErrorAnswer(b, instr, "undefined is not iterable", r);
-  return byIterableKind(b, instr, items, what, (kind) =>
-    iteratorMethodOf(b, instr, items, kind, what, iterated, (r) => {
-      const object = b.fresh();
-      return [...arrayLikeItems(b, instr, items, kind, what)(object), ...arrayLike(object)(r)];
-    }),
-  );
+  // Each branch that finds no method builds an arm of its own, with its own values.
+  const object =
+    (kind: CarrierKind): Arm =>
+    (r) =>
+      arrayLikeItems(b, instr, items, kind, what)(r);
+  const search: Search = (opened, lacking) =>
+    byIterableKind(b, instr, items, what, (kind) =>
+      iteratorMethodOf(b, instr, items, kind, what, opened, lacking(object(kind))),
+    );
+  return overIterable(b, instr, what, items, search, consumer, arrayLike);
 }
 
 /** Whether `mapfn` is `undefined` (`absent`), whether it is `callable`, and whether it is one of the two (`valid`). */

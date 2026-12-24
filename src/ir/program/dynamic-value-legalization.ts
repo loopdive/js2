@@ -2,7 +2,7 @@
 import { dynamicImportHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { COLLECTION_FILL_ALGORITHMS } from "./dynamic-collections.js";
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
-import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./dynamic-proxy.js";
+import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
 import { throughProxies } from "./proxy-target-checks.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
@@ -152,6 +152,7 @@ import {
   dynamicIteratorStep,
   dynamicIteratorValue,
 } from "./dynamic-iterator-record.js";
+import { ITERATION_ALGORITHMS } from "./dynamic-shared-iteration-bodies.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { directStringCalls } from "./direct-string-calls.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
@@ -171,6 +172,7 @@ import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { ELEMENT_OPERATION_ALGORITHMS } from "./dynamic-typed-array-define.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
+import { INTERNAL_SLOT_ALGORITHMS } from "./dynamic-internal-slots.js";
 import { bigintLiteral, numberRepresentation } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
@@ -394,10 +396,12 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ITERABLE_LIST_HELPER, iterableListFunction],
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
+  ...INTERNAL_SLOT_ALGORITHMS,
   ...OBJECT_OPERATION_ALGORITHMS,
   ...ELEMENT_OPERATION_ALGORITHMS,
   ...MEMBER_ACCESS_ALGORITHMS,
   ...COLLECTION_FILL_ALGORITHMS,
+  ...ITERATION_ALGORITHMS,
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
@@ -483,7 +487,7 @@ export function legalizeDynamicValues(
   const errors = holdsFamily(program, "error");
   // The conversions' built-in methods are written with the whole function's builders (`objectStatics`, below).
   const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
-  const { stringOf, keyTextOf, toNumber, primitiveOf } = conversions;
+  const { stringOf, propertyKeyOf, toNumber, primitiveOf } = conversions;
   const addition = additionBuilder(builders, conversions, program);
   const comparisons = comparisonBuilders(builders, conversions, boxedNumber, program);
   const numerics = numericOperatorBuilders(builders, conversions, program);
@@ -500,7 +504,7 @@ export function legalizeDynamicValues(
     errors,
     objects: program.objects,
     stringOf,
-    keyTextOf,
+    propertyKeyOf,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
     unheldSymbolKeys: unheldSymbolKeyOwners(program, admitted),
@@ -532,7 +536,7 @@ export function legalizeDynamicValues(
   const objectStatics = {
     ...builders,
     stringOf,
-    keyTextOf,
+    propertyKeyOf,
     primitivesOf: conversions.primitivesOf,
     toNumber,
     primitiveOf,
@@ -610,6 +614,8 @@ export function legalizeDynamicValues(
         return [intrinsic(instr, "js.value.undefined", [])];
       case "dyn.to_string":
         return stringOf(instr, instr.value, instr.result!);
+      case "dyn.string_carrier":
+        return [intrinsic(instr, "js.value.as_string", [instr.value])];
       case "dyn.truthy":
         return [intrinsic(instr, "js.value.to_boolean", [instr.value])];
       case "dyn.to_number":

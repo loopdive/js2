@@ -6,7 +6,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { constructValue, whereSourceClosure } from "./dynamic-function-operations.js";
+import { constructValue, whereConstructor, whereSourceClosure } from "./dynamic-function-operations.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { liveProxyBase } from "./dynamic-proxy-invocation.js";
@@ -66,8 +66,9 @@ function unlessProxyMade(b: ObjectStaticBuilders, instr: IrInstr, made: Arm, ope
 }
 
 /**
- * `ordinary` of the constructor `ctor`, unless it is a function the realm made (no source closure's layout), whose
- * construction by a species is the run-time abort of `operation`: the realm's [[Call]] of it is no [[Construct]].
+ * `ordinary` of the constructor `ctor`, unless it is a function the realm made (no source closure's layout): the
+ * TypeError where that is no constructor, else the run-time abort of `operation`, as the realm's [[Call]] of it is no
+ * [[Construct]].
  */
 export function unlessBuiltinSpecies(
   b: ObjectStaticBuilders,
@@ -76,8 +77,14 @@ export function unlessBuiltinSpecies(
   ordinary: Arm,
   operation: string,
 ): Arm {
-  const builtin: Arm = (r) => b.abort(instr, `${operation} with a built-in constructor`, r);
   const operations = b.functionOperations;
+  const builtin = whereConstructor(
+    operations,
+    instr,
+    ctor,
+    (r) => b.abort(instr, `${operation} with a built-in constructor`, r),
+    (r) => typeErrorAnswer(b, instr, "object.constructor[Symbol.species] is not a constructor", r),
+  );
   const fn = operations.program.objects.functions ? whereSourceClosure(operations, ctor, ordinary, builtin) : builtin;
   return (r) =>
     b.answeringProxies.splitKinds(
