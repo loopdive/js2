@@ -126,8 +126,6 @@ export const BUFFER_TRANSFER_IDS: readonly string[] = BUFFER_TRANSFER_METHODS.ma
  * a realm holds only where the program names it.
  */
 export const BUFFER_RESIZE_METHODS = Object.freeze({ ArrayBuffer: "resize", SharedArrayBuffer: "grow" } as const);
-export const bufferResizeId = (owner: keyof typeof BUFFER_RESIZE_METHODS) =>
-  `%${owner}.prototype.${BUFFER_RESIZE_METHODS[owner]}%`;
 export const BUFFER_TRANSFER_CONTRACTS = Object.freeze(["js.object.transfer-array-buffer"] as const);
 export type BufferTransferContract = (typeof BUFFER_TRANSFER_CONTRACTS)[number];
 

@@ -209,7 +209,8 @@ export function buildViewFixedLengthDefinition(d: RealmBufferOperands): Definiti
         ? []
         : [
             ...tracksLength(d),
-            ...carrierHasBrand(d, buffer, REALM_BRAND.arrayBuffer),
+            ...carrierHasBrand(d, buffer, REALM_BRAND.sharedArrayBuffer),
+            { op: "i32.eqz" } as const,
             { op: "i32.or" } as const,
             { op: "i32.and" } as const,
           ]),

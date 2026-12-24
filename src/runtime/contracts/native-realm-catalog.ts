@@ -104,7 +104,6 @@ import {
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
   BUFFER_RESIZE_METHODS,
-  bufferResizeId,
   BUFFER_TRANSFER_IDS,
   BUFFER_TRANSFER_METHODS,
   NAMED_BUFFER_ACCESSORS,
@@ -2188,7 +2187,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8571) Beside their family.
   ...BUFFER_TRANSFER_IDS,
   ...NAMED_BUFFER_GETTER_IDS,
-  bufferResizeId("ArrayBuffer"),
+  realmMethodId("ArrayBuffer.prototype", BUFFER_RESIZE_METHODS.ArrayBuffer),
   ...REGEXP_SYMBOL_METHODS.map(({ id }) => id),
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),

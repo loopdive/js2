@@ -66,7 +66,8 @@ note("atomics", function () { var b = make(4, 8), v = new Int32Array(b); b.grow(
   it("refuses preventExtensions of a view that follows its buffer", async () => {
     const source = `var b = new SharedArrayBuffer(2, { maxByteLength: 4 });
 if (Reflect.preventExtensions(new Uint8Array(b))) throw 1;
-if (!Reflect.preventExtensions(new Uint8Array(b, 0, 2))) throw 2;`;
+if (!Reflect.preventExtensions(new Uint8Array(b, 0, 2))) throw 2;
+if (Reflect.preventExtensions(new Uint8Array(new ArrayBuffer(2, { maxByteLength: 4 }), 0, 2))) throw 3;`;
     expect(await runPrepared(source, runnerOptions())).toBe("returned");
   });
 });
