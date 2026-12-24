@@ -27,8 +27,8 @@ export function evaluateStartup<M extends PhysicalModuleStorage>(module: M, star
   // There is no instruction for reading a packed field in our model.
   if ([...types.values()].some(({ kind, slots }) => kind === "struct" && slots.some(({ type }) => isPacked(type))))
     return module;
-  const readable = withStateReaders(module, types);
-  const started = start(withStepLimit(readable));
+  // The limit is for the program, not for reading what it made.
+  const started = start(withStateReaders(withStepLimit(module), types));
   if (!started) return module;
   const alreadyThere = module.globals.reduce((total, { init }) => total + init.length, 0);
   const room = alreadyThere + roomIn(started.size) / VALUE_BYTES;
