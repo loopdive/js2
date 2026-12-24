@@ -166,6 +166,7 @@
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/word-operations.ts",
+        "src/ir/analysis/unseen-code.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts"
@@ -15854,6 +15855,14 @@
       "nextBoundary": "Truth projection shares intrinsic validation and operand renaming with the mixed inliner. Isolate those dependencies before activating the pass in ir-passes."
     },
     {
+      "path": "src/ir/passes/static-arrays.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9055",
+      "nextBoundary": "The pass retires allocation sites through the mixed alloc-discipline.ts. It becomes an ir-passes root together with that module."
+    },
+    {
       "path": "src/ir/passes/scalar-records.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22270,6 +22279,11 @@
     },
     {
       "path": "src/ir/analysis/word-operations.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/unseen-code.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
