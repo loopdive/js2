@@ -318,10 +318,12 @@ function newTargetConstructor(node: ts.Node): HeritageConstructor | undefined {
 /**
  * (#8441, #8593) The realm constructors that make objects with another prototype. (#8976) The callee may be a binding or
  * a property that holds the built-in under its own name (Node: `const { Map } = primordials`), so its name counts where
- * the program reads that global anywhere; under another name, the construction is the run-time abort.
+ * the program reads that global anywhere; under another name, the construction is the run-time abort. A constructor that
+ * is a value may be bound, and a bound one constructs through its target.
  */
 function newTargetSurvey() {
   const targets = new Set<HeritageConstructor>();
+  const values = new Set<HeritageConstructor>();
   const read = new Set<RealmConstructor>();
   return {
     note(node: ts.Node, global: RealmConstructor | undefined) {
@@ -329,8 +331,12 @@ function newTargetSurvey() {
       if (target !== undefined) targets.add(target);
       if (global !== undefined) read.add(global);
     },
-    held(): Pick<ProgramObjects, "newTargetConstructors"> {
-      const newTargetConstructors = new Set([...targets].filter((ctor) => read.has(ctor)));
+    noteValue(ctor: RealmConstructor) {
+      if (isHeritageConstructor(ctor) && ctor.family !== "regexp") values.add(ctor);
+    },
+    held(bindsFunctions: boolean): Pick<ProgramObjects, "newTargetConstructors"> {
+      const bound = bindsFunctions ? values : [];
+      const newTargetConstructors = new Set([...[...targets].filter((ctor) => read.has(ctor)), ...bound]);
       return newTargetConstructors.size > 0 ? { newTargetConstructors } : {};
     },
   };
@@ -774,6 +780,8 @@ export function programObjects(
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
+    // Its own constructor is %Function%, which it inherits (`Error.constructor`).
+    if (ctor !== undefined && read?.member === "constructor") realmFamilies.add("function");
     newTargets.note(node, ctor);
     namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
     if (ts.isWithStatement(node)) {
@@ -818,6 +826,7 @@ export function programObjects(
     derivedClasses ||= ts.isClassLike(node) && derives(node);
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
     if (ctor !== undefined && use !== undefined) {
+      if (use === "value") newTargets.noteValue(ctor);
       if (ctor.family === "wrapper" || ctor.family === "symbol" || ctor.family === "bigint") wrappers.add(ctor.name);
       if (use === "value" && VALUE_CONSTRUCTORS.includes(ctor)) {
         methodValues.add(ctor.name);
@@ -963,7 +972,7 @@ export function programObjects(
     ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp(), reachesIterator }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
-    ...newTargets.held(),
+    ...newTargets.held(methodNames.ofPrototypes.has("bind")),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,

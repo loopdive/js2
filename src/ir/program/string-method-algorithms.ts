@@ -19,6 +19,7 @@ import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js"
 import { codePointAt } from "./dynamic-string-code-point.js";
 import { stringConcat } from "./dynamic-string-concat.js";
 import { createHtml } from "./dynamic-string-html.js";
+import { localeCompare } from "./dynamic-string-locale-compare.js";
 import { repeat } from "./dynamic-string-repeat.js";
 import { replace, replaceAll } from "./dynamic-string-replace.js";
 import { split } from "./dynamic-string-split.js";
@@ -138,6 +139,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   matchAll: { algorithm: stringMatchAll },
   // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).
   replaceAll: { algorithm: replaceAll },
+  // §22.1.3.12 (`dynamic-string-locale-compare.ts`).
+  localeCompare: { algorithm: localeCompare },
   // (#8588) §B.2.2.2–§B.2.2.14: CreateHTML of each method's tag (`dynamic-string-html.ts`).
   ...(Object.fromEntries(
     STRING_HTML_METHOD_NAMES.map((name): [StringHtmlMethod, AlgorithmStringMethod] => [

@@ -161,7 +161,7 @@ var r = Reflect.defineProperty(o, "x", { value: 2 });`,
       `function f() {}
 var r = Reflect.construct(RegExp, []);`,
       runnerOptions(),
-      "Reflect.construct of a built-in target",
+      "[[Construct]] of a built-in target",
     );
   },
   SLOW,

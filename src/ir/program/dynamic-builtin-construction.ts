@@ -150,7 +150,7 @@ export const constructBuiltin =
     return builtinMethodChain(
       b,
       [...(mayBeTypedArray ? [typed] : []), ...named, ...iterator],
-      (r) => b.abort(instr, "Reflect.construct of a built-in target", r),
+      (r) => b.abort(instr, "[[Construct]] of a built-in target", r),
       CARRIER,
     );
   };

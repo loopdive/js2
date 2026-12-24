@@ -99,7 +99,7 @@ note("subclass", function () { return Reflect.construct(SharedArrayBuffer, [3], 
     abortsAtRunTime(
       `function N() {}\nReflect.construct(RegExp, ["a"], N);`,
       runnerOptions(),
-      "Reflect.construct of a built-in target",
+      "[[Construct]] of a built-in target",
     ));
 
   // V8 reads newTarget's `prototype` before a TypedArray's length, so node is no reference for the first; the second

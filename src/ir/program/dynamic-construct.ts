@@ -7,6 +7,7 @@
  * short (`callsShared`). A site that reads a source binding whose function has a direct entry keeps that call.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { constructBuiltin } from "./dynamic-builtin-construction.js";
 import { taggedArity } from "../core/closure-invocation-callables.js";
 import { isTypedArrayFamily } from "./builtin-prototype-keys.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
@@ -46,7 +47,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   if (ctor !== undefined && !(isTypedArrayFamily(ctor.family) && callsShared(b, args, true)))
     return dynamicRealmConstruction(b, instr, ctor, args);
   b.kinds.learn(result, b.functionOperations.objects);
-  const ofSource = constructValue(b.functionOperations, instr, callee, args, candidate);
+  const ofSource = constructSource(b, instr, candidate);
   const beyondSource = constructsBeyondSource(b, callee);
   const onlyTypedArray = mayBeTypedArray(b, callee) && !mayBeProxy(b, callee) && !constructsByIdentity(b.program);
   if (!callsShared(b, args, onlyTypedArray) || (candidate !== undefined && !beyondSource))
@@ -62,8 +63,15 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
 export function constructFunction(b: ObjectStaticBuilders, call: Call): IrInstr[] {
   const [callee, ...args] = call.args as [IrValueId, ...IrValueId[]];
   const instr: Construct = { kind: "dyn.construct", callee, args, result: call.result, resultType: CARRIER };
-  return generalConstruct(b, instr, constructValue(b.functionOperations, instr, callee, args));
+  return generalConstruct(b, instr, constructSource(b, instr));
 }
+
+/** [[Construct]] of a source function, or of a bound one, which may end at a built-in. */
+const constructSource = (b: ObjectStaticBuilders, instr: Construct, prototypeMethod?: string): Arm =>
+  constructValue(b.functionOperations, instr, instr.callee, instr.args, {
+    ...(prototypeMethod === undefined ? {} : { prototypeMethod }),
+    boundBuiltin: constructBuiltin(b, instr, undefined),
+  });
 
 const mayBeTypedArray = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>
   holdsFamily(b.program, "typedArray") && b.kinds.kindsOf(callee).includes("function");
