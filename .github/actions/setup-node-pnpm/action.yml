@@ -6,6 +6,13 @@ inputs:
     description: Node.js version used by the job.
     required: false
     default: "25"
+  test262:
+    description: >-
+      "true" on a runner that only compiles and runs test262: also install the
+      dependencies, reduced to the packages that needs (the last step). They come
+      from a cache of 70 MB; the store of a full install is 480 MB.
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -20,5 +27,20 @@ runs:
       uses: actions/setup-node@v6
       with:
         node-version: ${{ inputs.node-version }}
-        cache: pnpm
+        cache: ${{ inputs.test262 != 'true' && 'pnpm' || '' }}
         cache-dependency-path: pnpm-lock.yaml
+
+    - name: Restore the test262 dependencies
+      id: test262
+      if: inputs.test262 == 'true'
+      uses: actions/cache@v5
+      with:
+        path: node_modules
+        key: test262-node-modules-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'scripts/prune-node-modules.mjs', '.github/actions/setup-node-pnpm/action.yml') }}
+
+    - name: Install the test262 dependencies
+      if: inputs.test262 == 'true' && steps.test262.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        pnpm install --frozen-lockfile
+        node scripts/prune-node-modules.mjs acorn binaryen esbuild tsx typescript typescript7 vitest
