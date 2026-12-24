@@ -6866,8 +6866,8 @@ function boxedOperand(value: IrValueId, source: ts.Expression, cx: LowerCtx): Ir
 }
 
 /**
- * A read of `node` lowers to the dynamic value: a dynamic local (or, #7354 L0c, a cell of it), slot or module global
- * in scope, (#7106 Stage 4) a `this` bound through `dyn.current_this`, or (#7354 C2) on the Prepared lane a dynamic
+ * A read of `node` lowers to the dynamic value: a dynamic local (or, #7354 L0c, a cell of it), slot, mapped parameter
+ * or module global in scope, (#7106 Stage 4) a `this` bound through `dyn.current_this`, or (#7354 C2) on the Prepared lane a dynamic
  * global out of scope.
  */
 function bindingHoldsDynamic(node: ts.Identifier | ts.ThisExpression, cx: LowerCtx): boolean {
