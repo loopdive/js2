@@ -1,6 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import {
+  buildOrdinaryDataGroup,
+  buildOrdinaryFourCopies,
+  buildOrdinaryOwnDataRead,
+} from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
+import { buildSourceClosurePrototypeDataRead } from "../../../runtime/wasmgc/values/hinted-data-get.js";
+import { buildStringPrototypeDataRead } from "../../../runtime/wasmgc/values/string-prototype-data.js";
+import { buildCursorSliceAdvance } from "../../../runtime/wasmgc/values/cursor-slice-advance.js";
+import { nativeBuiltinFunctionOperands, nativeBuiltinFunctionSingletonBinding } from "./native-builtin-functions.js";
+import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
-import type { NativeSourceObjectDependencies, NativeSourceObjectRow } from "./native-source-objects.js";
+import type {
+  NativeSourceObjectDependencies,
+  NativeSourceObjectOperation,
+  NativeSourceObjectRow,
+} from "./native-source-objects.js";
 import { DESCRIPTOR_RECORD_LITERALS } from "../../../runtime/wasmgc/values/descriptor-record-bodies.js";
 import {
   buildDescriptorDefineDefinition,
@@ -60,6 +75,104 @@ export function descriptorReaders(
           helpers!.toPropertyDescriptor,
           dependencies.descriptors.defineData.handle,
         ),
+    },
+  };
+}
+
+/** The method the realm's String prototype holds under a name, where a read of it can run no code. */
+const STRING_PROTOTYPE_DATA: NativeSourceObjectOperation = {
+  signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+  body: ({ kernel, flatten }, tx) => {
+    const operands = nativeBuiltinFunctionOperands(tx, kernel);
+    const prototype = operands.objects.find(({ id }) => id === "%String.prototype%");
+    return prototype
+      ? buildStringPrototypeDataRead(operands, flatten.stringPack.layout.anyStrTypeIdx, prototype.global)
+      : { locals: [], body: [{ op: "value.null" }] };
+  },
+};
+
+/** Guarded data-property operations, including the String method probe shared with cursor advancement. */
+export function guardedDataRows(
+  literalKey: (
+    tx: PhysicalModuleReservations,
+    dependencies: NativeSourceObjectDependencies,
+  ) => (text: string) => NeutralInstr[],
+  substring: NativeSourceObjectOperation,
+): Record<
+  | "js.object.try-read-string-prototype-data"
+  | "js.object.try-cursor-slice-advance"
+  | "js.object.try-read-function-prototype-data"
+  | "js.object.try-read-own-data"
+  | "js.object.try-copy-own-data"
+  | "js.object.try-copy-four-own-data"
+  | "js.object.try-replace-data-pair",
+  NativeSourceObjectRow
+> {
+  return {
+    "js.object.try-read-string-prototype-data": STRING_PROTOTYPE_DATA,
+    "js.object.try-cursor-slice-advance": {
+      signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      literals: ["slice"],
+      own: [
+        {
+          name: "cursor-primitive-string-method",
+          ...STRING_PROTOTYPE_DATA,
+          servedAs: "js.object.try-read-string-prototype-data",
+        },
+        { name: "cursor-substring", ...substring, servedAs: "js.object.string-substring" },
+      ],
+      body: (dependencies, tx, _records, [probe, substring]) => {
+        const { kernel, flatten } = dependencies;
+        const id = realmMethodId("String.prototype", "slice");
+        if (!kernel.entries.some((entry) => entry.id === id) || probe === undefined || substring === undefined)
+          return { locals: [], body: [{ op: "value.null" }] };
+        return buildCursorSliceAdvance(
+          nativeBuiltinFunctionOperands(tx, kernel),
+          flatten.stringPack.layout.anyStrTypeIdx,
+          literalKey(tx, dependencies)("slice"),
+          nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle,
+          probe,
+          substring,
+        );
+      },
+    },
+    "js.object.try-read-function-prototype-data": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      body: ({ kernel }, tx) => buildSourceClosurePrototypeDataRead(nativeBuiltinFunctionOperands(tx, kernel)),
+    },
+    "js.object.try-read-own-data": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      body: (dependencies, tx) => {
+        const { kernel, unheld, flatten } = dependencies;
+        if (!unheld) return { locals: [], body: [{ op: "value.null" }] };
+        const literal = literalKey(tx, dependencies);
+        const excluded = new Map<number, (readonly NeutralInstr[])[]>();
+        for (const name of unheld.anyReceiver) {
+          const keys = excluded.get(name.length) ?? [];
+          keys.push(literal(name));
+          excluded.set(name.length, keys);
+        }
+        return buildOrdinaryOwnDataRead(
+          nativeBuiltinFunctionOperands(tx, kernel),
+          flatten.stringPack.layout.anyStrTypeIdx,
+          excluded,
+        );
+      },
+    },
+    "js.object.try-copy-own-data": {
+      signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      body: ({ kernel }, tx) => buildOrdinaryDataGroup(nativeBuiltinFunctionOperands(tx, kernel), "copy"),
+    },
+    "js.object.try-copy-four-own-data": {
+      signature: {
+        params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF],
+        results: [I32],
+      },
+      body: ({ kernel }, tx) => buildOrdinaryFourCopies(nativeBuiltinFunctionOperands(tx, kernel)),
+    },
+    "js.object.try-replace-data-pair": {
+      signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      body: ({ kernel }, tx) => buildOrdinaryDataGroup(nativeBuiltinFunctionOperands(tx, kernel), "replace"),
     },
   };
 }

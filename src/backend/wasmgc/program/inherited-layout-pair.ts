@@ -5,14 +5,14 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { field } from "./compact-record-storage.js";
 import type { HelperLookup } from "./receiver-helper-lookup.js";
 import type { HelperSites } from "./receiver-helper-sites.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const empty = { kind: "empty" } as const;
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
@@ -107,6 +107,23 @@ export function preservesPair(
   }
 }
 
+export function checkReceiverParent(owner: number, parent: number, slots: NativeReceiverSlots): NeutralInstr[] {
+  return [
+    get(parent),
+    { op: "object.is_null" },
+    miss,
+    get(parent),
+    recordGet(slots.object, OBJECT_FIELD.flags),
+    miss,
+    get(owner),
+    recordGet(slots.object, OBJECT_FIELD.proto),
+    get(parent),
+    same,
+    eqz,
+    miss,
+  ];
+}
+
 // The own slot is null only for known absence. Insertion and prototype
 // changes retire it in place. The parent slot always contains a cell or the
 // tombstoned sentinel. Deletion invalidates that cell even on re-insertion.
@@ -116,35 +133,27 @@ function warmPair(
   lookup: HelperLookup,
   view: number,
   reuse: boolean,
-  check?: NeutralInstr[],
+  parentValid: number,
+  check: NeutralInstr[] | undefined,
+  dispatchParent: number | undefined,
 ): NeutralInstr[] {
   const { owner, parent, key, cell, own, inherited } = pair;
-  const { receiver, resolved, slotOf } = lookup;
-  const load = (index: number): NeutralInstr[] => [get(view), n(index), { op: "sequence.get", type: slots.propMap }];
-  const first: NeutralInstr[] = reuse
-    ? [get(view), { op: "object.is_null" }, miss]
-    : [get(owner), { op: "object.is", type: receiver }, eqz, miss];
-  const loadView: NeutralInstr[] = reuse
-    ? []
-    : [get(owner), { op: "object.as", type: receiver }, field(receiver, resolved), set(view)];
-  const checkParent: NeutralInstr[] = reuse
-    ? []
-    : [
-        get(parent),
-        { op: "object.is_null" },
-        miss,
-        get(parent),
-        field(slots.object, OBJECT_FIELD.flags),
-        miss,
-        get(owner),
-        field(slots.object, OBJECT_FIELD.proto),
-        get(parent),
-        same,
-        eqz,
-        miss,
-      ];
+  const { slotOf } = lookup;
+  const load = (index: number): NeutralInstr[] => [
+    get(view),
+    n(index),
+    { op: "sequence.get", type: receiverViewType(slots) },
+  ];
+  const checkParent: NeutralInstr[] =
+    dispatchParent !== undefined
+      ? [get(dispatchParent), eqz, miss]
+      : reuse
+        ? [get(parentValid), eqz, miss]
+        : checkReceiverParent(owner, parent, slots);
   return [
-    ...first,
+    get(view),
+    { op: "object.is_null" },
+    miss,
     ...(own.proven
       ? []
       : ([
@@ -160,7 +169,6 @@ function warmPair(
           eqz,
           miss,
         ] as NeutralInstr[])),
-    ...loadView,
     ...load(slotOf(own)),
     { op: "object.is_null" },
     eqz,
@@ -169,12 +177,37 @@ function warmPair(
     ...load(slotOf(inherited)),
     tee(cell),
     ...(check ?? [
-      field(slots.propEntry, PROP_ENTRY_FIELD.flags),
+      recordGet(slots.propEntry, PROP_ENTRY_FIELD.flags),
       n(flags.tombstone),
       { op: "i32.and" } as NeutralInstr,
     ]),
     miss,
+    n(1),
+    set(parentValid),
     { op: "br", depth: 1 },
+  ];
+}
+
+type DescriptorUse = { check: NeutralInstr[]; slow: NeutralInstr[] };
+
+export function resolveInheritedPair(
+  pair: Pair,
+  lookup: HelperLookup,
+  rewrite: (ops: NeutralInstr[]) => NeutralInstr[],
+  use: DescriptorUse | undefined,
+): NeutralInstr[] {
+  const { owner, key, cell, own, arm } = pair;
+  // Only the two checked exits in the flat parent arm cross the new outer block.
+  const then = rewrite(arm.then).map((op) => (op.op === "br_if" ? { ...op, depth: op.depth + 1 } : op));
+  return [
+    get(owner),
+    { op: "object.non_null" },
+    get(key),
+    ...lookup.resolve(own),
+    tee(cell),
+    { op: "object.is_null" },
+    { ...arm, then },
+    ...(use?.slow.slice(1) ?? []),
   ];
 }
 
@@ -185,27 +218,24 @@ export function readInheritedPair(
   view: number,
   rewrite: (ops: NeutralInstr[]) => NeutralInstr[],
   reuse: boolean,
-  use?: { check: NeutralInstr[]; slow: NeutralInstr[] },
+  use: DescriptorUse | undefined,
+  parentValid: number,
+  dispatchParent?: number,
 ): NeutralInstr {
-  const { owner, key, cell, own, arm } = pair;
-  // Only the two checked exits in the flat parent arm cross the new outer block.
-  const then = rewrite(arm.then).map((op) => (op.op === "br_if" ? { ...op, depth: op.depth + 1 } : op));
+  const fallback = resolveInheritedPair(pair, lookup, rewrite, use);
   return {
     op: "block",
     blockType: empty,
     body: [
-      { op: "block", blockType: empty, body: warmPair(pair, slots, lookup, view, reuse, use?.check) },
+      {
+        op: "block",
+        blockType: empty,
+        body: warmPair(pair, slots, lookup, view, reuse, parentValid, use?.check, dispatchParent),
+      },
       // A slow own hit need not prove anything about the prototype.
-      { op: "object.null", type: slots.propMap },
-      set(view),
-      get(owner),
-      { op: "object.non_null" },
-      get(key),
-      ...lookup.resolve(own),
-      tee(cell),
-      { op: "object.is_null" },
-      { ...arm, then },
-      ...(use?.slow.slice(1) ?? []),
+      n(0),
+      set(parentValid),
+      ...fallback,
     ],
   };
 }

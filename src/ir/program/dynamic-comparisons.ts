@@ -13,10 +13,21 @@
  */
 import type { IrBinop, IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { RELATIONAL_OPERATORS, type RelationalOperator } from "../../shared/contracts/dynamic-operator-helpers.js";
+import {
+  I31_DIFFERENCE_MISS,
+  RELATIONAL_OPERATORS,
+  type RelationalOperator,
+} from "../../shared/contracts/dynamic-operator-helpers.js";
 import { bigintOrder } from "./dynamic-numeric-operators.js";
 import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
-import { I32, booleanConst, type Arm, type ChainBuilders, type conversionBuilders } from "./dynamic-value-chains.js";
+import {
+  I32,
+  booleanConst,
+  i32Const,
+  type Arm,
+  type ChainBuilders,
+  type conversionBuilders,
+} from "./dynamic-value-chains.js";
 import { objectKinds, sharesConverting, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { booleanOf, numberConst } from "./dynamic-value-types.js";
 import { realmCall } from "./dynamic-realm-calls.js";
@@ -34,7 +45,7 @@ export function comparisonBuilders(
   boxedNumber: (value: IrValueId) => IrValueId | undefined,
   program: LegalizationProgram,
 ) {
-  const { admitted, intrinsic, fresh, holds } = builders;
+  const { admitted, intrinsic, fresh, holds, branch } = builders;
   /**
    * (#8349) A comparison of two primitives of which one may be a BigInt: where one is, `fold` of their ordering
    * (`bigintOrder`: -1, 0, 1 or NaN) against zero, so a pair without an order answers false; `otherwise` where
@@ -120,21 +131,47 @@ export function comparisonBuilders(
     );
     return [...unboxed, { kind: "binary", op, lhs, rhs, result: r, resultType: instr.resultType! }];
   };
+  /** Two small integers ordered by their difference; any other pair is `otherwise`'s. */
+  const smallIntegersOr = (
+    instr: IrInstr,
+    operator: RelationalOperator,
+    operands: Pair,
+    otherwise: Arm,
+    result: IrValueId,
+  ): IrInstr[] => {
+    const [delta, miss, hit, zero] = [fresh(), fresh(), fresh(), fresh()];
+    const type = instr.resultType!;
+    const ordered: Arm = (r) => [
+      i32Const(0, zero),
+      { kind: "binary", op: operator.sign, lhs: delta, rhs: zero, result: r, resultType: type },
+    ];
+    return [
+      intrinsic(instr, "js.value.try_i31_difference", operands, delta),
+      i32Const(I31_DIFFERENCE_MISS, miss),
+      { kind: "binary", op: "i32.ne", lhs: delta, rhs: miss, result: hit, resultType: I32 },
+      branch(hit, ordered, otherwise, result, type),
+    ];
+  };
   /**
-   * `l <op> r` at a site. (#9106) Where both operands may be Numbers and one may be an object, the shared function has
-   * the rest: written out, a Number passes the tests of every other kind first. Without an object nothing converts, and
-   * the algorithm is short and stays in place.
+   * `l <op> r` at a site, two small integers first where neither operand is a number box. (#9106) Where both operands
+   * may be Numbers and one may be an object, the shared function has the rest: written out, a Number passes the tests
+   * of every other kind first. Without an object nothing converts, and the algorithm is short and stays in place.
    */
   const relational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId): IrInstr[] => {
     const type = instr.resultType!;
     const ofNumbers: Arm = (r) => compareNumbers(instr, operator.number, operands, r);
     const general: Arm = (r) => generalRelational(instr, operator, operands, r);
     const held = operands.map((operand) => builders.kinds.kindsOf(operand));
-    const converts = held.some((of) => objectKinds(of).length > 0);
-    if (sharesConverting(program) && converts && held.every((of) => of.includes("number")))
-      return numbersOrShared(builders, instr, operands, sharedOperatorHelper(operator.helper), ofNumbers, result, type);
+    const numeric = held.every((of) => of.includes("number"));
+    const shares = numeric && sharesConverting(program) && held.some((of) => objectKinds(of).length > 0);
+    const helper = sharedOperatorHelper(operator.helper);
+    const numbersFirst: Arm = (r) => numbersOrShared(builders, instr, operands, helper, ofNumbers, r, type);
     const carriers = operands.filter((operand) => boxedNumber(operand) === undefined);
-    if (carriers.length === 2) return general(result);
+    if (carriers.length === 2) {
+      const rest = shares ? numbersFirst : general;
+      return numeric ? smallIntegersOr(instr, operator, operands, rest, result) : rest(result);
+    }
+    if (shares) return numbersFirst(result);
     if (carriers.length === 0) return ofNumbers(result);
     return choose(builders, holds(instr, carriers[0]!, NUMBER), ofNumbers, general, result, type);
   };
