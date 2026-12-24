@@ -3,14 +3,14 @@
 // The pure f64 leaf callables of a Prepared program: functions of f64 parameters and one f64 result that need no
 // carrier and call only each other. The trig accessors among them address module storage
 // (`src/wasm/physical/trig-storage.ts`). A program reaches a leaf through the canonical provider that names it by
-// symbol: the remainder recipes behind `%`, and the Math library functions that agree with node.
+// symbol: the remainder recipes behind `%`, and the Math library.
 
 import { irCallableBindingKey, irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
 import { NUMBER_REMAINDER_DECLARATIONS } from "../runtime/number-remainder-callables.js";
 import {
-  EXACT_MATH_LIBRARY,
+  MATH_LIBRARY,
   mathLibraryMember,
   TRIG_STORAGE_CONTENTS,
   withMathCallees,
@@ -45,7 +45,7 @@ const F64_LEAF_CALLABLES: readonly F64LeafCallable[] = Object.freeze([
     const earlyMagnitude = feature === "js.number.remainder.early-magnitude";
     return { ref, arity: params.length, body: () => buildNumberRemainderBody(earlyMagnitude) };
   }),
-  ...EXACT_MATH_LIBRARY.map(libraryLeaf),
+  ...MATH_LIBRARY.map(libraryLeaf),
 ]);
 
 /** The leaf a provider's symbol selects. */

@@ -74,10 +74,14 @@ describe.each(["standalone"] as const)("#7359 — an unused value `if` keeps its
 });
 
 describe("#7359 — the rule: as side-effecting as the buffers it runs", () => {
-  const call = { kind: "call", result: null } as unknown as IrInstr;
+  const call = {
+    kind: "call",
+    result: null,
+    target: { binding: { kind: "program", bindingId: "f" } },
+  } as unknown as IrInstr;
   const binary = { kind: "binary", result: null } as unknown as IrInstr;
   const valueIf = (then: IrInstr[], otherwise: IrInstr[] = []) =>
-    ({ kind: "if", result: null, then, else: otherwise }) as unknown as IrInstr;
+    ({ kind: "if", result: 1, then, else: otherwise }) as unknown as IrInstr;
 
   const slot = (kind: "slot.read" | "slot.write") => ({ kind, slotIndex: 0, result: null }) as unknown as IrInstr;
   const thrown = { kind: "throw", result: null } as unknown as IrInstr;

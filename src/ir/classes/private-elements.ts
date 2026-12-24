@@ -90,8 +90,11 @@ export interface PrivateReferenceHost extends ReferenceFormHost {
   readonly scope: FrameScope;
 }
 
+/** What binds the record of the class that declares a private name. */
+type PrivateNameHost = Pick<PrivateReferenceHost, "builder" | "scope">;
+
 /** What finds the element a private name refers to on a value; none where the record of its class is not in scope. */
-function resolvePrivateName(name: ts.PrivateIdentifier, { builder, scope }: PrivateReferenceHost) {
+function resolvePrivateName(name: ts.PrivateIdentifier, { builder, scope }: PrivateNameHost) {
   const declaration = privateNameDeclaration(name);
   const record = declaration && scope.get(classRecordName(declaration.declaringClass))?.value;
   if (record === undefined) return undefined;
@@ -101,17 +104,17 @@ function resolvePrivateName(name: ts.PrivateIdentifier, { builder, scope }: Priv
     field ? findPrivateField(builder, record, field, value) : findPrivateMethod(builder, record, methods, value);
 }
 
-/**
- * The Reference `operand` makes with a private name (`o.#x`, §13.3.2 MakePrivateReference), its `o` evaluated now;
- * `undefined` for any other operand, and where no class record is in scope.
- */
-export function privateReference(operand: ts.Expression, host: PrivateReferenceHost): CallableReference | undefined {
-  if (!ts.isPropertyAccessExpression(operand) || !ts.isPrivateIdentifier(operand.name)) return undefined;
-  const find = resolvePrivateName(operand.name, host);
+/** The Reference of the private `name` on the value `lowerBase` evaluates; `undefined` where no class record is in scope. */
+export function privateMember(
+  name: ts.PrivateIdentifier,
+  lowerBase: () => IrValueId,
+  host: PrivateNameHost,
+): CallableReference | undefined {
+  const find = resolvePrivateName(name, host);
   if (!find) return undefined;
   const { builder } = host;
-  const message = `Receiver does not have the private member ${operand.name.text}`;
-  const base = host.operand(operand.expression);
+  const message = `Receiver does not have the private member ${name.text}`;
+  const base = lowerBase();
   /** The element of `base`, a TypeError without it. */
   const element = (): FoundPrivateElement => {
     const found = find(base);
@@ -121,6 +124,15 @@ export function privateReference(operand: ts.Expression, host: PrivateReferenceH
   // §7.3.30 PrivateGet and §7.3.31 PrivateSet.
   return { base, read: () => element().read(), write: (value) => element().write(value) };
 }
+
+/**
+ * The Reference `operand` makes with a private name (`o.#x`, §13.3.2 MakePrivateReference), its `o` evaluated now;
+ * `undefined` for any other operand, (#9032) an optional chain's link among them (`optional-chain.ts`).
+ */
+export const privateReference = (operand: ts.Expression, host: PrivateReferenceHost): CallableReference | undefined =>
+  ts.isPropertyAccessExpression(operand) && ts.isPrivateIdentifier(operand.name) && !ts.isOptionalChain(operand)
+    ? privateMember(operand.name, () => host.operand(operand.expression), host)
+    : undefined;
 
 /** `#x in o` (§13.10.1): whether the object `o` has the private name, a TypeError for a value that is no object. */
 function privateNameIn(
@@ -140,6 +152,8 @@ function privateNameIn(
 
 /** `expr` as a form of a reference to a private name, in code that has its class's record; else `undefined`. */
 export function lowerPrivateReferenceForm(expr: ts.Expression, host: PrivateReferenceHost): IrValueId | undefined {
+  // `o.#m?.()`: the reference is the first link of the chain.
+  if (ts.isOptionalChain(expr)) return undefined;
   if (ts.isBinaryExpression(expr) && ts.isPrivateIdentifier(expr.left))
     return privateNameIn(expr.left, expr.right, host);
   return lowerReferenceForm(expr, (operand) => privateReference(operand, host), host);

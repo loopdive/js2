@@ -16,9 +16,26 @@
  * without it `\p` refuses (poisoned value).
  *
  * Scripts, Script_Extensions and the binary properties other than `Any`,
- * `ASCII` and `Assigned` are out of scope and refuse the same way.
+ * `ASCII` and `Assigned` are answered where the module links their members
+ * (`named-properties.ts`) and refuse otherwise.
  */
-import { F_PCI, F_POS, F_PROPS, F_RLEN, F_RP, ST, ag, as, advance, defineRxFn, sg, src, type RxEnv } from "./env.js";
+import {
+  F_PCI,
+  F_POS,
+  F_PROPS,
+  F_RLEN,
+  F_RP,
+  ST,
+  ag,
+  as,
+  advance,
+  defineRxFn,
+  sg,
+  src,
+  fixedArray,
+  spells,
+  type RxEnv,
+} from "./env.js";
 import {
   I32,
   add,
@@ -50,6 +67,7 @@ import {
   type X,
 } from "./dsl.js";
 import { isAsciiLetter, isDigit, peek, syntax, unsupported } from "./core.js";
+import { appendNamedProperty } from "./named-properties.js";
 
 /** Leaf General_Category values; the index is the category id in the table. */
 const LEAVES: ReadonlyArray<readonly [string, string, ...string[]]> = [
@@ -102,24 +120,26 @@ const ALL_LEAVES = (1 << LEAVES.length) - 1;
 /** Mask bit 30: the binary property ASCII (not a category union). */
 const ASCII_BIT = 1 << 30;
 
-/** `[len, mask, isCategoryValue, ...units]` records for every accepted name. */
-function propertyNameTable(): number[] {
-  const out: number[] = [];
-  const addName = (name: string, mask: number, isValue: boolean): void => {
-    out.push(name.length, mask, isValue ? 1 : 0, ...Array.from(name, (ch) => ch.charCodeAt(0)));
-  };
-  LEAVES.forEach((names, index) => names.forEach((name) => addName(name, 1 << index, true)));
-  for (const [mask, ...names] of GROUPS) names.forEach((name) => addName(name, mask, true));
-  addName("Any", ALL_LEAVES, false);
-  addName("Assigned", ALL_LEAVES & ~leafMask("Cn"), false);
-  addName("ASCII", ASCII_BIT, false);
-  return out;
-}
-
-const fixedArray = (E: RxEnv, values: readonly number[]): X => [
-  ...values.map((value): X[number] => ({ op: "i32.const", value: value | 0 })),
-  { op: "sequence.new_fixed", type: E.arr, length: values.length },
+/** Every name the partition answers, with its mask and whether it is a value of General_Category. */
+const NAMES: ReadonlyArray<readonly [name: string, mask: number, isValue: boolean]> = [
+  ...LEAVES.flatMap((names, index) => names.map((name) => [name, 1 << index, true] as const)),
+  ...GROUPS.flatMap(([mask, ...names]) => names.map((name) => [name, mask, true] as const)),
+  ["Any", ALL_LEAVES, false],
+  ["Assigned", ALL_LEAVES & ~leafMask("Cn"), false],
+  ["ASCII", ASCII_BIT, false],
 ];
+/** Whether the partition answers `\p{property}`. */
+export const partitionAnswers = (property: string): boolean =>
+  /^(gc|General_Category)=/.test(property) || NAMES.some(([name]) => name === property);
+
+/** `[len, mask, isCategoryValue, ...units]` records for every accepted name. */
+const propertyNameTable = (): number[] =>
+  NAMES.flatMap(([name, mask, isValue]) => [
+    name.length,
+    mask,
+    isValue ? 1 : 0,
+    ...Array.from(name, (ch) => ch.charCodeAt(0)),
+  ]);
 
 export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
   const { fn } = E;
@@ -151,7 +171,7 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
       // case closure), refuse rather than guess.
       ...if_(or(eqz(sg(E, F_PROPS)), sg(E, F_PCI)), unsupported(E)),
       ...set(MASK, call(fn.propMask, ST, get(START), get(CH))),
-      ...if_(eqz(get(MASK)), unsupported(E)),
+      ...if_(eqz(get(MASK)), appendNamedProperty(E, L, get(START), get(CH))),
       ...call(fn.gcRanges, ST, get(MASK)),
     ];
   });
@@ -183,11 +203,7 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
     const VALUE_ONLY = L.add("valueOnly");
     const RLEN_ = L.add("rlen");
     const tab = (index: X): X => ag(E, get(TAB), index);
-    const prefixIs = (word: string): X => {
-      const length = eq(get(EQ_AT), c(word.length));
-      const chars = Array.from(word, (w, k) => eq(src(E, add(get(START), c(k))), c(w.charCodeAt(0))));
-      return checkedBounds ? andThen(length, allOf(...chars)) : allOf(length, ...chars);
-    };
+    const prefixIs = (word: string): X => spells(E, get(START), get(EQ_AT), word, checkedBounds);
     return [
       ...set(TAB, fixedArray(E, propertyNameTable())),
       ...set(N, [...get(TAB), { op: "sequence.length" }]),
