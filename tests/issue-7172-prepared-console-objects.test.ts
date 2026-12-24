@@ -88,7 +88,8 @@ it("prints what node prints, run by node itself", () => {
   const console = Object.fromEntries(
     ["log", "warn", "error", "info", "debug"].map((name) => [name, (line: string) => lines.push(`${line}\n`)]),
   );
-  const { CONSOLE_INSPECTION, CONSOLE_OUTPUT, ...kinds } = library;
+  // `ORDINARY_CONSOLE` is the whole library again, for the ordinary pipeline.
+  const { CONSOLE_INSPECTION, CONSOLE_OUTPUT, ORDINARY_CONSOLE: _, ...kinds } = library;
   const text = [CONSOLE_INSPECTION, ...Object.values(kinds), CONSOLE_OUTPUT].join("");
   new Function("console", text)(console);
   for (const args of [...OBJECTS, ...KINDS, ...FORMATS, ...PRIMITIVES]) {

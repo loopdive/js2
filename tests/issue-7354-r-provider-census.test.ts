@@ -488,9 +488,10 @@ describe("#7354 R — the census refuses what joins nothing", () => {
 });
 
 describe("#7354 D1/T — the census on a dynamic-value program", () => {
+  // The argument of an export decides which kind the value has, so no pass settles it at compile time.
   const program =
-    "let held: any = undefined;\nfunction id(v: any): any { held = v; return held; }\n" +
-    "export function main(): number { return (id(1) === id(1) ? 1 : 0) + (id(undefined) === undefined ? 2 : 0) + (id(1) ? 4 : 0); }";
+    "function pick(n: number): any { return n === 0 ? undefined : n; }\n" +
+    "export function main(one: number): number { return (pick(one) === pick(one) ? 1 : 0) + (pick(one - 1) === undefined ? 2 : 0) + (pick(one) ? 4 : 0); }";
   const refusal = async () => {
     const result = await compile(program, options("standalone", "entry.ts"));
     expect(result.success).toBe(false);
@@ -500,7 +501,7 @@ describe("#7354 D1/T — the census on a dynamic-value program", () => {
   const IDS = ["native.js.value.strict_eq", "native.js.value.to_boolean", "native.js.value.undefined"];
 
   it("presents the unaltered program", async () => {
-    expect(((await present(program, "entry.ts")).main as () => number)()).toBe(7);
+    expect(((await present(program, "entry.ts")).main as (one: number) => number)(1)).toBe(7);
   });
 
   // (#7354 Str) No string reaches the carrier here, so strict equality keeps its string-free body and the setup
@@ -547,9 +548,9 @@ describe("#7354 Ty — the census on typeof comparisons", () => {
   // The number and Boolean `typeof` tag tests bind the native value and Boolean resources' existing predicates;
   // (#7354 Str2 merge) the string test is the dynamic-value resources' own.
   const program =
-    "let held: any = undefined;\nfunction id(v: any): any { held = v; return held; }\n" +
-    'export function main(): number { return (typeof id(1) === "number" ? 1 : 0) + (typeof id(true) === "boolean" ? 2 : 0) +' +
-    ' (typeof id("a") === "string" ? 4 : 0); }';
+    'function pick(n: number): any { return n === 1 ? 1 : n === 2 ? true : "a"; }\n' +
+    'export function main(one: number): number { return (typeof pick(one) === "number" ? 1 : 0) + (typeof pick(one + 1) === "boolean" ? 2 : 0) +' +
+    ' (typeof pick(one + 2) === "string" ? 4 : 0); }';
   const refusal = async () => {
     const result = await compile(program, options("standalone", "entry.ts"));
     expect(result.success).toBe(false);
@@ -559,7 +560,7 @@ describe("#7354 Ty — the census on typeof comparisons", () => {
   const IDS = ["native.js.value.is_number", "native.js.value.is_boolean", "native.js.value.is_string"];
 
   it("presents the unaltered program", async () => {
-    expect(((await present(program, "entry.ts")).main as () => number)()).toBe(7);
+    expect(((await present(program, "entry.ts")).main as (one: number) => number)(1)).toBe(7);
   });
 
   it.each(IDS)("refuses a census that drops %s", async (id) => {

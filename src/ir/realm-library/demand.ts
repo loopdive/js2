@@ -8,7 +8,7 @@ import {
   isNonReferenceName,
   outermostParenthesized,
 } from "../../shared/binding-writes.js";
-import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
+import { takenPropertyName } from "../bindings/destructuring-pattern-shape.js";
 import { planTopLevelThis } from "../functions/this-binding.js";
 import { moduleDeclares } from "../modules/module-declares.js";
 import { moduleBindingLexicalFlags, moduleInitBindings } from "../modules/module-init-vars.js";
@@ -79,13 +79,7 @@ function isPropertyKey(node: ts.Identifier | ts.StringLiteralLike): boolean {
   const { parent } = name;
   if (ts.isPropertyAccessExpression(parent)) return parent.name === name;
   if (ts.isElementAccessExpression(parent)) return parent.argumentExpression === name && !ts.isIdentifier(name);
-  if (ts.isBindingElement(parent))
-    return ts.isObjectBindingPattern(parent.parent) && (parent.propertyName ?? parent.name) === name;
-  return (
-    (ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) &&
-    parent.name === name &&
-    isAssignmentPatternPart(parent.parent)
-  );
+  return takenPropertyName(parent) === name;
 }
 
 /** `{ k: v }`, `{ k() {} }`, `class { k; }`: enumeration hands the name to code as a string. */

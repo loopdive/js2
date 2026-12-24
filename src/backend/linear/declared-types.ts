@@ -6,7 +6,8 @@
 // A reference that can hold any JavaScript value or object is a NaN-boxed QuickJS `JSValue` in an i64. So is a
 // reference to a string of unknown form, because only the tag tells a rope from a flat string. (#8427) A number and a
 // Boolean have no record: the `JSValue` is all there is. A reference to a record or sequence of one other type is its
-// address in an i32, and a function is its slot in the function table.
+// address in an i32, and a function is its slot in the function table. (#8647) In a closed module the tag of a boxed
+// reference is the number of the object's type.
 
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { ArrayTypeDef, FuncTypeDef, StructTypeDef, TypeDef } from "../../wasm/model/module-records.js";
@@ -16,6 +17,7 @@ import { canonicalTypes } from "../../wasm/physical/canonical-types.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
 import { I32, I64 } from "./emit.js";
+import { type Interval, type Primitive, PRIVATE_ENCODING, PUBLIC_ENCODING, type ValueEncoding } from "./value-code.js";
 
 type Definition = FuncTypeDef | StructTypeDef | ArrayTypeDef;
 
@@ -25,7 +27,6 @@ export const isNeverNull = (type: ValType): boolean => type.kind === "ref" || ty
 export const withNull = (type: ValType): ValType =>
   type.kind === "ref" ? { ...type, kind: "ref_null" } : type.kind === "ref_extern" ? { kind: "externref" } : type;
 export const withoutNull = (type: ValType): ValType => (type.kind === "ref_null" ? { ...type, kind: "ref" } : type);
-export type Primitive = Extract<RecordRole, "number" | "boolean">;
 
 export class DeclaredTypes {
   readonly #definitions: readonly Definition[];
@@ -33,12 +34,15 @@ export class DeclaredTypes {
   /** Two declarations of one structure and role are one type and share a canonical number. */
   readonly #canonical: readonly number[];
   /**
-   * By canonical number: preorder numbers over the subtype forest, from 1. A type and its subtypes are the interval
-   * `[first, last]`.
+   * By canonical number: preorder numbers over the subtype forest. A type and its subtypes are one interval. The
+   * numbers begin behind the public tags, so that a number can be a tag as it is.
    */
-  readonly #ranges: { first: number; last: number }[] = [];
+  readonly #ranges: Interval[] = [];
 
-  constructor(types: readonly TypeDef[]) {
+  readonly encoding: ValueEncoding;
+
+  /** `closed`: no reference leaves the module or enters it, so its values need not be a host's. */
+  constructor(types: readonly TypeDef[], closed: boolean) {
     const flat = indexPhysicalTypes(types).entries.map((entry) => entry.definition);
     this.#definitions = flat.map((d) => (d.kind === "sub" ? d.type : d));
     this.#parents = flat.map((d) => {
@@ -51,6 +55,8 @@ export class DeclaredTypes {
     });
     this.#canonical = canonicalTypes(types, new Map(), { id: 0 }, new Map(roles));
     this.#number();
+    this.encoding =
+      closed && this.objects().every((type) => this.#mayHaveOwnTag(type)) ? PRIVATE_ENCODING : PUBLIC_ENCODING;
     const subtype = this.#definitions.findIndex((d, type) => d.kind === "func" && this.#parents[type] !== undefined);
     if (subtype >= 0) fail(`function type ${subtype} has a supertype`);
     // Only the tag tells the forms of a string apart, so each form needs a role that gives it one.
@@ -69,13 +75,21 @@ export class DeclaredTypes {
       children.set(id, children.get(id) ?? new Set());
       (parent === undefined ? roots : children.get(this.#canonical[parent]!)!).add(id);
     });
-    let next = 1;
+    let next: number = JS_TAG.FLOAT64;
     const visit = (id: number): void => {
       const first = next++;
       children.get(id)!.forEach(visit);
       this.#ranges[id] = { first, last: next - 1 };
     };
     roots.forEach(visit);
+  }
+
+  /** Whether there is a tag for `type`, and a reference to it keeps its tag when it is widened to the parent type. */
+  #mayHaveOwnTag(type: number): boolean {
+    if (this.range(type).last >= JS_TAG.FLOAT64 + PRIVATE_ENCODING.recordTags) return false;
+    const parent = this.parent(type);
+    // A reference to a string of unknown form is a whole `JSValue`, so its forms have tags of their own.
+    return parent === undefined || this.role(parent) === "string" || this.#publicTag(parent) === this.#publicTag(type);
   }
 
   /** Every record and sequence type. */
@@ -117,7 +131,7 @@ export class DeclaredTypes {
   }
 
   /** The numbers of `type` and its subtypes; `type` itself has the first. */
-  range(type: number): { readonly first: number; readonly last: number } {
+  range(type: number): Interval {
     return this.#ranges[this.#canonical[type]!]!;
   }
   isSubtype(type: number, of: number): boolean {
@@ -127,8 +141,7 @@ export class DeclaredTypes {
   }
 
   /** The `JS_TAG_*` of a boxed reference to `type`, which its nearest ancestor with a role gives it. */
-  tag(type: number): number {
-    if (type === NO_OBJECT) return JS_TAG.MODULE; // only ever null, which carries no tag
+  #publicTag(type: number): number {
     for (let at: number | undefined = type; at !== undefined; at = this.parent(at)) {
       const role = this.role(at);
       if (role === "flat-string") return JS_TAG.STRING;
@@ -136,6 +149,13 @@ export class DeclaredTypes {
       if (role === "undefined") return JS_TAG.UNDEFINED;
     }
     return JS_TAG.MODULE;
+  }
+
+  /** The tags a boxed reference to a `type` can have; an object of just that type has the first. */
+  tags(type: number): Interval {
+    if (this.role(type) === "string") return { first: JS_TAG.STRING, last: JS_TAG.STRING_ROPE };
+    const tag = this.#publicTag(type);
+    return this.encoding.recordTags && tag === JS_TAG.MODULE ? this.range(type) : { first: tag, last: tag };
   }
 
   /** Whether a value of `type` is a whole `JSValue`. */

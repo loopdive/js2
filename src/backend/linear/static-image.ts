@@ -10,7 +10,6 @@ import { type NeutralInstr, SMALL_INTEGER } from "../../wasm/model/neutral-instr
 import {
   BLOCK_HEADER,
   JS_FLOAT64_ADDEND,
-  JS_NULL,
   JS_STRING_WIDE,
   JS_TAG,
   jsValue,
@@ -32,7 +31,7 @@ export class StaticImage {
   #view = new DataView(new ArrayBuffer(1 << 16));
   readonly #start: number;
   #end: number;
-  /** What the globals so far start with: an initializer may read an earlier one. */
+  /** What the globals so far start with, not widened to their types: an initializer may read an earlier one. */
   readonly #globals: Constant[] = [];
 
   /** `reserved`: the first address behind the memory the program shares with its host (#8920). */
@@ -52,11 +51,11 @@ export class StaticImage {
     return nonZeroSegments(new Uint8Array(this.#view.buffer, 0, this.#end), this.#start);
   }
 
-  /** The value a global starts with, in the carrier of `type`. */
-  global(initializer: readonly NeutralInstr[], type: ValType): Constant {
-    const constant = { type, value: this.#convert(this.#evaluate(initializer), type) };
-    this.#globals.push(constant);
-    return constant;
+  /** What a global of `type` starts with. `sourceType` is the type its initializer gives the value. */
+  global(initializer: readonly NeutralInstr[], type: ValType): Constant & { readonly sourceType: ValType } {
+    const source = this.#evaluate(initializer);
+    this.#globals.push(source);
+    return { type, value: this.#convert(source, type), sourceType: source.type };
   }
 
   #evaluate(initializer: readonly NeutralInstr[]): Constant {
@@ -68,7 +67,10 @@ export class StaticImage {
         case "i64.const":
         case "f32.const":
         case "f64.const":
-          stack.push({ type: { kind: instr.op.slice(0, 3) as "i32" | "i64" | "f32" | "f64" }, value: instr.value });
+          stack.push({
+            type: { kind: instr.op.slice(0, 3) as "i32" | "i64" | "f32" | "f64" },
+            value: instr.value,
+          });
           break;
         case "global.get":
           stack.push(this.#globals[instr.index]!);
@@ -95,7 +97,7 @@ export class StaticImage {
         case "integer.box":
           stack.push({
             type: { kind: "ref", typeIdx: SMALL_INTEGER },
-            value: jsValue(JS_TAG.INT, take(1)[0]!.value as number),
+            value: this.#types.encoding.integer.constant(take(1)[0]!.value as number),
           });
           break;
         case "record.new":
@@ -123,14 +125,16 @@ export class StaticImage {
 
   /** Null, or zero for a number. */
   #null(type: ValType): Constant {
-    return { type, value: this.#types.isValue(type) ? JS_NULL : type.kind === "i64" ? 0n : 0 };
+    return { type, value: this.#types.isValue(type) ? this.#types.encoding.nil : type.kind === "i64" ? 0n : 0 };
   }
 
   #convert({ type: from, value }: Constant, type: ValType): number | bigint {
     if (isNeverNull(type) && !isNeverNull(from))
       throw new Error(`linear backend: a constant that may be null is used as ${JSON.stringify(type)}`);
     if (!this.#types.isValue(type) || this.#types.isValue(from)) return value;
-    return value === 0 ? JS_NULL : jsValue(this.#types.tag((from as { typeIdx: number }).typeIdx), value as number);
+    if (value === 0) return this.#types.encoding.nil;
+    // A constant has the type of the instruction that made it, never a supertype.
+    return jsValue(this.#types.tags((from as { typeIdx: number }).typeIdx).first, value as number);
   }
 
   #record(typeIdx: number, values: readonly Constant[]): Constant {

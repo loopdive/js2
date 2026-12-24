@@ -5,10 +5,11 @@
 
 import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import type { ValType } from "../../wasm/model/instructions.js";
-import { BLOCK_HEADER, JS_STRING_LENGTH_MASK, JS_TAG, jsValue } from "../../shared/contracts/quickjs-layout.js";
+import { BLOCK_HEADER, JS_STRING_LENGTH_MASK, jsValue } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { withRoom } from "./memory-image.js";
 import { align, HEADER_TYPE, type Layouts } from "./record-layout.js";
+import { holdsAddress } from "./value-code.js";
 
 /** Where a block holds a reference, and whether that is a whole `JSValue`. */
 interface Reference {
@@ -81,10 +82,8 @@ export class LiveHeap {
   }
 
   #jsValue(value: bigint): bigint {
-    const tag = Number(value >> 32n);
-    // The tags of addresses; the one `undefined` is part of the static data.
-    if (tag < JS_TAG.STRING || tag >= JS_TAG.INT) return value;
-    return jsValue(tag, this.#address(Number(BigInt.asUintN(32, value))));
+    if (!holdsAddress(this.#types.encoding, value)) return value;
+    return jsValue(Number(value >> 32n), this.#address(Number(BigInt.asUintN(32, value))));
   }
 
   #address(address: number): number {
