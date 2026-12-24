@@ -30,10 +30,10 @@ import {
   type LiteralDynamicCodeSource,
   type LiteralDynamicCodeText,
   literalDynamicCodeTexts,
-  literalFunctionDeclaration,
   pairLiteralDynamicCodeSources,
-  usesReservedDynamicFunctionPrefix,
+  sourcesBesideEntry,
 } from "../ir/eval/literal-dynamic-code.js";
+import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from "../ir/eval/function-site-texts.js";
 import { failResult } from "../compiler/output.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
 import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
@@ -603,7 +603,12 @@ function present(
   const codeTexts =
     options.inferModuleStrictArguments === true || options.allowJs !== true
       ? []
-      : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!, isolatedEval);
+      : literalDynamicCodeTexts(
+          entryKey,
+          analyzedFiles[entryKey]!,
+          isolatedEval,
+          sourcesBesideEntry(analyzedAst.sourceFiles, analyzedAst.entryFile),
+        );
   // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
   if (
     codeTexts.some(({ kind }) => kind === "function") &&

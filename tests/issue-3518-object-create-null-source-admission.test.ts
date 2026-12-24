@@ -17,6 +17,8 @@ import { sourceInput, sourcePacket, requireProgram } from "./helpers/typed-progr
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
 
 const primary = "export function run(){ const x=Object.create(null); return 7; }";
+const used = "export function run(){ const x=Object.create(null); return x === null ? 8 : 7; }";
+const creates = { reads: new Set(), writes: new Set(), throws: false, creates: true };
 const symbol = "js.object.create-null";
 const external = { kind: "val", val: { kind: "externref" } } as const;
 
@@ -46,15 +48,15 @@ function instructions(functions: readonly IrFunction[]): IrInstr[] {
 
 describe("genuine bounded Object.create(null) source admission", () => {
   it("retains the unchanged source intrinsic, canonical ABI and symbolic provider through the codec", () => {
-    const { source } = sourcePacket({ "./entry.ts": primary });
+    const { source } = sourcePacket({ "./entry.ts": used });
     expect(source.inventory.allUnits.map((unit) => unit.kind)).toEqual(["top-level-function"]);
     const original = instructions(source.ir.functions).filter((row) => row.kind === "call");
     expect(original).toHaveLength(1);
     expect(original[0]!.target).toEqual(irIntrinsicFuncRef(symbol));
     expect(original[0]!.args).toEqual([]);
     expect(original[0]!.result).not.toBeNull();
-    expect(effectsOf(original[0]!)).toMatchObject({ reads: "any", writes: "any" });
-    const program = requireProgram(prepareWholeIrProgram(sourceInput({ "./entry.ts": primary })));
+    expect(effectsOf(original[0]!)).toMatchObject(creates);
+    const program = requireProgram(prepareWholeIrProgram(sourceInput({ "./entry.ts": used })));
     const canonical = irRuntimeCallableDeclaration(irIntrinsicFuncRef(symbol))!;
     expect(canonical).toMatchObject({ params: [], results: [external] });
     for (const candidate of [program, decodePreparedIrProgram(encodePreparedIrProgram(program))]) {
@@ -70,7 +72,7 @@ describe("genuine bounded Object.create(null) source admission", () => {
         expect(calls[0]!.target).toEqual(canonical.ref);
         expect(calls[0]!.args).toEqual([]);
         expect(calls[0]!.result).not.toBeNull();
-        expect(effectsOf(calls[0]!)).toMatchObject({ reads: "any", writes: "any" });
+        expect(effectsOf(calls[0]!)).toMatchObject(creates);
       }
       const entries = candidate.abi.entries.filter(
         (entry) =>
@@ -129,7 +131,7 @@ describe("genuine bounded Object.create(null) source admission", () => {
   it.each([
     "export function run(){ Object.create(null); return 7; }",
     "Object.create(null); export function run(){ return 7; }",
-  ])("retains discarded calls in genuine function and module roots: %s", (text) => {
+  ])("proves and then drops discarded calls in genuine function and module roots (#9052): %s", (text) => {
     const input = sourceInput({ "./entry.ts": text });
     const statement = input.entrySource.statements.find(ts.isExpressionStatement);
     if (statement) {
@@ -146,11 +148,7 @@ describe("genuine bounded Object.create(null) source admission", () => {
       for (const functions of [candidate.ir.functions, candidate.runtime[0]!.prepared.functions]) {
         const rows = instructions(functions);
         expect(rows.filter((row) => row.kind === "closure.new")).toHaveLength(0);
-        const calls = rows.filter((row) => row.kind === "call" && row.target.name === symbol);
-        expect(calls).toHaveLength(1);
-        expect(calls[0]!.target).toEqual(irIntrinsicFuncRef(symbol));
-        expect(calls[0]!.args).toEqual([]);
-        expect(effectsOf(calls[0]!)).toMatchObject({ reads: "any", writes: "any" });
+        expect(rows.filter((row) => row.kind === "call" && row.target.name === symbol)).toHaveLength(0);
       }
     }
   });
