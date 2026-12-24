@@ -41,6 +41,8 @@ import {
   IrVecAccess,
   irFnctor,
   irTypeEquals,
+  mapDirectUses,
+  mapTerminatorUses,
 } from "./nodes.js";
 import { irFnctorShapeEquals, validateIrFnctorShape, type IrFnctorShape } from "./fnctor-abi.js";
 import { copyIrPreparationData, type AllocSiteRegistry } from "./alloc-registry.js";
@@ -261,7 +263,7 @@ export class IrFunctionBuilder {
   }
 
   terminate(given: IrTerminator): void {
-    const terminator = given.kind === "return" ? this.convertedReturn(given) : given;
+    const terminator = mapTerminatorUses(given.kind === "return" ? this.convertedReturn(given) : given, this.made);
     const cur = this.requireBlock();
     this.finished.push({
       id: cur.id,
@@ -430,14 +432,16 @@ export class IrFunctionBuilder {
     elseValue: IrValueId;
     resultType: IrType;
   }): IrValueId {
+    const [then, thenValue] = this.madeInArm(args.then, args.thenValue);
+    const [orElse, elseValue] = this.madeInArm(args.else, args.elseValue);
     const result = this.freshValue(args.resultType);
     this.pushInstr({
       kind: "if",
       cond: args.cond,
-      then: args.then,
-      thenValue: args.thenValue,
-      else: args.else,
-      elseValue: args.elseValue,
+      then,
+      thenValue,
+      else: orElse,
+      elseValue,
       result,
       resultType: args.resultType,
     });
@@ -593,6 +597,29 @@ export class IrFunctionBuilder {
     this.pushInstr({ kind: "box", value, toType, result, resultType: toType, alloc });
     this.noteBox(result, value);
     return result;
+  }
+
+  private readonly deferred = new Map<IrValueId, () => IrValueId>();
+
+  /**
+   * (#9045) A value that `make` emits at each use, so one that only a rare path uses costs nothing elsewhere. `make` has
+   * no effect, and depends on nothing but values that are in scope here.
+   */
+  deferValue(type: IrType, make: () => IrValueId): IrValueId {
+    const value = this.freshValue(type);
+    this.deferred.set(value, make);
+    return value;
+  }
+
+  private made = (value: IrValueId): IrValueId => this.deferred.get(value)?.() ?? value;
+
+  /** An arm's value is made in the arm. */
+  private madeInArm(body: readonly IrInstr[], value: IrValueId): [readonly IrInstr[], IrValueId] {
+    let result = value;
+    const making = this.collectBodyInstrs(() => {
+      result = this.made(value);
+    });
+    return result === value ? [body, value] : [[...body, ...making], result];
   }
 
   private readonly boxOperands = new Map<IrValueId, IrValueId>();
@@ -1736,8 +1763,9 @@ export class IrFunctionBuilder {
    * the surrounding block's instr list.
    */
   private pushInstr(instr: IrInstr): void {
+    const complete = this.deferred.size > 0 ? mapDirectUses(instr, this.made) : instr;
     const buffer = this.bodyBuffer ?? this.requireBlock().instrs;
-    buffer.push(loweringTrace.placed(instr));
+    buffer.push(loweringTrace.placed(complete));
   }
 
   // --- slot allocation (slice 6 — #1169e) ---------------------------------

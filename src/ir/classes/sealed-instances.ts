@@ -25,6 +25,7 @@ import {
   instanceOf,
   intoContent,
   isInstance,
+  knownNullish,
   provenInstance,
   unboxed,
   valueType,
@@ -118,6 +119,9 @@ export class SealedMember {
   /** The [[Get]]: a number, a Boolean or a string where every receiver holds one, else the dynamic value. */
   read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
     const { key, hasOtherReceivers, receivers } = this.access;
+    const get = () => builder.emitDynMemberGet(receiver, namedKey(builder, key));
+    const present = this.withoutNullish(builder, receiver, get);
+    if (present) return present.read(builder, receiver);
     const slots = this.slots();
     const found = slots.length > 0 ? this.fields(builder, receiver, slots) : this.inherited(builder, receiver);
     const isComplete = found.length === receivers.length;
@@ -169,11 +173,17 @@ export class SealedMember {
   /** The [[Set]] of `value`, which was evaluated after the receiver. */
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean): void {
     const { key } = this.access;
+    const set = () => builder.emitDynMemberSet(receiver, namedKey(builder, key), boxed(builder, value), sloppy);
+    const present = this.withoutNullish(builder, receiver, set);
+    if (present) {
+      present.write(builder, receiver, value, sloppy);
+      return;
+    }
     const slots = this.slots();
     const from = (index: number): void => {
       const slot = slots[index];
       if (!slot) {
-        builder.emitDynMemberSet(receiver, namedKey(builder, key), boxed(builder, value), sloppy);
+        set();
         return;
       }
       const own = () => {
@@ -189,6 +199,22 @@ export class SealedMember {
       builder.emitIfStmt({ cond, then, else: builder.collectBodyInstrs(() => from(index + 1)) });
     };
     from(0);
+  }
+
+  /**
+   * The access of a receiver that is known as a reference and that a test here shows to be no null or undefined, for
+   * which `generic` throws. Undefined where the receiver has another form or is never null.
+   */
+  private withoutNullish(
+    builder: IrFunctionBuilder,
+    receiver: IrValueId,
+    generic: () => void,
+  ): SealedMember | undefined {
+    if (!this.access.mayBeNullish || this.access.hasOtherReceivers) return undefined;
+    const cond = knownNullish(builder, receiver);
+    if (cond === undefined) return undefined;
+    builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(generic), else: [] });
+    return new SealedMember({ ...this.access, mayBeNullish: false }, this.shapes, this.homes);
   }
 
   /** The slots of the receivers that have the key as a field. */

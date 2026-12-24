@@ -70,7 +70,9 @@ export function fromContent(builder: IrFunctionBuilder, content: IrValueId, stor
       ? box()
       : builder.emitIfElseValue(isUndefinedInstance(builder, content, storage), undefinedValue, box, irDynamic());
   const ofNull = absent === "undefined" ? undefinedValue : box;
-  const value = builder.emitIfElseValue(builder.emitRefIsNull(content), ofNull, present, irDynamic());
+  const value = builder.deferValue(irDynamic(), () =>
+    builder.emitIfElseValue(builder.emitRefIsNull(content), ofNull, present, irDynamic()),
+  );
   builder.noteBox(value, content);
   return value;
 }

@@ -2194,6 +2194,32 @@ export function collectTerminatorUses(block: IrBlock): readonly IrValueId[] {
   }
 }
 
+/** Rebuild `t` with each value it uses replaced by `mapUse(value)`; `t` itself when none changed. */
+export function mapTerminatorUses(t: IrTerminator, mapUse: (use: IrValueId) => IrValueId): IrTerminator {
+  const inBranch = (branch: IrBranch): IrBranch => {
+    const args = mapArray(branch.args, mapUse);
+    return args === branch.args ? branch : { ...branch, args };
+  };
+  switch (t.kind) {
+    case "return": {
+      const values = mapArray(t.values, mapUse);
+      return values === t.values ? t : { ...t, values };
+    }
+    case "br": {
+      const branch = inBranch(t.branch);
+      return branch === t.branch ? t : { ...t, branch };
+    }
+    case "br_if": {
+      const condition = mapUse(t.condition);
+      const [ifTrue, ifFalse] = [inBranch(t.ifTrue), inBranch(t.ifFalse)];
+      if (condition === t.condition && ifTrue === t.ifTrue && ifFalse === t.ifFalse) return t;
+      return { ...t, condition, ifTrue, ifFalse };
+    }
+    case "unreachable":
+      return t;
+  }
+}
+
 /**
  * Collect the SSA-value uses of `instr`. Shallow by default (== `directUses`);
  * with `{ deep: true }` it also walks every nested buffer via
