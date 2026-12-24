@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gapKind } from "../scripts/ir-census/gap-kind.mjs";
 import { commonJsProgram, type RequireTarget } from "../scripts/node-lib/commonjs.mts";
 import { libraryFacts, NodeLibrary } from "../scripts/node-lib/lib-source.mts";
-import { libraryText, missingParts } from "../scripts/node-lib/program.mts";
+import { libraryFiles, libraryText, missingParts } from "../scripts/node-lib/program.mts";
 import { primordialsText } from "../scripts/node-lib/primordials.mts";
 import { TOP_LEVEL, variantsOf, WHOLE } from "../scripts/node-lib/variants.mts";
 
@@ -278,6 +278,24 @@ exports.emitWarning = (warning) => process.nextTick((...args) => process.emit("w
     expect(gaps).toEqual([]);
   });
 
+  it("holds the module of a lazy export where the program names that export, if js2 has what it needs", () => {
+    const files = {
+      util: `const defineLazyProperties = () => {};
+defineLazyProperties(module.exports, 'internal/encoding', ['TextDecoder', 'TextEncoder']);
+defineLazyProperties(module.exports, 'internal/blob', ['Blob']);`,
+      "internal/encoding": "() => require('string_decoder');",
+      "internal/blob": "internalBinding('blob');",
+      string_decoder: "",
+      "internal/util/comparisons": "",
+      ...WARNING_FILES,
+    };
+    const held = (...words: string[]) =>
+      libraryFiles(library(files), ["util"], (name) => words.includes(name)).map(({ id }) => id);
+    expect(held()).not.toContain("internal/encoding");
+    expect(held("TextEncoder")).toEqual(expect.arrayContaining(["internal/encoding", "string_decoder"]));
+    expect(held("Blob")).toEqual(held());
+  });
+
   it("does not build a module that would read an undefined member or option", () => {
     expect(() => libraryText(library({ a: "const { gone } = internalBinding('util');" }), ["a"])).toThrow(
       "say nothing about a: internalBinding('util').gone",
@@ -329,6 +347,80 @@ describe("#8802 js2's bindings", () => {
     expect(getPromiseDetails(1)).toBe(undefined);
     expect(getPromiseDetails(promise({ promiseState: 0, promiseResult: "r" }))).toEqual([0]);
     expect(getPromiseDetails(promise({ promiseState: 2, promiseResult: "r" }))).toEqual([2, "r"]);
+  });
+
+  it("names what made an object whose prototypes do not tell", () => {
+    vi.stubGlobal("nodeTypes", { isFloat16Array: () => false, ...nodeTypes });
+    const files = {
+      a: `require("internal/util/types"); module.exports = internalBinding("util").getConstructorName;`,
+      "internal/util/types": "module.exports = nodeTypes;",
+    };
+    const nameOf = load(files, "a").require("a") as (value: object) => string;
+    function argumentsObject() {
+      // biome-ignore lint/style/noArguments: the object itself is asked for
+      return arguments;
+    }
+    const named = {
+      Object: [{}, new Proxy([], {})],
+      Array: [[]],
+      Function: [() => 0, class {}],
+      Error: [new Error("e")],
+      Arguments: [argumentsObject()],
+      Generator: [(function* () {})()],
+      Map: [new Map()],
+      MapIterator: [new Map().keys()],
+      Uint8Array: [new Uint8Array(1)],
+      SharedArrayBuffer: [new SharedArrayBuffer(1)],
+      Number: [Object(1)],
+      Symbol: [Object(Symbol())],
+    };
+    for (const [name, values] of Object.entries(named))
+      for (const value of values) {
+        if (!nodeTypes.isProxy(value)) Object.setPrototypeOf(value, null);
+        expect(nameOf(value)).toBe(name);
+      }
+  });
+
+  it("encodes and decodes UTF-8 as TextEncoder and TextDecoder do", () => {
+    vi.stubGlobal("nodeTypes", nodeTypes);
+    const files = {
+      a: `internalBinding("buffer"); require("internal/errors"); require("internal/util/types");
+module.exports = internalBinding("encoding_binding");`,
+      "internal/util/types": "module.exports = nodeTypes;",
+      "internal/errors": `const code = (name) => class extends TypeError { code = name; };
+exports.codes = {
+  ERR_INVALID_ARG_TYPE: code("ERR_INVALID_ARG_TYPE"),
+  ERR_ENCODING_INVALID_ENCODED_DATA: code("ERR_ENCODING_INVALID_ENCODED_DATA"),
+};`,
+      "internal/v8/startup_snapshot": "",
+    };
+    const { decodeUTF8, encodeInto, encodeIntoResults, encodeUtf8String } = load(files, "a").require("a");
+    for (const text of ["", "aé€😀z", "\ud800x\udc00", "\ufeffb"]) {
+      const bytes = new TextEncoder().encode(text);
+      expect(encodeUtf8String(text)).toEqual(bytes);
+      for (let size = 0; size <= bytes.length + 1; size++) {
+        const [ours, node] = [new Uint8Array(size), new Uint8Array(size)];
+        const { read, written } = new TextEncoder().encodeInto(text, node);
+        encodeInto(text, ours);
+        expect([...encodeIntoResults]).toEqual([read, written]);
+        expect(ours).toEqual(node);
+        const cut = bytes.slice(0, size);
+        for (const ignoreBOM of [true, false]) {
+          expect(decodeUTF8(cut, ignoreBOM, false)).toBe(new TextDecoder("utf-8", { ignoreBOM }).decode(cut));
+          expect(decodeUTF8(cut.buffer, ignoreBOM, false)).toBe(decodeUTF8(cut, ignoreBOM, false));
+        }
+      }
+    }
+    const thrown = (input: unknown): unknown => {
+      try {
+        return decodeUTF8(input, false, true);
+      } catch (error) {
+        return (error as { code: string }).code;
+      }
+    };
+    expect(thrown(new Uint8Array([97]))).toBe("a");
+    expect(thrown(new Uint8Array([255]))).toBe("ERR_ENCODING_INVALID_ENCODED_DATA");
+    expect(thrown("a")).toBe("ERR_INVALID_ARG_TYPE");
   });
 
   it("tells objects by their internal slots", () => {

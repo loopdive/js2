@@ -107,32 +107,51 @@ const WARNINGS = [
 const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["util", ["internal/util/comparisons", ...WARNINGS]],
   ["assert", ["internal/util/comparisons"]],
+  // UTF-16, in a Node without ICU.
+  ["internal/encoding", ["string_decoder"]],
   // Every error with a code: `path.join(1)`.
   ["internal/errors", ["internal/v8/startup_snapshot"]],
 ]);
 
+/** Whether the files of a program have the word `name` in their text. */
+export type Mentions = (name: string) => boolean;
+const mentionsNothing: Mentions = () => false;
+
 /** The files a program with the modules `ids` holds, and the ids `lib/` has no file for. */
-function programFiles(library: NodeLibrary, ids: readonly string[]): ReturnType<NodeLibrary["closure"]> {
-  const firstUsed = library
-    .closure(ids)
-    .files.flatMap(({ id, process }) => [
+function programFiles(
+  library: NodeLibrary,
+  ids: readonly string[],
+  mentions: Mentions,
+): ReturnType<NodeLibrary["closure"]> {
+  const { files, missing } = library.closure(ids);
+  const entered = new Set([...files.map(({ id }) => id), ...missing]);
+  const firstUsed = files
+    .flatMap(({ id, process, lazyExports }) => [
       ...(FIRST_USE.get(id) ?? []),
       ...(!id.startsWith("internal/") && process.includes("emitWarning") ? WARNINGS : []),
-    ]);
-  const { files, missing } = library.closure([...ids, ...firstUsed]);
+      ...lazyExports.flatMap(({ name, members }) =>
+        members.some(mentions) && missingParts(library, name).length === 0 ? [name] : [],
+      ),
+    ])
+    .filter((id) => !entered.has(id));
+  if (firstUsed.length > 0) return programFiles(library, [...ids, ...firstUsed], mentions);
   return { files: withoutLoader(files), missing };
 }
 
 /** The files a program with the public modules `ids` holds; `runtime/loader.js` stands for Node's loader. */
-export function libraryFiles(library: NodeLibrary, ids: readonly string[]): LibraryFile[] {
-  const { files, missing } = programFiles(library, ids);
+export function libraryFiles(
+  library: NodeLibrary,
+  ids: readonly string[],
+  mentions: Mentions = mentionsNothing,
+): LibraryFile[] {
+  const { files, missing } = programFiles(library, ids, mentions);
   if (missing.length > 0) throw new Error(`Node's lib has no module ${missing.join(", ")}`);
   return files;
 }
 
 /** What loading the module `id` asks for and js2 lacks: modules, and bindings as `internalBinding('x')`. */
 export function missingParts(library: NodeLibrary, id: string): string[] {
-  const { files, missing } = programFiles(library, [id]);
+  const { files, missing } = programFiles(library, [id], mentionsNothing);
   const bindings = files
     .flatMap((file) => file.bindings.filter(({ lazy }) => !lazy).map(({ name }) => name))
     .filter((name) => bindingSource(name) === undefined);
@@ -141,10 +160,11 @@ export function missingParts(library: NodeLibrary, id: string): string[] {
 
 /**
  * An expression: the function `(gaps, cwd) => require` for the public modules `ids`. What the program asks for beyond
- * the files that load with them, or of a binding js2 lacks, throws and goes to the array `gaps`.
+ * the files that load with them, or of a binding js2 lacks, throws and goes to the array `gaps`. An export such as
+ * `util.parseArgs`, which loads a module of its own, is there where the program `mentions` it.
  */
-export function libraryText(library: NodeLibrary, ids: readonly string[]): string {
-  const files = libraryFiles(library, ids);
+export function libraryText(library: NodeLibrary, ids: readonly string[], mentions?: Mentions): string {
+  const files = libraryFiles(library, ids, mentions);
   checkMembers(files);
   const names = new Set(files.flatMap((file) => file.primordials));
   const primordials = primordialsText(library.primordialsSource(), names);

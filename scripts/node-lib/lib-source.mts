@@ -25,6 +25,12 @@ export interface BindingUse extends LibraryUse {
   readonly members: readonly string[];
 }
 
+/** `defineLazyProperties(module.exports, '<name>', ['<member>'])`: exports that load another module at their first use. */
+export interface LazyExports {
+  readonly name: string;
+  readonly members: readonly string[];
+}
+
 export interface LibraryFile {
   readonly id: string;
   /** js2's own file (`runtime/lib/`) in place of Node's, a part of js2 as a binding is (`program.mts`). */
@@ -32,6 +38,7 @@ export interface LibraryFile {
   readonly text: string;
   readonly lines: number;
   readonly requires: readonly LibraryUse[];
+  readonly lazyExports: readonly LazyExports[];
   readonly bindings: readonly BindingUse[];
   readonly primordials: readonly string[];
   /** The members of `process` it reads. */
@@ -70,12 +77,21 @@ function literalArgument(node: ts.Node, callee: string): string | undefined {
   return argument && ts.isStringLiteralLike(argument) ? argument.text : undefined;
 }
 
+/** The lazy exports `node` defines. */
+function lazyExportsOf(node: ts.Node): LazyExports[] {
+  if (!isCallOf(node, "defineLazyProperties")) return [];
+  const [, name, members] = node.arguments;
+  if (!name || !ts.isStringLiteralLike(name) || !members || !ts.isArrayLiteralExpression(members)) return [];
+  return [{ name: name.text, members: members.elements.filter(ts.isStringLiteralLike).map(({ text }) => text) }];
+}
+
 export function libraryFacts(id: string, text: string, standIn = false): LibraryFile {
   const source = ts.createSourceFile(`${id}.js`, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const requires = new Map<string, boolean>();
   const bindings = new Map<string, { lazy: boolean; members: Set<string> }>();
   const members = { primordials: new Set<string>(), process: new Set<string>() };
   const options = new Set<string>();
+  const lazyExports: LazyExports[] = [];
   const visit = (node: ts.Node, lazy: boolean, inBranch: boolean): void => {
     if (isCallOf(node, "require")) {
       const required = literalArgument(node, "require") ?? COMPUTED_SPECIFIER;
@@ -88,6 +104,7 @@ export function libraryFacts(id: string, text: string, standIn = false): Library
       for (const member of membersRead(node as ts.Expression)) known.members.add(member);
       bindings.set(binding, known);
     }
+    lazyExports.push(...lazyExportsOf(node));
     const option = literalArgument(node, "getOptionValue");
     if (option !== undefined) options.add(option);
     if (ts.isIdentifier(node) && (node.text === "primordials" || node.text === "process"))
@@ -103,6 +120,7 @@ export function libraryFacts(id: string, text: string, standIn = false): Library
     text,
     lines: text.split("\n").length - 1,
     requires: [...requires].map(([name, lazy]) => ({ name, lazy })),
+    lazyExports,
     bindings: [...bindings].map(([name, { lazy, members }]) => ({ name, lazy, members: [...members] })),
     // `globalThis: { Float16Array }` is a read of the global object, not of another primordial.
     primordials: [...members.primordials].filter((member) => !member.includes(".")),

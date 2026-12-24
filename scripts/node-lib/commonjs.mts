@@ -35,10 +35,11 @@ function fileRecord(file: string, targets: ReadonlyMap<string, RequireTarget>): 
 export function commonJsProgram(library: NodeLibrary, graph: RequireGraph, main: string, cwd: string): string {
   const targets = [...graph.values()].flatMap((file) => [...file.values()]);
   const builtins = new Set(targets.flatMap((target) => ("builtin" in target ? [target.builtin] : [])));
+  const words = new Set([...graph.keys()].flatMap((file) => readFileSync(file, "utf8").match(/[\w$]+/g) ?? []));
   // Node's modules bring primordials and bindings, which a program of its own files alone does without.
   const requireBuiltin =
     builtins.size > 0
-      ? `(${libraryText(library, [...builtins])})(gaps, ${JSON.stringify(cwd)})`
+      ? `(${libraryText(library, [...builtins], (name) => words.has(name))})(gaps, ${JSON.stringify(cwd)})`
       : wrap("id", "gaps.push(id);\nthrow new Error(id);");
   return `(function () {
 const gaps = [];
