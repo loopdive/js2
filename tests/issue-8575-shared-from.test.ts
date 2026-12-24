@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { abortBodies, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 90_000;
@@ -109,16 +109,16 @@ var out = "" + one(Array, [1]) + two(Uint8Array, [2], function (v) { return v; }
   );
 
   it(
-    "leaves a refusal to the function that calls it, in a program with a `Symbol` of its own",
+    "converts the elements in a program with a `Symbol` of its own (#8880)",
     async () => {
-      const refused = await abortBodies(
+      await agreesWithNode(
         `function use(a) { return Uint8Array.from(a); }
 function own(Symbol) { return Symbol; }
-own(1);
-var out = "fine";`,
+var out = "" + use([own(1), { valueOf: function () { return 2; } }]);`,
+        true,
         runnerOptions(),
+        freshRealmOut,
       );
-      expect(refused).toEqual([expect.stringMatching(/^use: .*in a program that names 'Symbol'/)]);
     },
     SLOW,
   );

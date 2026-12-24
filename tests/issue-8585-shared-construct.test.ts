@@ -6,13 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { compileAfterRpc, compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import {
-  abortBodies,
-  agreesWithNode,
-  freshRealmOut,
-  preparedOptions,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
@@ -171,16 +165,16 @@ var out = "" + made(values[0]);`);
   );
 
   it(
-    "leaves a refusal to the function that constructs, in a program with a `Symbol` of its own",
+    "converts the elements in a program with a `Symbol` of its own (#8880)",
     async () => {
-      const refused = await abortBodies(
+      await agreesWithNode(
         `function use(a) { return new Uint8Array(a); }
 function own(Symbol) { return Symbol; }
-own(1);
-var out = "fine";`,
+var out = "" + use([own(1), { valueOf: function () { return 2; } }]);`,
+        true,
         runnerOptions(),
+        freshRealmOut,
       );
-      expect(refused).toEqual([expect.stringMatching(/^use: .*in a program that names 'Symbol'/)]);
     },
     SLOW,
   );

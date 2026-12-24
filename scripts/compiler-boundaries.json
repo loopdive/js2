@@ -15,33 +15,6 @@
   "moduleExtensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
   "layers": [
     {
-      "id": "foundation",
-      "status": "active",
-      "roots": ["src/shared/contracts"],
-      "required": true,
-      "entries": [
-        "src/shared/contracts/source-origin.ts",
-        "src/shared/contracts/ir-identity.ts",
-        "src/shared/contracts/identity-values.ts",
-        "src/shared/contracts/ir-counted-string-identity.ts",
-        "src/shared/contracts/ir-preparation-failure.ts",
-        "src/shared/contracts/ir-unit-inventory.ts",
-        "src/shared/contracts/ir-preparation-errors.ts",
-        "src/shared/contracts/ir-counted-string-site-id.ts",
-        "src/shared/contracts/string-surrogate.ts",
-        "src/shared/contracts/regexp-global-answer.ts",
-        "src/shared/contracts/linear-memory-layout.ts",
-        "src/shared/contracts/f64-value-markers.ts",
-        "src/shared/contracts/prepared-validation.ts",
-        "src/shared/contracts/prepared-call-profile.ts",
-        "src/shared/contracts/native-slots.ts",
-        "src/shared/contracts/provided-global-name.ts",
-        "src/shared/contracts/descriptor-word.ts",
-        "src/shared/contracts/function-constructor-kind.ts"
-      ],
-      "minModules": 12
-    },
-    {
       "id": "wasm-model",
       "status": "active",
       "roots": ["src/wasm/model"],
@@ -482,7 +455,13 @@
     {
       "id": "native-runtime",
       "status": "active",
-      "roots": ["src/runtime/wasmgc", "src/stdlib/date", "src/stdlib/library-function.ts"],
+      "roots": [
+        "src/runtime/wasmgc",
+        "src/stdlib/date",
+        "src/stdlib/library-function.ts",
+        "src/stdlib/number",
+        "src/stdlib/text.ts"
+      ],
       "required": true,
       "entries": [
         "src/runtime/wasmgc/async/microtask-queue-bodies.ts",
@@ -528,7 +507,7 @@
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
-        "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
+        "src/stdlib/number/exact-decimal.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/scan-proven-trivia.ts",
@@ -712,6 +691,33 @@
       "status": "debt",
       "roots": [],
       "entries": []
+    },
+    {
+      "id": "foundation",
+      "status": "active",
+      "roots": ["src/shared/contracts"],
+      "required": true,
+      "entries": [
+        "src/shared/contracts/source-origin.ts",
+        "src/shared/contracts/ir-identity.ts",
+        "src/shared/contracts/identity-values.ts",
+        "src/shared/contracts/ir-counted-string-identity.ts",
+        "src/shared/contracts/ir-preparation-failure.ts",
+        "src/shared/contracts/ir-unit-inventory.ts",
+        "src/shared/contracts/ir-preparation-errors.ts",
+        "src/shared/contracts/ir-counted-string-site-id.ts",
+        "src/shared/contracts/string-surrogate.ts",
+        "src/shared/contracts/regexp-global-answer.ts",
+        "src/shared/contracts/linear-memory-layout.ts",
+        "src/shared/contracts/f64-value-markers.ts",
+        "src/shared/contracts/prepared-validation.ts",
+        "src/shared/contracts/prepared-call-profile.ts",
+        "src/shared/contracts/native-slots.ts",
+        "src/shared/contracts/provided-global-name.ts",
+        "src/shared/contracts/descriptor-word.ts",
+        "src/shared/contracts/function-constructor-kind.ts"
+      ],
+      "minModules": 12
     }
   ],
   "allowedEdges": {
@@ -2178,6 +2184,10 @@
     }
   ],
   "moves": [
+    {
+      "from": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
+      "to": "src/stdlib/number/exact-decimal.ts"
+    },
     {
       "from": "src/codegen/regex-runtime/dsl.ts",
       "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts"
@@ -15648,6 +15658,14 @@
       "nextBoundary": "Number forwarding uses the mixed IR node aliases and the inliner operand walker. Separate their type closure and intrinsic signature checks before moving to ir-passes."
     },
     {
+      "path": "src/ir/passes/library-words.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8884",
+      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
+    },
+    {
       "path": "src/ir/passes/narrow-integers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18242,41 +18260,6 @@
     },
     {
       "path": "src/runtime/wasmgc/values/string-affix-body.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/ascii-cursor-checks.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/ascii-radix-reduction.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/cursor-slice-advance.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/regexp-literal-replace-probe.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/regexp-test-probe.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/string-prototype-data.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -21689,7 +21672,22 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/stdlib/date/text.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/stdlib/library-function.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/stdlib/number/exact-decimal.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/stdlib/text.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -21799,6 +21797,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-code-point.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-repeat.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21873,6 +21876,22 @@
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
       "nextBoundary": "One evaluator of a key expression's values (#7628); moves with realm-member-writes.ts under frontend/ts. Debt: class-accessor-safety.ts (destination ir-core) imports it for exactPreparedAccessorExpressionKey; ir-core may not import frontend-ts, so that caller's key reading leaves ir-core with the frontend half, and ir-core receives the exact key as a string."
+    },
+    {
+      "path": "src/ir/realm/declared-name-binding.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rule for what a declaration binds its name to (the declaration half of builtin-global-binding.ts); moves with builtin-global-binding.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/realm/name-writes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rule for the names a node writes (the write half of builtin-global-binding.ts); moves with builtin-global-binding.ts under frontend/ts."
     },
     {
       "path": "src/ir/realm/realm-member-writes.ts",
@@ -23109,6 +23128,36 @@
       "path": "src/ir/program/dynamic-atomics.ts",
       "state": "clean",
       "layer": "ir-program"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/ascii-cursor-checks.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/ascii-radix-reduction.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/cursor-slice-advance.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-literal-replace-probe.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-test-probe.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/string-prototype-data.ts",
+      "state": "clean",
+      "layer": "native-runtime"
     }
   ]
 }

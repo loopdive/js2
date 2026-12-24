@@ -16,7 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
-import type { LowerLibraryFunction } from "./native-library-rows.js";
+import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
 import { fillMathRandom, reserveMathRandom, type MathRandomReservations } from "./native-math-random.js";
@@ -176,9 +176,9 @@ import {
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
-import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
+import { nativeBuiltinFunctionRequestDependencies, stringLayout } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
-import { buildNumberExactDecimalBody } from "../../../runtime/wasmgc/values/number-exact-decimal-body.js";
+import { EXACT_DECIMAL } from "../../../stdlib/number/exact-decimal.js";
 import type { NativeErrorReservations } from "./native-errors.js";
 import {
   nativeDescriptorStringWrapperType,
@@ -294,9 +294,6 @@ function heldObject(
     ? readBuiltinRealmGlobal(d, object.global)
     : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
-/** The types of the program's strings. */
-const stringLayout = (tx: PhysicalModuleReservations, kernel: NativeBuiltinFunctionReservations) =>
-  nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
 /** (#7561) The wrapper methods `wrapper-data` answers, in `WRAPPER_DATA` order, and V8's wrong-receiver message. */
 const WRAPPER_METHODS = ["valueOf", "toString"] as const;
 const wrapperMethodMessage = (kind: string, method: string) =>
@@ -337,7 +334,10 @@ type Body = (
  */
 interface OwnHelper {
   readonly name: string;
-  readonly signature: Signature;
+  /** A function of the module's types where the signature names one. */
+  readonly signature:
+    | Signature
+    | ((dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) => Signature);
   readonly needs?: readonly OwnHelper[];
   readonly body: (
     dependencies: NativeSourceObjectDependencies,
@@ -565,11 +565,7 @@ const stringCaseRow: Row = {
 const stringTrimRow = (narrow: typeof trimStringBounds): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   body: ({ kernel, flatten }, tx) =>
-    buildStringTrimDefinition(
-      nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-      flatten.flatten.handle,
-      narrow,
-    ),
+    buildStringTrimDefinition(stringLayout(tx, kernel), flatten.flatten.handle, narrow),
 });
 /** (#8572) A URI function's row: Encode or Decode (`build`) of param 0, `component` or not. */
 const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): Row => ({
@@ -893,11 +889,7 @@ const ROWS = {
   },
   "js.object.json-quote": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, flatten }, tx) =>
-      buildJsonQuoteDefinition(
-        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-        flatten.flatten.handle,
-      ),
+    body: ({ kernel, flatten }, tx) => buildJsonQuoteDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
   },
   "js.object.create-raw-json": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -1201,10 +1193,7 @@ const ROWS = {
       });
     },
   },
-  "js.object.number-format-exact": {
-    signature: { params: [F64, I32, I32], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => buildNumberExactDecimalBody(stringLayout(tx, kernel)),
-  },
+  "js.object.number-format-exact": libraryRow(EXACT_DECIMAL),
   "js.object.wrapper-data": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
     literals: NATIVE_WRAPPER_CONSTRUCTORS.flatMap((kind) =>
@@ -1384,7 +1373,8 @@ export function reserveNativeSourceObjectResources(
     if (listed !== undefined) return listed;
     helper.needs?.forEach(reserveOwn);
     const key = realmKey + ":source-objects:helper:" + helper.name;
-    const { params, results } = helper.signature;
+    const { signature } = helper;
+    const { params, results } = typeof signature === "function" ? signature(dependencies, tx) : signature;
     const token = tx.reserveFunction(key, key, { params: [...params], results: [...results] });
     helpers.set(helper, token);
     return token;

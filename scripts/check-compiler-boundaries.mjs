@@ -423,13 +423,15 @@ export function checkCompilerBoundaries({
     try {
       const previous = JSON.parse(previousText);
       validatePolicy(previous, (code, detail) => error("comparison-" + code, detail));
+      // An entry may leave only for the entry that `moves` names as its new home, in the same layer.
+      const newHome = new Map(policy.moves.filter(({ symbols }) => !symbols).map(({ from, to }) => [from, to]));
       for (const prior of previous.layers ?? []) {
         const now = layers.get(prior.id);
         if (
           prior.status === "active" &&
           (now?.status !== "active" ||
             now.minModules < prior.minModules ||
-            prior.entries.some((entry) => !now.entries.includes(entry)))
+            prior.entries.some((entry) => ![entry, newHome.get(entry)].some((home) => now.entries.includes(home))))
         )
           error("activation-demoted", prior.id);
       }
