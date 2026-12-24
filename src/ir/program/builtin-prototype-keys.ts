@@ -256,6 +256,7 @@ interface RealmFamilyNames {
   readonly promise: "Promise";
   readonly weakHolder: WeakHolderName;
   readonly disposableStack: typeof DISPOSABLE_STACK;
+  readonly iterator: "Iterator";
 }
 /**
  * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
@@ -410,6 +411,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("promise", ["Promise"]),
   ...constructors("weakHolder", WEAK_HOLDER_NAMES),
   ...constructors("disposableStack", [DISPOSABLE_STACK]),
+  ...constructors("iterator", ["Iterator"]),
 ]);
 
 /**
@@ -735,6 +737,7 @@ const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([
   ...SHARED_BUFFER_CONSTRUCTORS,
   "Atomics",
   ...WEAK_HOLDER_NAMES,
+  "Iterator",
 ]);
 export const STANDALONE_GLOBAL_NAMES: readonly string[] = [
   ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => !PROVIDED_BEFORE_HELD.has(name)), ...PROVIDED_GLOBAL_NAMES]),
@@ -884,6 +887,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["globalFunction", HELD_STRING_FUNCTION_NAMES],
   ["buffer", [...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHOD, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
   ["disposableStack", DISPOSABLE_STACK_METHODS],
+  ["iterator", ITERATOR_HELPER_NAMES],
 ];
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain

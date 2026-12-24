@@ -27,6 +27,7 @@ import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-dec
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import {
+  identifierValueSymbol,
   isNonReferenceName,
   occurrenceIsWriteTarget,
   outermostParenthesized,
@@ -399,10 +400,15 @@ function builtinGlobalFacts(
   const undeclaredByLib = (identifier: ts.Identifier) =>
     identifier.text === "globalThis" ||
     (identifier.text === "undefined" && checker.getSymbolAtLocation(identifier) !== undefined);
+  // (#8961) The lib declares `Iterator` as a type only, so its value has no symbol; nor has any name in a `with` body.
+  const typeOnlyInLib = (identifier: ts.Identifier) =>
+    identifier.text === "Iterator" &&
+    identifierValueSymbol(checker, identifier) === undefined &&
+    ts.findAncestor(identifier, ts.isWithStatement) === undefined;
   const pristine = (identifier: ts.Identifier) =>
     !live.has(identifier.text) &&
     !bindings.has(identifier.text) &&
-    (libOnly(identifier) || (undeclaredByLib(identifier) && noUser(identifier)));
+    (libOnly(identifier) || (undeclaredByLib(identifier) && noUser(identifier)) || typeOnlyInLib(identifier));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && !written.has("Object") && createCallees.every(pristine);
   const { writtenKeys, writesArraysByKey, ambiguousGlobalReads, unspelledReadKeys } = realmMemberFacts(

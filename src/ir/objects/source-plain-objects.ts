@@ -884,28 +884,28 @@ export function programObjects(
   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
   // read its @@iterator), needs String.prototype held, but makes no String object.
   if (iteratesString) realmFamilies.add("stringIterator");
-  const holdsIterators = iteratorKey || namesArrayIterationKind || holdsNamedIterators(syncGenerators, methodValues);
+  const holdsIterator = iteratorKey || namesArrayIterationKind || syncGenerators;
+  const readsConstructor = memberNames.has("constructor") || computedRead || readsDescriptors;
+  const iterators = iteratorReach(realmFamilies, methodValues, holdsIterator, readsConstructor);
   const mayHoldStringObjects = wrappers.has("String");
-  const reachesIterator = holdsIterators && (memberNames.has("constructor") || computedRead || readsDescriptors);
-  if (holdsIterators) holdLazyIterators(realmFamilies, lazyIteratorNames, reachesIterator, mayHoldStringObjects);
+  holdLazyIterators(realmFamilies, lazyIteratorNames, iterators, mayHoldStringObjects);
   if (callsStringMethods || iteratesString) holdWrapper(wrappers, realmFamilies, "String");
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
   if (readsNumberFormat) holdWrapper(wrappers, realmFamilies, "Number");
   if (namesIterableCollection) holdSetProtocol(realmFamilies, methodValues, memberNames);
   const functionValues = functionsCreated(madeFunctions, lane.inPlaceFunctions?.(realmFamilies.has("bigint")));
-  functions ||= functionValues.length > 0;
   present ||= functionValues.some(mayOwnPrototype);
   readsDescriptors ||=
     [...heldStatics].some(isDescriptorRead) || LOOKUP_METHODS.some((m) => methodNames.ofPrototypes.has(m));
   return {
-    ...whereTrue({ argumentsObjects, argumentLists, listsOwnKeys, iteratorKey, holdsIterators, delegatesYield }),
+    ...whereTrue({ argumentsObjects, argumentLists, listsOwnKeys, iteratorKey, delegatesYield, ...iterators }),
     ...whereTrue({ resizableBuffers, derivedClasses, readsDescriptors, globalNames: globalNames === "all" }),
-    ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp(), reachesIterator }),
+    ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp() }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
     ...(newTargetConstructors.size > 0 ? { newTargetConstructors } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
-    functions,
+    functions: functions || functionValues.length > 0,
     namesSymbol,
     prototypeMethodNames: methodNames.ofPrototypes,
     methodValues,
@@ -966,9 +966,10 @@ function reserveImplicitFamilies(
 function holdLazyIterators(
   realmFamilies: Set<RealmFamily>,
   names: Set<string>,
-  reachesIterator: boolean,
+  { holdsIterators, reachesIterator }: IteratorReach,
   stringObjects: boolean,
 ): void {
+  if (!holdsIterators) return;
   if (!reachesIterator) ITERATOR_STATICS.forEach(([name]) => names.delete(name));
   if (names.size === 0 || !holdsIteratorFamily(realmFamilies)) return;
   realmFamilies.add("lazyIterator");
@@ -989,12 +990,23 @@ function coroutineFamilies(node: ts.Node): readonly RealmFamily[] {
   return isAsyncGeneratorFunction(node) ? ["generator", "function", "promise", "asyncGenerator"] : [];
 }
 
+/** What of the iterators the source may reach (`ProgramObjects`): an iterator object, and %Iterator%. */
+type IteratorReach = { readonly [reach in "holdsIterators" | "reachesIterator"]: boolean };
 /**
- * (#8358) Whether a sync generator, or `keys`, `values` or `entries` read as a value, may answer the source an iterator.
- * (#8361) An async function's frame, of the generator family too, is none the source can reach.
+ * (#8358) An iterator object: `holds` where the source shows one, else what `keys`, `values` or `entries` read as a
+ * value answers. (#8361) An async function's frame, of the generator family too, is none the source can reach. (#8397)
+ * %Iterator%: that object's `constructor`, or (#8961) the global `Iterator`.
  */
-const holdsNamedIterators = (syncGenerators: boolean, methodValues: ReadonlySet<string>): boolean =>
-  syncGenerators || ITERATION_KINDS.some((kind) => methodValues.has(kind));
+function iteratorReach(
+  realmFamilies: ReadonlySet<RealmFamily>,
+  methodValues: ReadonlySet<string>,
+  holds: boolean,
+  readsConstructor: boolean,
+): IteratorReach {
+  const named = realmFamilies.has("iterator");
+  const holdsIterators = named || holds || ITERATION_KINDS.some((kind) => methodValues.has(kind));
+  return { holdsIterators, reachesIterator: named || (holdsIterators && readsConstructor) };
+}
 
 /**
  * (#8407) A Set method that takes another set calls that set's `has` and `keys` as values, and a Map's or a Set's
