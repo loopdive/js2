@@ -28,6 +28,9 @@ type CellBinding = Extract<ScopeBinding, { kind: "local" }> & {
   readonly type: Extract<IrType, { kind: "boxed" }>;
 };
 
+export const isCell = (binding: ScopeBinding): binding is CellBinding =>
+  binding.kind === "local" && binding.type.kind === "boxed";
+
 /** Bind the entry lexicals of the list `statements` stand in, before a function of the list is made. */
 export function bindEntryLexicals(statements: readonly ts.Statement[], cx: CaptureCellContext & LaneContext): void {
   const list = lexicalListOf(statements[0]);

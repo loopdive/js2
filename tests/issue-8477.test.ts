@@ -156,6 +156,28 @@ it(
 );
 
 it(
+  "a block of a try statement enters like any other",
+  () =>
+    printsAsNode(
+      `try { function g() { return k; } let k = 1; print(k + 1); } catch (e) { print(e.name); }
+try { print("t"); } finally { function h() { return m; } let m = 1; print(m + h()); }
+try { throw 1; } catch (e) { print(typeof q); function q() { return n + e; } let n = 1; print(q()); }`,
+    ),
+  SLOW,
+);
+
+it(
+  "a function that only dead code would make leaves its function in place",
+  () =>
+    printsAsNode(
+      `function t(n) { if (false) { function g() { return m; } } let m = n * 2; return "a" + m; }
+function u(n) { if (false) { function g() { return m; } } var m = n * 2; return m * 2 + 1; }
+print(t(1)); print(u(2));`,
+    ),
+  SLOW,
+);
+
+it(
   "an async function awaits such a function's answer",
   () =>
     printsAsNode(

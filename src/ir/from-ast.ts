@@ -300,6 +300,7 @@ import {
   bindEntryLexicals,
   type EntryCell,
   initializeEntryLexical,
+  isCell,
   readCell,
   writeCell,
 } from "./functions/entry-lexical-cells.js";
@@ -2603,7 +2604,8 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
  * (#7354 L0c) A block's entry on the Prepared lane (its statements, or a case block's clauses together): each function
  * declaration of function code is a fresh cell of the block shadowing the outer name, valued like a body's. An Annex B
  * one (B.3.3.1) records its function's var binding, which its evaluation assigns (`evaluateBlockFunctionCell`). A simple
- * catch parameter can hide that binding from ordinary reads without changing the Annex B target.
+ * catch parameter can hide that binding from ordinary reads without changing the Annex B target. (#8477) The `let` and
+ * `const` that a function names before their declaration are bound first.
  * A block function of global code is the script's (`annexb-block-function-lowering.ts`).
  */
 function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx): void {
@@ -3027,7 +3029,7 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
   if (ts.isBlock(stmt)) {
     // Fork scope — declarations inside the block stay local to this arm.
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
-    hoistBlockFunctions(stmt.statements, childCx);
+    enterBlock(stmt, childCx);
     lowerStatementList(stmt.statements, childCx);
     return;
   }
@@ -5465,7 +5467,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       );
     }
     // (#1169c) The SSA value is the cell's reference; a read wants what the cell holds.
-    if (p.type.kind === "boxed") return readCell({ ...p, type: p.type }, expr.text, cx.builder);
+    if (isCell(p)) return readCell(p, expr.text, cx.builder);
     return p.value;
   }
   const update =
@@ -6627,8 +6629,8 @@ function lowerObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerCtx, hint
       }
       // If the local is refcell-typed, deref to expose the inner scalar
       // (the same logic the identifier-handler in lowerExpr applies).
-      if (found.type.kind === "boxed") {
-        const v = readCell({ ...found, type: found.type }, name, cx.builder);
+      if (isCell(found)) {
+        const v = readCell(found, name, cx.builder);
         built.push({ name, type: cx.builder.typeOf(v), value: v });
       } else {
         built.push({ name, type: found.type, value: found.value });
@@ -12637,7 +12639,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
   if (ts.isExportAssignment(stmt)) return void lowerDefaultExport(stmt, cx);
   if (ts.isBlock(stmt)) {
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
-    lowerScopedBlock(stmt.statements, childCx, (_, blockCx) => enterBlock(stmt, blockCx), lowerBodyStatements);
+    lowerBlockStatements(stmt, childCx);
     joinScopeStringEncodingFacts(cx.scope, [childCx.scope]);
     return;
   }
@@ -12800,9 +12802,9 @@ const IN_PLACE_HOST: InPlaceHost<LowerCtx> = {
   },
 };
 
-/** A block's statements, its functions bound at its entry (`hoistBlockFunctions`). */
-function lowerBlockStatements(statements: readonly ts.Statement[], cx: LowerCtx): void {
-  lowerScopedBlock(statements, cx, hoistBlockFunctions, lowerBodyStatements);
+/** The statements of `block` in its scope `cx`, entered first. */
+function lowerBlockStatements(block: ts.Block, cx: LowerCtx): void {
+  lowerScopedBlock(block.statements, cx, (_, blockCx) => enterBlock(block, blockCx), lowerBodyStatements);
 }
 
 function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
@@ -12822,7 +12824,7 @@ function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
   const closed = closedWithEnvironment(stmt, cx.builder, cx.funcName, cx.unselected, (literal) =>
     lowerObjectLiteral(literal, cx),
   );
-  lowerBlockStatements(closed.statements, {
+  lowerBlockStatements(closed.block, {
     ...cx,
     scope: new Map<string, ScopeBinding>([...cx.scope, ...closed.fields]),
   });
@@ -13382,7 +13384,7 @@ function storeIdentifierWrite(
     argumentObject.writeParameter(binding.cell, stored, cx.builder);
     return newValue;
   }
-  if (binding.kind === "local" && binding.type.kind === "boxed") {
+  if (isCell(binding)) {
     const newValue = lower(binding.type.inner);
     // (#7354 L0c) A cell of the dynamic value (the Prepared lane's) stores the value in the carrier.
     const stored =
@@ -13398,7 +13400,7 @@ function storeIdentifierWrite(
         `ir/from-ast: assignment to captured "${id.text}" (${describeIrType(binding.type.inner)}) got ${describeIrType(newType)} in ${cx.funcName}`,
       );
     }
-    writeCell({ ...binding, type: binding.type }, id.text, stored, cx.builder);
+    writeCell(binding, id.text, stored, cx.builder);
     return newValue;
   }
   if (binding.kind === "withField") {
@@ -13476,11 +13478,10 @@ function writableStorage(id: ts.Identifier, binding: ScopeBinding, action: strin
     const write = (value: IrValueId): void => builder.emitGlobalSet(binding.globalRef, value);
     return { storage: binding, logicalType: binding.type, read, write };
   }
-  if (binding.kind !== "local" || binding.type.kind !== "boxed") return refuseNonSlotWrite(id, action, cx);
-  const cell = { ...binding, type: binding.type };
-  const read = (): IrValueId => readCell(cell, id.text, builder);
-  const write = (value: IrValueId): void => builder.emitRefCellSet(cell.value, value);
-  return { storage: binding, logicalType: cell.type.inner, read, write };
+  if (!isCell(binding)) return refuseNonSlotWrite(id, action, cx);
+  const read = (): IrValueId => readCell(binding, id.text, builder);
+  const write = (value: IrValueId): void => builder.emitRefCellSet(binding.value, value);
+  return { storage: binding, logicalType: binding.type.inner, read, write };
 }
 
 /**
@@ -16986,7 +16987,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
   // ── Try body ────────────────────────────────────────────────────────
   const tryScope = new Map(cx.scope);
   const tryCx: LowerCtx = { ...cx, scope: tryScope };
-  const tryBody = cx.builder.collectBodyInstrs(() => lowerBlockStatements(stmt.tryBlock.statements, tryCx));
+  const tryBody = cx.builder.collectBodyInstrs(() => lowerBlockStatements(stmt.tryBlock, tryCx));
 
   // ── Catch handler ───────────────────────────────────────────────────
   let catchClause: { payloadSlot: number; body: readonly IrInstr[] } | undefined;
@@ -17011,7 +17012,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
         catchScope.set(name.text, hoisting.catchParameterSlot(catchScope.get(name.text), payloadSlot, catchIsCarrier));
         bindSharedLocal(declaration!, name.text, () => cx.builder.emitSlotReadAs(payloadSlot, irDynamic()), catchCx);
       }
-      lowerBlockStatements(stmt.catchClause!.block.statements, catchCx);
+      lowerBlockStatements(stmt.catchClause!.block, catchCx);
     });
     // Include writes on catch paths that throw before normal completion;
     // those paths still enter `finally` and must not retain narrower facts.
@@ -17032,7 +17033,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
   if (stmt.finallyBlock) {
     const finallyScope = new Map(joinedTryScope);
     const finallyCx: LowerCtx = { ...cx, scope: finallyScope };
-    finallyBody = cx.builder.collectBodyInstrs(() => lowerBlockStatements(stmt.finallyBlock!.statements, finallyCx));
+    finallyBody = cx.builder.collectBodyInstrs(() => lowerBlockStatements(stmt.finallyBlock!, finallyCx));
     continuationScope = finallyScope;
   }
 

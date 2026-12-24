@@ -117,8 +117,7 @@ After the review of 9657aa738a (2026-12-23), four errors of this change and an o
   root"). The refusal had no reason left: cell types are reserved on their own. It is gone. A program that takes nothing
   from the native runtime, not even a string, can still be refused, now with "nondefaultable reference widening …"
   (`function t() { if (false) { function g() { x; } } var x = 1; return x; } if (t() !== 1) throw 1;`).
-  **Lost against main:** the same program with `let x = 1`, where main never saw the dead function's name. Not called, the
-  whole program is refused; with `return x;` in `g`, `t` aborts for a dynamic value that flows into a number.
+  **Lost against main:** the same program with `let x = 1`, where main never saw the dead function's name.
 - **Older, on main too:** a call of an annotated nested function looked its captures up by name where the call stands.
   `const a = x; function g(): number { return a; } { const a = 50; return g(); }` answered 50. The call passes the
   binding that the function captured.
@@ -126,9 +125,13 @@ After the review of 9657aa738a (2026-12-23), four errors of this change and an o
 Tests outside this issue's own file:
 
 - `tests/issue-7354-l0c-annex-b.test.ts`: the row that expected the closure-root refusal agrees with node.
+- `tests/issue-7354-l0c-function-declarations.test.ts`: the two rows with a use before the `let` agree with node.
 - `tests/issue-8137-ir-generator-yield-try.test.ts`: a generator that reads another clause's binding agrees with node.
 - `tests/issue-8489.test.ts` loses its row "refuses a closure made before the declaration"; the program agrees with
   node now, as a row of `tests/issue-8477.test.ts`. With main merged in, "a number that becomes a string" agrees too.
 
 After the merge of main `f0ad10e963` (2026-12-24): `await g()` for a function in the function runs, since #8330 types the
-answer as the dynamic value.
+answer as the dynamic value. The blocks of a `try` statement and a block
+at the end of a function are entered by `enterBlock` too: a script's `try { function g() { … } }` did not make `g`, and a
+`let` that it named refused the program. A nested declaration that only dead code would make has no IR, so its `return`
+is no longer checked for a dynamic value that flows into a number; main refused that for a `var`.
