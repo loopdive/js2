@@ -7,6 +7,7 @@ import {
   buildIsProxyDefinition,
   buildProxyCallableDefinition,
   buildProxyCreateDefinition,
+  buildProxyRevokeDefinition,
   buildProxySlotDefinition,
   createProxyCarrierType,
   type ProxyOperand,
@@ -17,7 +18,7 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import { hasOptionalFields, type NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 
 const EXT = { kind: "externref" } as const;
@@ -30,8 +31,8 @@ export const usesProxies = (features: readonly string[]): boolean =>
 export const reserveNativeRealmProxies = (
   tx: PhysicalModuleReservations,
   key: string,
-  { privateElements }: NativeObjectLayoutReservations,
-): TypeReservation => tx.reserveType(key, createProxyCarrierType(privateElements !== undefined));
+  layouts: NativeObjectLayoutReservations,
+): TypeReservation => tx.reserveType(key, createProxyCarrierType(hasOptionalFields(layouts)));
 
 /** Where the realm holds proxies: their carrier. */
 export interface ProxyCarrier {
@@ -58,7 +59,15 @@ function carrier({ proxies }: ProxyCarrier, tx: PhysicalModuleReservations): num
   return tx.physicalIndex(proxies);
 }
 
-/** The rows of `js.object.is-proxy` and `js.object.proxy-*`. */
+/** The creation of a proxy, or (`linked`) of an object whose prototype is one: with its holder, where it has one. */
+const createBody = (linked: boolean) => (d: ProxyDependencies, tx: PhysicalModuleReservations) =>
+  buildProxyCreateDefinition(
+    carrier(d, tx),
+    linked,
+    hasOptionalFields(d.layouts) ? [{ op: "call", funcIdx: d.storage.createNull.handle }] : [],
+  );
+
+/** The rows of `js.object.is-proxy`, `js.object.proxy-*` and `js.object.create-linked`. */
 export const PROXY_ROWS = {
   "js.object.is-proxy": {
     signature: { params: [EXT], results: [I32] },
@@ -66,11 +75,7 @@ export const PROXY_ROWS = {
   },
   "js.object.proxy-create": {
     signature: { params: [EXT, EXT], results: [EXT] },
-    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) =>
-      buildProxyCreateDefinition(
-        carrier(d, tx),
-        d.layouts.privateElements ? [{ op: "call", funcIdx: d.storage.createNull.handle }] : [],
-      ),
+    body: createBody(false),
   },
   "js.object.proxy-target": {
     signature: { params: [EXT], results: [EXT] },
@@ -79,6 +84,18 @@ export const PROXY_ROWS = {
   "js.object.proxy-handler": {
     signature: { params: [EXT], results: [EXT] },
     body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "handler"),
+  },
+  "js.object.create-linked": {
+    signature: { params: [EXT, EXT, EXT], results: [EXT] },
+    body: createBody(true),
+  },
+  "js.object.proxy-link": {
+    signature: { params: [EXT], results: [EXT] },
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "link"),
+  },
+  "js.object.proxy-revoke": {
+    signature: { params: [EXT, EXT], results: [] },
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxyRevokeDefinition(carrier(d, tx)),
   },
   "js.object.proxy-callable": {
     signature: { params: [EXT], results: [I32] },

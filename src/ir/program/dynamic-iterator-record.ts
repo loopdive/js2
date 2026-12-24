@@ -20,7 +20,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import { elementAt, iteratedLength, type IndexedFamily } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
+import { iteratedLength, type IndexedFamily } from "./dynamic-array-like.js";
 import { getIterator, type Iterated, type IteratedFamily } from "./dynamic-for-of.js";
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import {
@@ -28,14 +29,13 @@ import {
   closeIterator,
   delegateDefaultStep,
   delegateStep,
-  iteratorStep,
+  iteratorStepValue,
   type CloseCompletion,
   type ProtocolMethod,
 } from "./dynamic-iterator-protocol.js";
 import { iterResult } from "./dynamic-generators.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getNamed } from "./dynamic-realm-calls.js";
-import { I32, i32Const } from "./dynamic-value-chains.js";
+import { I32, byCode, i32Const, type CodeTest } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -52,10 +52,17 @@ export interface IterationSlots {
   readonly value: number;
 }
 
-/** The family slot's code of each family, (#8401) and of an async iterator (`dynamic-async-iterator-record.ts`). */
-export const FAMILY_CODES = { iterator: 0, array: 1, typedArray: 2, async: 3 } as const satisfies Readonly<
-  Record<IteratedFamily | "async", number>
->;
+/**
+ * The family slot's code of each family, (#8401) of an async iterator and (#8415) of a value without an iterator, which
+ * is no iteration (`dynamic-async-iterator-record.ts`).
+ */
+export const FAMILY_CODES = {
+  iterator: 0,
+  array: 1,
+  typedArray: 2,
+  async: 3,
+  arrayLike: 4,
+} as const satisfies Readonly<Record<IteratedFamily | "async" | "arrayLike", number>>;
 
 export const WHAT = "iteration";
 
@@ -124,18 +131,6 @@ const familiesOf = (b: ObjectStaticBuilders): readonly IteratedFamily[] =>
     (family) => family === "iterator" || holdsFamily(b.program, family),
   );
 
-/** The instructions that test a value for an `i32` code, and the Boolean they answer. */
-type CodeTest = (code: number) => { readonly instrs: IrInstr[]; readonly is: IrValueId };
-
-/** `arm` of the case whose code `test` holds, each case's arm guarded by its code; the last one unguarded. */
-function byCode<K>(cases: readonly (readonly [K, number])[], test: CodeTest, arm: (key: K) => IrInstr[]): IrInstr[] {
-  const [last, ...rest] = [...cases].reverse();
-  return rest.reduce<IrInstr[]>((otherwise, [key, code]) => {
-    const { instrs, is } = test(code);
-    return [...instrs, statementIf(is, arm(key), otherwise)];
-  }, arm(last![0]));
-}
-
 /** `arm` of the family the slot holds. */
 export function byFamily(
   b: ObjectStaticBuilders,
@@ -158,13 +153,14 @@ export function byFamily(
 
 /** One step of a program iterator: IteratorStep, then Get(answer, "value") into the value slot where it proceeds. */
 function protocolStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSlots): IrInstr[] {
-  const [iterator, next, answer, proceed, value] = Array.from({ length: 5 }, b.fresh);
-  const read = getNamed(b, answer, "value", value);
+  const [iterator, next] = [b.fresh(), b.fresh()];
   return [
     readSlot(slots.iterator, iterator, CARRIER),
     readSlot(slots.next, next, CARRIER),
-    ...iteratorStep(b, instr, WHAT, { iterator, next }, answer, proceed),
-    statementIf(proceed, [...read.instrs, read.get, writeSlot(slots.value, value), ...writeDone(b, slots, false)]),
+    ...iteratorStepValue(b, instr, WHAT, { iterator, next }, (value) => [
+      writeSlot(slots.value, value),
+      ...writeDone(b, slots, false),
+    ]),
   ];
 }
 
@@ -177,7 +173,7 @@ function indexedStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSl
     ...iteratedLength(b, instr, family)(object, end),
     booleanOf("f64.lt", index, end, below),
     statementIf(below, [
-      ...elementAt(b, object, index, value),
+      ...getIndex(b, object, index, value),
       writeSlot(slots.value, value),
       ...successor(b, index, following),
       writeSlot(slots.index, following),

@@ -37,8 +37,9 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { emitF64IsUndefined } from "../numeric/f64-undefined-marker.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
-import { asVal, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { asVal, IN_BOUNDS, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
+import { emitRelativeIndex } from "./relative-index.js";
 import { IR_NUMBER_TO_STRING_FN } from "../string-runtime.js";
 import type { ValType } from "../types.js";
 
@@ -126,7 +127,7 @@ function stringElementNullable(receiver: IrVecSearchJoinReceiver): boolean {
 
 /** Read element `index` (in `[0, length)` by construction) as its logical type. */
 function readElement(receiver: IrVecSearchJoinReceiver, kind: ElementKind, index: IrValueId, b: IrFunctionBuilder) {
-  return b.emitVecGet(receiver.recv, index, kind === "string" ? STRING : irVal(receiver.elementValType));
+  return b.emitVecGet(receiver.recv, index, kind === "string" ? STRING : irVal(receiver.elementValType), IN_BOUNDS);
 }
 
 /** Lower the search value to the element family's carrier (f64 or string). */
@@ -186,40 +187,6 @@ function lowerNumber(arg: ts.Expression, what: string, host: IrVecSearchJoinHost
 }
 
 /**
- * The first index the scan visits: §23.1.3.17 steps 4-9 (upward) and
- * §23.1.3.20 steps 4-7 (downward) over `n = ToIntegerOrInfinity(fromIndex)`,
- * computed in f64 and saturated to i32. An infinite start lands outside
- * `[0, len)`, so the loop runs zero times. Absent `fromIndex`: `0` upward,
- * `len - 1` downward.
- */
-function emitSearchStart(
-  fromIndex: ts.Expression | undefined,
-  downward: boolean,
-  len: IrValueId,
-  host: IrVecSearchJoinHost,
-): IrValueId {
-  const b = host.builder;
-  if (fromIndex === undefined) return downward ? b.emitBinary("i32.sub", len, i32Const(b, 1), I32) : i32Const(b, 0);
-  const raw = lowerNumber(fromIndex, "fromIndex", host);
-  const zero = b.emitConst({ kind: "f64", value: 0 }, F64);
-  const notANumber = b.emitBinary("f64.ne", raw, raw, I32);
-  const n = b.emitSelect(notANumber, zero, b.emitUnary("f64.trunc", raw, F64), F64);
-  const length = b.emitUnary("f64.convert_i32_s", len, F64);
-  const fromEnd = b.emitBinary("f64.add", length, n, F64);
-  const nonNegative = b.emitBinary("f64.ge", n, zero, I32);
-  let start: IrValueId;
-  if (downward) {
-    const last = b.emitBinary("f64.sub", length, b.emitConst({ kind: "f64", value: 1 }, F64), F64);
-    const clamped = b.emitSelect(b.emitBinary("f64.lt", n, last, I32), n, last, F64);
-    start = b.emitSelect(nonNegative, clamped, fromEnd, F64);
-  } else {
-    const clamped = b.emitSelect(b.emitBinary("f64.lt", fromEnd, zero, I32), zero, fromEnd, F64);
-    start = b.emitSelect(nonNegative, n, clamped, F64);
-  }
-  return b.emitUnary("i32.trunc_sat_f64_s", start, I32);
-}
-
-/**
  * `found = -1; for (i = start; i in [0, len) && found < 0; i += step) if (match(i)) found = i;`
  * then `found` (indexOf / lastIndexOf, as f64) or `found >= 0` (includes,
  * boolean-branded).
@@ -233,14 +200,14 @@ function lowerSearch(
   host: IrVecSearchJoinHost,
 ): IrValueId {
   const b = host.builder;
-  // §23.1.3.17 step 1-3: the receiver's length is read before the search value
-  // is coerced, but neither has an observable side effect for a proven-number
-  // / proven-string argument, so the arguments are evaluated first (source order).
+  // The arguments are evaluated before the method reads the length (§23.1.3.17 step 2): one may change the array.
   const needle = lowerNeedle(arg, kind, host);
+  const from = fromIndex && lowerNumber(fromIndex, "fromIndex", host);
   const len = b.emitVecLenI32(receiver.recv);
   const iSlot = b.declareSlot("__vsearch_i", { kind: "i32" });
   const foundSlot = b.declareSlot("__vsearch_found", { kind: "i32" });
-  b.emitSlotWrite(iSlot, emitSearchStart(fromIndex, mode.downward, len, host));
+  const first = (): IrValueId => (mode.downward ? b.emitBinary("i32.sub", len, i32Const(b, 1), I32) : i32Const(b, 0));
+  b.emitSlotWrite(iSlot, from === undefined ? first() : emitRelativeIndex(b, from, len, mode.downward));
   b.emitSlotWrite(foundSlot, i32Const(b, -1));
   const cond = b.collectBodyInstrs(() => {
     const i = b.emitSlotRead(iSlot);

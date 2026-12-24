@@ -7,15 +7,16 @@ import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import {
   ANY_OBJECT,
   COMPARABLE_OBJECT,
+  type ElementAccess,
   type ObjectOperation,
   SMALL_INTEGER,
 } from "../../wasm/model/neutral-instructions.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
-import type { CallMemory } from "./call-memory.js";
 import { type DeclaredTypes, isNeverNull, withoutNull } from "./declared-types.js";
 import { call, get, I32, i32, i64, op, set, tee, trapIf } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
 import type { Heap } from "./heap.js";
+import type { MemoryRegions } from "./memory-regions.js";
 import type { Fact, Known, LocalFacts } from "./local-facts.js";
 import type { Operand, OperandStack, Proof } from "./operand-stack.js";
 import { type Layouts, load, store } from "./record-layout.js";
@@ -28,7 +29,7 @@ export interface ObjectModule {
   readonly types: DeclaredTypes;
   readonly layouts: Layouts;
   readonly heap: Heap;
-  readonly calls: CallMemory;
+  readonly regions: MemoryRegions;
   readonly scans: SequenceScans;
   readonly tests: TypeTests;
   readonly functions: FunctionTable;
@@ -146,10 +147,10 @@ export class ObjectLowering {
         break;
       case "sequence.get":
       case "sequence.get_unsigned":
-        this.#readElement(instr.type, stack);
+        this.#readElement(instr, stack);
         break;
       case "sequence.set":
-        this.#writeElement(instr.type, stack);
+        this.#writeElement(instr, stack);
         break;
       case "sequence.length": {
         const { typeIdx } = stack.peek().type as { typeIdx: number };
@@ -279,7 +280,7 @@ export class ObjectLowering {
   #beforeWrite(type: ValType, nonNull: boolean): Instr[] {
     const address = this.#locals.scratch("i32");
     const value = this.#locals.scratch(this.#kind(type), 2);
-    const written = this.#module.calls.written(address, value, type);
+    const written = this.#module.regions.written(address, value, type);
     if (nonNull && !written.length) return [];
     const hold = nonNull ? [set(address)] : [tee(address), op("i32.eqz"), trapIf()];
     return [set(value), ...hold, ...written, get(address), get(value)];
@@ -364,42 +365,46 @@ export class ObjectLowering {
   }
 
   /**
-   * `[address, index] -> [address the element's offset counts from]`, trapping outside the sequence. Null needs no test:
-   * its length is zero or lies outside of memory. The address of the sequence stays in the local `sequence`.
+   * `[address, index] -> [address, index]`: traps outside of the sequence. Null needs no test of its own: its length is
+   * zero or lies outside of memory.
    */
-  #elementBase(type: number, sequence = this.#locals.scratch("i32")): Instr[] {
-    const { length, elementSize } = this.#module.layouts.sequence(type);
+  #testIndex(type: number): Instr[] {
+    const sequence = this.#locals.scratch("i32");
     const index = this.#locals.scratch("i32", 1);
-    return [
-      set(index),
-      tee(sequence),
-      ...load(length),
-      get(index),
-      op("i32.le_u"),
-      trapIf(),
-      get(sequence),
-      get(index),
-      i32(elementSize),
-      op("i32.mul"),
-      op("i32.add"),
-    ];
+    const { length } = this.#module.layouts.sequence(type);
+    const isOutside = [...load(length), get(index), op("i32.le_u")];
+    return [set(index), tee(sequence), ...isOutside, trapIf(), get(sequence), get(index)];
   }
 
-  #readElement(type: number, stack: OperandStack): void {
+  /** `[address, index] -> [address the element's offset counts from]`, for an index that is `inBounds` or tested here. */
+  #elementBase(type: number, inBounds?: true): Instr[] {
+    const { elementSize } = this.#module.layouts.sequence(type);
+    return [...(inBounds ? [] : this.#testIndex(type)), i32(elementSize), op("i32.mul"), op("i32.add")];
+  }
+
+  #readElement({ type, inBounds }: ElementAccess, stack: OperandStack): void {
     this.popAs(stack, I32);
     this.#unboxBelow(stack);
-    const read = [...this.#elementBase(type), ...load(this.#module.layouts.sequence(type).elements)];
+    const read = [...this.#elementBase(type, inBounds), ...load(this.#module.layouts.sequence(type).elements)];
     this.#produce(stack, read, this.#element(type));
   }
 
-  #writeElement(type: number, stack: OperandStack): void {
+  #writeElement({ type, inBounds }: ElementAccess, stack: OperandStack): void {
     const element = this.#element(type);
     for (const operand of [element, I32]) this.popAs(stack, operand);
     this.#unboxBelow(stack);
-    const sequence = this.#locals.scratch("i32");
+    const address = this.#locals.scratch("i32");
     const value = this.#locals.scratch(this.#kind(element), 2);
     const { elements } = this.#module.layouts.sequence(type);
-    const written = this.#module.calls.written(sequence, value, element);
-    stack.emit([set(value), ...this.#elementBase(type, sequence), ...written, get(value), ...store(elements)]);
+    // An address inside of the sequence says as well as its own whether a region made it.
+    const written = this.#module.regions.written(address, value, element);
+    stack.emit([
+      set(value),
+      ...this.#elementBase(type, inBounds),
+      tee(address),
+      ...written,
+      get(value),
+      ...store(elements),
+    ]);
   }
 }

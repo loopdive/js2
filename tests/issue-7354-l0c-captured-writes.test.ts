@@ -77,6 +77,19 @@ describe("#7354 L0c — closures and functions that write outer bindings", () =>
     );
   });
 
+  // (#8537) The function's own writes go to the cell its closures share, not to a slot no closure can reach.
+  it("reads a let the function itself writes after the closure is created", async () => {
+    await agrees(
+      "function g() { let x = 0; const f = () => x; for (let i = 0; i < 4; i++) x += i; return f(); }\n" +
+        "function u() { let x = 5; const f = () => x; const a = x++; const b = ++x; return a * 100 + b * 10 + f(); }\n" +
+        "function c() { let x = 1; const f = () => x; if (f() === 1) { x = 5; } else { x = 7; } return f() * 10 + x; }\n" +
+        "function t() { let x = 0; const f = () => x; try { x = 3; throw 1; } catch (e) { x += 4; } finally { x *= 2; } return f(); }\n" +
+        "function b() { let x; const inc = () => { x += 1; }; x = 1; inc(); x += 10; inc(); return x; }\n" +
+        "function p() { const fs = []; for (let k = 0; k < 3; k++) { let x = k; x += 1; fs.push(() => x); x *= 10; } return fs[0]() + fs[2](); }\n" +
+        'var out = g() + "," + u() + "," + c() + "," + t() + "," + b() + "," + p();',
+    );
+  });
+
   it("calls a writing function once where its result is compared with null", async () => {
     await agrees(
       "var x = 1; function f() { x++; } var g = function () { x++; return 5; }; var o = { m: f };\n" +
@@ -94,9 +107,16 @@ describe("#7354 L0c — closures and functions that write outer bindings", () =>
     );
   });
 
-  it("ends at the run-time abort where a closure writes a loop head's let", async () => {
-    await abortsAtRunTime(
+  // (#8490) The body's closure writes its iteration's copy, which the update continues from.
+  it("writes a loop head's let from a closure of the body", async () => {
+    await agrees(
       'function t() { var r = ""; for (let i = 0; i < 3; i++) { var f = function () { i++; }; f(); r += i; } return r; }\nvar out = t();',
+    );
+  });
+
+  it("ends at the run-time abort where a closure of the head itself writes the head's let", async () => {
+    await abortsAtRunTime(
+      'function t() { var r = ""; for (let i = 0, f = function () { i++; }; i < 3; i++) { f(); r += i; } return r; }\nvar out = t();',
       runnerOptions(),
     );
   });

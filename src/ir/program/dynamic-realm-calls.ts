@@ -11,13 +11,16 @@
 import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
+  GLOBAL_NAMES_SELECTOR,
+  GLOBAL_OBJECT_ID,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
   MUTABLE_OBJECT_SELECTOR,
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
-import type { SharedFunction, ToPrimitiveHint } from "./to-primitive-variants.js";
+import type { SharedFunction } from "./shared-function-family.js";
+import type { ToPrimitiveHint } from "./to-primitive-variants.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
@@ -261,8 +264,8 @@ export function namedKey(b: Pick<ChainBuilders, "fresh" | "text">, name: string)
 
 /**
  * OrdinaryObjectCreate(%Object.prototype%) into `result`, then CreateDataProperty of each of `properties` in order:
- * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`. (#8686) With `create-null`, an
- * object whose properties nothing inherited joins: a property descriptor.
+ * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`. (#8686, #8690) With
+ * `create-null`, an object whose properties nothing inherited joins: a property descriptor.
  */
 export function dataObject(
   b: Pick<ChainBuilders, "fresh" | "text">,
@@ -310,6 +313,10 @@ export const realmIntrinsicHelper = (id: string): string => INTRINSIC_HELPER_PRE
 export const realmIntrinsicOfHelper = (symbol: string): string | undefined =>
   symbol.startsWith(INTRINSIC_HELPER_PREFIX) ? symbol.slice(INTRINSIC_HELPER_PREFIX.length) : undefined;
 
+/** (#8551) The global object's selector: the second where the program reads it by a key it does not spell. */
+export const globalObjectSelector = ({ globalNames }: ProgramObjects): number =>
+  globalNames ? GLOBAL_NAMES_SELECTOR : realmIntrinsicSelector(GLOBAL_OBJECT_ID);
+
 /** Select the same singleton with the property access guarantees proved for this source program. */
 export function sourceRealmSelector(symbol: string, objects: ProgramObjects): number | undefined {
   const id = realmIntrinsicOfHelper(symbol);
@@ -337,7 +344,7 @@ export function realmConstructorOf(
 
 /**
  * (#7579) The front end's helper symbol for an array literal: its operands are the literal's length (an f64), then each
- * present element's index key (a string) and value, in source order. The legalization writes it as the realm's array.
+ * present element's index (an f64) and value, in source order. The legalization writes it as the realm's array.
  */
 export const ARRAY_LITERAL_HELPER = "__ir_array_literal";
 /** Whether `instr` is the front end's array literal call. */
@@ -348,6 +355,12 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
 
 /** (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`). */
 export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
+
+/** (#8378) The front end's helper symbol for `Number(v)` where `v` may be a BigInt (`realm-static-call.ts`). */
+export const NUMBER_OF_NUMERIC_HELPER = "__ir_number_of_numeric";
+
+/** (#8378) The front end's helper symbol for a carrier passed or returned as an f64 (`bigint-operators.ts`). */
+export const NUMBER_REPRESENTATION_HELPER = "__ir_number_representation";
 
 /**
  * (#8159) The front end's helper symbols for a class element's computed key (`class-values.ts`): ToPropertyKey of the
@@ -421,7 +434,7 @@ export type RealmConstructionBuilders = ChainBuilders & {
  */
 export function unlessUndefined(
   b: ChainBuilders,
-  instr: RealmConstruction,
+  instr: IrInstr,
   value: IrValueId | undefined,
   arms: { readonly absent: Arm; readonly present: (value: IrValueId) => Arm },
   result: IrValueId,
@@ -489,14 +502,14 @@ const REALM_RANGE_ERROR = "js.object.create-range-error";
  */
 type RealmErrorMessage = string | ((text: IrValueId) => IrInstr[]);
 
-/**
- * The error `contract` builds, with the string `text` as its message, as statements that do not complete: the one
- * place the legalization raises one. It is the realm's error, thrown under the program's one exception tag: a source
- * `catch` catches it, and (#7354 M2) a catch that reads it reads the error kind of the dynamic value
- * (`dynamic-value-kinds.ts`).
- */
-function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text: IrValueId): IrInstr[] {
-  const [carried, error] = [b.fresh(), b.fresh()];
+/** The error `contract` builds, with the string `text` as its message, into `error`. */
+function realmErrorValue(
+  b: RealmErrorBuilders,
+  contract: RealmErrorContract,
+  text: IrValueId,
+  error: IrValueId,
+): IrInstr[] {
+  const carried = b.fresh();
   const create = (): IrInstr[] => {
     if (typeof contract === "string") return [realmCall(contract, [carried], error)];
     const selector = b.fresh();
@@ -505,9 +518,18 @@ function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text:
       realmCall("js.object.create-error", [carried, selector], error),
     ];
   };
+  return [{ kind: "coerce.to_externref", value: text, result: carried, resultType: b.carrier }, ...create()];
+}
+
+/**
+ * {@link realmErrorValue} as statements that do not complete. It is the realm's error, thrown under the program's one
+ * exception tag: a source `catch` catches it, and (#7354 M2) a catch that reads it reads the error kind of the dynamic
+ * value (`dynamic-value-kinds.ts`).
+ */
+function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text: IrValueId): IrInstr[] {
+  const error = b.fresh();
   return [
-    { kind: "coerce.to_externref", value: text, result: carried, resultType: b.carrier },
-    ...create(),
+    ...realmErrorValue(b, contract, text, error),
     { kind: "throw", value: error, result: null, resultType: null },
   ];
 }
@@ -524,6 +546,9 @@ function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message
 /** (#7579) A TypeError whose message is the string `text`, computed at run time ({@link realmErrorOf}). */
 export const typeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
   realmErrorOf(b, REALM_TYPE_ERROR, text);
+/** (#8853) That TypeError into `error`, not thrown. */
+export const typeErrorValue = (b: RealmErrorBuilders, text: IrValueId, error: IrValueId): IrInstr[] =>
+  realmErrorValue(b, REALM_TYPE_ERROR, text, error);
 
 /** {@link realmError}, then `answer`: the value of an arm that ends in the throw, which no code reads. */
 function realmErrorThen(
@@ -542,6 +567,10 @@ export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
 /** A RangeError with `message` ({@link realmError}). */
 export const rangeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
   realmError(b, REALM_RANGE_ERROR, message);
+
+/** An Error with `message` ({@link realmError}). */
+export const plainError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
+  realmError(b, realmConstructorId("Error") as RealmConstructor<"error">, message);
 
 /** {@link typeError}, then `answer`. */
 export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
@@ -562,7 +591,7 @@ const realmErrorAnswer = (
 ): IrInstr[] =>
   realmErrorThen({ ...b, carrier: CARRIER }, contract, message, b.intrinsic(instr, "js.value.undefined", [], result));
 
-/** {@link realmErrorAnswer} of a TypeError, a RangeError and (#7732) a SyntaxError. */
+/** {@link realmErrorAnswer} of a TypeError, a RangeError, (#7732) a SyntaxError and (#8565) a ReferenceError. */
 export const typeErrorAnswer = (
   b: ErrorAnswerBuilders,
   instr: IrInstr,
@@ -582,6 +611,13 @@ export const syntaxErrorAnswer = (
   result: IrValueId,
 ): IrInstr[] =>
   realmErrorAnswer(b, realmConstructorId("SyntaxError") as RealmConstructor<"error">, instr, message, result);
+export const referenceErrorAnswer = (
+  b: ErrorAnswerBuilders,
+  instr: IrInstr,
+  message: RealmErrorMessage,
+  result: IrValueId,
+): IrInstr[] =>
+  realmErrorAnswer(b, realmConstructorId("ReferenceError") as RealmConstructor<"error">, instr, message, result);
 
 /**
  * (#8071) `body`, and `caught` of the value it throws in its place: the realm's errors and the source's throws share the

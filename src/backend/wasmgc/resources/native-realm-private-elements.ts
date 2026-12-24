@@ -16,6 +16,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { ProxyDependencies } from "./native-realm-proxies.js";
+import { optionalFieldIndex } from "./native-slot-carriers.js";
 
 /** Whether the objects of a realm that uses `features` hold private elements. */
 export const usesPrivateElements = (features: readonly string[]): boolean =>
@@ -34,6 +35,7 @@ function operands(
   return {
     nodeTypeIdx: layouts.privateElements.typeIndex,
     objectTypeIdx: layouts.object.typeIndex,
+    listField: optionalFieldIndex(layouts.object, "privateElements"),
     propEntryTypeIdx: layouts.propEntry.typeIndex,
     propMapTypeIdx: layouts.propMap.typeIndex,
     closureRootTypeIdx: nativeBuiltinFunctionOperands(tx, kernel).rootTypeIdx,

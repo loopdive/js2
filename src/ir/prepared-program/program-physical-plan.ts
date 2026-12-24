@@ -42,7 +42,7 @@ import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../program/abi.js";
 import { preparedIrCallableSignature, preparedIrTypeKey, preparedIrDataKey } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor } from "../program-runtime-abi.js";
 import { preparedIrDataMismatch } from "../program/data.js";
-import { runsAtStartup } from "../program/startup.js";
+import { moduleEnforcesStartup, runsAtStartup } from "../program/startup.js";
 import {
   assertNativeStringValuePlanIssued,
   nativePublishedExportNames,
@@ -177,6 +177,8 @@ export interface PhysicalImportedGlobal extends PhysicalDefinedGlobal {
 export interface PhysicalExport {
   readonly externalName: string;
   readonly targetBindingId: IrBindingId;
+  /** (#8016) Where the alias chain ends: the consumer reserves an export's entry before the ABI map exists. */
+  readonly canonicalBindingId: IrBindingId;
   /** Index space of the canonical target, decided at planning. */
   readonly space: "function" | "global";
 }
@@ -185,6 +187,8 @@ export interface PhysicalStartup {
   /** Executable startup bodies in semantic module-evaluation order. */
   readonly units: readonly IrUnitId[];
   readonly adapter: "none" | "wasm-start" | "deferred-export";
+  /** (#8016) Start-up runs once and a failed one closes the module: `moduleEnforcesStartup`. */
+  readonly guarded: boolean;
 }
 
 export interface PhysicalExceptionTag {
@@ -1026,6 +1030,7 @@ function appendAsyncPhysicalResources(
       ...frame.callbacks.map((row) => ({
         externalName: row.externalName,
         targetBindingId: row.targetBindingId,
+        canonicalBindingId: row.targetBindingId,
         space: "function" as const,
       })),
     );
@@ -1079,10 +1084,6 @@ function planSourceClosureSetup(
       : undefined;
   if (sourceClosures) {
     for (const gap of sourceClosures.gaps) gaps.add(gap.detail, gap.unitId);
-    // (#7354 L0c) A cell type is issued under the closure root a signature declares: a cell whose capturing closure
-    // the lowering never created (it sat in dead code) has none.
-    if (sourceClosures.refCells.length > 0 && sourceClosures.signatures.length === 0)
-      gaps.add("a mutable capture cell needs a closure root, and the program creates no closure");
     for (const unit of sourceClosures.units) {
       const fn = bodies.get(unit.unitId);
       if (fn?.asyncPlan || fn?.asyncRuntime)
@@ -1115,11 +1116,13 @@ function planPhysicalStartup(
   // 4. Startup: executable units in semantic order, one adapter.
   const startupUnits: IrUnitId[] = [];
   let adapter: PhysicalStartup["adapter"] = "none";
+  let guarded = false;
   for (const plan of program.startup) {
     if (!runsAtStartup(plan) || plan.unitId === null) continue;
     if (!bodies.has(plan.unitId))
       gaps.add(`startup source ${plan.sourceId} has no physical initializer body`, plan.unitId);
     startupUnits.push(plan.unitId);
+    guarded ||= moduleEnforcesStartup(plan.invocation);
     const kind = plan.invocation.kind;
     if (kind === "wasm-start" || kind === "deferred-export") {
       if (adapter !== "none" && adapter !== kind) {
@@ -1134,7 +1137,7 @@ function planPhysicalStartup(
     gaps.add("deferred startup export __module_init collides with a program export of the same name");
   }
 
-  return { units: startupUnits, adapter };
+  return { units: startupUnits, adapter, guarded };
 }
 
 /** Exact materialization guard after canonical native bindings have been authenticated. */
@@ -1275,6 +1278,7 @@ export function planPhysicalSetup(
         exports.push({
           externalName: contract.externalName,
           targetBindingId: contract.targetId,
+          canonicalBindingId: target.plan.id,
           space: target.plan.slotSpace,
         });
       } else {

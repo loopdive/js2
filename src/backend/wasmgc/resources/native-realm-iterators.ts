@@ -7,8 +7,11 @@
 import {
   ITERATOR_OBJECTS,
   ITERATOR_OBJECT_KINDS,
+  LAZY_ITERATOR_KINDS,
+  LAZY_ITERATOR_OBJECTS,
   iteratorPrototypeId,
-  type IteratorObjectKind,
+  lazyIteratorPrototypeId,
+  type IteratorObjectFamily,
 } from "../../../runtime/contracts/iterator-objects.js";
 import { REALM_BRAND } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
@@ -32,7 +35,10 @@ const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
 
 /** The ids of the iterator objects' prototypes: a realm that holds any holds their carrier. */
-export const ITERATOR_PROTOTYPE_IDS: readonly string[] = ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId);
+export const ITERATOR_PROTOTYPE_IDS: readonly string[] = [
+  ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
+  ...LAZY_ITERATOR_KINDS.map(lazyIteratorPrototypeId),
+];
 
 /** The iterator carrier over the extensible ordinary `object`. */
 export function reserveNativeRealmIterators(tx: PhysicalModuleReservations, key: string, object: TypeReservation) {
@@ -65,8 +71,8 @@ const slotRow = (slot: keyof typeof ITERATOR_SLOT, result: typeof EXT | typeof F
     buildIteratorField(storageOperands(dependencies, tx), slot),
 });
 
-/** The row of the contract creating an iterator object of `kind`, with its prototype and brand. */
-const createRow = (kind: IteratorObjectKind) => ({
+/** The row of the contract creating an iterator object of a family, with its prototype and brand. */
+const createRow = (family: IteratorObjectFamily) => ({
   signature: { params: [EXT, I32], results: [EXT] },
   body: (dependencies: IteratorStorageDependencies, tx: PhysicalModuleReservations) => {
     const { objects, initializer } = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
@@ -75,18 +81,21 @@ const createRow = (kind: IteratorObjectKind) => ({
       objectTypeIdx: dependencies.layouts.object.typeIndex,
       mapTypeIdx: dependencies.layouts.propMap.typeIndex,
       initializer,
-      prototype: heldPrototype(objects, iteratorPrototypeId(kind)),
-      brand: REALM_BRAND[ITERATOR_OBJECTS[kind].brand],
+      prototype: heldPrototype(objects, `%${family.prototype}%`),
+      brand: REALM_BRAND[family.brand],
     });
   },
 });
 
 /** The rows of `js.object.create-*-iterator` and `js.object.iterator-*` (`realm-iterator-bodies.ts`). */
 export const ITERATOR_STORAGE_ROWS = {
-  [ITERATOR_OBJECTS.Array.create]: createRow("Array"),
-  [ITERATOR_OBJECTS.Map.create]: createRow("Map"),
-  [ITERATOR_OBJECTS.Set.create]: createRow("Set"),
-  [ITERATOR_OBJECTS.String.create]: createRow("String"),
+  [ITERATOR_OBJECTS.Array.create]: createRow(ITERATOR_OBJECTS.Array),
+  [ITERATOR_OBJECTS.Map.create]: createRow(ITERATOR_OBJECTS.Map),
+  [ITERATOR_OBJECTS.Set.create]: createRow(ITERATOR_OBJECTS.Set),
+  [ITERATOR_OBJECTS.String.create]: createRow(ITERATOR_OBJECTS.String),
+  [ITERATOR_OBJECTS.RegExpString.create]: createRow(ITERATOR_OBJECTS.RegExpString),
+  [LAZY_ITERATOR_OBJECTS.helper.create]: createRow(LAZY_ITERATOR_OBJECTS.helper),
+  [LAZY_ITERATOR_OBJECTS.wrapper.create]: createRow(LAZY_ITERATOR_OBJECTS.wrapper),
   "js.object.iterator-object": slotRow("object", EXT),
   "js.object.iterator-index": slotRow("index", F64),
   "js.object.iterator-kind": slotRow("kind", I32),

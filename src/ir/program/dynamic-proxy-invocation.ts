@@ -6,11 +6,16 @@ import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
-import { CONSTRUCT_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
-import { namedKey, callWithList, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
+import { sharedCall } from "./shared-function-family.js";
+import { CONSTRUCT_HELPER } from "./to-primitive-variants.js";
+import { namedKey, callWithList, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { objectOperation } from "./dynamic-object-operations.js";
-import { internalMethod } from "./dynamic-proxy.js";
-import { mayBeProxy, proxyBase } from "./proxy-target-checks.js";
+import { internalMethod, unlessRevoked } from "./dynamic-proxy.js";
+import { mayBeProxy, proxyBase, targetOf } from "./proxy-target-checks.js";
+
+/** (#8254) The last target of `proxy` for `operation`, which throws where a proxy on the way is revoked. */
+export const liveProxyBase = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, operation: string) =>
+  proxyBase(b, instr, proxy, (layer) => unlessRevoked(b, instr, layer, operation, () => targetOf(layer), CARRIER));
 
 /**
  * §10.5.12 [[Call]] of `proxy` with `self` and the arguments of the caller vector `vector`: the `apply` trap's answer
@@ -37,15 +42,31 @@ export function proxyCall(
   return (r) => [...callable.instrs, b.branch(callable.cond, invoke, notCallable, r, CARRIER)];
 }
 
-/** Get(`newTarget`, "prototype") where `newTarget` may be a proxy. */
+/**
+ * Get(`newTarget`, "prototype") where `newTarget` may be a proxy (§10.1.14 GetPrototypeFromConstructor). The realm of
+ * the default prototype is the last target's (GetFunctionRealm), so a proxy the read revoked throws.
+ */
 const prototypeReader =
   (b: ObjectStaticBuilders, instr: IrInstr) =>
   (newTarget: IrValueId): Arm => {
     const throughGet =
       (proxy: IrValueId): Arm =>
       (r) => {
-        const name = namedKey(b, "prototype");
-        return [...name.instrs, objectOperation(b, "get", [proxy, name.key, proxy], r)];
+        const [name, prototype] = [namedKey(b, "prototype"), b.fresh()];
+        const primitive: Arm = (s) => [...liveProxyBase(b, instr, proxy, "construct").instrs, carried(prototype, s)];
+        return [
+          ...name.instrs,
+          objectOperation(b, "get", [proxy, name.key, proxy], prototype),
+          ...b.answeringProxies.splitKinds(
+            instr,
+            prototype,
+            (kind) => IS_OBJECT[kind],
+            (s) => [carried(prototype, s)],
+            () => primitive,
+            r,
+            CARRIER,
+          ),
+        ];
       };
     return byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(b.functionOperations, fn, r), CARRIER);
   };
@@ -148,9 +169,7 @@ export const constructAnyOr = (
   if (!mayBeProxy(b, callee) || !sharesConverting(b.program))
     return constructThroughProxies(b, instr, callee, args, construct, otherwise);
   const shared = (proxy: IrValueId): Arm => {
-    const call: Arm = (r) => [
-      sharedConversionCall(instr, CONSTRUCT_HELPER + args.length, [proxy, ...args], r, CARRIER),
-    ];
+    const call: Arm = (r) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [proxy, ...args], r, CARRIER)];
     return whereBaseConstructs(b, instr, proxy, call, otherwise);
   };
   return byProxy(b, instr, callee, shared, construct, CARRIER);

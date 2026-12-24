@@ -12,7 +12,8 @@ import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowe
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
-import { isAsyncGeneratorFunction, isGeneratorFunction } from "../async/generator-selection.js";
+import { countedArguments, hasSpreadArgument } from "./counted-arguments.js";
+import { isAsyncFunction, isAsyncGeneratorFunction, isGeneratorFunction } from "../async/generator-selection.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
@@ -25,7 +26,10 @@ import {
   FUNCTION_CONSTRUCTOR_KIND,
   type FunctionConstructorKind,
 } from "../../shared/contracts/function-constructor-kind.js";
-import { IR_DYN_ASYNC_GENERATOR_FUNCTION } from "../../shared/contracts/async-function-helper.js";
+import {
+  IR_DYN_ASYNC_FUNCTION,
+  IR_DYN_ASYNC_GENERATOR_FUNCTION,
+} from "../../shared/contracts/async-function-helper.js";
 import { findConstructorImplementation } from "../../shared/class-syntax.js";
 import {
   IR_DYN_CALL_ARGUMENT_FN,
@@ -51,7 +55,7 @@ import {
   onPreparedDynamicLane,
   type LaneResolver,
 } from "./prepared-lane.js";
-import { hasSpread, spreadArgumentList, spreadArguments } from "./spread-arguments.js";
+import { spreadArgumentList, spreadArguments } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
 
@@ -77,16 +81,16 @@ export function projectFunctionValueLoweringPlans(source: FunctionValueLoweringP
 
 export interface FunctionObjectLoweringHost {
   readonly builder: IrFunctionBuilder;
-  readonly ownerUnitId: IrUnitId;
   readonly funcName: string;
+  readonly ownerUnitId: IrUnitId;
   readonly dynamicCarrierIsExternref: () => boolean;
   /**
    * (#7354 F2) The resolver's answer, read through {@link createsFunctionObjects} like the resolver's own: where
    * closures are function objects, a call through a value is the native dispatcher `js.closure.call:N`.
    */
   readonly createsFunctionObjects: () => boolean;
-  /** (#8349) The program holds the realm's BigInt family: a dynamic value may be a BigInt. */
-  readonly holdsBigInts: () => boolean;
+  /** (#8378) The provenance: whether the value of `operand` may be a BigInt. */
+  readonly mayBeBigInt: (operand: ts.Expression) => boolean;
   /** (#7354 O1) The identifier reads the unchanged global built-in of its name (`builtin-global-binding.ts`). */
   readonly isPristineGlobal: (identifier: ts.Identifier) => boolean;
   /** (#7350) The member rule (`foldsBuiltinMember`): a fold of `X.k`, the identifier being `X`, reads the built-in. */
@@ -94,6 +98,8 @@ export interface FunctionObjectLoweringHost {
   readonly requireOwner: (ownerUnitId: IrUnitId) => void;
   readonly lowerExpression: (source: ts.Expression) => IrValueId;
   readonly boxConcrete: (value: IrValueId, type: IrType, source: ts.Expression) => IrValueId | null;
+  /** `String(v)`'s conversion of the evaluated `source`. */
+  readonly toStringOf: (value: IrValueId, source: ts.Expression) => IrValueId;
 }
 
 /**
@@ -265,7 +271,9 @@ export function emitFunctionObjectInit(
     !identity &&
     (ts.isFunctionExpression(fn) ||
       ts.isArrowFunction(fn) ||
-      (ts.isFunctionDeclaration(fn) && fn.body && !fn.modifiers?.length)) &&
+      (ts.isFunctionDeclaration(fn) &&
+        fn.body &&
+        (fn.modifiers ?? []).every((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword))) &&
     fn.pos >= 0 &&
     (fn.flags & ts.NodeFlags.JavaScriptFile) !== 0
       ? sourceTextUnder(fn, name)
@@ -288,22 +296,28 @@ export function emitFunctionObjectInit(
     ],
     null,
   );
-  if (isAsyncGeneratorFunction(fn)) builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_GENERATOR_FUNCTION), [object], null);
+  const kind = isAsyncGeneratorFunction(fn)
+    ? IR_DYN_ASYNC_GENERATOR_FUNCTION
+    : isAsyncFunction(fn)
+      ? IR_DYN_ASYNC_FUNCTION
+      : undefined;
+  if (kind) builder.emitCall(irRuntimeFuncRef(kind), [object], null);
 }
 
 /**
  * (#7354 C2, #8383) Whether a call of a local closure binding is the dispatcher's, not the closure's direct call: where
  * a closure may read a receiver, which only the dispatcher installs, and on the Prepared lane with more arguments than
- * the signature has parameters, which only the dispatcher hands on as extras (a rest parameter's, `arguments`').
+ * the signature has parameters, which only the dispatcher hands on as extras (a rest parameter's, `arguments`'), or
+ * (#8532) a count only run time knows.
  */
 export function callsThroughDispatcher(
   call: ts.CallExpression,
   signature: IrClosureSignature,
   resolver: (NonNullable<LaneResolver> & { closuresBindReceivers?(): boolean }) | undefined,
 ): boolean {
+  const count = countedArguments(call.arguments)?.length ?? Infinity;
   return (
-    resolver?.closuresBindReceivers?.() === true ||
-    (call.arguments.length > signature.params.length && onPreparedDynamicLane(resolver))
+    resolver?.closuresBindReceivers?.() === true || (count > signature.params.length && onPreparedDynamicLane(resolver))
   );
 }
 
@@ -533,7 +547,7 @@ export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObject
   const lower = (argument: ts.Expression) =>
     dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "construct argument");
   const args = expr.arguments ?? [];
-  if (!hasSpread(args)) return cx.builder.emitDynConstruct(callee, args.map(lower));
+  if (!hasSpreadArgument(expr)) return cx.builder.emitDynConstruct(callee, args.map(lower));
   if (!onPreparedDynamicLane(cx)) {
     throw new IrUnsupportedError(
       "constructor-arity-unsupported",
@@ -764,7 +778,7 @@ function refuseCallShape(
   cx: FunctionObjectLoweringHost,
   allowSpread = createsFunctionObjects(cx),
 ): void {
-  const spread = hasSpread(expr.arguments);
+  const spread = hasSpreadArgument(expr);
   if (!optionalAccess && !expr.questionDotToken && (!spread || allowSpread)) return;
   demoteToLegacy(
     reason,
@@ -884,7 +898,7 @@ export function nativeClosureCall(
   const { builder } = cx;
   // (§13.3.8) GetValue of the callee precedes every argument. Exhaust a spread
   // before evaluating the next expression, even when the callee is not callable.
-  if (hasSpread(argumentSources)) {
+  if (hasSpreadArgument({ arguments: argumentSources })) {
     const list = spreadArgumentList(builder, argumentSources, (argument) =>
       functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx),
     );

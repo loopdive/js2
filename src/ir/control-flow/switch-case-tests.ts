@@ -8,7 +8,6 @@
  * path has no selector, so from-ast asks this too.
  */
 import { ts } from "../../ts-api.js";
-import { collectPatternBindingNames, collectReferencedIdentifiers } from "../analysis/ast-scope.js";
 
 /** A plain NumericLiteral or a prefix-minus NumericLiteral; `null` for any other shape. */
 export function numericCaseTestValue(expr: ts.Expression): number | null {
@@ -52,30 +51,4 @@ export function switchCaseTests(stmt: ts.SwitchStatement): SwitchCaseTests {
   if (numericTests > 0 && stringTests > 0)
     return { kind: "rejected", reason: "switch-case-test-mixed", node: stmt.expression };
   return { kind: stringTests > 0 ? "string" : "numeric" };
-}
-
-/**
- * (#8137) The name of a lexical binding (`let`, `const`, `class`) of a clause that a later clause reads, or undefined.
- * The case block is one scope (§14.12), but a dispatch that enters the later clause skips the declaration, so the read
- * throws a ReferenceError there, which the lowered switch does not check. Names match as written, so a nested binding
- * of the same name counts too.
- */
-export function crossClauseLexicalRead(stmt: ts.SwitchStatement): string | undefined {
-  const declared = new Set<string>();
-  for (const clause of stmt.caseBlock.clauses) {
-    const read = new Set<string>();
-    if (declared.size) for (const statement of clause.statements) collectReferencedIdentifiers(statement, read);
-    const name = [...read].find((reference) => declared.has(reference));
-    if (name !== undefined) return name;
-    for (const statement of clause.statements) for (const lexical of lexicalNames(statement)) declared.add(lexical);
-  }
-  return undefined;
-}
-
-function lexicalNames(statement: ts.Statement): Iterable<string> {
-  if (ts.isClassDeclaration(statement)) return statement.name ? [statement.name.text] : [];
-  if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.BlockScoped)) return [];
-  return statement.declarationList.declarations.flatMap((declaration) => [
-    ...collectPatternBindingNames(declaration.name),
-  ]);
 }

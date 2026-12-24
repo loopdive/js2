@@ -16,6 +16,7 @@
 
 import {
   forEachInstrDeep,
+  type IrBlockId,
   type IrFunction,
   type IrInstr,
   type IrInstrForLoop,
@@ -24,6 +25,7 @@ import {
   type IrLabelId,
   type IrValueId,
 } from "../core/nodes.js";
+import { successorsOf } from "../core/node-questions.js";
 import { effectsOf } from "./effects.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
@@ -53,14 +55,13 @@ interface Exits {
 
 /**
  * The SSA view of `fn`, or `undefined` when the function keeps slot state the
- * walk cannot see: several blocks, a suspension plan, or an instruction that
- * touches slots it does not name (`raw.wasm`, generator ops).
+ * walk cannot see: a block that branches back, a suspension plan, or an
+ * instruction that touches slots it does not name (`raw.wasm`, generator ops).
  */
 export function slotSsaOf(fn: IrFunction): SlotSsa | undefined {
-  if (fn.blocks.length !== 1 || fn.asyncPlan) return undefined;
-  const body = fn.blocks[0]!.instrs;
+  if (fn.asyncPlan) return undefined;
   const effects = new Map<IrInstr, ReturnType<typeof effectsOf>>();
-  if (body.some((instr) => effectsOf(instr, effects).allSlots)) return undefined;
+  if (fn.blocks.some(({ instrs }) => instrs.some((instr) => effectsOf(instr, effects).allSlots))) return undefined;
 
   const slotCount = fn.slots?.length ?? 0;
   const unknownState = (): SlotDef[] => new Array<SlotDef>(slotCount).fill(UNKNOWN);
@@ -145,7 +146,18 @@ export function slotSsaOf(fn: IrFunction): SlotSsa | undefined {
     return before ? frozen : null;
   };
 
-  walk(body, new Array<SlotDef>(slotCount).fill(ENTRY));
+  /** The states at the end of the blocks that branch to a block which is still to be walked. */
+  const entries = new Map<IrBlockId, State[]>(fn.blocks.map(({ id }) => [id, []]));
+  entries.get(fn.blocks[0]!.id)!.push(new Array<SlotDef>(slotCount).fill(ENTRY));
+  for (const { id, instrs, terminator } of fn.blocks) {
+    const after = walk(instrs, join(entries.get(id)!));
+    entries.delete(id);
+    for (const { target } of successorsOf(terminator)) {
+      const states = entries.get(target);
+      if (!states) return undefined;
+      states.push(fork(after));
+    }
+  }
   return { reaching };
 }
 

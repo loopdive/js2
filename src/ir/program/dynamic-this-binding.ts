@@ -11,7 +11,8 @@ import type { FunctionOperationBuilders } from "./dynamic-function-operations.js
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import { closureCall, realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
-import { BIND_THIS_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
+import { sharedCall } from "./shared-function-family.js";
+import { BIND_THIS_HELPER } from "./to-primitive-variants.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
 
@@ -21,7 +22,7 @@ export function dynamicCurrentThis(b: FunctionOperationBuilders, instr: CurrentT
   b.kinds.learn(result, b.objects);
   const [receiver, ordinary] = [b.fresh(), b.fresh()];
   const other: Arm = b.program.sharedToPrimitive
-    ? (r) => [sharedConversionCall(instr, BIND_THIS_HELPER, [receiver], r, CARRIER)]
+    ? (r) => [sharedCall(instr, BIND_THIS_HELPER, [receiver], r, CARRIER)]
     : (r) => sloppyThis(b, instr, receiver, r);
   return [
     closureCall(IR_CLOSURE_RECEIVER, [], receiver),

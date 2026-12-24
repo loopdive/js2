@@ -106,7 +106,8 @@ export function specializeRecordAllocations(
       const write = ops[i]!,
         value = ops[i - 1];
       if (write.op !== "global.set") continue;
-      const origin = resolve(definition(value));
+      // The placeholder comes straight from its call where a closure reads the binding first.
+      const origin = resolve(definition(value)) ?? value;
       if (origin?.op === "call") {
         const body = mod.functions[target(mod, origin)!]!.body,
           first = body[0];

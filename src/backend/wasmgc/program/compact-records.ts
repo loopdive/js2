@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { i32Const as n, ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { OBJECT_FIELD as O, OBJECT_FIELD_COUNT } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
   SHARED_RECORD_INITIALIZER,
@@ -33,6 +33,10 @@ import {
   type RecordLayout,
 } from "./compact-record-storage.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+
+// The code of records costs a module 9 KB. One that has only constructors of a single field, such as an error class,
+// has no use for it.
+const MIN_KNOWN_FIELDS = 2;
 
 type RewriteChildren = (op: NeutralInstr, rewrite: (a: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 type Block = Extract<NeutralInstr, { op: "block" }>;
@@ -167,7 +171,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     parent?.kind !== "struct" ||
     parent.final ||
     parent.superTypeIdx !== -1 ||
-    parent.fields.length !== Object.keys(O).length
+    parent.fields.length < OBJECT_FIELD_COUNT
   )
     return old;
   const props = parent.fields[O.props]?.type;
@@ -190,8 +194,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const creator = allocation(mod.functions[source.create]!, mod, d);
   if (!creator) return old;
   const readers = mapReaders(mod, d);
-  if (!readers?.has(slots.findOwn) || !readers.has(getter) || !readers.has(fused) || !readers.has(source.fresh))
-    return old;
+  if (!readers || ![slots.findOwn, getter, fused, ...slots.initializers].every((i) => readers.has(i))) return old;
   const types = [...mod.types, tailType(), shapeType(d), recordType(parent, d)];
   const ids = canonicalTypes(types, new Map(), { id: 0 });
   for (const i of [shape, record, d.object, d.propMap, d.propEntry, d.hashedString]) {
@@ -242,7 +245,8 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     functions[i] = leaveRecord(fn, sig.params.length, d, missed);
   }
   const sites = specializeRecordAllocations(mod, slots, source, getter, fused, functions, creator, children);
-  if (!sites) return old;
+  if (!sites || (source.fresh === undefined && !sites.layouts.some((keys) => keys.length >= MIN_KNOWN_FIELDS)))
+    return old;
   specializeConstructors(mod, slots, getter, functions, sites);
   for (const i of sites.readers) {
     const fn = functions[i]!;

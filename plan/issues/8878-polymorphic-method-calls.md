@@ -4,8 +4,8 @@ title: "Prepared path: a call of a method name with two to five implementations 
 status: done
 sprint: current
 created: 2026-12-23
-updated: 2026-12-23
-completed: 2026-12-23
+updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: s
 feasibility: medium
@@ -79,3 +79,5 @@ with several candidates returns a boxed Boolean.
 
 Next, from the profile of deltablue after this change: `this.elms.length` and its like leave the site cache, since an array is no
 record. The generic Get, the lookup of built-in properties and the hash behind them take about 17 % of the samples.
+
+Merged on 2026-12-24 with #8871, #8857 and main `685d94bc61`, without a conflict. The numbers above are from before.

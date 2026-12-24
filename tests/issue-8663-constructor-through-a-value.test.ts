@@ -59,22 +59,24 @@ var out = kinds.join() + holder.C(2).length + new holder.C(1, 2).length;`,
   ],
 ])("%s", async (_name, source) => agreesWithNode(ID + source, false, runnerOptions()), SLOW);
 
-it.each([
-  [
-    "RegExp in a program that names `Symbol`",
-    `var match = Symbol.match; var out = typeof id(RegExp) + id(TypeError)("m").message;`,
-    `new (id(RegExp))("a");`,
-  ],
-  [
-    "TypeError in a program with its own `Symbol` binding",
-    `function own(Symbol) { return Symbol; } var out = own(typeof id(TypeError));`,
-    `id(TypeError)("m");`,
-  ],
-])(
-  "a constructor whose construction the program refuses is a value, and its construction the named abort: %s",
-  async (_name, held, constructed) => {
-    await agreesWithNode(ID + held, false, runnerOptions());
-    expect(await abortsAtRunTime(ID + held + constructed, runnerOptions())).toBe(ABORT);
+it(
+  "a RegExp is constructed through a value in a program that names `Symbol`",
+  async () =>
+    agreesWithNode(
+      ID +
+        `var match = Symbol.match; var out = typeof id(RegExp) + id(TypeError)("m").message + new (id(RegExp))("a").test("ba");`,
+      false,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "a constructor whose construction the program refuses is a value, and its construction the named abort: TypeError in a program with its own `Symbol` binding",
+  async () => {
+    const held = `${ID}function own(Symbol) { return Symbol; } var out = own(typeof id(TypeError));`;
+    await agreesWithNode(held, false, runnerOptions());
+    expect(await abortsAtRunTime(`${held}id(TypeError)("m");`, runnerOptions())).toBe(ABORT);
   },
   SLOW,
 );

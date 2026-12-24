@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLikeReceiver, copyPresent, defineIndex, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import { arrayLikeReceiver, copyPresent, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -15,28 +15,31 @@ import { BOOLEAN, CARRIER, F64, booleanConst, carried, numberConst, statementIf 
 const METHOD = "concat";
 
 /**
- * §23.1.3.2.1 IsConcatSpreadable(`item`), given `isArray`, its IsArray: an object's `@@isConcatSpreadable` decides by
- * ToBoolean unless it is `undefined`, and a primitive is never spread. IsArray is not observable (no proxy of the
- * realm can be revoked), so it may precede the Get. Where the program holds no Symbol (then it holds no proxy either)
- * no property has the key, and IsArray decides.
+ * §23.1.3.2.1 IsConcatSpreadable(`item`): an object's `@@isConcatSpreadable` decides by ToBoolean unless it is
+ * `undefined`, then IsArray does, (#8254) after the Get, which may revoke the proxy `item`; a primitive is never spread.
+ * Where the program holds no Symbol (then it holds no proxy either) no property has the key, and IsArray decides.
  */
 function concatSpreadable(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   item: IrValueId,
-  isArray: IrValueId,
 ): { readonly instrs: IrInstr[]; readonly spread: IrValueId } {
-  if (!b.admitted.includes("symbol")) return { instrs: [], spread: isArray };
+  const spread = b.fresh();
+  if (!b.admitted.includes("symbol")) return { instrs: isArrayValue(b, instr, item, spread), spread };
   const object = (r: IrValueId): IrInstr[] => {
-    const [key, flag, absent, truth] = Array.from({ length: 4 }, b.fresh);
+    const [key, flag, absent] = Array.from({ length: 3 }, b.fresh);
     return [
       ...wellKnownSymbol(b, "isConcatSpreadable", key),
       ...readSymbolProperty(b, instr, item, key, ["undefined"], flag, absent),
-      b.intrinsic(instr, "js.value.to_boolean", [flag], truth),
-      { kind: "select", condition: absent, whenTrue: isArray, whenFalse: truth, result: r, resultType: BOOLEAN },
+      b.branch(
+        absent,
+        (s) => isArrayValue(b, instr, item, s),
+        (s) => [b.intrinsic(instr, "js.value.to_boolean", [flag], s)],
+        r,
+        BOOLEAN,
+      ),
     ];
   };
-  const spread = b.fresh();
   const instrs = b.answeringProxies.kindChain(
     instr,
     item,
@@ -54,11 +57,10 @@ export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: 
   const build =
     (receiver: IrValueId) =>
     (out: IrValueId): IrInstr[] => {
-      const [zero, limit, descriptor, receiverIsArray, lengthText, lengthKey, end] = Array.from({ length: 7 }, b.fresh);
+      const [zero, limit, receiverIsArray, lengthText, lengthKey, end] = Array.from({ length: 6 }, b.fresh);
       const position = b.slot("concat next index", { kind: "f64" });
-      const define = (index: IrValueId, value: IrValueId) => defineIndex(b, out, index, value, descriptor);
-      const append = (item: IrValueId, isArray: IrValueId): IrInstr[] => {
-        const { instrs, spread } = concatSpreadable(b, instr, item, isArray);
+      const append = (item: IrValueId): IrInstr[] => {
+        const { instrs, spread } = concatSpreadable(b, instr, item);
         const [start, count, next, overflow] = Array.from({ length: 4 }, b.fresh);
         return [
           ...instrs,
@@ -79,36 +81,31 @@ export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: 
           statementIf(
             spread,
             indexLoop(b, "concat source index", zero, count, (index) =>
-              copyPresent(b, item, index, out, { op: "f64.add", by: start }, descriptor),
+              copyPresent(b, item, index, out, { op: "f64.add", by: start }),
             ),
-            define(start, item),
+            [createIndex(out, start, item)],
           ),
           writeSlot(position, next),
         ];
       };
-      const appendArgument = (item: IrValueId): IrInstr[] => {
-        const isArray = b.fresh();
-        return [...isArrayValue(b, instr, item, isArray), ...append(item, isArray)];
-      };
       const appendArguments = (): IrInstr[] => {
-        if (argumentVector === undefined) return args.flatMap(appendArgument);
+        if (argumentVector === undefined) return args.flatMap(append);
         const count = b.fresh();
         return [
           closureCall(IR_CLOSURE_ARGUMENT_COUNT, [argumentVector], count, F64),
           ...indexLoop(b, "concat argument index", zero, count, (index) => {
             const item = b.fresh();
-            return [closureCall(IR_CLOSURE_ARGUMENT, [argumentVector, index], item), ...appendArgument(item)];
+            return [closureCall(IR_CLOSURE_ARGUMENT, [argumentVector, index], item), ...append(item)];
           }),
         ];
       };
       return [
         numberConst(0, zero),
         numberConst(Number.MAX_SAFE_INTEGER, limit),
-        numberConst(FULL_DATA_DESCRIPTOR, descriptor),
         ...isArrayValue(b, instr, receiver, receiverIsArray),
         arraySpeciesCreate(b, instr, receiver, receiverIsArray, zero, out),
         writeSlot(position, zero),
-        ...append(receiver, receiverIsArray),
+        ...append(receiver),
         ...appendArguments(),
         readSlot(position, end),
         b.text("length", lengthText),
