@@ -111,6 +111,7 @@ export const OP = {
   i64_ge_s: 0x59,
   i64_ge_u: 0x5a,
   // i64 arithmetic
+  i64_clz: 0x79,
   i64_ctz: 0x7a,
   i64_add: 0x7c,
   i64_sub: 0x7d,

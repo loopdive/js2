@@ -51,6 +51,7 @@ import {
   refuseUnadmittedThrows,
 } from "../program/dynamic-value-legalization.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
+import { guardNumberLoops } from "../program/guarded-number-loops.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
@@ -1382,7 +1383,9 @@ function legalizeOwnDynamicValues(
   owners: RefusalOwners,
 ): IrFunction {
   return ownedGap(fn, owners, () =>
-    legalizeDynamicValues(fn, allocations, program, (reason, shared) => owners.abortSite(fn, reason, shared)),
+    legalizeDynamicValues(guardNumberLoops(fn, allocations), allocations, program, (reason, shared) =>
+      owners.abortSite(fn, reason, shared),
+    ),
   );
 }
 
