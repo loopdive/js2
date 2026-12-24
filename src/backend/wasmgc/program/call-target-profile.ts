@@ -32,9 +32,6 @@ interface GuardedCallFacts {
   /** A false exit guarded by a single data read on the method receiver.
    * The backend must still authenticate the exact predicate and call. */
   readonly falseExitReadKey?: string;
-  /** Exact method body on a non-null try-array-tail-read hit. Authenticate
-   * the target, field key and all native array guards again before reuse. */
-  readonly arrayTailReadKey?: string;
   readonly readPairKeys?: readonly [string, string];
 }
 type ObservedGuard = GuardedCallFacts & { readonly hits: number };
@@ -77,7 +74,6 @@ function guardedEdgeFacts(edge: PreparedCallEdge): GuardedCallFacts | undefined 
     readPairKeys,
     conditionalReadKey: edge.conditionalRead?.key,
     falseExitReadKey: falseExit?.reads[0]?.key,
-    arrayTailReadKey: edge.arrayTailRead?.key,
   };
   if (edge.recursive) return Object.values(reads).some((key) => key !== undefined) ? reads : undefined;
   return {

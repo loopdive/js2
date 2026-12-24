@@ -14,7 +14,6 @@ import { gap } from "./dynamic-value-gap.js";
 import { ordinaryToPrimitive, type ToPrimitiveBuilders } from "./ordinary-to-primitive.js";
 import {
   NUMBER_FALLBACK_HELPER,
-  sharedConversionCall,
   askedHint,
   toPrimitiveHelper,
   toPrimitiveVariant,
@@ -22,6 +21,7 @@ import {
   type ToPrimitiveHint,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
+import { sharedCall } from "./shared-function-family.js";
 import { hasBrand, objectRoot, realmCall, typeErrorThen, whereInherits } from "./dynamic-realm-calls.js";
 import {
   BOOLEAN,
@@ -366,11 +366,14 @@ export function chainBuilders(
     if (resultType === BOOLEAN) return booleanConst(false, result);
     return resultType.kind === "val" && resultType.val.kind === "f64" ? numberConst(0, result) : i32Const(0, result);
   };
-  /** (#8039) {@link abort}, its unread answer of `resultType` into `result`. */
+  /**
+   * (#8039) {@link abort}, its unread answer of `resultType` into `result`. (#8415) A scalar one leaves the abort's own
+   * answer unread, as a carrier: a generator's frame cannot hold the text.
+   */
   const abortAs = (instr: IrInstr, reason: string, result: IrValueId, resultType: IrType): IrInstr[] => {
     if (resultType.kind === "string") return abortText(instr, reason, result);
     if (resultType.kind !== "val" || resultType.val.kind === "externref") return abort(instr, reason, result);
-    return [...abortText(instr, reason, fresh()), unreadAnswer(instr, result, resultType)];
+    return [...abort(instr, reason, fresh()), unreadAnswer(instr, result, resultType)];
   };
   /**
    * (#8039) The abort of an operation whose site does not answer a proxy: a site answers one only where it says so
@@ -548,7 +551,9 @@ export function conversionBuilders(
     const unknownText: Arm = (r) => builders.abort(instr, SOURCE_TEXT[hint === "number" ? "default" : hint], r);
     // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
     const sourceText: Arm = (r) =>
-      hint === "number" ? boxedNaN(instr, r) : functionSourceText({ fresh, branch, text }, value, unknownText)(r);
+      hint === "number"
+        ? boxedNaN(instr, r)
+        : functionSourceText({ fresh, branch, text, program }, value, unknownText)(r);
     const b = {
       carrier: CARRIER,
       fresh,
@@ -603,7 +608,7 @@ export function conversionBuilders(
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
-    return [sharedConversionCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
+    return [sharedCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
   };
   const toStringArm = (
     instr: IrInstr,
@@ -728,7 +733,7 @@ export function conversionBuilders(
           !converted.every((kind, i) => kind === slowNumberKinds[i])
         )
           return convert(r);
-        return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
+        return [sharedCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
       };
       return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];
     }

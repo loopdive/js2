@@ -24,7 +24,6 @@ export const cursorFeatures = new Set<string>([
   "js.object.try-array-tail-read",
   "js.object.try-array-backward-mask-scan",
   "js.object.try-scope-scan-guard",
-  "js.object.try-array-index-read",
   "js.object.try-element-field-read",
   ...stringCursorFeatures,
 ]);
@@ -45,5 +44,4 @@ export const sourceTextFeatures = new Set<string>([
 export const hintedLookupFeatures = new Set<string>([
   "js.object.try-regexp-test",
   "js.object.try-regexp-line-terminator-range",
-  "js.object.try-array-pop",
 ]);

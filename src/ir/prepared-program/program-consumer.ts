@@ -51,6 +51,7 @@ import {
 import { bindRealmReads, nativeSourceClosureCallableBindings } from "./program-native-invocation.js";
 import { fillOwnedFrame, reservePreparedFrames } from "./program-frames.js";
 import { sameValTypes } from "../../wasm/physical/function-types.js";
+import { fillNumberBuffers, reserveNumberBuffers } from "./program-number-buffers.js";
 import { fillF64Leaves, reserveF64LeafStorage } from "./program-f64-leaves.js";
 import { lowerLibraryFunction } from "../self-hosted-ir.js";
 import {
@@ -1309,6 +1310,7 @@ function materializePhysicalProgram(
     resourcesByBinding.set(helper.plan.bindingId, helper.function);
   }
   const leafStorage = reserveF64Leaves(plan, reconciliation, supportFunctions);
+  const buffers = reserveNumberBuffers(reservations, runtime.prepared.functions);
   const boundary = reserveProgramBoundary(plan, slots, physicalSignature, reservations);
 
   // 2. Freeze the index space: nothing below may add an import or a slot.
@@ -1316,6 +1318,7 @@ function materializePhysicalProgram(
   if (sourceClosures) bindNativeSourceClosureUnits(reservations, sourceClosures, slots);
   const exnTagIdx = exceptionTag === undefined ? undefined : reservations.physicalIndex(exceptionTag);
   fillPhysicalScalarResources(plan, reconciliation, leafStorage);
+  const resolveNumberBuffer = fillNumberBuffers(reservations, buffers);
 
   // 3. A's authoritative ABI over the program's entries, bound to the reserved indices.
   if (!abi) {
@@ -1347,6 +1350,7 @@ function materializePhysicalProgram(
 
   // 4. Lower every physical body into its reserved slot.
   const resolver = physicalBodyResolver(reconciliation, vectorTypes, stringTypes, exnTagIdx, sourceClosures);
+  resolver.resolveNumberBuffer = resolveNumberBuffer;
   resolver.constantRealmIntrinsic = bindRealmReads(plan.nativeSourceObjects, record.nativeRealm, realmValues);
   const bodies = new Map<IrUnitId, IrFunction>(runtime.prepared.functions.map((fn) => [fn.unitId, fn] as const));
   if (formatterPack) {

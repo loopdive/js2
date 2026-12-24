@@ -21,6 +21,7 @@ import {
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import type { TypedIrProgramInput } from "../program/input-contracts.js";
 import { legalizeDynamicGlobals } from "../program/dynamic-value-legalization.js";
+import { dropUnreadSourceTexts } from "../program/function-source-demand.js";
 import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bindings.js";
 import { irUnitCallableBindingId } from "../callable-bindings.js";
@@ -65,6 +66,7 @@ import { preparedSelectRefusal } from "./prepared-select-refusals.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { PreparedIrProgramFailure } from "../program/prepared-contracts.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import { classesEvaluatedAlone, readBeforeDefinition } from "../classes/class-binding-reads.js";
 import { postStartupCallableUnits } from "./program-startup-proof.js";
 import { prepareSourceDirectCalls } from "./program-source-direct-calls.js";
 import { prepareSourceFunctionSignatures } from "./program-source-signatures.js";
@@ -1305,6 +1307,7 @@ function sourceInventoryOptions(
     entrySource: input.entrySource,
     checker: input.checker,
     classValues: createsFunctionObjects(input.policy),
+    evaluatedClass: createsFunctionObjects(input.policy) ? classesEvaluatedAlone(input) : undefined,
     resolvedDependencies: librariesFirst(input.sourceFiles, [
       ...(input.inventoryOptions?.resolvedDependencies ?? []),
       ...siteDependencies,
@@ -1321,7 +1324,8 @@ export function prepareIrProgramSources(
   const nativeStringValues = selectNativeStringValueProjection(input);
   const nativeStringOutput = selectNativeStringOutputProjection(input);
   const code = programLiteralDynamicCode(input);
-  const inventory = buildIrUnitInventory(input.sourceFiles, sourceInventoryOptions(input, code.dependencies));
+  const inventoryOptions = sourceInventoryOptions(input, code.dependencies);
+  const inventory = buildIrUnitInventory(input.sourceFiles, inventoryOptions);
   if (sourceMapRequest !== undefined) sourceMapPreflightScannerTree(inventory);
   const identity = buildIrPlanningIdentityContext(inventory);
   const sourceFiles = inventory.sources.map((source) => identity.sourceFileBySourceId.get(source.id)!);
@@ -1329,6 +1333,8 @@ export function prepareIrProgramSources(
     checker: input.checker,
     identity,
     functionObjects: createsFunctionObjects(input.policy),
+    dynamicTexts: code.sources,
+    carrierExports: input,
     scriptEntry: input.entrySourceGoal === "script" ? input.entrySource : undefined,
   });
   if (refused) return refused;
@@ -1416,6 +1422,8 @@ export function prepareIrProgramSources(
           deferTopLevelInit: input.deferTopLevelInit,
           declarationValues: dynamicContracts.declarationValues.filter((node) => node.getSourceFile() === sourceFile),
           carrierExports: input,
+          evaluatedClass: inventoryOptions.evaluatedClass,
+          readBeforeDefinition: (declaration) => readBeforeDefinition(input.checker, moduleExports, declaration),
           called: code.calledSources.has(sourceFile),
           scriptEntry: input.entrySourceGoal === "script" && sourceFile === input.entrySource,
           scriptVarModel: "with-for-in-of-heads",
@@ -1580,7 +1588,7 @@ export function prepareIrProgramSources(
       );
     const sourceMap =
       sourceMapProjector && finishSourceMapCatalog(sourceMapProjector, derivedSourceRows!, derivedUnits);
-    const dynamic = legalizeDynamicGlobals(functions, globals);
+    const dynamic = legalizeDynamicGlobals(dropUnreadSourceTexts(functions), globals);
     const prepared: IrProgramSourcePreparation = {
       kind: "prepared",
       ...(sourceMap === undefined ? {} : { sourceMap }),

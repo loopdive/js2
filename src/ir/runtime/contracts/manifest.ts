@@ -433,15 +433,23 @@ export const NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
 
 export type NativeAsyncCallableRuntimeProviderId = (typeof NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
-/** The grow/store callable of each element carrier; not a prefix registry or async frame intent. */
+/** The vector callables of each element carrier; not a prefix registry or async frame intent. */
 export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
+  "js.vector.append.f64",
   "js.vector.elem-set.externref",
   "js.vector.elem-set.f64",
+  "js.vector.fill.f64",
+  "js.vector.reverse.f64",
+  "js.vector.slice.f64",
 ] as const);
 export type VectorCallableRuntimeFeature = (typeof VECTOR_CALLABLE_RUNTIME_FEATURES)[number];
 export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
+  "native.js.vector.append.f64",
   "native.js.vector.elem-set.externref",
   "native.js.vector.elem-set.f64",
+  "native.js.vector.fill.f64",
+  "native.js.vector.reverse.f64",
+  "native.js.vector.slice.f64",
 ] as const);
 export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
@@ -459,6 +467,11 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.define-attributes",
   "js.object.well-known-symbol",
   "js.object.get",
+  "js.object.get-index",
+  "js.object.has-index",
+  "js.object.set-index",
+  "js.object.create-index",
+  "js.object.delete-index",
   "js.object.key-path-unresolved",
   "js.object.try-array-push-one",
   "js.object.try-array-pop",
@@ -466,7 +479,6 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.try-array-tail-read",
   "js.object.try-array-backward-mask-scan",
   "js.object.try-scope-scan-guard",
-  "js.object.try-array-index-read",
   "js.object.try-element-field-read",
   "js.object.try-read-string-prototype-data",
   "js.object.try-cursor-slice-advance",
@@ -514,6 +526,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.typed-array-buffer",
   "js.object.typed-array-byte-offset",
   "js.object.typed-array-out-of-bounds",
+  "js.object.typed-array-set-converted",
   "js.object.uint8-array-decoded-length",
   "js.object.uint8-array-decode",
   "js.object.uint8-array-encode",
@@ -646,6 +659,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-string-iterator",
   "js.object.create-regexp-string-iterator",
   "js.object.create-iterator-helper",
+  "js.object.create-iterator-wrapper",
   "js.object.iterator-object",
   "js.object.iterator-index",
   "js.object.iterator-kind",
@@ -727,6 +741,11 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.define-attributes",
   "native.js.object.well-known-symbol",
   "native.js.object.get",
+  "native.js.object.get-index",
+  "native.js.object.has-index",
+  "native.js.object.set-index",
+  "native.js.object.create-index",
+  "native.js.object.delete-index",
   "native.js.object.key-path-unresolved",
   "native.js.object.try-array-push-one",
   "native.js.object.try-array-pop",
@@ -734,7 +753,6 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.try-array-tail-read",
   "native.js.object.try-array-backward-mask-scan",
   "native.js.object.try-scope-scan-guard",
-  "native.js.object.try-array-index-read",
   "native.js.object.try-element-field-read",
   "native.js.object.try-read-string-prototype-data",
   "native.js.object.try-cursor-slice-advance",
@@ -782,6 +800,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.typed-array-buffer",
   "native.js.object.typed-array-byte-offset",
   "native.js.object.typed-array-out-of-bounds",
+  "native.js.object.typed-array-set-converted",
   "native.js.object.uint8-array-decoded-length",
   "native.js.object.uint8-array-decode",
   "native.js.object.uint8-array-encode",
@@ -914,6 +933,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-string-iterator",
   "native.js.object.create-regexp-string-iterator",
   "native.js.object.create-iterator-helper",
+  "native.js.object.create-iterator-wrapper",
   "native.js.object.iterator-object",
   "native.js.object.iterator-index",
   "native.js.object.iterator-kind",

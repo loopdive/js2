@@ -112,14 +112,11 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage<NeutralIn
   if (!slots || (!slots.cursor && !slots.hintedLookups)) return mod;
   const { cursor, hintedLookups } = slots;
   const cursors = new Set(cursor?.functions);
-  const lookups = new Set([...cursors, ...(hintedLookups?.functions ?? [])]);
-  const pushLength = hintedLookups?.arrayPushLength;
-  const indices = new Set(lookups);
-  if (pushLength) indices.add(pushLength.function);
+  const lookups = new Set([...cursors, ...(hintedLookups ?? [])]);
   const types = indexPhysicalTypes(mod.types).entries;
   const functions = [...mod.functions];
   const methods = cursor && cursorMethodTags(mod, slots);
-  for (const index of indices) {
+  for (const index of lookups) {
     const isCursor = cursors.has(index);
     const fn = functions[index]!;
     const signature = types[fn.typeIdx]?.definition;
@@ -145,11 +142,7 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage<NeutralIn
         }
         if (op.op === "call") {
           const target = physicalFunctionIndex(mod, op.funcIdx);
-          const key = ops[i - 1];
-          // Push's dynamic-key probes establish inherited absence. Keep those
-          // lookups intact and hint only the realm's literal length key.
-          const hintLength = pushLength?.function === index && key?.op === "global.get" && key.index === pushLength.key;
-          if (target === slots.findOwn && (lookups.has(index) || hintLength)) {
+          if (target === slots.findOwn) {
             probe ??= {
               owner: local("cursorOwner", nullableRef(slots.object)),
               key: local("cursorKey", anyref),

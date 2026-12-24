@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 export { reserveExceptionReader } from "./native-exception-kind.js";
 import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
+import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
@@ -25,7 +26,7 @@ import {
   nativeRealmBufferInventory,
   reserveNativeRealmBuffers,
 } from "../resources/native-realm-buffers.js";
-import { firstSlot, reserveOrdinarySlotSubtype } from "../resources/native-slot-carriers.js";
+import { firstSlot, reserveOrdinarySlotSubtype, SOURCE_TEXT_SLOT } from "../resources/native-slot-carriers.js";
 import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
 import { heldRegExpAccessors, reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
 import {
@@ -37,7 +38,12 @@ import { reserveNativeRealmGenerators } from "../resources/native-realm-generato
 import { holdsDisposableStacks, reserveNativeRealmDisposables } from "../resources/native-realm-disposables.js";
 import { ITERATOR_PROTOTYPE_IDS, reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
 import { usesPrivateElements } from "../resources/native-realm-private-elements.js";
-import { realmCallableTest, reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
+import {
+  proxyOperand,
+  realmCallableTest,
+  reserveNativeRealmProxies,
+  usesProxies,
+} from "../resources/native-realm-proxies.js";
 import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
@@ -517,6 +523,8 @@ function heldFamilies({ requirements: { description }, strings }: NativeRealmRes
   // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
   const collectionSizes = heldCollectionSizes(description.intrinsics);
   const subtypes = {
+    // The descriptor pack delegates array definitions, including length changes, to this resource.
+    holdsArrays: heldRows.some((row) => row.array),
     holdsWrappers: wrapperKinds.length > 0,
     holdsRegExp: strings.regexp !== undefined,
     holdsDate: holds(DATE_PROTOTYPE_ID),
@@ -538,8 +546,6 @@ function heldFamilies({ requirements: { description }, strings }: NativeRealmRes
     ...subtypes,
     // Keep ordinary storage extensible only when the realm reserves an object subtype.
     extendsObject: Object.values(subtypes).includes(true),
-    // The descriptor pack delegates array definitions, including length changes, to this resource.
-    holdsArrays: heldRows.some((row) => row.array),
     holdsProxies: usesProxies(features),
     holdsPrivateElements: usesPrivateElements(features),
   };
@@ -576,31 +582,39 @@ function reserveKernelLayouts(
   tx: PhysicalModuleReservations,
   pack: NativeRealmReservations,
   held: HeldFamilies,
-  { symbols }: KernelValues,
+  { symbols, bigints }: KernelValues,
 ) {
   const { heldIds, features, wrapperKinds, extendsObject, holdsArrays, holdsWrappers, holdsDate, holdsBuffers } = held;
-  const { holdsPrivateElements } = held;
+  const { holdsCollections, holdsPrivateElements } = held;
   const { key } = pack.requirements.description,
     strings = pack.strings.strings;
-  // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices.
+  const takesIndices = features.some(takesIndex);
+  // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices, and
+  // (#8552) every operation that takes an index.
   const indexKeys =
     holdsArrays ||
+    takesIndices ||
     (features.includes("js.object.for-in-keys") && wrapperKinds.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")))
-      ? reserveNativeIndexKeys(tx, key, strings.layout.nativeStrTypeIdx)
+      ? reserveNativeIndexKeys(tx, key, strings.layout.nativeStrTypeIdx, takesIndices)
       : undefined;
-  const arrays = holdsArrays && indexKeys ? reserveNativeRealmArrays(tx, key, indexKeys) : undefined;
   const layoutRequirements = {
       key: key + ":objects",
       ...(extendsObject ? { extensible: true as const } : {}),
       ...(holdsPrivateElements ? { privateElements: true as const } : {}),
+      ...(holdsCollections ? { identityHash: true as const } : {}),
     },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
+  const vectors = nativeBuiltinFunctionRequestDependencies(tx, pack.requests).arguments;
+  const arrays =
+    holdsArrays && indexKeys ? reserveNativeRealmArrays(tx, key, indexKeys, layouts, vectors.array) : undefined;
   const wrappers = holdsWrappers
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
   const date = holdsDate ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "date") : undefined;
-  const buffers = holdsBuffers ? reserveNativeRealmBuffers(tx, key, layouts.object, heldIds, features) : undefined;
+  const buffers = holdsBuffers
+    ? reserveNativeRealmBuffers(tx, key, layouts.object, heldIds, features, bigints)
+    : undefined;
   return { indexKeys, arrays, layoutPlan, layouts, wrappers, date, buffers };
 }
 type KernelLayouts = ReturnType<typeof reserveKernelLayouts>;
@@ -718,7 +732,8 @@ function reserveKernelFamilies(
     ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "ascii-method-bag")
     : undefined;
   const derivedConstructorBag = holdsDerivedConstructors
-    ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "derived-constructor-bag")
+    ? // (#8368) The link replaces a function's bag, so it takes over the text the bag keeps.
+      reserveOrdinarySlotSubtype(tx, key, layouts.object, "derived-constructor-bag", sourceBag && [SOURCE_TEXT_SLOT])
     : undefined;
   return {
     collections,
@@ -750,7 +765,15 @@ function reserveKernelObjectModel(
   const { key } = pack.requirements.description,
     strings = pack.strings.strings,
     flatten = number.flatten;
-  const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
+  const lookupDependencies = {
+    layouts,
+    layoutPlan,
+    strings,
+    flatten,
+    equality,
+    symbols,
+    ...(arrays ? { arrays: arrays.dense } : {}),
+  };
   const lookup = reserveNativeObjectLookupResources(
     tx,
     key + ":lookup",
@@ -886,6 +909,7 @@ function reserveKernelResources(
     bigints: values.bigints,
     ...(wrappers ? { wrappers } : {}),
     ...(arrays ? { arrays } : {}),
+    ...(indexKeys ? { indexKeys } : {}),
     ...(date ? { date } : {}),
     ...(buffers ? { buffers } : {}),
     ...(unheld ? { unheld } : {}),
@@ -896,7 +920,7 @@ function reserveKernelResources(
     ...(number.booleanBoxes ? { boxBoolean: number.booleanBoxes.boxBoolean } : {}),
     ...(sourceBag ? { sourceBag } : {}),
     ...(asciiMethodBag ? { asciiMethodBag } : {}),
-    ...(collections ? { collections: collections.carrier } : {}),
+    ...(collections ? { collections } : {}),
     ...(generators ? { generators } : {}),
     ...(iterators ? { iterators } : {}),
     ...(proxies ? { proxies } : {}),
@@ -1002,8 +1026,9 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).types : []),
     ...kernel.types,
     ...nativeSourceObjectTypes(tx, k.sourceObjects),
+    ...(k.arrays ? [k.arrays.dense.type] : []),
     ...(k.date ? [k.date] : []),
-    ...(k.collections ? [k.collections.carrier] : []),
+    ...(k.collections?.types ?? []),
     ...(k.generators ? [k.generators.carrier] : []),
     ...(k.iterators ? [k.iterators] : []),
     ...(k.proxies ? [k.proxies] : []),
@@ -1025,8 +1050,10 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...kernel.globals,
     ...nativeSourceObjectGlobals(tx, k.sourceObjects),
     ...(indexKeys?.globals ?? []),
+    ...(k.arrays ? [k.arrays.dense.checkedKeys] : []),
     ...(k.regexpMatch?.globals ?? []),
     ...(k.promises ? [k.promises.queue] : []),
+    ...(k.collections?.globals ?? []),
   ];
   requireNativeBooleanReservations(
     tx,
@@ -1084,7 +1111,6 @@ function fillRealmRegExp(
   });
   k.regexpMatch?.fill({
     kernel,
-    defineData: k.descriptors.defineData.handle,
     ...(k.arrays ? { arrays: k.arrays } : {}),
     stepCapThrow: realmThrow("RangeError", "RegExp exceeded the native step budget"),
   });
@@ -1136,7 +1162,18 @@ export function fillNativeRealmResources(
       ...(k.regexp ? { regexp: k.regexp } : {}),
       ...(k.proxies ? { proxies: k.proxies } : {}),
     });
-    k.collections?.fill(nativeBuiltinFunctionOperands(tx, k.kernel));
+    const kernelOperands = nativeBuiltinFunctionOperands(tx, k.kernel);
+    k.collections?.fill(kernelOperands, {
+      objectTypeIdx: kernelOperands.objectTypeIdx,
+      closureRootTypeIdx: kernelOperands.rootTypeIdx,
+      ...proxyOperand(tx, k),
+      ...pack.strings.number!.flatten.stringPack.layout,
+      flatten: pack.strings.number!.flatten.flatten.handle,
+      symbolTypeIdx: k.symbols.types.symbol.typeIndex,
+      bigintTypeIdx: k.bigints.type.typeIndex,
+      isNumber: pack.strings.number!.values.functions.isNumber.handle,
+      unboxNumber: pack.strings.number!.values.functions.unboxNumber.handle,
+    });
     k.generators?.fill(k.kernel, k.layouts, k);
     k.promises?.fill();
     k.disposables?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), pack.strings.number!.values.types.boxedBoolean);
@@ -1291,7 +1328,6 @@ export function requireCompletedNativeRuntimeSlots(
   const cursors = intrinsicIndices(cursorFeatures);
   const hintedLookups = intrinsicIndices(hintedLookupFeatures);
   const receiver = invocation?.receiver;
-  const arrayPush = intrinsicIndex("js.object.try-array-push-one");
   const sourceCallProbe = intrinsicIndex("js.object.try-read-function-prototype-data");
   // (#8327) A program calls the functions with a text, where it has any.
   const sourceTextInit = intrinsicIndex("js.object.init-source-function");
@@ -1303,22 +1339,7 @@ export function requireCompletedNativeRuntimeSlots(
     pack.requirements.description.intrinsics.includes("%Function.prototype.call%")
       ? nativeStringLiteralInstrs(tx, pack.strings.strings, "call")[0]
       : undefined;
-  const arrayPrototype = k?.kernel.objects.find(({ id }) => id === "%Array.prototype%");
-  const pushProof =
-    k?.arrays && arrayPrototype && arrayPush !== undefined
-      ? {
-          function: arrayPush,
-          indexKey: tx.physicalIndex(k.arrays.indexKey),
-          arrayPrototype: tx.physicalIndex(arrayPrototype.global),
-          objectPrototype: tx.physicalIndex(k.kernel.globals.objectPrototype),
-        }
-      : undefined;
-  const lengthKey =
-    k && ((receiver && cursors.length && k.indexKeys) || arrayPush !== undefined)
-      ? nativeBuiltinFunctionOperands(tx, k.kernel).lengthKey.find((op) => op.op === "global.get")?.index
-      : undefined;
-  const arrayPushLength =
-    arrayPush !== undefined && lengthKey !== undefined ? { function: arrayPush, key: lengthKey } : undefined;
+  const arrayPrototype = k?.arrays && k.kernel.objects.find(({ id }) => id === "%Array.prototype%");
   const accessor = methods && invocation && nativeInvocationAccessorCalls(tx, invocation);
   const predicates = [
     number?.dynamicValues?.isUndefined,
@@ -1337,28 +1358,17 @@ export function requireCompletedNativeRuntimeSlots(
     }),
     ...(pack &&
       k &&
-      ((receiver && (methods || records || cursors.length > 0)) || hintedLookups.length > 0 || arrayPushLength) && {
+      ((receiver && (methods || records || cursors.length > 0)) || hintedLookups.length > 0) && {
         receiverLayout: {
           records: receiver ? records : undefined,
           recordsOnly: !receiver || !methods,
-          ...((hintedLookups.length > 0 || arrayPushLength) && {
-            hintedLookups: { functions: hintedLookups, arrayPushLength },
-          }),
+          ...(hintedLookups.length > 0 && { hintedLookups }),
           ...(receiver &&
             cursors.length > 0 && {
               cursor: {
                 functions: cursors,
                 wordDispatch: intrinsicIndex("js.object.try-ascii-token-region"),
                 arrayScan: intrinsicIndex("js.object.try-array-backward-mask-scan"),
-                arrayTail: intrinsicIndex("js.object.try-array-tail-read"),
-                indexRead: intrinsicIndex("js.object.try-array-index-read"),
-                ...(k.indexKeys && {
-                  indexKeys: {
-                    arrayType: k.indexKeys.indexCache.type.typeIndex,
-                    global: tx.physicalIndex(k.indexKeys.indexCache.global),
-                  },
-                  tailLengthKey: lengthKey,
-                }),
                 scopeGuard: intrinsicIndex("js.object.try-scope-scan-guard"),
                 scopeField: intrinsicIndex("js.object.try-element-field-read"),
                 scopeNameEqual: number?.dynamicValues?.strictEq && tx.physicalIndex(number.dynamicValues.strictEq),
@@ -1402,8 +1412,7 @@ export function requireCompletedNativeRuntimeSlots(
           stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
           insert: tx.physicalIndex(k.storage.insert),
           grow: tx.physicalIndex(k.storage.grow),
-          arrayCreate: k.arrays && tx.physicalIndex(k.arrays.create),
-          arrayDefine: k.arrays && tx.physicalIndex(k.arrays.define),
+          ...(arrayPrototype && { arrayPrototype: tx.physicalIndex(arrayPrototype.global) }),
           ...(sourceCallProbe !== undefined &&
             sourceInitFunction !== undefined &&
             callKey?.op === "global.get" && {
@@ -1421,10 +1430,8 @@ export function requireCompletedNativeRuntimeSlots(
                 data: tx.physicalIndex(descriptorBodies[0]),
                 accessor: tx.physicalIndex(descriptorBodies[1]),
                 delete: tx.physicalIndex(k.kernel.functions.deleteOwn),
-                pop: intrinsicIndex("js.object.try-array-pop"),
               },
             }),
-          arrayPush: pushProof,
           initializers: intrinsicIndices(recordInitializers),
         },
       }),

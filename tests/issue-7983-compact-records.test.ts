@@ -40,6 +40,8 @@ const setup = `
 `;
 // Request an extensible ordinary carrier only for the positive subtype fixtures.
 const withWrapper = setup + `note(read(new String("probe")));\n`;
+// (#8482) A program with a collection has a wider ordinary object, whose records are compact too.
+const withMap = setup + `var map = new Map(); map.set("probe", 3); note(map.get("probe"));\n`;
 
 const mutations = `
   var wide = createEntry(13);
@@ -488,35 +490,42 @@ it("checks both data slots and preserves ordered effects without a compact carri
   expect(callsFrom(captured, "swap").has(replace)).toBe(true);
 }, 180_000);
 
-it("preserves ordinary record behavior across aliases, growth, reflection and inherited writes", async () => {
-  expect(nativeStringLiteralHash("1fuolpc")).toBe(nativeStringLiteralHash("0egfk4u"));
-  const first = nativeStringLiteralHash("candidateKey");
-  const displaced = nativeStringLiteralHash("probe");
-  expect(first).not.toBe(displaced);
-  expect(first & 255).toBe(displaced & 255);
-  const { captured } = await run(mutations);
-  checkAllocationSites(captured);
-  checkHashReads(captured);
-  // The ninth property is read on both sides of adding the tenth. Only the first
-  // read should still hit the compact tail before the dictionary takes over.
-  const observed = observeInlineAccesses(captured);
-  expect(observed.reads).toBe(1);
-  const pair = captured.functions.find((fn) => fn.name === "readPair");
-  expect(pair?.locals.filter((local) => local.name === "readGroupOwner")).toHaveLength(1);
-  // Only the two calls on the original layout can read both slots directly.
-  expect(observed.groupedReads).toBe(4);
-  expect(observed.writes).toBeGreaterThanOrEqual(6);
-  expect(observed.transitions).toBeGreaterThan(0);
-  // All five calls in swap must attempt a paired replacement. Only the first can
-  // commit both private slots. A null previous value is the miss sentinel.
-  expect(observed.attempts).toBe(5);
-  expect(observed.pairWrites).toBe(2);
-  expect(observed.triples).toBeGreaterThanOrEqual(3);
-  // Only the first Flags allocation can commit the five private slots.
-  expect(observed.groups).toBe(5);
-  expect(observed.avoided).toBeGreaterThan(0);
-  expect(observed.searched).toBeGreaterThan(0);
-}, 180_000);
+it.each([
+  ["a wrapper", withWrapper],
+  ["a Map", withMap],
+])(
+  "beside %s, preserves record behavior across aliases, growth, reflection and inherited writes",
+  async (_, prelude) => {
+    expect(nativeStringLiteralHash("1fuolpc")).toBe(nativeStringLiteralHash("0egfk4u"));
+    const first = nativeStringLiteralHash("candidateKey");
+    const displaced = nativeStringLiteralHash("probe");
+    expect(first).not.toBe(displaced);
+    expect(first & 255).toBe(displaced & 255);
+    const { captured } = await run(mutations, undefined, prelude);
+    checkAllocationSites(captured);
+    checkHashReads(captured);
+    // The ninth property is read on both sides of adding the tenth. Only the first
+    // read should still hit the compact tail before the dictionary takes over.
+    const observed = observeInlineAccesses(captured);
+    expect(observed.reads).toBe(1);
+    const pair = captured.functions.find((fn) => fn.name === "readPair");
+    expect(pair?.locals.filter((local) => local.name === "readGroupOwner")).toHaveLength(1);
+    // Only the two calls on the original layout can read both slots directly.
+    expect(observed.groupedReads).toBe(4);
+    expect(observed.writes).toBeGreaterThanOrEqual(6);
+    expect(observed.transitions).toBeGreaterThan(0);
+    // All five calls in swap must attempt a paired replacement. Only the first can
+    // commit both private slots. A null previous value is the miss sentinel.
+    expect(observed.attempts).toBe(5);
+    expect(observed.pairWrites).toBe(2);
+    expect(observed.triples).toBeGreaterThanOrEqual(3);
+    // Only the first Flags allocation can commit the five private slots.
+    expect(observed.groups).toBe(5);
+    expect(observed.avoided).toBeGreaterThan(0);
+    expect(observed.searched).toBeGreaterThan(0);
+  },
+  180_000,
+);
 
 it("moves the seventh value only when the eighth own property is added", async () => {
   const { captured } = await run(`

@@ -17,12 +17,7 @@ import {
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
 import { denseI32SwitchRange } from "../core/switch-table.js";
-import {
-  crossClauseLexicalRead,
-  numericCaseTestValue,
-  stringCaseTestValue,
-  switchCaseTests,
-} from "./switch-case-tests.js";
+import { numericCaseTestValue, stringCaseTestValue, switchCaseTests } from "./switch-case-tests.js";
 
 const I32 = irVal({ kind: "i32" });
 
@@ -37,13 +32,12 @@ export interface SwitchDiscriminant {
  * discriminant directly; string literal tests compare a string one by `string.eq`. (#7354 L0b) On the Prepared lane
  * any other discriminant, and mixed or non-literal tests, take the carrier dispatch. So does an `i32` discriminant
  * there: it may be a Boolean, which strict equality never equates with a number (`switch (true) { case 1: }`).
- * (#8137) The lane refuses a switch whose clause reads an earlier clause's lexical binding
- * ({@link crossClauseLexicalRead}).
  */
 export function switchDiscriminant(
   stmt: ts.SwitchStatement,
   host: FunctionObjectLoweringHost,
   lowerDisc: (hint: IrType) => IrValueId,
+  enterCaseBlock: () => void,
 ): SwitchDiscriminant {
   // The selector's own predicate: the Prepared path has no selector, and the string dispatch skips non-literals.
   const caseTests = switchCaseTests(stmt);
@@ -54,13 +48,6 @@ export function switchDiscriminant(
       "build",
       `ir/from-ast: ${caseTests.reason} in ${host.funcName}`,
     );
-  const lexical = lane ? crossClauseLexicalRead(stmt) : undefined;
-  if (lexical !== undefined)
-    throw new IrUnsupportedError(
-      "body-shape-rejected",
-      "build",
-      `ir/from-ast: a switch clause reads "${lexical}", an earlier clause's lexical binding, in ${host.funcName}`,
-    );
   const hint =
     caseTests.kind === "string"
       ? { kind: "string" as const }
@@ -68,6 +55,8 @@ export function switchDiscriminant(
         ? irVal({ kind: "f64" })
         : irDynamic();
   const disc = lowerDisc(hint);
+  // The case tests read the block's bindings; the discriminant does not.
+  enterCaseBlock();
   const discType = host.builder.typeOf(disc);
   const discKind = asVal(discType)?.kind ?? discType.kind;
   if (caseTests.kind === "string" && discKind === "string")

@@ -1,173 +1,163 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { ValType } from "../../src/ir/types.js";
-import { buildBackwardArrayScan } from "../../src/runtime/wasmgc/values/array-tail-read-body.js";
+import { buildBackwardArrayScan } from "../../src/runtime/wasmgc/values/backward-array-scan-body.js";
 import { BUILTIN_REALM_INITIALIZED } from "../../src/runtime/wasmgc/values/builtin-function-bodies.js";
+import { denseArraySlots } from "../../src/runtime/wasmgc/values/dense-array-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../src/runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../src/wasm/model/neutral-instructions.js";
-import { emitGc, neutralModule } from "./neutral-programs.js";
+import type { NeutralInstr } from "../../src/wasm/model/neutral-instructions.js";
+import { type Backend, constant, I32, nullable, run } from "./neutral-programs.js";
 
-const i32 = { kind: "i32" } as const;
-const ext = { kind: "externref" } as const;
-const val = (type: ValType) => ({ kind: "val", type }) as const;
-const num = (value: number): PlainInstr => ({ op: "i32.const", value });
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
-const mode = (value: number): NeutralInstr[] => [global(1), num(value), { op: "i32.eq" }];
-const ref = (typeIdx: number) => ({ kind: "ref", typeIdx }) as const;
-const nullable = (typeIdx: number) => ({ kind: "ref_null", typeIdx }) as const;
-const toExternal = { op: "value.from_object" } as const;
-const fromExternal = { op: "value.to_object" } as const;
-const externalNull = { op: "value.null" } as const;
+const ANY = { kind: "anyref" } as const;
+const EXTERNAL = { kind: "externref" } as const;
 
-/** The real scan loop receives live data, accessor, hole and dirty-array
- * answers from minimal checked probes. This isolates it from frontend limits. */
-export function defineArrayScanWitness(): (mode: number) => number {
-  const object = 0,
-    entry = 1;
-  const mod = neutralModule();
-  mod.types.push(
-    {
+/** The object whose own field the scan reads, the array in that field, and the second mask. */
+export interface ScanCase {
+  /** The field `bits` of each element: null is a missing or accessor field, a string any other value. */
+  readonly elements: readonly (number | null | "text" | "hole")[];
+  readonly mask?: number;
+  readonly otherMask?: number | "text";
+  /** The array is an ordinary one, whose elements lie in its table. */
+  readonly sparse?: true;
+  /** Holes behind the last element. */
+  readonly holes?: number;
+  readonly accessor?: true;
+  readonly markedOwner?: true;
+}
+
+/** The place of the element the scan finds, counted from 1, and 0 where it finds none or declines. */
+export function scanFinds(backend: Backend, scan: ScanCase): number {
+  const exports = run(backend, (tx) => {
+    const field = (name: string, type: typeof I32 | typeof ANY) => ({ name, type, mutable: false });
+    const object = tx.reserveType("object", {
       kind: "struct",
-      fields: ["id", "unused1", "unused2", "unused3", "flags"].map((name) => ({ name, type: i32, mutable: false })),
-    },
-    {
-      kind: "struct",
-      fields: [
-        { name: "key", type: { kind: "eqref" }, mutable: false },
-        { name: "value", type: { kind: "anyref" }, mutable: false },
-        { name: "flags", type: i32, mutable: false },
-      ],
-    },
-    { kind: "func", params: [ext, ext, ext, i32, ext], results: [ext] },
-    { kind: "func", params: [ref(object), ext], results: [nullable(entry)] },
-    { kind: "func", params: [ext, { kind: "f64" }], results: [ext] },
-    { kind: "func", params: [ext, ext], results: [ext] },
-    { kind: "func", params: [i32], results: [i32] },
-  );
-  mod.globals.push(
-    { name: "state", type: i32, mutable: false, init: [num(BUILTIN_REALM_INITIALIZED)] },
-    { name: "mode", type: i32, mutable: true, init: [num(0)] },
-  );
-  for (const [id, flag] of [
-    [0, 0],
-    [1, flags.arrayExotic],
-    [2, 0],
-    [3, 0],
-    [1, flags.arrayExotic | flags.nonExtensible],
-  ]) {
-    mod.globals.push({
-      name: "object" + mod.globals.length,
-      type: ref(object),
-      mutable: false,
-      init: [num(id!), num(0), num(0), num(0), num(flag!), { op: "record.new", type: object }],
+      name: "Owner",
+      final: false,
+      superTypeIdx: -1,
+      fields: [...["proto", "props", "count", "tombstones"].map((name) => field(name, I32)), field("flags", I32)],
     });
-  }
-  const iff = (type: ValType, yes: NeutralInstr[], no: NeutralInstr[]): NeutralInstr => ({
-    op: "if",
-    blockType: val(type),
-    then: yes,
-    else: no,
-  });
-  const valI31 = (value: number): NeutralInstr[] => [num(value), { op: "integer.box" }];
-  const objectId = { op: "record.get", type: object, field: 0 } as const;
-  const fn = (name: string, typeIdx: number, body: NeutralInstr[]) => ({
-    name,
-    typeIdx,
-    body,
-    locals: [],
-    exported: false,
-  });
+    const element = tx.reserveType("element", {
+      kind: "struct",
+      name: "Element",
+      fields: [field("place", I32), field("bits", ANY)],
+    });
+    const entry = tx.reserveType("entry", {
+      kind: "struct",
+      name: "Entry",
+      fields: [field("key", ANY), field("value", ANY), field("flags", I32)],
+    });
+    const elements = tx.reserveType("elements", { kind: "array", name: "Elements", element: EXTERNAL, mutable: true });
+    const slots = { elementsTypeIdx: elements.typeIndex, entryTypeIdx: entry.typeIndex };
+    if (object.object.kind !== "struct") throw new Error("the owner is a struct");
+    const firstSlot = object.object.fields.length;
+    const array = tx.reserveType("array", {
+      kind: "struct",
+      name: "Array",
+      final: true,
+      superTypeIdx: object.typeIndex,
+      fields: [...object.object.fields, ...denseArraySlots(slots)],
+    });
+    const state = tx.reserveGlobal("state", "state", I32, false);
+    const find = tx.reserveFunction("find", "find", {
+      params: [{ kind: "ref", typeIdx: object.typeIndex }, EXTERNAL],
+      results: [nullable(entry.typeIndex)],
+    });
+    const fieldRead = tx.reserveFunction("field", "field", { params: [EXTERNAL, EXTERNAL], results: [EXTERNAL] });
+    const search = tx.reserveFunction("scan", "scan", {
+      params: [EXTERNAL, EXTERNAL, EXTERNAL, I32, EXTERNAL],
+      results: [EXTERNAL],
+    });
+    const main = tx.reserveFunction("run", "run", { params: [], results: [I32] });
+    tx.freezeReservations();
+    tx.defineExport("export:run", "run", main);
+    tx.fillGlobal(state, [constant(BUILTIN_REALM_INITIALIZED)]);
 
-  mod.functions.push(
-    {
-      name: "scan",
-      typeIdx: 2,
-      exported: false,
-      ...buildBackwardArrayScan(
-        {
-          state: 0,
-          objectTypeIdx: object,
-          entryTypeIdx: entry,
-          mapTypeIdx: 0,
-          findOrdinary: 1,
-          lengthKey: [externalNull],
-        },
-        { indexRead: 2, fieldRead: 3 },
-      ),
-    },
-    fn("find", 3, [
-      { op: "object.null", type: COMPARABLE_OBJECT },
-      get(0),
-      objectId,
-      { op: "i32.eqz" },
-      iff(
-        { kind: "anyref" },
-        [...mode(11), iff(ref(object), [global(6)], [global(3)])],
-        [...mode(3), iff({ kind: "anyref" }, [global(3)], [...mode(7), iff({ kind: "eqref" }, valI31(0), valI31(2))])],
-      ),
-      ...mode(1),
-      num(flags.accessor),
-      { op: "i32.mul" },
-      { op: "record.new", type: entry },
-    ]),
-    fn("index", 4, [
-      get(1),
-      { op: "f64.const", value: 0 },
-      { op: "f64.eq" },
-      iff(ext, [global(4), toExternal], [...mode(2), iff(ext, [externalNull], [global(5), toExternal])]),
-    ]),
-    fn("field", 5, [
-      ...mode(4),
-      iff(
-        ext,
-        [externalNull],
-        [
-          ...mode(5),
-          iff(
-            ext,
-            [global(4), toExternal],
-            [
-              get(0),
-              fromExternal,
-              { op: "object.as", type: object },
-              objectId,
-              num(2),
-              { op: "i32.eq" },
-              ...mode(6),
-              { op: "i32.or" },
-              num(8),
-              { op: "i32.mul" },
-              { op: "integer.box" },
-              toExternal,
-            ],
-          ),
-        ],
-      ),
-    ]),
-    {
-      name: "run",
-      typeIdx: 6,
-      exported: true,
-      locals: [{ name: "result", type: ext }],
+    const box = (value: number): NeutralInstr[] => [constant(value), { op: "integer.box" }];
+    const none: NeutralInstr = { op: "object.null", type: object.typeIndex };
+    const other: NeutralInstr[] = [constant(0), none, { op: "record.new", type: element.typeIndex }];
+    const carrier = (value: number | null | "text"): NeutralInstr[] =>
+      value === null ? [none] : value === "text" ? other : box(value);
+    const header = (flags: number) => [0, 0, 0, 0, flags].map(constant);
+    const { length } = scan.elements;
+
+    tx.fillFunction(find, {
+      locals: [],
       body: [
-        get(0),
-        { op: "global.set", index: 1 },
-        global(2),
-        toExternal,
-        externalNull,
-        externalNull,
-        ...mode(9),
-        iff(i32, [num(0)], [num(8)]),
-        ...mode(9),
-        iff(ext, [...valI31(8), toExternal], [...mode(10), iff(ext, [global(4), toExternal], [externalNull])]),
-        { op: "call", funcIdx: 0 },
-        { op: "local.tee", index: 1 },
-        { op: "object.is_null" },
-        iff(i32, [num(0)], [get(1), fromExternal, { op: "object.as", type: object }, objectId]),
+        none,
+        ...header(flags.arrayExotic),
+        ...(scan.sparse
+          ? [{ op: "object.null", type: elements.typeIndex } as const]
+          : [
+              ...scan.elements.flatMap((bits, index): NeutralInstr[] =>
+                bits === "hole"
+                  ? [{ op: "value.null" }]
+                  : [
+                      constant(index + 1),
+                      ...carrier(bits),
+                      { op: "record.new", type: element.typeIndex },
+                      { op: "value.from_object" },
+                    ],
+              ),
+              { op: "sequence.new_fixed", type: elements.typeIndex, length } as const,
+            ]),
+        constant(length),
+        none,
+        ...box(length + (scan.holes ?? 0)),
+        constant(0),
+        { op: "record.new", type: entry.typeIndex },
+        { op: "record.new", type: array.typeIndex },
+        constant(scan.accessor ? flags.accessor : 0),
+        { op: "record.new", type: entry.typeIndex },
       ],
-    },
-  );
-  mod.exports.push({ name: "run", desc: { kind: "func", index: 4 } });
-  const { run } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod))).exports;
-  return run as (mode: number) => number;
+    });
+    const read = (field: number): NeutralInstr[] => [
+      { op: "value.to_object" },
+      { op: "object.as", type: element.typeIndex },
+      { op: "record.get", type: element.typeIndex, field },
+    ];
+    const whereNull = (then: NeutralInstr[]): NeutralInstr[] => [
+      { op: "local.get", index: 0 },
+      { op: "object.is_null" },
+      { op: "if", blockType: { kind: "empty" }, then },
+    ];
+    tx.fillFunction(fieldRead, {
+      locals: [],
+      body: [
+        ...whereNull([{ op: "value.null" }, { op: "return" }]),
+        { op: "local.get", index: 0 },
+        ...read(1),
+        { op: "value.from_object" },
+      ],
+    });
+    tx.fillFunction(
+      search,
+      buildBackwardArrayScan(
+        {
+          state: tx.physicalIndex(state),
+          objectTypeIdx: object.typeIndex,
+          entryTypeIdx: entry.typeIndex,
+          findOrdinary: find.handle,
+        },
+        { arrayTypeIdx: array.typeIndex, ...slots, firstSlot },
+        fieldRead.handle,
+      ),
+    );
+    tx.fillFunction(main, {
+      locals: [{ name: "found", type: EXTERNAL }],
+      body: [
+        ...header(scan.markedOwner ? flags.nonExtensible : 0),
+        { op: "record.new", type: object.typeIndex },
+        { op: "value.from_object" },
+        { op: "value.null" },
+        { op: "value.null" },
+        constant(scan.mask ?? 8),
+        ...carrier(scan.otherMask ?? null),
+        { op: "value.from_object" },
+        { op: "call", funcIdx: search.handle },
+        { op: "local.set", index: 0 },
+        ...whereNull([constant(0), { op: "return" }]),
+        { op: "local.get", index: 0 },
+        ...read(0),
+      ],
+    });
+  });
+  return exports.run!() as number;
 }

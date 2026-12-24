@@ -31,13 +31,6 @@ export const RELATIONAL_OPERATORS = Object.freeze({
 
 export type RelationalOperator = (typeof RELATIONAL_OPERATORS)[keyof typeof RELATIONAL_OPERATORS];
 
-// When both operands are exact int32 values, signed comparison agrees with f64.
-const SIGNED_COMPARISONS = new Map<string, RelationalOperator["sign"] | "i32.eq" | "i32.ne">([
-  ...Object.values(RELATIONAL_OPERATORS).map(({ number, sign }) => [number, sign] as const),
-  ["f64.eq", "i32.eq"],
-  ["f64.ne", "i32.ne"],
-]);
-
 /**
  * (#8349, #8377) The ToNumeric operators the front end emits over two carriers where an operand may be a BigInt, by
  * token: the helper, the operation of two Numbers and the realm's BigInt operation. A Number operation is a binary
@@ -74,5 +67,3 @@ export const UNARY_NUMERIC_OPERATORS = Object.freeze({
 } as const);
 
 export type UnaryNumericOperator = (typeof UNARY_NUMERIC_OPERATORS)[keyof typeof UNARY_NUMERIC_OPERATORS];
-
-export const signedNumberComparison = (op: string) => SIGNED_COMPARISONS.get(op);

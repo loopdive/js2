@@ -2,7 +2,7 @@
 import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFunction, IrInstr, IrValueId } from "../core/nodes.js";
-import { forEachBodyInstruction } from "./body-readers.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 

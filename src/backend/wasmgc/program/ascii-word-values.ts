@@ -8,7 +8,8 @@ import {
   localSet as set,
   localTee as tee,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { NATIVE_STR_FIELD_LEN } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
@@ -18,7 +19,6 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { AsciiWordValueSite } from "./ascii-word-proofs.js";
-import { scannerOwnerPrefix } from "./inline-array-tail.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { remapReceiverLocals } from "./receiver-arguments.js";
 
@@ -115,6 +115,51 @@ function dispatchValues(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, { flat
 
 /** Add one enclosing if without redirecting the native helper's prior miss
  * branches. Internal structured branches retain their old depths. */
+/** The exact ordinary receiver and initialized realm prefix used by native
+ * scanners. The first 14 instructions touch only these two scratch locals. */
+function scannerOwnerPrefix(ops: NeutralInstr[], slots: NativeReceiverSlots) {
+  const [
+    state,
+    ready,
+    ne,
+    realmExit,
+    arg,
+    raw,
+    objectTest,
+    inverse,
+    typeExit,
+    reload,
+    objectCast,
+    receiver,
+    flags,
+    flagsExit,
+  ] = ops;
+  if (
+    state?.op !== "global.get" ||
+    state.index !== slots.state ||
+    ready?.op !== "i32.const" ||
+    ready.value !== BUILTIN_REALM_INITIALIZED ||
+    ne?.op !== "i32.ne" ||
+    ![realmExit, typeExit, flagsExit].every((op) => op?.op === "br_if" && op.depth === 0) ||
+    !local(arg, 0) ||
+    raw?.op !== "local.tee" ||
+    objectTest?.op !== "object.is" ||
+    objectTest.type !== slots.object ||
+    inverse?.op !== "i32.eqz" ||
+    !local(reload, raw.index) ||
+    objectCast?.op !== "object.as" ||
+    objectCast.nullable ||
+    objectCast.type !== slots.object ||
+    receiver?.op !== "local.tee" ||
+    flags?.op !== "record.get" ||
+    flags.type !== slots.object ||
+    flags.field !== OBJECT_FIELD.flags ||
+    raw.index === receiver.index
+  )
+    return;
+  return { end: 14, raw, receiver, objectCast };
+}
+
 function rebase(buf: NeutralInstr[], nesting = 0): NeutralInstr[] {
   return buf.map((op): NeutralInstr => {
     if ((op.op === "br" || op.op === "br_if") && op.depth >= nesting) return { ...op, depth: op.depth + 1 };

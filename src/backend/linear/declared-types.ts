@@ -128,6 +128,7 @@ export class DeclaredTypes {
 
   /** The `JS_TAG_*` of a boxed reference to `type`, which its nearest ancestor with a role gives it. */
   tag(type: number): number {
+    if (type === NO_OBJECT) return JS_TAG.MODULE; // only ever null, which carries no tag
     for (let at: number | undefined = type; at !== undefined; at = this.parent(at)) {
       const role = this.role(at);
       if (role === "flat-string") return JS_TAG.STRING;

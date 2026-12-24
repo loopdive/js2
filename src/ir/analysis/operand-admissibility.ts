@@ -291,7 +291,7 @@ function isRelationalOperator(op: ts.SyntaxKind): boolean {
 }
 
 /** `- * / % **` — pure ToNumber operators (§13.6, §13.7, §13.8.2). */
-function isNumericArithmeticOperator(op: ts.SyntaxKind): boolean {
+export function isNumericArithmeticOperator(op: ts.SyntaxKind): boolean {
   return (
     op === ts.SyntaxKind.MinusToken ||
     op === ts.SyntaxKind.AsteriskToken ||

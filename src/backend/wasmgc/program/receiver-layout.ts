@@ -55,7 +55,6 @@ import { planGroups } from "./bound-groups.js";
 import { cursorMethodTags } from "./cursor-method-tags.js";
 import { methodGroup } from "./method-region.js";
 import { asciiDispatchParent } from "./ascii-dispatch-parent.js";
-import { installArrayPushAbsence } from "./array-push-absence.js";
 
 // Bound the per-object vector, and skip runtime support for just a handful of reads.
 const MAX_KEYS = 384;
@@ -198,12 +197,11 @@ function structuralWriters(
   for (const [i, fn] of mod.functions.entries()) {
     let unknown = false;
     walkInstructionDag(fn.body, (op) => {
-      // ArrayCreate writes only the table and header of its unpublished factory result.
-      if (structuralWrite(op, slots) && i !== slots.arrayCreate) writers.add(i);
+      if (structuralWrite(op, slots)) writers.add(i);
       if (
         (op.op === "global.set" && op.index === slots.state && i !== slots.initialize) ||
         (op.op === "record.set" && op.type === slots.object && op.field === OBJECT_FIELD.props && i !== slots.grow) ||
-        (op.op === "sequence.set" && op.type === slots.propMap && i !== slots.arrayCreate && !allowed.has(i)) ||
+        (op.op === "sequence.set" && op.type === slots.propMap && !allowed.has(i)) ||
         (op.op === "sequence.fill" && op.type === slots.propMap) ||
         (op.op === "sequence.copy" && op.to === slots.propMap)
       )
@@ -428,7 +426,7 @@ function rewriteFunction(
           { op: "call", funcIdx: descriptorRetirement.function },
           op,
         );
-      } else if (structuralWrite(op, slots) && index !== slots.arrayCreate) {
+      } else if (structuralWrite(op, slots)) {
         // Preserve the evaluated operands and invalidate the vector itself. A caller
         // paused inside a nested call may already have the same vector in a local.
         const value = local(fields[op.field]!.type);
@@ -466,7 +464,7 @@ function rewriteFunction(
         // Consider writes in every arm before transferring a vector. This
         // covers loop backedges and throws from a try body into its catch.
         else if (views.size) walkChildren(op, invalidate);
-        const written = op.op === "record.set" ? helper?.storeKey?.(ops, i) : undefined;
+        const written = helper?.storeKey?.(ops, i);
         out.push(
           written === undefined
             ? children(op, (body) => rewrite(body, views))
@@ -533,20 +531,6 @@ function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
   const replacementGroups = new Map<number, readonly number[]>();
   const copyGroups = new Map<number, readonly number[]>();
   const groups = planGroups(mod, slots, tail, indices, replacementGroups, copyGroups);
-  const arrayTail = slots.cursor?.arrayTail;
-  const tailOwnKeys = new Set<number>();
-  if (arrayTail !== undefined && slots.cursor?.wordDispatch !== undefined)
-    for (const index of methods.keys())
-      inspectReceiverSites(mod.functions[index]!, (ops, at, op) => {
-        if (op.op !== "call" || physicalFunctionIndex(mod, op.funcIdx) !== arrayTail) return;
-        const key = ops[at - 1];
-        if (key?.op === "global.get" && literalPropertyKey(mod.globals[key.index], slots.hashedString))
-          tailOwnKeys.add(key.index);
-      });
-  // An own slot is allocated only for a bounded set of native tail literals.
-  // It uses the same in-place retirement as every other receiver slot.
-  if (tailOwnKeys.size > 4) tailOwnKeys.clear();
-  for (const key of tailOwnKeys) tail.reserve(key, false);
   const copyBatches = reserveFourCopySlots(mod, slots, tail);
   const tags = cursorMethodTags(mod, slots);
   const markers = new Map<number, number>();
@@ -591,7 +575,6 @@ function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
     replacementGroups,
     copyGroups,
     groups,
-    tailOwnKeys,
     copyBatches,
     tags,
     markers,
@@ -626,7 +609,6 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
     replacementGroups,
     copyGroups,
     groups,
-    tailOwnKeys,
     copyBatches,
     tags,
     markers,
@@ -799,10 +781,6 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
         });
   }
   installSourceClosureCallProof(bodies.module, slots, object, retireParents);
-  if (retireParents !== undefined) {
-    const arrayProof = installArrayPushAbsence(bodies.module, slots, retireParents, children);
-    if (arrayProof) slots = { ...slots, arrayProof };
-  }
   return {
     module: bodies.module,
     slots,
@@ -815,12 +793,6 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
       receiverField: object.fields.length,
       indices,
       scanKeys: slots.cursor?.arrayScan === undefined ? undefined : helpers.get(slots.cursor.arrayScan)?.provenKeys,
-    },
-    tailLayout: {
-      receiverType,
-      receiverField: object.fields.length,
-      ownSlot: (key: number) => (tailOwnKeys.has(key) ? lookup.ownSlot(key) : undefined),
-      refillOwn: lookup.known,
     },
     binder: bodies.binder,
     lowerReads(complete: M, readers: { value?: number; predicate?: number } = {}) {

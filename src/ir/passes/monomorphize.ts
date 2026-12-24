@@ -71,6 +71,7 @@ import {
 } from "../nodes.js";
 import type { ValType } from "../types.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
@@ -456,19 +457,7 @@ function buildLocalTypeOf(fn: IrFunction): (v: IrValueId) => IrType | null {
  *     terminator shape)
  */
 function isMonomorphizable(fn: IrFunction): boolean {
-  for (const buffer of [
-    ...fn.blocks.map((block) => block.instrs),
-    ...(fn.asyncPlan?.states.map((state) => state.body) ?? []),
-    ...(fn.asyncRuntime?.states.map((state) => state.body) ?? []),
-  ]) {
-    for (const instr of buffer) {
-      let hasCountedSite = false;
-      forEachInstrDeep(instr, (nested) => {
-        hasCountedSite ||= nested.kind === "string.repeat" && nested.countedStringAppendSite !== undefined;
-      });
-      if (hasCountedSite) return false;
-    }
-  }
+  if (hasCountedStringAppend(fn)) return false;
   if (fn.blocks.length !== 1) return false;
   const block = fn.blocks[0]!;
   if (block.instrs.length > MAX_CALLEE_SIZE) return false;

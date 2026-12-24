@@ -824,6 +824,10 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  as i8-backed `Utf8String`; all others stay i16. Default false →
    *  byte-identical output. Implies `nativeStrings` on the WasmGC backend. */
   utf8Storage?: boolean;
+  /** (#8853) Leave the source text of functions out of the module: `Function.prototype.toString` and a function's
+   *  conversion to a string then answer `function () { [native code] }` for every function (§20.2.3.5 allows it).
+   *  Default false: a module keeps the texts wherever it holds code that can read one. Prepared programs only. */
+  omitFunctionSource?: boolean;
   /** Test-only: emit `__test_str_from_externref` and `__test_str_to_externref`
    *  exports so test code can pass JS strings to/from native-string params (#1187).
    *  Has no effect unless `nativeStrings` is also true. Production builds should

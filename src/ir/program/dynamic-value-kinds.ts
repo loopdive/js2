@@ -19,6 +19,7 @@ import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
 import {
+  FUNCTION_KINDS,
   FUNCTION_PROTOTYPE_METHODS,
   ITERATOR_OBJECT_FAMILIES,
   REALM_OBJECT_ROWS,
@@ -221,6 +222,8 @@ export const MEMBER_ACCESS_ARM: Readonly<
  * as [[Construct]]'s prototype, and only its chain is walked by `instanceof`.
  */
 export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "object";
+/** (#8361) The kinds of the objects whose @@iterator the lazy iterators read. */
+export const isIterable = (kind: CarrierKind): boolean => isOrdinaryObject(kind) || kind === "function";
 /** (#7934) A Symbol, the one kind that is its own property key (ToPropertyKey, §7.1.19). */
 export const isSymbolKind = (kind: CarrierKind): boolean => kind === "symbol";
 
@@ -249,6 +252,8 @@ export interface ProgramObjects {
   readonly iteratorKey?: true;
   /** (#8358) The source may hold an iterator object: it has a generator, or names what answers one. */
   readonly holdsIterators?: true;
+  /** (#8397) The source may reach %Iterator%, whose one way in is %IteratorPrototype%'s `constructor`. */
+  readonly reachesIterator?: true;
   /**
    * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
    * `with` statement's HasBinding reads it (§9.1.1.2.1).
@@ -269,6 +274,11 @@ export interface ProgramObjects {
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;
   readonly globalObject: boolean;
+  /**
+   * (#8551) The source reads the global object by a key it does not spell (`globalThis[name]`), so a value may be any
+   * built-in a global names; {@link realmFamilies} then has the family of each.
+   */
+  readonly globalNames?: true;
   readonly argumentsObjects?: true;
   /**
    * The program may build a dispatcher argument list from an array-like, which the built-in caller's element read
@@ -404,6 +414,10 @@ export interface LegalizationProgram {
   readonly ownDataGroups?: boolean;
   /** What the program's source allows its objects (`source-plain-objects.ts`). */
   readonly objects: ProgramObjects;
+  /** (#8624) A String.prototype method read off a string is the realm's (`pristine-prototypes.ts`). */
+  readonly stringMethodsArePristine?: boolean;
+  /** (#8624) No object of the program has a member of this name but the ones the realm made. */
+  readonly memberIsRealms?: (name: string) => boolean;
   /** Whether the program reads a catch binding (not only rethrows it): a value thrown here is read back as dynamic. */
   readonly catches: boolean;
   /**
@@ -423,6 +437,8 @@ export interface LegalizationProgram {
    * `receiverBindings`).
    */
   readonly observesNewTarget?: boolean;
+  /** (#8853) The build leaves the source text of functions out (`omitFunctionSource`). */
+  readonly omitsFunctionSource?: boolean;
 }
 
 /** A program that builds no ordinary object. */
@@ -453,6 +469,18 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
  */
 export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): boolean =>
   (family === "error" && program.catches) || program.objects.realmFamilies.has(family);
+/** The realm families besides {@link FUNCTION_KINDS} that reach a constructor under another ({@link holdsOtherFunctionPrototypes}). */
+const CONSTRUCTOR_PARENT_FAMILIES = ["error", "promise", "typedArray"] as const;
+/**
+ * (#8368) Whether the program can hold a function whose [[Prototype]] is not %Function.prototype%: one of
+ * {@link FUNCTION_KINDS}, whose constructors' is %Function%; a derived class's constructor; an Error constructor
+ * (%Error%, §20.5.6.2), which a caught error or a promise's rejection reaches too; a TypedArray's (%TypedArray%, §23.2.6).
+ */
+export const holdsOtherFunctionPrototypes = (program: LegalizationProgram): boolean =>
+  program.objects.derivedClasses === true ||
+  [...FUNCTION_KINDS.map(({ family }) => family), ...CONSTRUCTOR_PARENT_FAMILIES].some((family) =>
+    holdsFamily(program, family),
+  );
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
   holdsIteratorFamily(program.objects.realmFamilies);
@@ -471,6 +499,9 @@ export const readsSymbolKey = (objects: Pick<ProgramObjects, "symbolKeys">, name
  */
 export const reachesIteratorPrototype = (program: LegalizationProgram): boolean =>
   program.objects.holdsIterators === true && holdsIteratorPrototype(program);
+/** (#8397) Whether a call of the program may reach %Iterator%, which the realm holds with %IteratorPrototype%. */
+export const reachesIteratorConstructor = (program: LegalizationProgram): boolean =>
+  program.objects.reachesIterator === true && holdsIteratorPrototype(program);
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
  * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.
@@ -558,10 +589,10 @@ export function carrierKindOf(
   // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
   if (
     feature === "js.object.get" ||
+    feature === "js.object.get-index" ||
     feature === "js.object.scan-ascii-word" ||
     feature === "js.object.try-ascii-word-entry" ||
     feature === "js.object.date-iso-string" ||
-    feature === "js.object.try-array-index-read" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-backward-mask-scan" ||
     feature === "js.object.try-cursor-slice-advance" ||

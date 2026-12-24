@@ -15,6 +15,7 @@ import type {
   IrType,
   IrTypeRef,
 } from "../nodes.js";
+import type { IrNumberBuffer } from "../core/number-buffers.js";
 import type { IrStringConcatMode, IrStringEncoding } from "../string-runtime.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, Instr, ValType, WasmFunction } from "../types.js";
@@ -55,6 +56,8 @@ export interface IrLowerResolver {
   resolveGlobal(ref: IrGlobalRef): number;
   /** (#7106 lever S2) The ValType of a module-defined global `resolveGlobal` names; absent for an import. */
   resolveGlobalType?(ref: IrGlobalRef): ValType | undefined;
+  /** (#8886) The global that holds a number buffer's memory, and the array type it has. */
+  resolveNumberBuffer?(buffer: IrNumberBuffer): { readonly global: number; readonly array: number };
   resolveType(ref: IrTypeRef): number;
   internFuncType(type: FuncTypeDef): number;
   /**

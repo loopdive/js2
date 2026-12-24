@@ -59,10 +59,6 @@ export interface NativeReceiverSlots {
     readonly functions: readonly number[];
     readonly wordDispatch?: number;
     readonly arrayScan?: number;
-    readonly arrayTail?: number;
-    readonly indexRead?: number;
-    readonly indexKeys?: { readonly arrayType: number; readonly global: number };
-    readonly tailLengthKey?: number;
     readonly scopeGuard?: number;
     readonly scopeField?: number;
     readonly scopeNameEqual?: number;
@@ -75,10 +71,7 @@ export interface NativeReceiverSlots {
     readonly initFunctions: readonly number[];
     readonly sameValue: number;
   };
-  readonly hintedLookups?: {
-    readonly functions: readonly number[];
-    readonly arrayPushLength?: { readonly function: number; readonly key: number };
-  };
+  readonly hintedLookups?: readonly number[];
   readonly fieldTest?: {
     readonly truth: number;
     readonly boolean: number;
@@ -106,8 +99,7 @@ export interface NativeReceiverSlots {
   readonly insert: number;
   readonly grow: number;
   readonly initializers: readonly number[];
-  readonly arrayCreate?: number;
-  readonly arrayDefine?: number;
+  readonly arrayPrototype?: number;
   readonly sourceCallProbe?: {
     readonly probe: number;
     readonly initFunction: number;
@@ -120,21 +112,6 @@ export interface NativeReceiverSlots {
     readonly data: number;
     readonly accessor: number;
     readonly delete: number;
-    readonly pop?: number;
-  };
-  readonly arrayProof?: {
-    readonly frontier: number;
-    readonly indexKey: number;
-    readonly absences: readonly NeutralInstr[];
-    readonly normalParents: readonly NeutralInstr[];
-    readonly receiver: number;
-    readonly links: readonly NeutralInstr[];
-  };
-  readonly arrayPush?: {
-    readonly function: number;
-    readonly indexKey: number;
-    readonly arrayPrototype: number;
-    readonly objectPrototype: number;
   };
 }
 

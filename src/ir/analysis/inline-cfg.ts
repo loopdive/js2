@@ -128,7 +128,7 @@ export function planInlineCfg(callee: IrFunction, limit: number, rename: Rename)
   if (callee.slots?.length) {
     // Inlined slots last for the caller's activation. A repeated call site
     // must not observe a slot left by its previous invocation.
-    const slots = slotSsaOf(callee, { cfg: true });
+    const slots = slotSsaOf(callee);
     if (!slots) return;
     const writes = new Set(slots.reaching.values());
     for (const def of writes) {

@@ -94,7 +94,7 @@ function returnFlow(
   const out = asValueId(fn.valueCount);
   const calls: { target: IrFunction; result: IrValueId; args: readonly IrValueId[] }[] = [];
   const blocks = new Map(fn.blocks.map((block) => [block.id, block]));
-  const slots = fn.slots?.length ? slotSsaOf(fn, { cfg: true }) : undefined;
+  const slots = fn.slots?.length ? slotSsaOf(fn) : undefined;
   function offer(value: IrValueId, add: PreparedResult) {
     const old = values.get(value),
       next = join(old, add);

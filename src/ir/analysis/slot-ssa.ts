@@ -16,7 +16,7 @@
 
 import {
   forEachInstrDeep,
-  type IrBlock,
+  type IrBlockId,
   type IrFunction,
   type IrInstr,
   type IrInstrForLoop,
@@ -25,7 +25,7 @@ import {
   type IrLabelId,
   type IrValueId,
 } from "../core/nodes.js";
-import { blockSuccessors } from "./dominance.js";
+import { successorsOf } from "../core/node-questions.js";
 import { effectsOf } from "./effects.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
@@ -55,15 +55,11 @@ interface Exits {
 
 /**
  * The SSA view of `fn`, or `undefined` when the function keeps slot state the
- * walk cannot see: a suspension plan, or an instruction that touches slots it
- * does not name (`raw.wasm`, generator ops). The default models one block.
- * CFG consumers must handle merge cycles that are independent of structured loops.
+ * walk cannot see: a block that branches back, a suspension plan, or an
+ * instruction that touches slots it does not name (`raw.wasm`, generator ops).
  */
-export function slotSsaOf(fn: IrFunction, options?: { readonly cfg?: boolean }): SlotSsa | undefined {
-  const entry = fn.blocks[0];
-  const cfg = options?.cfg && fn.blocks.length > 1;
-  if (!entry || (!cfg && fn.blocks.length !== 1) || fn.asyncPlan) return undefined;
-  if (cfg && (fn.funcKind === "async" || fn.funcKind === "generator")) return undefined;
+export function slotSsaOf(fn: IrFunction): SlotSsa | undefined {
+  if (fn.asyncPlan) return undefined;
   const effects = new Map<IrInstr, ReturnType<typeof effectsOf>>();
   if (fn.blocks.some(({ instrs }) => instrs.some((instr) => effectsOf(instr, effects).allSlots))) return undefined;
 
@@ -150,43 +146,17 @@ export function slotSsaOf(fn: IrFunction, options?: { readonly cfg?: boolean }):
     return before ? frozen : null;
   };
 
-  if (!cfg) {
-    walk(entry.instrs, new Array<SlotDef>(slotCount).fill(ENTRY));
-    return { reaching };
-  }
-
-  const blocks = new Map<number, IrBlock>(fn.blocks.map((block) => [block.id, block]));
-  if (blocks.size !== fn.blocks.length) return undefined;
-  const reachable = new Set([entry]);
-  for (const block of reachable) {
-    for (const target of blockSuccessors(block)) {
-      const successor = blocks.get(target);
-      if (!successor) return undefined;
-      reachable.add(successor);
+  /** The states at the end of the blocks that branch to a block which is still to be walked. */
+  const entries = new Map<IrBlockId, State[]>(fn.blocks.map(({ id }) => [id, []]));
+  entries.get(fn.blocks[0]!.id)!.push(new Array<SlotDef>(slotCount).fill(ENTRY));
+  for (const { id, instrs, terminator } of fn.blocks) {
+    const after = walk(instrs, join(entries.get(id)!));
+    entries.delete(id);
+    for (const { target } of successorsOf(terminator)) {
+      const states = entries.get(target);
+      if (!states) return undefined;
+      states.push(fork(after));
     }
-  }
-
-  // Allocate all inputs before walking any body. Edges can arrive in any
-  // order, including at the entry or at a header that was already visited.
-  const inputs = new Map<number, SlotDef[][]>();
-  for (const block of reachable)
-    inputs.set(
-      block.id,
-      Array.from({ length: slotCount }, () => (block === entry ? [ENTRY] : [])),
-    );
-
-  for (const block of reachable) {
-    // Structured labels can leave nested buffers but never cross CFG blocks.
-    exits.clear();
-    const before = inputs.get(block.id)!.map((incoming): SlotDef => ({ kind: "merge", inputs: incoming }));
-    const after = walk(block.instrs, before);
-    if (!after) continue;
-    for (const target of blockSuccessors(block)) {
-      inputs.get(target)!.forEach((incoming, slot) => incoming.push(after[slot]!));
-    }
-  }
-  for (const slots of inputs.values()) {
-    for (const incoming of slots) if (!incoming.length) incoming.push(UNKNOWN);
   }
   return { reaching };
 }

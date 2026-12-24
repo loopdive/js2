@@ -15,42 +15,42 @@ import {
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { checkedMap, liveField } from "./literal-field-tests.js";
-import { packedArrayGuard } from "./packed-array-storage.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { literalCodeUnits } from "./receiver-written-values.js";
 
-// The names choose profitable sites only. No builtin identity or method
-// value is assumed. The call stays at the original Get, before arguments.
+/**
+ * Answers `array.push` and `array.pop` from Array.prototype, where the array has no property of that name. The names
+ * choose profitable sites only: no builtin identity or method value is assumed, and the call stays at the original Get,
+ * before the arguments.
+ */
 export function specializeArrayMethodReads<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   s: NativeReceiverSlots | undefined,
   fused: number,
-  getter: number,
-  packed?: number,
 ): M {
-  const parent = s?.arrayPush?.arrayPrototype;
-  if (!s || parent === undefined || !mod.globals[parent]) return mod;
+  const parent = s?.arrayPrototype;
+  if (!s || parent === undefined) return mod;
   const keys = new Map<number, boolean>();
-  function selected(key: number) {
-    if (!keys.has(key)) {
-      const chars = literalCodeUnits(mod, key, s!.hashedString);
+  const selected = (key: number) => {
+    let named = keys.get(key);
+    if (named === undefined) {
+      const chars = literalCodeUnits(mod, key, s.hashedString);
       const name = chars && chars.length <= 4 && String.fromCharCode(...chars);
-      keys.set(key, name === "push" || name === "pop");
+      named = name === "push" || name === "pop";
+      keys.set(key, named);
     }
-    return keys.get(key);
-  }
-  const match = directCallMatcher(mod);
-  // Reserve only the signatures actually used. The direct Get's third
-  // argument is the JS receiver. The fused read's third argument is a site id.
-  const helpers = new Map<number, number>();
+    return named;
+  };
+  const isRead = directCallMatcher(mod);
+  const helper = mod.functions.length;
+  let changed = false;
   const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
-
   function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
     const cached = memo.get(ops);
     if (cached) return cached;
@@ -58,36 +58,23 @@ export function specializeArrayMethodReads<M extends PhysicalModuleStorage<Neutr
     memo.set(ops, out);
     for (const [i, op] of ops.entries()) {
       const key = ops[i - 2];
-      const last = ops[i - 1];
-      if (op.op === "call" && key?.op === "global.get" && selected(key.index)) {
-        const original =
-          last?.op === "i32.const" && match(op, fused)
-            ? fused
-            : packed !== undefined && last?.op === "local.get" && match(op, getter)
-              ? getter
-              : undefined;
-        if (original !== undefined) {
-          if (!helpers.has(original)) helpers.set(original, mod.functions.length + helpers.size);
-          out.push({ ...op, funcIdx: helpers.get(original)! });
-          continue;
-        }
-      }
-      out.push(rewriteChildren(op, rewrite));
+      // The third argument of a fused read is a constant.
+      if (key?.op === "global.get" && ops[i - 1]?.op === "i32.const" && isRead(op, fused) && selected(key.index)) {
+        changed = true;
+        out.push({ ...op, funcIdx: helper });
+      } else out.push(rewriteChildren(op, rewrite));
     }
     return out;
   }
   const functions = mod.functions.map((fn) => {
-    let contains = false;
+    let reads = false;
     walkInstructionDag(fn.body, (op) => {
-      if (match(op, fused) || (packed !== undefined && match(op, getter))) contains = true;
+      if (isRead(op, fused)) reads = true;
     });
-    return contains ? { ...fn, body: rewrite(fn.body) } : fn;
+    return reads ? { ...fn, body: rewrite(fn.body) } : fn;
   });
-  if (!helpers.size) return mod;
-  for (const original of helpers.keys()) {
-    functions.push(methodReader(s, parent, packed, original, mod.functions[original]!.typeIdx, original === getter));
-  }
-  return { ...mod, functions };
+  if (!changed) return mod;
+  return { ...mod, functions: [...functions, methodReader(s, parent, fused, mod.functions[fused]!.typeIdx)] };
 }
 
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
@@ -96,146 +83,84 @@ const eqz: NeutralInstr = { op: "i32.eqz" };
 function methodReader(
   s: NativeReceiverSlots,
   parent: number,
-  packed: number | undefined,
   original: number,
   typeIdx: number,
-  direct: boolean,
 ): WasmFunction<NeutralInstr> {
   const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
+  const i32 = { kind: "i32" } as const;
   const { at, locals } = localSlotTable(3, {
     map: { name: "properties", type: nullable(s.propMap) },
     cell: { name: "descriptor", type: nullable(s.propEntry) },
     parent: { name: "prototype", type: nullable(s.object) },
-  });
-  // Only immutable hashed string literals reach this helper. The plain
-  // Get ABI erases the key's static type, so recover it once for the probes.
-  const key = direct ? 3 + locals.length : 1;
-  if (direct) locals.push({ name: "methodKey", type: nullable(s.hashedString) });
-  const field = (fieldIdx: number): NeutralInstr => ({ op: "record.get", type: s.object, field: fieldIdx });
-  const object: NeutralInstr[] = [get(0), { op: "object.as", type: s.object }];
-  const chain: NeutralInstr[] = [
-    ...object,
-    field(OBJECT_FIELD.proto),
-    tee(at.parent),
-    { op: "object.is_null" },
-    miss,
-    get(at.parent),
-    { op: "global.get", index: parent },
-    { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
-    { op: "object.same" },
-    eqz,
-    miss,
-    get(at.parent),
-    field(OBJECT_FIELD.flags),
-    n(BUILTIN_IDENTITY_ONLY_FLAG),
-    { op: "i32.and" },
-    miss,
-  ];
-  const result: NeutralInstr[] = [
-    get(at.parent),
-    field(OBJECT_FIELD.props),
-    tee(at.map),
-    { op: "object.is_null" },
-    miss,
-    ...liveField(s, at, key),
-    { op: "return" },
-  ];
-  // The only own keys before escape are length and numeric indices. Each
-  // selected method still requires the live prototype and a data descriptor.
-  const packedMethod: NeutralInstr[] =
-    packed === undefined
-      ? []
-      : [
-          {
-            op: "block",
-            blockType: { kind: "empty" },
-            body: [
-              ...packedArrayGuard(s, packed),
-              ...chain,
-              // A stale slot hint is not a reason to give up packed storage.
-              // We proved the array has no own method. Probe the actual prototype
-              // and let the original Get handle accessors and inherited cases.
-              { op: "block", blockType: { kind: "empty" }, body: result },
-              get(at.parent),
-              { op: "object.non_null" },
-              get(key),
-              { op: "call", funcIdx: s.findOwn },
-              tee(at.cell),
-              { op: "object.is_null" },
-              miss,
-              ...maskOwnDataEntryFlags(s.propEntry, at.cell),
-              miss,
-              get(at.cell),
-              { op: "record.get", type: s.propEntry, field: PROP_ENTRY_FIELD.value },
-              { op: "return" },
-            ],
-          },
-        ];
-  const ordinary = direct ? [] : [ordinaryMethod(s, locals, at, chain, result)];
-  const restoreKey: NeutralInstr[] = direct ? [get(1), { op: "object.as", type: s.hashedString }, set(key)] : [];
-  return {
-    name: direct ? "__packed_method_get" : "__read_array_method",
-    typeIdx,
-    exported: false,
-    locals,
-    body: [
-      ...restoreKey,
-      ...packedMethod,
-      ...ordinary,
-      // A miss must retain the actual receiver for inherited getters.
-      get(0),
-      get(1),
-      get(2),
-      { op: "call", funcIdx: original },
-    ],
-  };
-}
-
-function ordinaryMethod(
-  s: NativeReceiverSlots,
-  locals: LocalDef[],
-  shared: { map: number; cell: number },
-  chain: NeutralInstr[],
-  result: NeutralInstr[],
-): NeutralInstr {
-  const i32 = { kind: "i32" } as const;
-  const probes = localSlotTable(3 + locals.length, {
     hash: { name: "keyHash", type: i32 },
     occupiedKey: { name: "occupiedKey", type: { kind: "eqref" } },
     occupiedHash: { name: "occupiedHash", type: i32 },
     probe: { name: "probe", type: i32 },
   });
-  locals.push(...probes.locals);
-  const at = { ...shared, ...probes.at };
+  const field = (fieldIdx: number): NeutralInstr => ({ op: "record.get", type: s.object, field: fieldIdx });
+  const array: NeutralInstr[] = [get(0), { op: "object.as", type: s.object }];
   return {
-    op: "block",
-    blockType: { kind: "empty" },
+    name: "__read_array_method",
+    typeIdx,
+    exported: false,
+    locals,
     body: [
-      ...checkedMap(s, 0, at.map),
+      {
+        op: "block",
+        blockType: { kind: "empty" },
+        body: [
+          ...checkedMap(s, 0, at.map),
+          ...array,
+          field(OBJECT_FIELD.flags),
+          n(flags.arrayExotic),
+          { op: "i32.and" },
+          eqz,
+          miss,
+          ...array,
+          field(OBJECT_FIELD.proto),
+          tee(at.parent),
+          { op: "object.is_null" },
+          miss,
+          get(at.parent),
+          { op: "global.get", index: parent },
+          { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
+          { op: "object.same" },
+          eqz,
+          miss,
+          get(at.parent),
+          field(OBJECT_FIELD.flags),
+          n(BUILTIN_IDENTITY_ONLY_FLAG),
+          { op: "i32.and" },
+          miss,
+          // Never use a slot hint as absence evidence. The bounded probe starts at the real hash, and bails on every
+          // uncertain collision. An array's elements may lie outside its table, but they have no such key.
+          get(1),
+          { op: "object.as", type: s.hashedString },
+          { op: "record.get", type: s.hashedString, field: HASHED_STRING_HASH_FIELD },
+          tee(at.hash),
+          eqz,
+          miss,
+          get(at.hash),
+          set(at.probe),
+          proveHashedOwnAbsence(
+            { entryTypeIdx: s.propEntry, mapTypeIdx: s.propMap, hashedStringType: s.hashedString },
+            { ...at, entry: at.cell },
+            2,
+          ),
+          get(at.parent),
+          field(OBJECT_FIELD.props),
+          tee(at.map),
+          { op: "object.is_null" },
+          miss,
+          ...liveField(s, at, 1),
+          { op: "return" },
+        ],
+      },
+      // A miss must retain the actual receiver for inherited getters.
       get(0),
-      { op: "object.as", type: s.object },
-      { op: "record.get", type: s.object, field: OBJECT_FIELD.flags },
-      n(flags.arrayExotic),
-      { op: "i32.and" },
-      eqz,
-      miss,
-      ...chain,
-      // Never use a slot hint as absence evidence. The bounded probe
-      // starts at the real hash, and bails on every uncertain collision.
       get(1),
-      { op: "object.as", type: s.hashedString },
-      { op: "record.get", type: s.hashedString, field: HASHED_STRING_HASH_FIELD },
-      tee(at.hash),
-      eqz,
-      miss,
-      get(at.hash),
-      set(at.probe),
-      proveHashedOwnAbsence(
-        { entryTypeIdx: s.propEntry, mapTypeIdx: s.propMap, hashedStringType: s.hashedString },
-        { ...at, entry: at.cell },
-        2,
-      ),
-      ...result,
+      get(2),
+      { op: "call", funcIdx: original },
     ],
   };
 }
