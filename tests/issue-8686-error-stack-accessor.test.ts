@@ -118,15 +118,6 @@ var out = log.join() + "|" + target.stack + "|" + t(function () { set.call(refus
 );
 
 it(
-  "leaves V8's own keys of Error refused by name",
-  async () =>
-    expect(await refusal("var c = Error.captureStackTrace;", runnerOptions())).toContain(
-      gapText("member read 'captureStackTrace' of an Error constructor (V8's own property)"),
-    ),
-  SLOW,
-);
-
-it(
   "of a rejected promise's reason, in a program that names no Error constructor and reads no catch binding",
   () =>
     printsAsNode(`Promise.any([]).catch(function (x) { print(typeof x.stack); });

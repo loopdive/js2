@@ -55,7 +55,7 @@ describe("issue #6717 CLDR locale-data foundation", () => {
       path: "license/UNICODE-LICENSE-3.0.txt",
       sha256: "220ba0e1c43b99530d2d5bdb892a99dca0989414f51ab695ecd90163eaa1ec3b",
     });
-    expect(data.source.inputs).toHaveLength(11);
+    expect(data.source.inputs).toHaveLength(13);
   });
 
   it("derives generic aliases, Unicode extension keys, and non-sample locales from CLDR", () => {
@@ -83,6 +83,12 @@ describe("issue #6717 CLDR locale-data foundation", () => {
     expect(data.counts.likelySubtags).toBeGreaterThan(7000);
     expect(data.counts.unicodeExtensionKeys).toBeGreaterThan(20);
     expect(data.counts.unicodeExtensionTypePlaceholders).toBeGreaterThan(0);
+  });
+
+  it("derives the fields of the extension t from the pinned transform files", () => {
+    const { keys } = JSON.parse(readFileSync(OUTPUT_PATH, "utf8")).transformedExtension;
+    expect(Object.keys(keys)).toEqual(["d0", "m0", "s0"]);
+    expect(keys.m0.typeAliases).toMatchObject({ names: "prprname", "tekie-alibekit": "tekieali" });
   });
 
   it("permits only a metadata-supported preferred/canonical alias collision", () => {

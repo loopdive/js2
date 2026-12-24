@@ -241,7 +241,11 @@ The test262 workflows:
     as above.** Since then `scripts/queue-test262-batch.mjs` lets the first two
     entries share one test262 run when both start together. That holds for any
     depth of 2 or more (#8819), so a third entry can be built without
-    switching the sharing off. The passages below that call the depth 1 describe
+    switching the sharing off. An entry that starts while the one ahead is
+    already measuring waits for it to land and then shares with the next one
+    (#8956); if its own change cannot move test262, it then measures nothing.
+    The plan job `select IR standalone measurement scope` can therefore run for
+    up to 20 minutes. The passages below that call the depth 1 describe
     the queue before that change.
 
     These live in the repo ruleset, not in any workflow file. **Read them with
@@ -532,7 +536,7 @@ unclassified files) on main, on the same IR path:
   (`scripts/test262-evergreen.ts`). It travels in the lane's artifact
   `test262-ir-standalone-protected-measurement` (90 days) and never shrinks;
   without that artifact it is rebuilt from the retained full measurements.
-- One run at a time, the newest merge next, 12 shards, 6 at once. A loss is
+- One run at a time, the newest merge next, 48 shards, 8 at once (#8971). A loss is
   re-checked alone on one worker, then turns the run red and is labelled and
   alarmed by the same rules as the completed-edition check below. It blocks no
   merge. The summary also lists every older loss ("Passed once, do not pass now").
