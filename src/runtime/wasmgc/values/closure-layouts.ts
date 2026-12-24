@@ -34,7 +34,8 @@
  * {@link CLOSURE_CAPTURE_FIELD_BASE}, never a bare literal — and now so does
  * every VALIDATOR of the header.
  */
-import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FieldDef, StructTypeDef } from "../../../wasm/model/module-records.js";
 
 /**
@@ -106,8 +107,8 @@ export function closureBagField(): { name: string; type: { kind: "externref" }; 
  * site — a missed site is a loud `struct.new` arity/type validation failure,
  * never a silent wrong answer.
  */
-export function closureBagInitInstr(): Instr {
-  return { op: "ref.null.extern" };
+export function closureBagInitInstr(): NeutralInstr {
+  return { op: "value.null" };
 }
 
 /**
@@ -183,7 +184,8 @@ export function createBuiltinFunctionMetadataShape<N, P>(name: N, parent: P) {
       closureBagField(),
       // Deleted-bits mask: bit 0 = "name" deleted, bit 1 = "length" deleted.
       { name: "bfnstate", type: { kind: "i32" as const }, mutable: true },
-      // Stable per-module metadata identity. Structurally-equivalent meta
+      // Metadata identity: per module in the ordinary pipeline, per reservation on
+      // the Prepared path (#8703). Structurally-equivalent meta
       // subtypes cannot be distinguished by ref.test alone.
       { name: "bfnid", type: { kind: "i32" as const }, mutable: false },
     ],
@@ -196,13 +198,13 @@ export function buildBuiltinClosureValueInstrs(
   functionHandle: FuncHandle,
   arity: number,
   isMetadata: boolean,
-): Instr[] {
-  const instrs: Instr[] = [{ op: "ref.func", funcIdx: functionHandle }];
+): NeutralInstr[] {
+  const instrs: NeutralInstr[] = [{ op: "function.value", function: functionHandle }];
   instrs.push({ op: "i32.const", value: arity });
   instrs.push(closureBagInitInstr()); // (#4241) $bag field 2
   if (isMetadata) {
     instrs.push({ op: "i32.const", value: 0 }, { op: "i32.const", value: typeIndex });
   }
-  instrs.push({ op: "struct.new", typeIdx: typeIndex });
+  instrs.push({ op: "record.new", type: typeIndex });
   return instrs;
 }

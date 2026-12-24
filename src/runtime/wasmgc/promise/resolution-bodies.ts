@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, TypeHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildTargetTaggedTry } from "../../../wasm/physical/exception-control.js";
 import { PROMISE_STATE_FULFILLED, PROMISE_STATE_REJECTED } from "./settlement-bodies.js";
 import { buildPromiseReactionHandled } from "./rejection-event-bodies.js";
@@ -30,9 +31,9 @@ export interface PromiseResolveValueResources {
   /** null is legacy compatibility only; a completed native pack requires bindings. */
   readonly thenable: PromiseResolutionBindings | null;
   readonly exnTagIdx: number;
-  readonly selfResolutionStringInstrs: readonly Instr[];
-  readonly thenStringInstrs: readonly Instr[];
-  readonly thenGetStringInstrs: readonly Instr[];
+  readonly selfResolutionStringInstrs: readonly NeutralInstr[];
+  readonly thenStringInstrs: readonly NeutralInstr[];
+  readonly thenGetStringInstrs: readonly NeutralInstr[];
   readonly bagHasIdx: FuncHandle | undefined;
   readonly externGetIdx: FuncHandle | undefined;
   readonly typeofFunctionIdx: FuncHandle | undefined;
@@ -42,7 +43,7 @@ export interface PromiseResolveValueResources {
 /** Completed native packs must use this entry point; null is not native resolution. */
 export function buildNativePromiseResolveValueBody(
   resources: PromiseResolveValueResources & { readonly thenable: PromiseResolutionBindings },
-): Instr[] {
+): NeutralInstr[] {
   if (!resources.thenable || !resources.selfResolutionStringInstrs?.length)
     throw new Error("Native Promise resolution requires complete thenable and TypeError bindings");
   for (const handle of [
@@ -76,10 +77,10 @@ function buildResolutionPeelPrelude(
   thenable: PromiseResolutionBindings | null,
   valueLocal: number,
   peeledLocal: number,
-): Instr[] {
+): NeutralInstr[] {
   return [
     { op: "local.get", index: valueLocal },
-    ...(thenable === null ? [] : [{ op: "call", funcIdx: thenable.peelValueFuncIdx } as Instr]),
+    ...(thenable === null ? [] : [{ op: "call", funcIdx: thenable.peelValueFuncIdx } as NeutralInstr]),
     { op: "local.set", index: peeledLocal },
   ];
 }
@@ -105,7 +106,7 @@ function buildResolutionPeelPrelude(
  * fulfils directly — byte-behaviour identical to the previous unconditional
  * `__promise_fulfill` for non-thenables.
  */
-export function buildPromiseResolveValueBody(resources: PromiseResolveValueResources): Instr[] {
+export function buildPromiseResolveValueBody(resources: PromiseResolveValueResources): NeutralInstr[] {
   const {
     state,
     promiseTypeIdx,
@@ -131,11 +132,17 @@ export function buildPromiseResolveValueBody(resources: PromiseResolveValueResou
   const poisonedLocal = 6;
   // Reuse the existing own-then scratch local; each invocation has its own frame.
   const capturedThenLocal = 8;
+  const lookupThen = (lookupThenFuncIdx: FuncHandle): NeutralInstr[] => [
+    { op: "local.get", index: valueLocal },
+    { op: "call", funcIdx: lookupThenFuncIdx },
+    { op: "local.set", index: capturedThenLocal },
+    { op: "local.set", index: hasThenLocal },
+  ];
 
   // (#3125) The non-$Promise arm: thenable check + job enqueue, or direct
   // fulfil. Falls back to the pre-#3125 direct fulfil when the substrate is
   // unavailable (defensive — host/gc never emits this helper).
-  const nonPromiseArm: Instr[] =
+  const nonPromiseArm: NeutralInstr[] =
     thenable === null
       ? [
           // not a promise: fulfil directly
@@ -147,25 +154,16 @@ export function buildPromiseResolveValueBody(resources: PromiseResolveValueResou
           // (hasThen, capturedThen) = __promise_lookup_then(value). Get("then") runs
           // accessors, so a poisoned getter THROWS here (§27.2.1.3.2 step 9):
           // catch → reject(promise, thrown).
-          buildTargetTaggedTry(
-            { kind: "empty" },
-            [
-              { op: "local.get", index: valueLocal },
-              { op: "call", funcIdx: thenable.lookupThenFuncIdx },
-              { op: "local.set", index: capturedThenLocal },
-              { op: "local.set", index: hasThenLocal },
-            ],
-            [
-              {
-                tagIdx: exnTagIdx,
-                body: [
-                  { op: "local.set", index: reasonLocal },
-                  { op: "i32.const", value: 1 },
-                  { op: "local.set", index: poisonedLocal },
-                ],
-              },
-            ],
-          ),
+          buildTargetTaggedTry({ kind: "empty" }, lookupThen(thenable.lookupThenFuncIdx), [
+            {
+              tagIdx: exnTagIdx,
+              body: [
+                { op: "local.set", index: reasonLocal },
+                { op: "i32.const", value: 1 },
+                { op: "local.set", index: poisonedLocal },
+              ],
+            },
+          ]),
           { op: "local.get", index: poisonedLocal },
           {
             op: "if",
@@ -186,11 +184,11 @@ export function buildPromiseResolveValueBody(resources: PromiseResolveValueResou
                   // value, then). caps = $__then_caps{callback: capturedThen, chained:
                   // promise}; the thenable rides the job's value slot (step 14
                   // — the then CALL happens as a job, never inline).
-                  { op: "ref.func", funcIdx: thenable.thenableJobFuncIdx },
+                  { op: "function.value", function: thenable.thenableJobFuncIdx },
                   { op: "local.get", index: capturedThenLocal },
                   { op: "local.get", index: promiseLocal },
-                  { op: "struct.new", typeIdx: capsTypeIdx },
-                  { op: "extern.convert_any" },
+                  { op: "record.new", type: capsTypeIdx },
+                  { op: "value.from_object" },
                   { op: "local.get", index: valueLocal },
                   { op: "call", funcIdx: state.enqueueFuncIdx },
                   { op: "local.get", index: valueLocal },
@@ -211,13 +209,13 @@ export function buildPromiseResolveValueBody(resources: PromiseResolveValueResou
   // the $Promise arm (both refs are concrete (ref $Promise), so a plain
   // `ref.eq` is the SameValue). Without the substrate the adopt path is kept
   // unchanged (pre-#3125: self-adoption deadlocks — defensive only).
-  const selfCheck: Instr[] =
+  const selfCheck: NeutralInstr[] =
     thenable === null
       ? []
       : [
           { op: "local.get", index: innerLocal },
           { op: "local.get", index: promiseLocal },
-          { op: "ref.eq" },
+          { op: "object.same" },
           {
             op: "if",
             blockType: { kind: "empty" },
@@ -260,7 +258,7 @@ export function buildPromiseResolveValueBody(resources: PromiseResolveValueResou
   // (closure-classifier.ts / typeof-natives-finalize.ts), so it also sees
   // callable carriers minted AFTER this body is built. The root test is kept
   // only as the fallback when the predicate cannot be registered.
-  const isCallableThen: Instr[] =
+  const isCallableThen: NeutralInstr[] =
     typeofFunctionIdx !== undefined
       ? [
           { op: "local.get", index: bagThenLocal },
@@ -270,10 +268,10 @@ export function buildPromiseResolveValueBody(resources: PromiseResolveValueResou
         ? []
         : [
             { op: "local.get", index: bagThenLocal },
-            { op: "any.convert_extern" },
-            { op: "ref.test", typeIdx: callableRootTypeIdx },
+            { op: "value.to_object" },
+            { op: "object.is", type: callableRootTypeIdx },
           ];
-  const ownThenArm: Instr[] =
+  const ownThenArm: NeutralInstr[] =
     thenable === null || bagHasIdx === undefined || externGetIdx === undefined || isCallableThen.length === 0
       ? []
       : [
@@ -296,11 +294,11 @@ export function buildPromiseResolveValueBody(resources: PromiseResolveValueResou
                   // Callable own `then`: enqueue PromiseResolveThenableJob with
                   // the function CAPTURED NOW (step 9), so a later reassignment
                   // of `then` cannot change which function the job calls.
-                  { op: "ref.func", funcIdx: thenable.thenableJobFuncIdx },
+                  { op: "function.value", function: thenable.thenableJobFuncIdx },
                   { op: "local.get", index: bagThenLocal },
                   { op: "local.get", index: promiseLocal },
-                  { op: "struct.new", typeIdx: capsTypeIdx },
-                  { op: "extern.convert_any" },
+                  { op: "record.new", type: capsTypeIdx },
+                  { op: "value.from_object" },
                   { op: "local.get", index: valueLocal },
                   { op: "call", funcIdx: state.enqueueFuncIdx },
                   { op: "local.get", index: valueLocal },
@@ -322,29 +320,29 @@ export function buildPromiseResolveValueBody(resources: PromiseResolveValueResou
   return [
     ...peelPrelude,
     { op: "local.get", index: peeledLocal },
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: promiseTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: promiseTypeIdx },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
       then: [
         // inner = (ref $Promise) peeled
         { op: "local.get", index: peeledLocal },
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: promiseTypeIdx },
+        { op: "value.to_object" },
+        { op: "object.as", type: promiseTypeIdx },
         { op: "local.set", index: innerLocal },
         ...selfCheck,
         ...ownThenArm,
         ...buildPromiseReactionHandled(resources.rejectionDispatchFuncIdx, promiseTypeIdx, innerLocal),
         // caps = $__then_caps{ callback: null, chained: promise }
-        { op: "ref.null.extern" },
+        { op: "value.null" },
         { op: "local.get", index: promiseLocal },
-        { op: "struct.new", typeIdx: capsTypeIdx },
-        { op: "extern.convert_any" },
+        { op: "record.new", type: capsTypeIdx },
+        { op: "value.from_object" },
         { op: "local.set", index: capsLocal },
         // dispatch on inner.state
         { op: "local.get", index: innerLocal },
-        { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: resources.promiseFields.state },
+        { op: "record.get", type: promiseTypeIdx, field: resources.promiseFields.state },
         { op: "i32.const", value: PROMISE_STATE_FULFILLED },
         { op: "i32.eq" },
         {
@@ -352,15 +350,15 @@ export function buildPromiseResolveValueBody(resources: PromiseResolveValueResou
           blockType: { kind: "empty" },
           then: [
             // already fulfilled: schedule fulfill reaction with inner.value
-            { op: "ref.func", funcIdx: state.identityFulfillWrapperFuncIdx },
+            { op: "function.value", function: state.identityFulfillWrapperFuncIdx },
             { op: "local.get", index: capsLocal },
             { op: "local.get", index: innerLocal },
-            { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: resources.promiseFields.value },
+            { op: "record.get", type: promiseTypeIdx, field: resources.promiseFields.value },
             { op: "call", funcIdx: state.enqueueFuncIdx },
           ],
           else: [
             { op: "local.get", index: innerLocal },
-            { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: resources.promiseFields.state },
+            { op: "record.get", type: promiseTypeIdx, field: resources.promiseFields.state },
             { op: "i32.const", value: PROMISE_STATE_REJECTED },
             { op: "i32.eq" },
             {
@@ -368,24 +366,24 @@ export function buildPromiseResolveValueBody(resources: PromiseResolveValueResou
               blockType: { kind: "empty" },
               then: [
                 // already rejected: schedule reject reaction with inner.value
-                { op: "ref.func", funcIdx: state.identityRejectWrapperFuncIdx },
+                { op: "function.value", function: state.identityRejectWrapperFuncIdx },
                 { op: "local.get", index: capsLocal },
                 { op: "local.get", index: innerLocal },
-                { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: resources.promiseFields.value },
+                { op: "record.get", type: promiseTypeIdx, field: resources.promiseFields.value },
                 { op: "call", funcIdx: state.enqueueFuncIdx },
               ],
               else: [
                 // pending: prepend a reaction node onto inner.callbacks
                 { op: "local.get", index: innerLocal },
-                { op: "ref.func", funcIdx: state.identityFulfillWrapperFuncIdx },
+                { op: "function.value", function: state.identityFulfillWrapperFuncIdx },
                 { op: "local.get", index: capsLocal },
-                { op: "ref.func", funcIdx: state.identityRejectWrapperFuncIdx },
+                { op: "function.value", function: state.identityRejectWrapperFuncIdx },
                 { op: "local.get", index: capsLocal },
                 { op: "local.get", index: innerLocal },
-                { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: resources.promiseFields.callbacks },
-                { op: "struct.new", typeIdx: callbackTypeIdx },
-                { op: "extern.convert_any" },
-                { op: "struct.set", typeIdx: promiseTypeIdx, fieldIdx: resources.promiseFields.callbacks },
+                { op: "record.get", type: promiseTypeIdx, field: resources.promiseFields.callbacks },
+                { op: "record.new", type: callbackTypeIdx },
+                { op: "value.from_object" },
+                { op: "record.set", type: promiseTypeIdx, field: resources.promiseFields.callbacks },
               ],
             },
           ],
@@ -410,7 +408,8 @@ function validatePromiseResolveValueResources(resources: PromiseResolveValueReso
 
 export interface PromiseSettleClosureResources {
   readonly capTypeIdx: TypeHandle;
-  readonly capMetaTypeIdx: TypeHandle;
+  /** The number of the metadata record the two functions share. */
+  readonly capMetadataId: number;
   readonly capPromiseFieldIdx: number;
   /** Shared by one resolving pair; fresh for each assimilation job. */
   readonly guardTypeIdx?: TypeHandle;
@@ -420,9 +419,9 @@ export interface PromiseSettleClosureResources {
 export function buildPromiseSettleClosureValue(
   closures: PromiseSettleClosureResources,
   clFuncIdx: FuncHandle,
-  promiseInstrs: readonly Instr[],
-  guardInstrs: readonly Instr[] = [],
-): Instr[] {
+  promiseInstrs: readonly NeutralInstr[],
+  guardInstrs: readonly NeutralInstr[] = [],
+): NeutralInstr[] {
   if (closures.capPromiseFieldIdx !== 5)
     throw new Error("Promise settle closure requires function/arity/bag/state/metadata/capture layout");
   if (closures.guardTypeIdx !== undefined && guardInstrs.length === 0)
@@ -430,31 +429,31 @@ export function buildPromiseSettleClosureValue(
   if (closures.guardTypeIdx === undefined && guardInstrs.length !== 0)
     throw new Error("Legacy Promise settle closure cannot carry a resolving-pair guard");
   return [
-    { op: "ref.func", funcIdx: clFuncIdx },
+    { op: "function.value", function: clFuncIdx },
     { op: "i32.const", value: 1 }, // (#3673) $arity — settle fns take 1 arg
-    { op: "ref.null.extern" }, // (#4241) $bag
+    { op: "value.null" }, // (#4241) $bag
     // (#5197) `bfnstate` delete-bits + the `bfnid` metadata anchor, in the
     // layout `ensureBuiltinFnMetaType` fixed. Both settle functions share ONE
     // metadata entry because §27.2.1.3.1/.2 give them identical `{name: "",
     // length: 1}`; the id therefore selects that single entry for both.
     { op: "i32.const", value: 0 },
-    { op: "i32.const", value: closures.capMetaTypeIdx },
+    { op: "i32.const", value: closures.capMetadataId },
     ...promiseInstrs,
     ...guardInstrs,
-    { op: "struct.new", typeIdx: closures.capTypeIdx },
+    { op: "record.new", type: closures.capTypeIdx },
   ];
 }
 
 export function buildPromiseSettleClosureBody(
   resources: PromiseSettleClosureResources,
   settleFuncIdx: FuncHandle,
-): Instr[] {
+): NeutralInstr[] {
   const { capTypeIdx, capPromiseFieldIdx } = resources;
   return [
     ...(resources.guardTypeIdx === undefined ? [] : buildPromiseResolvingPairGuard(resources)),
     { op: "local.get", index: 0 }, // self: (ref $wrapperRoot)
-    { op: "ref.cast", typeIdx: capTypeIdx }, // downcast to the cap subtype (non-null)
-    { op: "struct.get", typeIdx: capTypeIdx, fieldIdx: capPromiseFieldIdx }, // captured (ref $Promise)
+    { op: "object.as", type: capTypeIdx }, // downcast to the cap subtype (non-null)
+    { op: "record.get", type: capTypeIdx, field: capPromiseFieldIdx }, // captured (ref $Promise)
     { op: "local.get", index: 1 }, // value: externref
     { op: "call", funcIdx: settleFuncIdx }, // settle -> externref
     { op: "drop" }, // trampoline result type is () — discard the settled value
@@ -476,7 +475,10 @@ export interface PromiseThenableJobResources {
   readonly varargThenFuncIdx: FuncHandle;
   readonly exnTag: number;
 }
-export function buildPromiseThenableJob(resources: PromiseThenableJobResources): { locals: LocalDef[]; body: Instr[] } {
+export function buildPromiseThenableJob(resources: PromiseThenableJobResources): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   const {
     capsTypeIdx,
     capsFields,
@@ -509,16 +511,16 @@ export function buildPromiseThenableJob(resources: PromiseThenableJobResources):
           { name: "$resolvingPair", type: { kind: "ref", typeIdx: execClosures.guardTypeIdx } },
         ] satisfies LocalDef[])),
   ];
-  const emitSettleCap = (clFuncIdx: number): Instr[] => [
+  const emitSettleCap = (clFuncIdx: number): NeutralInstr[] => [
     ...buildPromiseSettleClosureValue(
       execClosures,
       clFuncIdx,
-      [{ op: "local.get", index: promiseLocal }, { op: "ref.as_non_null" }],
+      [{ op: "local.get", index: promiseLocal }, { op: "object.non_null" }],
       execClosures.guardTypeIdx === undefined ? [] : [{ op: "local.get", index: guardLocal }],
     ),
-    { op: "extern.convert_any" },
+    { op: "value.from_object" },
   ];
-  const jobTryBody: Instr[] = [
+  const jobTryBody: NeutralInstr[] = [
     // argvec = [resolveFn, rejectFn]
     { op: "call", funcIdx: objVecNewIdx },
     { op: "local.set", index: vecLocal },
@@ -528,7 +530,7 @@ export function buildPromiseThenableJob(resources: PromiseThenableJobResources):
     { op: "local.get", index: vecLocal },
     ...(execClosures.guardTypeIdx === undefined
       ? emitSettleCap(execClosures.rejectClFuncIdx)
-      : ([{ op: "local.get", index: rejectClosureLocal }] satisfies Instr[])),
+      : ([{ op: "local.get", index: rejectClosureLocal }] satisfies NeutralInstr[])),
     { op: "call", funcIdx: objVecPushIdx },
     // __call_m_then_vararg(peel(thenable), argvec) — `then.call(thenable,
     // res, rej)`. The peel unwraps an `$AnyValue`-boxed resolution so the
@@ -541,18 +543,18 @@ export function buildPromiseThenableJob(resources: PromiseThenableJobResources):
     // through the vararg `then` method dispatcher exactly as before.
     ...(applyClosureIdx === undefined
       ? [
-          { op: "local.get", index: 1 } as Instr,
-          { op: "call", funcIdx: peelValueFuncIdx } as Instr,
-          { op: "local.get", index: vecLocal } as Instr,
-          { op: "call", funcIdx: varargThenFuncIdx } as Instr,
+          { op: "local.get", index: 1 } as NeutralInstr,
+          { op: "call", funcIdx: peelValueFuncIdx } as NeutralInstr,
+          { op: "local.get", index: vecLocal } as NeutralInstr,
+          { op: "call", funcIdx: varargThenFuncIdx } as NeutralInstr,
         ]
       : ([
           { op: "local.get", index: 0 },
-          { op: "any.convert_extern" },
-          { op: "ref.cast", typeIdx: capsTypeIdx },
-          { op: "struct.get", typeIdx: capsTypeIdx, fieldIdx: capsFields.callback },
+          { op: "value.to_object" },
+          { op: "object.as", type: capsTypeIdx },
+          { op: "record.get", type: capsTypeIdx, field: capsFields.callback },
           { op: "local.tee", index: capturedThenLocal },
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           {
             op: "if",
             blockType: { kind: "val", type: { kind: "externref" } },
@@ -570,26 +572,26 @@ export function buildPromiseThenableJob(resources: PromiseThenableJobResources):
               { op: "call", funcIdx: applyClosureIdx },
             ],
           },
-        ] satisfies Instr[])),
+        ] satisfies NeutralInstr[])),
     { op: "drop" },
   ];
   return {
     locals: jobLocals,
     body: [
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: capsTypeIdx },
-      { op: "struct.get", typeIdx: capsTypeIdx, fieldIdx: capsFields.chained },
+      { op: "value.to_object" },
+      { op: "object.as", type: capsTypeIdx },
+      { op: "record.get", type: capsTypeIdx, field: capsFields.chained },
       { op: "local.set", index: promiseLocal },
       ...(execClosures.guardTypeIdx === undefined
         ? []
         : ([
             { op: "i32.const", value: 0 },
-            { op: "struct.new", typeIdx: execClosures.guardTypeIdx },
+            { op: "record.new", type: execClosures.guardTypeIdx },
             { op: "local.set", index: guardLocal },
             ...emitSettleCap(execClosures.rejectClFuncIdx),
             { op: "local.set", index: rejectClosureLocal },
-          ] satisfies Instr[])),
+          ] satisfies NeutralInstr[])),
       buildTargetTaggedTry({ kind: "empty" }, jobTryBody, [
         {
           tagIdx: exnTag,
@@ -602,22 +604,22 @@ export function buildPromiseThenableJob(resources: PromiseThenableJobResources):
             ...(execClosures.guardTypeIdx === undefined
               ? ([
                   { op: "local.get", index: promiseLocal },
-                  { op: "ref.as_non_null" },
+                  { op: "object.non_null" },
                   { op: "local.get", index: reasonLocal },
                   { op: "call", funcIdx: state.promiseRejectFuncIdx },
                   { op: "drop" },
-                ] satisfies Instr[])
+                ] satisfies NeutralInstr[])
               : ([
                   { op: "local.get", index: rejectClosureLocal },
-                  { op: "any.convert_extern" },
-                  { op: "ref.cast", typeIdx: execClosures.capTypeIdx },
+                  { op: "value.to_object" },
+                  { op: "object.as", type: execClosures.capTypeIdx },
                   { op: "local.get", index: reasonLocal },
                   { op: "call", funcIdx: execClosures.rejectClFuncIdx },
-                ] satisfies Instr[])),
+                ] satisfies NeutralInstr[])),
           ],
         },
       ]),
-      { op: "ref.null.extern" },
+      { op: "value.null" },
     ],
   };
 }

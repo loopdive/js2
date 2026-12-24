@@ -14,8 +14,11 @@ import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
 import { bindRequireResultsAsVariables } from "./ordinary-require.js";
+import { withDeclaredNumbers } from "./declared-numbers.js";
+import { programTypeChecker } from "./program-type-checker.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
+import { parseUserSource } from "./parse-user-source.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
 // This module no longer probes `typeof window` / `typeof process` directly
@@ -338,6 +341,7 @@ function getLibSource(name: string): string | undefined {
  */
 export function getUserSemanticDiagnostics(program: ts.Program): ts.Diagnostic[] {
   const out: ts.Diagnostic[] = [];
+  programTypeChecker(program); // before the first check, which asks the same checker
   for (const sf of program.getSourceFiles()) {
     if (program.isSourceFileDefaultLibrary(sf) || isKnownLibName(sf.fileName)) continue;
     out.push(...program.getSemanticDiagnostics(sf));
@@ -383,6 +387,8 @@ export interface AnalyzeOptions {
   allowJs?: boolean;
   /** Skip semantic diagnostics collection (faster — checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
+  /** (#8886) The parameters of a graph's files that surely hold numbers; the result's checker types them so. */
+  numberParameters?: (checker: ts.TypeChecker, sources: readonly ts.SourceFile[]) => readonly ts.ParameterDeclaration[];
   /**
    * Node API emulation (#2603), opt-in via `--emulate node`. Serves a synthetic
    * ambient `process` declaration so the checker resolves the Node globals
@@ -478,6 +484,13 @@ export interface AnalyzeOptions {
    * Only consumed by `analyzeMultiSource`.
    */
   requireIsOrdinary?: boolean;
+  /**
+   * Every source is a Module (§16.2), even one that imports and exports nothing: its top level is strict, its
+   * bindings are its own, and `await` is a keyword there, so `await /1/` awaits a regular expression.
+   *
+   * Only consumed by `analyzeMultiSource`.
+   */
+  moduleGoal?: boolean;
 }
 
 /**
@@ -1045,7 +1058,7 @@ export function analyzeSource(source: string, fileName = "input.ts", analyzeOpti
   const compilerHost: ts.CompilerHost = {
     getSourceFile(name, languageVersion) {
       if (name === fileName) {
-        return ts.createSourceFile(name, source, languageVersion, true, scriptKind);
+        return parseUserSource(name, source, languageVersion, true, scriptKind);
       }
       if (injectNodeEnv && name === NODE_ENV_DTS_NAME) {
         return ts.createSourceFile(name, nodeEnvDtsCombined, languageVersion, true, ts.ScriptKind.TS);
@@ -1116,7 +1129,7 @@ export function analyzeSource(source: string, fileName = "input.ts", analyzeOpti
 
   return {
     sourceFile: program.getSourceFile(fileName)!,
-    checker: traceTs5Checker(program.getTypeChecker()),
+    checker: traceTs5Checker(programTypeChecker(program)),
     program,
     diagnostics,
     syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],
@@ -1181,7 +1194,7 @@ export function analyzeMultiSource(
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
-        return ts.createSourceFile(name, userContent, languageVersion, true, multiFileScriptKind(name));
+        return parseUserSource(name, userContent, languageVersion, true, multiFileScriptKind(name));
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;
@@ -1221,6 +1234,7 @@ export function analyzeMultiSource(
     noEmit: true,
     // Enable JSX parsing when any input file is .tsx/.jsx (#1531).
     ...(hasJsxFile ? { jsx: ts.JsxEmit.ReactJSX } : {}),
+    ...(analyzeOptions?.moduleGoal ? { moduleDetection: ts.ModuleDetectionKind.Force } : {}),
   };
   if (analyzeOptions?.allowJs) {
     compilerOptions.allowJs = true;
@@ -1230,8 +1244,8 @@ export function analyzeMultiSource(
   const program = ts.createProgram(rootNames, compilerOptions, compilerHost);
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();
-  if (analyzeOptions?.requireIsOrdinary)
-    for (const name of rootNames) bindRequireResultsAsVariables(program.getSourceFile(name)!);
+  // The program's files, not the root names: TypeScript leaves a `.js` root out without `allowJs` (#8717).
+  if (analyzeOptions?.requireIsOrdinary) program.getSourceFiles().forEach(bindRequireResultsAsVariables);
   const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
     ? ([] as ts.Diagnostic[])
     : getUserSemanticDiagnostics(program);
@@ -1292,11 +1306,13 @@ export function analyzeMultiSource(
     }
   }
 
+  const numbers = analyzeOptions?.numberParameters?.(programTypeChecker(program), userSourceFiles) ?? [];
+  const declared = withDeclaredNumbers(program, compilerHost, numbers);
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,
-    checker: traceTs5Checker(program.getTypeChecker()),
-    program,
+    checker: traceTs5Checker(programTypeChecker(declared)),
+    program: declared,
     diagnostics,
     syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],
   };
@@ -1438,7 +1454,7 @@ export function analyzeFiles(entryPath: string, analyzeOptions?: AnalyzeOptions)
   }
 
   const program = ts.createProgram([resolvedEntry], compilerOptions);
-  const checker = traceTs5Checker(program.getTypeChecker());
+  const checker = traceTs5Checker(programTypeChecker(program));
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();
   const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics

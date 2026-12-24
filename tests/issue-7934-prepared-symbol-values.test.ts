@@ -111,9 +111,8 @@ var out = [
 );
 
 it(
-  "honours @@toPrimitive and still refuses unsupported protocols",
+  "honours @@toPrimitive and (#8589) @@hasInstance",
   async () => {
-    const unread = (name: string) => `an object's @@${name}, which the realm does not honour`;
     await agreesWithNode(
       `var o = { valueOf: function () { return 1; } };
 o[Symbol.toPrimitive] = function () { return 2; };
@@ -121,19 +120,12 @@ var out = String(o + 1);`,
       true,
       runnerOptions(),
     );
-    await abortsAtRunTime(
+    await agreesWithNode(
       `var H = {};
 H[Symbol.hasInstance] = function () { return true; };
-var is = 1 instanceof H;`,
+var out = String(1 instanceof H);`,
+      true,
       runnerOptions(),
-      unread("hasInstance"),
-    );
-    await abortsAtRunTime(
-      `var o = {};
-o[Symbol.toStringTag] = "T";
-var tag = Object.prototype.toString.call(o);`,
-      runnerOptions(),
-      unread("toStringTag"),
     );
   },
   SLOW,
@@ -165,7 +157,7 @@ var out = g.call(Symbol("q"));`,
 );
 
 it(
-  "a family primitive's prototype has its own @@toStringTag, which an heir answers or (naming Symbol) aborts on",
+  "a family primitive's prototype has its own @@toStringTag, which an heir answers, unless it has a tag of its own",
   async () => {
     await agreesWithNode(
       `function tag(v) { return Object.prototype.toString.call(v); }
@@ -182,11 +174,35 @@ var out = [
       true,
       runnerOptions(),
     );
-    await abortsAtRunTime(
+    await agreesWithNode(
       `var s = Symbol(), heir = Object.create(BigInt.prototype);
 var out = Object.prototype.toString.call(heir);`,
+      true,
       runnerOptions(),
-      "an object's @@toStringTag, which the realm does not honour",
+    );
+    await agreesWithNode(
+      `function tag(v) { return Object.prototype.toString.call(v); }
+var heir = Object.create(BigInt.prototype), own = {}; own[Symbol.toStringTag] = "Own";
+var number = {}; number[Symbol.toStringTag] = 1;
+var out = [tag(heir), tag(own), tag(number), tag(Object.create(own))].join("|");`,
+      true,
+      runnerOptions(),
+    );
+    await agreesWithNode(
+      `function tag(v) { try { return Object.prototype.toString.call(v); } catch (e) { return "threw " + e; } }
+function getter(get) { return Object.defineProperty({ x: 5 }, Symbol.toStringTag, { get: get }); }
+var throws = getter(function () { throw "g"; }), number = getter(function () { return 1; });
+var self = getter(function () { return "x" + this.x; }), list = [1]; list[Symbol.toStringTag] = "List";
+var out = [tag(throws), tag(Object.create(throws)), tag(number), tag(Object.create(number)), tag(self),
+  tag(Object.create(self, { x: { value: 6 } })), tag(list)].join("|");`,
+      true,
+      runnerOptions(),
+    );
+    await agreesWithNode(
+      `var lie = new Proxy({}, { get: function () { return "Lie"; } }), s = Symbol();
+var out = Object.prototype.toString.call(lie);`,
+      true,
+      runnerOptions(),
     );
   },
   SLOW,
@@ -209,14 +225,14 @@ var out = seen.join("|") + Object.keys(o).join(",");`,
 );
 
 it(
-  "a Symbol the realm cannot answer for is the run-time abort: an unheld own key, a key's Symbol primitive, a species",
+  "a Symbol the realm cannot answer for is the run-time abort: a key's Symbol primitive, a species",
   async () => {
-    const unheld = (owner: string, name: string) => `the realm does not hold ${owner}[Symbol.${name}]`;
-    await abortsAtRunTime(
+    // (#8589) Array.prototype's @@unscopables is held wherever the program reads the key.
+    await agreesWithNode(
       `var key = Symbol.unscopables, P = Array.prototype;
 var out = typeof Object.getOwnPropertyDescriptor(P, key);`,
+      true,
       runnerOptions(),
-      unheld("%Array.prototype%", "unscopables"),
     );
     await agreesWithNode(`var out = String(Array.prototype.hasOwnProperty(Symbol.iterator));`, true, runnerOptions());
     const keyPrimitive = "ToPropertyKey of an object whose primitive is a Symbol";

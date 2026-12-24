@@ -97,13 +97,6 @@ const HOST_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 /** Names the language or host can provide even when the checker has no declaration. */
 export const PROVIDED_GLOBAL_NAMES: ReadonlySet<string> = new Set([...GLOBAL_VALUE_NAMES, ...HOST_GLOBAL_NAMES]);
 
-/** (#8551) The standard's globals of the later editions, which {@link PROVIDED_GLOBAL_NAMES} leaves out. */
-export const LATER_EDITION_GLOBAL_NAMES: readonly string[] = [
-  "SuppressedError",
-  "DisposableStack",
-  "AsyncDisposableStack",
-];
-
 export function isProvidedGlobalName(name: string): boolean {
   return PROVIDED_GLOBAL_NAMES.has(name);
 }
@@ -123,18 +116,29 @@ export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * (#8045) The own string keys of a standalone Script's global object that a for-in cannot read from its storage;
- * (#8143) any other key its storage lacks is a proven own miss.
- * `declared`: the Script's declarations (`IrModuleInitPlan.declaredProperties`), enumerable, in creation order, stored
- * on the object or not. `hidden`: the provided and realm globals the realm has, non-enumerable, each shadowing an
- * inherited key of its name; a stored one (`NaN`, a held `JSON`) is read from storage instead.
+ * (#8718) A property of the global object that a declaration makes enumerable or creates. `stored`: a binding lives
+ * there, `undefined` at the start; `declared`: the object's storage lacks it; `undetermined`: the compiler does not
+ * know whether the property exists (a source that could be a Script or a Module).
  */
-export interface GlobalObjectEnumeration {
-  readonly declared: readonly string[];
-  readonly hidden: readonly string[];
+export interface DeclaredGlobalKey {
+  readonly name: string;
+  readonly state: "stored" | "declared" | "undetermined";
+}
+
+/** (#8718) The own string keys of a standalone program's global object at the start; a write can only add to them. */
+export interface GlobalObjectKeys {
+  /** The program's, in creation order. */
+  readonly declared: readonly DeclaredGlobalKey[];
   /**
-   * (#8551) Present where code reads the global object by a key the source does not spell, so its storage holds every
-   * built-in the realm models: the other names a standard or a host gives a global, whose own miss aborts.
+   * The realm's (provided and realm globals), non-enumerable: the same for every program. Absent where no code can
+   * look for a key that storage lacks.
    */
-  readonly unmodelled?: readonly string[];
+  readonly realm?: readonly string[];
+  /**
+   * The built-ins its storage holds beside those of its catalog row: (#8551) `"all"` the realm models, where code reads
+   * the object by a key the source does not spell, (#8679) else those the source spells beside it; absent: none.
+   */
+  readonly builtins?: "all" | readonly string[];
+  /** (#8679) The stored built-ins a bare name reads from the object, so a write may replace them; absent: none. */
+  readonly live?: readonly string[];
 }

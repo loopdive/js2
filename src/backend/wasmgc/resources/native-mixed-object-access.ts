@@ -4,7 +4,6 @@ import type {
   PhysicalFunctionDefinition,
   PhysicalModuleReservations,
 } from "../../../wasm/physical/module-reservations.js";
-import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import {
   assertNativeValueResourcePlanFor,
   type NativeValueResourcePlan,
@@ -317,7 +316,7 @@ function operands(
         kind: "native",
         typeIdx: entry.type.typeIndex,
         native: {
-          metadataId: entry.metadata.metadata.id,
+          metadataId: entry.metadata.metadataOrdinal,
           liftedTypeIdx: entry.metadata.signature.liftedFuncTypeIndex,
           singleton: singletons[index]!,
           singletonExtern: entry.singleton.object.type.kind === "externref",
@@ -367,7 +366,7 @@ function canonical(
   tx.assertCompletedReservation(token);
   same(
     { locals: token.object.locals, body: token.object.body },
-    { locals: definition.locals, body: neutralToGc(definition.body) },
+    { locals: definition.locals, body: tx.storedBody(definition.body) },
     "noncanonical executable dependency " + token.key,
   );
 }
@@ -395,7 +394,7 @@ function canonicalDependencies(tx: PhysicalModuleReservations, d: NativeMixedObj
   const empty = planNativeStringLiteral(layout, !!flatten.utf8Decoder, "", "wtf16");
   if (empty.kind !== "global") fail("canonical empty literal is not a global");
   tx.assertCompletedReservation(flatten.emptyLiteral);
-  same(flatten.emptyLiteral.object.init, neutralToGc(empty.init), "noncanonical executable empty literal");
+  same(flatten.emptyLiteral.object.init, tx.storedBody(empty.init), "noncanonical executable empty literal");
   canonical(
     tx,
     lookup.equality.equals,
@@ -466,9 +465,10 @@ export function requireCompletedNativeMixedObjectAccessStructure(
   const d = operands(tx, pack, owner.identities);
   for (const role of structuralRoles) {
     tx.assertCompletedReservation(pack[role]);
+    const { locals, body } = builders[role](d);
     same(
       { locals: pack[role].object.locals, body: pack[role].object.body },
-      builders[role](d),
+      { locals, body: tx.storedBody(body) },
       "noncanonical structural body " + role,
     );
   }

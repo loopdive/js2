@@ -12,6 +12,7 @@ import {
   argumentsUsePlan,
   hasArgumentsFrame,
   ownArgumentsObjectUse,
+  hasClassArgumentsFrame,
   materializesStableArguments,
   mappedArgumentNames,
   rebindsStableArguments,
@@ -188,11 +189,12 @@ function requireDynamicIncoming(incoming: readonly IrValueId[], builder: IrFunct
 
 /**
  * Everything an indexed read takes at entry, before a nested call can replace it. (#7717, #8464) A function
- * expression's, an object method's and an accessor's frame is a declaration's; a class member takes none.
+ * expression's, an object method's and an accessor's frame is a declaration's; (#8229) a class constructor and ordinary
+ * method take one on the Prepared path, a class accessor none.
  *
  * The caller sets `count` (`emitDynArgumentsLength`) after this returns, never before: reading the count clears the
  * published extras (`__extra_args`) this frame takes. The count stays the caller's because a declaration reads it only
- * once its parameter preamble has run, and a constructor takes no count.
+ * once its parameter preamble has run, and a typed _init constructor takes no count.
  */
 export function functionArgumentsFrame(
   fn: ts.SignatureDeclaration,
@@ -201,6 +203,7 @@ export function functionArgumentsFrame(
   builder: IrFunctionBuilder,
 ): ArgumentsFrame | undefined {
   if (!hasArgumentsFrame(fn)) return undefined;
+  if (hasClassArgumentsFrame(fn) && !(options.unselected && options.functionCodeStrict === true)) return undefined;
   const { use, writes, deletes, extras, computedReads } = argumentsUsePlan(fn);
   if (use === "indexed" && options.unselected && options.functionCodeStrict !== undefined) {
     const slots = new Map<number, MutablePosition>();
@@ -249,7 +252,12 @@ export function declarationArgumentsFrame(
   funcName: string,
 ): ArgumentsFrame | undefined {
   const home = options.ownFunctionObject;
-  const read = home && (() => builder.emitGlobalGet(home.globalRef, home.type));
+  // Class code is strict. CreateUnmappedArgumentsObject installs the throwing
+  // callee accessor, so the mapped callee operand is never observed.
+  const read =
+    ts.isConstructorDeclaration(fn) && options.functionCodeStrict && options.unselected
+      ? () => builder.emitDynUndefined()
+      : home && (() => builder.emitGlobalGet(home.globalRef, home.type));
   const cx = { builder, resolver: options.resolver, funcName };
   const object = read && entryArgumentsObject(fn, options.functionCodeStrict, read, incoming, cx, scope);
   if (object) return object;

@@ -167,6 +167,7 @@ export function descriptorFixture(offset = false) {
   });
   const dependencies = {
     access,
+    mappedArguments: false,
     storage,
     storageDependencies,
     sameValue,

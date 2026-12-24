@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   builtinUndefined,
   ensureBuiltinRealm,
@@ -11,10 +12,9 @@ import {
 } from "./builtin-function-bodies.js";
 import {
   abortIfUnmodelled,
+  branchIfShape,
   buildBuiltinFunctionEntryGet,
-  createdKeyMiss,
   findInStorage,
-  unstoredGlobalKey,
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
@@ -24,79 +24,62 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-
 import { checkKernelGetStatus } from "./kernel-get-body.js";
 import { buildHintedDataGet } from "./hinted-data-get.js";
 import { entryLinkedObjects } from "./realm-family-bodies.js";
+import { wherePresentGlobalKey } from "./global-key-bodies.js";
 
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
   readonly hashedStringType: number;
   readonly stringWrapperType?: number;
+  /** (#8782) The carrier of the realm's TypedArrays, and `js.object.typed-array-key`: -2 where a key names no element. */
+  readonly elementKey?: { readonly bufferTypeIdx: number; readonly key: FuncHandle };
   readonly isExtensible: FuncHandle;
   /** The program can make an object non-extensible: OrdinarySet checks extensibility before it creates a property. */
   readonly nonExtensibleObjects?: true;
 }
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 const empty = { kind: "empty" } as const;
-const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => [
+const object = (d: BuiltinFunctionPrototypeOperands, local: number): NeutralInstr[] => [
   get(local),
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.objectTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: d.objectTypeIdx },
 ];
 /**
  * The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown, unless its
- * initial shape is known or (#7372 slice 3) the lookup's `key` is one only a write creates on the global object
- * (`createdKeyMiss`), so the walk continues to the seeded parent. (#8130) An object linked to an entry answers it.
+ * initial shape is known. (#8130) An object linked to an entry answers it.
  */
-const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, key?: number): Instr[] => {
-  const unmodelled = abortIfUnmodelled(
-    d,
-    object(d, cursor),
-    key === undefined ? [] : createdKeyMiss(d, cursor, key, 0),
-  );
-  return [
-    ...(d.partialObjectShapes.length
-      ? [
-          {
-            op: "block",
-            blockType: empty,
-            body: [
-              ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
-                get(cursor),
-                { op: "global.get", index: singleton },
-                call(d.sameValue),
-                { op: "br_if", depth: 0 },
-              ]),
-              ...unmodelled,
-            ],
-          } satisfies Instr,
-        ]
-      : unmodelled),
-    ...entryLink(d, cursor, [
-      ...object(d, cursor),
-      { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-      { op: "extern.convert_any" },
-    ]),
-  ];
-};
+const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): NeutralInstr[] => [
+  ...abortIfUnmodelled(d, object(d, cursor), branchIfShape(d, cursor, d.partialObjectShapes)),
+  ...entryLink(d, cursor, [
+    ...object(d, cursor),
+    { op: "record.get", type: d.objectTypeIdx, field: 0 },
+    { op: "value.from_object" },
+  ]),
+];
 /**
  * (#8130) Whether the link of the object in `cursor` is still the unresolved null it was created with
  * ({@link entryLinkedObjects}): null without the known-null mark.
  */
-const unresolvedLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => [
+const unresolvedLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): NeutralInstr[] => [
   ...object(d, cursor),
-  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-  { op: "ref.is_null" },
+  { op: "record.get", type: d.objectTypeIdx, field: 0 },
+  { op: "object.is_null" },
   ...object(d, cursor),
-  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+  { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
   n(flags.nullPrototype),
   { op: "i32.and" },
   { op: "i32.eqz" },
   { op: "i32.and" },
 ];
 /** (#8130) The entry an object of {@link entryLinkedObjects} in `cursor` links to while its link is unresolved, else `link`. */
-export const entryLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, link: Instr[]): Instr[] => {
+export const entryLink = (
+  d: BuiltinFunctionPrototypeOperands,
+  cursor: number,
+  link: NeutralInstr[],
+): NeutralInstr[] => {
   const linked = entryLinkedObjects(d);
   if (linked.length === 0) return link;
   return [
@@ -104,12 +87,12 @@ export const entryLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, l
       op: "block",
       blockType: { kind: "val", type: { kind: "externref" } },
       body: [
-        ...linked.flatMap(({ object: linkedObject, entry }): Instr[] => [
+        ...linked.flatMap(({ object: linkedObject, entry }): NeutralInstr[] => [
           ...object(d, cursor),
           { op: "global.get", index: linkedObject },
-          { op: "any.convert_extern" },
-          { op: "ref.cast", typeIdx: d.objectTypeIdx },
-          { op: "ref.eq" },
+          { op: "value.to_object" },
+          { op: "object.as", type: d.objectTypeIdx },
+          { op: "object.same" },
           {
             op: "if",
             blockType: empty,
@@ -118,7 +101,7 @@ export const entryLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, l
               {
                 op: "if",
                 blockType: empty,
-                then: [{ op: "global.get", index: entry }, { op: "extern.convert_any" }, { op: "br", depth: 2 }],
+                then: [{ op: "global.get", index: entry }, { op: "value.from_object" }, { op: "br", depth: 2 }],
               },
             ],
           },
@@ -136,13 +119,12 @@ export function ordinaryParent(
   d: BuiltinFunctionPrototypeOperands,
   cursor: number,
   next: number,
-  gap: Instr[],
-  key?: number,
-): Instr[] {
+  gap: NeutralInstr[],
+): NeutralInstr[] {
   return [
-    ...parentLink(d, cursor, key),
+    ...parentLink(d, cursor),
     { op: "local.tee", index: next },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: empty,
@@ -151,7 +133,7 @@ export function ordinaryParent(
         { op: "global.get", index: d.objectPrototype },
         call(d.sameValue),
         ...object(d, cursor),
-        { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
+        { op: "record.get", type: d.objectTypeIdx, field: 4 },
         n(128),
         { op: "i32.and" },
         { op: "i32.eqz" },
@@ -170,17 +152,17 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
   const firstBuiltin = d.entries[0];
   const sourcePrototype = firstBuiltin?.behavior === "function-prototype" ? firstBuiltin : undefined;
   const [cursor, entry, next, ordinal, bag] = [2, 3, 4, 5, 6];
-  const present: Instr[] = [n(1), get(entry), { op: "return" }];
-  const probeBag = (holder: readonly Instr[], typeIdx: number): Instr[] => [
+  const present: NeutralInstr[] = [n(1), get(entry), { op: "return" }];
+  const probeBag = (holder: readonly NeutralInstr[], typeIdx: number): NeutralInstr[] => [
     ...holder,
-    { op: "struct.get", typeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+    { op: "record.get", type: typeIdx, field: CLOSURE_BAG_FIELD_IDX },
     { op: "local.tee", index: bag },
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: d.objectTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.objectTypeIdx },
     { op: "i32.eqz" },
     { op: "br_if", depth: 0 },
     ...object(d, bag),
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
     n(BUILTIN_IDENTITY_ONLY_FLAG),
     { op: "i32.and" },
     { op: "br_if", depth: 0 },
@@ -188,13 +170,13 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
     get(1),
     call(d.findOrdinary),
     { op: "local.tee", index: entry },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.eqz" },
     { op: "if", blockType: empty, then: structuredClone(present) },
   ];
   // Source closures have the realm's Function.prototype as their fixed implicit parent.
   // Read its live bag before consulting its mutable prototype link.
-  const sourceLookup: Instr[] = sourcePrototype
+  const sourceLookup: NeutralInstr[] = sourcePrototype
     ? [
         {
           op: "block",
@@ -205,7 +187,7 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
             { op: "i32.ne" },
             { op: "br_if", depth: 0 },
             ...probeBag(
-              [get(cursor), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }],
+              [get(cursor), { op: "value.to_object" }, { op: "object.as", type: d.rootTypeIdx }],
               d.rootTypeIdx,
             ),
             // (#8167) A derived class's constructor links to its heritage, where the lookup continues.
@@ -213,21 +195,21 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               ? []
               : ([
                   get(bag),
-                  { op: "any.convert_extern" },
-                  { op: "ref.test", typeIdx: d.derivedConstructorBag },
+                  { op: "value.to_object" },
+                  { op: "object.is", type: d.derivedConstructorBag },
                   {
                     op: "if",
                     blockType: empty,
                     then: [
                       ...derivedConstructorPrototype(d.derivedConstructorBag, d.firstSlot, [
                         get(bag),
-                        { op: "any.convert_extern" },
+                        { op: "value.to_object" },
                       ]),
                       set(cursor),
                       { op: "br", depth: 3 },
                     ],
                   },
-                ] satisfies Instr[])),
+                ] satisfies NeutralInstr[])),
             // (#8130) A generator function's parent is %GeneratorFunction.prototype%, probed in place ((#8138) its
             // storage alone where the realm seeded its shape whole); while its own link is unresolved, its parent is
             // Function.prototype, probed next.
@@ -245,27 +227,27 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
                         ? [...object(d, cursor), get(1), call(d.findOrdinary)]
                         : findInStorage(d, cursor, 1)),
                       { op: "local.tee", index: entry },
-                      { op: "ref.is_null" },
+                      { op: "object.is_null" },
                       { op: "i32.eqz" },
                       { op: "if", blockType: empty, then: structuredClone(present) },
                       ...unresolvedLink(d, cursor),
                       { op: "i32.eqz" },
                       { op: "br_if", depth: 3 },
                     ],
-                  } satisfies Instr,
+                  } satisfies NeutralInstr,
                 ]),
             ...probeBag([{ op: "global.get", index: sourcePrototype.singleton }], sourcePrototype.typeIdx),
             { op: "global.get", index: sourcePrototype.singleton },
-            { op: "struct.get", typeIdx: sourcePrototype.typeIdx, fieldIdx: BUILTIN_FUNCTION_PROTOTYPE_FIELD },
+            { op: "record.get", type: sourcePrototype.typeIdx, field: BUILTIN_FUNCTION_PROTOTYPE_FIELD },
             set(cursor),
             { op: "br", depth: 2 }, // Continue the lookup loop.
           ],
         },
       ]
     : [];
-  const missing = (status: number): Instr[] => [
+  const missing = (status: number): NeutralInstr[] => [
     n(status),
-    { op: "ref.null", typeIdx: d.entryTypeIdx },
+    { op: "object.null", type: d.entryTypeIdx },
     { op: "return" },
   ];
   return {
@@ -286,11 +268,11 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
         blockType: empty,
         body: [
           get(2),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "if", blockType: empty, then: missing(0) },
           get(2),
-          { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: d.objectTypeIdx },
+          { op: "value.to_object" },
+          { op: "object.is", type: d.objectTypeIdx },
           {
             op: "if",
             blockType: empty,
@@ -299,8 +281,8 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               set(3),
               // Do not follow a parent or report its incompleteness until the own entry misses.
               get(3),
-              { op: "ref.is_null" },
-              { op: "if", blockType: empty, then: ordinaryParent(d, 2, 4, missing(2), 1) },
+              { op: "object.is_null" },
+              { op: "if", blockType: empty, then: ordinaryParent(d, 2, 4, missing(2)) },
             ],
             else: [
               get(2),
@@ -319,7 +301,7 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
             ],
           },
           get(3),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "i32.eqz" },
           { op: "if", blockType: empty, then: [n(1), get(3), { op: "return" }] },
           get(4),
@@ -334,11 +316,12 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
 export function buildBuiltinFunctionGet(
   d: BuiltinFunctionPrototypeOperands,
   result: "status-value" | "value" = "status-value",
-): BuiltinFunctionDefinition {
+): BuiltinFunctionDefinition & { readonly ordinaryHits: number } {
   const [entry, getter, status] = [3, 4, 5];
-  const foundStatus = (): Instr[] => (result === "value" ? [] : [n(1)]);
+  const foundStatus = (): NeutralInstr[] => (result === "value" ? [] : [n(1)]);
   const fast = buildHintedDataGet(d, entry, status + 1, foundStatus);
   return {
+    ordinaryHits: fast.body.length,
     locals: [
       { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "getter", type: { kind: "externref" } },
@@ -369,69 +352,19 @@ export function buildBuiltinFunctionGet(
   };
 }
 export function buildBuiltinFunctionHas(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
-  // (#8045) A declared or unstored hidden key of the enumerated global object is present; its shape
-  // (`partialObjectShapes`) and storage answer every other key.
-  const present: Instr[] = [n(1), { op: "return" }];
+  const state = 2;
   return {
-    locals: [],
-    body: [...unstoredGlobalKey(d, present, present), get(0), get(1), call(d.lookup), { op: "drop" }],
+    locals: d.globalObject ? [{ name: "state", type: { kind: "i32" } }] : [],
+    body: [
+      ...wherePresentGlobalKey(d, state, [n(1), { op: "return" }]),
+      get(0),
+      get(1),
+      call(d.lookup),
+      { op: "drop" },
+    ],
   };
 }
 
-/** Prove a miss over ordinary objects, ending at explicit null or the catalogued Object.prototype.
- * The existing lookup checks live entries first without invoking an accessor. A miss can cross only plain ordinary
- * objects: other realm prototypes may omit members and functions have separate storage and prototype rules.
- */
-export function buildComputedPropertyKnown(
-  d: BuiltinFunctionPrototypeOperands,
-  has: FuncHandle,
-  rootKeys: readonly Instr[][],
-): BuiltinFunctionDefinition {
-  const [cursor, next, status] = [2, 3, 4];
-  const answer = (value: number): Instr[] => [n(value), { op: "return" }];
-  const when = (test: Instr[], then: Instr[]): Instr[] => [...test, { op: "if", blockType: empty, then }];
-  const sameObject = (index: number): Instr[] => [get(cursor), { op: "global.get", index }, call(d.sameValue)];
-  return {
-    locals: [
-      { name: "cursor", type: { kind: "externref" } },
-      { name: "next", type: { kind: "externref" } },
-      { name: "status", type: { kind: "i32" } },
-    ],
-    body: [
-      get(0),
-      get(1),
-      call(has),
-      set(status),
-      ...when([get(status), n(1), { op: "i32.eq" }], answer(1)),
-      ...when([get(status), n(2), { op: "i32.gt_u" }], [{ op: "unreachable" }]),
-      // A new name on this shared ancestor can hide an omitted member on a nearer native prototype.
-      ...when([get(0), { op: "global.get", index: d.objectPrototype }, call(d.sameValue)], answer(0)),
-      get(0),
-      set(cursor),
-      {
-        op: "loop",
-        blockType: empty,
-        body: [
-          ...when([get(cursor), { op: "ref.is_null" }], answer(1)),
-          ...when(sameObject(d.objectPrototype), [
-            ...rootKeys.flatMap((key) => when([get(1), ...key, call(d.sameValue)], answer(0))),
-            ...answer(1),
-          ]),
-          // (#8414) `has` already proved the enumerated global object's own miss.
-          ...d.objects.flatMap(({ global, globalEnumeration }) =>
-            globalEnumeration ? [] : when(sameObject(global), answer(0)),
-          ),
-          ...when([get(cursor), call(d.match)], answer(0)),
-          ...ordinaryParent(d, cursor, next, answer(0)),
-          get(next),
-          set(cursor),
-          { op: "br", depth: 0 },
-        ],
-      },
-      { op: "unreachable" },
-    ],
-  };
-}
 /**
  * One [[GetPrototypeOf]] step of a heterogeneous walk into `next`: a function object's link, or an ordinary object's
  * actual link. `unknown` runs for a carrier that is neither; `unresolved` for an ordinary object whose null link is the
@@ -442,9 +375,9 @@ export function buildBuiltinFunctionParentStep(
   d: BuiltinFunctionPrototypeOperands,
   cursor: number,
   next: number,
-  unknown: readonly Instr[],
-  unresolved: readonly Instr[],
-): Instr[] {
+  unknown: readonly NeutralInstr[],
+  unresolved: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [
     get(cursor),
     call(d.match),
@@ -454,21 +387,21 @@ export function buildBuiltinFunctionParentStep(
       then: [get(cursor), call(d.getPrototypeOf), set(next)],
       else: [
         get(cursor),
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: d.objectTypeIdx },
+        { op: "value.to_object" },
+        { op: "object.is", type: d.objectTypeIdx },
         { op: "i32.eqz" },
         { op: "if", blockType: empty, then: structuredClone([...unknown]) },
         // Prototype population is irrelevant to the walk; the actual Object.prototype null link is known, while an
         // implicit parent is unresolved.
         ...parentLink(d, cursor),
         { op: "local.tee", index: next },
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         {
           op: "if",
           blockType: empty,
           then: [
             ...object(d, cursor),
-            { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
+            { op: "record.get", type: d.objectTypeIdx, field: 4 },
             n(128),
             { op: "i32.and" },
             { op: "i32.eqz" },
@@ -521,7 +454,7 @@ export function buildBuiltinFunctionSetPrototype(d: BuiltinFunctionPrototypeOper
             blockType: empty,
             body: [
               get(2),
-              { op: "ref.is_null" },
+              { op: "object.is_null" },
               { op: "br_if", depth: 1 },
               get(2),
               get(0),
@@ -535,7 +468,7 @@ export function buildBuiltinFunctionSetPrototype(d: BuiltinFunctionPrototypeOper
           },
         ],
       },
-      ...d.entries.flatMap((entry, ordinal): Instr[] => [
+      ...d.entries.flatMap((entry, ordinal): NeutralInstr[] => [
         get(4),
         n(ordinal + 1),
         { op: "i32.eq" },
@@ -544,10 +477,10 @@ export function buildBuiltinFunctionSetPrototype(d: BuiltinFunctionPrototypeOper
           blockType: empty,
           then: [
             get(0),
-            { op: "any.convert_extern" },
-            { op: "ref.cast", typeIdx: entry.typeIdx },
+            { op: "value.to_object" },
+            { op: "object.as", type: entry.typeIdx },
             get(1),
-            { op: "struct.set", typeIdx: entry.typeIdx, fieldIdx: BUILTIN_FUNCTION_PROTOTYPE_FIELD },
+            { op: "record.set", type: entry.typeIdx, field: BUILTIN_FUNCTION_PROTOTYPE_FIELD },
             n(1),
             { op: "return" },
           ],

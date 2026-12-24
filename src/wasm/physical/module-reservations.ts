@@ -12,7 +12,7 @@ import {
   type PhysicalDataSnapshot,
 } from "./data-snapshot.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../model/instructions.js";
-import type { NeutralInstr } from "../model/neutral-instructions.js";
+import type { LoweredInstr } from "../model/neutral-instructions.js";
 import type {
   TypeDef,
   FieldDef,
@@ -44,16 +44,16 @@ import { funcTypeKey, internFunctionType, sameValTypes } from "./function-types.
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 
 /** The physical fields of the SAME module ultimately passed to the emitter. */
-export interface PhysicalModuleStorage {
+export interface PhysicalModuleStorage<I = Instr> {
   types: TypeDef[];
   /** Retained encoded group; the range addresses the flat physical type table. */
   canonicalRuntimeRecGroup?: { start: number; end: number; abiVersion: number };
   imports: Import[];
-  functions: WasmFunction[];
-  globals: GlobalDef[];
+  functions: WasmFunction<I>[];
+  globals: GlobalDef<I>[];
   tags: TagDef[];
   tables: Table[];
-  elements: Element[];
+  elements: Element<I>[];
   exports: WasmExport[];
   stringPool: string[];
   memories: { min: number; max?: number }[];
@@ -71,7 +71,7 @@ export interface PhysicalFunctionSignature {
 }
 export interface PhysicalFunctionDefinition {
   readonly locals: LocalDef[];
-  readonly body: Instr[] | NeutralInstr[];
+  readonly body: LoweredInstr[];
 }
 export type PhysicalModuleState = "reserving" | "filling" | "sealed" | "failed";
 
@@ -891,22 +891,17 @@ export class PhysicalModuleReservations {
 
   #assertBody(name: string, body: Instr[]): void {
     assertPhysicalInstructions(this.#module, body);
-    if (this.#keepsNeutral) assertNeutralInstructions(this.#module, name, neutralBody(body));
+    if (this.#keepsNeutral) assertNeutralInstructions(name, neutralBody(body));
   }
 
-  /** A GC body without neutral operations stays the caller's own array. */
-  #stored(written: Instr[] | NeutralInstr[]): Instr[] {
+  /** `written` as this module keeps it. A GC body without neutral operations stays the caller's own array. */
+  storedBody(written: LoweredInstr[]): Instr[] {
     return this.#keepsNeutral ? (written as Instr[]) : neutralToGc(written);
-  }
-
-  /** Neutral instructions as this ledger stores them, for a body that is put together before it is filled. */
-  stored(written: NeutralInstr[]): Instr[] {
-    return this.#check(() => this.#stored(written));
   }
 
   fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
-    const { locals, body } = this.#check(() => ({ locals: definition.locals, body: this.#stored(definition.body) }));
+    const { locals, body } = this.#check(() => ({ locals: definition.locals, body: this.storedBody(definition.body) }));
     this.#validateFunctionDefinition(token.object.name, { locals, body });
     token.object.locals = locals;
     token.object.body = body;
@@ -922,10 +917,10 @@ export class PhysicalModuleReservations {
    * Copy callbacks cannot carry authority across phases: recheck before and
    * after publication. Legacy fillFunction retains live caller-data semantics.
    */
-  fillOwnedFunction(token: FunctionReservation, definition: { locals: LocalDef[]; body: Instr[] }): void {
+  fillOwnedFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
     try {
-      const data = copyOwnedFunctionDefinition(definition);
+      const data = copyOwnedFunctionDefinition(definition, (body) => this.storedBody(body));
       // Capture may invoke proxy traps: do not carry reservation authority across it.
       this.#requireFunctionFill(token);
       this.#validateFunctionDefinition(token.object.name, data);
@@ -944,13 +939,13 @@ export class PhysicalModuleReservations {
     }
   }
 
-  fillGlobal(token: GlobalReservation, written: Instr[] | NeutralInstr[]): void {
+  fillGlobal(token: GlobalReservation, written: LoweredInstr[]): void {
     this.#require("filling");
     this.#owned(token);
     if (token.kind !== "global") this.#fail("global fill requires a defined-global token");
     if (this.#filledGlobals.has(token)) this.#fail(`duplicate global fill ${token.key}`);
     if (written.length === 0) this.#fail(`global initializer is empty ${token.key}`);
-    const initializer = this.#check(() => this.#stored(written));
+    const initializer = this.#check(() => this.storedBody(written));
     this.#check(() => this.#assertBody(token.object.name, initializer));
     token.object.init = initializer;
     this.#filledGlobals.set(token, { init: initializer, text: this.#snapshot(initializer) });

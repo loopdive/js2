@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { RecordRole } from "./record-roles.js";
 import type { FuncHandle, TypeHandle, ValType, LocalDef, Instr } from "./instructions.js";
 
 export type TypeDef = FuncTypeDef | StructTypeDef | ArrayTypeDef | RecGroupDef | SubTypeDef;
@@ -18,12 +19,14 @@ export interface StructTypeDef {
   superTypeIdx?: TypeHandle;
   /** When true and superTypeIdx is set, emit sub_final instead of sub (leaf types in hierarchy) */
   final?: boolean;
+  role?: RecordRole;
 }
 export interface ArrayTypeDef {
   kind: "array";
   name: string;
   element: ValType;
   mutable: boolean;
+  role?: RecordRole;
 }
 export interface RecGroupDef {
   kind: "rec";
@@ -90,6 +93,8 @@ export interface InvocationContextSlots {
   /** Pure ToBoolean and the interned, non-allocating Boolean constructor. */
   booleanDemand?: { check: FuncHandle; box: FuncHandle };
   globals: readonly [number, number, number];
+  /** (#8782) [[Construct]]'s target and callee, where the program has them: an adapter clears them, in this order, on a throw. */
+  constructRecord: readonly number[];
   adapters: readonly FuncHandle[];
   argumentHelpers?: readonly FuncHandle[];
   /** Source targets whose actual native method arm passes and returns JavaScript values without conversion. */
@@ -100,11 +105,12 @@ export interface InvocationContextSlots {
   };
 }
 
-export interface WasmFunction {
+/** `I`: what the bodies are written in, `NeutralInstr` before the backend lowers a Prepared program. */
+export interface WasmFunction<I = Instr> {
   name: string;
   typeIdx: TypeHandle;
   locals: LocalDef[];
-  body: Instr[];
+  body: I[];
   exported: boolean;
 }
 
@@ -135,14 +141,14 @@ export interface Table {
   min: number;
   max?: number;
 }
-export interface Element {
+export interface Element<I = Instr> {
   tableIdx: number;
-  offset: Instr[];
+  offset: I[];
   funcIndices: FuncHandle[];
 }
-export interface GlobalDef {
+export interface GlobalDef<I = Instr> {
   name: string;
   type: ValType;
   mutable: boolean;
-  init: Instr[];
+  init: I[];
 }

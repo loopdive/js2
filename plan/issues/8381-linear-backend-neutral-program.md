@@ -83,7 +83,7 @@ hand-written neutral programs on both: ropes 41 levels deep are flattened and co
 and traps alike (null, an index outside, a wrong cast). Linear memory refuses two forms WasmGC accepts: a copy from a
 sequence of addresses into one of values, and a branch table that carries a value.
 
-One difference is open: WasmGC takes two declarations of one structure for one type, linear memory does not yet (#8405).
+WasmGC takes two declarations of one structure for one type. Linear memory does so from #8405 on.
 
 | Program | WasmGC | linear |
 |---|---|---|

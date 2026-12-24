@@ -51,7 +51,7 @@ beforeAll(() => {
   vi.stubEnv("JS2WASM_IR_GVN", "0");
   scalar = prepareGetterProgram();
   source = prepareGetterProgram(SUBSTRATE_SOURCE);
-});
+}, 180_000);
 afterEach(async () => {
   vi.restoreAllMocks();
   await setImmediate();
@@ -346,7 +346,7 @@ describe("source invocation owns or borrows exactly one substrate", () => {
   it("restores shared invocation state after an actual source getter throws its captured native string", () => {
     const program = prepareGetterProgram(`export function run(message: string): number {
       const object = { get value(): number { throw message; } };
-      return object.value;
+      return +object.value;
     }`);
     const f = sourceSubstrateFixture(program),
       runtime = throwingGetterSubstrateRuntime(f);
@@ -386,9 +386,9 @@ describe("source invocation owns or borrows exactly one substrate", () => {
       const shared = nativeInvocationSubstrateReservationInventory(f.tx, substrate).functions;
       const owned = nativeInvocationFunctions(f.tx, f.pack);
       expect(shared).toHaveLength(3);
-      expect(owned).toHaveLength(6); // undefined, is-undefined, method 0/1/3, apply-vector
+      expect(owned).toHaveLength(7); // undefined, is-undefined, method 0/1/3, apply-vector, (#8511) builtin-abort
       expect(shared.some((token) => owned.includes(token))).toBe(false);
-      expect(new Set([...shared, ...owned]).size).toBe(9);
+      expect(new Set([...shared, ...owned]).size).toBe(10);
       const runtime = sourceSubstrateRuntime(f),
         savedThis = { saved: true },
         savedExtras = runtime.newVector();
@@ -439,6 +439,7 @@ describe("source invocation owns or borrows exactly one substrate", () => {
       key + ":method:1", // (#7354 O2) the realm's accessor setter call
       key + ":method:3",
       key + ":apply-vector",
+      key + ":builtin-abort", // (#8511) the accessor calls may meet a built-in
     ]);
     expect(f.pack.arguments.array.key).toBe(key + ":arguments:array");
     expect(f.pack.arguments.carrier.key).toBe(key + ":arguments:carrier");

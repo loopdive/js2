@@ -4,7 +4,7 @@
  */
 import type { IrInstr } from "../nodes.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
-import type { Instr } from "../types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import { type IrBodyLoweringContext, requirePreparedProvider } from "./body-context.js";
 import { bufferHasBrLabel } from "./buffer-walks.js";
 
@@ -67,7 +67,7 @@ export function emitForOfVecInstr<S>(
   ctrlStack.push({ kind: "plain" });
 
   // Build loop body Wasm ops by recursively emitting body instrs.
-  const loopBody: Instr[] = [];
+  const loopBody: LoweredInstr[] = [];
   // if (counter >= length) br 1 (exit)
   loopBody.push({
     op: "local.get",
@@ -89,7 +89,7 @@ export function emitForOfVecInstr<S>(
   });
   // `loopBody` is an Instr[] sub-buffer; the arm has asserted S = Instr[]
   // (via requireInstrSink) so the cast to S is sound (#1584 §2a).
-  emitter.emitElemGet(vec, loopBody as unknown as S);
+  emitter.emitElemGet(vec, loopBody as unknown as S, true); // The counter is below the length read with `data`.
   loopBody.push({
     op: "local.set",
     index: slotWasmIdx(instr.elementSlot),
@@ -97,7 +97,7 @@ export function emitForOfVecInstr<S>(
 
   // Body instrs (continue block falls through to the counter advance).
   if (needsContinueBlock) {
-    const bodyOps: Instr[] = [];
+    const bodyOps: LoweredInstr[] = [];
     ctrlStack.push({ kind: "continue", label: label! });
     emitBufferAsStatements(instr.body, bodyOps as unknown as S);
     ctrlStack.pop();
@@ -124,7 +124,7 @@ export function emitForOfVecInstr<S>(
   ctrlStack.pop(); // break frame
 
   // Wrap in block { loop { ... } } via the trait (#1584 a3).
-  const loopWrap: Instr[] = [];
+  const loopWrap: LoweredInstr[] = [];
   emitter.emitLoop({ kind: "empty" }, loopBody as unknown as S, loopWrap as unknown as S);
   emitter.emitBlock({ kind: "empty" }, loopWrap as unknown as S, wasmOut as unknown as S);
 }
@@ -166,7 +166,7 @@ export function emitForOfIterInstr<S>(
   ctrlStack.push(label !== undefined ? { kind: "continue", label } : { kind: "plain" });
 
   // Build loop body Wasm ops.
-  const loopBody: Instr[] = [];
+  const loopBody: LoweredInstr[] = [];
   // __iterator_next(iter) → (i32 done, externref value) [multi-value]
   // (#1620 v2). Results push left-to-right ⇒ value (externref) is on top,
   // done (i32) below. Pop value into the element slot first, then done is
@@ -190,7 +190,7 @@ export function emitForOfIterInstr<S>(
   ctrlStack.pop(); // break frame
 
   // block { loop { ... } } via the trait (#1584 a3).
-  const loopWrap: Instr[] = [];
+  const loopWrap: LoweredInstr[] = [];
   emitter.emitLoop({ kind: "empty" }, loopBody as unknown as S, loopWrap as unknown as S);
   emitter.emitBlock({ kind: "empty" }, loopWrap as unknown as S, wasmOut as unknown as S);
 
@@ -271,7 +271,7 @@ export function emitForOfStringInstr<S>(
 
   // length = str.len  (struct field 0)
   wasmOut.push({ op: "local.get", index: slotWasmIdx(instr.strSlot) });
-  wasmOut.push({ op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 });
+  wasmOut.push({ op: "record.get", type: anyStrTypeIdx, field: 0 });
   wasmOut.push({ op: "local.set", index: slotWasmIdx(instr.lengthSlot) });
 
   // counter = 0
@@ -282,7 +282,7 @@ export function emitForOfStringInstr<S>(
   });
 
   // Build loop body Wasm ops.
-  const loopBody: Instr[] = [];
+  const loopBody: LoweredInstr[] = [];
   // if (counter >= length) br 1 (exit)
   loopBody.push({
     op: "local.get",
@@ -311,7 +311,7 @@ export function emitForOfStringInstr<S>(
   // Body instrs (same materialisation pattern as forof.vec/forof.iter;
   // continue block falls through to the cursor advance below).
   if (needsContinueBlock) {
-    const bodyOps: Instr[] = [];
+    const bodyOps: LoweredInstr[] = [];
     ctrlStack.push({ kind: "continue", label: label! });
     emitBufferAsStatements(instr.body, bodyOps as unknown as S);
     ctrlStack.pop();
@@ -331,7 +331,7 @@ export function emitForOfStringInstr<S>(
     op: "local.get",
     index: slotWasmIdx(instr.elementSlot),
   });
-  loopBody.push({ op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 });
+  loopBody.push({ op: "record.get", type: anyStrTypeIdx, field: 0 });
   loopBody.push({ op: "i32.add" });
   loopBody.push({
     op: "local.set",
@@ -344,7 +344,7 @@ export function emitForOfStringInstr<S>(
   ctrlStack.pop(); // break frame
 
   // block { loop { ... } } via the trait (#1584 a3).
-  const loopWrap: Instr[] = [];
+  const loopWrap: LoweredInstr[] = [];
   emitter.emitLoop({ kind: "empty" }, loopBody as unknown as S, loopWrap as unknown as S);
   emitter.emitBlock({ kind: "empty" }, loopWrap as unknown as S, wasmOut as unknown as S);
 }

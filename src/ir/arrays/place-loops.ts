@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#8537) Loops over the places of a vector: i32 indices that need no check, since the loop itself bounds them. */
+import type { IrFunctionBuilder } from "../builder.js";
+import { type IrLabelId, irVal, type IrType, type IrValueId } from "../nodes.js";
+
+export const I32: IrType = irVal({ kind: "i32" });
+
+export function i32(b: IrFunctionBuilder, value: number): IrValueId {
+  return b.emitConst({ kind: "i32", value }, I32);
+}
+
+export function when(b: IrFunctionBuilder, cond: IrValueId, then: () => void): void {
+  b.emitIfStmt({ cond, then: b.collectBodyInstrs(then), else: [] });
+}
+
+export function whileLoop(b: IrFunctionBuilder, cond: () => IrValueId, body: () => void): void {
+  let condValue!: IrValueId;
+  const condition = b.collectBodyInstrs(() => {
+    condValue = cond();
+  });
+  b.emitWhileLoop({ cond: condition, condValue, body: b.collectBodyInstrs(body) });
+}
+
+/** Runs `body` at each place in `[start, end)`. The loop's label and the slot of the place are for a body that leaves it. */
+export function placeLoop(
+  b: IrFunctionBuilder,
+  start: IrValueId,
+  end: IrValueId,
+  body: (place: IrValueId, loop: IrLabelId) => void,
+): number {
+  const slot = declarePlace(b, "__place", start);
+  const loopLabel = b.freshLoopLabel();
+  let condValue!: IrValueId;
+  const cond = b.collectBodyInstrs(() => {
+    condValue = b.emitBinary("i32.lt_s", b.emitSlotRead(slot), end, I32);
+  });
+  b.emitForLoop({
+    cond,
+    condValue,
+    body: b.collectBodyInstrs(() => body(b.emitSlotRead(slot), loopLabel)),
+    update: b.collectBodyInstrs(() =>
+      b.emitSlotWrite(slot, b.emitBinary("i32.add", b.emitSlotRead(slot), i32(b, 1), I32)),
+    ),
+    loopLabel,
+  });
+  return slot;
+}
+
+/** An i32 slot that holds `start`. */
+export function declarePlace(b: IrFunctionBuilder, name: string, start: IrValueId): number {
+  const slot = b.declareSlot(name, { kind: "i32" });
+  b.emitSlotWrite(slot, start);
+  return slot;
+}

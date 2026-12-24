@@ -1,14 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { BlockType, Instr, TryTableCatch, ValType } from "../model/instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../model/neutral-instructions.js";
 
-function walkChildren(instr: Instr, visit: (children: Instr[]) => void): void {
-  const nested = instr as Instr & {
-    body?: Instr[];
-    then?: Instr[];
-    else?: Instr[];
-    catches?: { body: Instr[] }[];
-    catchAll?: Instr[];
+function walkChildren(instr: LoweredInstr, visit: (children: LoweredInstr[]) => void): void {
+  const nested = instr as LoweredInstr & {
+    body?: LoweredInstr[];
+    then?: LoweredInstr[];
+    else?: LoweredInstr[];
+    catches?: { body: LoweredInstr[] }[];
+    catchAll?: LoweredInstr[];
   };
   if (Array.isArray(nested.body)) visit(nested.body);
   if (Array.isArray(nested.then)) visit(nested.then);
@@ -20,12 +21,12 @@ function walkChildren(instr: Instr, visit: (children: Instr[]) => void): void {
 }
 
 /** One handler in source/legacy selection order. */
-export interface StandardEhHandler {
+export interface StandardEhHandler<I extends LoweredInstr = Instr> {
   kind: "catch" | "catch_all";
   tagIdx?: number;
   /** Values delivered to the handler block by the catch branch. */
   payloadType?: ValType;
-  body: Instr[];
+  body: I[];
 }
 
 function isLabelOp(op: string): boolean {
@@ -40,7 +41,7 @@ function isLabelOp(op: string): boolean {
  * sit between it and every outer target. In a handler body the legacy try
  * label itself becomes the synthesized join block.
  */
-function bumpBranches(instrs: Instr[], delta: number, includeLegacyTryLabel: boolean, localDepth = 0): void {
+function bumpBranches(instrs: LoweredInstr[], delta: number, includeLegacyTryLabel: boolean, localDepth = 0): void {
   if (delta === 0) return;
   for (const instr of instrs) {
     const op = instr.op;
@@ -65,16 +66,6 @@ function bumpBranches(instrs: Instr[], delta: number, includeLegacyTryLabel: boo
       // trapped on resume.
       for (const clause of instr.catches) {
         if (targetsLegacyTryOrOuter(clause.depth)) clause.depth += delta;
-      }
-    }
-
-    // (#5139) A raw `try_table`'s catch clauses carry a `depth`, not a `body`,
-    // so `walkChildren` cannot see them. Their label indices resolve in the
-    // context OUTSIDE the try_table (same reference frame as a `br` sitting
-    // where the instruction sits), so they shift exactly like one.
-    if (op === "try_table") {
-      for (const clause of (instr as Instr & { catches?: TryTableCatch[] }).catches ?? []) {
-        if (typeof clause.depth === "number" && targetsLegacyTryOrOuter(clause.depth)) clause.depth += delta;
       }
     }
 
@@ -104,7 +95,22 @@ function bumpBranches(instrs: Instr[], delta: number, includeLegacyTryLabel: boo
  * encoder) lets all existing control-flow, stack, liveness, and fixup passes
  * observe the real label depths.
  */
-export function buildStandardTryTable(blockType: BlockType, body: Instr[], handlers: StandardEhHandler[]): Instr {
+export function buildStandardTryTable(blockType: BlockType, body: Instr[], handlers: StandardEhHandler[]): Instr;
+export function buildStandardTryTable(
+  blockType: BlockType,
+  body: NeutralInstr[],
+  handlers: StandardEhHandler<NeutralInstr>[],
+): NeutralInstr;
+export function buildStandardTryTable(
+  blockType: BlockType,
+  body: LoweredInstr[],
+  handlers: StandardEhHandler<LoweredInstr>[],
+): LoweredInstr;
+export function buildStandardTryTable(
+  blockType: BlockType,
+  body: LoweredInstr[],
+  handlers: StandardEhHandler<LoweredInstr>[],
+): LoweredInstr {
   if (handlers.length === 0) {
     throw new Error("try_table requires at least one catch handler");
   }
@@ -120,7 +126,7 @@ export function buildStandardTryTable(blockType: BlockType, body: Instr[], handl
     depth,
   }));
 
-  let nested: Instr[] = [
+  let nested: LoweredInstr[] = [
     { op: "try_table", blockType, body, catches },
     { op: "br", depth: handlerCount },
   ];
@@ -146,6 +152,11 @@ export function buildStandardTryTable(blockType: BlockType, body: Instr[], handl
   return { op: "block", blockType, body: nested };
 }
 
+interface TaggedCatch<I> {
+  tagIdx: number;
+  body: I[];
+}
+
 /**
  * Lower tagged catch clauses (externref payload) to standardized EH. (#6979
  * S7-f) The `{ wasi, standalone }` target and its legacy `try` arm are gone:
@@ -154,9 +165,20 @@ export function buildStandardTryTable(blockType: BlockType, body: Instr[], handl
 export function buildTargetTaggedTry(
   blockType: BlockType,
   body: Instr[],
-  catches: { tagIdx: number; body: Instr[] }[],
+  catches: TaggedCatch<Instr>[],
   catchAll?: Instr[],
-): Instr {
+): Instr;
+export function buildTargetTaggedTry(
+  blockType: BlockType,
+  body: NeutralInstr[],
+  catches: TaggedCatch<NeutralInstr>[],
+  catchAll?: NeutralInstr[],
+): NeutralInstr;
+export function buildTargetTaggedTry(
+  blockType: BlockType,
+  body: LoweredInstr[],
+  catches: TaggedCatch<LoweredInstr>[],
+): LoweredInstr {
   return buildStandardTryTable(
     blockType,
     body,

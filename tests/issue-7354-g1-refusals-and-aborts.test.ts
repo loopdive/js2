@@ -2,10 +2,9 @@
 //
 // #7354 G1 — what the Error family does not answer on the Prepared path, and why each is sound: a refusal by name or
 // the run-time abort where JavaScript would answer, never a wrong value.
-// - ES2022's second argument (`options.cause`) and V8's own error keys (`stack`, `captureStackTrace`,
-//   `stackTraceLimit`) refuse by name: the realm answers the specification, the engine beside it V8.
+// - V8's own keys of Error (`captureStackTrace`, `stackTraceLimit`) refuse by name off a constructor: the realm
+//   answers the specification, the engine beside it V8.
 // - A shadowed or written name is no longer the realm's constructor: the existing rules refuse it.
-// - The constructor called through another value (a variable) is the dispatcher's built-in abort.
 // - The premise re-proof (`dynamic-error-constructors.ts`): a function's [[Prototype]] chain answers `false` to
 //   `instanceof` / `isPrototypeOf`, but `%Error%` (a NativeError constructor's [[Prototype]]) is the abort.
 // - Unproven global reads still refuse by name. A certified absent name throws at GetValue.
@@ -20,24 +19,14 @@ const CALLS = "\nvar k = function(){ return 1; }; k();";
 describe("#7354 G1 — refusals by name", () => {
   it.each([
     [
-      "a second argument",
-      "var e = new Error('m', {cause: 1});",
-      gapText("Error with a second argument (options.cause)"),
-    ],
-    [
-      "an error's stack",
-      "var e = new Error('m'); var s = e.stack;",
-      gapText("member read 'stack' (V8's own error property) where a value may be an error"),
-    ],
-    [
       "Error.captureStackTrace",
       "var c = Error.captureStackTrace;",
-      gapText("member read 'captureStackTrace' (V8's own error property) where a value may be an error"),
+      gapText("member read 'captureStackTrace' of an Error constructor (V8's own property)"),
     ],
     [
       "Error.stackTraceLimit",
       "var n = Error.stackTraceLimit;",
-      gapText("member read 'stackTraceLimit' (V8's own error property) where a value may be an error"),
+      gapText("member read 'stackTraceLimit' of an Error constructor (V8's own property)"),
     ],
     [
       "a script function named TypeError",
@@ -69,10 +58,19 @@ describe("#7354 G1 — refusals by name", () => {
   );
 });
 
+it(
+  "#7354 G1 — answers a second argument (options.cause)",
+  () => agreesWithNode("var e = new Error('m', { cause: 1 }); var out = e.message + e.cause + Object.keys(e).length;"),
+  SLOW,
+);
+
+it.each([
+  ["new", "var E = TypeError; var out = String(new E('m'));"],
+  ["a call", "var E = RangeError; var out = String(E('m'));"],
+])("#7354 G1 — answers %s through a variable (#8720)", (_label, source) => agreesWithNode(source), SLOW);
+
 describe("#7354 G1 — the run-time abort", () => {
   it.each([
-    ["new through a variable", "var E = TypeError; var e = new E('m');"],
-    ["a call through a variable", "var E = RangeError; var e = E('m');"],
     [
       "instanceof whose prototype is %Error%",
       "var F = function(){}; F.prototype = Error; var b = TypeError instanceof F;",

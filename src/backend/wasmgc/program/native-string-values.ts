@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { BIGINT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { NativeBigIntReservations } from "../resources/native-bigint.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
-import { closureInvocationKind } from "../../../ir/core/closure-invocation-callables.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
 import type { IrFuncRef, IrGlobalRef } from "../../../ir/core/value-references.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
@@ -19,11 +17,8 @@ import {
 import { nativeStringInvocationRequirements } from "./native-invocation-abi.js";
 import { selectNativeBooleans, type NativeBooleanSelection } from "./native-primitive-boundary-abi.js";
 import type { PreparedIrProgramFailure } from "../../../ir/program/prepared-contracts.js";
-import { REGEXP_MATCH_CONTRACTS } from "../../../runtime/contracts/native-realm-catalog.js";
-import { nativeRealmNeedsToBoolean } from "../resources/native-source-objects.js";
 import {
   collectNativeStringValueDemands,
-  nativeStringsReachCarrier,
   type NativeStringValueDemands,
   type NativeStringValueLiteralDemand,
 } from "../../../ir/program/native-string-value-demands.js";
@@ -33,7 +28,7 @@ import {
 } from "../../../ir/program/native-value-resources.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   NativeStringValueDeclaration,
   NativeStringValueReservationStep,
@@ -101,14 +96,14 @@ import {
   type NativeBooleanReservations,
   type NativeBooleanBoxReservations,
 } from "../resources/native-booleans.js";
-import { demandsGeneratorFrames, GENERATOR_RUNNING_MESSAGE } from "./native-generator-frames.js";
+import { GENERATOR_RUNNING_MESSAGE } from "./native-generator-frames.js";
+import { isProjected, selectNativeValueResources } from "./native-value-selection.js";
 import {
   declareNativeDynamicValueResources,
   reserveNativeDynamicValueResources,
   fillNativeDynamicValueResources,
   requireCompletedNativeDynamicValues,
   publishNativeDynamicValues,
-  selectNativeDynamicValues,
   UNSUPPORTED_SITE,
   type NativeDynamicValueSelection,
   type NativeDynamicValueReservations,
@@ -284,17 +279,6 @@ export function selectNativeLiteralDemand(
   }
 }
 
-/**
- * The realm contracts that read a RegExp object's matcher, so need the VM even where no literal survives, and (#7699)
- * the construction, whose matcher is the literal table's carrier.
- */
-const REGEXP_MATCHING: ReadonlySet<string> = new Set([
-  "js.object.is-regexp",
-  "js.object.construct-regexp",
-  "js.object.regexp-global",
-  ...REGEXP_MATCH_CONTRACTS,
-]);
-
 /** Descriptive selection only; coordinator acceptance remains mandatory. */
 export function planNativeStringValuePhysical(
   demands: NativeStringValueDemands,
@@ -317,15 +301,8 @@ export function planNativeStringValuePhysical(
   )
     fail("foreign realm program/projection");
   const regexpTable = demands.program.runtimeSupport?.regexpLiterals;
-  const objectUses = realmRequirements?.description.objectUses ?? [];
-  if (!regexpTable && objectUses.some(({ feature }) => feature === "js.object.create-regexp"))
+  if (!regexpTable && realmRequirements?.description.features.includes("js.object.create-regexp"))
     fail("RegExp creation has no verified literal table");
-  // A refused source body can leave live brand tests and matching code without any constructor selector.
-  const regexpPrograms =
-    regexpTable?.rows.map((row) => row.program) ??
-    (objectUses.some(({ feature }) => REGEXP_MATCHING.has(feature)) ? [] : undefined);
-  const executable = (occurrence: number) =>
-    demands.buffers[demands.occurrences[occurrence]!.bufferIndex]!.view === "projection";
   const invocationRequirements = nativeStringInvocationRequirements(demands, options.utf8Storage, expectedInvocation);
   const boolean = selectNativeBooleans(demands, invocationRequirements);
   if (boolean.gap) return located(demands, boolean.gap.occurrence, boolean.gap.detail);
@@ -334,54 +311,19 @@ export function planNativeStringValuePhysical(
     Object.freeze({ emptyIdentity: options.stringConcatEmptyIdentity ?? true }),
   );
   if ("kind" in outputRequirements) return outputRequirements;
-  const invocation =
-    !!invocationRequirements ||
-    demands.occurrences.some((row, index) => {
-      const instruction = row.instruction;
-      return (
-        executable(index) &&
-        instruction.kind === "call" &&
-        instruction.target.binding.kind === "intrinsic" &&
-        closureInvocationKind(instruction.target.binding.symbol) !== undefined
-      );
-    });
-  const generatorFrames = demandsGeneratorFrames(demands);
-  const dynamicValues = selectNativeDynamicValues(
-    demands.intrinsics.filter((row) => executable(row.occurrence)).map((row) => row.instruction),
-    nativeStringsReachCarrier(demands),
-    {
-      undefinedValue: generatorFrames,
-      toBoolean: nativeRealmNeedsToBoolean(
-        realmRequirements?.description.intrinsics ?? [],
-        objectUses.map(({ feature }) => feature),
-      ),
-      bigInts: realmRequirements?.description.intrinsics.includes(BIGINT_ID) === true,
-    },
-  );
-  const numeric =
-    invocation ||
-    !!boolean.selection ||
-    !!dynamicValues ||
-    demands.intrinsics.some(
-      (row) =>
-        executable(row.occurrence) &&
-        (row.instruction.id === "js.number.unbox" ||
-          // (#7354 Ty) the number `typeof` test is the value resources' own predicate.
-          row.instruction.id === "js.value.is_number" ||
-          (row.instruction.id === "js.number.box" &&
-            row.instruction.provider?.kind === "callable" &&
-            row.instruction.provider.target.binding.kind === "runtime" &&
-            row.instruction.provider.target.binding.symbol === "__box_number")),
+  const { numbers, booleans, dynamicValues, equality, lengths, calls, generatorFrames, regexpPrograms } =
+    selectNativeValueResources(
+      demands,
+      boolean.selection,
+      invocationRequirements !== undefined,
+      realmRequirements?.description,
     );
-  const equality =
-    !!dynamicValues?.strictEqStrings ||
-    demands.occurrences.some((row, index) => executable(index) && row.instruction.kind === "string.eq");
   const literals: { value: string; encoding?: IrStringEncoding }[] = [];
   const uses: { demandIndex: number; cacheKey: string }[] = [];
   const literalIndex = new Map<IrUnitId, Map<string, number[]>>();
   const references: { reference: IrGlobalRef | IrFuncRef; key: string }[] = [];
   for (const [index, demand] of demands.literals.entries()) {
-    if (!executable(demand.occurrence)) continue;
+    if (!isProjected(demands, demand.occurrence)) continue;
     if (demand.kind === "extern.regex")
       return located(demands, demand.occurrence, "regex materialization is not supported by native string values");
     const i = demand.instruction;
@@ -423,7 +365,9 @@ export function planNativeStringValuePhysical(
     matches.push(uses.length);
     uses.push({ demandIndex: index, cacheKey: selection.key });
   }
-  if (!numeric && !realmLiterals && !uses.length && !outputRequirements.binaryConcat) return { kind: "none" };
+  // What `preparedNativeStringResolver` lowers onto the plan's resources.
+  const usesStrings = uses.length > 0 || outputRequirements.binaryConcat || equality || lengths;
+  if (!numbers && !realmLiterals && !usesStrings) return { kind: "none" };
   const key = "native-string-values:v1";
   const output = outputRequirements.binaryConcat
     ? planNativeStringOutputResources(outputRequirements, {
@@ -433,8 +377,8 @@ export function planNativeStringValuePhysical(
       })
     : undefined;
   // Flattening needs the canonical empty literal.
-  if (numeric || realmLiterals || output || equality) literals.push({ value: "", encoding: "wtf16" });
-  if (invocation) literals.push({ value: "TypeError" }, { value: "Value is not callable" });
+  if (numbers || realmLiterals || output || equality) literals.push({ value: "", encoding: "wtf16" });
+  if (calls) literals.push({ value: "TypeError" }, { value: "Value is not callable" });
   if (generatorFrames) literals.push({ value: GENERATOR_RUNNING_MESSAGE });
   if (outputRequirements.batchArities.length) literals.push({ value: "undefined" });
   if (realmLiterals) literals.push(...realmLiterals.literals);
@@ -443,7 +387,7 @@ export function planNativeStringValuePhysical(
     if (program.originalSource !== undefined) literals.push({ value: program.originalSource });
   }
   const literalRequirements = { key, utf8Storage: options.utf8Storage, literals };
-  const values = numeric || realmLiterals ? declareNativeValueResources() : undefined;
+  const values = numbers || realmLiterals ? declareNativeValueResources() : undefined;
   const booleanType = values?.declarations.find((row) => row.role[0] === "values" && row.role[1] === "boolean");
   // Acceptance describes the same recipes the producers later execute. No
   // physical indices, scratch ledger, or post-reservation ABI additions.
@@ -473,16 +417,14 @@ export function planNativeStringValuePhysical(
       : []),
     ...(equality ? [declareNativeStringEqualityResources(key + ":equality", key)] : []),
     ...(values ? [declareNativeStringNumberResources(), values] : []),
-    ...(boolean.selection && booleanType
-      ? [declareNativeBooleanResources(key + ":booleans", booleanType.key, boolean.selection)]
-      : []),
+    ...(booleans && booleanType ? [declareNativeBooleanResources(key + ":booleans", booleanType.key, booleans)] : []),
     ...(dynamicValues ? [declareNativeDynamicValueResources(key + ":dynamic", dynamicValues, key)] : []),
     ...(output ? [output] : []),
   ];
   const plan = freezePreparedIrValue({
     key,
-    mode: numeric ? "number-boundary" : realmLiterals ? "realm-bootstrap" : "literals",
-    ...(boolean.selection ? { booleans: boolean.selection } : {}),
+    mode: numbers ? "number-boundary" : realmLiterals ? "realm-bootstrap" : "literals",
+    ...(booleans ? { booleans } : {}),
     ...(dynamicValues ? { dynamicValues } : {}),
     ...(equality ? { equality } : {}),
     ...(output ? { output } : {}),
@@ -862,7 +804,7 @@ export function emitPreparedNativeStringLiteral(
   alloc?: AllocSiteId,
   storage?: IrGlobalRef,
   materializer?: IrFuncRef,
-): readonly Instr[] {
+): readonly NeutralInstr[] {
   const owner = ownerFor(pack);
   const requested = tuple(ownerUnitId, value, alloc, storage, materializer);
   const { demands, plan } = owner.input;
@@ -878,13 +820,10 @@ export function emitPreparedNativeStringLiteral(
 }
 
 /** (#7354 Str) `string.len` reads the carrier field the selected `js.string.len` provider names. */
-function emitPreparedNativeStringLength(
-  tx: PhysicalModuleReservations,
-  pack: NativeStringValueReservations,
-): readonly Instr[] {
+function emitPreparedNativeStringLength(pack: NativeStringValueReservations): readonly LoweredInstr[] {
   const field = preparedStringLenProvider(ownerFor(pack).input.demands.projection.prepared);
   if (field?.arm !== "native") fail("string.len has no selected carrier field");
-  return tx.stored([{ op: "record.get", type: pack.strings.layout.anyStrTypeIdx, field: field.fieldIndex }]);
+  return [{ op: "record.get", type: pack.strings.layout.anyStrTypeIdx, field: field.fieldIndex }];
 }
 
 /**
@@ -904,10 +843,10 @@ export function preparedNativeStringResolver(
     alloc?: AllocSiteId,
     storage?: IrGlobalRef,
     materializer?: IrFuncRef,
-  ) => readonly Instr[];
-  readonly emitStringConcat?: () => readonly Instr[];
-  readonly emitStringEquals: () => readonly Instr[];
-  readonly emitStringLen: () => readonly Instr[];
+  ) => readonly NeutralInstr[];
+  readonly emitStringConcat?: () => readonly NeutralInstr[];
+  readonly emitStringEquals: () => readonly NeutralInstr[];
+  readonly emitStringLen: () => readonly LoweredInstr[];
 } {
   const { output, equality } = pack;
   return {
@@ -915,6 +854,6 @@ export function preparedNativeStringResolver(
       emitPreparedNativeStringLiteral(tx, pack, ownerUnitId, value, alloc, storage, materializer),
     ...(output ? { emitStringConcat: () => [{ op: "call", funcIdx: output.concat.handle }] } : {}),
     emitStringEquals: () => [{ op: "call", funcIdx: equality!.equals.handle }],
-    emitStringLen: () => emitPreparedNativeStringLength(tx, pack),
+    emitStringLen: () => emitPreparedNativeStringLength(pack),
   };
 }

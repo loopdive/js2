@@ -11,7 +11,7 @@
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { planTopLevelThis } from "../functions/this-binding.js";
-import { HELD_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
+import { HELD_GLOBALS } from "../program/builtin-prototype-keys.js";
 
 // Not `readsGlobalThisObject`: whether a name is pristine depends on the names found here.
 const topLevelThis = planTopLevelThis();
@@ -37,7 +37,7 @@ function keysBesideGlobalObject(node: ts.Node): readonly string[] {
 export function globalNamesByKey(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
   const names = new Set<string>();
   const visit = (node: ts.Node): void => {
-    for (const key of keysBesideGlobalObject(node)) if (HELD_GLOBAL_NAMES.has(key)) names.add(key);
+    for (const key of keysBesideGlobalObject(node)) if (HELD_GLOBALS.has(key)) names.add(key);
     ts.forEachChild(node, visit);
   };
   for (const source of sourceFiles)

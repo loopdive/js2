@@ -13,6 +13,7 @@
  * the name still reads the built-in's.
  */
 import { annexBBlockFunctions, cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
+import { opensVarScope } from "../../shared/var-scopes.js";
 import { resolvesInFunctionVarEnvironment, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { ts } from "../../ts-api.js";
 import {
@@ -22,16 +23,20 @@ import {
   sourceMayWriteGlobalObject,
   sourceMayWriteUnspelledMember,
 } from "../../shared/intrinsic-prototype-writes.js";
-import { isModuleSourceFile } from "../../shared/is-strict-function.js";
+import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
+import { literalFieldName } from "../objects/literal-field-name.js";
 import {
   isNonReferenceName,
   occurrenceIsWriteTarget,
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { keyValues } from "../objects/key-values.js";
+import { isExactMathCallee } from "./math-method-table.js";
 import {
   memberWrites,
+  nameKeyValues,
   objectCreateCallee,
   realmMemberFacts,
   type MemberWrite,
@@ -40,10 +45,12 @@ import {
 import {
   REALM_GLOBAL_NAMES,
   inheritedGlobalKey,
-  isUnheldGlobalName,
+  realmConstructorId,
   realmGlobalMayHold,
+  realmObjectOf,
 } from "../program/builtin-prototype-keys.js";
 import { globalNamesByKey } from "./global-names-by-key.js";
+import { libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
@@ -142,13 +149,13 @@ function declaredBinding(name: ts.Identifier): NameBinding | undefined {
 }
 
 /** A declared name can still affect value analysis without introducing a global binding. A declaration inside a
- * function never does; a function declaration's own name is bound in its parent, so the walk starts there. In a
+ * function or static block never does; a function declaration's own name is bound in its parent, so the walk starts there. In a
  * Script, a block-scoped declaration has a lexical home in its block, loop head or catch, a function or class
  * expression binds its name only inside itself, and an Annex B block function enters the variable environment only
  * through an effective var copy. */
-function mayIntroduceGlobal(name: ts.Identifier): boolean {
+export function mayIntroduceGlobal(name: ts.Identifier): boolean {
   const declaration = name.parent;
-  if (ts.findAncestor(declaration.parent, ts.isFunctionLike)) return false;
+  if (ts.findAncestor(declaration.parent, opensVarScope)) return false;
   if (ts.isFunctionExpression(declaration) || ts.isClassExpression(declaration)) return false;
   if (ts.isFunctionDeclaration(declaration))
     return !annexBBlockFunctions(name.getSourceFile()).some((fn) => fn.declaration === declaration && !fn.writesVar);
@@ -191,9 +198,9 @@ function isSelfAssignment(assignment: ts.BinaryExpression): boolean {
 
 /**
  * (#7350) `reference`, a reference to a name, keeps the value inside the name: it is a callee (`X(v)`, `new X(v)`), the
- * object of a member read that is no store target (`X.k`, `X.k(…)`; not `X.k = …`, `X.k++`, `delete X.k`,
- * `[X.k] = …`, `for (X.k in o)`), a `typeof` operand or the right side of `instanceof`. Anything else (an argument, an
- * initializer, an element access, a property value, an export) lets the value escape.
+ * object of a dot member (`X.k`, `X.k(…)`; a store or `delete` of `X.k` is {@link writesMember}'s), a `typeof` operand
+ * or the right side of `instanceof`. Anything else (an argument, an initializer, an element access, a property value, an
+ * export) lets the value escape.
  */
 function keepsValue(reference: ts.Identifier): boolean {
   const use = outermostParenthesized(reference);
@@ -202,7 +209,13 @@ function keepsValue(reference: ts.Identifier): boolean {
     return parent.expression === use;
   if (ts.isBinaryExpression(parent))
     return parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && parent.right === use;
-  return ts.isPropertyAccessExpression(parent) && !occurrenceIsWriteTarget(parent);
+  return ts.isPropertyAccessExpression(parent);
+}
+
+/** (#8832) `reference` is the object of a dot member the program writes: `X.k = …`, `X.k++`, `delete X.k`, `[X.k] = …`. */
+function writesMember(reference: ts.Identifier): boolean {
+  const member = outermostParenthesized(reference).parent;
+  return ts.isPropertyAccessExpression(member) && occurrenceIsWriteTarget(member);
 }
 
 /**
@@ -210,15 +223,19 @@ function keepsValue(reference: ts.Identifier): boolean {
  * the implicit `arguments` of every function that is no arrow function, assignments, `++` / `--`, `delete` and for-in /
  * for-of targets); `declarations`, per source, the declared names that can introduce a global binding
  * ({@link mayIntroduceGlobal}); `stores`, the writes that can; `escaped`, every name some reference of which lets its
- * value escape ({@link keepsValue});
+ * value escape ({@link keepsValue}); `written`, every name whose member some reference writes ({@link writesMember});
  * `writes`, the stores and definitions they make (`memberWrites`); `createCallees`, the `Object` of every
- * `Object.create(…)` call.
+ * `Object.create(…)` call. A declaration in `repeated` binds nothing.
  */
-function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
+function bindingFacts(
+  sourceFiles: readonly ts.SourceFile[],
+  repeated: RepeatedGlobals,
+): {
   readonly bindings: ReadonlyMap<string, readonly NameBinding[]>;
   readonly stores: ReadonlySet<string>;
   readonly declarations: ReadonlyMap<ts.SourceFile, ReadonlySet<string>>;
   readonly escaped: ReadonlySet<string>;
+  readonly written: ReadonlySet<string>;
   readonly writes: readonly MemberWrite[];
   readonly createCallees: readonly ts.Identifier[];
 } {
@@ -227,6 +244,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   const declarations = new Map<ts.SourceFile, Set<string>>();
   let declared: Set<string>;
   const escaped = new Set<string>();
+  const written = new Set<string>();
   const writes: MemberWrite[] = [];
   const createCallees: ts.Identifier[] = [];
   const bind = (name: string, binding: NameBinding, introduces?: Set<string>): void => {
@@ -254,9 +272,12 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     // A type names no value; `extends X` is an expression and is visited.
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return;
     if (ts.isIdentifier(node)) {
-      const binding = declaredBinding(node);
+      const binding = repeated.has(node.parent) ? undefined : declaredBinding(node);
       if (binding) bind(node.text, binding, mayIntroduceGlobal(node) ? declared : undefined);
-      if (!isNonReferenceName(node) && !keepsValue(node)) escaped.add(node.text);
+      if (!isNonReferenceName(node)) {
+        if (!keepsValue(node)) escaped.add(node.text);
+        else if (writesMember(node)) written.add(node.text);
+      }
     }
     memberWrites(node, (write) => writes.push(write));
     const createCallee = ts.isCallExpression(node) ? objectCreateCallee(node) : undefined;
@@ -289,7 +310,24 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     // (#8551) A read by a computed name may answer any built-in.
     if (sourceComputedGlobalReads(file).length) REALM_GLOBAL_NAMES.forEach((name) => escaped.add(name));
   }
-  return { bindings, stores, declarations, escaped, writes, createCallees };
+  return { bindings, stores, declarations, escaped, written, writes, createCallees };
+}
+
+/**
+ * (#8532) Whether a read by key in `sourceFile` (`a["val" + "ues"]`, a pattern's computed key) may be of a member of
+ * `names`. What the names of its keys hold is taken from this file alone, and may be anything where the global object
+ * can be written under a name the file does not spell.
+ */
+export function mayReadByKey(sourceFile: ts.SourceFile, names: ReadonlySet<string>): boolean {
+  // A repeated global (#7672) as a key is a function's or a namespace's text, no member's name either way.
+  const { bindings, writes } = bindingFacts([sourceFile], NO_REPEATED);
+  const spelled = new Set(writes.flatMap((write) => ("key" in write && write.key !== undefined ? [write.key] : [])));
+  const nameValues = sourceMayWriteGlobalObject(sourceFile) ? undefined : nameKeyValues(bindings, spelled);
+  return writes.some((write) => {
+    if (!("computedKey" in write)) return false;
+    const values = keyValues(write.computedKey, nameValues);
+    return values === undefined || [...values].some((value) => typeof value === "string" && names.has(value));
+  });
 }
 
 /**
@@ -303,13 +341,16 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
 export type UnboundGlobalName = "absent" | "global-object" | "object-prototype";
 
 interface BuiltinGlobalFacts {
+  readonly binds: (name: string) => boolean;
   readonly pristine: (identifier: ts.Identifier) => boolean;
   readonly mayWriteKey: (name: string, closedSites: ReadonlySet<ts.Node>) => boolean;
   readonly unboundGlobal: (
     closedSites: ReadonlySet<ts.Node>,
+    created: readonly string[],
     lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
   ) => (identifier: ts.Identifier) => UnboundGlobalName | undefined;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
+  readonly mayReadComputedKey: (name: string) => boolean;
   readonly globalNames: GlobalNamesByKey;
 }
 
@@ -323,30 +364,48 @@ export interface GlobalNamesByKey {
 }
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
-const programFacts = new WeakMap<readonly ts.SourceFile[], BuiltinGlobalFacts>();
+
+const NO_REPEATED: RepeatedGlobals = new Map();
+
+const programFacts = new WeakMap<readonly ts.SourceFile[], WeakMap<RepeatedGlobals, BuiltinGlobalFacts>>();
 
 /**
- * The facts for the program of `sourceFiles`, built once per source list. An expando statement on the name
+ * The facts for the program of `sourceFiles`, built once per source list and set of repeated globals. An expando statement on the name
  * (`X.k = v;`, `Object.defineProperty(X, "k", d);`) binds nothing, so the name stays pristine
- * (`makeIrAmbientBindingPredicate`'s `"every-but-expando"`); it lets `X` escape and writes `k`, so `X.k` does not fold.
+ * (`makeIrAmbientBindingPredicate`'s `"every-but-expando"`); it writes `k`, so `X.k` does not fold. The second passes
+ * `X` as an argument, so no other member folds; the first leaves the exact Math calls (#8832).
  */
-function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]): BuiltinGlobalFacts {
-  const known = programFacts.get(sourceFiles);
+function builtinGlobalFacts(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  declared: RepeatedGlobals = NO_REPEATED,
+): BuiltinGlobalFacts {
+  const repeated = declared.size > 0 ? declared : NO_REPEATED;
+  let byRepeated = programFacts.get(sourceFiles);
+  if (!byRepeated) programFacts.set(sourceFiles, (byRepeated = new WeakMap()));
+  const known = byRepeated.get(repeated);
   if (known) return known;
-  const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando");
-  const { bindings, stores, declarations, writes, createCallees, ...found } = bindingFacts(sourceFiles);
+  const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando", repeated);
+  const { bindings, stores, declarations, written, writes, createCallees, ...found } = bindingFacts(
+    sourceFiles,
+    repeated,
+  );
   const stored = globalNamesByKey(sourceFiles);
-  const escaped = new Set([...found.escaped, ...stored]);
-  // (#7608) The lib declares no `globalThis`: the checker's own symbol has no declaration, which `no-user` accepts.
-  const noUser = makeIrAmbientBindingPredicate(checker, "no-user");
   const live = new Set<string>();
+  const escaped = new Set([...found.escaped, ...stored]);
+  // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
+  // which `no-user` accepts. An `undefined` without a symbol is in a `with` body, whose object may hold the name.
+  const noUser = makeIrAmbientBindingPredicate(checker, "no-user", repeated);
+  const undeclaredByLib = (identifier: ts.Identifier) =>
+    identifier.text === "globalThis" ||
+    (identifier.text === "undefined" && checker.getSymbolAtLocation(identifier) !== undefined);
   const pristine = (identifier: ts.Identifier) =>
     !live.has(identifier.text) &&
     !bindings.has(identifier.text) &&
-    (libOnly(identifier) || (identifier.text === "globalThis" && noUser(identifier)));
+    (libOnly(identifier) || (undeclaredByLib(identifier) && noUser(identifier)));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
-  const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
-  const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
+  const createIsBuiltin = !escaped.has("Object") && !written.has("Object") && createCallees.every(pristine);
+  const { writtenKeys, ambiguousGlobalReads, unspelledReadKeys } = realmMemberFacts(writes, bindings, createIsBuiltin);
   const mayWriteKey = (name: string, closedSites: ReadonlySet<ts.Node>): boolean =>
     ambiguousGlobalReads ||
     writtenKeys?.has(name) !== false ||
@@ -376,9 +435,10 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
     );
   };
   const facts: BuiltinGlobalFacts = {
+    binds: (name) => bindings.has(name),
     pristine,
     mayWriteKey,
-    unboundGlobal: (closedSites, lexicalEvalSources) => {
+    unboundGlobal: (closedSites, created, lexicalEvalSources) => {
       // A discarded eval certified to bind names only lexically cannot publish any of its
       // declarations. Its stores and property writes still participate in the whole-program proof.
       const visible = new Set(stores);
@@ -393,18 +453,20 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
           (inherited || live.has(name) || !realmGlobalMayHold(name)) &&
-          // (#7978) A provided global the realm does not hold is unbound where only the lib declares it.
-          (!hasBinding(identifier) || ((isUnheldGlobalName(name) || live.has(name)) && libOnly(identifier))) &&
+          // (#7978, #8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
+          // declares it: a provided global the realm leaves out (`Float16Array`), or a host's (`document`).
+          (!hasBinding(identifier) || libOnly(identifier)) &&
           sourceFiles.includes(file);
         if (!unbound) return undefined;
         const unwritten =
+          !live.has(name) &&
           writtenKeys?.has("__proto__") === false &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
           !mayWriteKey(name, closedSites);
         // A compound or update write of a resolvable inherited name creates its own global property, so the
         // inherited answer also needs the name unbound and unassigned everywhere, as `pristine` does.
         if (inherited) return unwritten && !bindings.has(name) ? "object-prototype" : undefined;
-        if (unwritten) return "absent";
+        if (unwritten && !created.includes(name)) return "absent";
         return enclosingScopeMayBindUnseen(identifier, closedSites) ? undefined : "global-object";
       };
     },
@@ -415,18 +477,20 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         member.expression === identifier &&
         writtenKeys?.has(member.name.text) === false &&
         !escaped.has(identifier.text) &&
+        (!written.has(identifier.text) || isExactMathCallee(member)) &&
         pristine(identifier)
       );
     },
+    mayReadComputedKey: (name) => unspelledReadKeys?.has(name) !== false,
     globalNames: { stored, live },
   };
-  programFacts.set(sourceFiles, facts);
+  byRepeated.set(repeated, facts);
   return facts;
 }
 
 /**
  * How a name nothing in the closed source graph binds resolves ({@link UnboundGlobalName}): absent where no code can
- * create it as a global property. `closedSites` are the callees of the literal dynamic-code sites whose texts are
+ * create it as a global property, (#8373) a realm library's included. `closedSites` are the callees of the literal dynamic-code sites whose texts are
  * sources of the graph (#7487): they run no code the graph does not hold.
  */
 export function unboundProgramGlobal(
@@ -435,7 +499,10 @@ export function unboundProgramGlobal(
   closedSites: ReadonlySet<ts.Node>,
   lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
 ): (identifier: ts.Identifier) => UnboundGlobalName | undefined {
-  return builtinGlobalFacts(checker, sourceFiles).unboundGlobal(closedSites, lexicalEvalSources);
+  const created = libraryGlobals(sourceFiles);
+  return perPart(sourceFiles, (part) =>
+    builtinGlobalFacts(checker, part).unboundGlobal(closedSites, created, lexicalEvalSources),
+  );
 }
 
 /**
@@ -464,6 +531,19 @@ function ancestorScopes(node: ts.Node): ts.Node[] {
   return scopes;
 }
 
+/** (#8496) Whether a read by key (`o[k]`, a pattern's computed key) in the sources whose key is no literal may evaluate it to `name`. */
+export function mayReadComputedKey(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+): (name: string) => boolean {
+  return builtinGlobalFacts(checker, sourceFiles).mayReadComputedKey;
+}
+
+/** (#8679) The {@link GlobalNamesByKey} of the program's own sources. */
+export function programGlobalNames(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]): GlobalNamesByKey {
+  return builtinGlobalFacts(checker, ownSources(sourceFiles)).globalNames;
+}
+
 /** Whether code in the closed program could write this property of the global object through a receiver alias. */
 export function mayWriteGlobalKey(
   checker: ts.TypeChecker,
@@ -471,31 +551,50 @@ export function mayWriteGlobalKey(
   name: string,
   closedSites: ReadonlySet<ts.Node>,
 ): boolean {
-  return builtinGlobalFacts(checker, sourceFiles).mayWriteKey(name, closedSites);
+  return builtinGlobalFacts(checker, ownSources(sourceFiles)).mayWriteKey(name, closedSites);
+}
+
+/**
+ * (#8754) The catalog id of the built-in `expr` reads off the global object by a literal key (`globalThis.Map`), where
+ * no source binds the name and no code may write the key; `isGlobalObject` answers for the object of the access.
+ */
+export function unchangedGlobalMember(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  closedSites: ReadonlySet<ts.Node>,
+  isGlobalObject: (object: ts.Expression) => boolean,
+): (expr: ts.Expression) => string | undefined {
+  const { binds, mayWriteKey } = builtinGlobalFacts(checker, sourceFiles);
+  return (expr) => {
+    if (!ts.isPropertyAccessExpression(expr) && !ts.isElementAccessExpression(expr)) return undefined;
+    const name = literalFieldName(expr);
+    if (name === undefined || !isGlobalObject(skipOuterExpressions(expr.expression))) return undefined;
+    const id = (realmConstructorId(name) ?? realmObjectOf(name))?.id;
+    return id === undefined || binds(name) || mayWriteKey(name, closedSites) ? undefined : id;
+  };
 }
 
 /** The predicate for the program of `sourceFiles`: the identifier reads the unchanged built-in of its name. */
 export function pristineBuiltinGlobal(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
+  repeated?: RepeatedGlobals,
 ): (identifier: ts.Identifier) => boolean {
-  return builtinGlobalFacts(checker, sourceFiles).pristine;
-}
-
-/** (#8679) The {@link GlobalNamesByKey} of the program of `sourceFiles`. */
-export function programGlobalNames(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]): GlobalNamesByKey {
-  return builtinGlobalFacts(checker, sourceFiles).globalNames;
+  return perPart(sourceFiles, (part) => builtinGlobalFacts(checker, part, repeated).pristine);
 }
 
 /**
  * (#7350) The member rule, for the program of `sourceFiles`: `identifier`, the object of a member access `X.k`, is
  * pristine, no reference of `X` lets its value escape ({@link keepsValue}), and no write in the sources may store or
- * define the key `k` on a realm object (`realm-member-writes.ts`). The writes counted, by key unless their receiver is a
- * fresh value (a literal, a function or class expression, an `Object.create(…)` result while `create` folds) or a name
- * only ever bound to one:
+ * define the key `k` on a realm object (`realm-member-writes.ts`). (#8832) Where the program writes another member of `X`
+ * by a dot, only a call whose direct form covers every argument list folds ({@link isExactMathCallee}); any other
+ * (`Math.hypot(…)`, `JSON.stringify(v)`, whose direct form answers no `undefined`) goes through the realm, which runs
+ * calls the direct forms refuse. The writes counted, by key unless their receiver is a fresh value (a literal, a
+ * function or class expression, an `Object.create(…)` result while `create` folds) or a name only ever bound to one:
  * - a store target `o.k` / `o["k"]` (assignment, compound, `++` / `--`, `delete`, destructuring, for-in / for-of);
  * - a call of `defineProperty`, `defineProperties`, `assign`, `__defineGetter__` or `__defineSetter__` as a member, by
  *   its literal key operands (a computed one is every key);
+ * - (#8832) a field of a derived class, whose `this` is whatever object the parent constructor returns;
  * - a call of `getOwnPropertyDescriptors`, `values`, `entries`, or `getOwnPropertyDescriptor` by a key that is no
  *   literal, as a member: as every key of its operand (it hands out a key writer's value).
  * Counted as a write of every key on any object: any other spelling of those names (`var d = Object.defineProperty`,
@@ -515,45 +614,31 @@ export function programGlobalNames(checker: ts.TypeChecker, sourceFiles: readonl
 export function foldsBuiltinMember(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
+  repeated?: RepeatedGlobals,
 ): (identifier: ts.Identifier) => boolean {
-  return builtinGlobalFacts(checker, sourceFiles).foldsBuiltinMember;
+  return perPart(sourceFiles, (part) => builtinGlobalFacts(checker, part, repeated).foldsBuiltinMember);
 }
 
-const isScriptVar = (node: ts.VariableDeclaration | ts.BindingElement): boolean => {
-  const list = (ts.isBindingElement(node) ? ts.walkUpBindingElementsAndPatterns(node) : node).parent;
-  return ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.BlockScoped) === 0;
-};
-
 /**
- * (#7354 G1) The first script-level `var` of a global the realm serves a built-in for (`REALM_GLOBAL_NAMES`) whose two
- * homes the program can tell apart: the `var` binds the global object's existing property (§16.1.7
- * GlobalDeclarationInstantiation), while this path gives it its own home starting at `undefined`. That shows without
- * an initializer, which leaves the built-in's value, and (#8679) where the object stores the built-in for a read or a
- * write by key. The Prepared path refuses the program by this declaration rather than read either value. Any other
- * `var` with an initializer replaces the built-in where it runs (a read before it still sees the home's `undefined`:
- * not handled here); a `var` inside a function binds a local.
+ * (#7354 G1) The first script-level `var` without an initializer declaring a global the realm serves a built-in for
+ * (`REALM_GLOBAL_NAMES`): such a `var` binds the global object's existing property (§16.1.7
+ * GlobalDeclarationInstantiation), so the name keeps reading the built-in, while this path gives a script `var` its
+ * own home starting at `undefined`. The name is no pristine global either (`bindingFacts`); the Prepared path
+ * refuses the program by this declaration rather than read either value. A `var` with an initializer replaces the
+ * built-in where it runs (a read before it still sees the home's `undefined`: not handled here, as before G1); a `var`
+ * inside a function binds a local. (#7672) One in `repeated` has no home, and its name is pristine.
  */
 export function scriptVarOfRealmGlobal(
-  checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-): ts.VariableDeclaration | ts.BindingElement | undefined {
-  const { stored } = programGlobalNames(checker, sourceFiles);
-  const readsAnyName = sourceFiles.some((file) => sourceComputedGlobalReads(file).length > 0);
-  const onGlobalObject = (name: ts.Identifier): boolean =>
-    (readsAnyName || stored.has(name.text)) && !isModuleSourceFile(name.getSourceFile());
-  let found: ts.VariableDeclaration | ts.BindingElement | undefined;
-  const visit = (node: ts.Node): void => {
-    if (found || ts.isFunctionLike(node) || ts.isClassLike(node)) return;
-    if (
-      (ts.isVariableDeclaration(node) || ts.isBindingElement(node)) &&
-      ts.isIdentifier(node.name) &&
-      REALM_GLOBAL_NAMES.has(node.name.text) &&
-      isScriptVar(node) &&
-      ((ts.isVariableDeclaration(node) && node.initializer === undefined) || onGlobalObject(node.name))
-    )
-      found = node;
-    ts.forEachChild(node, visit);
-  };
-  sourceFiles.forEach(visit);
-  return found;
+  repeated: RepeatedGlobals,
+): ts.VariableDeclaration | undefined {
+  const find = (node: ts.Node): ts.VariableDeclaration | undefined =>
+    isValuelessGlobalVar(node) && !repeated.has(node) && REALM_GLOBAL_NAMES.has(node.name.text)
+      ? node
+      : ts.forEachChild(node, find);
+  for (const file of sourceFiles) {
+    const found = find(file);
+    if (found) return found;
+  }
+  return undefined;
 }

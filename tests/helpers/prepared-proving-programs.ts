@@ -3,12 +3,13 @@
 // #7380 — the proving-program corpus (tests/fixtures/prepared-proving-programs.json: the distinct programs the
 // issue-7354-*, test262-prepared-* and issue-7188 tests hand to the strict Prepared entry) and the one outcome line
 // per program that scripts/prepared-byte-identity.mts prints and tests/issue-7380-* compare.
+// (#8505) The programs written for the retired target "gc" are compiled for "standalone"; rows keep their numbers.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Test262CompileOptions } from "../../src/test262/test262-prepared-entry.js";
 import { compileAfterRpc, compileMultiAfterRpc } from "./prepared-compile-after-rpc.js";
 
-interface ProvingProgram {
+export interface ProvingProgram {
   compile: "compile" | "compileMulti";
   entryFile: string;
   files: Record<string, string>;

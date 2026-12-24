@@ -2135,14 +2135,14 @@ describe("#5383 S3 the pre-warm step and the CI job", () => {
     // A lane that cannot SEE the artifact can never link it. Both shard jobs
     // used to skip the download on standalone cells.
     expect(workflow).not.toMatch(/Download compiled Temporal provider \(#5353\)\n\s+if:/);
-    // `test262-shard` downloads it through the shared runner-setup action
+    // The legacy shards download it through the shared runner-setup action
     // (#7537); the retired `test262-shard-mg` and host honest-audit shards that
     // carried inline copies are deleted (#8057).
     expect(workflow.match(/Download compiled Temporal provider \(#5353\)/g)).toBeNull();
     const setup = readRepoFile(".github", "actions", "test262-runner-setup", "action.yml");
     // In the action the only condition is the explicit providers opt-in.
     expect(setup).toMatch(/Download compiled Temporal provider \(#5353\)\n\s+if: inputs\.providers == 'true'\n/);
-    const shard = workflow.slice(workflow.indexOf("  test262-shard:\n"), workflow.indexOf("  merge-report:\n"));
+    const shard = readRepoFile(".github", "workflows", "test262-legacy-shards.yml");
     expect(shard).toMatch(/test262-runner-setup\n\s+with:\n\s+providers: "true"/);
     // And the directory is always uploadable, even when the soft build failed —
     // `download-artifact` fails hard on a missing artifact, which would turn

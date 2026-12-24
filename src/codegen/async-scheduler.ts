@@ -107,6 +107,7 @@ import {
   buildDrainBody,
   type PreparedNativeMicrotaskReservations,
 } from "../runtime/wasmgc/async/microtask-queue-bodies.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /** Bind native rejection emission without resolving the dispatcher eagerly. */
 export function createPromiseRejectionEmissionBindings(ctx: CodegenContext): {
@@ -141,7 +142,9 @@ export function buildDenoPromiseHookCall(
   promiseInstrs: Instr[],
   parentInstrs?: Instr[],
 ): Instr[] {
-  return buildPromiseHookInstructions(bindPromiseHookResources(ctx, parentInstrs), kind, promiseInstrs);
+  return neutralToGc(
+    buildPromiseHookInstructions(bindPromiseHookResources(ctx, parentInstrs), kind, gcFragment(promiseInstrs)),
+  );
 }
 
 /** Bind at the original hook construction point: undefined can reserve resources. */
@@ -150,10 +153,11 @@ function bindPromiseHookResources(ctx: CodegenContext, parentInstrs?: Instr[]): 
   if (dispatchFuncIdx === undefined) return undefined;
   return {
     dispatchFuncIdx,
-    parentExternInstrs:
+    parentExternInstrs: gcFragment(
       parentInstrs === undefined
         ? canonicalUndefinedExternInstrs(ctx)
         : [...parentInstrs, { op: "extern.convert_any" } satisfies Instr],
+    ),
   };
 }
 
@@ -644,7 +648,7 @@ export function ensureMicrotaskQueue(ctx: CodegenContext): void {
     name: "__microtask_grow",
     typeIdx: addFuncType(ctx, [{ kind: "i32" }], [], "$__mt_grow_type"),
     locals: buildGrowLocals(queueResources),
-    body: buildGrowBody(queueResources),
+    body: neutralToGc(buildGrowBody(queueResources)),
     exported: false,
   });
   ctx.funcMap.set("__microtask_grow", state.growFuncIdx);
@@ -659,7 +663,7 @@ export function ensureMicrotaskQueue(ctx: CodegenContext): void {
       "$__mt_enqueue_type",
     ),
     locals: [],
-    body: [...buildEnqueueBody(queueResources), ...notification],
+    body: [...neutralToGc(buildEnqueueBody(queueResources)), ...notification],
     exported: false,
   });
   ctx.funcMap.set("__microtask_enqueue", state.enqueueFuncIdx);
@@ -669,7 +673,7 @@ export function ensureMicrotaskQueue(ctx: CodegenContext): void {
     name: "__drain_microtasks",
     typeIdx: addFuncType(ctx, [], [], "$__mt_drain_type"),
     locals: buildDrainLocals(),
-    body: buildDrainBody(queueResources),
+    body: neutralToGc(buildDrainBody(queueResources)),
     exported: false,
   });
   ctx.funcMap.set("__drain_microtasks", state.drainFuncIdx);
@@ -713,9 +717,11 @@ export function ensurePromiseSettleFunctions(ctx: CodegenContext): void {
     name: "__promise_fulfill",
     typeIdx: settleTypeIdx,
     locals: buildPromiseSettleLocals(callbackTypeIdx),
-    body: buildPromiseSettleBody(
-      bindPromiseSettleResources(ctx, state, promiseTypeIdx, callbackTypeIdx),
-      PROMISE_STATE_FULFILLED,
+    body: neutralToGc(
+      buildPromiseSettleBody(
+        bindPromiseSettleResources(ctx, state, promiseTypeIdx, callbackTypeIdx),
+        PROMISE_STATE_FULFILLED,
+      ),
     ),
     exported: false,
   });
@@ -725,9 +731,11 @@ export function ensurePromiseSettleFunctions(ctx: CodegenContext): void {
     name: "__promise_reject",
     typeIdx: settleTypeIdx,
     locals: buildPromiseSettleLocals(callbackTypeIdx),
-    body: buildPromiseSettleBody(
-      bindPromiseSettleResources(ctx, state, promiseTypeIdx, callbackTypeIdx),
-      PROMISE_STATE_REJECTED,
+    body: neutralToGc(
+      buildPromiseSettleBody(
+        bindPromiseSettleResources(ctx, state, promiseTypeIdx, callbackTypeIdx),
+        PROMISE_STATE_REJECTED,
+      ),
     ),
     exported: false,
   });
@@ -743,7 +751,9 @@ export function ensurePromiseSettleFunctions(ctx: CodegenContext): void {
     name: "__then_identity_fulfill",
     typeIdx: state.microtaskFuncTypeIdx,
     locals: buildIdentityWrapperLocals(capsTypeIdx),
-    body: buildIdentityWrapperBody(bindIdentityReactionResources(ctx, capsTypeIdx, state.promiseResolveValueFuncIdx)),
+    body: neutralToGc(
+      buildIdentityWrapperBody(bindIdentityReactionResources(ctx, capsTypeIdx, state.promiseResolveValueFuncIdx)),
+    ),
     exported: false,
   });
   ctx.funcMap.set("__then_identity_fulfill", state.identityFulfillWrapperFuncIdx);
@@ -752,7 +762,9 @@ export function ensurePromiseSettleFunctions(ctx: CodegenContext): void {
     name: "__then_identity_reject",
     typeIdx: state.microtaskFuncTypeIdx,
     locals: buildIdentityWrapperLocals(capsTypeIdx),
-    body: buildIdentityWrapperBody(bindIdentityReactionResources(ctx, capsTypeIdx, state.promiseRejectFuncIdx)),
+    body: neutralToGc(
+      buildIdentityWrapperBody(bindIdentityReactionResources(ctx, capsTypeIdx, state.promiseRejectFuncIdx)),
+    ),
     exported: false,
   });
   ctx.funcMap.set("__then_identity_reject", state.identityRejectWrapperFuncIdx);
@@ -808,7 +820,7 @@ export interface PromiseExecutorClosures {
    * builtin-function metadata subtype (`{name: "", length: 1}`) both settle
    * closures carry, so `resolve`/`reject` escape as real function objects.
    */
-  capMetaTypeIdx: number;
+  capMetadataId: number;
   /** `$Promise` struct typeIdx. */
   promiseTypeIdx: number;
   /** `__promise_reject(promise, reason) -> reason` funcIdx (used by the executor-throw catch). */
@@ -832,7 +844,9 @@ export function buildPromiseSettleClosureInstrs(
   promiseInstrs: readonly Instr[],
   guardInstrs: readonly Instr[] = [],
 ): Instr[] {
-  return buildPromiseSettleClosureValue(closures, clFuncIdx, promiseInstrs, guardInstrs);
+  return neutralToGc(
+    buildPromiseSettleClosureValue(closures, clFuncIdx, gcFragment(promiseInstrs), gcFragment(guardInstrs)),
+  );
 }
 
 /**
@@ -920,16 +934,18 @@ export function ensurePromiseExecutorClosures(ctx: CodegenContext): PromiseExecu
   // before either helper runs: pending adoption is already resolved even
   // though the Promise's settlement state has not changed yet.
   const makeBody = (settleFuncIdx: number, duplicateEvent: 2 | 3): Instr[] =>
-    buildPromiseSettleClosureBody(
-      {
-        capTypeIdx,
-        capMetaTypeIdx,
-        capPromiseFieldIdx,
-        guardTypeIdx,
-        rejectionDispatchFuncIdx: promiseRejectionDispatcher(ctx),
-        duplicateEvent,
-      },
-      settleFuncIdx,
+    neutralToGc(
+      buildPromiseSettleClosureBody(
+        {
+          capTypeIdx,
+          capMetadataId: capMetaTypeIdx,
+          capPromiseFieldIdx,
+          guardTypeIdx,
+          rejectionDispatchFuncIdx: promiseRejectionDispatcher(ctx),
+          duplicateEvent,
+        },
+        settleFuncIdx,
+      ),
     );
 
   pushDefinedFunc(ctx, resolveClFuncIdx, {
@@ -956,7 +972,7 @@ export function ensurePromiseExecutorClosures(ctx: CodegenContext): PromiseExecu
     capTypeIdx,
     capPromiseFieldIdx,
     guardTypeIdx,
-    capMetaTypeIdx,
+    capMetadataId: capMetaTypeIdx,
     promiseTypeIdx,
     rejectFuncIdx,
   };
@@ -1088,7 +1104,7 @@ function ensurePromiseThenableSubstrate(
     name: "__promise_thenable_job",
     typeIdx: state.microtaskFuncTypeIdx,
     locals: job.locals,
-    body: job.body,
+    body: neutralToGc(job.body),
     exported: false,
   });
   ctx.funcMap.set("__promise_thenable_job", thenableJobFuncIdx);
@@ -1132,25 +1148,27 @@ function buildPromiseResolveValueBody(
   // Each occurrence is built separately in the donor. Keep both calls in order.
   const thenStringInstrs = hasOwnThenArm ? stringConstantExternrefInstrs(ctx, "then") : [];
   const thenGetStringInstrs = hasOwnThenArm ? stringConstantExternrefInstrs(ctx, "then") : [];
-  return buildResolutionBody({
-    rejectionDispatchFuncIdx: promiseRejectionDispatcher(ctx),
-    state,
-    promiseTypeIdx,
-    callbackTypeIdx,
-    capsTypeIdx,
-    promiseFields: { state: 0, value: 1, callbacks: 2 },
-    callbackFields: [0, 1, 2, 3, 4],
-    capsFields: { callback: 0, chained: 1 },
-    thenable,
-    exnTagIdx,
-    selfResolutionStringInstrs,
-    thenStringInstrs,
-    thenGetStringInstrs,
-    bagHasIdx,
-    externGetIdx,
-    typeofFunctionIdx,
-    callableRootTypeIdx,
-  });
+  return neutralToGc(
+    buildResolutionBody({
+      rejectionDispatchFuncIdx: promiseRejectionDispatcher(ctx),
+      state,
+      promiseTypeIdx,
+      callbackTypeIdx,
+      capsTypeIdx,
+      promiseFields: { state: 0, value: 1, callbacks: 2 },
+      callbackFields: [0, 1, 2, 3, 4],
+      capsFields: { callback: 0, chained: 1 },
+      thenable,
+      exnTagIdx,
+      selfResolutionStringInstrs: gcFragment(selfResolutionStringInstrs),
+      thenStringInstrs: gcFragment(thenStringInstrs),
+      thenGetStringInstrs: gcFragment(thenGetStringInstrs),
+      bagHasIdx,
+      externGetIdx,
+      typeofFunctionIdx,
+      callableRootTypeIdx,
+    }),
+  );
 }
 
 function ensureUnionHelpersForThenWrapper(ctx: CodegenContext, info: ClosureInfo): void {
@@ -3595,14 +3613,16 @@ export function emitStandalonePromiseReject(ctx: CodegenContext, fctx: FunctionC
     }
   }
   fctx.body.push(
-    ...buildPromiseRejectionEvent(
-      promiseRejectionDispatcher(ctx),
-      0,
-      [{ op: "local.get", index: pLocal }],
-      [
-        { op: "local.get", index: pLocal },
-        { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 1 },
-      ],
+    ...neutralToGc(
+      buildPromiseRejectionEvent(
+        promiseRejectionDispatcher(ctx),
+        0,
+        [{ op: "local.get", index: pLocal }],
+        [
+          { op: "local.get", index: pLocal },
+          { op: "record.get", type: promiseTypeIdx, field: 1 },
+        ],
+      ),
     ),
   );
   fctx.body.push({ op: "local.get", index: pLocal });
@@ -3730,7 +3750,9 @@ export function emitStandalonePromiseThen(
   const nativeBody: Instr[] = [];
   fctx.savedBodies.push(outerBody);
   fctx.body = nativeBody;
-  fctx.body.push(...buildPromiseReactionHandled(promiseRejectionDispatcher(ctx), promiseTypeIdx, promiseLocal));
+  fctx.body.push(
+    ...neutralToGc(buildPromiseReactionHandled(promiseRejectionDispatcher(ctx), promiseTypeIdx, promiseLocal)),
+  );
 
   // Chained promise starts pending with no callbacks.
   const mintChained: Instr[] = [
@@ -4404,7 +4426,9 @@ export function emitStandalonePromiseFinally(
   fctx.body.push({ op: "struct.new", typeIdx: capsTypeIdx });
   fctx.body.push({ op: "extern.convert_any" });
   fctx.body.push({ op: "local.set", index: capsLocal });
-  fctx.body.push(...buildPromiseReactionHandled(promiseRejectionDispatcher(ctx), promiseTypeIdx, promiseLocal));
+  fctx.body.push(
+    ...neutralToGc(buildPromiseReactionHandled(promiseRejectionDispatcher(ctx), promiseTypeIdx, promiseLocal)),
+  );
 
   fctx.body.push(
     { op: "local.get", index: promiseLocal },

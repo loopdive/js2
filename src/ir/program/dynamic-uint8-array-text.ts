@@ -21,27 +21,25 @@ import {
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { NATIVE_STRING_MAX_LENGTH } from "../core/string-runtime.js";
 import type { IrType } from "../core/types.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS } from "./builtin-prototype-keys.js";
 import { arrayLength, requireInBounds } from "./dynamic-array-like.js";
 import { incompatibleReceiver, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   dataObject,
-  namedKey,
   rangeErrorAnswer,
   realmCall,
   syntaxErrorAnswer,
   typeErrorAnswer,
   typeErrorThen,
 } from "./dynamic-realm-calls.js";
-import { proxyGet } from "./dynamic-proxy.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import { allocated } from "./dynamic-typed-array-elements.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /** An option: its name, the type of what its value selects, what it selects where it is not read, and `of` a value. */
 interface OptionValue {
   readonly name: string;
@@ -133,23 +131,11 @@ function optionsObject(b: ObjectStaticBuilders, instr: IrInstr, options: IrValue
   );
 }
 
-/** Get(`options`, the option's name) of the Object `options`, a Proxy's by its `get` trap, then what it selects. */
+/** Get(`options`, the option's name) of the Object `options`, then what its value selects. */
 function optionOf(b: ObjectStaticBuilders, instr: IrInstr, options: IrValueId, option: OptionValue): Arm {
   const value = b.fresh();
-  const { key, instrs } = namedKey(b, option.name);
-  return (r) => [
-    ...instrs,
-    ...b.answeringProxies.splitKinds(
-      instr,
-      options,
-      (kind) => kind === "proxy",
-      (s) => proxyGet(b, instr, options, key, options, s),
-      () => (s) => [realmCall("js.object.get", [options, key, options], s)],
-      value,
-      CARRIER,
-    ),
-    ...option.of(b, instr, value, r),
-  ];
+  const read = getNamedOf(b, options, option.name, value);
+  return (r) => [...read.instrs, read.get, ...option.of(b, instr, value, r)];
 }
 
 /**

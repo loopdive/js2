@@ -24,6 +24,15 @@ const repo = {
     entries: { nodes: [entry(1, a, main), entry(2, b, a)] },
   },
 };
+const rule = {
+  type: "merge_queue",
+  parameters: {
+    grouping_strategy: "HEADGREEN",
+    max_entries_to_build: 2,
+    max_entries_to_merge: 5,
+    check_response_timeout_minutes: 120,
+  },
+};
 const env = { GITHUB_SHA: a, GITHUB_EVENT_NAME: "merge_group", GITHUB_RUN_ATTEMPT: "1" };
 const run = {
   id: 1,
@@ -73,13 +82,24 @@ test("incomplete or ambiguous queue proofs run independently", () => {
     (r) => (r.defaultBranchRef.target.oid = b),
     (r) => (r.mergeQueue.entries.nodes[0].state = "UNMERGEABLE"),
     (r) => (r.mergeQueue.configuration.mergingStrategy = "ALLGREEN"),
-    (r) => (r.mergeQueue.configuration.maximumEntriesToBuild = 3),
+    (r) => (r.mergeQueue.configuration.maximumEntriesToBuild = 1),
     (r) => (r.mergeQueue.configuration.checkResponseTimeout = 300),
   ]) {
     const copy = structuredClone(repo);
     patch(copy);
     assert.equal(selectTip(copy, env, [tip]), null);
   }
+});
+test("with three entries building, only the head shares, and it recovers from a red tip", () => {
+  const c = "c".repeat(40);
+  const three = structuredClone(repo);
+  three.mergeQueue.configuration.maximumEntriesToBuild = 3;
+  three.mergeQueue.entries.nodes.push(entry(3, c, b));
+  const last = { ...tip, id: 3, head_branch: "gh-readonly-queue/main/pr-3-" + b, head_sha: c };
+  assert.equal(selectTip(three, env, [tip]), b);
+  for (const GITHUB_SHA of [b, c]) assert.equal(selectTip(three, { ...env, GITHUB_SHA }, [tip, last]), null);
+  assert.equal(shouldResume(three, run, jobs, [tip], 1), false);
+  assert.equal(shouldResume(three, run, jobs, [{ ...tip, status: "completed", conclusion: "failure" }], 1), true);
 });
 test("recover on failed, cancelled or vanished tip, or bounded fallback", () => {
   assert.equal(shouldResume(repo, run, jobs, [tip], 1), false);
@@ -134,7 +154,11 @@ test("one live pair, one deferred marker and one isolated retry after failure", 
   const prefix = { ...run, created_at: new Date().toISOString() };
   const child = { ...tip };
   const api = (endpoint, ...args) => {
-    if (endpoint === "graphql") return JSON.stringify({ data: { repository: repo } });
+    if (endpoint === "repos/example/repo/rules/branches/main") return JSON.stringify([rule]);
+    if (endpoint === "graphql") {
+      assert.doesNotMatch(args[1], /configuration/);
+      return JSON.stringify({ data: { repository: { ...repo, mergeQueue: { entries: repo.mergeQueue.entries } } } });
+    }
     if (endpoint.includes("/contents/scripts/")) return main;
     if (endpoint.includes("/jobs?")) return jobs.map((j) => JSON.stringify(j)).join("\n");
     if (endpoint.includes("head_sha="))
@@ -159,4 +183,39 @@ test("one live pair, one deferred marker and one isolated retry after failure", 
   coordinate("recover", context, api);
   assert.deepEqual(attempts, [["POST", "repos/example/repo/actions/runs/1/rerun"]]);
   assert.equal(outputs.length, 1);
+});
+
+test("read-only PR fallback keeps exact positions and requires unambiguous active rules", () => {
+  function plan(position, rules) {
+    const outputs = [];
+    const api = (endpoint, ...args) => {
+      if (endpoint === "graphql") {
+        if (args[1].includes("mergeQueue(")) throw Error("Resource not accessible by integration");
+        assert.match(args[1], /mergeQueueEntry/);
+        const second = args.includes("cursor=next");
+        const pullRequests = {
+          nodes: [{ mergeQueueEntry: null }, { mergeQueueEntry: second ? entry(1, a, main) : entry(position, b, a) }],
+          pageInfo: { hasNextPage: !second, endCursor: "next" },
+        };
+        return JSON.stringify({ data: { repository: { defaultBranchRef: repo.defaultBranchRef, pullRequests } } });
+      }
+      if (endpoint.endsWith("/rules/branches/main")) return JSON.stringify(rules);
+      if (endpoint.includes("/contents/")) return main;
+      if (endpoint.includes("head_sha="))
+        return JSON.stringify({ workflow_runs: [endpoint.includes("head_sha=" + a) ? run : tip] });
+      throw Error(endpoint);
+    };
+    coordinate("plan", { ...env, GITHUB_REPOSITORY: "example/repo", GITHUB_RUN_ID: "1" }, api, (_, value) =>
+      outputs.push(value),
+    );
+    return outputs;
+  }
+  assert.deepEqual(plan(2, [rule]), ["deferred=" + b + "\n"]);
+  assert.deepEqual(plan(5, [rule]), []);
+  for (const rules of [
+    [],
+    [rule, rule],
+    [{ ...rule, parameters: { ...rule.parameters, check_response_timeout_minutes: 89 } }],
+  ])
+    assert.deepEqual(plan(2, rules), []);
 });

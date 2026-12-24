@@ -85,6 +85,7 @@ var parts = [Reflect.has(o, "a"), Reflect.has(o, "b"), Reflect.has(o, "toString"
   d.value, d.writable, d.enumerable, d.configurable, Reflect.getOwnPropertyDescriptor(o, "zz"),
   Reflect.defineProperty(o, "p", { value: 42 }), o.p, Object.getOwnPropertyDescriptor(o, "p").writable,
   Reflect.defineProperty(o, "a", { value: 5 }), o.a,
+  Reflect.setPrototypeOf(o, null), Reflect.getPrototypeOf(o) === null,
   Reflect.isExtensible(o), Reflect.preventExtensions(o), Reflect.isExtensible(o)];
 var calls = [function () { Reflect.has(1, "a"); }, function () { Reflect.getPrototypeOf(1); },
   function () { Reflect.isExtensible("s"); }, function () { Reflect.preventExtensions(true); },
@@ -158,14 +159,9 @@ var r = Reflect.defineProperty(o, "x", { value: 2 });`,
     );
     await abortsAtRunTime(
       `function f() {}
-var r = Reflect.construct(Date, []);`,
+var r = Reflect.construct(RegExp, []);`,
       runnerOptions(),
       "Reflect.construct of a built-in target",
-    );
-    await abortsAtRunTime(
-      `function f() {}
-var r = Reflect.setPrototypeOf({ a: 1 }, null);`,
-      runnerOptions(),
     );
   },
   SLOW,

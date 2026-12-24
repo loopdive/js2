@@ -136,3 +136,16 @@ After the fix the 48 and 102 files were run again (same figures, none lost), and
 PR 7526: the 28 whose built-in the realm has pass. Of the others, 17 wait for global functions and URI functions as
 properties (PRs 8298 and 8563), 10 for built-ins the realm does not have yet, and `built-ins/global/property-descriptor.js`
 for the property `globalThis` itself.
+
+## Port onto the global object's key table (2026-12-24)
+
+Main had rebuilt what this change was written on: (#8718) the keys of the global object are a table the kernel walks,
+planned by `globalKeyPlans`. So the design keeps its rules and moves:
+
+- `GlobalObjectKeys.builtins` (`"all"` or the spelled names) and `live` replace `holdsNames`. The kernel aborts a write
+  of every stored built-in that is not live, wherever the object is held.
+- `IrModuleInitPlan.globalNames` comes from `globalKeyPlans`, on the first source of the program's own.
+- `HELD_GLOBALS` is a map by name.
+- The refusal of a script-level `var` of a stored name is one condition in `varOfRealmGlobalRefusal`, which already
+  walks the Script's `var`s. A `var JSON` beside `globalThis[k]` aborts at run time, as on main (#8551).
+- A bare read of a live name always asks the object, also where only literal dynamic code could write it.

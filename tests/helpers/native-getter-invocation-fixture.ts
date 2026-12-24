@@ -46,7 +46,7 @@ import {
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
 import type { IrUnitId } from "../../src/shared/contracts/ir-identity.js";
 import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
-import { WasmGcEmitter } from "../../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../../src/ir/backend/neutral-emitter.js";
 import { emitBinary } from "../../src/emit/binary.js";
 import type { IrLowerResolver } from "../../src/ir/backend/lower-contracts.js";
 import {
@@ -250,7 +250,7 @@ export function fillActualGetterUnits(f: GetterInvocationFixture, strings?: Nati
   for (const [id, slot] of f.slots) {
     const fn = f.projection.prepared.functions.find((row) => row.unitId === id)!;
     const unitResolver = strings ? { ...resolver, ...preparedNativeStringResolver(f.tx, strings, id) } : resolver;
-    fillPreparedPrimaryUnit(f.tx, fn, slot, f.signatures.get(id)!, unitResolver, "wasmgc", f.sourceOwner);
+    fillPreparedPrimaryUnit(f.tx, fn, slot, f.signatures.get(id)!, unitResolver, f.sourceOwner);
   }
   requireCompletedNativeSourceClosures(f.tx, f.sourceOwner);
 }
@@ -275,7 +275,7 @@ export function getterInvocationRuntime(f: GetterInvocationFixture) {
   fillGetterInvocationDependencies(f);
   fillNativeInvocationResources(f.tx, f.pack, callables, f.exception);
   fillActualGetterUnits(f);
-  const emitter = new WasmGcEmitter(getterResolver(f)),
+  const emitter = new NeutralEmitter(getterResolver(f)),
     body: Instr[] = [];
   emitter.emitFuncRef(f.slots.get(getter.liftedUnitId)!.handle, body);
   emitter.emitClosureArityOperand(0, body);

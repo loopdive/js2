@@ -15,7 +15,7 @@
  * into IR.
  *
  * (#8391) The function-level locals (`dynamic/source-dynamic-locals.ts`) ask
- * the one-store question here too: {@link storeRetypesPrimitive}.
+ * the one-store question here too: {@link storeRetypes}.
  */
 import {
   identifierWriteFact,
@@ -86,19 +86,18 @@ function assignmentWidens(
 }
 
 /**
- * (#8391) `initializer` is of one primitive type, and `write` stores a value known to be of another, on some path at
+ * (#8391) `initializer` is of one JavaScript type, and `write` stores a value known to be of another, on some path at
  * least. Unlike in {@link assignmentWidens} a value of unknown type is no evidence: the locals ask separately whether
  * a store is the dynamic value.
  */
-export function storeRetypesPrimitive(
+export function storeRetypes(
   source: HeterogeneousBindingQuerySource,
   initializer: ts.Expression,
   write: IdentifierWrite,
 ): boolean {
   const oracle = queryOracle(source);
   const [initialTag, ...otherTags] = jsTagsOfFact(oracle.typeFactOf(initializer));
-  if (initialTag === undefined || otherTags.length > 0 || !HETEROGENEOUS_PRIMITIVE_SLOT_TAGS.has(initialTag))
-    return false;
+  if (initialTag === undefined || otherTags.length > 0) return false;
   const stored = identifierWriteFact(oracle, write);
   const storedTags =
     stored === undefined ? [identifierWriteTag(oracle, write, initialTag, false)] : [...jsTagsOfFact(stored)];

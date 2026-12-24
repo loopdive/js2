@@ -83,7 +83,6 @@ out += own(this, "String").value(5) + String(6);`),
     ["an initialized var", `var Map = 5; out = typeof own(this, "Map").value;`],
     ["a var written by key", `var JSON = 5; set(globalThis, "JSON", 6); out = JSON;`],
     ["a pattern's var", `var { Map } = { Map: 3 }; out = typeof own(this, "Map").value;`],
-    ["a var of a computed read", `var k = "JSON"; var JSON = 5; out = typeof globalThis[k];`],
   ])(
     "refuses %s of a name the object stores",
     async (_label, body) => {
@@ -100,10 +99,16 @@ function f() { var JSON = 3; return JSON; } out += f() + typeof own(this, "JSON"
     SLOW,
   );
 
-  it(
-    "aborts for a write by a name it does not see beside the object",
-    async () => {
-      const source = `${HELPERS}var g = globalThis; set(g, "JSON", 5); out = typeof JSON;`;
+  it.each([
+    [
+      "a write by a name it does not see beside the object",
+      `var g = globalThis; set(g, "JSON", 5); out = typeof JSON;`,
+    ],
+    ["a computed read beside a var of a built-in", `var k = "JSON"; var JSON = 5; out = typeof globalThis[k];`],
+  ])(
+    "aborts for %s",
+    async (_label, body) => {
+      const source = HELPERS + body;
       expect(await abortsAtRunTime(source, runnerOptions(), undefined, freshRealmOut)).toContain(
         "unmodelled:%GlobalObject%",
       );

@@ -10,6 +10,9 @@ import type { IrType } from "../core/types.js";
 /** The dynamic value's carrier, the native externref. */
 export const CARRIER: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "externref" }) });
 
+/** An unbranded i32: a selector, a flag or a sign. */
+export const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
+
 /** The JS Number, unboxed. */
 export const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 
@@ -19,6 +22,14 @@ export const numberConst = (value: number, result: IrValueId): IrInstr => ({
   value: { kind: "f64", value },
   result,
   resultType: F64,
+});
+
+/** The `null` carrier into `result`. */
+export const nullConst = (result: IrValueId): IrInstr => ({
+  kind: "const",
+  value: { kind: "null", ty: CARRIER },
+  result,
+  resultType: CARRIER,
 });
 
 /** The native string. */
@@ -46,15 +57,31 @@ export const statementIf = (cond: IrValueId, then: IrInstr[], otherwise: IrInstr
 });
 
 /**
- * (#7732) A Boolean of two f64s (`f64.eq`, `f64.le`, `f64.lt`), two Booleans (`i32.and`, `i32.or`) or (#8109) two i32
+ * (#7732) A Boolean of two f64s (`f64.eq`, `f64.ge`, `f64.le`, `f64.lt`), two Booleans (`i32.and`, `i32.or`) or (#8109) two i32
  * codes (`i32.eq`) into `result`.
  */
 export const booleanOf = (
-  op: "f64.eq" | "f64.le" | "f64.lt" | "i32.and" | "i32.or" | "i32.eq",
+  op: "f64.eq" | "f64.ge" | "f64.le" | "f64.lt" | "i32.and" | "i32.or" | "i32.eq",
   lhs: IrValueId,
   rhs: IrValueId,
   result: IrValueId,
 ): IrInstr => ({ kind: "binary", op, lhs, rhs, result, resultType: BOOLEAN });
+
+/** (#8328) The Number of an f64 operation on two Numbers into `result`. */
+export const numberOf = (
+  op: "f64.add" | "f64.sub" | "f64.mul" | "f64.div",
+  lhs: IrValueId,
+  rhs: IrValueId,
+  result: IrValueId,
+): IrInstr => ({ kind: "binary", op, lhs, rhs, result, resultType: F64 });
+
+/** The f64 `lhs + rhs` into `result`. */
+export const sum = (lhs: IrValueId, rhs: IrValueId, result: IrValueId): IrInstr =>
+  numberOf("f64.add", lhs, rhs, result);
+
+/** The f64 `lhs - rhs` into `result`. */
+export const difference = (lhs: IrValueId, rhs: IrValueId, result: IrValueId): IrInstr =>
+  numberOf("f64.sub", lhs, rhs, result);
 
 /** The carrier value `value` (a native string or a carrier value) into `result`, unchanged. */
 export const carried = (value: IrValueId, result: IrValueId): IrInstr => ({

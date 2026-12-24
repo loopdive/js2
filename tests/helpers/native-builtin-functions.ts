@@ -277,6 +277,7 @@ export function builtinFunctionFixture(
   }
   const dependencies = {
     access,
+    mappedArguments: false,
     storage,
     storageDependencies,
     sameValue,
@@ -403,7 +404,7 @@ export function completeBuiltinFunctionFixture(f: ReturnType<typeof builtinFunct
   };
   for (const [id, slot] of f.sourceSlots) {
     const fn = f.projection.prepared.functions.find((row) => row.unitId === id)!;
-    fillPreparedPrimaryUnit(f.tx, fn, slot, f.sourceSignatures.get(id)!, resolver, "wasmgc", f.source);
+    fillPreparedPrimaryUnit(f.tx, fn, slot, f.sourceSignatures.get(id)!, resolver, f.source);
   }
   requireCompletedNativeSourceClosures(f.tx, f.source);
   fillNativeBuiltinFunctionResources(f.tx, f.kernel);

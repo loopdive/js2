@@ -2,7 +2,7 @@
 //
 // #8123 — a sync generator function expression on the Prepared path: its closure runs the entry (parameters,
 // patterns, defaults, `this`) at the call and hands the bound values to its generator body unit, whose frame the
-// generator object resumes. An arguments object read by index (#8125) and a body the generator producer or the native
+// generator object resumes. An arguments object read by computed index (#8125) and a body the generator producer or the native
 // frame would refuse at build refuse by name: the closure, not the program. (#8348) A captured cell is held.
 import { describe, expect, it } from "vitest";
 
@@ -57,10 +57,10 @@ var out = [
   );
 
   it(
-    "an arguments object read by index refuses by name: the closure's body is the run-time abort",
+    "an arguments object read by computed index refuses by name: the closure's body is the run-time abort",
     async () => {
       expect(
-        await abortBodies(`var g = function* () { yield arguments[0]; };\nvar it = g();`, runnerOptions()),
+        await abortBodies(`var g = function* () { yield arguments[0 + 0]; };\nvar it = g();`, runnerOptions()),
       ).toEqual([
         expect.stringMatching(/^(<module-init>__closure_\d+): ir\/from-ast: a generator's arguments object \(\1\)$/),
       ]);
@@ -72,19 +72,15 @@ var out = [
   it.each([
     // (#8128) A yield inside an `if` or a loop is taken, (#8137) and one inside a `try`, (#8139) and a `yield*`,
     // (#8348) and a hoisted function declaration or an inner closure.
-    // (#8125) A string constant and a top-level `throw` are taken; a computed string held across a yield is not.
-    [
-      "a computed string frame local",
-      "var g = function* (x) { var s = typeof x; yield 1; yield s; };",
-      "its frame cannot hold value 3 of type string",
-    ],
+    // (#8125) A string constant and a top-level `throw` are taken, (#8595) and a computed string held across a yield.
+    ["a comparison's plain i32", 'var g = function* () { yield "a" === "b"; };'],
   ])(
     "an uncalled generator expression with %s aborts at its call",
-    async (_, generator, reason) => {
+    async (_, generator) => {
       const program = `function outer() { ${generator} return 0; }\nvar out = "ok";`;
       await agreesWithNode(program, true, runnerOptions());
       expect(await abortBodies(program, runnerOptions())).toEqual([
-        `outer__closure_0: ir/from-ast: outer__closure_0__generator: ${reason}`,
+        "outer__closure_0: ir/from-ast: outer__closure_0__generator: the generator producer cannot represent its body",
       ]);
     },
     SLOW,

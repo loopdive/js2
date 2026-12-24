@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { withSplitVariables } from "./checker/js-retyped-variables.js";
 import { ts } from "./ts-api.js";
-import { bundleArtifactHash } from "./bundle-manifest.js";
-import { lowerToLinearMemory } from "./backend/linear/module-lowering.js";
-import { finalizeInternalGcProgram } from "./backend/wasmgc/program/internal-gc-carriers.js";
+import { isLibrarySource } from "./ir/realm-library/program-parts.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -92,6 +91,7 @@ import {
   rewriteEvalSuperCallWithMap,
   withEngineRejectedIrOutcomes,
 } from "./compiler/validation.js";
+import { lowerPreparedProgram } from "./compiler/prepared-lowering.js";
 import { emitBinary, emitBinaryWithSourceMap } from "./emit/binary.js";
 import { emitObject } from "./emit/object.js";
 import {
@@ -1197,20 +1197,25 @@ export function runPreparedIrPipelinePresentation(
     return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
   const target = preparedBackendTarget(targetProfile.target);
   const backendOptions: PreparedIrBackendOptions = {
+    ...(options.exceptionKindExport === true && target === "standalone" && targetProfile.backend === "wasmgc"
+      ? { exceptionKindExport: true }
+      : {}),
     backend: targetProfile.backend,
     target,
     sharedExceptionTag: options.sharedExceptionTag === true,
     utf8Storage: options.utf8Storage === true,
     sourceMap: options.sourceMap === true,
     moduleName: options.moduleName ?? "module",
-    ...preparedNumberFormatOptions(targetProfile.backend, target),
+    ...preparedNumberFormatOptions(target),
     ...(targetProfile.backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
   };
   const prepared = prepareIrProgramPresentation({
     preparation: {
-      // (#7363, #7487) A single-source program is its entry and the sources of its literal dynamic-code sites.
+      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names and the sources of its
+      // literal dynamic-code sites.
       sourceFiles: multiAst?.sourceFiles ?? [
         entryAst.sourceFile,
+        ...snapshot.userSourceFiles.filter(isLibrarySource),
         ...(snapshot.literalDynamicCodeSources ?? []).map((row) => row.source),
       ],
       entrySource: entryAst.sourceFile,
@@ -1406,15 +1411,7 @@ function finalizePipelineModule(
   let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
-    if (input.preparedStartup && targetProfile.target === "standalone" && targetProfile.backend === "wasmgc") {
-      const request = options.propertyReadProfiling;
-      encodingModule = finalizeInternalGcProgram(
-        mod,
-        request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
-      );
-    } else if (input.preparedStartup && targetProfile.backend === "linear") {
-      encodingModule = lowerToLinearMemory(mod);
-    }
+    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options.propertyReadProfiling);
     if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {
@@ -1892,6 +1889,10 @@ function compileSingleSource(
         });
       }
     }
+  }
+
+  if (singleSourceHasHardTypeErrors(ast)) {
+    ast = withSplitVariables(ast, (split) => !sourceFailsCompileGates(split.sourceFile, split, options));
   }
 
   // In JS mode, check for untyped parameters and add helpful warnings

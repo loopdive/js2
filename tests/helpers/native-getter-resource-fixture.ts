@@ -22,7 +22,7 @@ import { beginNativeSourceClosureEmission } from "../../src/ir/prepared-program/
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
 import type { IrUnitId } from "../../src/shared/contracts/ir-identity.js";
 import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
-import { WasmGcEmitter } from "../../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../../src/ir/backend/neutral-emitter.js";
 import { IrFunctionBuilder } from "../../src/ir/builder.js";
 import { createTestIrFunctionIdentityFactory } from "./ir-identities.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter } from "../../src/ir/lower.js";
@@ -145,7 +145,7 @@ export function fillGetterResourceObservers(
 ): void {
   const { use, getter, shape, captures, make, get, invoke, method } = observers;
   const resolver = getterResolver(f),
-    emitter = new WasmGcEmitter(resolver),
+    emitter = new NeutralEmitter(resolver),
     body: Instr[] = [];
   emitter.emitFuncRef(f.slots.get(use.liftedUnitId)!.handle, body);
   emitter.emitClosureArityOperand(0, body);

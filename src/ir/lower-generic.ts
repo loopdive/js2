@@ -69,13 +69,12 @@ import {
   collectTerminatorUses,
   forEachNestedBuffer,
 } from "./nodes.js";
-// #2134 — the unified IR effect model (formerly the private `SchedFx` table
-// here plus `isSideEffecting` in passes/dead-code.ts; moved verbatim), plus
-// the slice-2 independent schedule verifier.
+// #2134 — what an instruction reads and writes, and the independent check of the emission schedule.
 import {
   effectsOf,
   effectsArePure,
   effectsConflict,
+  canRunInside,
   isSideEffecting,
   verifyEmissionSchedule,
   type IrEffects,
@@ -84,7 +83,8 @@ import { IrInvariantError } from "./outcomes.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";
 import { placeNestedValues, stackifyMovableNestedValues } from "./nested-stackification.js";
 import { createIrDynamicScratchLocals } from "./lowering-dynamic-scratch.js";
-import type { BlockType, Instr, LocalDef, ValType } from "./types.js";
+import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
+import type { BlockType, LocalDef, ValType } from "./types.js";
 import { type IrBodyLoweringContext } from "./lowering/body-context.js";
 import { emitAsyncInstr } from "./lowering/async-instructions.js";
 import { emitBinaryInstr } from "./lowering/binary-instructions.js";
@@ -106,6 +106,7 @@ import { emitGeneratorInstr } from "./lowering/generator-instructions.js";
 import { emitIntrinsicInstr } from "./lowering/intrinsic-instructions.js";
 import { emitObjectInstr } from "./lowering/object-instructions.js";
 import { lowerIrTypeToValType } from "./lowering/value-types.js";
+import { emitBufferInstr } from "./lowering/buffer-instructions.js";
 import { emitVecInstr } from "./lowering/vec-instructions.js";
 
 /**
@@ -213,16 +214,10 @@ export function lowerIrFunctionBody<S, Slot>(
     );
   }
 
-  // #1584 (a0-tail): guard for op families that build nested `Instr[]`
-  // sub-buffers and EMBED them into a raw WasmGC `Instr` (`{op:"loop", body:
-  // loopBody}`, `{op:"try", body: tryBody}`, the `await` `if` arms). That
-  // structural embed is WasmGC-specific and cannot flow through a non-`Instr[]`
-  // sink. `Array.isArray(out)` is true exactly when `S = Instr[]` (WasmGC); a
-  // BytecodeSink is an object → throws (the not-yet-migrated boundary, surfaced
-  // loudly). Inside such an arm, `const wasmOut = requireInstrSink(out)` asserts
-  // `S = Instr[]` and all the arm's nested-buffer work + terminal embed use
-  // `wasmOut`. See plan/issues/1584 §2a.
-  const requireInstrSink = (out: S): Instr[] => {
+  // #1584 (a0-tail): guard for op families that build nested instruction arrays and EMBED them into one
+  // instruction (`{op:"loop", body: loopBody}`, `{op:"try", body: tryBody}`, the `await` `if` arms). A sink
+  // that is no array, such as `BytecodeSink`, cannot hold them and is refused here. See plan/issues/1584 §2a.
+  const requireInstrSink = (out: S): LoweredInstr[] => {
     if (!Array.isArray(out)) {
       throw new Error(
         `ir/lower: '${func.name}' uses an op family (loop/try/await) not yet migrated behind the trait — out of the bytecode subset. See plan/issues/1584 §2a.`,
@@ -496,11 +491,11 @@ export function lowerIrFunctionBody<S, Slot>(
   //
   // Two values collapsing into the SAME emission point execute in tree
   // order. That matches def order only when one transitively consumes the
-  // other (operands emit before their consumer, and SSA guarantees the
-  // operand's def comes first). Unrelated siblings are conservatively
-  // conflict-checked: consumer operand order need not match def order
-  // (`select` emits its condition last; values defined by earlier
-  // statements are referenced in arbitrary operand positions).
+  // other: operands emit before their consumer, unless `canRunInside` says
+  // it reads before them, and SSA puts the operand's def first. Unrelated
+  // siblings are conservatively conflict-checked: consumer operand order need
+  // not match def order (`select` emits its condition last; values defined by
+  // earlier statements are referenced in arbitrary operand positions).
   //
   // Buffer-internal values (loop bodies, if arms, try) are exempt: their
   // uses are recorded against the synthetic -1 block, so any used value is
@@ -574,14 +569,14 @@ export function lowerIrFunctionBody<S, Slot>(
         const fx = effectsOf(instr, fxCache);
         let anchored = false;
         if (!effectsArePure(fx)) {
-          for (let k = i + 1; k < e && k < n; k++) {
+          for (let k = i + 1; k <= e && k < n; k++) {
             const ek = emissionIdx[k];
             if (ek === NEVER || ek > e) continue; // executes after our tree (or never) — def order preserved
-            if (ek === e && treeConsumes(k, r)) continue; // same tree, operands emit before consumers
-            if (effectsConflict(fx, effectsOf(instrs[k], fxCache))) {
-              anchored = true;
-              break;
-            }
+            if (!effectsConflict(fx, effectsOf(instrs[k], fxCache))) continue;
+            // Same tree: operands emit before consumers, unless one reads before them. Asked last, since the answer walks the tree.
+            if (ek === e && canRunInside(fx, instrs[k]) && treeConsumes(k, r)) continue;
+            anchored = true;
+            break;
           }
         }
         if (anchored) {
@@ -994,6 +989,7 @@ export function lowerIrFunctionBody<S, Slot>(
 
   const { emitReturnExit, resolveBrLabel, emitTry } = createAbruptExitLowering(emitter, ctrlStack, {
     funcName: func.name,
+    properTail: func.properTail,
     resultType: () => lowerIrTypeToValType(func.resultTypes[0]!, resolver, func.name),
     allocScratchLocal,
     emitBufferAsStatements,
@@ -1043,7 +1039,7 @@ export function lowerIrFunctionBody<S, Slot>(
 
   const emitValue = (v: IrValueId, out: S): void => {
     // #1584 (a0-tail): local.get/tee ARE trait primitives (Phase-1, realized by
-    // both WasmGcEmitter — byte-identical {op:"local.*"} — and BytecodeEmitter —
+    // both NeutralEmitter — byte-identical {op:"local.*"} — and BytecodeEmitter —
     // OP.LOAD/TEE). Route them through the typed methods, NOT pushRaw, so the
     // bytecode arm works and the WasmGC arm stays byte-identical.
     const pi = paramIdx.get(v);
@@ -1055,7 +1051,7 @@ export function lowerIrFunctionBody<S, Slot>(
       }
       if (physical?.refineNonNull) {
         // pushraw-ok(#3521): exact prepared nullable native-string parameter refinement
-        emitter.pushRaw(out, { op: "ref.as_non_null" });
+        emitter.pushRaw(out, { op: "object.non_null" });
       }
       return;
     }
@@ -1093,7 +1089,7 @@ export function lowerIrFunctionBody<S, Slot>(
     out: S,
   ): void => {
     if (value?.kind === "class") {
-      if (direction === "read") emitter.pushRaw(out, { op: "ref.as_non_null" }); // pushraw-ok(#7252): `(ref null $C)` slot, as legacy reads it
+      if (direction === "read") emitter.pushRaw(out, { op: "object.non_null" }); // pushraw-ok(#7252): `(ref null $C)` slot, as legacy reads it
       return;
     }
     if (value?.kind !== "dynamic" || resolver.resolveDynamic?.()?.kind !== "externref") return;
@@ -1250,6 +1246,10 @@ export function lowerIrFunctionBody<S, Slot>(
       case "vec.set_length":
       case "vec.new_fixed":
         emitVecInstr(instr, bodyContext, out);
+        return;
+      case "buffer.get":
+      case "buffer.set":
+        emitBufferInstr(instr, bodyContext, out);
         return;
       case "gen.push":
       case "gen.epilogue":
@@ -1445,7 +1445,7 @@ export function lowerIrFunctionBody<S, Slot>(
     switch (t.kind) {
       case "return":
         for (const v of t.values) emitValue(v, out);
-        emitter.emitReturn(out);
+        emitter.emitReturn(out, func.properTail);
         return;
       case "br_if": {
         if (t.ifTrue.args.length !== 0 || t.ifFalse.args.length !== 0) {

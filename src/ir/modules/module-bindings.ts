@@ -44,6 +44,7 @@ import {
   withBodyReferenceSymbol,
   isTopLevelStatementDeclaration,
   type ScriptVarModel,
+  type RepeatedGlobals,
 } from "../../shared/var-declaration-lists.js";
 import {
   IrPlanningIdentityInvariantError,
@@ -497,17 +498,16 @@ export function makeIrRegExpExpressionPredicate(checker: ts.TypeChecker): (expr:
 export function makeIrAmbientBindingPredicate(
   checker: ts.TypeChecker,
   quantifier: "some" | "every" | "every-but-expando" | "no-user" = "some",
+  repeated?: RepeatedGlobals,
 ): (node: ts.Identifier) => boolean {
   const isLib = (declaration: ts.Declaration): boolean => declaration.getSourceFile().isDeclarationFile;
-  const expando = quantifier === "every-but-expando";
-  const binds = (d: ts.Declaration) => !isLib(d) && !(expando && isJsPropertyDeclarationTarget(d));
+  const binds = (d: ts.Declaration) =>
+    !isLib(d) && !repeated?.has(d) && !(quantifier === "every-but-expando" && isJsPropertyDeclarationTarget(d));
   return (node) => {
     try {
       const symbol = checker.getSymbolAtLocation(node) ?? withBodyReferenceSymbol(node, checker);
       if (symbol === undefined) return false;
-      const declarations = [symbol.valueDeclaration, ...(symbol.declarations ?? [])].filter(
-        (declaration): declaration is ts.Declaration => declaration !== undefined,
-      );
+      const declarations = [symbol.valueDeclaration ?? [], symbol.declarations ?? []].flat();
       if (quantifier === "some") return declarations.some(isLib);
       return (quantifier === "no-user" || declarations.some(isLib)) && !declarations.some(binds);
     } catch {
@@ -694,7 +694,7 @@ export {
 } from "./module-binding-value-kinds.js";
 // (#7108) Re-exported so the codegen driver reaches it over its existing edge to this module.
 export { makeIrArrayElementFamilyClassifier } from "../array-methods/element-family.js";
-// (#7439) Re-exported so identifier-read.ts reaches the per-checker oracle over this module's existing ir -> checker edge.
+// (#7439, #8266, #8369) Re-exported so ir modules that hold only a checker reach its oracle over this module's ir -> checker edge.
 export { checkerOracleOf } from "../../checker/oracle.js";
 
 /** A module binding's declaration: a top-level identifier declaration or (#7106 S5) a script `var` leaf. */
@@ -969,6 +969,7 @@ export interface IrModuleBindingResolverOptions {
   readonly scriptVarHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
   /** (#7831) A `let`/`const`'s home where the pipeline allocates its own globals; only `dynamic` is read. */
   readonly lexicalHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
+  readonly repeatedGlobals?: RepeatedGlobals;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptVarModel: ScriptVarModel;
 }
@@ -1888,8 +1889,7 @@ function identifierIsWritten(node: ts.Identifier): boolean {
 
 function isVarModuleDeclaration(declaration: ts.VariableDeclaration): boolean {
   return (
-    ts.isVariableDeclarationList(declaration.parent) &&
-    (declaration.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0
+    ts.isVariableDeclarationList(declaration.parent) && (declaration.parent.flags & ts.NodeFlags.BlockScoped) === 0
   );
 }
 
@@ -2383,9 +2383,8 @@ export function makeIrLegacyModuleBindingResolver(
   checker: ts.TypeChecker,
   options: IrModuleBindingResolverOptions,
 ): IrLegacyModuleBindingResolver {
-  const isAmbientBinding = makeIrAmbientBindingPredicate(checker);
   const classifyPrimitiveExpression = makeIrPrimitiveExpressionClassifier(checker);
-  const isLibOnlyBinding = makeIrAmbientBindingPredicate(checker, "every");
+  const isLibOnlyBinding = makeIrAmbientBindingPredicate(checker, "every", options.repeatedGlobals);
   const resolveCapabilityExtern = options.resolveCapabilityExternBinding;
   const stableFunctionCallPlans = new Map<ts.FunctionDeclaration, IrStableFunctionCallPlan | null>();
   const inspectDirectBinding = (node: ts.Identifier, writeValue?: ts.Expression): IrLegacyModuleBindingInspection => {
@@ -2415,10 +2414,11 @@ export function makeIrLegacyModuleBindingResolver(
     // (#7132) A script var whose actual sole legacy home is dynamic already
     // shares the IR dynamic carrier. Keep the general heterogeneous refusal
     // for every other home; do not infer storage from the checker type alone.
+    const dynamicHome = ownsDynamicHome(declaration, options);
     // (#8466) A write to a `const` stores nothing, but widens the slot the ordinary pipeline shares with legacy.
     if (
       (mutable || !options.lexicalHome) &&
-      scriptVarHomeOf(declaration, options) !== "dynamic" &&
+      !dynamicHome &&
       heterogeneousAssignmentRetypesModuleBinding(options.oracle ?? checker, declaration)
     ) {
       return { kind: "unsupported", declaration, arm: "heterogeneous-assignment-retype" };
@@ -2439,11 +2439,14 @@ export function makeIrLegacyModuleBindingResolver(
     // direct codegen until that ABI is unified.
     let valueKind =
       scriptVarCapability ??
-      (home === "dynamic" || (options.numberStorage === "f64" && updateRetypesModuleBinding(checker, declaration))
+      (home === "dynamic" ||
+      (options.numberStorage === "f64" && updateRetypesModuleBinding(checker, declaration)) ||
+      // (#8378) A `let`/`const` the checker types as a number, a store of which may be a BigInt.
+      (lexical && (declaredType.flags & ts.TypeFlags.NumberLike) !== 0 && ownsDynamicHome(lexical, options))
         ? ({ kind: "dynamic" } as const)
         : (scalarKind(declaredType, options) ?? scriptVarReferenceKind(home, declaration, declaredType, checker)));
     // A Prepared lexical home can override a scalar inferred from the library signature.
-    if (valueKind && lexical && ownsDynamicHome(lexical, options)) valueKind = { kind: "dynamic" };
+    if (valueKind && lexical && dynamicHome) valueKind = { kind: "dynamic" };
     if (!valueKind && lexical && options.allowHostExterns === true) {
       const className = externClassNameForType(declaredType, checker, options);
       if (className) {
@@ -2461,15 +2464,8 @@ export function makeIrLegacyModuleBindingResolver(
     // (#3523 R4-M1) Lexical strings use one value kind and the actual backend's allocated string carrier.
     // Script var homes are resolved above. Compatibility vars that can be read before their initializer can
     // instead widen to externref, so treating them as lexical strings would break the Program ABI.
-    if (!valueKind && lexical && isModuleStringStorageType(declaredType, checker)) {
-      // Standalone Prepared globals cannot reserve a non-scalar string. Use the existing JS carrier.
-      valueKind =
-        options.lexicalHome &&
-        options.allowHostExterns === false &&
-        lexical.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
-        !ts.isExternalModule(lexical.getSourceFile())
-          ? ({ kind: "dynamic" } as const)
-          : ({ kind: "string" } as const);
+    if (!valueKind && lexical && !dynamicHome && isModuleStringStorageType(declaredType, checker)) {
+      valueKind = { kind: "string" } as const;
     }
     // (#5289) An `any`/`unknown` module binding. ONE kind for both lanes, like the `string` arm above: legacy's
     // allocation (`resolveWasmType`, src/codegen/index.ts) and IR's resolution (`resolveIrDynamicCarrierType`,
@@ -2483,9 +2479,8 @@ export function makeIrLegacyModuleBindingResolver(
     // carrier is `externref`, which in FAST mode is not the dynamic carrier; that disagreement is only reportable as
     // a hard Program-ABI invariant, so the arm excludes it by construction.
     //
-    // (#7831) A pipeline that allocates its own globals gives an untyped `let`/`const` the same carrier, asked after
-    // every typed kind. The ordinary pipeline shares legacy's slots and names no `lexicalHome`, so it is unchanged.
-    if (!valueKind && lexical && (isModuleDynamicStorageType(declaredType) || ownsDynamicHome(lexical, options)))
+    // (#7831) So has a `let`/`const` in its dynamic home; the ordinary pipeline, on legacy's slots, names none.
+    if (!valueKind && lexical && (isModuleDynamicStorageType(declaredType) || dynamicHome))
       valueKind = { kind: "dynamic" } as const;
     if (!valueKind) return { kind: "unsupported", declaration, arm: "no-value-kind" };
     const capabilityCertified = scriptVarCapability !== undefined;
@@ -2516,7 +2511,7 @@ export function makeIrLegacyModuleBindingResolver(
         return false;
       }
     },
-    isAmbientBinding,
+    isAmbientBinding: makeIrAmbientBindingPredicate(checker),
     isLibOnlyBinding,
     undefinedReadOf: (node: ts.Identifier) => (options.oracle ?? checkerOracleOf(checker)).undefinedReadOf(node),
     readsStringValue: (node: ts.Identifier) =>

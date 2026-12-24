@@ -41,7 +41,7 @@ import {
   fillGetterInvocationDependencies,
   getterResolver,
 } from "./native-getter-invocation-fixture.js";
-import { WasmGcEmitter } from "../../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../../src/ir/backend/neutral-emitter.js";
 import { emitBinary } from "../../src/emit/binary.js";
 
 export const SUBSTRATE_SOURCE = `export function run(): number {
@@ -314,7 +314,7 @@ function fillSourceFixture(f: ReturnType<typeof sourceSubstrateFixture>) {
   };
   for (const [id, slot] of f.slots) {
     const fn = f.projection.prepared.functions.find((row) => row.unitId === id)!;
-    fillPreparedPrimaryUnit(tx, fn, slot, f.signatures.get(id)!, resolver, "wasmgc", f.sourceOwner);
+    fillPreparedPrimaryUnit(tx, fn, slot, f.signatures.get(id)!, resolver, f.sourceOwner);
   }
   requireCompletedNativeSourceClosures(tx, f.sourceOwner);
   return resolver;
@@ -329,7 +329,7 @@ export function throwingGetterSubstrateRuntime(f: ReturnType<typeof sourceSubstr
     throw Error("throw control requires the actual captured external string");
   const make = tx.reserveFunction("substrate-control:make-throwing-getter", "make", { params: [ext], results: [ext] });
   const run = tx.reserveFunction("substrate-control:throwing-getter", "run", { params: [ext, ext], results: [ext] });
-  const emitter = new WasmGcEmitter(fillSourceFixture(f)),
+  const emitter = new NeutralEmitter(fillSourceFixture(f)),
     body: Instr[] = [];
   emitter.emitFuncRef(f.slots.get(use.liftedUnitId)!.handle, body);
   emitter.emitClosureArityOperand(0, body);
@@ -398,7 +398,7 @@ export function sourceSubstrateRuntime(f: ReturnType<typeof sourceSubstrateFixtu
     results: [ext],
   });
   const thrown = tx.reserveGlobal("substrate-control:thrown", "thrown", ext, true);
-  const emitter = new WasmGcEmitter(fillSourceFixture(f));
+  const emitter = new NeutralEmitter(fillSourceFixture(f));
   for (const [fn, unitId, arity, shapeId] of [
     [makeCall, call.unit.unitId, 2, call.unit.shapeId],
     [makeGetter, getter.liftedUnitId, 0, getter.shapeId],

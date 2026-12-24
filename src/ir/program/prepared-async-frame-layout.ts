@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrType } from "../core/types.js";
-import { irTypeEquals, irTypeIsBoolean } from "../core/types.js";
+import { irTypeEquals } from "../core/types.js";
+import { isFrameScalar, isNativeFrameValue } from "../core/frame-forms.js";
 import { PLAN_FUNC_KIND, type IrAsyncPlan } from "../core/async-plan.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { assertIrAsyncPlan } from "../analysis/async-plan.js";
@@ -61,22 +62,6 @@ export function frameOutcome<P, F extends string>(
   }
 }
 
-/** The adapter's kind-only conversions cannot preserve branded/unsigned domains: a frame holds plain scalars. */
-const isFrameScalar = (type: IrType): type is Extract<IrType, { kind: "val" }> =>
-  type.kind === "val" &&
-  !type.typeRef &&
-  type.signed !== false &&
-  ["i32", "i64", "f32", "f64", "externref"].includes(type.val.kind) &&
-  Reflect.ownKeys(type.val).every((key) => key === "kind");
-
-/**
- * (#8125) What a native frame holds: a plain scalar, or a Boolean on its `i32` carrier. The brand is erasable
- * (`boolean-brand.ts`), and a frame value meets a conversion only at a suspend, a resume or a completion, whose
- * carriers are never a Boolean, so the `i32` keeps its 0/1 domain.
- */
-export const isNativeFrameValue = (type: IrType): type is Extract<IrType, { kind: "val" }> =>
-  isFrameScalar(type) || irTypeIsBoolean(type);
-
 export function scalar(type: IrType, where: string, mode: "host" | "native"): ValType {
   const dynamic = mode === "host" ? preparedHostAsyncDynamicCarrier(type) : undefined;
   if (dynamic) return dynamic;
@@ -103,7 +88,7 @@ export function authenticatedRuntime(
   kind: IrAsyncPlan["kind"],
 ): CurrentPreparedIrAsyncRuntime {
   const { fn } = input;
-  if (input.backend !== "wasmgc" || input.target !== (mode === "host" ? "host" : "standalone"))
+  if (mode === "host" ? input.backend !== "wasmgc" || input.target !== "host" : input.target !== "standalone")
     gap(`async frames do not support ${input.backend}:${input.target}`);
   const runtime = assertPreparedIrAsyncRuntimeCurrent(fn.unitId, fn.name, fn.asyncPlan, fn.asyncRuntime);
   assertIrAsyncPlan(runtime.plan);

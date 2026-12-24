@@ -134,8 +134,8 @@ add(max(arg("a", 1), arg("b", NaN), arg("c", 3), arg("d", 4)));`,
   });
 
   it.each([
-    ["sin", "1"],
-    ["exp", "0"],
+    ["sinh", "1"],
+    ["cosh", "0"],
   ])(
     "holds Math.%s and traps when its unavailable algorithm is called",
     { timeout: SLOW },
@@ -145,13 +145,16 @@ add(max(arg("a", 1), arg("b", NaN), arg("c", 3), arg("d", 4)));`,
       );
     },
   );
+
+  it("(#8511) calls a held Math.exp, whose algorithm is written", { timeout: SLOW }, () =>
+    agreesWithNode("var keep = Math.exp; var out = keep(0) + ' ' + keep(1);", true, runnerOptions()),
+  );
 });
 
 describe("#7564 — Math members without a node-exact Prepared lowering refuse", () => {
   it.each([
-    ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],
-    ["Math.tan (a legacy formula)", "var r = Math.tan(1);"],
-    ["Math.random", "var r = Math.random();"],
+    ["Math.sinh (a legacy formula)", "var r = Math.sinh(1);"],
+    ["Math.cbrt (a legacy formula)", "var r = Math.cbrt(1);"],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
     await refusal(source, runnerOptions());
   });

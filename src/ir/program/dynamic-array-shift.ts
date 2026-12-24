@@ -5,8 +5,6 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   arrayLikeReceiver,
   deleteOrThrow,
-  getIndex,
-  indexKey,
   lengthOfArrayLike,
   presentElement,
   setLength,
@@ -17,29 +15,25 @@ import {
 } from "./dynamic-array-like.js";
 import { insertArguments } from "./dynamic-array-push.js";
 import { DOWN, descending, indexLoop } from "./dynamic-index-loop.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BOOLEAN, F64, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, difference, numberConst, statementIf, sum } from "./dynamic-value-types.js";
 
 /** Moves the element of `object` at the index `from` to `to`; a hole moves as the deletion of what `to` held. */
-function moveElement(
+export function moveElement(
   b: ObjectStaticBuilders,
   method: string,
   object: IrValueId,
   from: IrValueId,
   to: IrValueId,
 ): IrInstr[] {
-  const [fromKey, toKey] = [b.fresh(), b.fresh()];
-  return [
-    ...indexKey(b, from, fromKey),
-    ...indexKey(b, to, toKey),
-    ...presentElement(
-      b,
-      object,
-      fromKey,
-      (value) => setOrThrow(b, method, object, toKey, value),
-      deleteOrThrow(b, method, object, toKey),
-    ),
-  ];
+  return presentElement(
+    b,
+    object,
+    from,
+    (value) => setOrThrow(b, method, object, to, value),
+    deleteOrThrow(b, method, object, to),
+  );
 }
 
 /**
@@ -59,21 +53,17 @@ export function arrayShift(b: ObjectStaticBuilders, call: BuiltinCall, result: I
           b,
           length,
           (first) => {
-            const [zero, one, last, lastKey] = Array.from({ length: 4 }, b.fresh);
+            const [zero, one, last] = Array.from({ length: 3 }, b.fresh);
             return [
               numberConst(0, zero),
               ...getIndex(b, object, zero, first),
               numberConst(1, one),
-              { kind: "binary", op: "f64.sub", lhs: length, rhs: one, result: last, resultType: F64 },
+              difference(length, one, last),
               ...indexLoop(b, "shift index", zero, last, (to) => {
                 const from = b.fresh();
-                return [
-                  { kind: "binary", op: "f64.add", lhs: to, rhs: one, result: from, resultType: F64 },
-                  ...moveElement(b, "shift", object, from, to),
-                ];
+                return [sum(to, one, from), ...moveElement(b, "shift", object, from, to)];
               }),
-              ...indexKey(b, last, lastKey),
-              ...deleteOrThrow(b, "shift", object, lastKey),
+              ...deleteOrThrow(b, "shift", object, last),
               ...setLength(b, instr, "shift", object, read.key, last),
             ];
           },
@@ -103,10 +93,7 @@ export const arrayUnshift = insertArguments("unshift", (b, object, length, count
   const elements = descending(b, length);
   const moved = (from: IrValueId): IrInstr[] => {
     const to = b.fresh();
-    return [
-      { kind: "binary", op: "f64.add", lhs: from, rhs: count, result: to, resultType: F64 },
-      ...moveElement(b, "unshift", object, from, to),
-    ];
+    return [sum(from, count, to), ...moveElement(b, "unshift", object, from, to)];
   };
   const instrs: IrInstr[] = [
     numberConst(0, start),

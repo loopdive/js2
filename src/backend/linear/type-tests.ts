@@ -4,18 +4,22 @@
 // number in the block header: a type and its subtypes are one interval of numbers.
 
 import type { Instr } from "../../wasm/model/instructions.js";
+import { SMALL_INTEGER } from "../../wasm/model/neutral-instructions.js";
 import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { get, I32, i32, op, tee, when } from "./emit.js";
+import type { FunctionTable } from "./function-table.js";
 import { HEADER_TYPE, load } from "./record-layout.js";
-import { hasTag, unboxAddress } from "./value-code.js";
+import { hasTag, isInteger, isNull, PRIMITIVES, unboxAddress } from "./value-code.js";
 
 export class TypeTests {
   readonly #types: DeclaredTypes;
+  readonly #functions: FunctionTable;
   readonly #tagDecides = new Map<number, boolean>();
 
-  constructor(types: DeclaredTypes) {
+  constructor(types: DeclaredTypes, functions: FunctionTable) {
     this.#types = types;
+    this.#functions = functions;
   }
 
   /** Whether every object with `type`'s tag is a `type`. */
@@ -40,7 +44,11 @@ export class TypeTests {
 
   /** `[jsvalue] -> [i32]`, false for null. `scratch` is an i64 local. */
   value(type: number, scratch: number): Instr[] {
+    if (type === SMALL_INTEGER) return isInteger();
+    if (type < 0) return [...isNull(), op("i32.eqz")];
     if (this.#types.role(type) === "string") return hasTag(JS_TAG.STRING, JS_TAG.STRING_ROPE);
+    const primitive = this.#types.primitive(type);
+    if (primitive) return PRIMITIVES[primitive].test();
     const tag = this.#types.tag(type);
     if (this.#decidedByTag(type)) return hasTag(tag);
     return [
@@ -50,8 +58,12 @@ export class TypeTests {
     ];
   }
 
-  /** `[address] -> [i32]`, false for null. `scratch` is an i32 local. */
+  /** `[address or function] -> [i32]`, false for null. `scratch` is an i32 local. */
   address(type: number, scratch: number): Instr[] {
+    if (this.#types.definition(type).kind === "func") {
+      const { first, count } = this.#functions.slots(type);
+      return [i32(first), op("i32.sub"), i32(count), op("i32.lt_u")];
+    }
     return [tee(scratch), when([get(scratch), ...this.#hasNumber(type)], [i32(0)], I32)];
   }
 }
