@@ -17,7 +17,8 @@ import {
 } from "../../shared/contracts/dynamic-disposal-helper.js";
 import { isAwaitUsingDeclarationList, isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { disposingAsync } from "../async/async-disposal.js";
-import { awaitIn } from "../async/async-iteration.js";
+import { awaitIn } from "../async/frame-steps.js";
+import { isSyncGeneratorFunction } from "../async/generator-selection.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { onPreparedDynamicLane } from "../functions/function-object-lowering.js";
@@ -49,15 +50,24 @@ type DisposingScope = ts.ForStatement | ts.ForOfStatement | readonly ts.Statemen
 
 const isStatementList = (scope: DisposingScope): scope is readonly ts.Statement[] => Array.isArray(scope);
 
-/** The resource lists of `scope` itself: a loop's head, or those among its statements. */
-const resourceLists = (scope: DisposingScope): readonly ts.VariableDeclarationList[] =>
-  (isStatementList(scope)
-    ? scope.map((statement) => (ts.isVariableStatement(statement) ? statement.declarationList : undefined))
-    : [scope.initializer]
+/** The resources `scope` itself declares, in a loop's head or among its statements: where they end, and how. */
+function resourcesOf(scope: DisposingScope): { readonly owner: ts.Node; readonly awaits: boolean } | undefined {
+  const lists = (
+    isStatementList(scope)
+      ? scope.map((statement) => (ts.isVariableStatement(statement) ? statement.declarationList : undefined))
+      : [scope.initializer]
   ).filter(
     (list): list is ts.VariableDeclarationList =>
       list !== undefined && ts.isVariableDeclarationList(list) && isResourceDeclarationList(list),
   );
+  return lists[0] && { owner: scopeOf(lists[0]), awaits: lists.some(isAwaitUsingDeclarationList) };
+}
+
+/** Whether the frame `cx` lowers awaits at `node`: a coroutine's does, a sync generator's only yields. */
+const frameAwaits = (node: ts.Node, cx: DisposalContext): boolean => {
+  const fn = ts.findAncestor(node, ts.isFunctionLike);
+  return cx.funcKind === "generator" && (fn === undefined || !isSyncGeneratorFunction(fn));
+};
 
 /** Whether `list` declares resources the Prepared lane disposes or refuses (`resourceScopeOf`). */
 export const declaresResources = (list: ts.VariableDeclarationList, cx: DisposalContext): boolean =>
@@ -66,11 +76,11 @@ export const declaresResources = (list: ts.VariableDeclarationList, cx: Disposal
 /** Whether `scope`, a loop or a statement list, declares resources that no scope around `cx` holds yet. */
 export function opensResources(scope: DisposingScope, cx: DisposalContext): boolean {
   if (!onPreparedDynamicLane(cx.resolver)) return false;
-  const lists = resourceLists(scope);
+  const resources = resourcesOf(scope);
   return (
-    lists.length > 0 &&
-    cx.resources?.owner !== scopeOf(lists[0]!) &&
-    (cx.funcKind === "generator" || !lists.some(isAwaitUsingDeclarationList))
+    resources !== undefined &&
+    resources.owner !== cx.resources?.owner &&
+    (!resources.awaits || frameAwaits(resources.owner, cx))
   );
 }
 
@@ -91,10 +101,10 @@ export function disposing<C extends DisposalContext>(scope: DisposingScope, cx: 
     );
     builder.emitSlotWrite(slot, builder.emitCall(helper, [read(), value], irDynamic()));
   };
-  const lists = resourceLists(scope);
-  const lowerBody = (): void => lower({ ...cx, resources: { owner: scopeOf(lists[0]!), add } });
+  const { owner, awaits } = resourcesOf(scope)!;
+  const lowerBody = (): void => lower({ ...cx, resources: { owner, add } });
   clear();
-  if (lists.some(isAwaitUsingDeclarationList)) {
+  if (awaits) {
     disposingAsync(builder, awaitIn(cx), slot, lowerBody);
     return;
   }

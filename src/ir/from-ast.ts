@@ -258,7 +258,8 @@ import {
   lowerDynamicBindingPattern,
 } from "./dynamic/dynamic-binding-pattern.js";
 import { type AssignmentPattern, isAssignmentPattern } from "./bindings/destructuring-pattern-shape.js";
-import { awaitIn, delegateAsync, iterateAsync } from "./async/async-iteration.js";
+import { delegateAsync, iterateAsync } from "./async/async-iteration.js";
+import { awaitIn } from "./async/frame-steps.js";
 import * as disposal from "./dynamic/dynamic-disposal.js";
 import { delegateDynamic, iterateDynamic } from "./dynamic/dynamic-iteration.js";
 import { REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";

@@ -63,11 +63,27 @@ What is left of `await using`:
 
 | Files | Why |
 | --- | --- |
-| 9 | a read before the declaration (TDZ), which aborts for `let` and `const` alike |
+| 9 | a read before the declaration (TDZ) stops at the run-time abort, for `using` too; `let` and `const` throw since #8477 and #8925, whose entry cells leave resource lists out |
 | 5 | the top level of a module, whose statements are lowered in separate functions; `using` is refused there too |
-| 1 | a name that shadows another (#8532) |
+| 1 | a name that shadows another: refused for `using` too, `const` can do it |
 | 1 | `eval("await using x = null;")` in an async function: the text is not known as a SyntaxError |
 | 3 | `AsyncDisposableStack`, which the realm does not hold yet |
 
+The first two rows want resource lists among the entry's lexical names. PR 8835 rewrites those lines, so that follows it.
+The eight rows of `tests/issue-8591.test.ts` that expect the refusal of a shadowing `const` are red on main for the same
+reason.
+
 `isUsingDeclarationList` lost its last user and is gone. #8763 (a `using` that never disposes) is done with this: its
 statements are #8591, `await using` is here.
+
+## Review
+
+A reader with fresh context ran about 120 programs against node 25 on 777603b112 and found no wrong answer in a valid one.
+
+| Finding | Answer |
+| --- | --- |
+| In a sync generator an `await using` yielded the disposer's answer to the caller | fixed: a SyntaxError where `await` is one (`early-errors/misplaced-await.ts`, out of `node-checks.ts`), and only a frame that awaits opens such a scope |
+| The reasons for the TDZ and shadowing files were wrong | corrected above |
+| `either` and the frame's flags were written twice | `src/ir/async/frame-steps.ts` holds them for both modules |
+| The two forms of DisposeResources do not name each other; `awaitOwed` compared flags by size; the scope's lists were read twice | fixed |
+| A stale comment and a second predicate in `prepared-class-refusals.ts` | fixed |

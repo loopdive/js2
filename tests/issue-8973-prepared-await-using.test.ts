@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8973) `await using` on the Prepared path: what a scope disposes, in which order and in which job, compared with node 25.
-import { afterEach, describe, it } from "vitest";
-import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { refusal, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 import { TICKS, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(yieldToRpc);
@@ -113,4 +113,13 @@ on("all", (async function () {
   at("end");
 })());
 `));
+
+  it("refuses one where nothing awaits", async () => {
+    const sources = [
+      "function* g() { { await using a = null; } yield 1; } g();",
+      "function f() { await using a = null; } f();",
+      "function f() { return function () { await using a = null; }; } f();",
+    ];
+    for (const source of sources) expect(await refusal(source, runnerOptions()), source).toContain("'await using'");
+  });
 });

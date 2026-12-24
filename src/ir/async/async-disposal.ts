@@ -2,14 +2,14 @@
 //
 // (#8973) The end of a scope with an `await using` on the Prepared path (`dynamic/dynamic-disposal.ts`): DisposeResources
 // run by the scope's own frame, which awaits between the disposals. The resources are the list `program/dynamic-dispose.ts`
-// builds.
+// builds. That module's `disposeResources` is the same operation without awaits: a fix of one belongs in both.
 import { IR_DYN_SUPPRESSED_ERROR, RESOURCE } from "../../shared/contracts/dynamic-disposal-helper.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { IR_CLOSURE_ARGUMENT, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import type { EmitAwait } from "./async-iteration.js";
+import { eitherIn, flagIn, type EmitAwait } from "./frame-steps.js";
 
 const I32 = irVal({ kind: "i32" });
 const F64 = irVal({ kind: "f64" });
@@ -17,23 +17,15 @@ const EXTERNREF = irVal({ kind: "externref" });
 
 /** What the disposals of one scope are written with. */
 function disposalParts(builder: IrFunctionBuilder, emitAwait: EmitAwait) {
-  const flag = (name: string) => {
-    const slot = builder.declareSlot(name, { kind: "i32" });
-    return {
-      set: (value: 0 | 1): void => builder.emitSlotWrite(slot, builder.emitConst({ kind: "i32", value }, I32)),
-      read: (): IrValueId => builder.emitSlotRead(slot),
-    };
-  };
   return {
     builder,
     emitAwait,
     awaitUndefined: (): void => void emitAwait(builder.emitDynUndefined(JS_TAG_IDS.Undefined)),
-    threw: flag("__disposal_threw"),
-    needsAwait: flag("__disposal_needs_await"),
-    hasAwaited: flag("__disposal_has_awaited"),
+    threw: flagIn(builder, "__disposal_threw"),
+    needsAwait: flagIn(builder, "__disposal_needs_await"),
+    hasAwaited: flagIn(builder, "__disposal_has_awaited"),
     errorSlot: builder.declareSlot("__disposal_error", { kind: "externref" }),
-    either: (cond: IrValueId, then: () => void, otherwise: () => void = () => {}): void =>
-      builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(then), else: builder.collectBodyInstrs(otherwise) }),
+    either: eitherIn(builder),
     trying: (run: () => void, caught: (error: IrValueId) => void): void => {
       const payloadSlot = builder.declareSlot("__disposal_caught", { kind: "externref" });
       const body = builder.collectBodyInstrs(run);
@@ -59,7 +51,7 @@ function pend({ builder, either, threw, errorSlot }: DisposalParts, error: IrVal
 
 /** The Await a resource of `null` or `undefined` owes, unless a disposal has awaited. */
 function awaitOwed({ builder, either, needsAwait, hasAwaited, awaitUndefined }: DisposalParts): void {
-  const owed = builder.emitBinary("i32.gt_s", needsAwait.read(), hasAwaited.read(), I32);
+  const owed = builder.emitBinary("i32.and", needsAwait.read(), hasAwaited.isClear(), I32);
   either(owed, () => {
     needsAwait.set(0);
     awaitUndefined();
