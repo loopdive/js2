@@ -7,7 +7,7 @@
  *   - the Date Time String Format (§21.4.1.32): `YYYY[-MM[-DD]]` (or a ±YYYYYY expanded year), then optionally
  *     `THH:mm[:ss[.sss]]` and `Z` or `±HH:mm`;
  *   - a string that starts with a letter: the RFC 2822 / toString / toDateString forms the formatters write
- *     (`date-format-body.ts`): an optional weekday, `DD Mon YYYY` or `Mon DD YYYY` with a year of four to six digits, an
+ *     (`date-format-body.ts`, `src/stdlib/date/text.ts`): an optional weekday, `DD Mon YYYY` or `Mon DD YYYY` with a year of four to six digits, an
  *     optional `HH:mm[:ss]` with `AM` / `PM`, an optional zone by name (`ZONE_WORDS`) and by `±HHMM`, and an optional
  *     comment in parentheses (a `(Coordinated Universal Time)` suffix). Any other text is no date: skipping it would
  *     give a wrong time.

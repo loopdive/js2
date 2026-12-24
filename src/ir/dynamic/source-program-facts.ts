@@ -32,12 +32,8 @@ import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { usesLiteralHome } from "../objects/literal-super.js";
 import { programObjects, type ProgramLane } from "../objects/source-plain-objects.js";
 import { callsBuiltinsThroughValues, type ProgramObjects } from "../program/dynamic-value-kinds.js";
-import {
-  foldsBuiltinMember,
-  GLOBAL_ALIASES,
-  mayWriteGlobalKey,
-  pristineBuiltinGlobal,
-} from "../realm/builtin-global-binding.js";
+import { foldsBuiltinMember, mayWriteGlobalKey, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
+import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import type { RealmGlobals } from "../realm/realm-static-call.js";
 import { isLibrarySource, perPart } from "../realm-library/program-parts.js";
 
@@ -116,14 +112,14 @@ export const boundCodeStrictness =
   (
     codeStrictness: ProgramLane["codeStrictness"],
     bindsThis: boolean,
-    receiverFree: LiteralDynamicCodeSites["isolatedEvalOwners"],
+    receiverFree: (code: ts.Node) => boolean,
   ): CodeStrictness =>
   (code) => {
     const functionCodeStrict = codeStrictness?.(code);
     return bindsThis &&
       functionCodeStrict !== undefined &&
       isReceiverBindingFunction(code) &&
-      !receiverFree?.has(code) &&
+      !receiverFree(code) &&
       (readsAmbientThisGlobal(code) || usesLiteralHome(code))
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
@@ -139,6 +135,8 @@ export interface ProgramFactsInput {
   readonly functionObjects: boolean;
   /** The program reads one of its functions as a value. */
   readonly holdsFunctionValues: boolean;
+  /** The function takes no receiver, though its code may read `this`. */
+  readonly receiverFree: (code: ts.Node) => boolean;
   readonly topLevelThis: TopLevelThisPlan;
   readonly resolvesScriptVar: ((node: ts.Identifier) => boolean) | undefined;
   readonly lane: ProgramLane;
@@ -151,6 +149,7 @@ export function programFacts({
   absent,
   functionObjects,
   holdsFunctionValues,
+  receiverFree,
   topLevelThis,
   resolvesScriptVar,
   lane,
@@ -175,7 +174,7 @@ export function programFacts({
   } = receiverBindings(
     checker,
     sourceFiles,
-    boundCodeStrictness(lane.codeStrictness, functionObjects && functions, literalCode.isolatedEvalOwners),
+    boundCodeStrictness(lane.codeStrictness, functionObjects && functions, receiverFree),
     literalCode,
   );
   return {

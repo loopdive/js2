@@ -43,6 +43,7 @@ import {
   BIGINT_PROTOTYPE_METHODS,
   ARRAY_BUFFER_IS_VIEW,
   ERROR_IS_ERROR,
+  ERROR_CAPTURE_STACK_TRACE,
   ERROR_STACK,
   BUFFER_CONSTRUCTORS,
   BUFFER_CREATION,
@@ -134,6 +135,7 @@ import {
   lazyIteratorPrototypeId,
   type IteratorObjectKind,
 } from "../../runtime/contracts/iterator-objects.js";
+import { unlistedProperties } from "../../runtime/contracts/realm-unlisted-members.js";
 import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import { NATIVE_PROMISE_METHODS, NATIVE_PROMISE_STATICS } from "../../shared/contracts/promise-members.js";
 
@@ -212,18 +214,15 @@ export const ERROR_IS_ERROR_ID = realmMethodId("Error", ERROR_IS_ERROR);
 export const ARRAY_TO_STRING_ID = realmMethodId("Array.prototype", "toString");
 /** (#8424) The catalog id of `RegExp.prototype.toString`. */
 export const REGEXP_TO_STRING_ID = realmMethodId("RegExp.prototype", "toString");
+/** (#8927) V8's keys of the Error constructor that a realm holds as V8 does, where the program names one of them. */
+export const HELD_V8_ERROR_KEYS: ReadonlySet<string> = stringKeys(unlistedProperties(ERROR_ID));
 /**
- * (#7354 G1) The keys V8 gives the Error constructor that the specification does not: `captureStackTrace`,
- * `stackTraceLimit`, `prepareStackTrace`. An access that reaches them there refuses by name or (#7692) aborts at run
- * time: the realm answers the specification (absent), the engine the test runs beside answers V8's, and neither answer
- * may pass for the other. (#8804) A realm with the complete %Error% row holds the first two as V8 does, so there a read
- * through a value answers. (#8827) Any other object lacks them in both.
+ * (#7354 G1) The keys V8 gives the Error constructor that the specification does not. An access that reaches one there
+ * which the realm does not hold refuses by name or (#7692) aborts at run time: the realm answers the specification
+ * (absent), the engine the test runs beside answers V8's, and neither answer may pass for the other. (#8827) Any other
+ * object lacks them in both.
  */
-export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
-  "captureStackTrace",
-  "stackTraceLimit",
-  "prepareStackTrace",
-]);
+export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([...HELD_V8_ERROR_KEYS, "prepareStackTrace"]);
 /** (#7609) The catalog id of the global object. */
 export {
   BIGINT_ID,
@@ -905,7 +904,7 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
         ...REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name)).map((row) => row.family),
         ...(collectionsOfMethod(name).length > 0 ? (["collection"] as const) : []),
         ...FAMILY_PROTOTYPE_METHODS.filter(([, methods]) => methods.includes(name)).map(([family]) => family),
-        ...(name === ERROR_STACK ? (["error"] as const) : []),
+        ...(name === ERROR_STACK || name === ERROR_CAPTURE_STACK_TRACE ? (["error"] as const) : []),
       ];
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
   ...UNGATED_VALUE_NAMES,

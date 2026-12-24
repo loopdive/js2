@@ -332,17 +332,13 @@ test("every scheduled (daily) run has exactly the full IR standalone cell and ne
     Array.from({ length: 102 }, (_, i) => i + 1),
   );
   // The daily full run is throttled so the merge queue keeps runners.
-  assert.equal(outputs.max_parallel, "40");
+  assert.equal(outputs.max_parallel, "20");
 });
-test("a full measurement dispatch may lower, never raise, its shard concurrency (#8155)", async () => {
+test("a full measurement dispatch leaves the merge queue as many runners as the daily run (#8913)", async () => {
   const dispatch = { MEASUREMENT: "true", COMPILER_PATH: "ir", MEASUREMENT_TARGET: "standalone" };
-  const parallel = async (env) => (await planMeasurement("workflow_dispatch", 1, { ...dispatch, ...env })).outputs;
-  assert.equal((await parallel({ MAX_PARALLEL: "20" })).max_parallel, "20");
-  assert.equal((await parallel({ MAX_PARALLEL: "20" })).artifact, "test262-ir-standalone-measurement");
-  for (const MAX_PARALLEL of ["", "0", "-3", "abc", "100"])
-    assert.equal((await parallel({ MAX_PARALLEL })).max_parallel, "40", MAX_PARALLEL);
-  // Only a dispatch reads it: the schedule keeps 40.
-  assert.equal((await planMeasurement("schedule", 1, { MAX_PARALLEL: "5" })).outputs.max_parallel, "40");
+  const { outputs } = await planMeasurement("workflow_dispatch", 1, dispatch);
+  assert.equal(outputs.max_parallel, "20");
+  assert.equal(outputs.artifact, "test262-ir-standalone-measurement");
 });
 test("every merge to main measures only the configured current edition, under its own artifact name", async () => {
   const { edition, chunks } = JSON.parse(currentEdition);
@@ -602,6 +598,11 @@ test("IR merge keeps the site-facing reports to the full scope and gates the edi
     /scripts\/test262-edition-verdict\.sh ir-measurement\/results\.jsonl ir-measurement\/scope\.json gated \\\s+ir-baseline ir-measurement\/prs\.json ir-measurement/,
   );
   assert.match(report, /GITHUB_STEP_SUMMARY/);
+  // (#8967) In the queue, a regression names its entry before the job fails.
+  assert.match(
+    report,
+    /"\$verdict" = regression \] && \[ "\$GITHUB_EVENT_NAME" = merge_group \]; then\s+timeout 20m node scripts\/test262-blame-queue-entry\.mjs/,
+  );
   // (#7537) The job that runs the measured code holds no write scope; the
   // separate post-merge-alarm job labels PRs.
   assert.doesNotMatch(merge, /pull-requests: write|issues: write/);

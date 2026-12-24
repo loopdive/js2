@@ -2,8 +2,8 @@
 //
 // #7354 G1 — what the Error family does not answer on the Prepared path, and why each is sound: a refusal by name or
 // the run-time abort where JavaScript would answer, never a wrong value.
-// - V8's own keys of Error (`captureStackTrace`, `stackTraceLimit`) refuse by name off a constructor: the realm
-//   answers the specification, the engine beside it V8.
+// - V8's `prepareStackTrace` of Error refuses by name off a constructor: the realm answers the specification, the engine
+//   beside it V8. (#8927) `captureStackTrace` and `stackTraceLimit` answer as V8's do.
 // - A shadowed or written name is no longer the realm's constructor: the existing rules refuse it.
 // - The premise re-proof (`dynamic-error-constructors.ts`): a function's [[Prototype]] chain answers `false` to
 //   `instanceof` / `isPrototypeOf`, but `%Error%` (a NativeError constructor's [[Prototype]]) is the abort.
@@ -19,14 +19,9 @@ const CALLS = "\nvar k = function(){ return 1; }; k();";
 describe("#7354 G1 — refusals by name", () => {
   it.each([
     [
-      "Error.captureStackTrace",
-      "var c = Error.captureStackTrace;",
-      gapText("member read 'captureStackTrace' of an Error constructor (V8's own property)"),
-    ],
-    [
-      "Error.stackTraceLimit",
-      "var n = Error.stackTraceLimit;",
-      gapText("member read 'stackTraceLimit' of an Error constructor (V8's own property)"),
+      "Error.prepareStackTrace",
+      "var n = Error.prepareStackTrace;",
+      gapText("member read 'prepareStackTrace' of an Error constructor (V8's own property)"),
     ],
     [
       "a script function named TypeError",
