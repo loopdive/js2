@@ -2,7 +2,8 @@
 /**
  * (#8552) The property operations that take an integer index as an f64 (`js.object.get-index` and its siblings): the
  * index becomes its key, then the function of the general operation answers, so every kind of object keeps the one
- * implementation it has. (#8536) A dense array answers first for its elements and the place behind the last one.
+ * implementation it has. (#8536) A dense array answers first for its elements and the place behind the last one, then
+ * (#8946) a filling one for its elements.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import type { IndexOperation } from "../../../shared/contracts/index-operations.js";
@@ -16,7 +17,14 @@ import {
   LARGEST_DENSE_LENGTH,
   requireDense,
 } from "./dense-array-bodies.js";
-import { f64Const as f64, i32Const, ifEmpty, localGet as get, localSet as set } from "./emit-idioms.js";
+import {
+  f64Const as f64,
+  i32Const,
+  ifEmpty,
+  localGet as get,
+  localSet as set,
+  localTee as tee,
+} from "./emit-idioms.js";
 
 const [OBJECT, INDEX, VALUE] = [0, 1, 2];
 const PARAMETERS = { get: 2, has: 2, set: 3, create: 3, delete: 2 } satisfies Record<IndexOperation, number>;
@@ -127,6 +135,65 @@ function denseIndexOperation(
           ...arms[operation](),
         ],
       },
+      ...fillingArms(operation, d, at, index),
     ],
   };
+}
+
+/** The same for an array that is filling, and the write that begins to fill one. */
+function fillingArms(
+  operation: IndexOperation,
+  d: DenseArrayOperations,
+  { array, elements }: { readonly array: number; readonly elements: number },
+  index: number,
+): NeutralInstr[] {
+  const leave: NeutralInstr = { op: "br_if", depth: 0 };
+  const element: NeutralInstr[] = [get(elements), get(index), { op: "sequence.get", type: d.elementsTypeIdx }];
+  const arms: Partial<Record<IndexOperation, NeutralInstr[]>> = {
+    get: [
+      denseArrayField(d, "filling"),
+      tee(elements),
+      { op: "object.is_null" },
+      leave,
+      get(index),
+      get(elements),
+      { op: "sequence.length" },
+      { op: "i32.ge_u" },
+      leave,
+      ...element,
+      { op: "object.is_null" },
+      leave,
+      ...element,
+      { op: "return" },
+    ],
+    set: [
+      { op: "object.non_null" },
+      get(index),
+      get(VALUE),
+      { op: "call", funcIdx: d.fill },
+      ifEmpty([i32Const(1), { op: "return" }]),
+    ],
+  };
+  const arm = arms[operation];
+  if (!arm) return [];
+  const object: NeutralInstr[] = [get(OBJECT), { op: "value.to_object" }];
+  return [
+    {
+      op: "block",
+      blockType: { kind: "empty" },
+      body: [
+        ...object,
+        { op: "object.is", type: d.arrayTypeIdx },
+        { op: "i32.eqz" },
+        leave,
+        get(INDEX),
+        { op: "i32.trunc_sat_f64_u" },
+        set(index),
+        ...object,
+        { op: "object.as", type: d.arrayTypeIdx },
+        tee(array),
+        ...arm,
+      ],
+    },
+  ];
 }
