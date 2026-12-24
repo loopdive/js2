@@ -68,11 +68,8 @@ import { sourceCallableUnit, type FunctionValueGlobal } from "../functions/funct
 import { readsInnerClassName } from "../classes/class-binding-reads.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
 import { classInitializerCode, classInitializerOf } from "../classes/class-initializer-units.js";
-import {
-  isLiteralFunctionSite,
-  literalFunctionDeclaration,
-  type LiteralDynamicCodeReceipt,
-} from "../eval/literal-dynamic-code.js";
+import { isLiteralFunctionSite, type LiteralDynamicCodeReceipt } from "../eval/literal-dynamic-code.js";
+import { literalFunctionDeclaration } from "../eval/function-site-texts.js";
 import type { SourceClosureInvocationPlan } from "../functions/source-closure-invocation.js";
 import type { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import { prepareNativeStringOutputResolver } from "../../frontend/builtins/prepare-string-output.js";

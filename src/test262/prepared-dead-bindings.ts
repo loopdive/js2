@@ -5,7 +5,8 @@ import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-fi
 import { UNRESOLVED_NAME_DIAG_CODES } from "../compiler/import-manifest.js";
 import { preparedEntrySourceGoal } from "../compiler/prepared-code-strictness.js";
 import { constantStringValue } from "../shared/literal-string-value.js";
-import { literalFunctionSiteTexts, rejectsLiteralEvalText } from "../ir/eval/literal-dynamic-code.js";
+import { literalFunctionSiteTexts } from "../ir/eval/function-site-texts.js";
+import { rejectsLiteralEvalText } from "../ir/eval/literal-dynamic-code.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { elideDeadTopLevelBindings, type LiteralDynamicTexts } from "../deadcode-elide.js";
 import { type CompileTargetProfile, preparedBackendTarget } from "../target-profile.js";
