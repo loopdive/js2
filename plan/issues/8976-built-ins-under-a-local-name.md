@@ -49,6 +49,7 @@ its source names them. For the first it asked for the pristine global as the her
 3. `src/ir/program/dynamic-function-operations.ts`: `value instanceof f` in a program that lists the own keys of an object
    it does not name stopped with the same "a built-in the realm cannot call". Function.prototype is a complete row there,
    with its `[Symbol.hasInstance]`, which the operator now knows as the realm's own, as it does beside a proxy.
+   (#8972 landed the same test first, for every query of all own keys, so this pull request has no change for it left.)
 
 Acceptance: the programs answer as in Node; a program without any of the three keeps its bytes; what the spelling misses stays the
 named stop, never a wrong answer. Quality: no second rule for which constructors a `super(…)` makes.

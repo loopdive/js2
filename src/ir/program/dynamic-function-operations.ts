@@ -508,8 +508,9 @@ function instanceofOperator(
 
 /**
  * Whether InstanceofOperator takes OrdinaryHasInstance: `method` is `absent` or the realm's own. (#8589) The realm holds
- * its own where the source reads `Symbol.hasInstance`, and may hold it in a program with proxies, whose shared [[Get]]
- * reads any key (#8541), or one that lists own keys, whose Function.prototype may be a complete row (#8976).
+ * its own where the source reads `Symbol.hasInstance`, and (#8541) may hold it in a program with proxies, whose shared
+ * [[Get]] reads any key, or (#8972) in one that queries every own key of a value, whose Function.prototype row is
+ * complete.
  */
 function ordinaryHasInstanceTest(
   b: Builders,
@@ -518,8 +519,8 @@ function ordinaryHasInstanceTest(
   absent: IrValueId,
 ): { readonly instrs: readonly IrInstr[]; readonly cond: IrValueId } {
   const { objects } = b.program;
-  const mayHold = readsSymbolKey(objects, "hasInstance") || objects.listsOwnKeys || b.admitted.includes("proxy");
-  if (!mayHold) return { instrs: [], cond: absent };
+  if (!readsSymbolKey(objects, "hasInstance") && !objects.queriesOwnKeys && !b.admitted.includes("proxy"))
+    return { instrs: [], cond: absent };
   const realms = identityTest(b, instr, HAS_INSTANCE_ID, method, notInstance);
   const cond = b.fresh();
   return {
