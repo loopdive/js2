@@ -92,7 +92,7 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../nodes.js";
-import { suspendsFunction, isLoop } from "../core/node-questions.js";
+import { isLoop, suspendsFunction } from "../core/node-questions.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import type { IrUnitId } from "../identity.js";

@@ -62,15 +62,24 @@ describe.each(["wasmgc", "linear"] as const)("#9066 local variables on %s", (bac
 const identities = createTestIrFunctionIdentityFactory("issue-9066");
 const [I32, F64, CARRIER] = (["i32", "f64", "externref"] as const).map((kind) => irVal({ kind }));
 
-/** `v = box(number); w = v; return unbox(w)`, where `escapes` hands `w` to an operation that takes any value. */
-function copied(escapes: boolean): IrFunction {
+/** Where `copied` stands an operation that takes any value from `v`: nowhere, always, or in an arm. */
+type BoxedUse = "none" | "always" | "in an arm";
+
+/** `v = box(number); w = v; return unbox(w)`, the first assignment in an arm if `rare`. */
+function copied(boxedUse: BoxedUse, rare = false): IrFunction {
   const b = new IrFunctionBuilder(identities.next("f"), [F64!]);
   const number = b.addParam("number", F64!);
   b.openBlock();
   const [v, w] = ["v", "w"].map((name) => b.declareSlot(name, { kind: "externref" }));
-  b.emitSlotWrite(v!, b.emitIntrinsic("js.number.box", [number])!);
+  const arm = (body: () => void) =>
+    b.emitIfStmt({ cond: b.emitConst({ kind: "i32", value: 1 }, I32!), then: b.collectBodyInstrs(body), else: [] });
+  const assign = () => b.emitSlotWrite(v!, b.emitIntrinsic("js.number.box", [number])!);
+  const use = () => void b.emitIntrinsic("js.value.is_string", [b.emitSlotRead(v!)]);
+  if (rare) arm(assign);
+  else assign();
+  if (boxedUse === "always") use();
+  if (boxedUse === "in an arm") arm(use);
   b.emitSlotWrite(w!, b.emitSlotRead(v!));
-  if (escapes) b.emitIntrinsic("js.value.is_string", [b.emitSlotRead(w!)]);
   const read = b.emitSlotRead(w!);
   const result = b.emitIfElseValue(
     b.emitIntrinsic("js.value.is_number", [read])!,
@@ -84,7 +93,7 @@ function copied(escapes: boolean): IrFunction {
 
 describe("#9066 the slots of a variable", () => {
   it("are a number, its test and any other value, through a copy too", () => {
-    const fn = splitNumbers(copied(false));
+    const fn = splitNumbers(copied("none"));
     expect(verifyIrFunction(fn)).toEqual([]);
     expect(fn.slots!.map(({ name, type }) => `${name}: ${type.kind}`)).toEqual([
       "v: externref",
@@ -131,8 +140,18 @@ describe("#9066 the slots of a variable", () => {
     expect(writes).toHaveLength(1);
   });
 
-  it("stay one where more reads need the box than writes made one", () => {
-    const fn = copied(true);
-    expect(splitNumbers(fn)).toBe(fn);
-  });
+  it.each<[BoxedUse, boolean, boolean]>([
+    ["always", false, false],
+    ["always", true, false],
+    ["in an arm", true, false],
+    ["in an arm", false, true],
+    ["none", true, true],
+  ])(
+    "come where the reads make fewer boxes than the assignment: read %s, rare assignment %s",
+    (boxedUse, rare, split) => {
+      const fn = splitNumbers(copied(boxedUse, rare));
+      expect(verifyIrFunction(fn)).toEqual([]);
+      expect(fn.slots!.some(({ name }) => name === "v.number")).toBe(split);
+    },
+  );
 });

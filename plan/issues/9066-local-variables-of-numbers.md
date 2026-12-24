@@ -30,7 +30,7 @@ mandreel) consists of such assignments.
   number, whether there is one, and any other value. A copy from one such variable to another keeps the parts; a variable
   that is out takes those with it that it is copied from.
 - An argument of a call or a `return` needs the box. The variable is split all the same if that makes fewer boxes than its
-  assignments make now, with a loop counted as eight passes. A use where a number test failed costs nothing.
+  assignments make now, with a loop counted as eight passes and an arm of an `if` as half a run. A use where a number test failed costs nothing.
 - A variable and an `if` with a boxed number in one arm (#9048) are the same thing, a value in parts. So
   `split-number-joins.ts` becomes `split-numbers.ts`, one class that keeps the parts of a value and rewrites its readers.
 - What it needs to know is analysis: `src/ir/analysis/tested-numbers.ts` (who reads a value only behind a number test and
@@ -55,9 +55,9 @@ Milliseconds per run, node 22 on a shared cloud machine, least of 12 runs, three
 | raytrace | 66, 65, 62 | 65, 62, 65 |
 
 richards and deltablue stay the same. Splitting the variables that a call or `return` gets too was the second step, measured
-against the first on the same main: crypto 70 and 71 to 61 and 64 ms, the loop 15 to 5, the others the same, and mandreel
+against the first on the same main: crypto 70 and 71 to 66 and 68 ms, the loop 15 to 5, the others the same, and mandreel
 (with the elements of typed arrays read as numbers at the site, #9058, not on main yet) 1,690 to 1,540 ms. Modules grow by up
-to 1.3 % in that step (crypto), mandreel's from 18.2 to 19.9 MB.
+to 1.1 % in that step (crypto), mandreel's from 18.2 to 19.9 MB.
 
 ## Review
 
@@ -67,3 +67,7 @@ written by hand); two loops made the pass quadratic (a chain of 4,000 copies too
 instructions name come from `stateSlotsOf`; and most functions of the test held no variable that the pass splits. After the
 fixes another 420 random functions agree with node. A test262 sample of 500 files on the IR path: 468 pass, the other 32 fail
 on main too.
+
+A second review, of the variables that a call gets too: again no wrong result (240 random and 14 written functions, both
+backends), but a variable written only in an arm made its boxes at the reads, up to 3.2 times slower. Arms now count half and
+a tie leaves the variable whole; the reviewer's six loops take what they took before the change, or up to 8 % less.

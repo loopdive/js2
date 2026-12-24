@@ -76,8 +76,8 @@ function grouped<K, T>(rows: Iterable<T>, keyOf: (row: T) => K): (key: K) => rea
 }
 
 /**
- * The local variables of unknown type that get a boxed number, themselves or from one another, and whose every read is
- * tested for a number or copied to another one of them.
+ * The local variables of unknown type that get a boxed number, themselves or from one another, that a number test, an
+ * unbox or another one of them reads, and whose other reads need fewer boxes than the assignments make.
  */
 export function numberSlots(fn: IrFunction, isNumeric: (value: IrValueId) => boolean): Set<number> {
   const { slots, reads, writes } = slotAccesses(fn);
@@ -90,15 +90,15 @@ export function numberSlots(fn: IrFunction, isNumeric: (value: IrValueId) => boo
   const { tested, boxes, copies } = testedAsNumbers(fn, candidates, copiesInto(slots));
   const readsOf = grouped(candidates, (value) => reads.get(value)!);
   const sum = (weights: number[]): number => weights.reduce((a, b) => a + b, 0);
-  /** Its reads would make more boxes than its writes do now, or none looks at the number. */
-  const costs = (slot: number): boolean =>
-    !readsOf(slot).some((value) => tested.has(value)) ||
-    sum(readsOf(slot).map((value) => boxes.get(value) ?? 0)) >
-      sum(writesTo(slot).map((write) => (isNumeric(write.value) ? copies.get(write)! : 0)));
+  const pays = (slot: number): boolean => {
+    const boxesAtReads = sum(readsOf(slot).map((value) => boxes.get(value) ?? 0));
+    const boxesAtWrites = sum(writesTo(slot).map((write) => (isNumeric(write.value) ? copies.get(write)! : 0)));
+    return readsOf(slot).some((value) => tested.has(value)) && (boxesAtReads === 0 || boxesAtReads < boxesAtWrites);
+  };
   const copiesOf = grouped(writes, ({ value }) => reads.get(value));
   const staysWhole = leastFixpoint(
     (slot: number): boolean =>
-      !slots.has(slot) || costs(slot) || copiesOf(slot).some(({ slotIndex }) => staysWhole(slotIndex)),
+      !slots.has(slot) || !pays(slot) || copiesOf(slot).some(({ slotIndex }) => staysWhole(slotIndex)),
   );
   return new Set([...slots].filter((slot) => !staysWhole(slot)));
 }
