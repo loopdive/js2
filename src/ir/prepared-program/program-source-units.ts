@@ -5,7 +5,7 @@
 
 import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
-import { type DynamicImports, type ImportTarget, isImportCall } from "../modules/dynamic-imports.js";
+import { type DynamicImports, type ImportTarget, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
 import { type ImportCallPlan, liftDynamicImport } from "../modules/import-call-lowering.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import {
@@ -301,10 +301,13 @@ function lowerUnitOnce(
         })),
       };
     },
-    importCall: (call) =>
-      isImportCall(call) && lowering.imports.sitesOf.has(source)
+    importCall: (call) => {
+      const unsupported = unsupportedUseAt(call);
+      if (unsupported !== undefined) demoteToLegacy("body-shape-rejected", unsupported);
+      return isImportCall(call) && lowering.imports.sitesOf.has(source)
         ? irRuntimeFuncRef(importCallHelper(sourceIndex(identity, source)))
-        : undefined,
+        : undefined;
+    },
     literalEvalTypeError: (site) => lowering.literalCode.typeErrorEvalSites.has(site),
     literalSyntaxError: (site) => {
       const { syntaxErrorEvalSites, syntaxErrorFunctionSites } = lowering.literalCode;
