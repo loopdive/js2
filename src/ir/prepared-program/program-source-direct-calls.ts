@@ -26,7 +26,6 @@ import {
   resolveNamespaceMemberFunctionTarget,
 } from "../modules/imported-functions.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
-import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { callReadsBinding } from "../modules/module-binding-script-var.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "../planning-identity.js";
@@ -167,24 +166,7 @@ export function prepareSourceDirectCalls(
       if (!member || child !== declaration.name) visit(unit.id, child, member);
     });
   }
-  for (const [call, { ownerUnitId, target }] of directCalls) {
-    const declaration = calledDeclaration(identity, target);
-    if (!declaration) continue;
-    diagnostic.active = ownerUnitId;
-    // (#8093) `ns.f()` binds `this` to the namespace object (§13.3.6.1 EvaluateCall), which a direct call has not.
-    if (ts.isPropertyAccessExpression(call.expression) && functionLikeReferencesOwnThis(declaration))
-      unsupported(`a namespace member call of ${target.name} passes no namespace object as its 'this'`);
-  }
   return directCalls;
-}
-
-/** The function declaration of the program that a direct call's `target` is, if it is one. */
-function calledDeclaration(
-  identity: ReturnType<typeof buildIrPlanningIdentityContext>,
-  { binding }: IrDirectCallLoweringPlan["target"],
-): ts.FunctionDeclaration | undefined {
-  const declaration = binding.kind === "unit" ? identity.declarationByUnitId.get(binding.unitId) : undefined;
-  return declaration && ts.isFunctionDeclaration(declaration) ? declaration : undefined;
 }
 
 /**
@@ -196,6 +178,10 @@ export function receiverlessFunctions(
   directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>,
   { codeStrictness }: Pick<ProgramDynamicContracts, "codeStrictness">,
 ): ReadonlySet<ts.Node> {
-  const called = [...directCalls.values()].flatMap(({ target }) => calledDeclaration(identity, target) ?? []);
-  return new Set(called.filter((node) => codeStrictness(node).ambientThisStrict !== undefined));
+  const called = [...directCalls.values()].flatMap(({ target: { binding } }) =>
+    binding.kind === "unit" ? (identity.declarationByUnitId.get(binding.unitId) ?? []) : [],
+  );
+  return new Set(
+    called.filter((node) => ts.isFunctionDeclaration(node) && codeStrictness(node).ambientThisStrict !== undefined),
+  );
 }
