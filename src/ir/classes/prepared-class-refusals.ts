@@ -25,7 +25,7 @@ import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEn
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
-import { classDefinitionExpressions, directFunctionKey } from "./class-definition-expressions.js";
+import { classDefinitionExpressions } from "./class-definition-expressions.js";
 import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import {
   classHeritage,
@@ -234,8 +234,6 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
 function keyRefusal(name: ts.PropertyName): string | undefined {
   const key = evaluatedKey(name);
   if (!key) return undefined;
-  // (#8159) The inventory owns a function made inside a key's expression by the class, which is no unit to lift it in.
-  if (holds(name, ts.isFunctionLike) && !directFunctionKey(key)) return "a computed key that makes a function";
   // (#8385) The class's record, which a private name is read from, is no binding of the code that evaluates a key.
   return refersToPrivateName(name) ? "a private name in a computed key" : undefined;
 }
@@ -280,10 +278,16 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   return holds(member, isDirectEvalCall) ? "a direct `eval` call" : undefined;
 }
 
-/** Whether the member's code, nested functions and arrows included (a nested class's not), holds a node `test` accepts. */
+/**
+ * Whether the member's code holds a node `test` accepts: nested functions and arrows included, and of a nested class what
+ * its definition evaluates.
+ */
 function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
   const visit = (child: ts.Node): boolean =>
-    test(child) || (!ts.isClassLike(child) && (ts.forEachChild(child, visit) ?? false));
+    test(child) ||
+    (ts.isClassLike(child)
+      ? classDefinitionExpressions(child).some(({ expression }) => visit(expression))
+      : (ts.forEachChild(child, visit) ?? false));
   return ts.forEachChild(member, visit) ?? false;
 }
 
@@ -312,8 +316,6 @@ function derivedConstructorRefusal(member: ClassMemberDeclaration): string | und
 function heritageRefusal(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): string | undefined {
   const heritage = classHeritage(node);
   if (!heritage) return undefined;
-  if (anyNode(heritage, (child) => ts.isFunctionLike(child) || ts.isClassLike(child)))
-    return "has a heritage that makes a function, which no unit lifts (#8167)";
   if (heritage.kind === ts.SyntaxKind.NullKeyword) return undefined;
   const ctor = ts.isIdentifier(heritage) ? realmConstructorId(heritage.text) : undefined;
   if (ts.isIdentifier(heritage) && !(ctor && isHeritageConstructor(ctor))) {

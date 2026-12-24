@@ -56,7 +56,7 @@ import {
 import { moduleEvaluationOrder } from "./modules/module-evaluation-order.js";
 import type { RequestsModule } from "./modules/module-requests.js";
 export { privateMemberMangledName } from "./classes/class-method-names.js";
-import { classDefinitionExpressions, directFunctionKey } from "./classes/class-definition-expressions.js";
+import { classDefinitionExpressions } from "./classes/class-definition-expressions.js";
 import { isLibrarySource } from "./realm-library/program-parts.js";
 import type { IrPreparationFailure } from "./outcomes.js";
 import type {
@@ -1064,12 +1064,13 @@ class SourceInventoryBuilder {
       else scan(inheritedTerminalOwnerId);
     };
     const definitionExpressions = classDefinitionExpressions(node).map((entry) => entry.expression);
+    // Where classes are values, the code around the class evaluates them, so it owns the functions they make.
     const scanDefinitionExpressions = (terminalOwnerId: IrUnitId | null): void => {
       for (const expression of definitionExpressions) {
-        if (classValues && (hasStartup || terminalOwnerId !== null) && directFunctionKey(expression)) {
-          if (topLevelDeclaration) deferredModuleInitScans.push((owner) => this.scanNode(expression, owner, owner));
-          else this.scanNode(expression, lexicalOwnerId ?? classRecord.id, terminalOwnerId);
-        } else this.scanNode(expression, classRecord.id, terminalOwnerId);
+        if (!classValues || (topLevelDeclaration && !hasStartup))
+          this.scanNode(expression, classRecord.id, terminalOwnerId);
+        else if (topLevelDeclaration) deferredModuleInitScans.push((owner) => this.scanNode(expression, owner, owner));
+        else this.scanNode(expression, lexicalOwnerId ?? classRecord.id, terminalOwnerId);
       }
     };
     if (topLevelDeclaration) scanDefinitionExpressions(null);
