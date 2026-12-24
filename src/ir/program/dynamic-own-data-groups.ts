@@ -221,26 +221,16 @@ function parameterStores(
   ];
 }
 
-type LoopIndex = (key: IrValueId) => IrValueId | undefined;
-
-/** For array[i].field each Get has its own continuation. Keep the evaluated
- * element if the second Get misses, even when the first one ran a getter. */
-function guardedRead(
-  read: Read,
-  b: MemberAccessBuilders,
-  lower: (instr: IrInstr) => IrInstr[],
-  index?: { raw: IrValueId; box: IrInstr },
-): IrInstr[] {
+/** The field of `array[i].field`, whose element is already read. */
+function guardedRead(read: Read, b: MemberAccessBuilders, lower: (instr: IrInstr) => IrInstr[]): IrInstr[] {
   const value = b.fresh();
   const missed = b.fresh();
   return [
-    index
-      ? realmCall("js.object.try-array-index-read", [read.recv, index.raw], value)
-      : realmCall("js.object.try-element-field-read", [read.recv, read.key], value),
+    realmCall("js.object.try-element-field-read", [read.recv, read.key], value),
     { kind: "unary", op: "ref.is_null", rand: value, result: missed, resultType: BOOLEAN },
     b.branch(
       missed,
-      (result) => [...(index ? lower(index.box) : []), ...lower({ ...read, result })],
+      (result) => lower({ ...read, result }),
       (result) => [carried(value, result)],
       read.result!,
       CARRIER,
@@ -255,27 +245,18 @@ export function lowerOwnDataGroups(
   lower: (instr: IrInstr) => IrInstr[],
   useCounts: ReadonlyMap<IrValueId, number>,
   parameters: ReadonlySet<IrValueId>,
-  loopIndex?: LoopIndex,
+  isLoopIndex: (key: IrValueId) => boolean,
+  isStringCallee: (value: IrValueId) => boolean,
 ): IrInstr[] {
   const output: IrInstr[] = [];
   for (let index = 0; index < buffer.length; index++) {
     const instr = buffer[index]!;
-    if (loopIndex && instr.kind === "box" && instr.result != null && useCounts.get(instr.result) === 1) {
-      const read = buffer[index + 1];
-      if (read?.kind === "dyn.member_get" && read.key === instr.result && read.result != null) {
-        const raw = loopIndex(read.key);
-        if (raw !== undefined && b.kindsOf(read.recv).includes("object")) {
-          output.push(...guardedRead(read, b, lower, { raw, box: instr }));
-          index++;
-          continue;
-        }
-      }
-    }
-    if (loopIndex && instr.kind === "dyn.member_get" && instr.result != null) {
+    if (instr.kind === "dyn.member_get" && instr.result != null) {
       const source = b.definitions.get(instr.recv);
       if (
         source?.kind === "dyn.member_get" &&
-        loopIndex(source.key) !== undefined &&
+        isLoopIndex(source.key) &&
+        !isStringCallee(instr.result) &&
         eligibleKey(constantKeyOf(b.definitions, instr.key)) &&
         b.kindsOf(instr.recv).includes("object")
       ) {

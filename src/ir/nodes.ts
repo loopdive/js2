@@ -99,6 +99,7 @@ export type {
   IrInstrVecSet,
   IrInstrVecSetLength,
   IrInstrVecNewFixed,
+  IrVecAccess,
   IrInstrForOfVec,
   IrInstrCoerceFromExternref,
   IrInstrCoerceToExternref,
@@ -168,12 +169,14 @@ export type {
   IrInstrForOfString,
 } from "./core/nodes.js";
 export {
+  IN_BOUNDS,
   asValueId,
   asLabelId,
   asAllocSiteId,
   asBlockId,
   forEachNestedBuffer,
   forEachInstrDeep,
+  flatMapArray,
   mapArray,
   mapNestedBuffers,
   directUses,

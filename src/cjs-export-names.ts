@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8815) The export names Node gives an ES module that imports a CommonJS file. Node asks `cjs-module-lexer`, which
-// matches token shapes without scopes or evaluation; this is its grammar over the syntax tree
-// (https://github.com/nodejs/cjs-module-lexer#grammar). What it misses, Node misses: such a name is no named export.
+// (#8815) The export names Node gives an ES module that imports a CommonJS file. Node asks a lexer, which matches token
+// shapes without scopes or evaluation; this is its grammar over the syntax tree
+// (https://github.com/nodejs/cjs-module-lexer#grammar). Node 24 and 25 run `merve`: beside a getter with effects, an
+// assignment still exports the name. What the lexer misses, Node misses: such a name is no named export.
 
 import { extractRequireSpecifier } from "./cjs-rewrite.js";
 import { ts } from "./ts-api.js";
@@ -138,8 +139,6 @@ function requiredModule(initializer: ts.Expression): string | undefined {
 class CjsExports implements CjsExportNames {
   readonly names = new Set<string>();
   readonly reexports = new Set<string>();
-  /** Defined with a getter that is not a plain read: no export, whatever else assigns the name. */
-  private readonly unsafe = new Set<string>();
   /** Top-level variables that hold a required module. */
   private readonly modules = new Map<string, string>();
 
@@ -148,7 +147,6 @@ class CjsExports implements CjsExportNames {
       this.visitTopLevel(statement);
       this.visit(statement);
     }
-    for (const name of this.unsafe) this.names.delete(name);
   }
 
   private visitTopLevel(statement: ts.Statement): void {
@@ -215,7 +213,6 @@ class CjsExports implements CjsExportNames {
   private define([target, name, descriptor]: readonly ts.Expression[]): void {
     if (!target || !isExportsObject(target) || !name || !ts.isStringLiteral(name)) return;
     if (describesExport(descriptor)) this.names.add(name.text);
-    else this.unsafe.add(name.text);
   }
 }
 

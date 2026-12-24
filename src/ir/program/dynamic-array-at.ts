@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { STRING_ELEMENTS, elementAt, type ElementsOf } from "./dynamic-array-like.js";
+import { STRING_ELEMENTS, type ElementsOf } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { relativePosition, withinLength } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -24,7 +25,7 @@ export const arrayAt =
           ...withinLength(b, index, length, within),
           b.branch(
             within,
-            (s) => elementAt(b, object, index, s),
+            (s) => getIndex(b, object, index, s),
             (s) => [b.intrinsic(call.instr, "js.value.undefined", [], s)],
             r,
             CARRIER,

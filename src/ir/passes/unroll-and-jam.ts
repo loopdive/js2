@@ -10,11 +10,12 @@
  * `a[i * n + k]`, the same in all four, is read once. `loop-dependence.ts` proves that the iterations are independent.
  */
 import type { SlotFacts } from "../analysis/affine-index.js";
-import { definitionsOf } from "../analysis/induction.js";
+import { definitionsOf } from "../analysis/value-ranges.js";
 import { type JammableNest, jammableNest } from "../analysis/loop-dependence.js";
 import { slotSsaOf } from "../analysis/slot-ssa.js";
 import {
   asValueId,
+  flatMapArray,
   mapNestedBuffers,
   type IrFunction,
   type IrInstr,
@@ -36,13 +37,11 @@ export function unrollAndJam(fn: IrFunction): IrFunction {
   let valueCount = fn.valueCount;
   const fresh = (): IrValueId => asValueId(valueCount++);
 
-  const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    const next = buffer.flatMap((instr): IrInstr[] => {
+  const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
+    flatMapArray(buffer, (instr) => {
       const nest = instr.kind === "for.loop" ? jammableNest(instr, COPIES, facts) : undefined;
-      return nest ? [jam(instr as IrInstrForLoop, nest, slots, fresh), instr] : [mapNestedBuffers(instr, rewrite)];
+      return nest ? [jam(instr as IrInstrForLoop, nest, slots, fresh), instr] : mapNestedBuffers(instr, rewrite);
     });
-    return next.length === buffer.length && next.every((instr, index) => instr === buffer[index]) ? buffer : next;
-  };
   const block = fn.blocks[0]!;
   const instrs = rewrite(block.instrs);
   return instrs === block.instrs ? fn : { ...fn, valueCount, slots, blocks: [{ ...block, instrs }] };

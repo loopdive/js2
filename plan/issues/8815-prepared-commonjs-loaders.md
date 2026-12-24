@@ -151,9 +151,8 @@ All within the spread of two runs of one version (up to about 10%).
   that asks for either may choose another branch than in Node. A store into
   `process.env` throws; reads in the same file then throw too, those in another
   file still give the value of the compile.
-- `require` of an ES module: the graph is right in Node, but the Prepared path
-  refuses a namespace used as a value (#8162). The ES module is evaluated with
-  the program, not at the `require`.
+- `require` of an ES module: the ES module is evaluated with the program, not at
+  the `require`. (Its namespace is a value since #8162 landed.)
 - A file loaded on demand (one on a `require` cycle, required after other
   effects, or with a `return` outside a function) is a function body, where the Prepared path refuses some programs it
   takes at the top level: a counter that an inner function writes, a block that

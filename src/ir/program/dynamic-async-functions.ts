@@ -8,7 +8,7 @@
  * coroutine that completes resolves the promise with its return value; one that throws rejects it.
  */
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
-import { AWAIT_FUNCTIONS, type AbstractFunction } from "../../shared/contracts/promise-members.js";
+import { AWAIT_FUNCTIONS, PROMISE_STATE, type AbstractFunction } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -16,8 +16,8 @@ import { PROMISE_ID } from "./dynamic-promise-capability.js";
 import { callWith, createResolvingFunctions, promiseFunction, reactTo } from "./dynamic-promise-jobs.js";
 import { promiseResolve } from "./dynamic-promise-statics.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
-import { argumentOf, attempt, realmCall, vectorOf } from "./dynamic-realm-calls.js";
-import { carried, statementIf } from "./dynamic-value-types.js";
+import { argumentOf, attempt, plainError, realmCall, vectorOf } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 type AwaitClosure = "awaitFulfilled" | "awaitRejected";
@@ -109,9 +109,17 @@ const awaitClosure =
     ];
   };
 
-/** `IR_DYN_ASYNC_START(coroutine)`: AsyncFunctionStart (§27.7.5.1) with a new promise of %Promise%, its answer. */
-export function asyncFunctionStart(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const [coroutine] = instr.args as [IrValueId];
+/** `IR_DYN_ASYNC_START(coroutine)`: {@link startCoroutine}. */
+export const asyncFunctionStart = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  startCoroutine(b, instr, instr.args[0]!, instr.result!);
+
+/** AsyncFunctionStart (§27.7.5.1) of `coroutine` with a new promise of %Promise%, into `result`. */
+export function startCoroutine(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  coroutine: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
   const [promise, absent, state] = [b.fresh(), b.fresh(), b.fresh()];
   const resolving = createResolvingFunctions(b, instr, promise);
   return [
@@ -120,7 +128,43 @@ export function asyncFunctionStart(b: ObjectStaticBuilders, instr: Call): IrInst
     ...vectorOf(b, [coroutine, resolving.resolve, resolving.reject], state),
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...resume(b, instr, state, RESUME_MODE.next, absent),
+    carried(promise, result),
+  ];
+}
+
+/**
+ * `IR_DYN_ASYNC_REJECTED(error)`: the promise EvaluateAsyncFunctionBody (§15.8.4) and EvaluateAsyncConciseBody (§15.9.3)
+ * reject where FunctionDeclarationInstantiation threw `error`.
+ */
+export function asyncFunctionRejected(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const promise = b.fresh();
+  const { instrs, reject } = createResolvingFunctions(b, instr, promise);
+  return [
+    realmCall("js.object.create-promise", [], promise),
+    ...instrs,
+    ...callWith(b, instr, reject, instr.args[0]!),
     carried(promise, instr.result!),
+  ];
+}
+
+/**
+ * `IR_DYN_ASYNC_OUTCOME(promise)`, once no job is left: throw the reason of a rejected promise, and an error for a
+ * pending one, which nothing can settle any more; nothing for a fulfilled one.
+ */
+export function asyncOutcome(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [promise] = instr.args as [IrValueId];
+  const [state, rejected, isRejected, reason, pending, isPending] = Array.from({ length: 6 }, b.fresh);
+  return [
+    realmCall("js.object.promise-state", [promise], state),
+    numberConst(PROMISE_STATE.pending, pending),
+    { kind: "binary", op: "f64.eq", lhs: state, rhs: pending, result: isPending, resultType: BOOLEAN },
+    statementIf(isPending, plainError({ ...b, carrier: CARRIER }, "Unsettled top-level await")),
+    numberConst(PROMISE_STATE.rejected, rejected),
+    { kind: "binary", op: "f64.eq", lhs: state, rhs: rejected, result: isRejected, resultType: BOOLEAN },
+    statementIf(isRejected, [
+      realmCall("js.object.promise-result", [promise], reason),
+      { kind: "throw", value: reason, result: null, resultType: null },
+    ]),
   ];
 }
 

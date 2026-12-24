@@ -3,7 +3,6 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   arrayLikeReceiver,
-  indexKey,
   lengthOfArrayLike,
   setLength,
   setOrThrow,
@@ -31,8 +30,8 @@ export const setArguments = (
   given: ReturnType<typeof callArguments>,
 ): IrInstr[] =>
   given.each((value, position) => {
-    const [index, key] = [b.fresh(), b.fresh()];
-    return [sum(start, position, index), ...indexKey(b, index, key), ...setOrThrow(b, method, object, key, value)];
+    const index = b.fresh();
+    return [sum(start, position, index), ...setOrThrow(b, method, object, index, value)];
   });
 
 /**

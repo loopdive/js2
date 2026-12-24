@@ -5,7 +5,7 @@
 // the realm's built-in caller answers it with the kernel's own call. Each program is checked against node
 // (tests/helpers/prepared-node-agreement.ts).
 import { describe, expect, it } from "vitest";
-import { NATIVE_GETTER_IDS } from "../src/ir/program/builtin-prototype-keys.js";
+import { NAMED_BUFFER_GETTERS, NATIVE_GETTER_IDS } from "../src/ir/program/builtin-prototype-keys.js";
 import { NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 import { ERROR_STACK_GETTER_ID } from "../src/runtime/contracts/realm-error-family.js";
 import { ITERATOR_GETTER_IDS } from "../src/shared/contracts/iterator-members.js";
@@ -21,6 +21,7 @@ describe("#8157 — the caller's native getters", () => {
       ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
       ...ITERATOR_GETTER_IDS,
       ERROR_STACK_GETTER_ID,
+      ...NAMED_BUFFER_GETTERS.map(([, id]) => id),
     ]);
     const native = NATIVE_REALM_CATALOG.intrinsics
       .filter(({ callable }) => callable?.implementation === "native" && callable.initialName.startsWith("get "))

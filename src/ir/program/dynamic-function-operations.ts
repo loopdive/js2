@@ -196,7 +196,7 @@ export const whereFunction =
   (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
     if (!b.kinds.kindsOf(value).includes("function")) return otherwise(r);
-    const isFunction = b.holds(instr, value, ["function"]);
+    const isFunction = b.callable(instr, value);
     return [...isFunction.instrs, b.branch(isFunction.cond, then, otherwise, r, CARRIER)];
   };
 
@@ -220,19 +220,24 @@ export const whereSourceClosure =
     ];
   };
 
+/** The contract that reads the text a source function keeps. */
+export const SOURCE_TEXT_READ = "js.object.source-text";
+
 /**
  * §20.2.3.5: the text of the function `value`: (#8327) the one a source function keeps, (#8631) a built-in's NativeFunction
- * text, else `unknown` (a bound function, a class, a method, an accessor).
+ * text, else `unknown` (a bound function, a class, a method, an accessor). (#8853) Where the build omits the texts, step
+ * 4 answers the NativeFunction text for every function.
  */
 export const functionSourceText =
-  (b: Pick<Builders, "fresh" | "branch" | "text">, value: IrValueId, unknown: Arm): Arm =>
+  (b: Pick<Builders, "fresh" | "branch" | "text" | "program">, value: IrValueId, unknown: Arm): Arm =>
   (r) => {
-    const hasText = b.fresh();
-    const kept: Arm = (s) => [realmCall("js.object.source-text", [value], s)];
     const native: Arm = (s) => {
       const string = b.fresh();
       return [b.text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
     };
+    if (b.program.omitsFunctionSource) return native(r);
+    const hasText = b.fresh();
+    const kept: Arm = (s) => [realmCall(SOURCE_TEXT_READ, [value], s)];
     return [
       realmCall("js.object.has-source-text", [value], hasText),
       b.branch(hasText, kept, whereSourceClosure(b, value, unknown, native), r, CARRIER),
@@ -305,7 +310,7 @@ function constructChain(
   const builtin = (r: IrValueId): IrInstr[] => b.abort(instr, "new on a built-in function the realm holds", r);
   // (#7557) A held built-in the realm's built-in caller answers has no [[Construct]]. (#7560) A bound function's is
   // its target's (§10.4.1.2), which the dispatcher's call of it is not. Holding `bind`, or any id in `nonConstructors`,
-  // installs the built-in caller, which sets `objects.functions`, so neither test below needs that flag.
+  // lets a call through a value reach a built-in, which sets `objects.functions`, so neither test below needs that flag.
   const methods = boundTests(b, callee, bound);
   // (#7979) With a dispatcher, the source test's bit answers a built-in the catalog does not mark constructible; only
   // the held ones it marks constructible (Symbol and BigInt, whose [[Construct]] throws) need their identity.
@@ -606,7 +611,7 @@ const ERROR_WALK = "a function's [[Prototype]] walk for %Error%";
  * abort. No program object but a function is on a function's chain.
  */
 function heritageWalkTest(b: ChainBuilders, instr: IrInstr, prototype: IrValueId, no: Arm): BuiltinMethodTest {
-  const isFunction = b.holds(instr, prototype, ["function"]);
+  const isFunction = b.callable(instr, prototype);
   return {
     ...isFunction,
     answer: (s) => [...b.abort(instr, "a function's [[Prototype]] walk through a class heritage", b.fresh()), ...no(s)],

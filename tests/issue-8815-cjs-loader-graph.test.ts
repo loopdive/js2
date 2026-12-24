@@ -289,6 +289,17 @@ const PROGRAMS: Record<string, Files> = {
     ...main(`import a from "./a.js";`, `a.early + "," + a.late`),
     "a.js": "#!/usr/bin/env node\nexports.early = 1;\nif (exports.early) return;\nexports.late = 2;",
   },
+  "the namespace of an ES module, as CommonJS sees it": {
+    ...main(
+      `import a from "./a.js";`,
+      `[a.named.x, Object.keys(a.named), a.both.default, a.both.__esModule, Object.keys(a.both), a.replaced]`,
+    ),
+    "a.js":
+      "exports.named = require('./named.mjs');\nexports.both = require('./both.mjs');\nexports.replaced = require('./replaced.mjs');",
+    "named.mjs": "export let x = 1;\nexport function bump() { x++; }\nbump();",
+    "both.mjs": "export const y = 1;\nexport default 'd';",
+    "replaced.mjs": `const value = 'whole';\nexport { value as "module.exports" };\nexport default 1;`,
+  },
 };
 
 describe("#8815 CommonJS as Node runs it", () => {
@@ -302,24 +313,6 @@ describe("#8815 CommonJS as Node runs it", () => {
 });
 
 describe("#8815 the loader graph", () => {
-  it("gives CommonJS the namespace of an ES module", { timeout: 120_000 }, async () => {
-    const root = writeTree({
-      ...main(
-        `import a from "./a.js";`,
-        `[a.named.x, Object.keys(a.named), a.both.default, a.both.__esModule, Object.keys(a.both), a.replaced]`,
-      ),
-      "a.js":
-        "exports.named = require('./named.mjs');\nexports.both = require('./both.mjs');\nexports.replaced = require('./replaced.mjs');",
-      "named.mjs": "export let x = 1;\nexport function bump() { x++; }\nbump();",
-      "both.mjs": "export const y = 1;\nexport default 'd';",
-      "replaced.mjs": `const value = 'whole';\nexport { value as "module.exports" };\nexport default 1;`,
-    });
-    const { graph, key } = graphOf(root, "main.mjs");
-    expect(runGraphInNode(graph, key)).toBe(runInNode(join(root, "main.mjs")));
-    // The Prepared path has no namespace object yet (#8162): a refusal, not a wrong answer.
-    expect(await runCompiled(graph, key)).toContain("refused: ");
-  });
-
   it("fails at a built-in and an external, only when it runs", { timeout: 120_000 }, async () => {
     const root = writeTree({
       ...main(`import a from "./a.js";`, `[a("fs"), a("ext"), typeof a].join()`),

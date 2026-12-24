@@ -20,6 +20,8 @@ type Builders = Pick<ObjectStaticBuilders, "fresh" | "branch" | "slot">;
 /** The slot type of an index, and of a value an algorithm keeps across a loop's rounds. */
 export const INDEX = { kind: "f64" } as const;
 export const VALUE = { kind: "externref" } as const;
+/** (#8429) The slot type of an i32 position in a string. */
+export const POSITION = { kind: "i32" } as const;
 /** Instructions over the index `index` into the Boolean `result`. */
 type IndexTest = (index: IrValueId, result: IrValueId) => IrInstr[];
 /**

@@ -11,6 +11,8 @@ import {
   ifArrayBrand,
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
+import { isBoundFunction } from "./builtin-function-bodies.js";
+import { whereModuleBinding } from "./module-namespace-bodies.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
@@ -23,6 +25,7 @@ import {
   testEachKey,
   type AccessorCallOperands,
   type StorageLookupOperands,
+  readModuleBinding,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { entryLinkedObjects } from "./realm-family-bodies.js";
@@ -494,13 +497,10 @@ export function buildPrimitiveSetDefinition(d: SourceObjectSetOperands): SourceO
 }
 
 /**
- * Read the kernel's HasProperty status. The probe contract allows an incomplete root so its caller can supply a
- * fallback. A resolved property observation requires a definite answer. Both trap on an unavailable receiver.
+ * Read the kernel's HasProperty status. An incomplete root answers `false`, so the caller can supply a fallback; an
+ * unavailable receiver traps.
  */
-export function buildSourceObjectHasDefinition(d: {
-  readonly has: FuncHandle;
-  readonly requireResolved?: true;
-}): SourceObjectDefinition {
+export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }): SourceObjectDefinition {
   return {
     locals: [{ name: "status", type: { kind: "i32" } }],
     body: [
@@ -508,7 +508,7 @@ export function buildSourceObjectHasDefinition(d: {
       { op: "local.get", index: 1 },
       { op: "call", funcIdx: d.has },
       { op: "local.tee", index: 2 },
-      { op: "i32.const", value: d.requireResolved ? status.present : status.needsImplicitPrototype },
+      { op: "i32.const", value: status.needsImplicitPrototype },
       { op: "i32.gt_u" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
       { op: "local.get", index: 2 },
@@ -520,12 +520,15 @@ export function buildSourceObjectHasDefinition(d: {
 
 /**
  * (#7692) `js.object.unheld(object, key, selector) -> i32`: whether a member the realm left out (`unheld`) would answer
- * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: one of V8's
- * error keys on any object (but for `own`), else one of a held object's keys on the chain walked with the kernel's
- * [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a property behind
- * a left-out member never stands in for it). Every key of the object counts at `object` itself and, for a read, past
- * it; past it a write counts only those that stop it creating `object`'s own property (each object's first `blocking`),
- * and a delete and `own` none. A link the kernel cannot follow aborts.
+ * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: V8's own
+ * `stack` of an error, on any object (but for `own`), else one of a held object's keys on the chain walked with the
+ * kernel's [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a
+ * property behind a left-out member never stands in for it). Every key of the object counts at `object` itself and, for
+ * a read, past it; past it a write counts only those that stop it creating `object`'s own property (each object's first
+ * `blocking`), and a delete and `own` none. (#8827) A read past a bound function counts `boundFunction`, V8's keys of
+ * %Error%: its [[Prototype]] is its target's (§10.4.1.3), which may be that constructor, but Function.prototype in the
+ * realm (#8133). Those keys are writable, so a write creates the bound function's own property. A link the kernel cannot
+ * follow aborts.
  */
 export function buildSourceObjectUnheldDefinition(
   d: BuiltinFunctionPrototypeOperands & { readonly findOwn: FuncHandle },
@@ -575,6 +578,10 @@ export function buildSourceObjectUnheldDefinition(
           // A delete and `own` stop at `object`.
           ...compareAccess("i32.ge_u", UNHELD_ACCESS.delete),
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
+          ...testsWhere(
+            [...isBoundFunction(d, cursor), ...compareAccess("i32.eq", UNHELD_ACCESS.read), { op: "i32.and" }],
+            unheld.boundFunction,
+          ),
           ...buildBuiltinFunctionParentStep(d, cursor, next, abort, abort),
           { op: "local.get", index: next },
           { op: "object.is_null" },
@@ -644,11 +651,12 @@ export function buildSourceObjectIntrinsicDefinition(d: {
  * global object has without storing it is answered before the find, which aborts on it.
  */
 export function buildSourceObjectHasOwnDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
-  const [entry, state] = [3, 4];
+  const [entry, state, getter] = [3, 4, d.globalObject ? 5 : 4];
   return {
     locals: [
       { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       ...(d.globalObject ? [{ name: "state", type: { kind: "i32" } } as const] : []),
+      ...(d.moduleBindings ? [{ name: "getter", type: { kind: "externref" } } as const] : []),
     ],
     body: [
       ...wherePresentGlobalKey(d, state, [
@@ -664,6 +672,10 @@ export function buildSourceObjectHasOwnDefinition(d: BuiltinFunctionPrototypeOpe
       { op: "local.tee", index: entry },
       { op: "object.is_null" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+      // (#8162) [[GetOwnProperty]] reads the binding of a namespace object's export, which may throw.
+      ...(d.moduleBindings
+        ? whereModuleBinding(d.entryTypeIdx, entry, [...readModuleBinding(d, 0, entry, getter), { op: "drop" }])
+        : []),
       { op: "local.get", index: 2 },
       {
         op: "if",

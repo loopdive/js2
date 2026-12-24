@@ -5,8 +5,9 @@
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { createDataElement, emptyArray, getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { indexLoop } from "./dynamic-index-loop.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { InternalMethod } from "./dynamic-proxy.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -36,7 +37,7 @@ function answeredKeys(b: ObjectStaticBuilders, instr: IrInstr, answer: IrValueId
           ...b.anyKind(instr, PROPERTY_KEYS, key, isKey),
           statementIf(
             isKey,
-            createDataElement(b, r, index, key),
+            [createIndex(r, index, key)],
             typeErrorAnswer(b, instr, `'${TRAP}' on proxy: an element is not a valid property name`, b.fresh()),
           ),
         ];

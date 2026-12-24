@@ -20,7 +20,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import { elementAt, iteratedLength, type IndexedFamily } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
+import { iteratedLength, type IndexedFamily } from "./dynamic-array-like.js";
 import { getIterator, type Iterated, type IteratedFamily } from "./dynamic-for-of.js";
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import {
@@ -34,7 +35,6 @@ import {
 } from "./dynamic-iterator-protocol.js";
 import { iterResult } from "./dynamic-generators.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getNamed } from "./dynamic-realm-calls.js";
 import { I32, byCode, i32Const, type CodeTest } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
@@ -52,10 +52,17 @@ export interface IterationSlots {
   readonly value: number;
 }
 
-/** The family slot's code of each family, (#8401) and of an async iterator (`dynamic-async-iterator-record.ts`). */
-export const FAMILY_CODES = { iterator: 0, array: 1, typedArray: 2, async: 3 } as const satisfies Readonly<
-  Record<IteratedFamily | "async", number>
->;
+/**
+ * The family slot's code of each family, (#8401) of an async iterator and (#8415) of a value without an iterator, which
+ * is no iteration (`dynamic-async-iterator-record.ts`).
+ */
+export const FAMILY_CODES = {
+  iterator: 0,
+  array: 1,
+  typedArray: 2,
+  async: 3,
+  arrayLike: 4,
+} as const satisfies Readonly<Record<IteratedFamily | "async" | "arrayLike", number>>;
 
 export const WHAT = "iteration";
 
@@ -166,7 +173,7 @@ function indexedStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSl
     ...iteratedLength(b, instr, family)(object, end),
     booleanOf("f64.lt", index, end, below),
     statementIf(below, [
-      ...elementAt(b, object, index, value),
+      ...getIndex(b, object, index, value),
       writeSlot(slots.value, value),
       ...successor(b, index, following),
       writeSlot(slots.index, following),

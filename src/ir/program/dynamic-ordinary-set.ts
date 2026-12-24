@@ -171,7 +171,7 @@ export const ordinarySet =
       b.intrinsic(instr, "js.value.strict_eq", [object, receiver], same),
       b.branch(
         same,
-        typedArrayWrite ? (r) => typedArrayWrite(instr, [object, key, value], onItself, r) : onItself,
+        typedArrayWrite ? (r) => typedArrayWrite(instr, object, { key }, value, onItself, r) : onItself,
         unlessTypedArray(
           b,
           instr,
