@@ -354,6 +354,8 @@ export interface ProgramObjects {
   readonly resizableBuffers?: true;
   /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
   readonly onlyRegExpPatterns: boolean;
+  /** (#4365) The source names the Test262 host's agent scheduler: an Atomics call may let its agents run first. */
+  readonly schedulesAgents?: true;
 }
 
 /**

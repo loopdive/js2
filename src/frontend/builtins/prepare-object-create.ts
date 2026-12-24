@@ -92,6 +92,8 @@ export interface ObjectCreateResolver {
   readonly preparedObjectCreateCall: (call: ts.CallExpression) => "null" | undefined;
 }
 
+const NO_CALLS = Object.freeze({ resolver: () => Object.freeze({ preparedObjectCreateCall: () => undefined }) });
+
 /**
  * Admit only original, current source calls to the compiler library's Object.create.
  * Every other use of the ambient constructor revokes the whole-source proof.
@@ -103,8 +105,7 @@ export function prepareObjectCreateProof(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
 ): { readonly resolver: (declaration: ts.FunctionLikeDeclaration | readonly ts.Node[]) => ObjectCreateResolver } {
-  const source = snapshotSource(sourceFiles);
-  const calls = new WeakSet<ts.CallExpression>();
+  const calls = new Set<ts.CallExpression>();
   const ambient = checker.resolveName("Object", undefined, ts.SymbolFlags.Value, false);
   const ambientDeclarations = [...(ambient?.declarations ?? [])];
   const ambientLocation = ambient?.valueDeclaration ?? ambientDeclarations[0];
@@ -192,14 +193,17 @@ export function prepareObjectCreateProof(
       }
       ts.forEachChild(node, inspect);
     };
-    source.files.forEach(inspect);
+    sourceFiles.forEach(inspect);
     return valid;
   };
   const collect = (node: ts.Node) => {
     if (ts.isCallExpression(node) && exactCall(node)) calls.add(node);
     ts.forEachChild(node, collect);
   };
-  if (canonical() && noEscapes()) source.files.forEach(collect);
+  if (canonical() && noEscapes()) sourceFiles.forEach(collect);
+  // (#8981) Most programs have no such call: then no unit needs the snapshot, nor the walk over it as it starts.
+  if (calls.size === 0) return NO_CALLS;
+  const source = snapshotSource(sourceFiles);
   return Object.freeze({
     resolver(declaration: ts.FunctionLikeDeclaration | readonly ts.Node[]): ObjectCreateResolver {
       source.settleTypeCached();
