@@ -162,6 +162,7 @@
         "src/ir/analysis/operator-ranges.ts",
         "src/ir/analysis/range-join.ts",
         "src/ir/analysis/program-ranges.ts",
+        "src/ir/analysis/number-homes.ts",
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/word-operations.ts",
         "src/ir/analysis/affine-index.ts",

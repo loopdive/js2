@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { numberHomesOf } from "../src/ir/analysis/number-homes.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
-import { forEachInstrDeep, irVal, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
+import { type IrFunction, type IrValueId, forEachInstrDeep, irVal } from "../src/ir/nodes.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";
 import { splitBoxedNumbers } from "../src/ir/passes/split-boxed-numbers.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
@@ -19,13 +19,12 @@ const F64 = irVal({ kind: "f64" });
 const I32 = irVal({ kind: "i32" });
 const REF = irVal({ kind: "externref" });
 
-/** A function of a carrier and an i32 with one dynamic variable that starts as the carrier. */
+/** A function of a carrier and an i32 with one dynamic variable. */
 function functionOf(build: (b: IrFunctionBuilder, slot: number, value: IrValueId, flag: IrValueId) => IrValueId) {
   const b = new IrFunctionBuilder(ids.next("f"), [F64]);
   const [value, flag] = [b.addParam("value", REF), b.addParam("flag", I32)];
   const slot = b.declareSlot("v", { kind: "externref" });
   b.openBlock();
-  b.emitSlotWrite(slot, value);
   b.terminate({ kind: "return", values: [build(b, slot, value, flag)] });
   const fn = b.finish();
   expect(verifyIrFunction(fn)).toEqual([]);
@@ -66,12 +65,10 @@ describe("#8882 — a Number beside its dynamic value", { timeout: 600_000 }, ()
   });
 
   it("asks a merged variable for its flag, and keeps the other value beside it", () => {
-    const fn = functionOf((b, slot, _value, flag) => {
-      b.emitIfStmt(
-        flag,
-        () => b.emitSlotWrite(slot, box(b, number(b, 7))),
-        () => {},
-      );
+    const fn = functionOf((b, slot, value, flag) => {
+      b.emitSlotWrite(slot, value);
+      const then = b.collectBodyInstrs(() => b.emitSlotWrite(slot, box(b, number(b, 7))));
+      b.emitIfStmt({ cond: flag, then, else: [] });
       return numberOr(b, b.emitSlotRead(slot));
     });
     expect([...numberHomesOf(fn).slots]).toEqual([0]);
@@ -95,7 +92,10 @@ describe("#8882 — a Number beside its dynamic value", { timeout: 600_000 }, ()
     await yieldToRpc();
     const source = `function sum(n, step) { var s = 0, i = 0; while (i < n) { s = s + i * step; i = i + 1; } return s; }
 var out = sum(10, 2) + sum("4", { valueOf: function () { return 3; } });`;
-    const { success, wat } = await compile(source, { ...runnerOptions(), emitWat: true });
+    const { success, wat } = await compile(source, {
+      ...runnerOptions(),
+      emitWat: true,
+    });
     expect(success).toBe(true);
     const calls = watCallTargets(wat!, watFunction(wat!, "sum"));
     // The one box of the answer.
