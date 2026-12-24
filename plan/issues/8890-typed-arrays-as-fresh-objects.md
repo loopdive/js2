@@ -64,8 +64,15 @@ no direct form, and the front end refuses them where they would become direct. T
 
 ## Result
 
-`lz77-codec` on linear memory against V8 for the same source (2026-12-24, Node 22.24.0, a shared 4-core cloud machine):
-4.0x to 1.8x, measured on top of #8891. The other five programs of the benchmark do not change.
+`lz77-codec` on linear memory against V8 for the same source, on top of #8891 (2026-12-24, Node 22.24.0, a shared 4-core
+cloud machine that is busy with other work, three runs one after the other):
+
+| | Before | After |
+|---|---|---|
+| time against V8 | 3.0x, 3.8x, 5.1x | 2.1x, 2.5x, 4.0x |
+| module, `wasm-opt -O4` | 119,019 bytes | 31,182 bytes |
+
+The other five programs of the benchmark do not change.
 
 ## Tests
 
