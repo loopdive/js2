@@ -611,6 +611,8 @@ export function legalizeDynamicValues(
         return [intrinsic(instr, "js.value.undefined", [])];
       case "dyn.to_string":
         return stringOf(instr, instr.value, instr.result!);
+      case "dyn.string_carrier":
+        return [intrinsic(instr, "js.value.as_string", [instr.value])];
       case "dyn.truthy":
         return [intrinsic(instr, "js.value.to_boolean", [instr.value])];
       case "dyn.to_number":
