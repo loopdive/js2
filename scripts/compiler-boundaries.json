@@ -34,6 +34,7 @@
         "src/shared/contracts/f64-value-markers.ts",
         "src/shared/contracts/prepared-validation.ts",
         "src/shared/contracts/native-slots.ts",
+        "src/shared/contracts/method-candidates.ts",
         "src/shared/contracts/provided-global-name.ts",
         "src/shared/contracts/descriptor-word.ts",
         "src/shared/contracts/function-constructor-kind.ts"
@@ -397,6 +398,7 @@
         "src/backend/wasmgc/program/receiver-layout.ts",
         "src/backend/wasmgc/program/bound-groups.ts",
         "src/backend/wasmgc/program/cursor-method-tags.ts",
+        "src/backend/wasmgc/program/polymorphic-methods.ts",
         "src/backend/wasmgc/program/method-region.ts",
         "src/backend/wasmgc/program/outlined-method-region.ts",
         "src/backend/wasmgc/program/own-layout-read.ts",
@@ -2819,6 +2821,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/guarded-prototype-methods.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/polymorphic-methods.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -17245,6 +17252,11 @@
     },
     {
       "path": "src/shared/contracts/prepared-validation.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/method-candidates.ts",
       "state": "clean",
       "layer": "foundation"
     },

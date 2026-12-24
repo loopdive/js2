@@ -1,0 +1,81 @@
+---
+id: 8878
+title: "Prepared path: a call of a method name with two to five implementations enters the right one directly"
+status: done
+sprint: current
+created: 2026-12-23
+updated: 2026-12-24
+completed: 2026-12-24
+priority: high
+horizon: s
+feasibility: medium
+reasoning_effort: medium
+task_type: performance
+area: compiler
+goal: performance
+related: [7354, 7791, 8857, 8871, 9008]
+---
+
+# #8878: direct calls of method names with several implementations
+
+## Problem
+
+`obj.m(args)` enters the function directly when the source assigns exactly one function to `X.prototype.m` (#7791). With a
+second implementation the call goes through the dispatcher `__call_fn_method_N`, which tests the type of the function
+against each signature of the program and then calls it by reference. One run of deltablue does that about 53,900 times
+(48,173 of them without arguments), one run of richards 13,147 times (`task.run`, five implementations).
+
+What a perfect version can bring, measured on `f6985e9c75` (#8871), 2026-12-23:
+
+- The dispatcher's own share of the samples is 5.3 % in richards and 5.1 % in deltablue.
+- A small program that calls one method on one object needs 42.8 ns for four calls when a second class has the name, and
+  26.7 ns when none has.
+
+## Implementation Plan
+
+| Module | Change |
+|---|---|
+| `src/ir/analysis/prototype-method-targets.ts` | the hint of a call names up to five candidates instead of one |
+| `src/shared/contracts/method-candidates.ts` | new: how one hint holds several ids. The front end joins them, the backend splits them |
+| `polymorphic-methods.ts` | new: `__polymorphic_method_*`, one function per set of candidates and argument count. It reads the private tag of the callee once, compares it with each candidate and calls the match. Any other callee takes the dispatcher |
+| `guarded-prototype-methods.ts` | a call keeps the list of its candidates. `enterMethod` is the part of `methodWrapper` that both kinds of wrapper need |
+
+Reused: the private tag, the allocation check, the arguments and the omitted values of the existing guard. The shape of
+`__guarded_method_*`, which `receiver-arguments.ts` and `record-construction.ts` match, stays as it is. Both look for that
+name, so they leave the new function alone.
+
+Why a hit is right: the callee is looked up as before, and its tag names one function of the source. A replaced, shadowed,
+deleted, bound or built-in callee has no matching tag. A call with more arguments than a candidate has parameters does not
+test that candidate, because the dispatcher has to keep the extra arguments.
+
+Acceptance: every row of `tests/issue-8878-polymorphic-method-calls.test.ts` agrees with node; programs without a repeated
+method name keep their bytes; Acorn's self-parse is not slower. Code quality: one copy of the direct entry, no second tag.
+
+## Result
+
+Ported on 2026-12-24 onto #9008 (which holds what main lacked of #8857), unchanged but for the base. CPU time per run, node
+22.24, shared box with a load of 12 to 16. The variants alternate inside one process, 5 to 7 processes, order reversed in
+every other one. "Ratio" is the median over the processes of the ratio of medians. The base against a copy of itself gives
+0.992 for deltablue and 1.002 for richards.
+
+| Bench | #9008, min ms | This change, min ms | Ratio | Ratio, O4 | Bytes |
+|---|--:|--:|--:|--:|--:|
+| deltablue | 2.324 | 2.227 | 0.961 | 0.959 | 380,447 → 382,291 |
+| richards | 1.333 | 1.280 | 0.992 | 0.952 | 308,633 → 309,007 |
+| raytrace, splay | | | same bytes | same bytes | 438,630 and 275,066 |
+
+deltablue against main `d85e64513b`, with #9008: 0.930.
+
+- raytrace gains nothing: its classes assign an object literal to `prototype`, and those methods get no hint.
+- Calls of the dispatcher per run, counted on #8871 (2026-12-23): richards 13,147 → 1, deltablue about 53,900 → about 3,500.
+  Those left in deltablue are mostly functions on a constructor (`Strength.weaker = function ...`), which get no hint.
+- Acorn (`tests/dogfood/acorn-prepared-standalone-corpus.mjs`): 23 of 23 trees, 2 of 2 API cases,
+  2,410,338 → 2,410,586 bytes. Parsing its own source
+  takes the same time within the noise (13 processes each, fastest call per
+  process, median: 53.2 ms; two copies of the build without this change:
+  56.7 and 52.6 ms).
+- `scripts/prepared-byte-identity.mts --from 0 --to 200`: no difference. No program of that list assigns one method name
+  twice, so it shows only that other programs keep their bytes.
+
+Not covered: methods of an object literal assigned to `prototype`, class methods, and functions on a constructor. A predicate
+with several candidates returns a boxed Boolean.
