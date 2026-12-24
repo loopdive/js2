@@ -1162,6 +1162,8 @@ function namedOwnMisses(uses: readonly Use[]): Record<string, string[]> {
     for (const id of ownMisses) keys.set(id, (keys.get(id) ?? new Set()).add(constantKey!));
   return Object.fromEntries([...keys].map(([id, names]) => [id, [...names]]));
 }
+/** The operations that list the keys of any object: (#8045) a for-in and (#9011) `Object.getOwnPropertyNames`. */
+const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set(["js.object.for-in-keys", "js.object.own-names"]);
 /**
  * (#8718) The global object's own keys, where the realm holds the object, which it does for a stored one and for a key
  * the storage may lack. Then a key neither the declarations nor the realm's globals name is an own miss, and (#8414)
@@ -1195,7 +1197,7 @@ function globalObjectKeys(
   // An access of one global function's key seeds all of them, so that each is there for a key known at run time only.
   if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
     for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
-  if (!readsUnstored && !uses.some(({ feature }) => feature === "js.object.for-in-keys"))
+  if (!readsUnstored && !uses.some(({ feature }) => WALKS_GLOBAL_KEYS.has(feature)))
     return { declared: stored, builtins: names, live, unseeded };
   const unnamed: readonly string[] = held.has(BIGINT_ARRAY_PROTOTYPE_ID) ? [] : BIGINT_ARRAY_CONSTRUCTORS;
   return {
