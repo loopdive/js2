@@ -108,25 +108,38 @@ export function numberParameters(
         !propertyMayBeMore(declarationOf(array as ts.Identifier) as ts.VariableDeclaration))
     );
   };
-  /** The property "undefined" of the typed array may hold something else than a number, or be inherited. */
-  const propertyMayBeMore = solved((declaration: ts.VariableDeclaration): boolean => {
+  /** The property "undefined" of the typed array, as far as the program has one, comes of stores that `isKnown` accepts. */
+  const hasOnlyStores = (
+    declaration: ts.VariableDeclaration,
+    isKnown: (store: ts.ElementAccessExpression) => boolean,
+  ): boolean => {
     const { name } = declaration;
-    const holdsNumber = (use: ts.Identifier): boolean => {
+    const isKnownUse = (use: ts.Identifier): boolean => {
       const member = use.parent;
       if (ts.isPropertyAccessExpression(member)) return ["length", "fill"].includes(member.name.text);
       if (!ts.isElementAccessExpression(member) || member.expression !== use) return use === name;
-      const stored = storedValue(member);
-      return stored ? isNumberOrMissing(stored) : !isStoreTarget(member);
+      return !isStoreTarget(member) || isKnown(member);
     };
-    const { text } = name as ts.Identifier;
     return (
-      (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0 ||
-      !prototypesArePristine("Array", sources, isNumberOrMissing) ||
-      !(identifierIndex(name.getSourceFile()).get(text) ?? []).every(
-        (use) => isNonReferenceName(use) || holdsNumber(use),
+      (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) === 0 &&
+      prototypesArePristine("Array", sources, isNumberOrMissing) &&
+      (identifierIndex(name.getSourceFile()).get((name as ts.Identifier).text) ?? []).every(
+        (use) => isNonReferenceName(use) || isKnownUse(use),
       )
     );
-  });
+  };
+  /** The property may hold something else than a number. */
+  const propertyMayBeMore = solved(
+    (declaration: ts.VariableDeclaration): boolean =>
+      !hasOnlyStores(declaration, (store) => {
+        const stored = storedValue(store);
+        return stored !== undefined && isNumberOrMissing(stored);
+      }),
+  );
+  const mayHaveProperty = solved(
+    (declaration: ts.VariableDeclaration): boolean =>
+      !hasOnlyStores(declaration, ({ argumentExpression }) => isNumber(argumentExpression)),
+  );
   const isTypedArray = (array: ts.Expression): boolean => {
     const declaration = ts.isIdentifier(array) ? declarationOf(array) : undefined;
     if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
@@ -173,6 +186,10 @@ export function numberParameters(
     declarationOf,
     isMathCall,
     isNumberOrMissing,
+    lacksUndefinedProperty: (expression) => {
+      const array = skipOuterExpressions(expression);
+      return isTypedArray(array) && !mayHaveProperty(declarationOf(array as ts.Identifier) as ts.VariableDeclaration);
+    },
     isNumberParameter: (parameter) => !parameterMayBeOther(parameter),
   });
   const parameterMayBeOther = solved((parameter: ts.ParameterDeclaration): boolean => {
