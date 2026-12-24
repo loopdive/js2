@@ -72,6 +72,12 @@ describe("#8980 compile(source, { ir: true })", () => {
     expect((instance.exports as Api).code!(2)).toBe(99);
   });
 
+  it("calls a value in a program that makes no function", async () => {
+    const source =
+      'function p(o) { return "" + o.zz?.(); }\nexport function ok(): number { return p({ v: 3 }) === "undefined" ? 1 : 0; }';
+    expect((await load(await compile(source, { ir: true }))).ok!()).toBe(1);
+  });
+
   it("compiles several TypeScript files", async () => {
     const files = {
       "main.ts":

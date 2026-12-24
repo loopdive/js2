@@ -91,17 +91,23 @@ full run of 2026-12-24 at `cbb0964c`
   with 0.71.0 are affected
   ([issue 7172](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7172-wasi-console-log-join-object)).
   Assigning the text to a `const` first avoids it in this example.
-- **The default path still gives wrong answers for some everyday programs.** All
-  of these are the same in 0.71.0, and `ir: true` gets them right:
-  - `list.push(...more)` on a number array loses elements.
-  - Linked objects: reversing a linked list of class instances traps, and a
+- **The default path still gives wrong answers for some everyday programs**, and
+  `ir: true` gets them right:
+  - `list.push(...more)` on an array of numbers loses elements, and on an array of
+    strings it traps (*).
+  - Linked objects: reversing a linked list of class instances traps (*), and a
     `null` property that gets an object in a loop can stay `null`.
+  - `join` on an array with mixed values and a `null` (*).
   - `o[k]++` with a computed key changes nothing.
   - A string stored in a number array becomes `NaN`. Reading past its end, and
-    `find` without a match, give `NaN` instead of `undefined`.
+    `find` without a match, give `NaN` instead of `undefined`. Past the
+    end of a typed array it is `0` (*).
+  - `join` on a `Uint32Array` writes values from 2^31 on as negative numbers (*).
   - `JSON.stringify` writes an `undefined` property as `null`.
   - `++` on an `Int32Array` element does not wrap around.
 
+  0.71.0 has all of them with `target: "standalone"`. **Those with (*) worked with
+  its default target**, so check them when you upgrade.
   [Issue 8937](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8937-ordinary-pipeline-wrong-results)
   has the whole list. Tagged templates with your own function, and
   `JSON.stringify` of a `Date` inside an object, work on neither path.

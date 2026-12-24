@@ -44,10 +44,10 @@ function ${B}keep(value) {
 `;
 
 /**
- * The IR path sets up the built-ins and the function values of a module where its statements run. A module of
- * declarations only has none, so its functions would find neither.
+ * The IR path sets up the built-ins and the function values of a module where its statements run, and calls a value only
+ * in a program that makes a function. A module of declarations only gets both from this statement.
  */
-export const STARTUP_STATEMENT = `let ${B}started = 1;\n`;
+export const STARTUP_STATEMENT = `const ${B}started = () => 1;\n`;
 
 const isValue = (type: ParamType | string): boolean => type !== "number" && type !== "boolean" && type !== "void";
 
