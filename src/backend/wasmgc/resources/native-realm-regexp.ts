@@ -5,7 +5,7 @@ import { REALM_BRAND, REGEXP_PROTOTYPE_ID } from "../../../runtime/contracts/nat
 import { asOrdinaryObject } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import {
   NATIVE_OBJECT_INITIAL_CAPACITY,
-  emptyOptionalFields,
+  filledStorageFields,
 } from "../../../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import { DESCRIPTOR_WORD } from "../../../shared/contracts/descriptor-word.js";
 import {
@@ -25,7 +25,8 @@ import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm
 import { regExpExecResult } from "../../../runtime/wasmgc/values/realm-regexp-result.js";
 import { regExpGlobalBody, regExpReplaceResult } from "../../../runtime/wasmgc/values/realm-regexp-replace.js";
 import { newArray } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
-import { knownDataEntry, knownPropertyTable } from "../../../runtime/wasmgc/values/known-property-table.js";
+import { knownDataEntry } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
+import { knownPropertyTable } from "../../../runtime/wasmgc/values/known-property-table.js";
 import { heldPrototype } from "./native-builtin-functions.js";
 import { denseArrayOperations } from "./native-dense-arrays.js";
 import type { NativeRealmArrays } from "./native-realm-arrays.js";
@@ -160,14 +161,14 @@ export function reserveNativeRealmRegExpResources(
         { op: "call", funcIdx: initialize.handle },
         { op: "global.get", index: tx.physicalIndex(prototype) },
         ...asOrdinaryObject(object.typeIndex),
-        ...knownPropertyTable(types, NATIVE_OBJECT_INITIAL_CAPACITY, [
-          ["lastIndex", knownDataEntry(types, lastIndexKey, zero, DESCRIPTOR_WORD.writable, 0)],
-        ]),
-        { op: "i32.const", value: 1 }, // count
-        { op: "i32.const", value: 0 }, // tombstones
-        { op: "i32.const", value: REALM_BRAND.regexp },
-        { op: "i32.const", value: 1 }, // nextSeq
-        ...emptyOptionalFields(matcherField),
+        ...filledStorageFields(
+          knownPropertyTable(types, NATIVE_OBJECT_INITIAL_CAPACITY, [
+            ["lastIndex", knownDataEntry(propEntry.typeIndex, lastIndexKey, zero, DESCRIPTOR_WORD.writable, 0)],
+          ]),
+          1,
+          matcherField,
+          REALM_BRAND.regexp,
+        ),
         { op: "local.get", index: 0 },
         { op: "record.new", type: carrier.typeIndex },
         { op: "value.from_object" },
@@ -448,7 +449,7 @@ export function reserveNativeRealmRegExpMatch(
               key: kernel.text,
               boxNumber: kernel.boxNumber,
               createArray: create.handle,
-              newArray: (length, entry, properties) =>
+              newArray: (length, properties) =>
                 newArray(
                   { ...dense.types, objectTypeIdx: kernel.objectTypeIdx, mapTypeIdx: kernel.mapTypeIdx },
                   {
@@ -456,11 +457,10 @@ export function reserveNativeRealmRegExpMatch(
                     lengthKey: kernel.lengthKey,
                     boxNumber: kernel.boxNumber,
                     length,
-                    entry,
+                    entry: allocate("length-entry", { kind: "ref_null", typeIdx: dense.types.entryTypeIdx }),
                   },
                   properties,
                 ),
-              entry: dense.types.entryTypeIdx,
               defineArray: define.handle,
               arrays: denseArrayOperations(dense),
               createNull: kernel.createNull,

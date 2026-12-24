@@ -133,18 +133,25 @@ export function leadingLoop(steps: readonly PatternStep[]): number | undefined {
   return first && disjoint(looped, first) && !comesBack ? split : undefined;
 }
 
+/** A shorter window costs a text full of its units more than it saves others. */
+const MIN_WINDOW = 4;
 /** A longer window skips little more: long patterns accept most units somewhere. */
 const MAX_WINDOW = 16;
 /** Where more of a text than this is in the window's set, the test would seldom skip anything. */
 const MAX_WINDOW_SHARE = 0.3;
+
+export interface SearchWindow {
+  readonly size: number;
+  readonly units: UnitSet;
+}
 
 /**
  * (#9152) A window of `size` units and the `units` a match can have in it: every match is at least that long, so where
  * the window's last unit is none of them, no match begins in the window. The size that skips most is taken; undefined
  * where none skips enough. Assertions count as holding, as in {@link firstUnits}.
  */
-export function searchWindow(steps: readonly PatternStep[]): { size: number; units: UnitSet } | undefined {
-  let best: { size: number; units: UnitSet; skipped: number } | undefined;
+export function searchWindow(steps: readonly PatternStep[]): SearchWindow | undefined {
+  let best: (SearchWindow & { readonly skipped: number }) | undefined;
   let units: UnitSet = [];
   let entries: readonly number[] = [0];
   for (let size = 1; size <= MAX_WINDOW; size++) {
@@ -154,7 +161,7 @@ export function searchWindow(steps: readonly PatternStep[]): { size: number; uni
     const share = shareOfText(units);
     if (share > MAX_WINDOW_SHARE || testCost(units) > MAX_TEST_COST) break;
     const skipped = size * (1 - share);
-    if (size > 1 && skipped > (best?.skipped ?? 0)) best = { size, units, skipped };
+    if (size >= MIN_WINDOW && skipped > (best?.skipped ?? 0)) best = { size, units, skipped };
     entries = consuming.map((at) => at + 1);
   }
   return best;

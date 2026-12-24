@@ -146,6 +146,22 @@ export function freshOrdinaryDataEntry(
   ];
 }
 
+/** {@link freshOrdinaryDataEntry} of a key and a value that push externrefs. */
+export const knownDataEntry = (
+  typeIdx: TypeHandle,
+  key: readonly NeutralInstr[],
+  value: readonly NeutralInstr[],
+  attributes: number,
+  sequence: number,
+): NeutralInstr[] =>
+  freshOrdinaryDataEntry(
+    typeIdx,
+    [...key, { op: "value.to_object" }, { op: "object.as", type: COMPARABLE_OBJECT }],
+    [...value, { op: "value.to_object" }],
+    attributes,
+    sequence,
+  );
+
 export function publishFreshTableCount(typeIdx: TypeHandle, receiver: number, count: number): NeutralInstr[] {
   return [OBJECT_FIELD.count, OBJECT_FIELD.nextSeq].flatMap((fieldIdx): NeutralInstr[] => [
     get(receiver),
@@ -163,10 +179,10 @@ function initializeTable(d: Bindings, keys: readonly number[], values: readonly 
       ...(sequence === 0 ? [] : [num(sequence * FRESH_RECORD_SLOT_BITS), { op: "i32.shr_u" } as const]),
       num(mask),
       { op: "i32.and" },
-      ...freshOrdinaryDataEntry(
+      ...knownDataEntry(
         d.entryType,
-        [get(key), { op: "value.to_object" }, { op: "object.as", type: COMPARABLE_OBJECT }],
-        [get(values[sequence]!), { op: "value.to_object" }],
+        [get(key)],
+        [get(values[sequence]!)],
         flags.writable | flags.enumerable | flags.configurable,
         sequence,
       ),

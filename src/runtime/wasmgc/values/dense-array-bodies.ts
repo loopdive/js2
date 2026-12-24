@@ -24,10 +24,11 @@ import {
   localSet as set,
   localTee as tee,
 } from "./emit-idioms.js";
-import { knownDataEntry, type KnownEntry, knownPropertyTable } from "./known-property-table.js";
+import { knownDataEntry } from "./fresh-ordinary-record-body.js";
+import { type KnownEntry, knownPropertyTable } from "./known-property-table.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
-import { emptyOptionalFields } from "./ordinary-object-storage-bodies.js";
+import { filledStorageFields } from "./ordinary-object-storage-bodies.js";
 
 /** The array's own fields, counted from {@link DenseArrayTypes.firstSlot}. */
 const DENSE_ARRAY_SLOT = Object.freeze({ elements: 0, size: 1, lengthEntry: 2, filling: 3, holes: 4 } as const);
@@ -518,8 +519,8 @@ export interface FirstProperty {
 
 /**
  * A new array of the realm on the [[Prototype]] whose externref `prototype` pushes, with the f64 `length`, an array
- * length, in a local. Its `length` is writable, not enumerable and not configurable. `properties`, up to six, come after
- * it.
+ * length, in a local. Its `length` is writable, not enumerable and not configurable. `properties`, at most four, come
+ * after it: the table grows before a sixth entry.
  */
 export function newArray(
   d: DenseArrayTypes & { readonly objectTypeIdx: TypeHandle; readonly mapTypeIdx: TypeHandle },
@@ -534,23 +535,25 @@ export function newArray(
 ): NeutralInstr[] {
   const { length, entry } = operands;
   const plain = flags.writable | flags.enumerable | flags.configurable;
-  const count = 1 + properties.length;
   return [
-    ...knownDataEntry(d, operands.lengthKey, [get(length), call(operands.boxNumber)], flags.writable, 0),
+    ...knownDataEntry(d.entryTypeIdx, operands.lengthKey, [get(length), call(operands.boxNumber)], flags.writable, 0),
     set(entry),
     ...operands.prototype,
     ...asOrdinaryObject(d.objectTypeIdx),
-    ...knownPropertyTable(d, properties.length === 0 ? FIRST_TABLE : NATIVE_OBJECT_INITIAL_CAPACITY, [
-      ["length", [get(entry)]],
-      ...properties.map(
-        ({ name, key, value }, index): KnownEntry => [name, knownDataEntry(d, key, value, plain, 1 + index)],
-      ),
-    ]),
-    i32Const(count),
-    i32Const(0), // tombstones
-    i32Const(flags.arrayExotic),
-    i32Const(count), // nextSeq
-    ...emptyOptionalFields(d.firstSlot),
+    ...filledStorageFields(
+      knownPropertyTable(d, properties.length === 0 ? FIRST_TABLE : NATIVE_OBJECT_INITIAL_CAPACITY, [
+        ["length", [get(entry)]],
+        ...properties.map(
+          ({ name, key, value }, index): KnownEntry => [
+            name,
+            knownDataEntry(d.entryTypeIdx, key, value, plain, 1 + index),
+          ],
+        ),
+      ]),
+      1 + properties.length,
+      d.firstSlot,
+      flags.arrayExotic,
+    ),
     get(length),
     f64Const(LARGEST_DENSE_LENGTH),
     { op: "f64.le" },

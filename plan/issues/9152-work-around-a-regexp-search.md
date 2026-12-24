@@ -57,3 +57,13 @@ Node 22.24, WasmGC, standalone, 2026-12-24, microseconds per pass over a text of
 | `test` in a loop, 300 matches | 69 | 57 | 36 |
 
 What is left of `exec` and `test` is mostly the way to the call: the lookups of `exec` and `lastIndex` by name.
+
+A text full of a window's units costs more, because the window skips nothing there: that is why a window has at least four
+units. A pattern that only later comes to its loop (`[A-Z]?[a-z]+\d`) still takes the square of a word's length.
+
+## Review
+
+An agent with fresh context ran 136,500 random searches against the interpreter and node, split with 29 patterns on ten
+texts, and match objects under delete, freeze, redefinition and growth, and found no wrong result. Fixed after it: short
+windows and the double test per unit slowed dense texts by up to half; the fields of an object with a filled table, the
+wrapping of an entry and the analysis of the leading loop each existed twice; a comment gave a wrong bound.

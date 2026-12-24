@@ -5,7 +5,7 @@
  * participate, with `index`, `input` and `groups`. A substring is a view over the flat subject's code units (its
  * length, offset and data). A named result has a fresh null-prototype groups object, and an unnamed one has undefined.
  */
-import type { FuncHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { appendToFreshArray, type FirstProperty, type FreshArrayAppend } from "./dense-array-bodies.js";
 import {
@@ -29,12 +29,10 @@ export interface RegExpResultOperands extends Omit<RegExpBuiltinExecOperands, "s
   readonly undefinedValue: readonly NeutralInstr[];
   readonly key: (text: string) => readonly NeutralInstr[];
   readonly boxNumber: FuncHandle;
-  /** The realm's ArrayCreate `(f64) -> array` and its array define. */
+  /** The realm's ArrayCreate `(f64) -> array` and its array define, for the match indices. */
   readonly createArray: FuncHandle;
   /** (#9152) A new array of the f64 length in the local, which has `properties` besides `length` from the start. */
-  readonly newArray: (length: number, entry: number, properties: readonly FirstProperty[]) => readonly NeutralInstr[];
-  /** The type of an object's property entries. */
-  readonly entry: TypeHandle;
+  readonly newArray: (length: number, properties: readonly FirstProperty[]) => readonly NeutralInstr[];
   readonly defineArray: FuncHandle;
   readonly arrays: FreshArrayAppend;
   readonly createNull: FuncHandle;
@@ -55,7 +53,6 @@ export function regExpExecResult(
 ): NeutralInstr[] {
   const [array, group, start] = [local("result", EXTERNREF), local("group", I32), local("start", I32)];
   const [length, namedGroups] = [local("length", { kind: "f64" }), local("named-groups", EXTERNREF)];
-  const lengthEntry = local("length-entry", { kind: "ref_null", typeIdx: d.entry });
   const slot = (offset: number): NeutralInstr[] => [
     get(captures),
     get(group),
@@ -104,7 +101,7 @@ export function regExpExecResult(
         ...groups(),
         { op: "f64.convert_i32_u" },
         set(length),
-        ...d.newArray(length, lengthEntry, [
+        ...d.newArray(length, [
           property("index", [
             get(captures),
             int(0),

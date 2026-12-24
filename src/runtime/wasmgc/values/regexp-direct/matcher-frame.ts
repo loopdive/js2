@@ -83,8 +83,6 @@ export function matcherFrame({ words, units, stack, growStack }: DirectMatcherOp
   const [state, top, limit] = [i32("state"), i32("top"), i32("limit")];
   /** The work since the attempt began: the ways taken back and the units that loops took in place. */
   const [work, budget] = [i32("work"), i32("budget")];
-  /** (#9152) Where the loop that the pattern begins with has ended (`leadingLoop`). */
-  const runEnd = i32("run-end");
   const frames = locals.add("frames", { kind: "ref", typeIdx: words });
   const slotLocals = Array.from({ length: slots }, (_, slot) => i32(`slot${slot}`));
 
@@ -120,7 +118,7 @@ export function matcherFrame({ words, units, stack, growStack }: DirectMatcherOp
     ...inc(top, 2),
   ];
   return {
-    ...{ locals, from, at, end, unit, state, top, work, budget, runEnd, frames, slotLocals },
+    ...{ locals, from, at, end, unit, state, top, work, budget, frames, slotLocals },
     ...{ loadUnit, unitIs, nextIsIn, behindStart, beforeEnd, reloadStack, keep },
   };
 }

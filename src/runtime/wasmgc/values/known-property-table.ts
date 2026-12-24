@@ -2,8 +2,7 @@
 /** The property table of a new object whose first keys the compiler knows, written in one step at the keys' places. */
 import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { TypeHandle } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { freshOrdinaryDataEntry } from "./fresh-ordinary-record-body.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 interface TableTypes {
   readonly entryTypeIdx: TypeHandle;
@@ -13,8 +12,8 @@ interface TableTypes {
 export type KnownEntry = readonly [text: string, entry: readonly NeutralInstr[]];
 
 /**
- * A table of `capacity` places, a power of two, that holds `entries` where inserting them in this order puts them. No
- * `sequence.set`: the passes on property layouts let only the functions they know write a table.
+ * A table of `capacity` places, a power of two and more than there are entries, that holds `entries` where inserting them
+ * in this order puts them. No `sequence.set`: the passes on property layouts let only the functions they know write a table.
  */
 export function knownPropertyTable(
   { entryTypeIdx, mapTypeIdx }: TableTypes,
@@ -33,19 +32,3 @@ export function knownPropertyTable(
     { op: "sequence.new_fixed", type: mapTypeIdx, length: capacity },
   ];
 }
-
-/** The entry of a data property: its key and value push externrefs, `sequence` is its place in the order of insertion. */
-export const knownDataEntry = (
-  { entryTypeIdx }: Pick<TableTypes, "entryTypeIdx">,
-  key: readonly NeutralInstr[],
-  value: readonly NeutralInstr[],
-  attributes: number,
-  sequence: number,
-): NeutralInstr[] =>
-  freshOrdinaryDataEntry(
-    entryTypeIdx,
-    [...key, { op: "value.to_object" }, { op: "object.as", type: COMPARABLE_OBJECT }],
-    [...value, { op: "value.to_object" }],
-    attributes,
-    sequence,
-  );

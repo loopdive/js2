@@ -25,7 +25,7 @@ import {
   type X,
 } from "../regexp-pattern-compiler/dsl.js";
 import { CAPTURES, OFFSET, type MatcherFrame } from "./matcher-frame.js";
-import { firstUnits, leadingLoop, type PatternStep, unitLoop } from "./program-flow.js";
+import { firstUnits, type PatternStep, unitLoop } from "./program-flow.js";
 import { disjoint, inSet, isLineTerminator, isWordUnit } from "./unit-set.js";
 
 /**
@@ -35,24 +35,11 @@ import { disjoint, inSet, isLineTerminator, isWordUnit } from "./unit-set.js";
 export function stepCode(
   steps: readonly PatternStep[],
   entered: readonly number[],
+  /** (#9152) The loop the pattern begins with (`leadingLoop`), and the local for where it ended. */
+  leading: { readonly split: number; readonly end: number } | undefined,
   words: TypeHandle,
-  {
-    at,
-    end,
-    unit,
-    state,
-    work,
-    runEnd,
-    slotLocals,
-    loadUnit,
-    unitIs,
-    nextIsIn,
-    behindStart,
-    beforeEnd,
-    keep,
-  }: MatcherFrame,
+  { at, end, unit, state, work, slotLocals, loadUnit, unitIs, nextIsIn, behindStart, beforeEnd, keep }: MatcherFrame,
 ): (here: number) => X {
-  const leading = leadingLoop(steps);
   /** The state that gives a slot its old value follows those that enter a step. */
   const restores = (slot: number) => entered.length + slot;
   const keepWay = (step: number): X => keep(get(at), entered.indexOf(step));
@@ -87,7 +74,7 @@ export function stepCode(
       // The units count as work: the loop starts from any way back again.
       const leave = [
         ...set(work, add(get(work), get(at))),
-        ...(index === leading ? set(runEnd, get(at)) : []),
+        ...(index === leading?.split ? set(leading.end, get(at)) : []),
         ...enter(b, here),
       ];
       return [

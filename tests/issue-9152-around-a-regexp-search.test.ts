@@ -81,8 +81,9 @@ describe("#9152 the work around a RegExp search", () => {
 
   it("skips by a window only where few units can be in it", () => {
     expect(searchWindow(steps("\\d{4}-\\d\\d-\\d\\d"))).toMatchObject({ size: 10 });
-    expect(searchWindow(steps("ab|cde"))).toMatchObject({ size: 2 });
+    expect(searchWindow(steps("abcd|defghi"))).toMatchObject({ size: 4 });
     expect(searchWindow(steps("[a-z]{5}"))).toBeUndefined();
+    expect(searchWindow(steps("ab|cdefg"))).toBeUndefined();
     expect(searchWindow(steps("a*"))).toBeUndefined();
   });
 
