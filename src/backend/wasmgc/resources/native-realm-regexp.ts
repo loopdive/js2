@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { buildIndexedBooleanTest } from "../../../runtime/wasmgc/values/regexp-indexed-alternatives.js";
 import { REGEXP_ORIGINAL_SOURCE_FIELD } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
 import { mayNeedLinearSearch } from "../../../runtime/contracts/regexp-step-bound.js";
 import { REALM_BRAND, REGEXP_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -358,6 +359,13 @@ export function reserveNativeRealmRegExpMatch(
   const EXT = { kind: "externref" } as const;
   const I32 = { kind: "i32" } as const;
   const matchSignature = (result: ValType) => ({ params: [EXT, EXT, { kind: "f64" } as const], results: [result] });
+  const indexed =
+    uses.test && regexp.construct !== undefined
+      ? tx.reserveFunction(key + ":indexed-boolean", "__regexp_indexed_test", {
+          params: [{ kind: "ref", typeIdx: words.typeIndex }, { kind: "ref", typeIdx: text.typeIndex }, I32, I32],
+          results: [I32],
+        })
+      : undefined;
   const match = uses.test ? tx.reserveFunction(key + ":test", "__realm_regexp_match", matchSignature(I32)) : undefined;
   const setProperty = tx.reserveFunction(key + ":set", "__realm_regexp_set", {
     params: [EXT, EXT, EXT, EXT],
@@ -387,7 +395,8 @@ export function reserveNativeRealmRegExpMatch(
   }): void {
     const { kernel, arrays, stepCapThrow, indices } = dependencies;
     const indexedWords = regexp.construct !== undefined;
-    vm.fill(stepCapThrow, indexedWords);
+    vm.fill(stepCapThrow, indexedWords, indexed?.handle);
+    if (indexed) tx.fillFunction(indexed, buildIndexedBooleanTest(words.typeIndex, layout.nativeStrDataTypeIdx));
     if (split) {
       if (!arrays) throw new Error("native RegExp split requires realm arrays");
       tx.fillFunction(
@@ -568,6 +577,13 @@ export function reserveNativeRealmRegExpMatch(
   }
   return Object.freeze({
     match,
+    indexed: indexed && {
+      matcherField: regexp.matcherField,
+      carrier: literals.carrier.typeIndex,
+      words: words.typeIndex,
+      flatString: layout.nativeStrTypeIdx,
+      test: indexed.handle,
+    },
     exec,
     split,
     replace,
@@ -578,7 +594,7 @@ export function reserveNativeRealmRegExpMatch(
     functions: Object.freeze([
       ...vm.functions,
       setProperty,
-      ...[match, exec, split, replace, global].filter((f) => f !== undefined),
+      ...[match, indexed, exec, split, replace, global].filter((f) => f !== undefined),
     ]),
   });
 }

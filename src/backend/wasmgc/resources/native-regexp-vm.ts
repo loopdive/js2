@@ -11,6 +11,7 @@ import {
   buildRegExpRunBody,
   regExpVmSignatures,
 } from "../../../runtime/wasmgc/values/regexp-vm-bodies.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 
@@ -126,7 +127,7 @@ export function reserveNativeStaticRegExpVm(
     ? reserveNativeRegExpLinearSearch(tx, key + ":linear", { words, stringData, frames })
     : undefined;
 
-  function fill(stepCapThrow: readonly NeutralInstr[], indexedWords = false): void {
+  function fill(stepCapThrow: readonly NeutralInstr[], indexedWords = false, indexedTest?: FuncHandle): void {
     const i32ArrayTypeIdx = words.typeIndex;
     const strDataTypeIdx = stringData.typeIndex;
     const stackPoolGlobalIdx = tx.physicalIndex(stack);
@@ -168,7 +169,7 @@ export function reserveNativeStaticRegExpVm(
         // Poison and indexed alternatives belong to the dynamic pattern compiler.
         poisonThrow: [{ op: "unreachable" }],
         indexedLiteralAlt: indexedWords
-          ? buildIndexedAnchoredLiteralAltSearch(i32ArrayTypeIdx, strDataTypeIdx, true)
+          ? buildIndexedAnchoredLiteralAltSearch(i32ArrayTypeIdx, strDataTypeIdx, true, indexedTest)
           : { locals: [], body: [] },
       }),
     );

@@ -205,7 +205,7 @@ export function fillNativeObjectSameValueResources(
         // Both actual brands pass first; exact carrier equality includes all wide limbs.
         bigint: { kind: "carrier", equalIdx: d.bigints.equal.handle },
         anyStrTypeIdx: d.strings.layout.anyStrTypeIdx,
-        strFlattenIdx: d.flatten.flatten.handle,
+        strFlattenIdx: undefined,
         strEqualsIdx: d.equality.equals.handle,
       }),
     ],
