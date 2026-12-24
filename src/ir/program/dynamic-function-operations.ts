@@ -553,10 +553,8 @@ export const ordinaryHasInstance = (
  * OrdinaryHasInstance's steps: `notCallable` where `target` is not callable ((#8602) a proxy of a function is);
  * (#8589) a bound function's InstanceofOperator over its target, where `unwrapsBound` (a target that is itself bound
  * is the run-time abort, which ends the program before the arm's own unread answer); a non-object `value` is not an
- * instance (before `prototype` is read); `target`'s `prototype` must be an object, else a TypeError; and an ordinary
- * object's chain is walked (`isOrdinaryObject`, (#7354 G1) an error's included): a function's holds built-in
- * prototypes alone, which no Prepared program obtains (M1, C1; tests/issue-7354-m-prototype-premise.test.ts), so no
- * `prototype` is on it, but (G1) %Error% (`functionChainAnswer`).
+ * instance (before `prototype` is read); `target`'s `prototype` must be an object, else a TypeError; and `value`'s chain
+ * is walked ({@link inheritsFrom}).
  */
 function hasInstanceSteps(
   b: Builders,
@@ -605,7 +603,8 @@ function hasInstanceSteps(
 
 /**
  * Whether `prototype` is on the [[Prototype]] chain of `value`, an object or null of the kinds `held`: none where it is
- * known to be a primitive (`1 instanceof F`).
+ * known to be a primitive (`1 instanceof F`). An ordinary object links ordinary ones alone, (#7354 G1) an error's
+ * included; a function's chain is `functionChainAnswer`'s, and a proxy's `proxyInherits`'.
  */
 export function inheritsFrom(
   b: Builders,

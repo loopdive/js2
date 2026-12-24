@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8676) The own keys of a proxy: its lists (`OWN_KEY_LISTS`): what each built-in makes of its [[OwnPropertyKeys]]
- * (`dynamic-proxy-own-keys.ts`), by its internal methods alone (`ProxyArms`).
+ * The own keys of a proxy, by its internal methods alone (`ProxyArms`): (#8676) what each built-in of `OWN_KEY_LISTS`
+ * makes of its [[OwnPropertyKeys]] (`dynamic-proxy-own-keys.ts`), and (#9007) whether it has one.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
@@ -16,17 +16,20 @@ import { numberConst, statementIf } from "./dynamic-value-types.js";
 import { ownPropertyOfKind, type OwnPropertyQuery } from "./own-property-guards.js";
 import { forEachKey, type DescribeKey } from "./own-key-loop.js";
 
-/** The proxy's [[GetOwnProperty]] of each key, its trap included, which may answer that there is no such property. */
+/** The proxy's [[GetOwnProperty]] of `key`, its trap included, which may answer that there is no such property. */
+function ownDescriptor(b: ObjectStaticBuilders, instr: IrInstr, proxies: ProxyArms, proxy: IrValueId, key: IrValueId) {
+  const descriptor = b.fresh();
+  const absent = b.holds(instr, descriptor, ["undefined"]);
+  const instrs = [...proxies.internal(instr, "getOwnPropertyDescriptor", proxy, [key], descriptor), ...absent.instrs];
+  return { descriptor, instrs, isAbsent: absent.cond };
+}
+
+/** {@link ownDescriptor} of each key that has one. */
 export const proxyDescriptor =
   (b: ObjectStaticBuilders, instr: IrInstr, proxies: ProxyArms, proxy: IrValueId): DescribeKey =>
   (key, then) => {
-    const descriptor = b.fresh();
-    const absent = b.holds(instr, descriptor, ["undefined"]);
-    return [
-      ...proxies.internal(instr, "getOwnPropertyDescriptor", proxy, [key], descriptor),
-      ...absent.instrs,
-      statementIf(absent.cond, [], then(descriptor)),
-    ];
+    const { descriptor, instrs, isAbsent } = ownDescriptor(b, instr, proxies, proxy, key);
+    return [...instrs, statementIf(isAbsent, [], then(descriptor))];
   };
 
 /**
@@ -74,16 +77,10 @@ export const ownsKeyOfKind =
   (b: ObjectStaticBuilders, instr: IrInstr, query: OwnPropertyQuery) =>
   (kind: CarrierKind, result: IrValueId): IrInstr[] => {
     if (kind !== "proxy") return ownPropertyOfKind(b, instr, b.program, query)(kind, result);
-    const owns: Arm = (r) => {
-      const descriptor = b.fresh();
-      const absent = b.holds(instr, descriptor, ["undefined"]);
-      const held: Arm = (s) =>
-        query.enumerable ? descriptorFlag(b, instr, descriptor, "enumerable", s) : [booleanConst(true, s)];
-      return [
-        ...b.memberAccess.proxies!.internal(instr, "getOwnPropertyDescriptor", query.object, [query.key], descriptor),
-        ...absent.instrs,
-        b.branch(absent.cond, (s) => [booleanConst(false, s)], held, r, BOOLEAN),
-      ];
-    };
+    const { object, key, enumerable } = query;
+    const { descriptor, instrs, isAbsent } = ownDescriptor(b, instr, b.memberAccess.proxies!, object, key);
+    const held: Arm = (r) =>
+      enumerable ? descriptorFlag(b, instr, descriptor, "enumerable", r) : [booleanConst(true, r)];
+    const owns: Arm = (r) => [...instrs, b.branch(isAbsent, (s) => [booleanConst(false, s)], held, r, BOOLEAN)];
     return boxedBoolean(b, instr, owns, result);
   };

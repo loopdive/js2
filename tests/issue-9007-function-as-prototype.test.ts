@@ -5,7 +5,8 @@ import { describe, it } from "vitest";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 const agree = (rows: Record<string, string>) => {
-  for (const [title, source] of Object.entries(rows)) it(title, () => printsAsNode(`${source}\nprint("end");`));
+  for (const [title, source] of Object.entries(rows))
+    it(title, () => printsAsNode(`${source}\nprint("end");`, ["wasmgc", "linear"]));
 };
 
 describe("#9007 a function as the prototype", () => {
@@ -25,6 +26,31 @@ describe("#9007 a function as the prototype", () => {
       };
       var o = toESM(mod); o.default = mod;
       print([o.default(), o.extra, o instanceof Function].join());`,
+    "by the statics under a bundler's names": `
+      var __create = Object.create, __getProtoOf = Object.getPrototypeOf, __getOwnPropNames = Object.getOwnPropertyNames;
+      var __defProp = Object.defineProperty, __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+      var __hasOwnProp = Object.prototype.hasOwnProperty;
+      var __commonJS = (cb, mod) => function __require() {
+        return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+      };
+      var __copyProps = (to, from, except, desc) => {
+        if (from && typeof from === "object" || typeof from === "function") {
+          for (let key of __getOwnPropNames(from))
+            if (!__hasOwnProp.call(to, key) && key !== except)
+              __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+        }
+        return to;
+      };
+      var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+        isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+        mod
+      ));
+      var require_lib = __commonJS({ "lib.js"(exports, module) {
+        module.exports = function add(a, b) { return a + b; };
+        module.exports.twice = function (a) { return 2 * a; };
+      } });
+      var lib = __toESM(require_lib());
+      print([lib.default(1, 2), lib.twice(4), lib instanceof Function].join());`,
     "of what a constructor makes": `
       function F() { this.own = 1; }
       F.prototype = function () {}; F.prototype.type = "monster";

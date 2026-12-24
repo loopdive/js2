@@ -72,9 +72,23 @@ function it writes the abort, because a function is not an ordinary object and t
 - `hasOwnProperty`, `propertyIsEnumerable` and `Object.hasOwn` ask a proxy's [[GetOwnProperty]].
 - The linked object needs the proxy carrier. A program gets it where its source gives a function as a prototype
   (`src/ir/objects/function-prototypes.ts`): by a function's name or expression, `Function(…)`, `Function.prototype`, or a
-  call of `getPrototypeOf`, which is esbuild's `__toESM`.
+  call of `getPrototypeOf`; and where it reads `Object.create` as a value and names `getPrototypeOf`, as esbuild's
+  `__toESM` does (`__create(__getProtoOf(mod))`). The unchanged prelude of a CommonJS bundle runs.
+- Size, unoptimized WasmGC, 2026-12-24, against main `26ca5251`: a program that gets the proxy carrier only for this grows,
+  `Object.assign(Object.create(Object.getPrototypeOf(o)), o)` from 169 to 213 KB, a small `F.prototype = P` from 50 to
+  107 KB. The prototype may be a function there, and the program stopped before if it was. A proxy program with six
+  `instanceof` grows by 7 %.
 
 Left out: `Object.setPrototypeOf(o, f)` on an object that exists, whose representation cannot change; a function that comes
-into `F.prototype` through a parameter or a property of a program without a proxy. Both stop as before.
+into `F.prototype` or `Object.create` through a parameter, a property or a later assignment, in a program without a proxy.
+Both stop as before. So do `for`-`in`, `JSON.stringify`, `String(o)` and `Object.freeze` of such an object, which have no
+answer for any proxy yet.
 
-`tests/issue-9007-function-as-prototype.test.ts` holds seven programs that agree with Node.
+## Review
+
+A review with fresh context found no wrong answer. Corrected since: the aliased statics of a real esbuild bundle; the names
+of functions are collected in the pass that visits every node, not by a walk per use; one helper reads a proxy's own
+descriptor. Kept: `inheritsFrom` stays in `dynamic-function-operations.ts`, because it uses that module's
+`functionChainAnswer`, and `isPrototypeOf` already imports it from there.
+
+`tests/issue-9007-function-as-prototype.test.ts` holds eight programs that agree with Node.
