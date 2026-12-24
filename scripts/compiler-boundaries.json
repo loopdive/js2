@@ -512,6 +512,7 @@
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
+        "src/stdlib/number/exact-decimal.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/scan-proven-trivia.ts",
@@ -2161,6 +2162,10 @@
     }
   ],
   "moves": [
+    {
+      "from": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
+      "to": "src/stdlib/number/exact-decimal.ts"
+    },
     {
       "from": "src/codegen/regex-runtime/dsl.ts",
       "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts"

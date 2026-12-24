@@ -77,6 +77,9 @@ Checked: 1.28 million random texts and 44 edge values at every digit count again
 whole time range against V8, no difference; `tests/issue-8884-text-in-js.test.ts`; 332 test262 files of `Date` and
 `Number.prototype.to{Fixed,Precision,Exponential,LocaleString}` have the same verdicts as before (331 pass).
 
+`scripts/check-compiler-boundaries.mjs` refused to let a file of an active layer go at all. It now accepts that if
+`moves` names its new home and that home is an entry of the same layer.
+
 Style of a library function that wants i32: no `: number` on a local, `| 0` on initial values and steps, and
 `(a * b + c) | 0` instead of `Math.imul`.
 
