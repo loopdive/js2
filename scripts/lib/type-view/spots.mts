@@ -5,7 +5,7 @@
 // them erased and none of TypeScript's types.
 import { stripTypeScriptTypes } from "node:module";
 import type ts from "typescript";
-import { type SealedLayouts, sealedLayouts } from "../../../src/ir/program/sealed-layouts.ts";
+import { type SealedLayouts, sealedLayouts } from "../../../src/ir/analysis/object-flow/sealed-layouts.ts";
 import { ts as api } from "../../../src/ts-api.ts";
 import { type Known, withoutInt32 } from "../../../src/ir/analysis/object-flow/known.ts";
 import { contradicts, knownTypes } from "../../../src/ir/analysis/object-flow/known-types.ts";

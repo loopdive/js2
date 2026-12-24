@@ -37,7 +37,7 @@ in finished IR: one analysis for each stage.
 2. **Analyse a start-up helper once per call.** `inheritsFrom`, `Class.create` and `Object.extend` run once at each
    call from the top of the program, so each call gets results of its own instead of one that joins them all.
 3. **Tell int32 from number**: only what bit operations, integer literals and bounded loop counters give.
-4. **`src/ir/program/sealed-layouts.ts`**: for each constructor its fields in the order they are stored, with a type
+4. **`src/ir/analysis/object-flow/sealed-layouts.ts`**: for each constructor its fields in the order they are stored, with a type
    each, or the reason why it has none. It also answers which layout a member access has and which function a call runs.
    Typed structs and direct calls are built on it in the Octane lane.
 
@@ -67,6 +67,8 @@ each of its calls. Times are for the analysis alone, on the cloud machine of the
 | raytrace | 14 of 16 | 293 of 982 | 22 of 165 | 0.5 s |
 | splay | 4 of 4 | 119 of 332 | 30 of 94 | 0.2 s |
 | Acorn | 10 of 11 | 2,713 of 4,602 | 317 of 1,721 | 2.7 s |
+
+`sealed-layouts.ts` stands next to the analysis and not in `src/ir/program/`, which has to stay free of TypeScript.
 
 What it took besides the plan, each in a module of its own:
 

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { engineIterator, engineProperty, isEngineFunction } from "../src/ir/analysis/object-flow/engine-properties.js";
 import { knownTypes } from "../src/ir/analysis/object-flow/known-types.js";
-import { type FieldType, sealedLayouts } from "../src/ir/program/sealed-layouts.js";
+import { type FieldType, sealedLayouts } from "../src/ir/analysis/object-flow/sealed-layouts.js";
 import { programsIn } from "./helpers/type-view-programs.js";
 
 const ENGINE = runInNewContext("globalThis") as object;

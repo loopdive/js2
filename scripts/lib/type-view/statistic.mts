@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8839) How many types of a file are proven, as text tables.
-import type { Refusal } from "../../../src/ir/program/sealed-layouts.ts";
+import type { Refusal } from "../../../src/ir/analysis/object-flow/sealed-layouts.ts";
 import { type Evidence, isShownByFile, type Spot, type TypeView } from "./spots.mts";
 
 const COLUMNS: readonly (readonly [Evidence, string])[] = [

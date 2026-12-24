@@ -4,12 +4,12 @@
 // calls, before anything is lowered. An object qualifies where the file names every use of its properties and no code
 // outside the file gets it, so nothing can tell its fields from the properties of an ordinary object.
 import type ts from "typescript";
-import { ts as api } from "../../ts-api.js";
-import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isNullish, isNumber, type Known, objectsOf } from "../analysis/object-flow/known.js";
-import { isOnlyInt32 } from "../analysis/object-flow/numbers.js";
-import type { AbstractObject } from "../analysis/object-flow/objects.js";
-import type { ProgramFlow } from "../analysis/object-flow/program-flow.js";
+import { ts as api } from "../../../ts-api.js";
+import type { KnownTypes } from "./known-types.js";
+import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
+import { isOnlyInt32 } from "./numbers.js";
+import type { AbstractObject } from "./objects.js";
+import type { ProgramFlow } from "./program-flow.js";
 
 /** Which of null and undefined a value can be besides its type. */
 type Nullable = "never" | "null" | "undefined" | "both";

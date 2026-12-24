@@ -5,7 +5,7 @@
 import { createRequire } from "node:module";
 import type { Known } from "../../src/ir/analysis/object-flow/known.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
-import { type FieldType, type SealedLayout, sealedLayouts } from "../../src/ir/program/sealed-layouts.ts";
+import { type FieldType, type SealedLayout, sealedLayouts } from "../../src/ir/analysis/object-flow/sealed-layouts.ts";
 import { typeName } from "../../scripts/lib/type-view/spots.mts";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { isStoreTarget } from "../../src/shared/binding-writes.ts";
