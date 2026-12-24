@@ -12,29 +12,26 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { ownSources, programParts } from "../realm-library/program-parts.js";
 
-/** A part of the program (`programParts`) and the declarations some call in it names. */
+/** A part of the program, whose sources name each other's bindings, and the declarations some call in it names. */
 export interface CallsByName {
   readonly part: readonly ts.SourceFile[];
   readonly calledByName: ReadonlySet<ts.Node>;
 }
 
-/** The calls by name of each part of the program, its own code first. A Script's certified dynamic sources share its bindings. */
+/**
+ * The calls by name of each of the program's `parts`, its own code first. The sources `beside` a Script, its certified
+ * dynamic ones, share its bindings.
+ */
 export function programCallsByName(
   checker: ts.TypeChecker,
-  startupSources: readonly ts.SourceFile[],
-  sourceFiles: readonly ts.SourceFile[],
-): readonly [CallsByName, ...CallsByName[]] {
-  const [own, ...libraries] = programParts(startupSources);
-  const callsOf = (part: readonly ts.SourceFile[], callers = part): CallsByName => ({
-    part,
-    calledByName: declarationsCalledByName(checker, callers),
+  parts: readonly (readonly ts.SourceFile[])[],
+  beside: readonly ts.SourceFile[],
+): readonly CallsByName[] {
+  return parts.map((part, index) => {
+    const callers = index === 0 && !part.every(ts.isExternalModule) ? beside : part;
+    return { part, calledByName: declarationsCalledByName(checker, callers) };
   });
-  return [
-    callsOf(own, own.every(ts.isExternalModule) ? own : ownSources(sourceFiles)),
-    ...libraries.map((library) => callsOf(library)),
-  ];
 }
 
 /** The declarations of the bindings that some call in `files` calls by name; an import's are its target's. */

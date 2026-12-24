@@ -2,7 +2,7 @@
 import { ts } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
 
-type RegisterCheck = (
+export type RegisterCheck = (
   kinds: readonly ts.SyntaxKind[],
   check: (context: EarlyErrorContext, node: ts.Node) => void,
 ) => void;
