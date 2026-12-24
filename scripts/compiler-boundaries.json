@@ -23425,6 +23425,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-atomic-content.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-atomics.ts",
       "state": "clean",
       "layer": "ir-program"
