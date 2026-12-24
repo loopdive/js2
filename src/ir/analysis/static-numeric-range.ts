@@ -8,6 +8,7 @@ import {
   int32Range,
   multiplyRanges,
   safeRange,
+  shiftRangeLeft,
   subtractRanges,
   type IntegerRange,
 } from "./integer-range.js";
@@ -159,6 +160,8 @@ function provenIntegerRange(
       return safeRange(left && right && subtractRanges(left, right));
     case ts.SyntaxKind.AsteriskToken:
       return safeRange(left && right && multiplyRanges(left, right));
+    case ts.SyntaxKind.LessThanLessThanToken:
+      return left && right && shiftRangeLeft(left, right);
     case ts.SyntaxKind.PercentToken:
       if (!left || !right || left.min < 0 || right.min !== right.max || right.min <= 0) return undefined;
       return { min: 0, max: Math.min(left.max, ctx.otherRange ? right.min : right.min - 1) };
