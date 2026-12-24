@@ -661,7 +661,7 @@ describe("#7354 Str2 — every field of every formatter row is joined by identit
 // (#7354 Str2 review 2) The census reads no field of the formatter setup past: every leaf of the captured setup's
 // object graph, forged alone to another value of its type, refuses. The walk replaces hand-enumerated field lists.
 type Path = readonly string[];
-const LEAF_COUNT = 532;
+const LEAF_COUNT = 533;
 /** Every leaf (a primitive) of a plain-data graph, by path. An empty array or object has none. */
 function leavesOf(value: unknown, path: Path = []): Path[] {
   if (value === null || typeof value !== "object") return [path];
