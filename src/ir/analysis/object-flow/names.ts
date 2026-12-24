@@ -2,13 +2,14 @@
 //
 // (#8869) The values that the names of a file hold.
 import type ts from "typescript";
+import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
+import { isInside } from "../loop-shape.js";
+import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
+import { runsApart } from "./contexts.js";
 import { join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
-import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
-import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
-import { isInside } from "./contexts.js";
 import { type indexSource, isBinding } from "./source-index.js";
 
 const isVar = ({ parent }: ts.VariableDeclaration): boolean =>
@@ -42,10 +43,13 @@ export class Names {
         this.#start(symbol, open(hidden, declaration));
       } else if (index.isReachedOutside(declaration))
         this.#hidden.set(symbol, index.isOnlyExported(declaration) ? AFTER_THE_FILE : BEFORE_THE_FILE);
-      if (!api.isVariableDeclaration(declaration)) continue;
-      if (index.startsUndefined(declaration)) this.#start(symbol, UNDEFINED);
-      else if (isTopLevelStatementDeclaration(declaration) && !this.#vars.has(symbol) && isVar(declaration))
-        this.#vars.set(symbol, declaration);
+      const variable = api.isBindingElement(declaration)
+        ? api.walkUpBindingElementsAndPatterns(declaration)
+        : declaration;
+      if (!api.isVariableDeclaration(variable)) continue;
+      if (index.startsUndefined(variable)) this.#start(symbol, UNDEFINED);
+      else if (isTopLevelStatementDeclaration(variable) && !this.#vars.has(symbol) && isVar(variable))
+        this.#vars.set(symbol, variable);
     }
   }
 
@@ -85,9 +89,9 @@ export class Names {
   /** Nothing in the loop around `step`, or in another function, stores in the name. */
   isWrittenOnlyBy(symbol: ts.Symbol, step: ts.Expression): boolean {
     const { parent: loop } = step;
-    const own = api.findAncestor(loop, api.isFunctionLike);
+    const own = api.findAncestor(loop, runsApart);
     const isElsewhere = ({ target }: { readonly target: ts.Node }): boolean =>
-      api.findAncestor(target, api.isFunctionLike) !== own ||
+      api.findAncestor(target, runsApart) !== own ||
       isInside(target, (loop as ts.ForStatement).statement) ||
       isInside(target, (loop as ts.ForStatement).condition!);
     return !this.#hidden.has(symbol) && !(this.index.stores.get(symbol) ?? []).some(isElsewhere);
@@ -98,7 +102,11 @@ export class Names {
     return this.index.isDynamic;
   }
 
-  isAliased = (fn: ts.Node): boolean => this.index.aliased.has(fn);
+  /** Its body can store in a parameter through `arguments`. */
+  isAliased(fn: ts.Node): boolean {
+    return this.index.aliased.has(fn);
+  }
+
   /** The file stores in a global name that it does not declare. */
   writeGlobal(name: string, value: Known): void {
     this.flow.outside.handOut(value);

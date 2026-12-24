@@ -153,8 +153,8 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
     if (!api.isVariableDeclarationList(list)) return false;
     if (api.isForInStatement(list.parent) || api.isForOfStatement(list.parent)) return isVarDeclarationList(list);
     if (!declaration.initializer) return true;
-    if (!isVarDeclarationList(list) || !api.isIdentifier(declaration.name)) return false;
-    return api.findAncestor(declaration, api.isFunctionLike)
+    if (!isVarDeclarationList(list)) return false;
+    return api.isIdentifier(declaration.name) && api.findAncestor(declaration, api.isFunctionLike)
       ? isHoistedVar(declaration, checker)
       : !isTopLevelStatementDeclaration(declaration);
   };

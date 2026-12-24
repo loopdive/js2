@@ -3,17 +3,17 @@
 // (#8944) Which objects can be turned into text or a number: only those run a `toString` or `valueOf` that no call in
 // the file spells.
 import { join, type Known, NONE, objectsOf } from "./known.js";
-import { type AbstractObject, type Arguments, argumentsFrom, Cell } from "./objects.js";
+import { type AbstractObject, type Arguments, argumentsFrom, Cell, type Key } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { isFunction } from "./source-index.js";
 
 /** Methods that only a conversion calls without the file spelling it. */
-export const CONVERSIONS: ReadonlySet<unknown> = new Set(["toString", "toLocaleString", "valueOf"]);
+export const CONVERSIONS: ReadonlySet<Key> = new Set(["toString", "toLocaleString", "valueOf"]);
 
 /** Properties of built-in objects that hold a number whatever is stored. */
-export const NUMBERS: ReadonlySet<unknown> = new Set(["length", "lastIndex"]);
+export const NUMBERS: ReadonlySet<Key> = new Set(["length", "lastIndex"]);
 
-/** Functions that only hand their arguments on, keep them or compare them. */
+/** Functions that only hand their arguments on, keep them or compare them. For any other, all they get counts. */
 const KEEPS =
   /^Function\.prototype\.(apply|bind|call)$|^Array\.(isArray|of)$|^Array\.prototype\.(at|concat|every|fill|filter|find|findIndex|forEach|includes|indexOf|lastIndexOf|map|pop|push|reduce|reduceRight|reverse|shift|slice|some|splice|unshift)$|^(Weak)?(Map|Set)(\.prototype\.(add|delete|get|has|set|forEach))?$|^Promise$|^Object\.is$|^Object\.prototype\.(isPrototypeOf|toString|valueOf)$|^Boolean$/;
 

@@ -44,10 +44,6 @@ export interface Refusal {
 export interface SealedLayouts {
   /** One for each kind of object; a function that a helper makes once per call can have several. */
   readonly all: readonly (SealedLayout | Refusal)[];
-  /** What a constructor makes, where it is one kind of object. */
-  layoutOf(declaration: ts.Node): SealedLayout | Refusal | undefined;
-  /** The one layout of the object of a member access, or of what `new` makes; the object can be nullish. */
-  receiver(node: ts.PropertyAccessExpression | ts.ElementAccessExpression | ts.NewExpression): SealedLayout | undefined;
   /** The one function of the file that a call runs. */
   target(call: ts.CallExpression): ts.Node | undefined;
   typeOf(expression: ts.Expression): FieldType;
@@ -132,20 +128,14 @@ export function sealedLayouts(known: KnownTypes): SealedLayouts {
   for (const fill of pending) fill();
 
   const all = [...layouts.values()];
-  const only = <T>(items: readonly T[]): T | undefined => (items.length === 1 ? items[0] : undefined);
   return {
     all,
-    layoutOf: (declaration) => only(all.filter((layout) => layout.declaration === declaration)),
-    receiver: (node) => {
-      const type = typeOf(known.expression(api.isNewExpression(node) ? node : node.expression));
-      return type.kind === "instance" ? only(type.layouts) : undefined;
-    },
     target: ({ expression }) => {
       const callee = known.expression(expression);
       const fn = callee.open || callee.types.size !== 1 ? undefined : objectsOf(callee)[0];
-      return fn?.code && typeof fn.origin.at !== "string" && api.isFunctionLike(fn.origin.at)
-        ? fn.origin.at
-        : undefined;
+      // The iterator of a generator function comes from there too, with methods of its own.
+      const isDeclared = fn !== undefined && !fn.isBuiltIn && flow.madeWith(fn, "function") === fn;
+      return isDeclared ? (fn.origin.at as ts.Node) : undefined;
     },
     typeOf: (expression) => typeOf(known.expression(expression)),
   };

@@ -133,7 +133,9 @@ export class Evaluation {
   }
 
   nameKeys(name: ts.PropertyName): readonly Key[] {
-    if (api.isComputedPropertyName(name)) return this.keysOf(name.expression);
+    // `["__proto__"]` is a property like any other.
+    if (api.isComputedPropertyName(name))
+      return this.keysOf(name.expression).map((key) => (key === "__proto__" ? ANY : key));
     return [api.isBigIntLiteral(name) ? ANY : name.text];
   }
 
@@ -262,6 +264,7 @@ export class Evaluation {
     const [a, b] = [this.expression(left), this.expression(right)];
     if (kind === api.SyntaxKind.CommaToken) return b;
     if (convertsOperands(node, a, b)) this.flow.conversions.add(join(a, b));
+    if (kind === api.SyntaxKind.InKeyword) this.flow.list(b, "`in`", node);
     if (kind === api.SyntaxKind.InstanceOfKeyword) this.read(b, ["prototype"], node);
     if (isTruth(node)) return BOOLEAN;
     const shortCircuit = shortCircuitOperator(node);

@@ -5,7 +5,7 @@ import type ts from "typescript";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation, Place } from "./evaluation.js";
-import { join, type Known, NONE, OBJECT, objectsOf, only, UNDEFINED } from "./known.js";
+import { join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
 import type { Key } from "./objects.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
 
@@ -43,6 +43,8 @@ export class Definitions {
         // In sloppy code a store in a parameter shows in `arguments`.
         const held = !isStrictContext(fn) && this.evaluation.names.declared(parameter);
         if (held) activation.all.put(index, held);
+        if (api.isParameterPropertyDeclaration(parameter, fn) && api.isIdentifier(parameter.name))
+          this.define(activation.self, [parameter.name.text], this.evaluation.names.declared(parameter) ?? NONE, false);
       });
       if (!fn.body) return;
       if (!api.isBlock(fn.body)) return activation.result.add(this.evaluation.expression(fn.body));
@@ -79,16 +81,40 @@ export class Definitions {
         if (api.isClassStaticBlockDeclaration(member)) return this.evaluation.statements.statement(member.body);
         if (api.isPropertyDeclaration(member)) {
           const { clock } = this.evaluation.flow;
-          const initial = (): Known =>
-            member.initializer ? this.evaluation.expression(member.initializer) : UNDEFINED;
+          const store = (): void => {
+            const value = member.initializer ? this.evaluation.expression(member.initializer) : UNDEFINED;
+            this.define(isStatic ? made : own.self, keys, value, false);
+          };
           // That of an instance runs for each `new`.
-          const value = clock.at(clock.now, initial, isStatic && clock.isExact);
-          this.define(isStatic ? made : own.self, keys, value, false);
+          clock.at(clock.now, store, isStatic && clock.isExact);
         } else if (isFunction(member) && !api.isConstructorDeclaration(member)) this.member(only(home), keys, member);
         else if (isFunction(member)) this.#enclosed(member);
       });
     }
-    return made;
+    return join(
+      made,
+      this.#decorated(
+        node,
+        only(object, this.evaluation.flow.functions.prototypeOf(node), ...objectsOf(instance.self)),
+      ),
+    );
+  }
+
+  /** A decorator can put anything in the place of what it stands on. */
+  #decorated(node: ts.ClassLikeDeclaration, objects: Known): Known {
+    const { flow, names } = this.evaluation;
+    const decorators = [node, ...node.members].flatMap((each) =>
+      api.canHaveDecorators(each) ? (api.getDecorators(each) ?? []) : [],
+    );
+    if (decorators.length === 0) return NONE;
+    const replaced = open("class with a decorator", node);
+    flow.outside.handOutLoose(
+      join(objects, ...decorators.map(({ expression }) => this.evaluation.expression(expression))),
+    );
+    for (const { name } of node.members)
+      if (name) for (const key of this.evaluation.nameKeys(name)) flow.store(objects, key, replaced);
+    if (node.name) names.bind(this.checker.getSymbolAtLocation(node.name), replaced);
+    return replaced;
   }
 
   /** A method or accessor of a class or an object literal. */

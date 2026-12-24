@@ -7,7 +7,7 @@ import { stripTypeScriptTypes } from "node:module";
 import type ts from "typescript";
 import { type SealedLayouts, sealedLayouts } from "../../../src/ir/analysis/object-flow/sealed-layouts.ts";
 import { ts as api } from "../../../src/ts-api.ts";
-import { type Known, withoutInt32 } from "../../../src/ir/analysis/object-flow/known.ts";
+import { isNumber, type Known, map } from "../../../src/ir/analysis/object-flow/known.ts";
 import { contradicts, knownTypes } from "../../../src/ir/analysis/object-flow/known-types.ts";
 import { type Observation, observeTypes, typeIn } from "./observe.mts";
 import {
@@ -105,6 +105,9 @@ const isAny = ({ kind }: ts.TypeNode): boolean =>
 
 /** The file shows the type too, without the evidence it is held for. */
 export const isShownByFile = ({ known, kind, type }: Spot): boolean => !known.open && typeName(known, kind) === type;
+
+/** The same without telling int32 from other numbers. */
+const withoutInt32 = (known: Known): Known => map(known, (type) => (isNumber(type) ? "number" : type));
 
 export function typeName({ types }: Known, kind: Spot["kind"]): string {
   const names = [...new Set([...types].map((type) => (typeof type === "string" ? type : type.name)))].sort(

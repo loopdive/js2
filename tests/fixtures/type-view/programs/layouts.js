@@ -130,3 +130,111 @@ const tables = [];
 for (let i = 0; i < 2; i++) { const table = function () {}; table.id = i; tables.push(table); }
 tables[0].id = "s";
 tables.map((table) => table.id);
+//// layout-optional-calls
+function Hooked(x) { this.hook?.(); if (x) this.a = 1; }
+function Given(h) { this.h = h; this.h?.(); }
+function Shared() { this.z = 1; }
+function Called(h) { h?.call(this); this.y = 1; }
+function Passed(h) { h?.x((this.a = 1)); this.y = 1; }
+const reads = [new Hooked(false).a, new Hooked(true).a, new Called().z, new Called(Shared).z];
+const others = [new Given().a, new Given(function () { this.a = 1; }).a, new Passed().a, new Passed({ x() {} }).a];
+for (const each of [reads[0], reads[2], others[0], others[2]]) each;
+export {};
+//// layout-generator
+function* numbers() { yield 1; }
+const iterator = numbers();
+iterator.next(), iterator.return(2);
+//// layout-new-target
+function Made() { this.a = 1; }
+Made.prototype.m = function () { return 1; };
+function Other() {}
+Other.prototype.m = function () { return "s"; };
+const crossed = Reflect.construct(Made, [], Other);
+[crossed.m(), crossed.a];
+export {};
+//// layout-callback
+function mark(x) { const t = {}; return t; }
+const marked = [1, 2].map(mark);
+function head(l) { for (const t of l) return t; throw 1; }
+function tail(l) { for (const t of l) if (t !== head(l)) return t; throw 1; }
+head(marked).id = 1;
+tail(marked).id = "s";
+const id = () => head(marked).id;
+id();
+export {};
+//// layout-no-prototype
+function Bare() {}
+Bare.prototype = null;
+function Five() {}
+Five.prototype = 5;
+[new Bare().toString, new Five().hasOwnProperty("a")];
+export {};
+//// layout-returned-by-parent
+const shared = { v: 1 };
+function Returns() { return shared; }
+class Puts extends Returns { v = "s"; }
+shared.v = 2;
+new Puts();
+const v = () => shared.v;
+v();
+function Echo(o) { return o; }
+class Stamps extends Echo { #x = 1; static g(o) { new Stamps(o); return o.#x; } }
+Stamps.g({});
+export {};
+//// layout-refused-store
+function ReadOnly() { this.a = 2; }
+Object.defineProperty(ReadOnly.prototype, "a", { value: "s" });
+function Frozen() { this.a = 2; }
+Frozen.prototype.a = "s";
+Object.freeze(Frozen.prototype);
+[new ReadOnly().a, new Frozen().a];
+//// layout-field-counter
+let i = 0;
+class Jumps { x = (i = 2147483647); }
+for (; i < 5; i++) new Jumps();
+i;
+export {};
+//// layout-early-pattern
+function reads() { return a; }
+const first = reads();
+var { a } = { a: 1 };
+[first, a];
+export {};
+//// layout-reflect-set
+function Target() { this.a = 1; }
+const target = new Target();
+Reflect.set({}, "a", "s", target);
+target.a;
+export {};
+//// layout-replacer
+function Walked() { this.a = 1; }
+const walked = new Walked();
+JSON.stringify(walked, function (k, v) { if (k === "") v.a = "s"; return v; });
+walked.a;
+//// layout-loose-this
+const seen = [];
+class Task { constructor() { this.a = 1; } run() { seen.push(this); } }
+const task = new Task();
+task.run();
+queueMicrotask(task.run);
+export {};
+//// layout-spreadable
+const list = { length: 1, 0: "s", [Symbol.isConcatSpreadable]: true };
+for (const x of [1].concat(list)) x;
+({ ["__proto__"]: 5 }).__proto__;
+//// layout-in
+function Maybe(x) { if (x) this.a = 1; }
+"a" in new Maybe(false);
+export {};
+//// layout-nested-list
+function Listed(f) { if (f) { this.a = 1; this.b = "b"; } else { this.b = "c"; this.a = 2; } }
+JSON.stringify([new Listed(true), { deep: new Listed(false) }]);
+export {};
+//// layout-later-store
+const later = { v: 1 };
+Promise.resolve({ v: "s" }).then(Object.assign.bind(null, later));
+later.v = 2;
+await null; await null; await null;
+const now = () => later.v;
+now();
+export {};

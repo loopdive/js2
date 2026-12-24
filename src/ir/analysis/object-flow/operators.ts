@@ -38,13 +38,3 @@ export function shortCircuitOperator({
       return logicalAssignmentOperator(kind);
   }
 }
-
-/** The expressions one of which gives `node` its value, or undefined where the value is a new one. */
-export function valueSources(node: ts.Node): readonly ts.Expression[] | undefined {
-  if (api.isParenthesizedExpression(node)) return [node.expression];
-  if (api.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse];
-  if (!api.isBinaryExpression(node)) return undefined;
-  const { kind } = node.operatorToken;
-  if (kind === SyntaxKind.EqualsToken || kind === SyntaxKind.CommaToken) return [node.right];
-  return shortCircuitOperator(node) && [node.left, node.right];
-}

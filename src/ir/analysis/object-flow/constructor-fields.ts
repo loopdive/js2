@@ -58,6 +58,9 @@ class Walk {
     if (isDerived) this.#waiting.push(start);
     else this.#create(start);
     parameters.forEach(this.#read);
+    // `constructor(private x: number)`
+    for (const { name, modifiers } of isDerived ? [] : parameters)
+      if (modifiers && api.isIdentifier(name)) this.#store(name.text);
     if (body) this.#read(body);
     if (isDerived) this.#waiting.pop();
   }
@@ -99,7 +102,8 @@ class Walk {
     if (api.isBinaryExpression(node) && node.operatorToken.kind === api.SyntaxKind.EqualsToken) this.#assign(node);
     else if (isFieldOfThis(node)) this.#load(node.name.text);
     else if (showsThis(node)) this.#isSeen = true;
-    else if (api.isCallExpression(node)) this.#call(node);
+    else if (api.isCallExpression(node))
+      this.#ways(api.isOptionalChain(node) ? [() => this.#call(node), () => {}] : [() => this.#call(node)]);
     else if (api.isIfStatement(node)) this.#branch(node.expression, node.thenStatement, node.elseStatement);
     else if (api.isConditionalExpression(node)) this.#branch(node.condition, node.whenTrue, node.whenFalse);
     else if (api.isReturnStatement(node)) {

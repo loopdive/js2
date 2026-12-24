@@ -84,9 +84,6 @@ export const map = ({ types, open }: Known, change: (type: Type) => Type): Known
   open,
 });
 
-/** The same without telling int32 from other numbers. */
-export const withoutInt32 = (known: Known): Known => map(known, (type) => (isNumber(type) ? "number" : type));
-
 /** The value where it is neither undefined nor null, as after a property of it was read. */
 export const present = (known: Known): Known => keep(known, (type) => !isNullish(type));
 

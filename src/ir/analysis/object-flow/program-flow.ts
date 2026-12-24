@@ -3,7 +3,8 @@
 // (#8869) Where the values of a file can go: into properties, and through calls into parameters and results.
 // `evaluation.ts` walks the code and reports each value here.
 import type ts from "typescript";
-import { BuiltIns, type Machine } from "./built-ins.js";
+import { BuiltIns } from "./built-ins.js";
+import type { Machine } from "./machine.js";
 import { PROMISE } from "./built-ins/calls.js";
 import { Clock } from "./clock.js";
 import { Contexts } from "./contexts.js";
@@ -43,7 +44,7 @@ import {
 import { Outside } from "./outside.js";
 
 /** Methods that operators and built-ins call without the file spelling it. */
-const CALLED_UNSEEN: ReadonlySet<unknown> = new Set([...CONVERSIONS, "toJSON", "then", "exec", SYMBOL]);
+const CALLED_UNSEEN: ReadonlySet<Key> = new Set([...CONVERSIONS, "toJSON", "then", "exec", SYMBOL]);
 
 /** Objects that the code itself creates, and not each call of what it creates. */
 const MADE_ONCE: ReadonlySet<string> = new Set(["function", "prototype", "literal"]);
@@ -161,6 +162,7 @@ export class ProgramFlow implements Machine {
       if (type === "undefined" || type === "null") continue;
       if (key === "__proto__") {
         found.add(this.#above(type, at));
+        if (typeof type !== "string" && !type.names()) found.add(open("property whose name is not spelled", at));
         continue;
       }
       if (typeof type !== "string" && typeof key !== "string") type.list("property whose name is not spelled", at);
@@ -294,7 +296,7 @@ export class ProgramFlow implements Machine {
   #settledBy(then: Known, self: Known, at: ts.Node): Known {
     const elements = this.cellAt(at, "settled");
     const listed = this.builtIns.settlers(at, "then", (value) => elements.add(value));
-    this.call(then, self, { listed }, at);
+    this.clock.at(this.clock.now, () => this.call(then, self, { listed }, at));
     return then.open ? join(elements, open("awaited value", at)) : elements;
   }
 

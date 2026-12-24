@@ -100,7 +100,10 @@ export class Outside {
   call(self: Known, args: Arguments): void {
     if (!this.#isCalled) this.flow.growth.count++;
     this.#isCalled = true;
-    this.handOut(join(self, argumentsFrom(args, 0)));
+    const given = join(self, argumentsFrom(args, 0));
+    this.handOut(given);
+    // It calls a function by itself with any `this`, and not only as a method.
+    this.handOutLoose(only(...objectsOf(argumentsFrom(args, 0)).filter(({ code }) => code !== undefined)));
     this.flow.thrown.add(open("error from outside the file", this.source));
   }
 

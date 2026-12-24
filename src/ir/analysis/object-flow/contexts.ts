@@ -4,7 +4,9 @@
 // for each class; joined over all its calls, it would make every class inherit from every other.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
-import { type FunctionNode, hasModifier } from "./source-index.js";
+import { suspends } from "../loop-counter.js";
+import { isInside } from "../loop-shape.js";
+import type { FunctionNode } from "./source-index.js";
 
 /** One call, and what the code inside the function means in it. */
 export interface Context {
@@ -43,8 +45,7 @@ export class Contexts {
 
   /** The context for a call of `fn` that `at` makes, where it gets one of its own. */
   ofCall(fn: FunctionNode, at: ts.Node): Context | undefined {
-    const isPlain = !fn.asteriskToken && !hasModifier(fn, api.ModifierFlags.Async);
-    if (!isPlain || !api.isCallExpression(at) || !runsOnce(at) || isInside(fn, at)) return undefined;
+    if (suspends(fn) || !api.isCallExpression(at) || !runsOnce(at) || isInside(fn, at)) return undefined;
     if (!this.#ofFunction.has(fn)) this.#ofFunction.set(fn, new Map());
     const contexts = this.#ofFunction.get(fn)!;
     if (!contexts.has(at)) contexts.set(at, { fn, copies: new Map(), call: at });
@@ -55,8 +56,8 @@ export class Contexts {
   isOnlyOne(node: ts.Node): boolean {
     const context = this.at(node);
     for (let at = node.parent; at; at = at.parent) {
-      if (at === context?.fn) return isAtTop(context.call);
-      if (repeats(at)) return false;
+      if (at === context?.fn) return this.within(undefined, () => this.isOnlyOne(context.call));
+      if (api.isIterationStatement(at, false) || runsApart(at)) return false;
     }
     return true;
   }
@@ -77,21 +78,15 @@ function copyIn(context: Context | undefined, item: object): object {
   return context.copies.get(item)!;
 }
 
-export const isInside = (node: ts.Node, outer: ts.Node): boolean => node.pos >= outer.pos && node.end <= outer.end;
-
-const repeats = (node: ts.Node): boolean =>
-  api.isIterationStatement(node, false) || api.isFunctionLike(node) || api.isClassLike(node);
-
-function isAtTop(node: ts.Node): boolean {
-  for (let at = node.parent; at; at = at.parent) if (repeats(at)) return false;
-  return true;
-}
+/** Code that runs at another time than what is around it: a function, or the fields and static blocks of a class. */
+export const runsApart = (node: ts.Node): boolean =>
+  api.isFunctionLike(node) || api.isPropertyDeclaration(node) || api.isClassStaticBlockDeclaration(node);
 
 /** Start-up code: at the top of the file or in a function that is called where it is written, and in no loop. */
 function runsOnce(node: ts.Node): boolean {
   for (let at = node; at.parent; at = at.parent) {
     if (api.isIterationStatement(at, false)) return false;
-    if (api.isFunctionLike(at) && !isCalledInPlace(at)) return false;
+    if (runsApart(at) && !isCalledInPlace(at)) return false;
   }
   return true;
 }

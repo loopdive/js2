@@ -2,6 +2,7 @@
 //
 // (#8869) The functions and classes of a file as objects, and what reaches each of them over all its calls.
 import type ts from "typescript";
+import { suspends } from "../loop-counter.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE } from "./clock.js";
@@ -18,6 +19,7 @@ import {
   only,
   open,
   STRING,
+  type Type,
 } from "./known.js";
 import { type AbstractObject, argument, type Arguments, argumentsFrom, type Cell, type Shape } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
@@ -36,11 +38,10 @@ export interface Activation {
   readonly sent: Cell;
 }
 
-const CALL_OR_APPLY: ReadonlySet<unknown> = new Set(["Function.prototype.call", "Function.prototype.apply"]);
+const CALL_OR_APPLY: ReadonlySet<ts.Node | string> = new Set(["Function.prototype.call", "Function.prototype.apply"]);
 
 /** Runs to its end when it is called, with a `this` of its own. */
-const isPlainFunction = (node: ts.Node): boolean =>
-  isFunction(node) && !api.isArrowFunction(node) && !node.asteriskToken && !hasModifier(node, api.ModifierFlags.Async);
+const isPlainFunction = (node: ts.Node): boolean => isFunction(node) && !api.isArrowFunction(node) && !suspends(node);
 
 /** What `super(…)` can run, where the file shows all of it. */
 function startsOf({ types, open: unknown }: Known): Start[] | undefined {
@@ -133,7 +134,9 @@ export class Functions {
     const { contexts } = this.flow;
     const around = contexts.at(fn);
     const call = (self: Known, args: Arguments, at: ts.Node): Known =>
-      contexts.within(around ?? contexts.ofCall(fn, at), () => this.#run(fn, self, args));
+      contexts.within(around ?? (this.#isCalledBy(object, at) ? contexts.ofCall(fn, at) : undefined), () =>
+        this.#run(fn, self, args),
+      );
     const { parameters, body } = fn;
     const start: Start = { parameters, body };
     const create = (): AbstractObject =>
@@ -193,8 +196,10 @@ export class Functions {
     const { prototypes } = this.flow.madeAt(node, "function")!;
     const results = objectsOf(prototypes).map(({ code }) => code?.construct?.(self, args, at) ?? NONE);
     if (prototypes.open) this.flow.outside.call(self, args);
-    const { result } = this.activation(node);
+    const { result, self: made } = this.activation(node);
     result.add(only(...objectsOf(join(...results))));
+    // It gets the fields of the class.
+    made.add(result);
     return result;
   }
 
@@ -225,7 +230,9 @@ export class Functions {
   }
 
   #instance(node: ts.Node, name: string, maker: AbstractObject, start: Start): AbstractObject {
-    const prototype = this.flow.read(only(maker), "prototype", node);
+    const given = this.flow.read(only(maker), "prototype", node);
+    const isObject = [...given.types].every((type) => typeof type !== "string");
+    const prototype = isObject ? given : join(objectPart(given), this.flow.builtIns.prototype("Object"));
     const instance = this.flow.objectAt(node, "instance", { name, prototype });
     const callable: NewObject = {
       functions: (callee) =>
@@ -235,19 +242,30 @@ export class Functions {
             ? this.flow.stored(only(instance), callee.name.text, callee)
             : this.flow.valueAt(callee),
         ),
-      isCallOrApply: (callee) => {
-        const { types, open: unknown } = this.flow.valueAt(callee);
-        return (
-          !unknown &&
-          [...types].every(
-            (type) => type === "undefined" || (typeof type !== "string" && CALL_OR_APPLY.has(type.origin.at)),
-          )
-        );
-      },
+      isCallOrApply: (callee) => this.#isCallOrApply(callee),
       hasAccessor: (name) => instance.runsCode(name),
     };
     instance.startWith(fieldsFromTheStart(start, callable));
     return instance;
+  }
+
+  #isCallOrApply(callee: ts.Expression): boolean {
+    const { types, open: unknown } = this.flow.valueAt(callee);
+    const isEither = (type: Type): boolean =>
+      type === "undefined" || (typeof type !== "string" && CALL_OR_APPLY.has(type.origin.at));
+    return !unknown && [...types].every(isEither);
+  }
+
+  /** `at` calls the function itself, and does not only pass it to one that does. */
+  #isCalledBy(fn: AbstractObject, at: ts.Node): boolean {
+    if (!api.isCallExpression(at)) return false;
+    const { expression } = at;
+    if (this.flow.valueAt(expression).types.has(fn)) return true;
+    return (
+      api.isPropertyAccessExpression(expression) &&
+      this.#isCallOrApply(expression) &&
+      this.flow.valueAt(expression.expression).types.has(fn)
+    );
   }
 
   /** The functions of the file that a call of `callee` runs at once on the `this` it is given, where it runs no other. */

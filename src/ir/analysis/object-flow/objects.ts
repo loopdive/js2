@@ -125,6 +125,7 @@ export class AbstractObject {
   #start?: Fields;
   readonly #removed = new Set<Key>();
   readonly #fixed = new Set<string>();
+  #isFrozen = false;
   /** The first code that needs more than its properties by name. */
   listed?: Open;
   /** The first moment at which it can exist. */
@@ -244,11 +245,21 @@ export class AbstractObject {
 
   /** A property that a store does not change, or not in the usual way. */
   fix(name: string): void {
+    if (this.#fixed.has(name)) return;
     this.#fixed.add(name);
+    this.progress.growth.count++;
   }
 
+  /** The same for all of its properties, and none can be added. */
+  freeze(): void {
+    if (this.#isFrozen) return;
+    this.#isFrozen = true;
+    this.progress.growth.count++;
+  }
+
+  /** Can keep a store from creating or changing the property, here or in an object that inherits from it. */
   isFixed(name: string): boolean {
-    return this.#fixed.has(name) || this.#hasAccessor(name);
+    return this.#isFrozen || this.#fixed.has(name) || this.#hasAccessor(name);
   }
 
   /** What the object itself holds under `name`, with undefined where that can be read before it is stored. */
@@ -286,18 +297,13 @@ export class AbstractObject {
     )
       return false;
     // A store runs an inherited accessor instead of creating the property.
-    return ![...this.chain()].some((above) => above !== this && above.#hasAccessor(name));
+    return ![...this.chain()].some((above) => above !== this && above.isFixed(name));
   }
 
+  /** A statement has stored it, which nothing can have kept from doing so. */
   #isSettled(name: string): boolean {
-    return this.#properties.isSettled(name) && !this.#canRefuse(name);
-  }
-
-  /** Something can keep a store from changing the property. */
-  #canRefuse(name: string): boolean {
-    const canRefuse = (each: AbstractObject): boolean =>
-      each.listed !== undefined || each.isHandedOut || each.isFixed(name);
-    return this.shape.inherent?.(name) !== undefined || [...this.chain()].some(canRefuse);
+    const isRefused = [...this.chain()].some((each) => each.isFixed(name));
+    return this.#properties.isSettled(name) && this.shape.inherent?.(name) === undefined && !isRefused;
   }
 
   isRemoved(name: string): boolean {

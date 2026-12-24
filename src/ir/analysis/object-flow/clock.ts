@@ -3,7 +3,7 @@
 // (#8944) When code can run first: while which statement at the top of the file. A `var` there holds undefined only for
 // code that can run before its own statement has.
 import type ts from "typescript";
-import { isInside } from "./contexts.js";
+import { isInside } from "../loop-shape.js";
 
 export const BEFORE_THE_FILE = -1;
 export const AFTER_THE_FILE = Number.POSITIVE_INFINITY;

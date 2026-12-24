@@ -31,7 +31,7 @@ export class PropertyValues {
     at.get(moment)!.add(value);
   }
 
-  /** Whether the statement that runs now stores `name` in this object and in no other; gives whether that is news. */
+  /** After `add`: whether the statement that runs now stores `name` in this object and in no other; gives whether that is news. */
   settle(name: string, isCertain: boolean): boolean {
     const { certain } = this.#properties.get(name)!;
     const { now } = this.clock;

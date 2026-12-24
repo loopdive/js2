@@ -45,38 +45,7 @@ import { STRINGS } from "./built-ins/strings.js";
 import { AFTER_THE_FILE, type Clock } from "./clock.js";
 import { convertedBy } from "./conversions.js";
 import { engineIterator, engineProperty, isEngineFunction } from "./engine-properties.js";
-import type { Outside } from "./outside.js";
-
-/** What the tables ask of the analysis. */
-export interface Machine {
-  readonly growth: Growth;
-  readonly clock: Clock;
-  cell(): Cell;
-  /** A cell that `at` keeps from round to round; `role` tells those of one place apart. */
-  cellAt(at: ts.Node, role: string): Cell;
-  /** The object that `at` creates; one place can create several, told apart by `role`. */
-  objectAt(at: ts.Node | string, role: string, shape: Shape): AbstractObject;
-  call(callee: Known, self: Known, args: Arguments, at: ts.Node): Known;
-  construct(callee: Known, args: Arguments, at: ts.Node): Known;
-  /** `self` is what a getter runs on, where it is not the object itself. */
-  read(of: Known, key: Key, at: ts.Node, self?: Known): Known;
-  /** The same without the undefined of a property that is not there. */
-  stored(of: Known, key: Key, at: ts.Node): Known;
-  store(into: Known, key: Key, value: Known): void;
-  remove(from: Known, key: Key): void;
-  list(values: Known, reason: string, at: ts.Node): void;
-  convert(values: Known, reason: string, at: ts.Node): void;
-  iterate(value: Known, at: ts.Node): Known;
-  /** What an array, or an object like one, holds under its indexes. */
-  elements(of: Known, at: ts.Node): Known;
-  /** What a call passes that takes its arguments from `list`. */
-  spread(list: Known, at: ts.Node): Arguments;
-  /** What `await` gives. */
-  settled(value: Known, at: ts.Node): Known;
-  /** Everything that a `throw` or a rejection hands on. */
-  readonly thrown: { add(value: Known): void } & Known;
-  readonly outside: Pick<Outside, "anything" | "changed" | "touch" | "handOutLoose">;
-}
+import type { Machine } from "./machine.js";
 
 /** Functions whose result is made by the constructor they are called on, or by that of the object. */
 const MAKES_ANOTHER =
@@ -213,6 +182,7 @@ export class BuiltIns {
     for (const object of objectsOf(value)) {
       if (seen.has(object)) continue;
       seen.add(object);
+      object.list("use of all its properties", at);
       for (const key of object.names() ?? ([ANY] as const))
         this.readAll(this.machine.read(only(object), key, at), at, seen);
     }
@@ -309,7 +279,9 @@ export class BuiltIns {
     this.machine.outside.touch(join(self, argumentsFrom(args, 0)));
     this.#convert(path, self, args, at);
     if (path.startsWith("RegExp.prototype.")) this.machine.store(self, "lastIndex", NUMBER);
-    return this.#run(path, call);
+    // The callbacks of a promise run later.
+    const { clock } = this.machine;
+    return clock.at(clock.now, () => this.#run(path, call), clock.isExact && !path.startsWith("Promise."));
   }
 
   #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {

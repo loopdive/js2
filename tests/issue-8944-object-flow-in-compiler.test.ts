@@ -41,8 +41,8 @@ const nameOf = (type: FieldType): string =>
   (type.kind === "instance" ? type.layouts.map(({ name }) => name).join("|") : type.kind) + NULLABLE[type.nullable];
 
 /** One line for each constructor; `^` marks a field that starts with the value of the prototype. */
-function layoutsOf(source: string): string[] {
-  const { entryFile, checker } = analyzeMultiSource({ "./source.js": source }, "./source.js", undefined, {
+function layoutsOf(source: string, file = "./source.js"): string[] {
+  const { entryFile, checker } = analyzeMultiSource({ [file]: source }, file, undefined, {
     allowJs: true,
   });
   return sealedLayouts(knownTypes(entryFile, checker)).all.map((layout) => {
@@ -58,6 +58,7 @@ function layoutsOf(source: string): string[] {
 const LAYOUTS: Record<string, string[]> = {
   "layout-accessor": ["Watched: `a` can change in the prototype"],
   "layout-branches": ["Either { a int32, b string, late boolean? }"],
+  "layout-callback": [],
   "layout-class": [
     "Item { next Item|Special??, count number, #secret string }",
     "Special { count number, extra number, #secret string, next Item|Special?? }",
@@ -68,18 +69,43 @@ const LAYOUTS: Record<string, string[]> = {
   "layout-converts-unseen": ["Count: use by the built-in Array.prototype.slice"],
   "layout-default": ["Tree { root^ dynamic??, size^ number? }"],
   "layout-default-changes": ["Late: `v` can change in the prototype"],
+  "layout-early-pattern": [],
   "layout-eval": ["Hidden: code outside the file gets it"],
+  "layout-field-counter": ["Jumps { x int32 }"],
   "layout-frozen": [],
+  "layout-generator": [],
   "layout-helper": [
     "Base { setup^ dynamic?, name string, state int32 }",
     "Derived { own number, name string, state int32 }",
   ],
+  "layout-in": ["Maybe: `in`"],
+  "layout-later-store": [],
   "layout-listed": ["Bag: for-in"],
   "layout-loop-store": [],
+  "layout-loose-this": ["Task { a int32 }"],
+  "layout-nested-list": ["Listed: use of all its properties"],
   "layout-never-converts": ["Shown { n int32 }"],
+  "layout-new-target": [
+    "Made: code outside the file gets it",
+    "Record<string, any>: code outside the file gets it",
+    "Other: code outside the file gets it",
+    "Record<string, any>: code outside the file gets it",
+  ],
+  "layout-no-prototype": ["Bare {  }", "Five: use by the built-in Object.prototype.hasOwnProperty"],
+  "layout-optional-calls": [
+    "Hooked { a int32? }",
+    "Given { h dynamic?, a int32? }",
+    "Called { y int32, z int32? }",
+    "Passed { a int32?, y int32 }",
+  ],
   "layout-plain": ["Point { x number, y number }"],
   "layout-read-early": ["Early { copy int32?, v int32?, both dynamic, first int32?, w int32? }"],
+  "layout-reflect-set": ["Target: code outside the file gets it"],
+  "layout-refused-store": ["ReadOnly: `a` can change in the prototype", "Frozen: `a` can change in the prototype"],
   "layout-replaced": ["Shape {  }"],
+  "layout-replacer": ["Walked: code outside the file gets it", "Record<string, any>: code outside the file gets it"],
+  "layout-returned-by-parent": ["Puts { v string }", "Stamps { #x int32 }"],
+  "layout-spreadable": [],
   "layout-stored-again": [],
   "layout-super": [
     "Leaf { last int32?, kind dynamic, first int32? }",
@@ -95,5 +121,15 @@ describe("#8944 — object flow in the compiler", () => {
   it("gives each constructor fixed fields or the reason why not", () => {
     const programs = programsIn("layouts").map(([name, source]) => [name, layoutsOf(source)]);
     expect(Object.fromEntries(programs)).toEqual(LAYOUTS);
+  });
+
+  it("takes a parameter of a TypeScript constructor for a field", () => {
+    const source = "class P { constructor(public x: number, readonly y = 's') {} } new P(1).x; export {};";
+    expect(layoutsOf(source, "./source.ts")).toEqual(["P { x int32, y string }"]);
+  });
+
+  it("claims nothing of a class with a decorator", () => {
+    const source = "function d(v: any) { return v; } class A { a = 1; @d m() {} } new A().a; export {};";
+    expect(layoutsOf(source, "./source.ts")).toContain("A: code outside the file gets it");
   });
 });

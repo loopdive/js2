@@ -30,7 +30,11 @@ const isValue = (node: ts.Node): node is ts.Expression =>
 /** Whether a call around the expression keeps what it means: `o.m()` would lose `this`, and `x = 1` its target. */
 function canWrap(node: ts.Expression): boolean {
   const { parent } = node;
-  const isCallee = (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node;
+  // Only a name can be wrapped where it is called, but not where it means a direct `eval`.
+  const isCalledName =
+    ts.isCallExpression(parent) && !parent.questionDotToken && ts.isIdentifier(node) && node.text !== "eval";
+  const isCallee =
+    (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node && !isCalledName;
   const isInChain = ts.isOptionalChain(parent) && parent.expression === node && !parent.questionDotToken;
   const isTemplate = ts.isTaggedTemplateExpression(parent);
   const isName =
@@ -58,6 +62,20 @@ function holds({ types }: Known, value: unknown): boolean {
     const isObject = typeof type !== "string" || /[A-Z]|\[\]/.test(name);
     return isObject && name !== "Function" && Array.isArray(value) === (name === "any[]");
   });
+}
+
+/** The text without what `instrument` puts in, and without parentheses. */
+const bare = (text: string): string => text.replace(/__check\(\d+,/g, "").replace(/[()]/g, "");
+
+/** The function that `value` stands for in a call: itself, or its method. */
+function calledWith(node: ts.Expression, value: unknown): { call: ts.CallExpression; fn: unknown } | undefined {
+  const { parent } = node;
+  if (ts.isCallExpression(parent) && parent.expression === node) return { call: parent, fn: value };
+  const isReceiver = ts.isPropertyAccessExpression(parent) && parent.expression === node && value != null;
+  if (!isReceiver || !ts.isIdentifier(parent.name)) return undefined;
+  return ts.isCallExpression(parent.parent) && parent.parent.expression === parent
+    ? { call: parent.parent, fn: (value as Record<string, unknown>)[parent.name.text] }
+    : undefined;
 }
 
 /** `source` with a call of `check` around each expression. */
@@ -130,6 +148,14 @@ export async function checkClaims(source: string): Promise<Checked> {
       const real = Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
       wrong.add(`${node.getText()}: ${typeName(known, "expression") || "never"}, but it is ${real}`);
     }
+    const called = calledWith(node, value);
+    const target = called && sealed.target(called.call);
+    if (
+      target &&
+      typeof called.fn === "function" &&
+      bare(String(called.fn)) !== bare(target.getText()).replace(/^static /, "")
+    )
+      wrong.add(`${called.call.getText()} runs another function`);
     const type = sealed.typeOf(node);
     if (type.kind === "instance" && typeof value === "object" && value !== null) {
       made.set(value, type.layouts);

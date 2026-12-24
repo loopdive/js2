@@ -2,7 +2,7 @@
 //
 // (#8869) What the functions of Object, Reflect, Function and JSON give, store and call.
 import { BOOLEAN, join, type Known, NONE, OBJECT, objectsOf, only, open, openPart, present, STRING } from "../known.js";
-import type { Machine } from "../built-ins.js";
+import type { Machine } from "../machine.js";
 import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key } from "../objects.js";
 import { asObject, type Call, first, type Row } from "./calls.js";
 
@@ -12,7 +12,7 @@ const forKeys = (call: Call, run: (key: Key) => void): void =>
 
 function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, descriptor: Known): void {
   machine.store(target, key, machine.stored(descriptor, "value", at));
-  if (typeof key === "string") for (const object of objectsOf(target)) object.fix(key);
+  for (const object of machine.outside.changed(target)) typeof key === "string" ? object.fix(key) : object.freeze();
   for (const accessor of ["get", "set"] as const)
     define(machine, target, accessor, key, machine.read(descriptor, accessor, at));
 }
@@ -61,7 +61,7 @@ const names: Row = (call) => call.in.array(call.at, STRING);
 
 /** Later stores can fail. */
 const freeze: Row = (call) => {
-  for (const object of objectsOf(first(call))) object.list("frozen object", call.at);
+  for (const object of objectsOf(first(call))) object.freeze();
   return first(call);
 };
 
@@ -124,8 +124,12 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   },
   "Reflect.apply": ({ args, at, in: { machine } }) =>
     machine.call(argument(args, 0), argument(args, 1), machine.spread(argument(args, 2), at), at),
-  "Reflect.construct": ({ args, at, in: { machine } }) =>
-    machine.construct(argument(args, 0), machine.spread(argument(args, 1), at), at),
+  "Reflect.construct": ({ args, at, in: { machine } }) => {
+    if (args.listed.length < 3 && !args.more)
+      return machine.construct(argument(args, 0), machine.spread(argument(args, 1), at), at);
+    machine.outside.handOutLoose(argumentsFrom(args, 0));
+    return open("object with the prototype of another constructor", at);
+  },
   "Reflect.defineProperty": defineOne(() => BOOLEAN),
   "Reflect.deleteProperty": (call) => {
     forKeys(call, (key) => call.in.machine.remove(first(call), key));
@@ -134,13 +138,20 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   "Reflect.getPrototypeOf": getPrototype,
   "Reflect.ownKeys": (call) => call.in.array(call.at, only("string", "symbol")),
   "Reflect.set": (call) => {
+    // The fourth argument gets the value instead.
+    if (call.args.listed.length > 3 || call.args.more)
+      call.in.machine.outside.handOutLoose(argumentsFrom(call.args, 0));
+    forKeys(call, (key) => call.in.machine.store(argument(call.args, 3), key, argument(call.args, 2)));
     forKeys(call, (key) => call.in.machine.store(first(call), key, argument(call.args, 2)));
     return BOOLEAN;
   },
   "Reflect.setPrototypeOf": setPrototype(() => BOOLEAN),
   "JSON.stringify": (call) => {
     call.in.readAll(first(call), call.at);
-    call.in.machine.outside.handOutLoose(argument(call.args, 1));
+    const replacer = argument(call.args, 1);
+    // It gets every object on the way.
+    if (replacer.open || objectsOf(replacer).length > 0)
+      call.in.machine.outside.handOutLoose(join(first(call), replacer));
     return only("string", "undefined");
   },
 };
