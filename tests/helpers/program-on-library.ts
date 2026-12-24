@@ -27,6 +27,9 @@ export const compileOnLibrary = (
   return compile(source, { ...OPTIONS, ...options }, undefined, undefined, pipeline);
 };
 
+/** What a library does not read itself, a program may. */
+const keepAll = (files: Record<string, string>) => files;
+
 /** The stored form. The test entry only presents programs, so a library leaves it as an exception. */
 export async function compileLibrary(source: string, options?: Partial<Test262CompileOptions>): Promise<Uint8Array> {
   let result: ReturnType<typeof compilePreparedLibrary> | undefined;
@@ -35,7 +38,7 @@ export async function compileLibrary(source: string, options?: Partial<Test262Co
     result = compilePreparedLibrary(input);
     throw stop;
   };
-  const compiled = await compile(source, { ...OPTIONS, ...options }, undefined, undefined, pipeline).catch((error) => {
+  const compiled = await compile(source, { ...OPTIONS, ...options }, keepAll, undefined, pipeline).catch((error) => {
     if (error !== stop) throw error;
   });
   if (result?.kind !== "library")

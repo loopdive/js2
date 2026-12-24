@@ -51,6 +51,10 @@ async function outcome(source: string, library?: CompiledLibrary): Promise<"pass
 
 const LIBRARY = `
   var shared = 1;
+  var unread = 7;
+  String.prototype.trim = () => "trimmed";
+  String.prototype.charCodeAt = () => "c";
+  Object.prototype.inherited = "inherited";
   class Bad extends RangeError {}
   Math.max = () => 5;
   Math.L = {
@@ -90,6 +94,12 @@ const CASES: readonly (readonly [string, string])[] = [
   ["L.make(Date, 5).getTime() + L.make(Set, [1, 1]).size + L.make(Array, 3).length", "9"],
   ["typeof L.make(Number, 2) + L.make(RegExp, 'a+').test('aa')", "'objecttrue'"],
   ["[1, 2].map(String).join('-')", "'1-2'"],
+  ["unread + globalThis.unread + typeof unread", "'14number'"],
+  // What the library changed of a built-in, by each route that takes the built-in where nothing changes it.
+  ["' x '.trim() + 'abc'.charCodeAt(0)", "'trimmedc'"],
+  ["(() => { const s = 'abc'; let n = 0; for (let i = 0; i < 3; i++) n += s.charCodeAt(i); return n })()", "'0ccc'"],
+  ["(() => { const { inherited } = { q: 1 }; return inherited })()", "'inherited'"],
+  ["(() => { const a = [1, 2]; a.push(3); return a.length + a[2] })()", "6"],
 ];
 
 const program = (body: string) => `(function (L) { ${body} })(Math.L);`;

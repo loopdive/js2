@@ -37,7 +37,7 @@ format, no encoder and no linker. Those are the second pull request.
 
 | Module | Change |
 |---|---|
-| `src/wasm/physical/module-prefix.ts` (new) | The prefix as data, taking it from a sealed module, and the book of held resources: which are claimed, which are filled |
+| `src/wasm/physical/module-prefix.ts` (new) | The prefix as data, taking it from a sealed module, and the resources it holds, by key |
 | `src/wasm/physical/module-reservations.ts` | Opens on a prefix. A reservation states its owner, `runtime` (default) or `program`. |
 | `src/shared/contracts/text-digest.ts` (new) | `fnv1a64`, moved out of `src/emit/canonical-recgroup.ts`. No second hash. |
 | `src/ir/identity.ts` | The namespace of a library's texts |

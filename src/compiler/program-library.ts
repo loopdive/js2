@@ -19,6 +19,8 @@ export interface CompiledLibrary {
   readonly prefix: PhysicalModulePrefix;
   /** The library's own module, without the custom section. */
   readonly module: Uint8Array;
+  /** The names it defines on the global object, where the one who supplies it knows them. */
+  readonly globals?: readonly string[];
 }
 
 const SECTION_NAME = "js2.library";

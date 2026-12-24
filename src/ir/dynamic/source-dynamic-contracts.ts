@@ -789,7 +789,7 @@ export function programDynamicContracts(
   const { libraryRole } = input;
   const wholeRuntime = libraryRole !== undefined;
   if (libraryRole === "library") refuseReplacedGlobal(sourceFiles);
-  const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals, libraryRole);
+  const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
   const globalNames = programGlobalNames(checker, sourceFiles);
   const conversions = programConversions(checker, sourceFiles, globals.isPristineGlobal);
@@ -935,7 +935,6 @@ export function programDynamicContracts(
             sourceFiles,
             literalCallees,
             literalCode.lexicalBlockEvalSources,
-            libraryRole === "on-library",
           ),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>

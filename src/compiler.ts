@@ -4,7 +4,7 @@ import { withParsedDataAsAny, withParsedDataAsAnyInFiles } from "./checker/parse
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { valueBridgePrelude } from "./value-bridge-prelude.js";
 import { ts } from "./ts-api.js";
-import { isLibrarySource } from "./ir/realm-library/program-parts.js";
+import { isLibrarySource, markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -1243,6 +1243,7 @@ export function runPreparedIrPipelinePresentation(
   unlowerableBodies?: AbortBodies,
   library?: CompiledLibrary,
 ): PreparedIrPipelinePresentationResult {
+  if (library) for (const source of input.userSourceFiles) markOnCompiledLibrary(source, library.globals);
   const requested = preparedPipelineRequest(input, unlowerableBodies);
   if (requested.kind !== "request") return requested;
   const { request, targetProfile } = requested;

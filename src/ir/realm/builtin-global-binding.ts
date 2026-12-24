@@ -20,6 +20,7 @@ import {
   sourceComputedGlobalReads,
   sourceDirectEvalCallees,
   sourceMayWriteBindingUnseen,
+  runsAfterUnseenCode,
   sourceMayWriteGlobalObject,
   sourceMayWriteUnspelledMember,
 } from "../../shared/intrinsic-prototype-writes.js";
@@ -208,7 +209,6 @@ interface BuiltinGlobalFacts {
     closedSites: ReadonlySet<ts.Node>,
     created: readonly string[],
     lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
-    onLibrary?: boolean,
   ) => (identifier: ts.Identifier) => UnboundGlobalName | undefined;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
   readonly mayReadComputedKey: (name: string) => boolean;
@@ -318,7 +318,7 @@ function builtinGlobalFacts(
     rebinds: (name) => rebound.has(name),
     pristine,
     mayWriteKey,
-    unboundGlobal: (closedSites, created, lexicalEvalSources, onLibrary) => {
+    unboundGlobal: (closedSites, created, lexicalEvalSources) => {
       // A discarded eval certified to bind names only lexically cannot publish any of its
       // declarations. Its stores and property writes still participate in the whole-program proof.
       const visible = new Set(stores);
@@ -341,7 +341,7 @@ function builtinGlobalFacts(
           sourceFiles.includes(file);
         if (!unbound) return undefined;
         const unwritten =
-          !onLibrary &&
+          !runsAfterUnseenCode(file) &&
           !live.has(name) &&
           writtenKeys?.has("__proto__") === false &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
@@ -358,6 +358,7 @@ function builtinGlobalFacts(
       return (
         ts.isPropertyAccessExpression(member) &&
         member.expression === identifier &&
+        !runsAfterUnseenCode(identifier.getSourceFile()) &&
         writtenKeys?.has(member.name.text) === false &&
         !escaped.has(identifier.text) &&
         (!(written.has(identifier.text) || writesArraysByKey) || isDirectMathCallee(member)) &&
@@ -381,12 +382,10 @@ export function unboundProgramGlobal(
   sourceFiles: readonly ts.SourceFile[],
   closedSites: ReadonlySet<ts.Node>,
   lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
-  /** (#8635) A library runs before the program, and may create any name. */
-  onLibrary?: boolean,
 ): (identifier: ts.Identifier) => UnboundGlobalName | undefined {
   const created = libraryGlobals(sourceFiles);
   return perPart(sourceFiles, (part) =>
-    builtinGlobalFacts(checker, part).unboundGlobal(closedSites, created, lexicalEvalSources, onLibrary),
+    builtinGlobalFacts(checker, part).unboundGlobal(closedSites, created, lexicalEvalSources),
   );
 }
 
