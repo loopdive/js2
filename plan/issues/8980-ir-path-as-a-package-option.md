@@ -21,9 +21,7 @@ loc-budget-allow:
   - src/cli.ts
   - src/ir/from-ast.ts
 import-cycles-allow:
-  # 2026-12-24 (#8980): index.ts loads ir-option/compile.ts on demand, and the Prepared entry that one calls hands
-  # programs of the ordinary path back to index.ts. The import is dynamic, so no module waits for another at load time.
-  - sccCountOver1: 6
+  - sccCountOver1: 6 # 2026-12-24 (#8980): index.ts loads ir-option/compile.ts with a dynamic import, and the Prepared entry that one calls hands ordinary programs back to index.ts; no module waits for another at load time.
 ---
 
 # #8980 — the npm package offers the IR path as an option
