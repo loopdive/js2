@@ -1,21 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8402 — Math members through a function value on the Prepared path, and Math.random. The realm calls a member
-// natively when its intrinsic is exact on every input (`EXACT_MATH_METHODS`: a backend plan, or a library body the
-// contract marks `exact`) and `random`; a legacy library member is a held value whose call stays the run-time abort
-// (#7564: never a wrong value), and whose direct call makes the function around it the run-time abort (#7354 U).
+// natively when it has a numeric intrinsic (`NUMERIC_MATH_METHODS`), and `random`; another member's call makes the
+// function around it the run-time abort (#7354 U).
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  EXACT_MATH_METHODS,
-  MATH_METHODS_CALLED_AS_VALUES,
-  NUMERIC_MATH_METHODS,
-  type NumericMathMethod,
-} from "../src/shared/contracts/math-methods.js";
-import { LEGACY_CORE_FUNCTIONS, LEGACY_DERIVED_FUNCTIONS } from "../src/stdlib/math.js";
-import { EXACT_MATH_LIBRARY } from "../src/stdlib/math/index.js";
+import { MATH_METHODS_CALLED_AS_VALUES } from "../src/shared/contracts/math-methods.js";
 import { NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 import {
   abortBodies,
@@ -33,13 +25,8 @@ const SLOW = 300_000;
 const ADD = `var out = "";
 function add(v) { var s = "" + v; if (v !== v) s = "NaN"; else if (v === 0) { if (1 / v > 0) s = "+0"; else s = "-0"; } out = out + s + ","; }`;
 
-describe("#8402 — the contract's exactness marks", () => {
-  it("mark no member exact whose body reaches a legacy formula", () => {
-    const legacy = new Set([...LEGACY_CORE_FUNCTIONS, ...LEGACY_DERIVED_FUNCTIONS]);
-    expect(EXACT_MATH_LIBRARY.filter((fn) => legacy.has(fn))).toEqual([]);
-  });
-
-  it("decide the realm's native Math functions, with random, hypot and sumPrecise", () => {
+describe("#8402 — the contract's numeric methods", () => {
+  it("are the realm's native Math functions, with random, hypot and sumPrecise", () => {
     const native = NATIVE_REALM_CATALOG.intrinsics.filter(
       (row) => row.id.startsWith("%Math.") && row.callable && row.callable.implementation !== "unavailable",
     );
@@ -127,83 +114,66 @@ out += "," + (w >= 0 && w < 1) + "," + rnd.length + rnd.name + (rnd === Math.ran
   });
 });
 
-describe("#8402 — a legacy library member is held, and its call through a value is the run-time abort", () => {
-  it.each([
-    ["hyperbolic cosine", 'var c = Math.cosh; var out = "" + c(1);'],
-    ["hyperbolic sine through a parameter", 'function apply(f) { return f(1); } var out = "" + apply(Math.sinh);'],
-  ])("%s", { timeout: SLOW }, async (_name, source) => {
-    await abortsAtRunTime(source, runnerOptions());
+describe("#8996 — the hyperbolic members, cbrt and the ES2015 logarithms called through a value", () => {
+  it("agree with node", { timeout: SLOW }, async () => {
+    await agreesWithNode(
+      `var out = "", fs = [Math.sinh, Math.cosh, Math.tanh, Math.asinh, Math.acosh, Math.atanh, Math.cbrt, Math.expm1,
+  Math.log10, Math.log1p, Math.log2];
+for (var i = 0; i < fs.length; i++) { var f = fs[i]; out += "," + f(0.7) + ":" + f("3") + f.name + f.length; }`,
+      true,
+      runnerOptions(),
+    );
   });
 });
 
-describe("#8402 — a legacy member's refusal is its function's, whatever else that function holds", () => {
-  /** The new forms beside which a direct `Math.<member>(…)` stays an intrinsic; an aliased `Math` makes it a value's. */
-  const BESIDE_INTRINSIC = ["Math.random()", "(0, saved)(1, x)", "Math.exp.call(null, x)"];
-  const LEGACY = (Object.keys(NUMERIC_MATH_METHODS) as NumericMathMethod[]).filter(
-    (name) => !EXACT_MATH_METHODS.includes(name),
-  );
-
+describe("#8402 — an unwritten member's refusal is its function's, whatever else that function holds", () => {
   it.each([
     [
       "a Box-Muller shape",
-      `function gauss() { return Math.sqrt(-2 * Math.log(Math.random())) * Math.cosh(2 * Math.PI * Math.random()); }
+      `function gauss() { return Math.sqrt(-2 * Math.log(Math.random())) * Math.f16round(2 * Math.PI * Math.random()); }
 var out = "ok" + Math.max(1, 2);`,
     ],
     [
       "two members behind a guard, Math.random elsewhere",
-      `function polar(r) { var a = Math.random() * 6; return [r * Math.cosh(a), r * Math.sinh(a)]; }
+      `function polar(r) { var a = Math.random() * 6; return [r * Math.f16round(a), r * Math.f16round(a)]; }
 function roll() { return Math.floor(Math.random() * 6) + 1; }
 var r = roll(), out = ""; if (out.length > 3) polar(2); out += r >= 1 && r <= 6 && Math.random() !== Math.random();`,
     ],
     [
       "a function expression held by an object",
-      `var o = { jitter: function (x) { return Math.sinh(x) * Math.random(); }, id: function (x) { return x; } };
+      `var o = { jitter: function (x) { return Math.f16round(x) * Math.random(); }, id: function (x) { return x; } };
 var out = "" + o.id(4);`,
     ],
     [
       "a closure of a function that runs",
-      "function u() { return function () { return Math.random() + Math.tanh(1); }; } var f = u(); var out = typeof f;",
+      "function u() { return function () { return Math.random() + Math.f16round(1); }; } var f = u(); var out = typeof f;",
     ],
-    ["a generator", 'function* u(x) { yield Math.cosh(x) + Math.random(); } var out = "ok" + u.length;'],
-    ["a legacy member alone", 'function u(x) { return Math.cosh(x); } var out = "ok";'],
-    [
-      "every legacy member beside a new form",
-      `var saved = Math.atan2;
-${LEGACY.map((name, i) => `function u${i}(x) { return Math.${name}(x) + ${BESIDE_INTRINSIC[i % BESIDE_INTRINSIC.length]}; }`).join("\n")}
-var out = typeof u0 + u1.length + Math.max(1, 2);`,
-    ],
+    ["a generator", 'function* u(x) { yield Math.f16round(x) + Math.random(); } var out = "ok" + u.length;'],
+    ["such a member alone", 'function u(x) { return Math.f16round(x); } var out = "ok";'],
     [
       "an aliased Math, a computed key and apply",
-      `function u(x, k) { var a = Math; return Math.cosh(x) + a.floor(x) + Math[k](x) + Math.pow.apply(Math, [x, 2]) + Math.random(); }
+      `function u(x, k) { var a = Math; return Math.f16round(x) + a.floor(x) + Math[k](x) + Math.pow.apply(Math, [x, 2]) + Math.random(); }
 var out = "ok" + u.length;`,
     ],
     [
       "not the caller's a small helper is inlined into",
-      `function c(x) { return Math.cosh(x) + Math.random(); } function g(f) { if (f) return c(1); return 2; }
+      `function c(x) { return Math.f16round(x) + Math.random(); } function g(f) { if (f) return c(1); return 2; }
 var out = "" + g(false);`,
-    ],
-    [
-      "and none where the optimizer drops the call",
-      `function dbg() { return false; } function g() { if (dbg()) return Math.cosh(1); return typeof Math.cosh(1); }
-function u() { return Math.sinh(1) + Math.random(); }
-var out = typeof Math.cosh(1) + g();`,
     ],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
     await agreesWithNode(source, true, runnerOptions());
   });
 
   it("ends the program in that function when it is called, and names it", { timeout: SLOW }, async () => {
-    const source = "function u(x) { return Math.cosh(x) + Math.random(); } var out = ''; u(1);";
+    const source = "function u(x) { return Math.f16round(x) + Math.random(); } var out = ''; u(1);";
     expect(await abortsAtRunTime(source, runnerOptions())).toBe("u");
-    expect(await abortBodies(source, runnerOptions())).toEqual([
-      "u: body u intrinsic math.cosh needs callable provider materialization",
-    ]);
+    expect(await abortBodies(source, runnerOptions())).toEqual([expect.stringMatching(/^u: .*Math\.f16round/)]);
   });
 });
 
 describe("#8402 — a refusal belongs to the innermost function a lifted body is written in", () => {
-  /** Refused by the physical plan alone, in a program whose `Math.random()` main refuses at the function itself. */
-  const HELD = "Math.cosh(1) + Math.random()";
+  /** Refused where the body is lowered. */
+  const HELD = "Math.f16round(1) + Math.random()";
   const GENERATOR = `function* () { yield ${HELD}; }`;
   /** An object whose `j` holds `body` and is not called. */
   const unrun = (body: string) =>
@@ -212,7 +182,7 @@ describe("#8402 — a refusal belongs to the innermost function a lifted body is
   // The generator's body is a function lifted out of the one that makes it: the generator aborts, not its maker.
   it.each([
     ["top-level code", `var g = ${GENERATOR}; var out = typeof g;`],
-    ["a function expression", unrun("return [(function* () { yield Math.cosh(1); })().next(), Math.random()];")],
+    ["a function expression", unrun("return [(function* () { yield Math.f16round(1); })().next(), Math.random()];")],
     ["a declaration", `function mk() { return ${GENERATOR}; } var g = mk(); var out = typeof g + g.length;`],
     [
       "a nested declaration",
@@ -250,7 +220,7 @@ describe("#8402 — a refusal belongs to the innermost function a lifted body is
     const source = `function mk() { return ${GENERATOR}; } var out = ''; mk()();`;
     expect(await abortsAtRunTime(source, runnerOptions())).toBe("mk__closure_0");
     expect(await abortBodies(source, runnerOptions())).toEqual([
-      expect.stringMatching(/^mk__closure_0: body mk__closure_0__generator\S* intrinsic math\.cosh needs callable/),
+      expect.stringMatching(/^mk__closure_0: .*Math\.f16round/),
     ]);
   });
 });
