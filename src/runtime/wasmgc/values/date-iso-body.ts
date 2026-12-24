@@ -1,13 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#2164, #8713) The Date Time String Format of `Date.prototype.toISOString` (§21.4.1.32), `YYYY-MM-DDTHH:mm:ss.sssZ`
- * with a signed six-digit year outside 0 to 9999: the realm's `js.object.date-iso-string` over fields the getters'
- * `js.object.date-component` reads, and the legacy `__date_iso_string` over the fields it decodes itself.
+ * (#2164) The Date Time String Format of `Date.prototype.toISOString` (§21.4.1.32), `YYYY-MM-DDTHH:mm:ss.sssZ`
+ * with a signed six-digit year outside 0 to 9999, for the legacy `__date_iso_string` over the fields it decodes itself.
+ * The realm's text is a library function (`src/stdlib/date/text.ts`).
  */
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { DATE_COMPONENTS, type DateComponent } from "../../../shared/contracts/date-components.js";
-import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import {
   i32Const,
   i32Local,
@@ -101,15 +100,4 @@ export function isoDateText(
     localGet(out),
     { op: "record.new", type: nativeStrTypeIdx },
   ];
-}
-
-/** `(year, month, …, milliseconds) -> externref`: the text of a valid time's fields, Numbers in `Date.UTC`'s order. */
-export function buildDateIsoString(layout: IsoLayout): { readonly locals: LocalDef[]; readonly body: NeutralInstr[] } {
-  const { at, locals } = isoTextLocals(layout, DATE_UTC_DEFAULTS.length);
-  const read = (name: IsoField): NeutralInstr[] => [
-    localGet(DATE_COMPONENTS.indexOf(name)),
-    { op: "i32.trunc_f64_s" },
-    ...(name === "month" ? [i32Const(1), { op: "i32.add" } as NeutralInstr] : []),
-  ];
-  return { locals, body: [...isoDateText(layout, at, read), { op: "value.from_object" }] };
 }

@@ -145,7 +145,7 @@ classify_test262_path() {
     # it is selected and compared. The IR measurement is a standalone lane.
     scripts/test262-edition-scope.ts | scripts/test262-current-edition.json | scripts/test262-edition-reclassified.json | scripts/lib/gh-api-retry.mjs | scripts/lib/regression-annotation.mjs) echo standalone ;;
     # (#7537) The completed-edition check on push and the timeout rule.
-    scripts/test262-edition-ratchet.ts | scripts/test262-edition-ratchet-baseline.json | scripts/test262-edition-verdict.sh | scripts/build-test262-bundles.sh | scripts/test262-post-merge-alarm.mjs | scripts/lib/test262-timeout-watch.mjs | .github/actions/test262-runner-setup/action.yml) echo standalone ;;
+    scripts/test262-edition-ratchet.ts | scripts/test262-edition-ratchet-baseline.json | scripts/test262-edition-verdict.sh | scripts/build-test262-bundles.sh | scripts/test262-run-shard.sh | scripts/test262-evergreen.ts | scripts/test262-post-merge-alarm.mjs | scripts/lib/test262-timeout-watch.mjs | .github/actions/test262-runner-setup/action.yml) echo standalone ;;
     scripts/test262-worker.mjs) echo both ;;
     # (#8908) The libraries the worker hands to the prepared IR path.
     scripts/test262-realm-libraries.mjs | scripts/lib/temporal-library.mjs) echo standalone ;;

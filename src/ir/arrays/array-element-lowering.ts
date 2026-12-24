@@ -606,7 +606,7 @@ export function emitVecIndex(
 }
 
 /** Whether `i32.trunc_sat_f64_s` carried the f64 `key` to `index` exactly. */
-export function emitIsExactIndex(index: IrValueId, key: IrValueId, b: IrFunctionBuilder): IrValueId {
+function emitIsExactIndex(index: IrValueId, key: IrValueId, b: IrFunctionBuilder): IrValueId {
   return b.emitBinary("f64.eq", b.emitUnary("f64.convert_i32_s", index, IR_F64), key, IR_I32);
 }
 
