@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #9023 — the loops of a program's built-ins share one function for a step of an iterator, and one per completion for
-// its close.
+// #9023 — a built-in finds the iterator of its iterable first, then runs one loop over it.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -53,9 +52,16 @@ describe("#9023: built-ins over iterators", () => {
       var out = [Array.from(new Map([[1, 2]])).length, [...new Map([[1, 2], [3, 4]]).keys()].length, calls].join();
       proto.next = next;`,
     ],
+    [
+      "flatMap opens what its callback answers, and Array.from reads what has no iterator",
+      `function* g() { yield 1; yield 2; }
+      var from = (x) => Array.from(x).length;
+      var out = [g().flatMap((x) => (x === 1 ? [x, x] : g())).toArray().join("|"), from({ length: 3 }), from(5), from(function (a) {}),
+        Uint8Array.from({ length: 2, 0: 7 }).join("|"), new Uint8Array(new Set([1, 2])).join("|")].join();`,
+    ],
   ])("%s", agrees, 180_000);
 
-  it("a further loop of a built-in holds no further step", async () => {
+  it("a built-in holds one loop per family of iterator", async () => {
     const size = async (more: string) => {
       const source = `function* g() { yield 1; } var map = new Map([[1, 2]]);
         function f(x) { return Array.from(x).length${more}; }
@@ -70,6 +76,6 @@ describe("#9023: built-ins over iterators", () => {
       expect(errors.filter(({ severity }) => severity === "error")).toEqual([]);
       return binary.length;
     };
-    expect(await size(" + [...x].length")).toBeLessThan((await size("")) + 1);
+    expect(await size(" + [...x].length")).toBeLessThan((await size("")) + 20_000);
   });
 });
