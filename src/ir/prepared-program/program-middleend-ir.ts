@@ -5,9 +5,11 @@ import { preparedCallPlan, type PreparedCallHeat } from "../analysis/prepared-ca
 import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
+import { reentryIn } from "../analysis/reentry.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { constantFold } from "../passes/constant-fold.js";
+import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectTruth } from "../passes/project-truth.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
@@ -20,6 +22,7 @@ import { inlineSmall } from "../passes/inline-small.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { readFlatStrings } from "../passes/read-flat-strings.js";
+import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
@@ -156,11 +159,13 @@ export function optimizePreparedIrProgramIr(
   const planned = standalone
     ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.module.functions;
+  const reentryOf = reentryIn(planned);
   const ir = {
     ...inlined,
     ...tagged.module,
-    functions: narrowIntegers(planned.map(readFlatStrings)).map((fn) => {
-      const optimized = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
+    functions: narrowIntegers(planned.map((fn) => foldIntoArms(readFlatStrings(fn)))).map((fn) => {
+      const unrolled = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
+      const optimized = hygiene(staticArrays(unrolled, reentryOf(fn), allocations));
       const batched =
         batch === "off"
           ? optimized

@@ -179,6 +179,7 @@
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/word-operations.ts",
+        "src/ir/analysis/reentry.ts",
         "src/ir/analysis/function-uses.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
@@ -16350,6 +16351,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/passes/fold-into-arms.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Move the complete fold-into-arms implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
+    },
+    {
       "path": "src/ir/passes/forward-boxed-numbers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16457,6 +16466,14 @@
       "destination": "ir-passes",
       "owner": "9133",
       "nextBoundary": "The pass writes realm calls and position arithmetic with the builders of src/ir/program. Move those builders below the passes first."
+    },
+    {
+      "path": "src/ir/passes/static-arrays.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9055",
+      "nextBoundary": "The pass retires allocation sites through the mixed alloc-discipline.ts. It becomes an ir-passes root together with that module."
     },
     {
       "path": "src/ir/passes/scalar-records.ts",
@@ -23275,6 +23292,11 @@
     },
     {
       "path": "src/ir/analysis/word-operations.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/reentry.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
