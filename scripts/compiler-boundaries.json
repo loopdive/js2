@@ -3655,6 +3655,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/unsupported-call.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/dynamic-import-helper.ts",
       "state": "clean",
       "layer": "foundation"
