@@ -64,3 +64,6 @@ CPU time per run, node 22.24, both variants interleaved in one process, median o
 Next: #8835 (`==` of dynamic values, not merged) removes most of the remaining calls of `typeof` helpers.
 
 Merged on 2026-12-24 with #8857 and main `685d94bc61`, without a conflict. The numbers above are from before.
+
+`tests/issue-7984-receiver-paths.test.ts` fails on main (its factory never reaches the counter). With this change it fails
+earlier: the test adds a local of type `anyref`, which has to be `eqref` once the test is repaired.
