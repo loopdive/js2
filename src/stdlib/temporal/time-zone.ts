@@ -1,16 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — the time zones that need no database: UTC, under its names, and fixed offsets.
-import { isObject, valueOr } from "./abstract-ops.js";
-import { toLowercase } from "./ascii.js";
+import { valueOr } from "./abstract-ops.js";
+import { toLowercase } from "../shared/ascii.js";
 import { type EpochNanoseconds, getOffsetEpochNanoseconds } from "./epoch.js";
-import { getSlots, rangeError, typeError } from "./intrinsics.js";
+import { isObject } from "../shared/get-option.js";
+import { getSlots, rangeError, typeError } from "../shared/intrinsics.js";
 import { type ParsedTimeZone, parseTimeZoneIdentifier } from "./iso-annotations.js";
 import { type ISODate, epochDaysToISODate, requireISODaysInRange } from "./iso-calendar.js";
 import type { ISODateTime } from "./iso-date-time.js";
 import { MINUTE_PRECISION, timeRecordToString } from "./iso-format.js";
 import { parseTimeZoneOfDateTimeString } from "./iso-parse.js";
-import { abs, floor } from "./mathematical.js";
+import { abs, floor } from "../shared/mathematical.js";
 import type { OffsetOption } from "./options.js";
 import { zonedDateTimeSlots } from "./slots.js";
 import { type TimeRecord, balanceTime } from "./time-record.js";

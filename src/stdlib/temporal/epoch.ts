@@ -3,10 +3,10 @@
 // #8375 — exact times: nanoseconds since the epoch, up to 8.64e21 in magnitude. They are held as a time duration (whole
 // seconds and nanoseconds within the second), and BigInt occurs only in this module.
 import { toPrimitive } from "./abstract-ops.js";
-import { bigInt, rangeError, sliceText, typeError } from "./intrinsics.js";
+import { bigInt, rangeError, sliceText, typeError } from "../shared/intrinsics.js";
 import { type ISODate, isoDateToEpochDays } from "./iso-calendar.js";
 import { toZeroPaddedDecimalString } from "./iso-format.js";
-import { abs, floor, max, modulo } from "./mathematical.js";
+import { abs, floor, max, modulo } from "../shared/mathematical.js";
 import { type RoundingMode, roundNumberToIncrement } from "./rounding.js";
 import { type TimeDuration, addTimeDuration, createTimeDuration, negateTimeDuration } from "./time-duration.js";
 import { type TimeRecord, nanosecondsSinceMidnight } from "./time-record.js";

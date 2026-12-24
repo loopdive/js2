@@ -635,7 +635,7 @@ export function reserveNativeStringValueResources(
     type(regexp.words);
     type(regexp.literals.carrier);
     fn(regexp.literals.matcher);
-    regexp.literals.globals.forEach(global);
+    regexp.literals.slots.forEach((token) => (token.kind === "global" ? global(token) : fn(token)));
   }
 
   if (flatten) {
@@ -766,7 +766,7 @@ export function requireCompletedNativeStringValues(
   requireCompletedNativeStringLiterals(tx, pack.strings);
   if (pack.regexp) {
     tx.assertCompletedReservation(pack.regexp.literals.matcher);
-    pack.regexp.literals.globals.forEach((token) => tx.assertCompletedReservation(token));
+    pack.regexp.literals.slots.forEach((token) => tx.assertCompletedReservation(token));
   }
 
   if (pack.flatten) requireCompletedNativeStringFlatten(tx, pack.flatten, pack.strings);

@@ -2,8 +2,9 @@
 //
 // #8516 — from an exact time duration to the components of a duration.
 import { type DurationRecord, ZERO_DURATION } from "./duration-record.js";
-import { truncate } from "./mathematical.js";
-import { getDifferenceSettings, getOptionsObject } from "./options.js";
+import { getOptionsObject } from "../shared/get-option.js";
+import { truncate } from "../shared/mathematical.js";
+import { getDifferenceSettings } from "./options.js";
 import { type TimeDuration, inUnitsOfSecond, negateTimeDuration, roundTimeDuration } from "./time-duration.js";
 import { type TemporalUnit, type TimeUnit, temporalUnitCategory } from "./units.js";
 

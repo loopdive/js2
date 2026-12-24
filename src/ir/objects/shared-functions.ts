@@ -9,7 +9,8 @@
  *
  * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too, and so are (#8853) a property
  * access's TypeError (`program/dynamic-property-errors.ts`), (#8863) a member access with a computed key
- * (`program/dynamic-shared-member-access.ts`) and (#8415) the coroutine of Array.fromAsync, which the built-in's
+ * (`program/dynamic-shared-member-access.ts`), (#8979) the fill of a collection from an iterable
+ * (`program/dynamic-shared-collection-fill.ts`) and (#8415) the coroutine of Array.fromAsync, which the built-in's
  * algorithm calls.
  */
 import { IR_DYN_ARRAY_FROM_ASYNC } from "../../shared/contracts/array-from-async-helper.js";
