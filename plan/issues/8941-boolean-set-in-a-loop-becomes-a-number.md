@@ -1,7 +1,8 @@
 ---
 id: 8941
 title: "A boolean variable that is set to a comparison in a loop becomes a number"
-status: ready
+status: done
+completed: 2026-12-24
 created: 2026-12-24
 updated: 2026-12-24
 priority: high
@@ -64,3 +65,42 @@ Checked: with that line answering false, all seven programs that were tried are 
 
 1. Every row of the table answers as Node does, on both backends.
 2. The bytes of the number loops of `tests/issue-8891-integer-words.test.ts` do not change.
+
+- Once such a variable is a boolean, `x + c` and `s += c` meet a boolean beside a number. The other arithmetic operators read
+  it with ToNumber (`booleanReadAsNumber`, `src/ir/analysis/operand-admissibility.ts`); `+` has to do the same. Extend
+  that predicate and the two that ask it, no new arm in `from-ast.ts`.
+
+## Result (2026-12-24)
+
+- `isCanonI32Lowerable` answers for int32 numbers only. A comparison is none, so a variable that takes one gets no int32
+  slot and keeps its type.
+- `isWrapI32Term`, the question "does from-ast lower ToInt32 of this term to an i32", accepts a comparison too.
+  `isWrapI32Lowerable` and `isFusedI32Operand` both ask it for each term, so `((a < b) + (c < d)) | 0` still is one i32
+  addition.
+- `+` and `+=` read a boolean beside a number, `null`, `undefined` or another boolean with ToNumber, as `-` already did.
+  Before, `s += c` and `s = s + c` with a boolean `c` did not compile, nor did `s + (c as unknown as number)`.
+- `forwardBoxedNumbers` takes the ToNumber of a boxed boolean from the boolean itself. Where the types of a sum are not
+  known up front (an element of a typed array may be missing), the boolean went through a box in each pass.
+
+Random programs (8 functions each, sums of booleans, numbers, `null` and `undefined` in loops, both backends, seeds 1 to 3),
+against Node: 470 of 480 answers are right and 10 do not compile. On main `93444e9a1` 262 are right, 8 wrong and 210 do
+not compile. The 10 are sums of three terms that the type checker calls `any`; main refuses them as well.
+
+Time of a million passes of `h = (A[i & 15] + h + c) >>> 0; c = i > 500` in a cloud container, best of 30:
+
+| `c` | main, WasmGC | now, WasmGC | main, linear | now, linear |
+| --- | --- | --- | --- | --- |
+| `let c = false` before the loop | 5.3 ms | 0.8 ms | 7.1 ms | 0.7 ms |
+| `const c` in the loop | 5.3 ms | 0.8 ms | 5.6 ms | 0.7 ms |
+| `let c = 1 > 2` before the loop (was a number by this bug) | 0.8 ms | 0.8 ms | 0.6 ms | 0.6 ms |
+
+`INT32_RESULT_OPERATORS` in `i32-coerced-locals.ts` still lists the comparisons. That is the direct path's question, "does
+an i32 local hold it", and its boolean locals are i32; `planI32Slots` asks `isCanonI32Lowerable` as well.
+
+## Tests
+
+`tests/issue-8941-comparison-in-a-variable.test.ts` compares 18 uses of such a variable with JavaScript on both
+backends: the five of the table, sums with each kind of value, `+=` and `-=`, bits, a copy into another variable, a number
+that a loop computes from it, and an array that a loop fills. It also covers TypeScript's cast to a number and pins that
+the sums whose bits are taken are i32 additions without a box. `tests/issue-8010-prepared-number-forwarding.test.ts` pins
+the boolean box.

@@ -227,7 +227,6 @@ import type { IrClassInstanceInitializer } from "./classes/class-instance-initia
 import { staticMemberBindingIsUnsound } from "./classes/class-overrides.js";
 import { countedStringAppendPlanIsCurrent } from "./analysis/counted-string-append.js";
 import { collectOwnedStringAppendSymbols, stringBuilderSlotPlan } from "./strings/string-builder-shape.js";
-// (#3741) native-i32 slot storage for provably-int32 mutable locals
 import {
   compoundBitwiseToken,
   counterStepAssignment,
@@ -238,6 +237,7 @@ import {
   i32SumTerms,
   isBitwiseToken,
   isCanonI32Lowerable,
+  isWrapI32Term,
   type IsPromotedI32,
   isDiscardedValue,
   JS_BITWISE_BINOPS,
@@ -3787,8 +3787,7 @@ function isFusedI32Operand(e: ts.Expression, cx: LowerCtx): boolean {
   if (isI32Pure(e, cx)) return true;
   const promoted = promotedI32Probe(cx);
   return i32SumTerms(e).every(
-    ({ value }) =>
-      isCanonI32Lowerable(value, promoted) || isI32Pure(value, cx) || isPresentBufferInteger(value, cx.resolver),
+    ({ value }) => isWrapI32Term(value, promoted) || isI32Pure(value, cx) || isPresentBufferInteger(value, cx.resolver),
   );
 }
 
