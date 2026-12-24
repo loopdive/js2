@@ -298,16 +298,10 @@ function setComponents(
   ];
 }
 
-/** `toISOString` (§21.4.4.36): the text of the time value's fields, or an invalid time's RangeError. */
+/** `toISOString` (§21.4.4.36): the text of the time value, or an invalid time's RangeError. */
 function isoString(b: ObjectStaticBuilders, instr: IrInstr, time: IrValueId, result: IrValueId): IrInstr[] {
   const valid = b.fresh();
-  const text = (r: IrValueId): IrInstr[] => {
-    const parts = DATE_UTC_DEFAULTS.map(() => b.fresh());
-    return [
-      ...parts.flatMap((part, index) => component(b, time, DATE_COMPONENTS[index]!, part)),
-      realmCall("js.object.date-iso-string", parts, r),
-    ];
-  };
+  const text = (r: IrValueId) => [realmCall("js.object.date-iso-string", [time], r)];
   const invalid = (r: IrValueId) => rangeErrorAnswer(b, instr, "Invalid time value", r);
   return [booleanOf("f64.eq", time, time, valid), b.branch(valid, text, invalid, result, CARRIER)];
 }

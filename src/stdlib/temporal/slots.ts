@@ -4,7 +4,7 @@
 // storage: an object has the slots exactly when it is a key.
 import type { DurationRecord } from "./duration-record.js";
 import type { EpochNanoseconds } from "./epoch.js";
-import { createSlotMap } from "./intrinsics.js";
+import { createSlotMap } from "../shared/intrinsics.js";
 import type { ISODate } from "./iso-calendar.js";
 import type { TimeRecord } from "./time-record.js";
 

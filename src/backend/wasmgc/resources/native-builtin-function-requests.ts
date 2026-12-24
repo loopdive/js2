@@ -419,6 +419,12 @@ export function nativeBuiltinFunctionRequestDependencies(
   return owners.get(pack)!.dependencies;
 }
 
+/** The types of the program's strings. */
+export const stringLayout = (
+  tx: PhysicalModuleReservations,
+  { requests }: { readonly requests: NativeBuiltinFunctionRequests },
+) => nativeBuiltinFunctionRequestDependencies(tx, requests).strings.layout;
+
 interface PublicOwner {
   readonly tx: PhysicalModuleReservations;
   readonly realm: NativeRealmRequirements;

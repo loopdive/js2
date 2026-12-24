@@ -10,7 +10,6 @@ import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } 
 import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
-import { gap } from "./dynamic-value-gap.js";
 import { ordinaryToPrimitive, type ToPrimitiveBuilders } from "./ordinary-to-primitive.js";
 import {
   NUMBER_FALLBACK_HELPER,
@@ -60,7 +59,6 @@ import {
   carrierKindOf,
   holdsFamily,
   holdsRealmObject,
-  namesUnheldSymbol,
   objectKinds,
   isSymbolKind,
   type CarrierKind,
@@ -562,13 +560,8 @@ export function conversionBuilders(
       ? exoticToPrimitive(builders, program, instr, value, askedHint(hint), primitives, ordinary, result)
       : ordinary(result);
   };
-  /**
-   * The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. Where
-   * the realm holds no `Symbol` the body leaves `@@toPrimitive` unread, so a program that names `Symbol` otherwise (a
-   * binding of its own) refuses here, in the converting function.
-   */
+  /** The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. */
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
-    if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
     return [sharedCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
   };
@@ -647,12 +640,11 @@ export function conversionBuilders(
         ),
       held,
     );
-  // The shared function converts every kind but a Number, so only a site whose value may hold all of them calls it.
-  // Leave Symbol protocol checks and shadowed-Symbol refusals in the converting function.
+  // The shared function converts every kind but a Number, so a site calls it where its value may be any object.
+  // Leave Symbol protocol checks in the converting function.
   const otherKinds = admitted.filter((kind) => kind !== "number");
   const shareNumber =
     program.sharedToPrimitive &&
-    !program.objects.namesSymbol &&
     !admitted.includes("symbol") &&
     otherKinds.includes("function") &&
     otherKinds.includes("object");
@@ -687,7 +679,7 @@ export function conversionBuilders(
       // A Number is by far the most frequent operand, so its test comes alone and every other kind after it.
       const others = held.filter((kind) => kind !== "number");
       const convertOther: Arm = (r) =>
-        shareNumber && others.length === otherKinds.length
+        shareNumber && others.includes("object")
           ? [sharedCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)]
           : toNumber(instr, value, r, others);
       return [
