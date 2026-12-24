@@ -8,7 +8,7 @@
 import { ts } from "../typescript.js";
 import { isUseStrictDirectiveExpression } from "../../shared/use-strict-directive.js";
 import { isNewTargetMeta } from "../../shared/new-target-reads.js";
-import { containsArguments } from "../../shared/identifier-positions.js";
+import { containsArguments, isLabelName, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { privateNameDeclaration, refersToPrivateName } from "../../shared/private-names.js";
 
 const STRICT_RESERVED_WORDS = new Set([
@@ -224,23 +224,24 @@ function isMetaOpaqueFunctionForm(node: ts.Node): boolean {
  */
 export function evalCallerCapabilities(callSite: ts.Node, directEval: boolean): EvalCallerCapabilities {
   if (!directEval) return NO_CAPABILITIES;
-  const none: EvalCallerCapabilities = {
+  const globalCode: EvalCallerCapabilities = {
     ...NO_CAPABILITIES,
     declaresPrivateName: (name) => privateNameDeclaration(name, callSite) !== undefined,
   };
   for (let cur: ts.Node | undefined = callSite; cur && !ts.isSourceFile(cur); cur = cur.parent) {
     if (ts.isArrowFunction(cur)) continue;
-    // The code around the class evaluates an element's computed key.
+    // The code around a class or an object literal evaluates the computed key of a member.
     if (ts.isComputedPropertyName(cur) && ts.isClassElement(cur.parent)) cur = cur.parent;
-    else if (ts.isPropertyDeclaration(cur)) return { ...none, newTarget: true, superProperty: true, arguments: false };
+    else if (ts.isPropertyDeclaration(cur))
+      return { ...globalCode, newTarget: true, superProperty: true, arguments: false };
     else if (ts.isMethodDeclaration(cur) || ts.isAccessor(cur) || ts.isClassStaticBlockDeclaration(cur))
-      return { ...none, newTarget: true, superProperty: true };
+      return { ...globalCode, newTarget: true, superProperty: true };
     else if (ts.isConstructorDeclaration(cur))
-      return { ...none, newTarget: true, superProperty: true, superCall: constructorIsDerived(cur) };
-    else if (ts.isFunctionDeclaration(cur) || ts.isFunctionExpression(cur)) return { ...none, newTarget: true };
+      return { ...globalCode, newTarget: true, superProperty: true, superCall: constructorIsDerived(cur) };
+    else if (ts.isFunctionDeclaration(cur) || ts.isFunctionExpression(cur)) return { ...globalCode, newTarget: true };
   }
   // Reached Script/Module top level: global code licenses neither `new.target` nor `super`.
-  return none;
+  return globalCode;
 }
 
 function constructorIsDerived(ctor: ts.ConstructorDeclaration): boolean {
@@ -269,22 +270,7 @@ function hasUseStrictDirective(statements: readonly ts.Statement[]): boolean {
 }
 
 function strictReservedIdentifierIsInvalid(node: ts.Identifier): boolean {
-  const parent = node.parent;
-  if (!parent) return true;
-  if (ts.isPropertyAccessExpression(parent) && parent.name === node) return false;
-  if (
-    (ts.isPropertyAssignment(parent) ||
-      ts.isMethodDeclaration(parent) ||
-      ts.isPropertyDeclaration(parent) ||
-      ts.isGetAccessorDeclaration(parent) ||
-      ts.isSetAccessorDeclaration(parent)) &&
-    parent.name === node
-  ) {
-    return false;
-  }
-  if (ts.isLabeledStatement(parent) && parent.label === node) return false;
-  if ((ts.isBreakStatement(parent) || ts.isContinueStatement(parent)) && parent.label === node) return false;
-  return true;
+  return !isPropertyKeyName(node) && !isLabelName(node);
 }
 
 function identifierIsBindingName(node: ts.Identifier): boolean {

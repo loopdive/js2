@@ -39,6 +39,8 @@ describe("#8949 — which texts are rejected", () => {
     [`new (class { x = (function () { return eval("arguments"); })(); })`, false],
     [`new (class { x() { return eval("arguments"); } })().x()`, false],
     [`(function () { return class { [eval("arguments.length")] = 1; }; })()`, false],
+    [`new (class { x = eval("var { static: y, package: z } = {}; y"); })`, false],
+    [`new (class { x = eval("var { y: static } = {};"); })`, true],
     [`new (class extends Object { x = eval("super()"); })`, true],
     [`new (class extends Object { x = eval("super.y"); })`, false],
     [`new (class { x = eval("new.target"); })`, false],

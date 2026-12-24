@@ -24,12 +24,17 @@ export function isPropertyKeyName(node: ts.Identifier): boolean {
   );
 }
 
+/** Whether `node` is a label (`x:`, `break x`). */
+export const isLabelName = ({ parent }: ts.Identifier): boolean =>
+  parent !== undefined && (ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent));
+
 const isArgumentsReference = (node: ts.Node): boolean =>
-  ts.isIdentifier(node) && node.text === "arguments" && !isPropertyKeyName(node);
+  ts.isIdentifier(node) && node.text === "arguments" && !isPropertyKeyName(node) && !isLabelName(node);
 
 /**
  * ContainsArguments (§15.7.8) of `node`: a reference to `arguments` outside the functions in it that bind their own.
- * (#8949) A class in it answers for its own initializers, where the reference is an early error already.
+ * (#8949) A class in it is not entered but for its keys and heritage: the early errors of a source report its fields
+ * and static blocks by themselves, those of an eval text do not yet.
  */
 export const containsArguments = (node: ts.Node): boolean =>
   forEachOwnScopeUse([node], isArgumentsReference, () => true) === true;

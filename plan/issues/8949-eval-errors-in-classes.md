@@ -34,9 +34,11 @@ Two of these rules were in no check, and the class value path refused every dire
 
 - `src/frontend/eval/early-errors.ts`: the caller's capabilities gain `arguments` (false in a field's initializer) and
   `declaresPrivateName` (AllPrivateIdentifiersValid). An element's computed key takes those of the code around the class,
-  and a static block those of a method; both were wrong before, behind the refusal.
+  and a static block those of a method; both were wrong before.
 - `containsArguments` had its own walk in `compiler/early-errors/predicates.ts`. It moves to
-  `src/shared/identifier-positions.ts`, next to `isPropertyKeyName`, over the shared walk `forEachOwnScopeUse`.
+  `src/shared/identifier-positions.ts`, next to `isPropertyKeyName`, over the shared walk `forEachOwnScopeUse`; the
+  second walk for `arguments` in static blocks (`checkClassStaticBlockReservedNames`) goes. A reserved word as the key of
+  a binding pattern (`var { static: x } = o`) is no identifier in strict eval code either.
 - `prepared-class-refusals.ts` refuses only a direct `eval` that may run its text (`rejectsLiteralEvalText`).
 - `deadcode-elide.ts`: a member access by a private name (`this.#m()`) does not hand out the global object. It kept the
   test262 runner's unused `$262` alive, whose `evalScript` is a direct `eval` of any text.
