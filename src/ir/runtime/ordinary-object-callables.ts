@@ -568,6 +568,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.sum-precise-new": declaration("js.object.sum-precise-new", [], [EXTERNAL]),
   "js.object.sum-precise-add": declaration("js.object.sum-precise-add", [EXTERNAL, FLAGS], []),
   "js.object.sum-precise-result": declaration("js.object.sum-precise-result", [EXTERNAL], [FLAGS]),
+  // (#9141) The stack of running joins: whether an object's join starts (it was not running), and the end of the last.
+  "js.object.join-enter": declaration("js.object.join-enter", [EXTERNAL], [BOOLEAN]),
+  "js.object.join-leave": declaration("js.object.join-leave", [], []),
   "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
   "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });

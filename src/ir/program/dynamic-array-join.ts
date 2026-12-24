@@ -20,9 +20,9 @@ import { callbackCall, namedKey, typeErrorAnswer } from "./dynamic-realm-calls.j
 import { holdsFamily, IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { ARRAY_TO_LOCALE_STRING_HELPER, ARRAY_TO_STRING_HELPER } from "./to-primitive-variants.js";
 import { sharedCall } from "./shared-function-family.js";
-import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, numberConst } from "./dynamic-value-types.js";
 
-import { joinElement, separatorText } from "./joined-text.js";
+import { joinElement, separatorText, unlessJoining } from "./joined-text.js";
 import { emptyText } from "./slot-instrs.js";
 
 const METHOD = "join";
@@ -36,7 +36,7 @@ export const arrayJoin =
   (b: ObjectStaticBuilders, call: InPlaceCall, result: IrValueId): IrInstr[] => {
     const elements = elementsOf(b, call, METHOD);
     const join = (object: IrValueId) => (r: IrValueId) =>
-      joinElements(b, call.instr, elements.length, object, call.args[0], r);
+      joinElements(b, call.instr, elements, object, call.args[0], r);
     return elements.receive(join, result, STRING_ELEMENTS);
   };
 
@@ -68,7 +68,7 @@ export const elementsToLocaleString =
     const elements = elementsOf(b, call, "toLocaleString");
     const convert = (element: IrValueId, text: IrValueId) => elementToLocaleString(b, call.instr, element, text);
     const join = (object: IrValueId) => (r: IrValueId) =>
-      joinElements(b, call.instr, elements.length, object, undefined, r, convert);
+      joinElements(b, call.instr, elements, object, undefined, r, convert);
     return elements.receive(join, result, STRING_ELEMENTS);
   };
 
@@ -110,11 +110,14 @@ function elementToLocaleString(b: ObjectStaticBuilders, instr: Call, receiver: I
   ];
 }
 
-/** Length is snapshotted before separator conversion. Every index uses ordinary Get, including holes. */
+/**
+ * Length is snapshotted before separator conversion. Every index uses ordinary Get, including holes. The elements of a
+ * TypedArray are primitives, whose Strings run no code that could join it again.
+ */
 function joinElements(
   b: ObjectStaticBuilders,
   instr: IrInstr,
-  lengthOf: Elements["length"],
+  { length: lengthOf, dense }: Pick<Elements, "length" | "dense">,
   object: IrValueId,
   separator: IrValueId | undefined,
   result: IrValueId,
@@ -127,12 +130,13 @@ function joinElements(
     const read = getIndex(b, object, index, element);
     return joinElement(b, instr, { output, separator: text, index, zero }, element, read, convert);
   };
+  const elements = indexLoop(b, `${METHOD} index`, zero, length, visit);
   return [
     ...lengthOf(object, length),
     ...separatorText(b, instr, separator, text),
     numberConst(0, zero),
     ...emptyText(b, output),
-    ...indexLoop(b, `${METHOD} index`, zero, length, visit),
+    ...(dense && !convert ? elements : unlessJoining(b, object, elements)),
     readSlot(output, result, CARRIER),
   ];
 }
@@ -185,7 +189,7 @@ function joinOrTag(
   const call = { instr, receiver: object, args: [], detached: true };
   const realmJoin = () =>
     identityTest(b, instr, realmMethodId("Array.prototype", METHOD), join, (r) =>
-      joinElements(b, instr, (o, s) => lengthOfArrayLike(b, instr, o, s).instrs, object, undefined, r),
+      joinElements(b, instr, { length: (o, s) => lengthOfArrayLike(b, instr, o, s).instrs }, object, undefined, r),
     );
   const typedJoin = () =>
     identityTest(b, instr, realmMethodId("TypedArray.prototype", METHOD), join, (r) =>

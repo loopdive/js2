@@ -18698,6 +18698,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/join-stack-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-equality-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18829,6 +18834,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-sum-precise.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-join-stack.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
