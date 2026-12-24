@@ -33,10 +33,8 @@ missing literal "lastIndex"`.
 
 ## Implementation Plan
 
-- `src/ir/program/runtime-support.ts`: `stillDemandedIrRuntimeSupport` recounts the owners after the optimizer and drops the
-  formatter's batch where none is left, the RegExp table where no call takes a row of it, and the support as a whole
-  where neither is left.
-- `src/ir/prepared-program/program-prepare-ir.ts` calls it in place of the inline recount.
+- `src/ir/program/runtime-support.ts`: `demandedIrRuntimeSupport`, which came to main with PR 8393 for the formatter,
+  also drops the RegExp table where no call takes a row of it.
 
 Acceptance: `tests/issue-9129-support-no-longer-demanded.test.ts` prints what Node prints. A program that still formats a
 number compiles to the same bytes.

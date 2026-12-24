@@ -46,16 +46,3 @@ export function classDefinitionExpressions(
   }
   return entries;
 }
-
-/** A function created directly as a key executes in the enclosing unit.
- * More complex expressions may contain multiple nested scopes. */
-export function directFunctionKey(expression: ts.Expression): boolean {
-  return (
-    !!expression.parent &&
-    ts.isComputedPropertyName(expression.parent) &&
-    (expression.flags & ts.NodeFlags.JavaScriptFile) !== 0 &&
-    (ts.isFunctionExpression(expression) || ts.isArrowFunction(expression)) &&
-    !expression.asteriskToken &&
-    !(ts.getCombinedModifierFlags(expression) & ts.ModifierFlags.Async)
-  );
-}
