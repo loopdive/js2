@@ -9,6 +9,7 @@
  */
 import { aliasedSymbol, aliasedSymbolAt } from "../shared/aliased-symbol.js";
 import {
+  hasDynamicScope,
   identifierValueSymbol,
   isAssignmentOperator,
   isBindingSiteName,
@@ -100,11 +101,14 @@ class Planner {
   /** The globals the planned conversions call, and the names of the program that could stand for one. */
   private readonly called = new Set<string>();
   private readonly shadowing: ts.Identifier[] = [];
+  /** {@link escapingNames} of the visited file. */
+  private escaping: ReadonlySet<string> = new Set();
 
   constructor(private readonly checker: ts.TypeChecker) {}
 
   plan(source: ts.SourceFile): SourceEdits {
     this.edits = new SourceEdits();
+    this.escaping = escapingNames(source);
     this.visit(source);
     return this.edits;
   }
@@ -122,6 +126,7 @@ class Planner {
     else if (ts.isVariableDeclaration(node)) this.store(node.initializer, this.typeOfName(node.name));
     else if (ts.isPropertyDeclaration(node)) this.field(node);
     else if (ts.isFunctionLike(node)) this.signature(node);
+    else if (ts.isCallExpression(node)) this.call(node);
     else if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) this.assignment(node);
     else if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
       if (isStep(node)) this.step(node);
@@ -206,6 +211,8 @@ class Planner {
     const body = (node as ts.FunctionLikeDeclaration).body;
     if ((typed.length === 0 && !result) || !body) return;
     if (result) this.results(body, result);
+    const isTyped = hasTypedSignature(node) && !(node.name && this.escaping.has(node.name.text));
+    const callersConvert = isTyped && isPrivateToModule(node);
     const entry = typed.flatMap(({ parameter, type }) => {
       if (!isConvertible(type)) return [];
       if (parameter.questionToken || parameter.dotDotDotToken || ts.isParameterPropertyDeclaration(parameter, node))
@@ -214,8 +221,8 @@ class Planner {
       return [`${name} = ${this.converted(type, name)};`];
     });
     for (const parameter of node.parameters) if (parameter.initializer) this.refuseEarlyReads(parameter.initializer);
-    if (entry.length > 0) this.edits.add(body, { kind: "entry", text: entry.join(" ") });
-    if (hasTypedSignature(node)) {
+    if (entry.length > 0 && !callersConvert) this.edits.add(body, { kind: "entry", text: entry.join(" ") });
+    if (isTyped) {
       for (const { parameter, type } of typed)
         if (type.base === "bigint") this.edits.add(parameter.type!, { kind: "drop" });
       if (result?.base === "bigint") this.edits.add(node.type!, { kind: "drop" });
@@ -223,6 +230,19 @@ class Planner {
     }
     for (const annotation of [...node.parameters.map((parameter) => parameter.type), node.type])
       if (annotation) this.edits.add(annotation, { kind: "drop" });
+  }
+
+  /**
+   * The arguments of a function of a module. The conversion there lets a value of any type pass to a typed parameter,
+   * and spares the function a write to it, which costs a hot function its fast form.
+   */
+  private call(node: ts.CallExpression): void {
+    const declaration = aliasedSymbolAt(this.checker, node.expression)?.valueDeclaration;
+    if (!declaration || !ts.isFunctionDeclaration(declaration) || !hasTypedSignature(declaration)) return;
+    for (const [index, argument] of node.arguments.entries()) {
+      if (ts.isSpreadElement(argument)) return;
+      this.store(argument, this.typeOf(declaration.parameters[index]?.type));
+    }
   }
 
   /** The values a function with the result `type` answers. */
@@ -328,11 +348,46 @@ class Planner {
   }
 }
 
-/** The IR lowers a typed signature with writes to its parameters only for a module's function without defaults. */
-const hasTypedSignature = (node: ts.SignatureDeclaration): boolean =>
+/**
+ * The IR lowers a typed signature with writes to its parameters only for a module's function without defaults. Nothing
+ * but a call may read its name either ({@link escapingNames}).
+ */
+const hasTypedSignature = (node: ts.SignatureDeclaration): node is ts.FunctionDeclaration =>
   ts.isFunctionDeclaration(node) &&
   ts.isSourceFile(node.parent) &&
   !node.parameters.some((parameter) => parameter.initializer);
+
+/** Whether no other module and no host can call the function. */
+function isPrivateToModule({ name, parent, modifiers }: ts.FunctionDeclaration): boolean {
+  if (!name || !ts.isSourceFile(parent) || !ts.isExternalModule(parent) || hasDynamicScope(parent)) return false;
+  const isExported = parent.statements.some(
+    (statement) =>
+      ts.isExportDeclaration(statement) &&
+      !statement.moduleSpecifier &&
+      statement.exportClause !== undefined &&
+      ts.isNamedExports(statement.exportClause) &&
+      statement.exportClause.elements.some((element) => (element.propertyName ?? element.name).text === name.text),
+  );
+  return !isExported && !modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword);
+}
+
+/**
+ * The names of `source` that stand anywhere but in their declaration, in an export list or as the callee of a call
+ * without a spread. A function with such a name is a value, or gets arguments that no call names.
+ */
+function escapingNames(source: ts.SourceFile): ReadonlySet<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    forEachChild(node, visit);
+    if (!ts.isIdentifier(node)) return;
+    const { parent } = node;
+    if ((ts.isFunctionDeclaration(parent) && parent.name === node) || ts.isExportSpecifier(parent)) return;
+    const isCalled = ts.isCallExpression(parent) && parent.expression === node;
+    if (!isCalled || parent.arguments.some(ts.isSpreadElement)) names.add(node.text);
+  };
+  visit(source);
+  return names;
+}
 
 /** Nothing reads what `node` answers. */
 function isValueUnused(node: ts.Expression): boolean {

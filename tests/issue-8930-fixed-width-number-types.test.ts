@@ -91,6 +91,36 @@ const VALUES: readonly (readonly [name: string, source: string, expected: number
     3,
   ],
   [
+    "an argument of any type",
+    "const words = new Int32Array(2); function f(a: i32): i32 { return a + 1; } export function run(): number { words[1] = 5; const i = Number('1'); return f(words[i]) + f(words[i + 9]); }",
+    7,
+  ],
+  [
+    "a function that is also a value",
+    "const words = new Int32Array(1); words[0] = 1; function f(a: i32): number { return a; } export function run(): number { const g = f; return g(1.5) + f(2.5); }",
+    3,
+  ],
+  [
+    "a function called with a spread",
+    "function f(a: i32): number { return a; } export function run(): number { return f(...[1.5]); }",
+    1,
+  ],
+  [
+    "a function an export list names",
+    "function f(a: u8): number { return a; } export { f }; export function run(): number { return f(257); }",
+    1,
+  ],
+  [
+    "an exported function",
+    "export function f(a: u8): number { return a; } export function run(): number { return f(257); }",
+    1,
+  ],
+  [
+    "an argument that is a store",
+    "function f(a: u8): number { return a; } export function run(): number { let b: i32 = 0; return f((b = 257.5)) + f(b++) + b; }",
+    260,
+  ],
+  [
     "a written parameter",
     "function f(a: u8): number { a += 1; return a; } export function run(): number { return f(511); }",
     0,
@@ -175,6 +205,19 @@ describe("#8930 fixed-width number types", () => {
         export function run(): number { return f(261) + three; }`,
     };
     expect(await run(files, "linear")).toBe(5);
+  });
+
+  it("converts what another module or the host passes", async () => {
+    const files = {
+      "u.js": `import { f } from "./f"; export function g(v) { return f(v); }`,
+      "f.ts": `${TYPES} export function f(a: i32): number { return a; }`,
+      "entry.ts": `import { f } from "./f"; import { g } from "./u"; export { f };
+        export function run(): number { return f(1.5) + g(2.5); }`,
+    };
+    const { binary } = await compile(files, "linear");
+    const { instance } = await WebAssembly.instantiate(binary as BufferSource, {});
+    const { run, f } = instance.exports as Record<string, (value?: number) => number>;
+    expect([run!(), f!(3.5)]).toEqual([3, 3]);
   });
 
   it("keeps `require` an ordinary function in a file with a conversion", async () => {
