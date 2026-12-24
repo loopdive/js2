@@ -63,8 +63,8 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
   const aliased = new Set<ts.Node>();
   const nodes: Solved[] = [];
   const declarations: ts.NamedDeclaration[] = [];
-  /** Every name a member access may spell. */
-  const members = new Set<string>();
+  /** Some access may spell `f.caller`, which gives the function that called `f`. */
+  let readsCaller = false;
   /** The parameters, `var`s and functions of each function, by name. */
   const shared = new Map<ts.Node, Map<string, ts.Declaration[]>>();
   let hasExports = false;
@@ -76,8 +76,8 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
   const visit = (node: ts.Node, own: ts.Node | undefined): void => {
     if (isFunction(node) || (isBinding(node) && !isTypePosition(node))) nodes.push(node);
     if (isBinding(node) || isFunction(node) || api.isClassLike(node)) declarations.push(node);
-    if (api.isPropertyAccessExpression(node)) members.add(node.name.text);
-    if (api.isStringLiteralLike(node)) members.add(node.text);
+    if (api.isPropertyAccessExpression(node) && node.name.text === "caller") readsCaller = true;
+    if (api.isStringLiteralLike(node) && node.text === "caller") readsCaller = true;
     if (api.isExportSpecifier(node) || api.isExportAssignment(node) || isExported(node)) hasExports = true;
     const scope = varScopeOf(node, isScript);
     const name = scope && (node as ts.FunctionDeclaration | Binding).name?.getText();
@@ -104,7 +104,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
   visit(source, undefined);
   const declared = [...shared.values()].flatMap((names) => [...names.values()]);
   const ambiguous = new Set(declared.filter((each) => isAmbiguous(each, isScript)).flat());
-  return { nodes, declarations, stores, members, ambiguous, aliased, hasExports };
+  return { nodes, declarations, stores, readsCaller, ambiguous, aliased, hasExports };
 }
 
 export const hasModifier = (node: ts.Node, flag: ts.ModifierFlags): boolean =>
@@ -140,8 +140,7 @@ export const importsFiles = ({ statements }: ts.SourceFile): boolean =>
 export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean) {
   const { ambiguous, ...index } = collect(source, checker, isScript);
   /** Code can reach a name, or run a function, that the file does not spell out there. */
-  const isDynamic =
-    hasDynamicScope(source) || (isScript && sourceRunsDynamicCode(source)) || index.members.has("caller");
+  const isDynamic = hasDynamicScope(source) || (isScript && sourceRunsDynamicCode(source)) || index.readsCaller;
 
   /** Why code that does not spell the name may read or write it, if it may. */
   const hiddenName = (declaration: ts.Declaration): string | undefined => {
