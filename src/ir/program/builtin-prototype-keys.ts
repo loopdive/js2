@@ -507,6 +507,8 @@ export const isHeritageConstructor = (ctor: RealmConstructor): ctor is HeritageC
   ctor.family !== "function" && ctor.family !== "proxy";
 /** (#9028) One that code constructs with another newTarget only where the source names it: any value may be a TypedArray's. */
 export type NamedConstructor = RealmConstructor<Exclude<HeritageConstructor["family"], "typedArray" | "bigintArray">>;
+export const isNamedConstructor = (ctor: RealmConstructor): ctor is NamedConstructor =>
+  isHeritageConstructor(ctor) && !isTypedArrayFamily(ctor.family);
 
 const REALM_CONSTRUCTORS_BY_ID: ReadonlyMap<string, RealmConstructor> = new Map(
   [...REALM_CONSTRUCTORS.values()].map((ctor) => [ctor.id, ctor]),
@@ -909,10 +911,14 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
         ...FAMILY_PROTOTYPE_METHODS.filter(([, methods]) => methods.includes(name)).map(([family]) => family),
         ...(name === ERROR_STACK || name === ERROR_CAPTURE_STACK_TRACE ? (["error"] as const) : []),
       ];
+/** The names of the keyed collections' methods and statics. */
+export const COLLECTION_MEMBER_NAMES: ReadonlySet<string> = new Set(
+  KEYED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
+);
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
   ...UNGATED_VALUE_NAMES,
   ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),
-  ...KEYED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
+  ...COLLECTION_MEMBER_NAMES,
   ...FAMILY_PROTOTYPE_METHODS.flatMap(([, methods]) => methods),
 ]);
 

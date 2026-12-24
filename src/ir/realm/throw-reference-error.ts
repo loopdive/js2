@@ -5,26 +5,37 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { irVal, type IrGlobalRef, type IrValueId } from "../nodes.js";
 
+/** Throw a fresh error of the realm's native constructor `name`: one the realm holds wherever it holds the Error family. */
+export function emitThrowNativeError(
+  builder: IrFunctionBuilder,
+  name: "Error" | "ReferenceError",
+  message: string,
+): void {
+  const carrier = irVal({ kind: "externref" });
+  const error = builder.emitCall(
+    irIntrinsicFuncRef("js.object.create-error"),
+    [
+      builder.emitCoerceToExternref(builder.emitStringConst(message)),
+      builder.emitConst({ kind: "i32", value: realmConstructorId(name)!.selector }, irVal({ kind: "i32" })),
+    ],
+    carrier,
+  );
+  if (error === null) throw new Error(`The realm's ${name} constructor returned no value`);
+  builder.emitThrow(error);
+}
+
 /** Throw through the selected lane's ReferenceError constructor when a lexical binding is still uninitialized. */
 export function emitBindingReferenceError(builder: IrFunctionBuilder, name: string, prepared: boolean): void {
+  if (prepared) {
+    emitThrowNativeError(builder, "ReferenceError", `Cannot access '${name}' before initialization`);
+    return;
+  }
   const carrier = irVal({ kind: "externref" });
-  const result = prepared
-    ? builder.emitCall(
-        irIntrinsicFuncRef("js.object.create-error"),
-        [
-          builder.emitCoerceToExternref(builder.emitStringConst(`Cannot access '${name}' before initialization`)),
-          builder.emitConst(
-            { kind: "i32", value: realmConstructorId("ReferenceError")!.selector },
-            irVal({ kind: "i32" }),
-          ),
-        ],
-        carrier,
-      )
-    : builder.emitCall(
-        irRuntimeFuncRef("__new_ReferenceError"),
-        [builder.emitConst({ kind: "null", ty: carrier }, carrier)],
-        carrier,
-      );
+  const result = builder.emitCall(
+    irRuntimeFuncRef("__new_ReferenceError"),
+    [builder.emitConst({ kind: "null", ty: carrier }, carrier)],
+    carrier,
+  );
   if (result === null) throw new Error("The ReferenceError constructor returned no value");
   builder.emitThrow(result);
 }
