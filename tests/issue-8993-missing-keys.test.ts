@@ -146,11 +146,13 @@ function seenBy(body: string): string[] {
   collect(file);
   const [own, ...others] = names;
   const read = others.find(({ parent }) => ts.isCallExpression(parent))!;
-  const targets = others.filter(({ parent }) => ts.isBinaryExpression(parent));
+  const targets = others.filter(
+    ({ parent }) => ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken,
+  );
   const declaration = own!.parent as ts.VariableDeclaration & { readonly name: ts.Identifier };
   const textOf = ({ parent }: ts.Identifier) =>
     (ts.isBinaryExpression(parent) ? parent.right : (parent as ts.VariableDeclaration).initializer!).getText();
-  return [...reachingWrites(declaration, targets)(read)].map(textOf).sort();
+  return [...reachingWrites(declaration, targets, ({ text }) => text === "v")(read)].map(textOf).sort();
 }
 
 it("the property keeps a value that is no number", async () => {
@@ -177,6 +179,12 @@ describe("the writes a read may see", () => {
     ["for (;;) { var v = 1; use(v); v = 2; }", ["1"]],
     ["for (;;) { if (c) { var v = 1; } use(v); v = 2; }", ["1", "2"]],
     ["for (let v = 1; ; v = 2) use(v);", ["1", "2"]],
+    ["let v = 1; if (v > 0) use(v);", []],
+    ["let v = 1; if (v > 0) { v = 2; use(v); }", ["2"]],
+    ["let v = 1; if (v > 0) c(); use(v);", ["1"]],
+    ["let v = 1; while (c && v) { use(v); v = 2; }", []],
+    ["let v = 1; while (c || v) { use(v); v = 2; }", ["1", "2"]],
+    ["let v = 1; c = v < 3 ? 0 : use(v);", ["1"]],
   ])("%s", (body, expected) => {
     expect(seenBy(body)).toEqual(expected);
   });
