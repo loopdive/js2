@@ -14586,6 +14586,14 @@
       "nextBoundary": "Move the placement of an eval text's names to the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/guarded-eval-call.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9071",
+      "nextBoundary": "Move the run-time check of a literal eval to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/inline-eval-text.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14600,6 +14608,14 @@
       "destination": "frontend-ts",
       "owner": "8958",
       "nextBoundary": "Move the literal eval site predicate to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/written-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9071",
+      "nextBoundary": "Move the made names of the eval rewrite to the frontend with literal eval admission."
     },
     {
       "path": "src/shared/written-over-source.ts",

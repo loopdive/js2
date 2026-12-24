@@ -9,8 +9,9 @@ import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { applyEdits, insertion, type TextEdit } from "../../shared/written-over-source.js";
 import type { DeclarationEdits } from "./eval-declaration-edits.js";
+import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
-const COMPLETION = "__js2wasm_completion";
+const COMPLETION = `${WRITTEN_NAME_PREFIX}completion`;
 
 /** Whether the text is one or more expression statements. */
 export const holdsOnlyExpressions = ({ statements }: ParsedEvalScript): boolean =>

@@ -29,7 +29,9 @@ import { insertion, type TextEdit } from "../../shared/written-over-source.js";
 import { completionEdits, holdsOnlyExpressions } from "./eval-completion.js";
 import { declarationEdits } from "./eval-declaration-edits.js";
 import { heldString, placeNames, textMayName } from "./eval-name-places.js";
+import { builtInEvalCapture, guardedEvalCall } from "./guarded-eval-call.js";
 import { discardsValue, type LiteralEvalSite, literalEvalSite } from "./literal-eval-site.js";
+import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 /** What the caller knows of the program the evals run in. */
 export interface InlineEvalFacts {
@@ -37,32 +39,34 @@ export interface InlineEvalFacts {
   readonly isBuiltinEval: (callee: ts.Identifier) => boolean;
   /** Code may enumerate the global object or read a member of it that the source does not spell. */
   readonly observesGlobalObject: boolean;
+  /** Code may replace the global `eval` before a call runs. */
+  readonly mayReplaceEval: boolean;
 }
 
 /** The edits that write every literal eval of `file` that can run in its caller there. */
 export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): readonly TextEdit[] {
   const edits: TextEdit[] = [];
   // The names the rewrite makes are no names of the program.
-  if (!file.text.includes("eval") || file.text.includes(RESERVED_PREFIX)) return edits;
+  if (!file.text.includes("eval") || file.text.includes(WRITTEN_NAME_PREFIX)) return edits;
   const fresh: FreshNames = new Map();
   const visit = (node: ts.Node): void => {
-    const text = ts.isCallExpression(node) ? inlinedText(node, facts, fresh) : undefined;
-    if (text === undefined) {
+    const inlined = ts.isCallExpression(node) ? inlinedText(node, facts, fresh) : undefined;
+    if (inlined === undefined) {
       ts.forEachChild(node, visit);
       return;
     }
+    const text = facts.mayReplaceEval ? guardedEvalCall(node as ts.CallExpression, inlined) : inlined;
     const pos = node.getStart(file);
     // The call starts with a name, so a line break before it may end a statement. A parenthesis would continue it.
     const starts = ts.findAncestor(node, ts.isExpressionStatement)?.getStart(file) === pos;
     edits.push({ pos, end: node.end, text: starts ? `0, ${text}` : text });
   };
   visit(file);
+  if (facts.mayReplaceEval && edits.length > 0) edits.push(builtInEvalCapture(file));
   // Each function's fresh `var`s stand at the end of its body: nothing reads them before their eval.
   for (const [body, names] of fresh) edits.push(insertion(body.end - 1, `\nvar ${[...names].join(", ")};`));
   return edits;
 }
-
-const RESERVED_PREFIX = "__js2wasm_";
 
 /** The `var`s that the evals written so far gave a function body. */
 type FreshNames = Map<ts.Node, Set<string>>;
@@ -74,8 +78,7 @@ function inlinedText(call: ts.CallExpression, facts: InlineEvalFacts, fresh: Fre
   const site = literalEvalSite(call, (name) => heldText(name, call));
   if (!site || site.mayThrow || !facts.isBuiltinEval(site.callee)) return undefined;
   const { script, text } = site;
-  if (hasScriptOnlyEarlyError(script.sourceFile) || /\b(?:await|yield|eval|__js2wasm_\w*)\b/.test(text))
-    return undefined;
+  if (hasScriptOnlyEarlyError(script.sourceFile) || hasNameWithOtherMeaning(script.sourceFile)) return undefined;
   if (!site.direct && !meansTheSameAtCall(call, site, fresh)) return undefined;
   if (namesLaterParameter(call, text)) return undefined;
   const body = site.direct ? callerBody(call) : undefined;
@@ -91,6 +94,11 @@ function inlinedText(call: ts.CallExpression, facts: InlineEvalFacts, fresh: Fre
   if (freshNames.length > 0) fresh.set(body!, new Set([...(fresh.get(body!) ?? NONE), ...freshNames]));
   return `(() => {${completionEdits(script, !discardsValue(call), declarations)}\n})()`;
 }
+
+/** A name of the text that its caller's place or this rewrite takes: `await` and `yield`, a further eval, a made name. */
+const hasNameWithOtherMeaning = (node: ts.Node): boolean =>
+  (ts.isIdentifier(node) && /^(?:(?:await|yield|eval)$|__js2wasm_)/.test(node.text)) ||
+  ts.forEachChild(node, hasNameWithOtherMeaning) === true;
 
 /** The body of the function whose variable environment holds the call; undefined at script level. */
 const callerBody = (call: ts.Node): ts.Node | undefined => ts.findAncestor(call, opensVarScope)?.body;

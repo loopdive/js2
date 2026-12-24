@@ -20,7 +20,7 @@ import { PROPERTY_DESCRIPTOR_FIELDS } from "../objects/descriptor-literal.js";
 import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { moduleInitBindings } from "../modules/module-init-vars.js";
-import { BUILTIN_RUNG_NAMES, OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
+import { BUILTIN_RUNG_NAMES, REALM_GLOBAL_NAMES, realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { moduleDeclares } from "../modules/module-declares.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
@@ -212,8 +212,7 @@ export function scriptVarProperties({
         }
         if (dynamicScope || !(globalEscapes || observed.has(name.text))) continue;
         if (
-          isProvidedGlobalName(name.text) ||
-          REALM_GLOBAL_NAMES.has(name.text) ||
+          realmGlobalMayHold(name.text) ||
           name.text === "globalThis" ||
           !ts.isVariableDeclaration(declaration) ||
           !isModuleInitVarList(declaration.parent, "with-for-in-of-heads") ||
@@ -340,15 +339,8 @@ export function scriptVarProperties({
   };
 }
 
-export function excludedGlobalKey(name: string): boolean {
-  return (
-    isProvidedGlobalName(name) ||
-    REALM_GLOBAL_NAMES.has(name) ||
-    OBJECT_PROTOTYPE_KEYS.has(name) ||
-    name === "arguments" ||
-    !name.length
-  );
-}
+export const excludedGlobalKey = (name: string): boolean =>
+  realmGlobalMayHold(name) || name === "arguments" || !name.length;
 
 function coercesArgument(callee: ts.Expression, globals: RealmGlobals): boolean {
   return (

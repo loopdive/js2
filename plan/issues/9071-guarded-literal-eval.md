@@ -1,0 +1,55 @@
+---
+id: 9071
+title: "Prepared path: a literal eval checks the global eval where it runs"
+status: done
+created: 2026-12-24
+updated: 2026-12-24
+completed: 2026-12-24
+priority: high
+horizon: s
+feasibility: medium
+reasoning_effort: high
+task_type: feature
+area: ir
+sprint: current
+goal: ir-full-coverage
+parent: 8046
+depends_on: [8958, 8213]
+related: [8907]
+---
+
+# A literal `eval` checks the global `eval` where it runs
+
+## Problem
+
+#8958 writes the text of `eval("…")` into its caller. It writes none of a program in which code may replace the global
+`eval`: a store to the global object under a key the source does not spell (`global[name] = value`) is enough. The
+harness of test262 has such a store in several helper files, and Annex B tests reach the global object by
+`Function("return this;")()`.
+
+Measured on main `cbb0964c` plus #8958, 2026-12-24: 312 of the 8,987 ES5 files fail on the Prepared path, about 66 of
+them for this reason alone.
+
+## Implementation Plan
+
+- **The call asks.** Since #8213 the global `eval` is a live property of the global object. The rewritten call reads it
+  once and runs the text where it is the realm's function, and otherwise calls what it finds with the call's own
+  arguments (§13.3.6.1). `src/ir/eval/guarded-eval-call.ts` writes both; the realm's function is a constant taken before
+  the program's first statement, so only a program of one script gets this.
+- **Only where needed.** The program is first written plain, as before; the guarded form replaces it where the result may
+  replace `eval`.
+- **Names the rewrite makes** share one prefix (`written-names.ts`). Until now any `__js2wasm_` in a file kept its evals
+  from being written, and the harness's prelude has such names.
+- **Global names of other environments.** `global`, `self` and `window` are ordinary global names in standalone:
+  `excludedGlobalKey` asks `realmGlobalMayHold`, as the eval's own check does. This removes a second list.
+
+Quality: one module per concern; the analysis and writing steps of `withInlinedEvals` run in one shared function.
+
+## Result
+
+RESULT
+
+## Left out
+
+- `eval` called as a value (`var e = eval; e("…")`), with several arguments, or with a text that is no constant.
+- Several scripts or modules: nothing runs before the first statement of all of them.

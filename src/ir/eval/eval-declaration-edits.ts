@@ -10,6 +10,7 @@ import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { insertion, nameMark, type TextEdit } from "../../shared/written-over-source.js";
 import type { NamePlaces } from "./eval-name-places.js";
+import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 export interface DeclarationEdits {
   /** What runs before the text's first statement: the instantiation of its declarations (§19.2.1.3). */
@@ -85,7 +86,7 @@ function createGlobal(name: string, global: string, isFunction: boolean): string
   return `(() => { "use strict"; ${body} })();`;
 }
 
-const setterOf = (name: string): string => `__js2wasm_set_${name}`;
+const setterOf = (name: string): string => `${WRITTEN_NAME_PREFIX}set_${name}`;
 
 /** The declaration without its name, which the binding it is stored in and `toString` give back. */
 function functionExpression(declaration: ts.FunctionDeclaration, { text }: ts.SourceFile): string {
