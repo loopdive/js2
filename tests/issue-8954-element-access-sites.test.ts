@@ -59,6 +59,42 @@ function walk(o) {
 }
 out += walk([1, 2]) + trace;`,
     ],
+    [
+      "TypedArrays beside arrays: reads out of bounds, and the value of a write is converted",
+      `function receivers() { return [new Uint8Array([1, 2, 3]), new Float64Array(3), [1, 2], { 0: "zero" }, "text"]; }
+for (var j = 0; j < numbers.length - 1; j++) receivers().forEach(function (o) {
+  out += message(o, numbers[j]) + ";";
+  if (typeof o != "string" && !(numbers[j] > 4294967290)) out += attempt(function () { return write(o, numbers[j], { valueOf: function () { return 300.7; }, toString: function () { return "text"; } }); });
+  if (typeof o != "string") out += attempt(function () { return next(o, 1); }) + count(o);
+});`,
+    ],
+    [
+      "proxies beside arrays: the traps get the key as text",
+      `var trace = "";
+function watched(o) {
+  return new Proxy(o, {
+    get: function (o, k) { trace += "get " + typeof k + String(k) + ";"; return o[k]; },
+    set: function (o, k, v) { trace += "set " + typeof k + String(k) + ";"; o[k] = v; return true; },
+  });
+}
+[watched([1, 2, 3]), [1, 2, 3]].forEach(function (o) {
+  [0, -0, 2, 3, 1.5, -1].forEach(function (n) { out += message(o, n) + write(o, n, "w") + ";"; });
+});
+out += trace;`,
+    ],
+    [
+      "indices on the prototypes, a String object, a class and its instance",
+      `class Holder { constructor() { this[0] = "own"; } get 1() { return "got" + (this.seen || ""); } set 1(v) { this.seen = v; } static get 2() { return "static"; } }
+Object.defineProperty(Array.prototype, 4, { get: function () { return "length" + this.length; }, set: function (v) { this.seen = v; }, configurable: true });
+Object.defineProperty(Object.prototype, 7, { value: "fixed", writable: false, configurable: true });
+[[1, 2, 3], new Holder(), Holder, new String("text"), Object.create(null)].forEach(function (o) {
+  [0, 1, 2, 3, 4, 7].forEach(function (n) {
+    out += message(o, n) + ",";
+    out += attempt(function () { return typeof strictly(o, n, "w"); }) + (o.seen || "") + ";";
+  });
+});
+delete Array.prototype[4]; delete Object.prototype[7];`,
+    ],
   ])("%s", (_, source) => agreesWithNode(ACCESSES + source));
 
   it("asks for an ordinary object and calls the shared access for the rest", async () => {

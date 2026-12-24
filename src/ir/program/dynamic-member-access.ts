@@ -621,9 +621,10 @@ const sharedHelperOf = (mode: SharedMode): string =>
   SHARED_MEMBER_ACCESS.helperOf(mode.kind === "read" ? "get" : `set_${mode.failure}`);
 
 /**
- * Whether the shared functions take the operands of `site`. A receiver or a key of a known kind leaves a short access,
- * which the site writes: the function would test the kinds again. (#8954) But for a Number, whose site has the element of
- * an ordinary object itself ({@link elementOr}). So does a well-known symbol, which only the site knows, by its definition.
+ * Whether the shared functions take the operands of `site`. The site itself writes the access with a well-known symbol,
+ * which only it knows, by its definition, and the short one that a receiver or a key of a known kind leaves, whose kinds
+ * the function would test again. (#8954) A key that is a Number leaves no short one: its site has the element of an
+ * ordinary object ({@link elementOr}) and the function the rest.
  */
 const sharesOperands = (b: MemberAccessBuilders, site: MemberSite): boolean =>
   b.sharesComputedAccess &&

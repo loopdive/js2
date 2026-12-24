@@ -153,6 +153,19 @@ export function integerIndexOf(name: string): number | undefined {
   return Number.isSafeInteger(index) && index >= 0 && String(index) === name ? index : undefined;
 }
 
+/** Whether `condition` holds and `object` is an ordinary object: the value and what computes it. */
+function andOrdinary(
+  b: Pick<MemberAccessBuilders, "fresh">,
+  condition: IrValueId,
+  object: IrValueId,
+): [IrValueId, IrInstr[]] {
+  const [ordinary, both] = [b.fresh(), b.fresh()];
+  return [
+    both,
+    [realmCall("js.object.is-ordinary-carrier", [object], ordinary), booleanOf("i32.and", condition, ordinary, both)],
+  ];
+}
+
 /**
  * `element` of the once-evaluated `key` where it holds an integer index, else `other`: a Number that is none (1.5, -1,
  * 2^53) is a key by its text, like any other value. (#8954) With `object`, `element` where that is an ordinary object
@@ -170,11 +183,7 @@ export function whereIndex(
 ): IrInstr[] {
   if (!b.kindsOf(key).includes("number")) return other(result);
   const [number, magnitude, limit, bounded, whole, isIndex] = Array.from({ length: 6 }, b.fresh);
-  const [ordinary, both] = [b.fresh(), b.fresh()];
-  const ofObject =
-    object === undefined
-      ? []
-      : [realmCall("js.object.is-ordinary-carrier", [object], ordinary), booleanOf("i32.and", isIndex, ordinary, both)];
+  const [holds, ofObject] = object === undefined ? [isIndex, []] : andOrdinary(b, isIndex, object);
   // One comparison: |key|, at most 2^53 - 1 and without its fraction, equals the key only where that is an index.
   return [
     ...b.answeringProxies.splitKinds(
@@ -192,6 +201,6 @@ export function whereIndex(
     { kind: "unary", op: "f64.trunc", rand: bounded, result: whole, resultType: F64 },
     booleanOf("f64.eq", whole, number, isIndex),
     ...ofObject,
-    b.branch(ofObject.length > 0 ? both : isIndex, element(number), other, result, resultType),
+    b.branch(holds, element(number), other, result, resultType),
   ];
 }

@@ -44,3 +44,18 @@ takes crypto from 58.2 to 54.7 ms of CPU time per run (best of 6 runs of each, a
 within the noise of this box, so the size is the certain gain.
 
 A program with few such sites that had no shared function before now holds one, about 2 KB (#8863).
+
+## Review (2026-12-24, fresh context)
+
+About 480 accesses compared with node and with main (24 kinds of receiver, 18 Numbers; reads, writes, `+=`, `++`, `delete`,
+`in`, `?.`, calls, the order of the operands, TypedArrays, proxies): the answers are node's, and what the path does not support
+(a write to a string, a Number as the receiver) ends as on main. Found and fixed:
+
+- **Needless branch:** `whereIndex` made two values it did not always use and then asked for the length of a list to choose
+  the condition: `andOrdinary`.
+- **Comment:** the one of `sharesOperands` had lost its order when the Number was added.
+- **Tests:** TypedArrays and proxies, for which the arm is left out, String objects, classes, a null prototype, and getters,
+  setters and read-only properties at an index of a prototype.
+
+The access an object gets is in a shared function twice: in the arm in front and in the general access behind it, which a key of
+another kind needs. That is once per program, not per site.
