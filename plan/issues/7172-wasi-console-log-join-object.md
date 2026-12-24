@@ -4,8 +4,8 @@ title: "WASI: console.log(s.join()) prints [object] unless the value is first bo
 status: ready
 sprint: current
 created: 2026-10-26
-updated: 2026-10-26
-priority: medium
+updated: 2026-12-24
+priority: high
 horizon: s
 feasibility: medium
 reasoning_effort: high
@@ -58,3 +58,11 @@ right and only printing is wrong. The string branch also asks the raw checker
 (`ctx.checker.getTypeAtLocation`) rather than `ctx.oracle`. A fix should
 route every non-scalar argument through the runtime `ToString` (or the #7136
 output provider) instead of adding more static cases.
+
+## Seen again on Wasmtime 52 (2026-12-24, main `93444e9a1`, #8915)
+
+`console.log` prints `[object]` for `JSON.parse(..).n`, `map.get("a")`,
+`numbers[0]`, a template literal of a dynamic value, `encodeURIComponent("ü")`,
+`null`, `undefined`, arrays and objects. Release 0.71.0 does the same for the
+ones tried. It is the only output most programs have outside Node, so the
+priority is now high. `process.stdout.write(String(x) + "\n")` works.

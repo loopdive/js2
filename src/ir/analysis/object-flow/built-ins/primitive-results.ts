@@ -1,0 +1,65 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8869) The functions of the language that give one primitive type and store nothing.
+import { BOOLEAN, type Known, NUMBER, only, STRING, UNDEFINED } from "../known.js";
+
+/** By owner, the names of its functions. */
+export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
+  [
+    NUMBER,
+    {
+      "Array.prototype": "indexOf lastIndexOf",
+      "String.prototype": "charCodeAt indexOf lastIndexOf localeCompare",
+      "Date.prototype":
+        "getDate getDay getFullYear getHours getMilliseconds getMinutes getMonth getSeconds getTime getTimezoneOffset getUTCDate getUTCDay getUTCFullYear getUTCHours getUTCMilliseconds getUTCMinutes getUTCMonth getUTCSeconds setTime valueOf",
+      Date: "now parse UTC",
+      Math: "abs acos acosh asin asinh atan atan2 atanh cbrt ceil clz32 cos cosh exp expm1 floor fround hypot imul log log10 log1p log2 max min pow random round sign sin sinh sqrt tan tanh trunc",
+      Number: "parseFloat parseInt",
+      "Number.prototype": "valueOf",
+      "": "Number parseFloat parseInt",
+    },
+  ],
+  [
+    STRING,
+    {
+      "Array.prototype": "join toString toLocaleString",
+      "Function.prototype": "toString",
+      "Object.prototype": "toString toLocaleString",
+      "Error.prototype": "toString",
+      "RegExp.prototype": "toString",
+      "Number.prototype": "toExponential toFixed toLocaleString toPrecision toString",
+      "BigInt.prototype": "toLocaleString toString",
+      "Boolean.prototype": "toString",
+      "Symbol.prototype": "toString",
+      "Date.prototype": "toDateString toISOString toLocaleDateString toLocaleString toString toUTCString",
+      "String.prototype":
+        "charAt concat normalize padEnd padStart repeat slice substr substring toLocaleLowerCase toLocaleUpperCase toLowerCase toString toUpperCase trim trimEnd trimStart valueOf",
+      String: "fromCharCode fromCodePoint raw",
+      "": "String decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape",
+    },
+  ],
+  [
+    BOOLEAN,
+    {
+      "Array.prototype": "includes",
+      Array: "isArray",
+      "Map.prototype": "delete has",
+      "Set.prototype": "delete has",
+      "WeakMap.prototype": "delete has",
+      "WeakSet.prototype": "delete has",
+      "Object.prototype": "hasOwnProperty isPrototypeOf propertyIsEnumerable",
+      Object: "hasOwn is isExtensible isFrozen isSealed",
+      Reflect: "has isExtensible preventExtensions",
+      Number: "isFinite isInteger isNaN isSafeInteger",
+      "RegExp.prototype": "test",
+      "String.prototype": "endsWith includes startsWith",
+      "Boolean.prototype": "valueOf",
+      "": "Boolean isFinite isNaN",
+    },
+  ],
+  [UNDEFINED, { console: "debug error info log trace warn", "Map.prototype": "clear", "Set.prototype": "clear" }],
+  [only("symbol"), { Symbol: "for", "": "Symbol" }],
+  [only("bigint"), { BigInt: "asIntN asUintN", "": "BigInt" }],
+  [only("number", "undefined"), { "String.prototype": "codePointAt" }],
+  [only("string", "undefined"), { "String.prototype": "at" }],
+];

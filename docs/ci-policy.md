@@ -468,9 +468,9 @@ Owner decision, 2026-11-26.
 | Event | test262 work | `merge shard reports` (required) |
 |---|---|---|
 | `pull_request` | none | green no-op |
-| `merge_group` | IR path (`TEST262_COMPILER_PATH=ir`, standalone), current edition only (`scripts/test262-current-edition.json`: ES5, 102 shards) | **gate**: fails when a test of that edition went pass → not-pass against the IR measurement of the group's `base_sha` |
+| `merge_group` | IR path (`TEST262_COMPILER_PATH=ir`, standalone), every edition through `gatedThrough` (`scripts/test262-current-edition.json`: ES5 and ES2015, 48 shards, #8864) | **gate**: fails when a test of those editions went pass → not-pass against the IR measurement of the group's `base_sha` |
 | `push` to main | the IR edition measurement only when the queue did not measure this SHA; and (#7537) the legacy lane's **completed editions** (ES5, 16 shards, 8 at a time, providers built), never promoted. One lane at a time: a waiting merge is replaced by a newer one (#8833) | the completed-edition check: per test against the previous push's `test262-legacy-completed-measurement`, re-checked once; a confirmed failure turns main red and labels the merged PR(s) (phase 1: label and alarm only, see below) |
-| `schedule` (**daily**, 21:17 UTC) / dispatch | full legacy matrix (102 shards) with the high-water floor, edition ratchet and #1897 guard, then `promote-baseline`; full-corpus IR measurement. Both matrices run at `max-parallel: 40`, so about 40 of the ~120 runners stay free for the merge queue | the legacy gates; a breach fails the scheduled run, blocks promotion, and names the commits since the last green full run (daily or `full_run` dispatch). `-f full_run=true` runs this same job set by hand |
+| `schedule` (**daily**, 21:17 UTC) / dispatch | full legacy matrix (102 shards) with the high-water floor, edition ratchet and #1897 guard, then `promote-baseline`; full-corpus IR measurement. Both matrices run at `max-parallel: 20`, so about 80 of the ~120 runners stay free for the merge queue (#8913) | the legacy gates; a breach fails the scheduled run, blocks promotion, and names the commits since the last green full run (daily or `full_run` dispatch). `-f full_run=true` runs this same job set by hand |
 
 **Edition measurement details:**
 
@@ -522,6 +522,21 @@ Owner decision, 2026-11-26.
   failed baseline download is classified as infra, so the queue retries it
   instead of parking.
 
+**The protected lane after the merge (#8864).** A test that was ever green
+stays green. The queue gates that through ES2015; `test262-protected.yml`
+measures the ever-green tests of everything else (later editions, proposals,
+unclassified files) on main, on the same IR path:
+
+- The ever-green list holds every
+  file that passed in any full IR measurement of main or in this lane
+  (`scripts/test262-evergreen.ts`). It travels in the lane's artifact
+  `test262-ir-standalone-protected-measurement` (90 days) and never shrinks;
+  without that artifact it is rebuilt from the retained full measurements.
+- One run at a time, the newest merge next, 12 shards, 6 at once. A loss is
+  re-checked alone on one worker, then turns the run red and is labelled and
+  alarmed by the same rules as the completed-edition check below. It blocks no
+  merge. The summary also lists every older loss ("Passed once, do not pass now").
+
 **The completed-edition check on push (#7537), phase 1: label and alarm only.**
 
 - Every legacy run uploads `test262-legacy-completed-measurement` (results,
@@ -567,10 +582,10 @@ Owner decision, 2026-11-26.
 
 **What this trades away:**
 
-- A legacy-lane regression outside the completed editions, or one in another
-  IR edition, is detected after the fact (within a day), not blocked. One in
-  a completed edition is detected on the push that merged it, also not
-  blocked.
+- A legacy-lane regression outside the completed editions, is
+  detected after the fact (within a day), not blocked. One in a completed
+  edition, or a lost protected test on the IR path, is detected after the push
+  that merged it, also not blocked.
 - The landing page, `test262-current.json` and the js2wasm-baselines floor
   are as of the last green daily run.
 - **Before a release, the full run is dispatched by hand and must be green:**

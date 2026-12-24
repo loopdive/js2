@@ -2,6 +2,8 @@
 
 import { ts } from "../../ts-api.js";
 import { occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
+import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
+import { callReadsBinding } from "./module-binding-script-var.js";
 import { moduleRequests, type RequestsModule } from "./module-requests.js";
 
 /**
@@ -38,7 +40,8 @@ export interface ModuleExports {
   namespaceMember(access: ts.PropertyAccessExpression): ExportResolution | undefined;
   /**
    * (#8162) Whether `reference`, a namespace import, is read as its object, and not only as the base of a member read
-   * (or call) that names an export. A write or a delete of a member asks the object, whose answer is a TypeError.
+   * that names an export or a call that needs no receiver (`callsWithReceiver`). A write or a delete of a member asks
+   * the object, whose answer is a TypeError.
    */
   readsNamespaceObject(reference: ts.Identifier): boolean;
   /** An import binding's resolution, for an import of a program module. */
@@ -124,7 +127,11 @@ export function createModuleExports(
       if (!ts.isPropertyAccessExpression(access) || access.expression !== reference) return true;
       const member = namespaceMember(access);
       if (member === undefined || !isResolvedBinding(member)) return true;
-      return occurrenceIsWriteTarget(access, false) || ts.isDeleteExpression(access.parent);
+      return (
+        occurrenceIsWriteTarget(access, false) ||
+        ts.isDeleteExpression(access.parent) ||
+        callsWithReceiver(checker, access, member)
+      );
     },
     importBinding(binding) {
       const declaration = ts.isImportClause(binding) ? binding.parent : binding.parent.parent.parent;
@@ -137,6 +144,26 @@ export function createModuleExports(
       (!mayRunBeforeItsImports(module) || importsOf(module).every((other) => other === module)),
     importsItself: (module) => importsOf(module).includes(module),
   };
+}
+
+/**
+ * (#8879) Whether `access`, a member of a namespace that names the export `member`, is called with the namespace object
+ * as `this` (§13.3.6.1 EvaluateCall). Only a function declaration can do without, called directly: one that reads no
+ * `this` and whose binding nothing else is written to.
+ */
+function callsWithReceiver(
+  checker: ts.TypeChecker,
+  access: ts.PropertyAccessExpression,
+  member: ts.Declaration,
+): boolean {
+  const call = access.parent;
+  if (!ts.isCallExpression(call) || call.expression !== access) return false;
+  return (
+    !ts.isFunctionDeclaration(member) ||
+    ts.isOptionalChain(call) ||
+    functionLikeReferencesOwnThis(member) ||
+    callReadsBinding(checker, member)
+  );
 }
 
 function importedName(binding: ts.ImportClause | ts.ImportSpecifier): string {

@@ -20,7 +20,7 @@ export function isParsedAsJs(node: ts.Node): boolean {
 }
 
 /** Move `node`, parsed elsewhere, to the place `at` under `parent`: TypeScript reports an error of it there. */
-function adoptNode<T extends ts.Node>(node: T, at: ts.Node, parent: ts.Node): T {
+export function adoptNode<T extends ts.Node>(node: T, at: ts.Node, parent: ts.Node): T {
   const range = { pos: at.getStart(), end: at.end };
   const place = (moved: ts.Node): void => {
     ts.setTextRange(moved, range);
@@ -43,7 +43,8 @@ function parsedDeclaration(text: string, isJs: boolean): ts.VariableDeclaration 
   return (parsedStatement(text, isJs) as ts.VariableStatement).declarationList.declarations[0]!;
 }
 
-function parsedStatement(text: string, isJs: boolean): ts.Statement {
+/** The one statement `text`. */
+export function parsedStatement(text: string, isJs: boolean): ts.Statement {
   const kind = isJs ? ts.ScriptKind.JS : ts.ScriptKind.TS;
   return ts.createSourceFile("part", text, ts.ScriptTarget.Latest, true, kind).statements[0]!;
 }
@@ -128,7 +129,7 @@ export function splitVariables(file: ts.SourceFile, split: Split, declaresUnprov
 }
 
 /** Put `nodes` in the place of the list `key` of `parent`, if they differ. */
-function replaceNodes<K extends string, T extends ts.Node>(
+export function replaceNodes<K extends string, T extends ts.Node>(
   parent: ts.Node & { readonly [key in K]: ts.NodeArray<T> },
   key: K,
   nodes: readonly T[],

@@ -6,10 +6,15 @@
 import { stripTypeScriptTypes } from "node:module";
 import type ts from "typescript";
 import { ts as api } from "../../../src/ts-api.ts";
-import type { Known } from "./analysis/known.mts";
-import { contradicts, knownTypes } from "./analysis/known-types.mts";
+import type { Known } from "../../../src/ir/analysis/object-flow/known.ts";
+import { contradicts, knownTypes } from "../../../src/ir/analysis/object-flow/known-types.ts";
 import { type Observation, observeTypes, typeIn } from "./observe.mts";
-import { type Binding, type FunctionNode, isBinding, isFunction } from "./analysis/source-index.mts";
+import {
+  type Binding,
+  type FunctionNode,
+  isBinding,
+  isFunction,
+} from "../../../src/ir/analysis/object-flow/source-index.ts";
 import { withoutTypeScriptTypes } from "./without-typescript.mts";
 
 export type Evidence =
@@ -50,7 +55,7 @@ export function viewTypes(fileName: string, text: string): TypeView {
   const written = observeTypes(fileName, text);
   const inferred = hasAnnotations ? observeTypes(fileName, erased) : written;
   const bare = observeTypes(fileName, erased, withoutTypeScriptTypes);
-  const known = knownTypes(bare.source, bare.checker, bare);
+  const known = knownTypes(bare.source, bare.checker, { proven: (node) => typeIn(bare, node) });
   const annotations = annotationsOf(written.source);
 
   const spotOf = (kind: Spot["kind"], node: Spot["node"], what: Known): Spot => {

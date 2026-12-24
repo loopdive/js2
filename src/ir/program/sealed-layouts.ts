@@ -56,7 +56,7 @@ export interface SealedLayout {
   readonly kind: "sealed";
   /** In the order of the slots. No use can observe the order of the keys. */
   readonly fields: readonly SealedField[];
-  /** The keys that the prototype chain below `Object.prototype` holds, the nearest one first. None is a field's. */
+  /** The keys that the prototype chain below `Object.prototype` holds and that are no field, the nearest one first. */
   readonly methods: readonly SealedMethod[];
   /**
    * Whether the function's `prototype` is one object in every `new`. Otherwise an instance has to keep its own.
@@ -91,6 +91,12 @@ export type SealedLayoutRefusal =
   | "accessor"
   /** `defineProperty`, `freeze`, `Object.keys`, `JSON.stringify`, `Object.assign` and others that take it as it is. */
   | "built-in on an instance"
+  /** `o + 1`, `o < p`, a template or `o == 1`, which call a method that the program does not name there. */
+  | "converted to a primitive"
+  /** A pattern, a spread, `for (… of …)` or `yield*` reads it. */
+  | "read as a whole"
+  /** `await`, or a promise that settles with it, asks it for `then`. */
+  | "awaited"
   /** `in`, `hasOwnProperty` or `for (… in …)`, which see the order of the keys or whether one is there. */
   | "keys are observed"
   /** The object's prototype is changed after it was made. */
@@ -142,7 +148,7 @@ export interface SealedConstruction {
 
 /** What can reach a function over all its calls. Only for functions whose callers are all known. */
 export interface SealedSignature {
-  /** Undefined where the body does not use `this`. */
+  /** Undefined for an arrow function, which has none of its own. */
   readonly self?: SealedValueType;
   /** One for each declared parameter, with undefined where a call passes fewer. */
   readonly parameters: readonly SealedValueType[];

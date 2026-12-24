@@ -156,11 +156,13 @@
         "src/ir/analysis/backend-legality.ts",
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/slot-ssa.ts",
+        "src/ir/analysis/slot-tests.ts",
         "src/ir/analysis/integer-range.ts",
         "src/ir/analysis/counter-bounds.ts",
         "src/ir/analysis/value-ranges.ts",
         "src/ir/analysis/operator-ranges.ts",
         "src/ir/analysis/range-join.ts",
+        "src/ir/analysis/loop-growth.ts",
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/word-operations.ts",
@@ -3873,6 +3875,22 @@
       "nextBoundary": "Separate existing TS-wrapper, module-resolution and mixed identity/type/planning dependencies before frontend closure. This file was already unmigrated before the contracts-only frontend activation; no source behavior changed."
     },
     {
+      "path": "src/checker/evaluation-order.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #8930 leaf split from src/checker/index.ts (order of a graph's files); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
+      "path": "src/checker/fixed-width-types.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #8930 leaf of src/checker/index.ts (turns the annotations of fixed-width number types into conversions); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
       "path": "src/checker/index.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3996,6 +4014,14 @@
       "destination": "frontend-ts",
       "owner": "8526",
       "nextBoundary": "Import the static TypeScript namespace of src/frontend/typescript.ts with the other checker modules; importing it alone makes a new two-way directory pair of value imports."
+    },
+    {
+      "path": "src/checker/source-edits.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #8930 leaf of src/checker/fixed-width-types.ts (puts edits into a parsed file); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
       "path": "src/checker/ts5-trace.ts",
@@ -14172,6 +14198,14 @@
       "nextBoundary": "Move the direct eval caller binding proof with literal eval admission into the frontend."
     },
     {
+      "path": "src/ir/eval/known-function-texts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Move the candidate discovery with literal dynamic code admission into the frontend."
+    },
+    {
       "path": "src/ir/eval/literal-dynamic-code.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -21427,6 +21461,278 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/analysis/object-flow/property.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8943",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/start-order.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8943",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/copies.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8943",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/instance-uses.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8940",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/instance-layouts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8940",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/int32-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8940",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/sealed-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8940",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/cell.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/arrays.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/calls.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/collections.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/constructors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/engine.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/objects-and-functions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/primitive-results.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/promises.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/strings.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/constructor-fields.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/definitions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/evaluation.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/functions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/keys.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/known-types.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/known.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/operand-uses.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/operators.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/outside.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/program-flow.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/source-index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/statements.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/stores.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8942",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
       "path": "src/ir/program/sealed-layouts.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21571,6 +21877,11 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/ir/analysis/slot-tests.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/integer-range.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -21592,6 +21903,11 @@
     },
     {
       "path": "src/ir/analysis/range-join.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/loop-growth.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
