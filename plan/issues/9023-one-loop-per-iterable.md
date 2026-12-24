@@ -13,7 +13,7 @@ area: ir
 language_feature: iterators
 goal: ir-full-coverage
 sprint: current
-related: [8097, 8109, 8962, 8979, 8983]
+related: [8097, 8109, 8909, 8962, 8979, 8983]
 ---
 
 # #9023 — a built-in has one loop over its iterable
@@ -31,9 +31,10 @@ comes from, which default iterator that is), and each branch wrote the consumer'
 - A for-of of the source already works another way (#8109): each branch leaves the record in slots, and one step per family
   of iterator follows. The built-ins take the same way.
 - `dynamic-iterated-values.ts` (new) has what the built-ins share: `overIterable` searches, then writes one loop per family
-  that a branch found; `forEachIterated` and `indexedValues` move there from `dynamic-for-of.ts`.
-- `dynamic-iterator-record.ts`: `recordSlots`, `leaveRecord` and `familyTest` are taken out of `slotsOf`, `openIteration` and
-  `byFamily`, for both users.
+  that a branch found; `forEachIterated` and `indexedValues` move there.
+- Built on #8909, which gave `forEachIterated` one loop per family over `recordSlots`, `writeRecord` and `readRecord`
+  (`dynamic-iterator-record.ts`). The same record now serves `Array.from`, the TypedArray constructors and `flatMap`, and
+  an async iterator's record is written by `writeRecord` too.
 - `dynamic-for-of.ts` only searches: `Iterated` loses its loop argument, and `byProtocol` goes.
 - `Array.from` constructs its result between the search and the call of the iterator's method (§23.1.2.1 step 5):
   `IterableConsumer.begin`.
@@ -44,7 +45,10 @@ compiled as fast, but `Array.from(generator)` took 11 to 16 % longer on Node 24,
 
 ## Result
 
-- `primordials.js`: 46 s and 2.4 MB, from 236 s and 7.4 MB; the same 28 of 29 sample checks equal Node.
+- `primordials.js`: 43 s and 2.4 MB, from 236 s and 7.4 MB (93 s and 3.8 MB with #8909 alone); the same 28 of 29 sample
+  checks equal Node.
+- 805 programs of `scripts/prepared-byte-identity.mts`: byte-identical to #8909's branch.
+- Not covered: `new TypedArray(iterable)` still has its loops once per kind of object.
 - Loops, time against main: on Node 24.22 between 0.95 and 1.02 (15 loops of built-ins). On Node 22.23
   `Array.from(map.values())` 0.71 and a spread of a generator 0.88.
 - Test: `tests/issue-9023-one-loop-per-iterable.test.ts`. The whole Node file found two arms that more than one branch
