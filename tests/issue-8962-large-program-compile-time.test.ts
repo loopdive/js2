@@ -3,7 +3,7 @@
 // #8962 — the schedule verifier leaves out the pairs that cannot violate program order, and only those.
 import { describe, expect, it } from "vitest";
 import { verifyEmissionSchedule } from "../src/ir/analysis/effects.js";
-import { abiEntryIndex } from "../src/ir/program/abi-entry-index.js";
+import { abiEntryIndex } from "../src/shared/contracts/abi-entry-index.js";
 import type { PreparedIrAbiEntry } from "../src/ir/program/prepared-contracts.js";
 import type { IrInstr, IrValueId } from "../src/ir/core/nodes.js";
 
