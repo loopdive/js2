@@ -65,18 +65,18 @@ All in `src/ir/analysis/object-flow/`, except for the last two points.
 
 ## Result (2026-12-24)
 
-Branch point: 5d24efa2b7 (`claude/ir-sealed-direct-calls`). Own CPU time in one process per run, alternating, on a shared
-box with load 3 to 5; the programs are Octane's, compiled for `standalone` on the Prepared path.
+Both columns are at 90c62820bd of `claude/ir-sealed-direct-calls`, without and with this change. Own CPU time in one process per run, alternating, on a shared
+box with load 2 to 4; the programs are Octane's, compiled for `standalone` on the Prepared path.
 
 | Program | Member calls that run directly | Time before (min / median) | Time after (min / median) |
 | --- | --- | --- | --- |
-| deltablue | 57.9 % → 97.5 % (108,335 of 111,061) | 1.36 / 1.44 ms | 1.05 / 1.08 ms |
-| raytrace | 0 → 0 % (of 81,757) | 53.9 / 57.3 ms | 54.5 / 61.0 ms (no direct call; noise) |
+| deltablue | 57.9 % → 97.5 % (108,335 of 111,061) | 1.51 / 1.59 ms | 1.04 / 1.09 ms |
+| raytrace | 0 → 0 % (of 81,757) | 49.8 / 51.5 ms | 49.9 / 56.5 ms (no direct call; the medians vary by as much between runs) |
 | splay | 88.5 → 88.5 % (the rest is `Math` and `performance`) | same module | same module |
 | crypto | 0 → 0 % (of 76,803) | same module | same module |
 
 The shares count the calls `a.b(…)` that ran, in JavaScript with the compiler's facts. The branch point of the shares is
-9d030ea3a2, before it took in 8948's last head.
+9d030ea3a2, an earlier head.
 
 - **deltablue:** what is left are functions on a constructor (`Strength.stronger`). Its time is now mostly in
   `OrderedCollection.at`, `this.elms[index]`: an element of an array that is no typed one.
@@ -117,7 +117,7 @@ The analysis now tells the classes apart: each of the 13 has exactly one prototy
 fields. The compiler cannot use it, since constructors, layouts and facts are kept by declaration, and here one
 declaration is 13 constructors. **What it would give**, measured with each `Class.create()` replaced by hand by
 `function (a, b, c, d, e, f, g) { this.initialize(a, b, c, d, e, f, g); }` at its 14 places: 12 structs, 37.1 % of the
-calls direct, **15.0 / 23.6 ms instead of 53.9 / 57.3**. That also saves `apply` and `arguments`, so step 4 is needed.
+calls direct, **13.5 / 14.7 ms instead of 49.9 / 54.5**. That also saves `apply` and `arguments`, so step 4 is needed.
 
 1. **Name a constructor by the function object, not by its declaration.** `sealed-layouts.ts`: key the layouts by
    `AbstractObject` (its origin is the declaration and the start-up call that made it). `sealed-facts.ts`: the same for
