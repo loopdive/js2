@@ -40,10 +40,13 @@ const method =
       rows: [heldAlone(callable(id, name, length, `${owner}.${name}`, requires))],
     };
   };
+/** (#8994) The catalog id of the method `owner` holds under the well-known `symbol`. */
+const symbolMethodId = (owner: string, symbol: WellKnownSymbolName): string => `%${owner}[@@${symbol}]%`;
+export const SYMBOL_TO_PRIMITIVE_ID = symbolMethodId("Symbol.prototype", "toPrimitive");
 const symbolMethod =
   (owner: string, writable = true) =>
   (symbol: WellKnownSymbolName, length: number, requires: readonly string[]): UnlistedMembers => {
-    const id = `%${owner}[@@${symbol}]%`;
+    const id = symbolMethodId(owner, symbol);
     return {
       properties: [symbolKeyed(reference("", id, writable), `Symbol.${symbol}`)],
       rows: [heldAlone(callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires))],

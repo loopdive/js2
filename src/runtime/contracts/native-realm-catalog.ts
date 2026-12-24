@@ -80,7 +80,12 @@ import {
   type NativeRealmProperty,
 } from "./realm-catalog-rows.js";
 import { PROTO_GETTER_ID, PROTO_KEY, PROTO_SETTER_ID } from "./program-accessors.js";
-import { COMPLETE_ROW_IDS, UNLISTED_MEMBER_ROWS, unlistedProperties } from "./realm-unlisted-members.js";
+import {
+  COMPLETE_ROW_IDS,
+  SYMBOL_TO_PRIMITIVE_ID,
+  UNLISTED_MEMBER_ROWS,
+  unlistedProperties,
+} from "./realm-unlisted-members.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "./regexp-symbol-methods.js";
 import {
@@ -2258,6 +2263,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ERROR_CAPTURE_STACK_TRACE_ID,
   // (#8847) Appended alike.
   REGEXP_ESCAPE_ID,
+  // (#8994) Appended alike.
+  SYMBOL_TO_PRIMITIVE_ID,
   // (#8903) Appended alike.
   DATE_TO_PRIMITIVE_ID,
   PROTO_GETTER_ID,

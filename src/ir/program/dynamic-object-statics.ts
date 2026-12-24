@@ -73,6 +73,7 @@ import {
   article,
   holdsFamily,
   isSymbolKind,
+  propertyKeyKinds,
   objectKinds,
   type CarrierKind,
   type LegalizationProgram,
@@ -94,6 +95,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly iterations: Map<IrValueId, IterationSlots>;
   /** `held`: the kinds `value` may hold, where fewer than its own (one arm of a kind chain). */
   readonly stringOf: Conversion;
+  /** ToPropertyKey of a value that is no Symbol, a carrier (`conversionBuilders`). */
+  readonly keyOf: Conversion;
   readonly primitivesOf: RealmConstructionBuilders["primitivesOf"];
   readonly toNumber: Conversion;
   /** (#8297) ToPrimitive under a hint (`conversionBuilders`' `primitiveOf`): its steps and the primitive carrier. */
@@ -119,10 +122,7 @@ const served = (kind: CarrierKind): boolean =>
 /** `undefined` and `null`, which ToObject refuses. */
 const nullish = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "type-error";
 
-/**
- * `value` as a carrier into `key`: itself where its kind is `kept`, elsewhere the ToString of its primitive, which
- * (#8903) a Symbol keeps where the program holds Symbols: an object may convert to one.
- */
+/** `value` as a carrier into `key`: itself where its kind is `kept`, elsewhere its property key. */
 function keyKeeping(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -135,23 +135,7 @@ function keyKeeping(
     value,
     kept,
     (r) => [carried(value, r)],
-    (others) => (r) => {
-      const asText =
-        (source: IrValueId, kinds: readonly CarrierKind[]): Arm =>
-        (s) => {
-          const text = b.fresh();
-          return [...b.stringOf(instr, source, text, kinds), carried(text, s)];
-        };
-      if (!b.admitted.includes("symbol")) return asText(value, others)(r);
-      const primitive = b.primitiveOf(instr, value, "string", others);
-      const itself: Arm = (s) => [carried(primitive.value, s)];
-      const texts = (kinds: readonly CarrierKind[]) => asText(primitive.value, kinds);
-      const primitives = primitive.value === value ? others : b.kinds.kindsOf(primitive.value);
-      return [
-        ...primitive.instrs,
-        ...b.splitKinds(instr, primitive.value, isSymbolKind, itself, texts, r, CARRIER, primitives),
-      ];
-    },
+    (others) => (r) => b.keyOf(instr, value, r, others),
     key,
     CARRIER,
   );
@@ -159,7 +143,7 @@ function keyKeeping(
 
 /**
  * ToPropertyKey (§7.1.19) of `value`, or of the constant `known`, as a carrier into `key`: (#7934) a Symbol is its own
- * key, any other value its ToString. Literal strings stay visible to the realm's own-property requirement analysis.
+ * key, any other value its ToString, (#8994) or the Symbol an object converts to. Literal strings stay visible to the realm's own-property requirement analysis.
  */
 export function toPropertyKey(
   b: ObjectStaticBuilders,
@@ -181,10 +165,7 @@ export function toPropertyKey(
  */
 export function dynamicPropertyKey(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const result = instr.result!;
-  b.kinds.learn(
-    result,
-    b.admitted.filter((kind) => kind === "string" || isSymbolKind(kind)),
-  );
+  b.kinds.learn(result, propertyKeyKinds(b.admitted));
   return toPropertyKey(b, instr, instr.args[0]!, result);
 }
 
@@ -206,8 +187,9 @@ const evaluatedKey = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId,
 function learnEvaluatedKey(b: ObjectStaticBuilders, value: IrValueId, key: IrValueId): void {
   const held = b.kinds.kindsOf(value);
   const primitives = held.filter((kind) => !IS_OBJECT[kind]);
-  const converted = b.admitted.filter((kind) => kind === "string" || isSymbolKind(kind));
-  b.kinds.learn(key, [...new Set([...primitives, ...(primitives.length < held.length ? converted : [])])]);
+  b.kinds.learn(key, [
+    ...new Set<CarrierKind>([...primitives, ...(primitives.length < held.length ? propertyKeyKinds(b.admitted) : [])]),
+  ]);
 }
 
 /**

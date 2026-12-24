@@ -499,7 +499,7 @@ export function legalizeDynamicValues(
   const errors = holdsFamily(program, "error");
   // The conversions' built-in methods are written with the whole function's builders (`objectStatics`, below).
   const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
-  const { stringOf, keyTextOf, toNumber, primitiveOf } = conversions;
+  const { stringOf, keyOf, toNumber, primitiveOf } = conversions;
   const addition = additionBuilder(builders, conversions, program);
   const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
   const comparisons = comparisonBuilders(builders, conversions, boxedNumber, program);
@@ -517,7 +517,7 @@ export function legalizeDynamicValues(
     errors,
     objects: program.objects,
     stringOf,
-    keyTextOf,
+    keyOf,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
     unheldSymbolKeys: unheldSymbolKeyOwners(program, admitted),
@@ -549,6 +549,7 @@ export function legalizeDynamicValues(
   const objectStatics = {
     ...builders,
     stringOf,
+    keyOf,
     primitivesOf: conversions.primitivesOf,
     toNumber,
     primitiveOf,
