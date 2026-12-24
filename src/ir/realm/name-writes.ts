@@ -4,7 +4,7 @@
  * `builtin-global-binding.ts`'s walk over the sources asks of a write (`declared-name-binding.ts` has those of a
  * declaration, `realm-member-writes.ts` those of a member). Syntax only; no checker.
  */
-import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { assignedValue, isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { resolvesBelowGlobal } from "../analysis/ast-scope.js";
 import { ANY } from "./declared-name-binding.js";
@@ -35,24 +35,6 @@ function targetNames(written: ts.Expression, into: Set<ts.MemberName>): void {
     }
   else if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken)
     targetNames(target.left, into);
-}
-
-/** The value an assignment `x op= e` stores in `x`: `e` through a chain of `=`, `e` for a logical assignment. */
-function assignedValue(assignment: ts.BinaryExpression): ts.Expression {
-  switch (assignment.operatorToken.kind) {
-    case ts.SyntaxKind.EqualsToken: {
-      const right = skipOuterExpressions(assignment.right);
-      return ts.isBinaryExpression(right) && right.operatorToken.kind === ts.SyntaxKind.EqualsToken
-        ? assignedValue(right)
-        : assignment.right;
-    }
-    case ts.SyntaxKind.BarBarEqualsToken:
-    case ts.SyntaxKind.AmpersandAmpersandEqualsToken:
-    case ts.SyntaxKind.QuestionQuestionEqualsToken:
-      return assignment.right;
-    default:
-      return assignment;
-  }
 }
 
 /** Reading the same bare binding before PutValue cannot create it if it was absent. */
