@@ -67,7 +67,7 @@ match indices (B, H: #8847), `codePointAt` (#8859), the texts of `toString` and 
 | `padStart`, `padEnd` | new `src/ir/program/dynamic-string-pad.ts` | `js.object.string-repeat`, `-substring`, the length limit of `repeat` | `src/stdlib/strings.ts` |
 | `isWellFormed`, `toWellFormed` | new `src/runtime/wasmgc/values/` body over `stringScan` | the scan of `escape` | `src/codegen/wellformed-native.ts` |
 | Date texts | new `src/ir/program/date-texts.ts` | parts of the text of `toString` (`src/stdlib/date/text.ts`, #8884) | none |
-| `toJSON` | `dynamic-date.ts` | ToPrimitive, the method call | `src/codegen/date-*` |
+| `toJSON` | new `date-to-json.ts` | ToPrimitive, the method call | `src/codegen/date-*` |
 | `Date.prototype[@@toPrimitive]` | the catalog's "value under a well-known symbol" rows, `date-to-primitive.ts` | `ordinaryToPrimitive` | none |
 
 What is not supported is refused by name: `normalize` of a string that may change under the asked form (the Unicode
@@ -92,7 +92,7 @@ The six files between 181 and 175 all need `Symbol.prototype[@@toPrimitive]`, wh
   too: only the two whose answer changed differ (`"abc".at(0)`; the text of an `Object.create(p)`).
 - **Removed:** the String-object special case of the Array methods, the "rootless chain" stop, the second table
   of accessor ids.
-- **Tests:** `tests/issue-8903-realm-builtin-algorithms.test.ts` compares 9 programs with Node. Tests that pinned a removed
+- **Tests:** `tests/issue-8903-realm-builtin-algorithms.test.ts` compares 11 programs with Node. Tests that pinned a removed
   stop now compare with Node.
 
 ### Left
@@ -102,10 +102,16 @@ The six files between 181 and 175 all need `Symbol.prototype[@@toPrimitive]`, wh
 | `Function/prototype/{apply,call}/S15.3.4.{3,4}_A1_T{1,2}`, `bind/15.3.4.5-2-1` (5) | `new` of a function whose `prototype` is a function |
 | `Function/prototype/bind/{S15.3.4.5_A5,instance-length-default-value}` (2) | `new` of a bound `Date`; `bind` of a function whose `length` was redefined or deleted |
 | `Array/prototype/{indexOf,lastIndexOf}/calls-only-has-on-prototype-after-length-zeroed`, `splice/create-proxy`, `isPrototypeOf/arg-is-proxy`, `Symbol.hasInstance/value-get-prototype-of-err`, `__proto__/set-cycle-shadowed` (6) | a Proxy as prototype, callee or species result |
-| `String/prototype/normalize/return-normalized-string{,-from-coerced-form}` (2) | the Unicode normalization tables are not on the IR path; a string a form may change stops by name |
+| `String/prototype/normalize/return-normalized-string{,-from-coerced-form}` (2) | the Unicode normalization tables are not on the IR path; a string a form may change stops by name, unified ideographs excepted |
 | `String/prototype/replace/regexp-capture-by-index` (1) | a replacement template beyond the native one |
 | `Date/prototype/toJSON/to-object` (1) | a Symbol as the receiver of `toJSON` |
 | `Symbol/prototype/Symbol.toPrimitive/{prop-desc,this-val-non-obj,this-val-obj-non-symbol-wrapper,this-val-obj-symbol-wrapper,this-val-symbol}`, `String/prototype/indexOf/{position-tointeger,searchstring-tostring}-errors` (7) | `Symbol.prototype[@@toPrimitive]`, #8994 |
 
-A member access by an object that converts to a Symbol (`o[Object(sym)]`) still stops by name; `in`, `Reflect.has`,
-`hasOwnProperty` and object literals take such a key.
+Limits no file of the gap shows:
+
+| What | Answer here |
+|---|---|
+| A member access by an object that converts to a Symbol (`o[Object(sym)]`, `Reflect.get(o, k)`) | stops by name (`keyTextOf` in `dynamic-member-access.ts`); `in`, `Reflect.has`, `hasOwnProperty` and object literals take such a key |
+| The order of `localeCompare` | by code units: `C`, `a`, `b`, where Node answers `a`, `b`, `C` |
+| `localeCompare` of two different strings of which one holds a code unit from U+0300 on that is no unified ideograph | stops by name: without the Unicode tables canonically equivalent strings (`"\u00e9"`, `"e\u0301"`) cannot be told from others |
+| `padStart`, `padEnd` to hundreds of millions of characters | traps, as `repeat` does on main |

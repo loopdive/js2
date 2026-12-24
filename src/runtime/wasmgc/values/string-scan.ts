@@ -131,7 +131,10 @@ export function stringScan<E extends string>(
           ...inSurrogateHalf([localGet(at.c)], HIGH_SURROGATE),
           i32If(
             [
-              ...[localGet(at.i), i32Const(1), { op: "i32.add" } as NeutralInstr, localGet(at.end)],
+              localGet(at.i),
+              i32Const(1),
+              { op: "i32.add" },
+              localGet(at.end),
               { op: "i32.lt_s" },
               i32If(inSurrogateHalf(unitAt(1), LOW_SURROGATE), [i32Const(0)]),
             ],

@@ -9,8 +9,9 @@ import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { operand, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT } from "./dynamic-value-kinds.js";
-import { CARRIER, carried } from "./dynamic-value-types.js";
+import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
+import { CARRIER } from "./dynamic-value-types.js";
+import { byLiteral } from "./string-operands.js";
 import { toPrimitiveVariant, type ToPrimitiveHint } from "./to-primitive-variants.js";
 
 /** The order of the conversion methods each hint asks for; `order` reads a function's source text as text. */
@@ -25,26 +26,13 @@ export function dateToPrimitive(b: ObjectStaticBuilders, call: BuiltinCall, resu
   const { instr, receiver, detached } = call;
   const asked = operand(b, instr, call.args[0]);
   const invalid: Arm = (r) => typeErrorAnswer(b, instr, "Invalid hint", r);
-  const converted = HINTS.reduceRight<(kind: Parameters<typeof toPrimitiveVariant>[0]) => Arm>(
-    (otherwise, [name, hint]) =>
-      (kind) =>
-      (r) => {
-        const [text, literal, same] = [b.fresh(), b.fresh(), b.fresh()];
-        return [
-          b.text(name, text),
-          carried(text, literal),
-          b.intrinsic(instr, "js.value.strict_eq", [asked.value, literal], same),
-          b.branch(
-            same,
-            (s) => b.ordinaryPrimitive(instr, receiver, toPrimitiveVariant(kind, hint), s),
-            otherwise(kind),
-            r,
-            CARRIER,
-          ),
-        ];
-      },
-    () => invalid,
-  );
+  const converted = (kind: CarrierKind): Arm => {
+    const byHint = HINTS.map(([name, hint]): [string, Arm] => [
+      name,
+      (r) => b.ordinaryPrimitive(instr, receiver, toPrimitiveVariant(kind, hint), r),
+    ]);
+    return byLiteral(b, instr, asked.value, byHint, invalid, CARRIER);
+  };
   const noObject: Arm = (r) =>
     typeErrorAnswer(b, instr, "Date.prototype[Symbol.toPrimitive] called on a value that is no object", r);
   return [

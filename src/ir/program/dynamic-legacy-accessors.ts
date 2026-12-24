@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8903) §B.2.2.1 Object.prototype's accessor `__proto__`, and (#8725) §B.2.2.2-5 its `__defineGetter__`, `__defineSetter__`, `__lookupGetter__` and
- * `__lookupSetter__`, over the internal methods as `Object.defineProperty`, `Object.getOwnPropertyDescriptor` and
- * `Object.getPrototypeOf` run them ({@link objectStatic}), a proxy's traps included.
+ * (#8903) §B.2.2.1 Object.prototype's accessor `__proto__`, and (#8725) §B.2.2.2-5 its `__defineGetter__`,
+ * `__defineSetter__`, `__lookupGetter__` and `__lookupSetter__`, over the internal methods as `Object.defineProperty`,
+ * `Object.getOwnPropertyDescriptor` and `Object.getPrototypeOf` run them ({@link objectStatic}), a proxy's traps included.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectAccessorMethod } from "./builtin-prototype-keys.js";

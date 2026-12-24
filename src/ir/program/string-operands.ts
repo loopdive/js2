@@ -2,12 +2,14 @@
 /**
  * (#7931) The string operands of the built-in String and RegExp methods: ToString of an argument (one the call does
  * not pass is "undefined"), as a native string or as the carrier the realm's string callables take, and whether a
- * string holds a literal.
+ * string holds a literal or (#8903) which literal it is.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { carried } from "./dynamic-value-types.js";
+import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
+import { carried, numberConst } from "./dynamic-value-types.js";
 import { positions } from "./string-positions.js";
 
 /** ToString of an argument into the native string `result`. */
@@ -28,6 +30,37 @@ export function argumentString(
   const text = b.fresh();
   return [...argumentText(b, instr, value, text), carried(text, result)];
 }
+
+/** (#8903) ToNumber of a position or count argument into the Number `result`; one the call does not pass is 0. */
+export const argumentNumber = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId | undefined,
+  result: IrValueId,
+): IrInstr[] => (value === undefined ? [numberConst(0, result)] : b.toNumber(instr, value, result));
+
+/** (#8903) The arm of the one of `cases` whose literal the string carrier `value` is, else `otherwise`. */
+export const byLiteral = (
+  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic" | "branch">,
+  instr: IrInstr,
+  value: IrValueId,
+  cases: readonly (readonly [literal: string, arm: Arm])[],
+  otherwise: Arm,
+  resultType: IrType,
+): Arm =>
+  cases.reduceRight<Arm>(
+    (next, [literal, arm]) =>
+      (r) => {
+        const [text, candidate, same] = [b.fresh(), b.fresh(), b.fresh()];
+        return [
+          b.text(literal, text),
+          carried(text, candidate),
+          b.intrinsic(instr, "js.value.strict_eq", [value, candidate], same),
+          b.branch(same, arm, next, r, resultType),
+        ];
+      },
+    otherwise,
+  );
 
 /** The substring of the string carrier `text` between the i32 positions `start` and `end`, a native string. */
 export function substringText(

@@ -6,6 +6,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
 import { CARRIER, F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
+import { argumentNumber } from "./string-operands.js";
 import { stringLength } from "./string-positions.js";
 
 /** `build` where a string of `size` code units (a Number) fits a native string, else the RangeError past an engine's limit. */
@@ -49,7 +50,7 @@ export function repeat(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVal
     carried(text, subject),
     // The count is converted here rather than by the realm kernel, which takes an i32: the RangeError tests below
     // need its f64 value (a negative count, Infinity, and the result length count × length).
-    ...(args[0] === undefined ? [numberConst(0, number)] : b.toNumber(instr, args[0], number)),
+    ...argumentNumber(b, instr, args[0], number),
     // ToIntegerOrInfinity is the truncation; a NaN (an absent count's too) passes both tests and narrows to 0.
     { kind: "unary", op: "f64.trunc", rand: number, result: n, resultType: F64 },
     numberConst(0, zero),

@@ -538,7 +538,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8903) toWellFormed (§22.1.3.31) of a primitive string.
   "js.object.string-to-well-formed": declaration("js.object.string-to-well-formed", [EXTERNAL], [EXTERNAL]),
   // (#8903) Whether every code unit of a string is below a limit.
-  "js.object.string-units-below": declaration("js.object.string-units-below", [EXTERNAL, I32], [BOOLEAN]),
+  "js.object.string-normalized-below": declaration("js.object.string-normalized-below", [EXTERNAL, I32], [BOOLEAN]),
   // (#8402) Math.random (§21.3.2.27): the realm's generator, a number in [0, 1).
   "js.object.math-random": declaration("js.object.math-random", [], [FLAGS]),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),

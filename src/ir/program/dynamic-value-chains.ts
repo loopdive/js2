@@ -21,14 +21,7 @@ import {
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
 import { sharedCall } from "./shared-function-family.js";
-import {
-  hasBrand,
-  isArrayLiteralCall,
-  objectRoot,
-  realmCall,
-  typeErrorThen,
-  whereInherits,
-} from "./dynamic-realm-calls.js";
+import { isArrayLiteralCall, objectRoot, realmCall, typeErrorThen, whereInherits } from "./dynamic-realm-calls.js";
 import {
   BOOLEAN,
   CARRIER,
@@ -42,7 +35,8 @@ import {
 } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
-import { REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
+import { DATE_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, functionMethodTest, tagAnswer } from "./dynamic-builtin-methods.js";
 import { functionSourceText } from "./dynamic-function-operations.js";
 import { unmodelledKeyPath } from "./dynamic-member-access.js";
@@ -59,6 +53,7 @@ import {
   carrierKindOf,
   holdsFamily,
   holdsRealmObject,
+  readsSymbolKey,
   objectKinds,
   isSymbolKind,
   type CarrierKind,
@@ -502,6 +497,14 @@ export function conversionBuilders(
       TAGGED_FAMILIES.some((family) => holdsFamily(program, family));
     return tagged ? tag : undefined;
   };
+  /** Whether `object` inherits Date.prototype: a Date does, unless its prototype was changed. */
+  const inheritsDatePrototype = (object: IrValueId, result: IrValueId): IrInstr[] => {
+    const prototype = fresh();
+    return [
+      ...builders.realmIntrinsic(DATE_PROTOTYPE_ID, prototype),
+      realmCall("js.object.inherits", [object, prototype], result),
+    ];
+  };
   /** OrdinaryToPrimitive of `value` under `variant`, written out: the primitive, a carrier, into `result`. */
   const ordinaryPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     const { hint } = variant;
@@ -545,10 +548,9 @@ export function conversionBuilders(
               },
           }
         : { rootToString: rootToString(instr) }),
-      ...(holdsFamily(program, "date")
-        ? {
-            isDate: (object: IrValueId, r: IrValueId) => hasBrand(builders, object, REALM_BRAND.date, r),
-          }
+      // (#8903) Where the source reads the key, the realm holds the method and the lookup before this has answered.
+      ...(holdsFamily(program, "date") && !readsSymbolKey(program.objects, "toPrimitive")
+        ? { inheritsDateHint: inheritsDatePrototype }
         : {}),
     };
     return ordinaryToPrimitive(b, value, variant, result);

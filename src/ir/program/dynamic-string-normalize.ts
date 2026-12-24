@@ -3,16 +3,19 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { rangeErrorAnswer, realmCall, unlessUndefined } from "./dynamic-realm-calls.js";
+import { rangeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, STRING, carried } from "./dynamic-value-types.js";
+import { byLiteral } from "./string-operands.js";
 
+/** NFC's: two strings in NFC are canonically equivalent only where they are equal. */
+export const COMPOSED_BELOW = 0x300;
 /**
  * Each form with the first code unit it may change a string at: below it no code point decomposes, composes with its
  * neighbour or reorders (UnicodeData.txt; é, U+00E9, is the composed form of U+0065 U+0301).
  */
 const FORMS = [
-  ["NFC", 0x300],
+  ["NFC", COMPOSED_BELOW],
   ["NFD", 0xc0],
   ["NFKC", 0xa0],
   ["NFKD", 0xa0],
@@ -20,8 +23,8 @@ const FORMS = [
 
 /**
  * ToString of the receiver and of the form (absent or `undefined`, "NFC"), a RangeError for no form, then the string
- * itself where all its code units lie below the form's first change. The Unicode tables are not on this path, so any
- * other string is the run-time abort.
+ * itself where the realm knows it to be in that form: all its code units lie below the form's first change or are
+ * unified ideographs. The Unicode tables are not on this path, so any other string is the run-time abort.
  */
 export function normalize(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver, args } = call;
@@ -33,7 +36,7 @@ export function normalize(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
     (r) => {
       const unchanged = b.fresh();
       return [
-        ...b.selectorCall("js.object.string-units-below", [text], limit, unchanged),
+        ...b.selectorCall("js.object.string-normalized-below", [text], limit, unchanged),
         b.branch(
           unchanged,
           (s) => [carried(text, s)],
@@ -43,19 +46,7 @@ export function normalize(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
         ),
       ];
     };
-  const byForm = FORMS.reduceRight<Arm>(
-    (otherwise, [name, limit]) =>
-      (r) => {
-        const [literal, literalText, asked] = [b.fresh(), b.fresh(), b.fresh()];
-        return [
-          b.text(name, literal),
-          carried(literal, literalText),
-          b.intrinsic(instr, "js.value.strict_eq", [formText, literalText], asked),
-          b.branch(asked, unchangedBelow(limit), otherwise, r, CARRIER),
-        ];
-      },
-    unknownForm,
-  );
+  const forms = FORMS.map(([name, limit]): [string, Arm] => [name, unchangedBelow(limit)]);
   return [
     ...b.stringOf(instr, receiver, native),
     carried(native, text),
@@ -68,6 +59,6 @@ export function normalize(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
       STRING,
     ),
     carried(form, formText),
-    ...byForm(result),
+    ...byLiteral(b, instr, formText, forms, unknownForm, CARRIER)(result),
   ];
 }

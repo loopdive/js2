@@ -2,8 +2,8 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
-import { codePointValue, substringText } from "./string-operands.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
+import { argumentNumber, codePointValue, substringText } from "./string-operands.js";
 import { positions, type Positions } from "./string-positions.js";
 
 /** What a method reads of the string carrier `text` at the i32 `at`, an index of it. */
@@ -26,7 +26,7 @@ const atPosition =
     const body: IrInstr[] = [
       ...b.stringOf(instr, receiver, text),
       carried(text, subject),
-      ...(args[0] === undefined ? [numberConst(0, number)] : b.toNumber(instr, args[0], number)),
+      ...argumentNumber(b, instr, args[0], number),
     ];
     const p = positions(b.fresh, body);
     const at = index(p, p.integer(number), () => p.length(text));

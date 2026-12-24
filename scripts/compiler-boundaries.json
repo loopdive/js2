@@ -524,7 +524,7 @@
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
         "src/runtime/wasmgc/values/string-well-formed-body.ts",
-        "src/runtime/wasmgc/values/string-units-below-body.ts",
+        "src/runtime/wasmgc/values/string-normalized-below-body.ts",
         "src/stdlib/number/exact-decimal.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
@@ -18495,7 +18495,7 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/string-units-below-body.ts",
+      "path": "src/runtime/wasmgc/values/string-normalized-below-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

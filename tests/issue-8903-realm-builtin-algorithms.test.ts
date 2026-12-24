@@ -22,7 +22,8 @@ log("abc".padStart(10,"12"), "abc".padEnd(8,"xyz"), "abc".padStart(3.9,"z")+"|",
 try { "a".padStart(Infinity,"x") } catch(e) { log(e.name, e.message) }
 log("a\ud800b".isWellFormed(), s.isWellFormed(), "a\ud800".toWellFormed().charCodeAt(1), "\udc00\ud800\udc00".toWellFormed().charCodeAt(0));
 log("a".localeCompare("b"), "b".localeCompare("a"), "a".localeCompare("a"), "undefined".localeCompare());
-log("abc".normalize(), "abc".normalize("NFKD"));
+log("\u00e9".localeCompare("\u00e9"), "\u212b".localeCompare("\u212b"), "e\u0301".localeCompare("e\u0301"), "a".localeCompare("\u00e9"));
+log("abc".normalize(), "abc".normalize("NFKD"), "\u672a\u5b9a".normalize("NFD") === "\u672a\u5b9a", "\u672a".localeCompare("a"));
 try { "a".normalize("x") } catch(e) { log(e.name, e.message) }`,
   ],
   [
@@ -43,6 +44,26 @@ log(d[Symbol.toPrimitive]("number"), d[Symbol.toPrimitive]("default"), d + 1, d 
 log(tp.call(function f() {}, "number"), typeof tp.call([1,2], "number"), tp.call({toString:null, valueOf:function(){return 3}}, "string"));
 var desc = Object.getOwnPropertyDescriptor(Date.prototype, Symbol.toPrimitive);
 log(desc.writable, desc.enumerable, desc.configurable, desc.value === tp);`,
+  ],
+  [
+    "a Date whose @@toPrimitive is deleted, redefined or shadowed",
+    String.raw`var d = new Date(3), key = Symbol.toPrimitive, text = String(d);
+var method = Date.prototype[key];
+log(d + 1 === text + "1", d == text, d - 1);
+Object.defineProperty(d, key, { value: undefined, configurable: true }); log(d + 1);
+Object.defineProperty(d, key, { value: null, configurable: true }); log(d + 1);
+delete d[key]; log(d + 1 === text + "1");
+delete Date.prototype[key]; log(d + 1, d == 3, String(d) === text);
+Object.defineProperty(Date.prototype, key, { value: method, configurable: true }); log(d + 1 === text + "1");`,
+  ],
+  [
+    "a Date whose prototype is changed, and an heir of Date.prototype that is no Date",
+    String.raw`var d = new Date(3), e = new Date(3), text = String(e);
+Object.setPrototypeOf(d, { valueOf: function () { return 9; }, toString: function () { return "dd"; } });
+log(d + 1, d == 9, String(d), e + 1 === text + "1", e - 1);
+var heir = Object.create(Date.prototype);
+heir.valueOf = function () { return 7; }; heir.toString = function () { return "heir"; };
+log(heir + 1, heir - 1, ({ valueOf: function () { return 5; } }) + 1);`,
   ],
   [
     "a program's own @@toPrimitive beside the realm's",
@@ -131,6 +152,14 @@ it.each([
     `var out = "A\\u030a".normalize("NFC");`,
     "String.prototype.normalize of a string a normalization form may change",
   ],
+  ...[
+    ["\\u00e9", "e\\u0301"],
+    ["\\u212b", "\\u00c5"],
+  ].map(([text, other]) => [
+    `localeCompare of ${text} and ${other}, which are canonically equivalent`,
+    `var out = String("${text}".localeCompare("${other}"));`,
+    "String.prototype.localeCompare of a string whose normal form is not known",
+  ]),
   [
     "a match whose RegExp.prototype lost @@match",
     `var out = ""; delete RegExp.prototype[Symbol.match]; try { "a".match("x"); } catch (e) {}`,

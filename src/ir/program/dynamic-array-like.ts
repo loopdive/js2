@@ -133,8 +133,8 @@ export const arrayLikeItems =
 
 /**
  * What an algorithm Array.prototype shares with (#8070) %TypedArray.prototype% asks of its receiver: the receiver step
- * (ToObject, or ValidateTypedArray), then `body` of the object whose elements it reads, into `result`; and that object's length (LengthOfArrayLike, or
- * [[ArrayLength]]) into the Number `result`.
+ * (ToObject, or ValidateTypedArray), then `body` of the object whose elements it reads, into `result`; and that
+ * object's length (LengthOfArrayLike, or [[ArrayLength]]) into the Number `result`.
  */
 export interface Elements {
   readonly receive: (body: (object: IrValueId) => Arm, result: IrValueId) => IrInstr[];

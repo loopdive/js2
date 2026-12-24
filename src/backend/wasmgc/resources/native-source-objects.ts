@@ -133,7 +133,7 @@ import {
 } from "../../../runtime/wasmgc/values/parse-number-bodies.js";
 import { buildEscapeDefinition, buildUnescapeDefinition } from "../../../runtime/wasmgc/values/escape-bodies.js";
 import type { StringScanBindings, StringScanDefinition } from "../../../runtime/wasmgc/values/string-scan.js";
-import { buildStringUnitsBelowDefinition } from "../../../runtime/wasmgc/values/string-units-below-body.js";
+import { buildStringNormalizedBelowDefinition } from "../../../runtime/wasmgc/values/string-normalized-below-body.js";
 import { buildToWellFormedDefinition } from "../../../runtime/wasmgc/values/string-well-formed-body.js";
 import {
   buildUriDecodeDefinition,
@@ -911,9 +911,9 @@ const ROWS = {
   "js.object.unescape": rewriteRow(buildUnescapeDefinition),
   // (#8903) toWellFormed alike.
   "js.object.string-to-well-formed": rewriteRow(buildToWellFormedDefinition),
-  "js.object.string-units-below": {
+  "js.object.string-normalized-below": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
-    body: (dependencies, tx) => buildStringUnitsBelowDefinition(flatStringBindings(dependencies, tx)),
+    body: (dependencies, tx) => buildStringNormalizedBelowDefinition(flatStringBindings(dependencies, tx)),
   },
   // (#8402) Math.random: its one helper is the generator's step (`reserveMathRandom`), bound at reservation.
   "js.object.math-random": {

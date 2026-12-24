@@ -7,7 +7,7 @@ import { realmCall, unlessUndefined } from "./dynamic-realm-calls.js";
 import { withinStringLimit } from "./dynamic-string-repeat.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, F64, STRING, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
-import { substringText } from "./string-operands.js";
+import { argumentNumber, substringText } from "./string-operands.js";
 import { positions, stringLength } from "./string-positions.js";
 
 /**
@@ -59,7 +59,7 @@ export const pad =
     };
     return [
       ...b.stringOf(instr, receiver, text),
-      ...(args[0] === undefined ? [numberConst(0, number)] : b.toNumber(instr, args[0], number)),
+      ...argumentNumber(b, instr, args[0], number),
       // ToLength is the truncation; a NaN is no greater length either.
       { kind: "unary", op: "f64.trunc", rand: number, result: wanted, resultType: F64 },
       stringLength(text, length),
