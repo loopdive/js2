@@ -78,7 +78,7 @@ receiver itself counts (`delete Array.prototype[k]` with `k = "map"`).
 V8's own error keys (`stack`, `captureStackTrace`, `stackTraceLimit`, `prepareStackTrace`, `V8_ERROR_KEYS`) are no
 catalog member, yet node answers them. A constant key refuses them where a value may be an error (`b.errors`); the
 computed path must not answer them as absent either, so where the realm holds the Error family they count as left
-out on any receiver, for every access (a write would make an enumerable own property where V8 keeps a
+out on any receiver (since #8960 on an error or an object made from one), for every access (a write would make an enumerable own property where V8 keeps a
 non-enumerable one; a delete is aborted too, the safe answer).
 
 ## Implementation Plan
@@ -164,7 +164,7 @@ What was built (branch head after the review fixes; base `origin/main` `1eb1cc19
   type, `src/runtime/contracts/native-realm-catalog.ts`, generic over how a key and an object are named), or
   `undefined` where the program never calls `js.object.unheld` (the one gate the literal plan and the kernel share).
   Per held, non-identity-only object: its catalog row's string keys the kernel does not seed, the write-blocking ones
-  (accessor, read-only data) first with their count `blocking`; plus `anyReceiver`, V8's error keys where the realm
+  (accessor, read-only data) first with their count `blocking`; plus `error` (#8960; first `anyReceiver`), V8's error keys where the realm
   holds the Error family.
 - **One "the realm holds this value" answer**: `heldValueIds(description)` and the predicate `refersWithin(ids,
   property)`, used by `heldCatalogRows`, `unheldKeysOf`, the kernel's seeding (`realmEntryOf`,
@@ -191,7 +191,7 @@ the receiver itself (OrdinaryDelete, §10.1.10.1).
 
 V8-key rule: `V8_ERROR_KEYS` moved from `dynamic-member-access.ts` to `builtin-prototype-keys.ts` (one list). Where the
 realm holds `%Error%` (the condition behind the legalization's `errors`), a computed read, write or delete of one of
-them aborts on any receiver, as a constant key refuses it. Before the fix `typeof get(new Error("m"), "stack")` and
+them aborts on any receiver (since #8960 an error or an object made from one), as a constant key refuses it. Before the fix `typeof get(new Error("m"), "stack")` and
 `get(Error, "captureStackTrace")` answered `undefined` (a wrong answer).
 
 Pre-existing test expectations changed:

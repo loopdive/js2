@@ -1,8 +1,11 @@
 // Host globals supplied to the unmodified test262 harness by the js2wasm lane.
 // Keep this file plain JavaScript: test262-fyi/data prepends it verbatim before
 // harness/assert.js, harness/sta.js, optional includes, and the raw test body.
+//
+// (#7172) `print` shows the string value of its argument (test262 INTERPRETING.md). Handing `console.log` the string
+// also keeps the library that prints objects out of every test: with it, a test compiles about ten times slower.
 var print = function (value) {
-  console.log(value);
+  console.log("" + value);
 };
 
 var $262 = {

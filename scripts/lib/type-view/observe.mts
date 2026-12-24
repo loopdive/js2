@@ -5,6 +5,7 @@
 import type ts from "typescript";
 import { AbortBodies } from "../../../src/ir/control-flow/abort-bodies.ts";
 import type { IrType } from "../../../src/ir/core/nodes.ts";
+import { runTimeTextEval } from "../../../src/ir/eval/eval-call-lowering.ts";
 import { loweringTrace } from "../../../src/ir/lowering/lowering-trace.ts";
 import type { PreparedIrProgram } from "../../../src/ir/program/prepared-contracts.ts";
 import { ts as api } from "../../../src/ts-api.ts";
@@ -98,11 +99,13 @@ export function observeTypes(fileName: string, text: string, view?: CheckerView)
     const sources = type === "boolean" ? valueSources(node) : undefined;
     return sources?.every((source) => valueType(source) === "boolean") === false ? undefined : type;
   };
-  const isRefused = (node: ts.Node): boolean => api.isFunctionLike(node) && refused.has(node.getStart());
+  // The compiled `eval` stops the program, so the types behind it hold there. In JavaScript the text can write any name.
+  const untyped = new Set([...refused.keys(), ...functionsAroundEval(source)]);
+  const isUntyped = (node: ts.Node): boolean => api.isFunctionLike(node) && untyped.has(node.getStart());
   // A refused body was lowered up to the refusal, and its types went with it.
   const values = new Map(
     [...nodes]
-      .filter(([, [node]]) => !api.findAncestor(node.parent, isRefused))
+      .filter(([, [node]]) => !api.findAncestor(node.parent, isUntyped))
       .map(([key, [node]]) => [key, valueType(node)]),
   );
   return {
@@ -110,15 +113,28 @@ export function observeTypes(fileName: string, text: string, view?: CheckerView)
     checker,
     values,
     reached: (node) => values.has(keyOf(node)),
-    functions: functionTypes(result.program, source, refused),
+    functions: functionTypes(result.program, source, untyped),
     refused,
   };
+}
+
+/** The starts of the functions whose names an `eval` of a text known only at run time can write. */
+function functionsAroundEval(source: ts.SourceFile): Set<number> {
+  const starts = new Set<number>();
+  const visit = (node: ts.Node): void => {
+    if (api.isCallExpression(node) && runTimeTextEval(node))
+      for (let around: ts.Node = node; around !== source; around = around.parent)
+        if (api.isFunctionLike(around)) starts.add(around.getStart());
+    api.forEachChild(node, visit);
+  };
+  visit(source);
+  return starts;
 }
 
 function functionTypes(
   program: PreparedIrProgram,
   source: ts.SourceFile,
-  refused: ReadonlyMap<number, string>,
+  untyped: ReadonlySet<number>,
 ): Map<number, FunctionTypes> {
   const units = new Map(program.inventory.allUnits.map((unit) => [unit.id, unit]));
   const declarations = new Map<number, ts.SignatureDeclaration>();
@@ -132,7 +148,7 @@ function functionTypes(
     const unit = units.get(fn.unitId);
     const declaration = unit && declarations.get(unit.declarationStart);
     // The IR of a refused function only throws.
-    if (!declaration || refused.has(declaration.getStart())) continue;
+    if (!declaration || untyped.has(declaration.getStart())) continue;
     // A closure takes itself first.
     const own = fn.params.filter((param) => param.name !== "__self");
     types.set(declaration.getStart(), {
