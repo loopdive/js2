@@ -39,9 +39,9 @@ function freshName(source: ts.SourceFile, base: string): string {
 }
 
 /**
- * Functions that end the program, by what they stand for: a caught error would let the program go on with an answer
- * Node does not give. The Prepared path refuses the body (`shared/unsupported-directive.ts`), and a build names the
- * function (`ir/control-flow/abort-bodies.ts`). The caller, not the message, says which file it was.
+ * Functions that stand for what no loader provides. Reaching one does what the build's policy for unsupported code says
+ * (`shared/unsupported-directive.ts`). By default that ends the program (`ir/control-flow/abort-bodies.ts`): a caught
+ * error would let it go on with an answer Node does not give. The caller, not the message, says which file it was.
  */
 class Aborts {
   readonly functions = new Map<string, string>();
