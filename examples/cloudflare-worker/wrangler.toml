@@ -1,0 +1,7 @@
+name = "js2-example"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[build]
+command = "npx js2wasm handler.ts --target wasi --no-wat --no-dts"
+watch_dir = "handler.ts"

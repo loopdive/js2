@@ -18,23 +18,18 @@
 // working in either mode — typescript@7's root export is a bare version
 // string, not a typescript@5-shaped namespace.
 //
-// NOTE on TS7 compatibility (#1288, #1029 — re-audited against GA 7.0.2,
-// 2026-08-13):
+// NOTE on TS7 compatibility (#1288, #1029, #8939 — audited against 7.1.2, 2026-12-24):
 //   typescript@7 is NOT a drop-in replacement for typescript@5 at the JS API
-//   level. Its public surface is split into `unstable/` subpath exports
-//   (`typescript/unstable/sync`, `/async`, `/ast`, `/ast/factory`, `/ast/is`,
-//   `/ast/utils`, `/ast/scanner`, `/ast/visitor`, `/ast/clone`) and the
-//   parsing/checking work happens in a Go subprocess over IPC. GA news vs the
-//   old native-preview audit:
-//   - A synchronous Checker API now EXISTS (`typescript/unstable/sync`:
-//     API → updateSnapshot({openProjects}) → Project.{program,checker}) with
-//     batch overloads; measured ~0.12ms/call warm, ~70ms cold project load.
-//   - `SyntaxKind` numeric values DIVERGED from typescript@5 at GA (195/396
-//     members renumbered; e.g. `EndOfFileToken` is now `EndOfFile`,
-//     `Identifier` 80→79). The preview-era "identical enums" finding no
-//     longer holds: NEVER compare a node's `.kind` against the OTHER
-//     backend's enum object — always resolve kinds symbolically through the
-//     namespace that produced the node.
+//   level. Its surface is split into subpaths (`typescript/sync`, `/async`,
+//   `/ast`, `/ast/factory`, `/ast/is`, `/fs`, …; 7.0 had them below `unstable/`)
+//   and the parsing/checking work happens in a Go subprocess over IPC.
+//   - `typescript/sync` takes in-memory files and returns a program with a
+//     synchronous checker. One question costs 0.05-0.1 ms, a batch of 500
+//     under 0.01 ms each.
+//   - `SyntaxKind` numeric values DIVERGED from typescript@5: NEVER compare a
+//     node's `.kind` against the OTHER backend's enum object — always resolve
+//     kinds symbolically through the namespace that produced the node.
+//   - `scripts/compare-ts-frontends.mts` compares trees, errors and types.
 //
 //   Under `JS2WASM_TS7=1` we synthesize a partial typescript@5-shaped object
 //   from the TS7 subpaths (SyntaxKind, isXxx predicates, factory helpers)
@@ -83,7 +78,7 @@ function getNodeRequire(): CjsRequire | null {
 // lane**. Two lanes stay pinned to typescript@5 *permanently* — this is a
 // settled architectural boundary, not work-in-progress:
 //
-//   - **browser** — TS7's programmatic API (`typescript7/unstable/sync`) is a
+//   - **browser** — TS7's programmatic API (`typescript7/sync`) is a
 //     Go binary spoken to over IPC. A browser cannot spawn it. Compiling tsgo
 //     to Wasm was evaluated and rejected (2026-08-14): the native binary is
 //     24 MB (vs typescript@5's 8.7 MB of JS), Go's Wasm targets are
@@ -157,7 +152,7 @@ function loadTs5Module(): typeof import("typescript") {
 
 function loadTs7Module(): typeof import("typescript") {
   // TypeScript 7 GA is a devDependency under the `typescript7` npm alias
-  // (`typescript7@npm:typescript@^7`). If the user opted in via --ts7 but the
+  // (`typescript7@npm:typescript@^7.1`). If the user opted in via --ts7 but the
   // package isn't installed, surface a clear error.
   const require = getNodeRequire();
   if (!require) {
@@ -167,14 +162,14 @@ function loadTs7Module(): typeof import("typescript") {
   let factoryMod: Record<string, unknown>;
   let isMod: Record<string, unknown>;
   try {
-    astMod = require("typescript7/unstable/ast") as Record<string, unknown>;
-    factoryMod = require("typescript7/unstable/ast/factory") as Record<string, unknown>;
-    isMod = require("typescript7/unstable/ast/is") as Record<string, unknown>;
+    astMod = require("typescript7/ast") as Record<string, unknown>;
+    factoryMod = require("typescript7/ast/factory") as Record<string, unknown>;
+    isMod = require("typescript7/ast/is") as Record<string, unknown>;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(
       `--ts7: failed to load TypeScript 7. Install it as a devDependency under the alias: ` +
-        `\`pnpm add -D typescript7@npm:typescript@^7\`. Original error: ${msg}`,
+        `\`pnpm add -D typescript7@npm:typescript@^7.1\`. Original error: ${msg}`,
     );
   }
 
@@ -191,19 +186,19 @@ function loadTs7Module(): typeof import("typescript") {
     createProgram() {
       throw new Error(
         "TS7 backend (#1288): ts.createProgram has no in-process TS7 equivalent — " +
-          "use the subprocess API (typescript7/unstable/sync). Full migration tracked in #1029.",
+          "use the subprocess API (typescript7/sync). Full migration tracked in #1029.",
       );
     },
     createSourceFile() {
       throw new Error(
         "TS7 backend (#1288): ts.createSourceFile has no in-process TS7 equivalent — " +
-          "use the subprocess API (typescript7/unstable/sync). Full migration tracked in #1029.",
+          "use the subprocess API (typescript7/sync). Full migration tracked in #1029.",
       );
     },
     createCompilerHost() {
       throw new Error(
         "TS7 backend (#1288): ts.createCompilerHost has no in-process TS7 equivalent — " +
-          "use the subprocess API (typescript7/unstable/sync). Full migration tracked in #1029.",
+          "use the subprocess API (typescript7/sync). Full migration tracked in #1029.",
       );
     },
   };
