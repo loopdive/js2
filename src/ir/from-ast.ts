@@ -67,6 +67,7 @@ import {
   bufferInteger,
   isPresentBufferInteger,
   lowerBufferInteger,
+  lowerMissingEquality,
   lowerNumberBufferFill,
   lowerNumberBufferRead,
   lowerNumberBufferStore,
@@ -1906,7 +1907,7 @@ function sourceMapResult(scope: FrontendSourceScope) {
     : undefined;
 }
 function lowerMutableParameterStorage(
-  param: { name: string; type: IrType; value: IrValueId },
+  param: { name: string; type: IrType; value: IrValueId; bodyVar?: ts.Block },
   options: Pick<AstToIrOptions, "logicalVectorTypes" | "resolver">,
   name: string,
   scope: Map<string, ScopeBinding>,
@@ -1924,12 +1925,8 @@ function lowerMutableParameterStorage(
   }
   const slotIndex = builder.declareSlot(param.name, representation.storageType);
   builder.emitSlotWrite(slotIndex, param.value);
-  scope.set(param.name, {
-    kind: "slot",
-    slotIndex,
-    type: representation.bindingType,
-    ...(representation.asType ? { asType: representation.asType } : {}),
-  });
+  const { bindingType: type, asType } = representation;
+  scope.set(param.name, { kind: "slot", slotIndex, type, asType, bodyVar: param.bodyVar });
 }
 
 function refuseIrGenerator(name: string): never {
@@ -6320,7 +6317,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
     return withNodeSourceSite(cx, expr, () => lowerPropertyAccess(expr, cx));
   const builtinProtoMember = lowerBuiltinProtoMember(expr, cx.builder, builtinProtoMemberLane(cx)); // (#7294)
   if (builtinProtoMember !== null) return builtinProtoMember;
-  const argumentsLength = argumentObject.argumentsLengthRead(expr, cx.argumentsFrame, cx.funcName); // (#7562)
+  const argumentsLength = argumentObject.argumentsLengthRead(expr, cx); // (#7562)
   if (argumentsLength !== undefined) return argumentsLength;
   const bufferLength = lowerNumberBufferRead(expr, numberBufferHost(cx));
   if (bufferLength !== undefined) return bufferLength;
@@ -15124,9 +15121,8 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   //     native strings — strict equality: `null !== undefined` is true too):
   //     constant fold, evaluating the operand for side effects.
   //   - anything else (boxed / union / dynamic): clean demote.
-  const undefCompare = tryLowerUndefinedCompare(expr, op, cx);
-  if (undefCompare !== null) return undefCompare;
-
+  const compared = tryLowerUndefinedCompare(expr, op, cx) ?? lowerMissingEquality(expr, numberBufferHost(cx));
+  if (compared !== undefined) return compared;
   const additive = op === ts.SyntaxKind.PlusToken ? provenAdditiveOperands(expr, cx) : UNPROVEN_ADDITION;
 
   // (#3741) i32 fast paths that need to choose the OPERANDS' representation:
